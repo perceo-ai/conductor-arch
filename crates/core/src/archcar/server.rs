@@ -22,9 +22,9 @@ use crate::archcar::protocol::{
     archcar_event_summary, archcar_request_summary, archcar_response_summary,
     ArchcarChatLiveSession, ArchcarChatSnapshot, ArchcarChatThread, ArchcarChatTranscriptMessage,
     ArchcarChatTranscriptSummary, ArchcarChecksSummary, ArchcarContextPlan, ArchcarEvent,
-    ArchcarMessage, ArchcarProcessSummary, ArchcarProjectionItem, ArchcarRepositorySummary,
-    ArchcarRequest, ArchcarResponse, ArchcarRunScript, ArchcarWorkspaceSummary, QueuedArchcarInput,
-    RpcEnvelope, WorkspaceChangeScope, WorkspaceGitAction,
+    ArchcarMessage, ArchcarProcessSummary, ArchcarRepositorySummary, ArchcarRequest,
+    ArchcarResponse, ArchcarRunScript, ArchcarWorkspaceSummary, QueuedArchcarInput, RpcEnvelope,
+    WorkspaceChangeScope, WorkspaceGitAction,
 };
 use crate::archcar::remote;
 use crate::archcar::session::{
@@ -402,6 +402,7 @@ impl ArchcarServer {
         spawn_git_fact_refresher(&self.state, Arc::clone(&shutdown));
         prime_git_facts(&self.state);
         spawn_update_check_refresher(&self.state, Arc::clone(&shutdown));
+        spawn_chat_projection_backfill(&self.state);
         // Kept for an in-place restart: the listener thread drops its own
         // handle on shutdown, which would close the socket before the handoff.
         let remote_handoff = self
@@ -746,13 +747,16 @@ fn spawn_git_fact_refresher(state: &Arc<Mutex<ServerState>>, shutdown: Arc<Atomi
     let state = Arc::clone(state);
     std::thread::spawn(move || {
         while !shutdown.load(Ordering::SeqCst) {
+            // Sleep first: `prime_git_facts` derives every workspace at
+            // startup, and a first tick at the same moment ran every git
+            // command for every workspace a second time, concurrently.
+            std::thread::sleep(GIT_FACT_TICK);
             if shutdown.load(Ordering::SeqCst) || state.lock().unwrap().shutting_down {
                 break;
             }
             let _in_flight = InFlight::enter();
             refresh_git_facts_and_broadcast(&state, GIT_FACT_MAX_AGE_MS, "git fact refresh failed");
             drop(_in_flight);
-            std::thread::sleep(GIT_FACT_TICK);
         }
     });
 }
@@ -1107,43 +1111,94 @@ fn chat_projection_response(
     items: Vec<crate::provider_projection::ProviderProjectionItem>,
     limit: Option<usize>,
 ) -> ArchcarResponse {
-    let items = crate::provider_projection::drop_echoed_user_messages(items)
-        .into_iter()
-        .filter(provider_projection_item_is_relevant_chat_event)
-        .collect();
+    let items = crate::projection_index::chat_timeline_items(items);
     let (items, total_top_level, active_subagent_count, leading_user_turn) =
         crate::projection_window::window_provider_items(items, limit);
-    let items = items
-        .into_iter()
-        .map(|item| ArchcarProjectionItem {
-            id: item.id,
-            sequence: item.sequence,
-            render_class: item.render_class.as_str().to_owned(),
-            role_label: item.render_class.role_label().to_owned(),
-            title: item.title,
-            body: item.body,
-            status: item.status.as_str().to_owned(),
-            stream_state: item.stream_state.as_str().to_owned(),
-            timeline_seq: item.timeline_seq,
-            parent_id: item.parent_id,
-            background_agent: item.background_agent,
-            images: item
-                .images
-                .into_iter()
-                .map(|image| crate::archcar::protocol::ArchcarProjectionImage {
-                    media_type: image.media_type,
-                    bytes: image.bytes,
-                })
-                .collect(),
-        })
-        .collect();
     ArchcarResponse::ChatProjection {
         thread_id,
-        items,
+        items: items
+            .into_iter()
+            .map(crate::projection_index::archcar_projection_item)
+            .collect(),
         total_top_level,
         active_subagent_count,
         leading_user_turn,
     }
+}
+
+/// A windowed projection from the durable index, when it is current.
+///
+/// A miss — never built, or behind the events — returns `None` and queues the
+/// thread for the background worker; the caller serves the in-memory
+/// projection meanwhile. Reading takes no write lock.
+fn indexed_chat_projection(
+    db_path: &Path,
+    thread_id: i64,
+    limit: usize,
+) -> Option<ArchcarResponse> {
+    let window = (|| -> Result<_> {
+        let mut conn = rusqlite::Connection::open(db_path)?;
+        crate::storage::migrate_workspace_db(&conn)?;
+        crate::projection_index::load_window(&mut conn, thread_id, limit)
+    })();
+    match window {
+        Ok(Some(window)) => Some(ArchcarResponse::ChatProjection {
+            thread_id,
+            items: window.items,
+            total_top_level: window.total_top_level,
+            active_subagent_count: window.active_subagent_count,
+            leading_user_turn: window.leading_user_turn,
+        }),
+        Ok(None) => {
+            crate::projection_index::schedule_rebuild(db_path, thread_id);
+            None
+        }
+        Err(err) => {
+            warn!(thread_id, %err, "chat projection index unavailable");
+            None
+        }
+    }
+}
+
+/// Chats indexed ahead of their first open, newest first.
+const CHAT_PROJECTION_BACKFILL_THREADS: usize = 24;
+
+/// Index the most recently used chats in the background shortly after start,
+/// so their first window is served from the index. Off the request path: the
+/// builds run on the index worker, one at a time.
+fn spawn_chat_projection_backfill(state: &Arc<Mutex<ServerState>>) {
+    if cfg!(test) {
+        return;
+    }
+    let db_path = state.lock().unwrap().db_path.clone();
+    let _ = thread::Builder::new()
+        .name("chat-projection-backfill".to_owned())
+        .spawn(move || {
+            // Let startup's own reads go first.
+            thread::sleep(Duration::from_secs(3));
+            if let Err(err) = crate::projection_index::clear_abandoned_builds(&db_path) {
+                warn!(%err, "could not clear abandoned chat projection builds");
+            }
+            let threads = (|| -> Result<Vec<i64>> {
+                let conn = rusqlite::Connection::open(&db_path)?;
+                crate::storage::migrate_workspace_db(&conn)?;
+                let mut stmt = conn.prepare(
+                    "SELECT id FROM chat_threads ORDER BY updated_at DESC, id DESC LIMIT ?1",
+                )?;
+                let ids = stmt
+                    .query_map([CHAT_PROJECTION_BACKFILL_THREADS as i64], |row| row.get(0))?
+                    .collect::<rusqlite::Result<Vec<i64>>>()?;
+                Ok(ids)
+            })();
+            match threads {
+                Ok(threads) => {
+                    for thread_id in threads {
+                        crate::projection_index::schedule_rebuild(&db_path, thread_id);
+                    }
+                }
+                Err(err) => warn!(%err, "could not list chats to index"),
+            }
+        });
 }
 
 fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) -> ArchcarResponse {
@@ -1640,6 +1695,11 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
         }
         ArchcarRequest::GetChatProjection { thread_id, limit } => {
             let db_path = state.lock().unwrap().db_path.clone();
+            if let Some(limit) = limit {
+                if let Some(response) = indexed_chat_projection(&db_path, thread_id, limit) {
+                    return response;
+                }
+            }
             let projections = crate::projection_cache::cache_for(&db_path);
             // Served from the cache when the thread is held; `load` only runs
             // on a miss, so the common case touches neither SQLite nor the JSON
@@ -6775,6 +6835,9 @@ fn ensure_default_session(
             ),
         };
     }
+    stop_failed_sessions(state, |snapshot| {
+        snapshot.workspace == workspace && snapshot.kind == kind
+    });
     let mut guard = state.lock().unwrap();
     if let Some((session_id, thread_id, pid, ready)) = guard
         .sessions
@@ -6783,7 +6846,8 @@ fn ensure_default_session(
             let snapshot = handle.snapshot.lock().ok()?.clone();
             (snapshot.workspace == workspace
                 && snapshot.kind == kind
-                && snapshot.status == crate::workspace::ProcessStatus::Running)
+                && snapshot.status == crate::workspace::ProcessStatus::Running
+                && snapshot.runtime_state != AgentSessionState::Failed)
                 .then_some((
                     snapshot.session_id,
                     snapshot.thread_id,
@@ -6901,6 +6965,40 @@ fn default_queue_key(workspace: &str, kind: SessionKind) -> String {
     format!("{workspace}\0{}", kind.as_str())
 }
 
+/// Stop live sessions whose loop marked itself failed (an input it could not
+/// persist, say). The process is still running, but the session refuses every
+/// send; handing it back from an ensure request wedged the chat until the
+/// process died. Each is stopped, and the stop confirmed, before the caller
+/// goes on to spawn a working one -- so neither the caller nor a client
+/// waiting for "the running session" can pick the failed one up again.
+///
+/// Takes the state lock itself; call it without holding the lock.
+fn stop_failed_sessions(
+    state: &Arc<Mutex<ServerState>>,
+    matches: impl Fn(&crate::archcar::session::SessionSnapshot) -> bool,
+) {
+    let failed = {
+        let guard = state.lock().unwrap();
+        guard
+            .sessions
+            .values()
+            .filter_map(|handle| {
+                let snapshot = handle.snapshot.lock().ok()?;
+                (snapshot.status == crate::workspace::ProcessStatus::Running
+                    && snapshot.runtime_state == AgentSessionState::Failed
+                    && matches(&snapshot))
+                .then_some(snapshot.session_id)
+            })
+            .collect::<Vec<_>>()
+    };
+    for session_id in failed {
+        warn!(session_id, "archcar is replacing a failed session");
+        if let ArchcarResponse::Error { message } = kill_session(state, session_id) {
+            warn!(session_id, %message, "archcar could not stop a failed session");
+        }
+    }
+}
+
 fn ensure_chat_thread_session(
     state: &Arc<Mutex<ServerState>>,
     workspace: String,
@@ -6916,6 +7014,9 @@ fn ensure_chat_thread_session(
             ),
         };
     }
+    stop_failed_sessions(state, |snapshot| {
+        snapshot.workspace == workspace && snapshot.kind == kind && snapshot.thread_id == thread_id
+    });
     let mut guard = state.lock().unwrap();
     let db_path = guard.db_path.clone();
     let logs_dir = guard.logs_dir.clone();
@@ -6927,7 +7028,8 @@ fn ensure_chat_thread_session(
             (snapshot.workspace == workspace
                 && snapshot.kind == kind
                 && snapshot.thread_id == thread_id
-                && snapshot.status == crate::workspace::ProcessStatus::Running)
+                && snapshot.status == crate::workspace::ProcessStatus::Running
+                && snapshot.runtime_state != AgentSessionState::Failed)
                 .then_some((snapshot.session_id, snapshot.pid, snapshot.ready))
         })
         .max_by_key(|(session_id, _, _)| *session_id)
@@ -7110,6 +7212,7 @@ fn restore_workspace_session_from_store(
                 if snapshot.workspace != workspace
                     || snapshot.kind != kind
                     || snapshot.status != crate::workspace::ProcessStatus::Running
+                    || snapshot.runtime_state == AgentSessionState::Failed
                 {
                     continue;
                 }
@@ -7208,6 +7311,7 @@ fn restore_thread_session_from_store(
                     || snapshot.kind != kind
                     || snapshot.thread_id != thread_id
                     || snapshot.status != crate::workspace::ProcessStatus::Running
+                    || snapshot.runtime_state == AgentSessionState::Failed
                 {
                     continue;
                 }
@@ -11626,6 +11730,101 @@ exit 1
     }
 
     #[test]
+    fn ensure_chat_thread_session_replaces_a_failed_session() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo_path = init_repo(temp.path().join("demo"));
+        let db_path = temp.path().join("state.db");
+        let workspace_parent = temp.path().join("workspaces/demo");
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo_path,
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(workspace_parent),
+            })
+            .unwrap();
+        let store = WorkspaceStore::open(&db_path).unwrap();
+        store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        let requested_thread = store
+            .create_chat_thread("berlin", "codex", "Codex Chat 2", None)
+            .unwrap();
+        let snapshot = crate::archcar::session::SessionSnapshot {
+            session_id: 9,
+            thread_id: requested_thread.id,
+            workspace: "berlin".to_owned(),
+            kind: SessionKind::CODEX,
+            pid: 12345,
+            status: crate::workspace::ProcessStatus::Running,
+            runtime_state: crate::session_state::AgentSessionState::Failed,
+            ready: true,
+            capabilities: None,
+            screen: String::new(),
+            turns: Default::default(),
+        };
+        let (command_tx, command_rx) = mpsc::channel();
+        // Stands in for the session loop: answers the stop.
+        let killed = std::thread::spawn(move || match command_rx.recv() {
+            Ok(crate::archcar::session::SessionCommand::Kill(Some(reply))) => {
+                let _ = reply.send(Err("stopped by the test".to_owned()));
+                true
+            }
+            _ => false,
+        });
+        let mut sessions = HashMap::new();
+        sessions.insert(
+            snapshot.session_id,
+            crate::archcar::session::SessionHandle {
+                snapshot: Arc::new(Mutex::new(snapshot)),
+                command_tx,
+            },
+        );
+        let state = Arc::new(Mutex::new(ServerState {
+            db_path,
+            logs_dir: temp.path().join("logs"),
+            shutting_down: false,
+            spawning_pids: HashSet::new(),
+            queued_defaults: HashSet::new(),
+            queued_threads: HashSet::new(),
+            draining_threads: HashSet::new(),
+            drain_reruns: HashSet::new(),
+            sessions,
+            subscribers: Vec::new(),
+            remote_listen: None,
+            git_facts: Arc::new(GitFactCache::default()),
+            attention_cache: None,
+            attention_generation: 0,
+            attention_sweep: None,
+        }));
+
+        let response = ensure_chat_thread_session(
+            &state,
+            "berlin".to_owned(),
+            requested_thread.id,
+            SessionKind::CODEX,
+            crate::workspace::SessionHarnessOptions::default(),
+        );
+
+        assert_eq!(
+            response,
+            ArchcarResponse::SessionSpawnQueued {
+                workspace: "berlin".to_owned(),
+                kind: SessionKind::CODEX,
+            }
+        );
+        // The failed session is stopped rather than handed back.
+        assert!(killed.join().unwrap());
+    }
+
+    #[test]
     fn auto_send_rejects_not_ready_managed_session_before_enqueue() {
         let snapshot = crate::archcar::session::SessionSnapshot {
             session_id: 9,
@@ -15021,11 +15220,11 @@ default = true
             item("cycle-b", Some("cycle-a"), ProjectionRenderClass::ToolCard),
         ];
 
-        let protocol: Vec<ArchcarProjectionItem> =
+        let protocol: Vec<crate::archcar::protocol::ArchcarProjectionItem> =
             crate::provider_projection::drop_echoed_user_messages(items.clone())
                 .into_iter()
                 .filter(provider_projection_item_is_relevant_chat_event)
-                .map(|item| ArchcarProjectionItem {
+                .map(|item| crate::archcar::protocol::ArchcarProjectionItem {
                     id: item.id,
                     sequence: item.sequence,
                     render_class: item.render_class.as_str().to_owned(),

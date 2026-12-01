@@ -3240,10 +3240,27 @@ fn run_codex_app_server_session_loop(
                         match durable_thread_is_first_user_turn(&db_path, started.thread_id) {
                             Ok(first_turn) => first_turn,
                             Err(err) => {
+                                // A direct send has no queue claim to restore,
+                                // so put its text back on the chat's queue
+                                // rather than drop it.
+                                let requeued = requeue_failed_direct_input(
+                                    &db_path,
+                                    &event_tx,
+                                    &started,
+                                    queued_handoff.as_ref(),
+                                    &kind,
+                                    visible_input.as_deref().unwrap_or(&input),
+                                );
                                 requeue_failed_queued_handoff(&db_path, &event_tx, queued_handoff);
                                 answer_input_write(
                                     &ack,
-                                    Err(format!("Could not prepare Codex input history: {err:#}")),
+                                    if requeued {
+                                        Ok(InputWriteOutcome::QueuedForNextSession)
+                                    } else {
+                                        Err(format!(
+                                            "Could not prepare Codex input history: {err:#}"
+                                        ))
+                                    },
                                 );
                                 mark_provider_session_failed(
                                     &runtime_store,
@@ -3300,10 +3317,25 @@ fn run_codex_app_server_session_loop(
                         delivery,
                         connection.native_thread_id.clone(),
                     ) {
+                        // Without this a direct send whose input row could not
+                        // be written (the database busy past its timeout) was
+                        // acknowledged to nobody and silently lost.
+                        let requeued = requeue_failed_direct_input(
+                            &db_path,
+                            &event_tx,
+                            &started,
+                            queued_handoff.as_ref(),
+                            &kind,
+                            &persisted_input,
+                        );
                         requeue_failed_queued_handoff(&db_path, &event_tx, queued_handoff);
                         answer_input_write(
                             &ack,
-                            Err(format!("Codex input persistence failed: {err:#}")),
+                            if requeued {
+                                Ok(InputWriteOutcome::QueuedForNextSession)
+                            } else {
+                                Err(format!("Codex input persistence failed: {err:#}"))
+                            },
                         );
                         mark_provider_session_failed(
                             &runtime_store,

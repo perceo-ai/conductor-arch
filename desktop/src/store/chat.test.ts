@@ -167,3 +167,60 @@ describe("chatStore approval mode", () => {
     expect(chatStore.slice(7).approvalMode).toBe(false);
   });
 });
+
+describe("chatStore keyed list refresh", () => {
+  function row(id: string, body: string, extra: Record<string, unknown> = {}) {
+    return {
+      id,
+      sequence: 0,
+      render_class: "command_card",
+      role_label: "assistant",
+      title: id,
+      body,
+      status: "complete",
+      stream_state: "complete",
+      ...extra,
+    };
+  }
+
+  it("updates a changed row in place and keeps every row's identity", async () => {
+    const { chatStore } = await freshChatStore();
+    chatStore.setProjection(1, [row("a", "1"), row("b", "2")]);
+    const before = [...chatStore.slice(1).projection];
+    chatStore.setProjection(1, [row("a", "1"), row("b", "2 more")]);
+    const after = chatStore.slice(1).projection;
+    expect(after.map((r) => r.body)).toEqual(["1", "2 more"]);
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+  });
+
+  it("appends new rows and drops fields a row no longer carries", async () => {
+    const { chatStore } = await freshChatStore();
+    chatStore.setProjection(1, [row("a", "1", { parent_id: "p" })]);
+    chatStore.setProjection(1, [row("a", "1"), row("b", "2")]);
+    const after = chatStore.slice(1).projection;
+    expect(after.map((r) => r.id)).toEqual(["a", "b"]);
+    expect(after[0].parent_id).toBeUndefined();
+  });
+
+  it("falls back to a full reconcile when rows were removed or reordered", async () => {
+    const { chatStore } = await freshChatStore();
+    chatStore.setProjection(1, [row("a", "1"), row("b", "2"), row("c", "3")]);
+    chatStore.setProjection(1, [row("b", "2"), row("c", "3"), row("d", "4")]);
+    expect(chatStore.slice(1).projection.map((r) => r.id)).toEqual(["b", "c", "d"]);
+    chatStore.setProjection(1, [row("c", "3")]);
+    expect(chatStore.slice(1).projection.map((r) => r.id)).toEqual(["c"]);
+  });
+
+  it("refreshes snapshot messages through the same path", async () => {
+    const { chatStore } = await freshChatStore();
+    const message = (id: number, content: string) => ({ id, role: "assistant", content, source: "x" });
+    chatStore.applySnapshot({ ...emptySnapshot(3), messages: [message(1, "a")] });
+    const first = chatStore.slice(3).messages[0];
+    chatStore.applySnapshot({ ...emptySnapshot(3), messages: [message(1, "a"), message(2, "b")] });
+    expect(chatStore.slice(3).messages.map((m) => m.content)).toEqual(["a", "b"]);
+    expect(chatStore.slice(3).messages[0]).toBe(first);
+    chatStore.applySnapshot({ ...emptySnapshot(3), messages: [message(2, "b")] });
+    expect(chatStore.slice(3).messages.map((m) => m.id)).toEqual([2]);
+  });
+});

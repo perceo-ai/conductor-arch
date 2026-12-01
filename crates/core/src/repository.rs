@@ -34,15 +34,46 @@ pub struct RepositoryStore {
     conn: Connection,
 }
 
+/// `git remote get-url`, remembered until the repository's `.git/config`
+/// changes.
+///
+/// The inventory asks for every repository's remote on every snapshot, and
+/// the desktop takes a snapshot at startup and on every refresh: one git
+/// subprocess per repository each time, most of the snapshot's cost, for an
+/// answer that only changes when the config file does. A repository whose
+/// config cannot be stat'ed (a `.git` file pointing elsewhere) is not cached.
+fn cached_repository_remote_url(root_path: &Path, remote_name: &str) -> Option<String> {
+    type Key = (std::path::PathBuf, String);
+    type Entry = (std::time::SystemTime, Option<String>);
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<Key, Entry>>> =
+        std::sync::OnceLock::new();
+    let Some(modified) = std::fs::metadata(root_path.join(".git").join("config"))
+        .and_then(|meta| meta.modified())
+        .ok()
+    else {
+        return crate::workspace::repository_remote_url(root_path, remote_name);
+    };
+    let cache = CACHE.get_or_init(Default::default);
+    let key = (root_path.to_path_buf(), remote_name.to_owned());
+    if let Some((seen, url)) = cache.lock().ok().and_then(|cache| cache.get(&key).cloned()) {
+        if seen == modified {
+            return url;
+        }
+    }
+    let url = crate::workspace::repository_remote_url(root_path, remote_name);
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(key, (modified, url.clone()));
+    }
+    url
+}
+
 pub(crate) fn repository_remote_urls(remotes: &[(&Path, &str)]) -> Vec<Option<String>> {
     let mut urls = Vec::with_capacity(remotes.len());
     for batch in remotes.chunks(8) {
         std::thread::scope(|scope| {
             let handles: Vec<_> = batch
                 .iter()
-                .map(|&(path, name)| {
-                    scope.spawn(move || crate::workspace::repository_remote_url(path, name))
-                })
+                .map(|&(path, name)| scope.spawn(move || cached_repository_remote_url(path, name)))
                 .collect();
             urls.extend(handles.into_iter().map(|handle| handle.join().unwrap()));
         });
@@ -363,6 +394,35 @@ fn timestamp() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cached_remote_urls_follow_a_changed_git_config() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path();
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        };
+        git(&["init", "-q"]);
+        assert_eq!(super::cached_repository_remote_url(repo, "origin"), None);
+        git(&["remote", "add", "origin", "https://example.com/one.git"]);
+        assert_eq!(
+            super::cached_repository_remote_url(repo, "origin").as_deref(),
+            Some("https://example.com/one.git")
+        );
+        // Same mtime granularity guard: make sure the rewrite lands later.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        git(&["remote", "set-url", "origin", "https://example.com/two.git"]);
+        assert_eq!(
+            super::cached_repository_remote_url(repo, "origin").as_deref(),
+            Some("https://example.com/two.git")
+        );
+    }
+
     use super::*;
     use std::fs;
 

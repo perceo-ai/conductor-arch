@@ -352,6 +352,16 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_provider_events_process
           ON provider_events(process_id, received_sequence, id);
 
+        -- Every event write allocates `MAX(received_sequence) + 1`; this makes
+        -- that a single index probe instead of a walk under the write lock.
+        CREATE INDEX IF NOT EXISTS idx_provider_events_received_sequence
+          ON provider_events(received_sequence);
+        -- `MAX(timeline_seq) ... WHERE workspace_id = ?` runs on every summary
+        -- refresh, and the Changes tab filters by workspace: both walked the
+        -- whole table (~140 ms warm on a real database).
+        CREATE INDEX IF NOT EXISTS idx_provider_events_workspace_timeline
+          ON provider_events(workspace_id, timeline_seq);
+
         CREATE TABLE IF NOT EXISTS provider_inputs (
           id TEXT PRIMARY KEY,
           provider TEXT NOT NULL,
@@ -604,6 +614,7 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         );
         ",
     )?;
+    conn.execute_batch(crate::projection_index::SCHEMA)?;
     // Discovery is a toy; it does not get to fail opening the database. A miss
     // here is retried on the next open.
     remove_chat_events_exact_unique_constraint(conn)?;

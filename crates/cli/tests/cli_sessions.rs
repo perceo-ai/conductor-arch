@@ -2643,6 +2643,157 @@ fn cli_session_queued_send_dropped_before_the_turn_starts_resolves_to_failed() {
     wait_for_session_exit(temp.path(), session_id);
 }
 
+/// Failure this guards: a direct send to an idle ("finished") Codex session
+/// whose loop could not prepare or persist the input -- under write load,
+/// "database is locked" after the busy timeout -- was acknowledged to nobody
+/// and lost: no turn started and nothing was queued. The loop also marked the
+/// session failed while its process lived on, and every later send for the
+/// thread was handed that failed session back and refused. The message must
+/// go to the head of the thread's queue, and the next send must replace the
+/// failed session and deliver both.
+#[cfg(unix)]
+#[test]
+fn cli_session_direct_send_the_loop_cannot_take_is_queued_and_delivered_by_a_fresh_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo_path = init_repo(temp.path().join("demo"));
+    let workspace_parent = temp.path().join("workspaces/demo");
+    let fake_codex = temp.path().join("fake-held-codex");
+    let provider_inputs = temp.path().join("provider-inputs.txt");
+    let release = temp.path().join("release-turn");
+    let force_error = temp.path().join("force-first-turn-check-error");
+    let fake_home = temp.path().join("home");
+    write_fake_held_codex(&fake_codex).unwrap();
+    let _archcar = ArchcarDaemon::start(
+        temp.path(),
+        &[
+            ("HOME", &fake_home),
+            ("USERPROFILE", &fake_home),
+            ("ARCHDUCTOR_CAPTURE_PATH", &provider_inputs),
+            ("ARCHDUCTOR_RELEASE_PATH", &release),
+            (
+                "ARCHDUCTOR_TEST_FORCE_FIRST_TURN_CHECK_ERROR_PATH",
+                &force_error,
+            ),
+        ],
+    );
+    let app = || app_with_home(temp.path(), &fake_home);
+
+    app()
+        .args([
+            "repo",
+            "add",
+            repo_path.to_str().unwrap(),
+            "--name",
+            "demo",
+            "--default-branch",
+            "main",
+            "--workspace-parent",
+            workspace_parent.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    app()
+        .args([
+            "workspace",
+            "create",
+            "demo",
+            "--name",
+            "berlin",
+            "--branch",
+            "lc/berlin",
+            "--base",
+            "main",
+        ])
+        .assert()
+        .success();
+    fs::write(
+        repo_path.join(".archductor/settings.local.toml"),
+        format!(
+            "codex_executable_path = {:?}\n",
+            fake_codex.to_string_lossy()
+        ),
+    )
+    .unwrap();
+
+    app()
+        .args([
+            "session",
+            "send",
+            "berlin",
+            "--kind",
+            "codex",
+            "--timeout-ms",
+            "5000",
+            "Start the long task",
+        ])
+        .assert()
+        .success();
+    wait_for_file_lines_through_stalls(&provider_inputs, 1);
+    fs::write(release.with_extension("1"), "").unwrap();
+    wait_for_session_state(&app, "berlin", "finished", "working");
+
+    // The idle session's loop now fails to take a direct send.
+    fs::write(&force_error, "").unwrap();
+    app()
+        .args([
+            "session",
+            "send",
+            "berlin",
+            "--timeout-ms",
+            "5000",
+            "Then the second task",
+        ])
+        .assert()
+        .success()
+        .stdout(contains("so it is queued"));
+    let store = WorkspaceStore::open(app_database_path(temp.path())).unwrap();
+    let failed_session = store.list_sessions("berlin").unwrap()[0].id;
+    let thread_id = store.list_sessions("berlin").unwrap()[0]
+        .chat_thread_id
+        .unwrap();
+    app()
+        .args(["archcar", "queue", "list", &thread_id.to_string()])
+        .assert()
+        .success()
+        .stdout(contains("Then the second task"));
+
+    // With the fault gone, the next send replaces the failed session, which
+    // delivers the queued message.
+    fs::remove_file(&force_error).unwrap();
+    app()
+        .args([
+            "session",
+            "send",
+            "berlin",
+            "--kind",
+            "codex",
+            "--timeout-ms",
+            "5000",
+            "And the third",
+        ])
+        .assert()
+        .success();
+    wait_for_file_lines_through_stalls(&provider_inputs, 2);
+    let delivered = fs::read_to_string(&provider_inputs).unwrap();
+    assert!(
+        delivered
+            .lines()
+            .nth(1)
+            .unwrap()
+            .contains("Then the second task"),
+        "{delivered}"
+    );
+    let sessions = WorkspaceStore::open(app_database_path(temp.path()))
+        .unwrap()
+        .list_sessions("berlin")
+        .unwrap();
+    assert!(
+        sessions.iter().any(|session| session.id != failed_session),
+        "a fresh session took over"
+    );
+    kill_berlin_session(&app, temp.path());
+}
+
 /// Failure this guards: the daemon takes a queued message off the queue
 /// before the session loop writes it to the provider. When the loop then
 /// failed the handoff, the session was marked failed but the message was

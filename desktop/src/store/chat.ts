@@ -1,4 +1,5 @@
-import { createStore, produce, reconcile } from "solid-js/store";
+import { batch } from "solid-js";
+import { createStore, produce, reconcile, unwrap } from "solid-js/store";
 import type {
   ArchcarMessage,
   ArchcarProjectionItem,
@@ -114,41 +115,51 @@ export const chatStore = {
       chat[snap.thread_id]?.messages ?? [],
       snap.messages,
     );
-    setChat(
-      snap.thread_id,
-      reconcile(
-        {
-          messages: snap.messages,
-          pendingMessages,
-          projection: chat[snap.thread_id]?.projection ?? [],
-          projectionTotal: chat[snap.thread_id]?.projectionTotal ?? 0,
-          projectionActiveSubagents: chat[snap.thread_id]?.projectionActiveSubagents,
-          projectionLeadingUserTurn: chat[snap.thread_id]?.projectionLeadingUserTurn ?? false,
-          queue: snap.queued_inputs,
-          session: snap.live_session
-            ? {
-                session_id: snap.live_session.session_id,
-                status: snap.live_session.status,
-                runtime_state: snap.live_session.runtime_state,
-                ready: snap.live_session.ready,
-              }
-            : null,
-          phase: chat[snap.thread_id]?.phase ?? { kind: "ready" },
-          completedTurnAttention: chat[snap.thread_id]?.completedTurnAttention ?? false,
-          planMode: chat[snap.thread_id]?.planMode ?? false,
-          planPath: chat[snap.thread_id]?.planPath ?? null,
-          approvalMode: (snap.approval_mode ?? null) !== null,
-        },
-        { key: "id", merge: false },
-      ),
-    );
+    // The message list goes through the keyed fast path; the rest of the
+    // slice is small and reconciled whole. One batch, so a pending bubble is
+    // never retired a frame before its persisted message appears.
+    batch(() => {
+      setChat(
+        snap.thread_id,
+        reconcile(
+          {
+            messages: chat[snap.thread_id].messages,
+            pendingMessages,
+            projection: chat[snap.thread_id]?.projection ?? [],
+            projectionTotal: chat[snap.thread_id]?.projectionTotal ?? 0,
+            projectionActiveSubagents: chat[snap.thread_id]?.projectionActiveSubagents,
+            projectionLeadingUserTurn: chat[snap.thread_id]?.projectionLeadingUserTurn ?? false,
+            queue: snap.queued_inputs,
+            session: snap.live_session
+              ? {
+                  session_id: snap.live_session.session_id,
+                  status: snap.live_session.status,
+                  runtime_state: snap.live_session.runtime_state,
+                  ready: snap.live_session.ready,
+                }
+              : null,
+            phase: chat[snap.thread_id]?.phase ?? { kind: "ready" },
+            completedTurnAttention: chat[snap.thread_id]?.completedTurnAttention ?? false,
+            planMode: chat[snap.thread_id]?.planMode ?? false,
+            planPath: chat[snap.thread_id]?.planPath ?? null,
+            approvalMode: (snap.approval_mode ?? null) !== null,
+          },
+          { key: "id", merge: false },
+        ),
+      );
+      if (!patchKeyedList(snap.thread_id, "messages", snap.messages)) {
+        setChat(snap.thread_id, "messages", reconcile(snap.messages, { key: "id", merge: false }));
+      }
+    });
     recordUpdate(`chat.snapshot.${snap.thread_id}`);
   },
 
   /** Reconcile just the message list (keyed by id → only new/changed rows render). */
   setMessages(threadId: number, messages: ArchcarMessage[]) {
     ensure(threadId);
-    setChat(threadId, "messages", reconcile(messages, { key: "id", merge: true }));
+    if (!patchKeyedList(threadId, "messages", messages)) {
+      setChat(threadId, "messages", reconcile(messages, { key: "id", merge: true }));
+    }
     recordUpdate(`chat.messages.${threadId}`);
   },
 
@@ -160,7 +171,9 @@ export const chatStore = {
    */
   setProjection(threadId: number, items: ArchcarProjectionItem[], total?: number, activeSubagents?: number, leadingUserTurn?: boolean) {
     ensure(threadId);
-    setChat(threadId, "projection", reconcile(items, { key: "id", merge: true }));
+    if (!patchKeyedList(threadId, "projection", items)) {
+      setChat(threadId, "projection", reconcile(items, { key: "id", merge: true }));
+    }
     if (total != null) setChat(threadId, "projectionTotal", total);
     setChat(threadId, "projectionActiveSubagents", activeSubagents);
     setChat(threadId, "projectionLeadingUserTurn", leadingUserTurn ?? false);
@@ -253,6 +266,63 @@ export const chatStore = {
     recordUpdate(`chat.optimisticRemove.${threadId}`);
   },
 };
+
+/**
+ * Fast path for the streaming shape of a refresh: the same rows in the same
+ * order, with maybe a few changed in place and maybe new ones appended.
+ *
+ * `reconcile` over the whole list gets the same result, but it walks every row
+ * through the store proxy to find that out — 3,000 rows cost ~5.7ms per tick,
+ * and a streaming turn ticks four times a second for every open chat. Comparing
+ * the raw rows is ~10x cheaper, and only the rows that differ are written, so
+ * the DOM work is unchanged. Anything else (a row removed, reordered, or a
+ * window that slid) returns false and the caller reconciles the whole list.
+ */
+function patchKeyedList<K extends "projection" | "messages">(
+  threadId: number,
+  key: K,
+  next: ChatSlice[K],
+): boolean {
+  const prev = unwrap(chat[threadId])[key] as readonly { id: string | number }[];
+  const rows = next as readonly { id: string | number }[];
+  if (prev.length === 0 || rows.length < prev.length) return false;
+  for (let i = 0; i < prev.length; i += 1) {
+    if (prev[i].id !== rows[i].id) return false;
+  }
+  // Writes go through an untyped setter: the path is generic over the two
+  // keyed lists, which Solid's setter overloads cannot express.
+  const set = setChat as unknown as (...path: unknown[]) => void;
+  batch(() => {
+    for (let i = 0; i < prev.length; i += 1) {
+      if (!plainEqual(prev[i], rows[i])) {
+        set(threadId, key, i, reconcile(rows[i], { key: "id", merge: true }));
+      }
+    }
+    if (rows.length > prev.length) {
+      const appended = rows.slice(prev.length);
+      set(threadId, key, produce((list: unknown[]) => void list.push(...appended)));
+    }
+  });
+  return true;
+}
+
+/** Structural equality for JSON-shaped RPC data. */
+function plainEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) if (!plainEqual(a[i], b[i])) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const ak = Object.keys(a);
+  if (ak.length !== Object.keys(b).length) return false;
+  for (const k of ak) {
+    if (!plainEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])) return false;
+  }
+  return true;
+}
 
 function retirePersistedPendingMessages(
   pending: ArchcarMessage[],
