@@ -1,11 +1,13 @@
 use std::fs::{self, OpenOptions};
+#[cfg(unix)]
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+#[cfg(unix)]
 use archductor_core::archcar::handoff;
-use archductor_core::archcar::server::{
-    reconcile_managed_sessions_on_startup, wait_for_endpoint_release, ArchcarServer,
-};
+#[cfg(unix)]
+use archductor_core::archcar::server::wait_for_endpoint_release;
+use archductor_core::archcar::server::{reconcile_managed_sessions_on_startup, ArchcarServer};
 use archductor_core::paths::AppPaths;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::filter::LevelFilter;
@@ -33,6 +35,7 @@ fn main() -> Result<()> {
     }
     let paths = AppPaths::from_env();
     let _log_guard = init_logger(&paths)?;
+    #[cfg(unix)]
     wait_for_endpoint_if_service_managed(&paths);
     reconcile_managed_sessions_on_startup(&paths)?;
     let server = ArchcarServer::bind(paths)?;
@@ -43,7 +46,9 @@ fn main() -> Result<()> {
 /// endpoint (typically one a client spawned while this service was
 /// restarting): wait for it to go away instead of exiting into a restart loop.
 /// Before session reconciliation, so this daemon does not touch the sessions
-/// the live one is running.
+/// the live one is running. Unix only: Windows' scheduled task is not a
+/// service manager that restarts archcar on its own.
+#[cfg(unix)]
 fn wait_for_endpoint_if_service_managed(paths: &AppPaths) {
     // An in-place restart hands over its own listener; that is not a rival.
     if std::env::var_os(handoff::LOCAL_FD_ENV).is_some()
