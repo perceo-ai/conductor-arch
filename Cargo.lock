@@ -112,6 +112,7 @@ dependencies = [
  "uuid",
  "vt100",
  "walkdir",
+ "windows-sys",
 ]
 
 [[package]]

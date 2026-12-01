@@ -2666,13 +2666,16 @@ impl WorkspaceStore {
                 row_to_process,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut still_running = Vec::new();
         for process in processes {
-            stop_process(process.pid)?;
-            if process_alive(process.pid) {
-                still_running.push(process);
-                continue;
-            }
+            stop_process(process.pid).with_context(|| {
+                format!(
+                    "stop {} process #{} (pid {}) in workspace {}",
+                    process.kind.as_str(),
+                    process.id,
+                    process.pid,
+                    workspace.name
+                )
+            })?;
             let now = timestamp();
             self.conn.execute(
                 "UPDATE processes SET status = ?1, ended_at = ?2, exit_code = ?3 WHERE id = ?4",
@@ -2689,29 +2692,6 @@ impl WorkspaceStore {
                 "session.stopped",
                 &format!("Stopped session process #{}", process.id),
             )?;
-        }
-        if !still_running.is_empty() {
-            let named = still_running
-                .iter()
-                .map(|process| {
-                    format!(
-                        "{} process #{} (pid {})",
-                        process.kind.as_str(),
-                        process.id,
-                        process.pid
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            let pids = still_running
-                .iter()
-                .map(|process| process.pid.to_string())
-                .collect::<Vec<_>>()
-                .join(" ");
-            anyhow::bail!(
-                "could not stop {named} in workspace {}; stop it with `kill -9 {pids}` and retry",
-                workspace.name
-            );
         }
         Ok(())
     }
@@ -14110,79 +14090,26 @@ fn workspace_port_ranges_overlap(
     left_start <= right_end && right_start <= left_end
 }
 
-#[cfg(unix)]
-fn process_group_matches_pid(pid: u32) -> bool {
-    Command::new("ps")
-        .args(["-o", "pgid=", "-p", &pid.to_string()])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .and_then(|stdout| stdout.trim().parse::<u32>().ok())
-        .map(|pgid| pgid == pid)
-        .unwrap_or(false)
+#[cfg(any(unix, windows))]
+fn stop_process(pid: u32) -> Result<()> {
+    let report = crate::platform::kill_process_tree(pid, Duration::from_secs(3));
+    stop_process_result(pid, report)
 }
 
-#[cfg(unix)]
-fn stop_process(pid: u32) -> Result<()> {
-    // Try SIGTERM to the process group only when the child owns a distinct group.
-    let group_ok = if process_group_matches_pid(pid) {
-        crate::platform::signal_process_group(pid, "-TERM").context("run kill")?
-    } else {
-        false
-    };
-    if !group_ok {
-        let _ = Command::new("kill")
-            .arg("-TERM")
-            .arg(pid.to_string())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+#[cfg(any(unix, windows))]
+fn stop_process_result(pid: u32, report: crate::platform::TreeKillReport) -> Result<()> {
+    if !report.survivors.is_empty() {
+        warn!(
+            pid,
+            survivors = ?report.survivors,
+            "process tree termination incomplete"
+        );
     }
-
-    // Give the process up to 3 seconds to exit gracefully.
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while std::time::Instant::now() < deadline {
-        if !process_alive(pid) {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-
-    // Still alive — send SIGKILL to process group, then process.
-    if process_alive(pid) {
-        if process_group_matches_pid(pid) {
-            let _ = crate::platform::signal_process_group(pid, "-KILL");
-        }
-        std::thread::sleep(Duration::from_millis(200));
-        let _ = Command::new("kill")
-            .arg("-KILL")
-            .arg(pid.to_string())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-
-    Ok(())
-}
-
-#[cfg(windows)]
-fn stop_process(pid: u32) -> Result<()> {
-    let _ = crate::platform::terminate_process_tree(pid, false)
-        .with_context(|| format!("stop process tree {pid}"))?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while std::time::Instant::now() < deadline {
-        if !process_alive(pid) {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    if process_alive(pid) {
-        let _ = crate::platform::terminate_process_tree(pid, true)
-            .with_context(|| format!("force stop process tree {pid}"))?;
-    }
+    anyhow::ensure!(
+        report.survivors.is_empty(),
+        "process tree {pid} has surviving or unverified processes: {:?}",
+        report.survivors
+    );
     Ok(())
 }
 
@@ -14523,6 +14450,23 @@ pub(crate) mod tests {
     use std::fs;
     use std::path::Path;
     use std::process::{Command, Stdio};
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn stop_process_rejects_any_surviving_process() {
+        for survivors in [vec![100], vec![101], vec![100, 101]] {
+            let report = crate::platform::TreeKillReport {
+                signalled: vec![100, 101],
+                survivors: survivors.clone(),
+                forced: true,
+            };
+            let error = stop_process_result(100, report).unwrap_err();
+            for survivor in survivors {
+                assert!(error.to_string().contains(&survivor.to_string()));
+            }
+        }
+        assert!(stop_process_result(100, crate::platform::TreeKillReport::default()).is_ok());
+    }
 
     #[test]
     fn start_times_agree_only_a_different_start_time_proves_pid_reuse() {
@@ -18239,6 +18183,9 @@ CUSTOM_VALUE = "from-settings"
             .record_session_process_for_thread("berlin", thread.id, &launch, exited_child_pid())
             .unwrap();
         store
+            .mark_session_process_exited(process.id, Some(0))
+            .unwrap();
+        store
             .append_pty_chunk(process.id, "stdout_pty", "raw codex output\n")
             .unwrap();
         store
@@ -18929,6 +18876,110 @@ CUSTOM_VALUE = "from-settings"
         assert_eq!(restored.status, "active");
         assert!(restored.archived_at.is_none());
         assert!(workspace.path.join("wip.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn archive_accepts_verified_zombie_when_later_pid_probe_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::process::CommandExt;
+
+        const FIXTURE_ENV: &str = "ARCHDUCTOR_TEST_ARCHIVE_ZOMBIE_FIXTURE";
+        if std::env::var_os(FIXTURE_ENV).is_none() {
+            let temp = tempfile::tempdir().unwrap();
+            let ps = temp.path().join("ps");
+            fs::write(
+                &ps,
+                "#!/bin/sh\nif [ \"$1\" = -o ] && [ \"$2\" = stat= ]; then exit 1; fi\nexec /bin/ps \"$@\"\n",
+            )
+            .unwrap();
+            fs::set_permissions(&ps, fs::Permissions::from_mode(0o755)).unwrap();
+            let path = std::env::join_paths(std::iter::once(temp.path().to_path_buf()).chain(
+                std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+            ))
+            .unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "workspace::tests::archive_accepts_verified_zombie_when_later_pid_probe_fails",
+                    "--nocapture",
+                ])
+                .env(FIXTURE_ENV, "1")
+                .env("PATH", path)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        struct UnreapedChild(std::process::Child);
+        impl Drop for UnreapedChild {
+            fn drop(&mut self) {
+                let _ = self.0.wait();
+            }
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let (store, workspace, _) = demo_store_with_workspace(temp.path());
+        let child = UnreapedChild(
+            Command::new("/bin/sh")
+                .args(["-c", "exit 0"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .process_group(0)
+                .spawn()
+                .unwrap(),
+        );
+        let pid = child.0.id();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let output = Command::new("/bin/ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+                .unwrap();
+            if output.status.success()
+                && String::from_utf8_lossy(&output.stdout)
+                    .trim_start()
+                    .starts_with('Z')
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "child did not become a zombie"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            process_alive(pid),
+            "the injected PID probe failure must read as alive"
+        );
+        let process = store
+            .record_process(RecordProcessInput {
+                kind: ProcessKind::Session,
+                workspace: &workspace,
+                chat_thread_id: None,
+                command: "exited fixture",
+                pid,
+                file_prefix: "session",
+                session: ProcessSessionMetadata {
+                    harness_metadata: None,
+                    resume_id: None,
+                },
+            })
+            .unwrap();
+        let archived = store.archive("berlin").unwrap();
+        assert_eq!(archived.status, "archived");
+        assert_eq!(
+            store.get_process_record(process.id).unwrap().status,
+            ProcessStatus::Stopped
+        );
     }
 
     #[test]

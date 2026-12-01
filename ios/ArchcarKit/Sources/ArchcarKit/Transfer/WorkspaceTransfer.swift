@@ -122,12 +122,16 @@ public enum WorkspaceTransfer {
                 "\(workspace) still has \(count) running: \(named). Nothing has been pushed and nothing has changed.")
         }
         for entry in live {
-            _ = try ok(await source.send("kill_session", ["session_id": .number(Double(entry.session))]))
+            let result = try ok(await source.send("kill_session", ["session_id": .number(Double(entry.session))]))
+            guard result.type == "session_killed", result["session_id"]?.int == entry.session,
+                  case .array(let survivors)? = result["survivors"] else {
+                throw Failure.refused("\(source.label) did not confirm session \(entry.session) stopped; update the source daemon and retry; nothing has been pushed")
+            }
+            if !survivors.isEmpty {
+                let pids = survivors.compactMap(\.int).map(String.init).joined(separator: ", ")
+                throw Failure.refused("session \(entry.session) still has running processes: \(pids); nothing has been pushed")
+            }
         }
-        for entry in live {
-            try await waitForSessionGone(source, entry.session, timing)
-        }
-
         // The chat that moves: the most recently touched live one.
         let moving = threads.max { updatedAt($0) < updatedAt($1) }
         var transcript: [JSONValue] = []
@@ -382,25 +386,6 @@ public enum WorkspaceTransfer {
             return
         }
         _ = try ok(committed)
-    }
-
-    static func waitForSessionGone(_ source: Endpoint, _ sessionID: Int64, _ timing: Timing) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now + timing.pollTimeout
-        while true {
-            let status = try await source.send("get_session_status", ["session_id": .number(Double(sessionID))])
-            if status.type == "error" { return }
-            if status.type == "session_status",
-               status["status"]?.string != "running"
-                || terminalStates.contains(status["runtime_state"]?.string ?? "")
-            {
-                return
-            }
-            if clock.now >= deadline {
-                throw Failure.refused("session \(sessionID) did not stop in time; nothing has been pushed")
-            }
-            try await Task.sleep(for: timing.pollInterval)
-        }
     }
 
     static func hasDeliveredTransferMessage(_ messages: [JSONValue]) -> Bool {
