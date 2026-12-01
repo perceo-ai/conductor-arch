@@ -32,8 +32,11 @@ paths and known rough edges.
 Store opens no longer repeatedly take a write lock for an already-complete
 timeline backfill. Desktop projections fetch the newest rows, expand on demand,
 and refresh open chats after focus or event-stream reconnect. The CLI supports
-the same projection window with `--limit`. Windowing reduces response size, but
-the daemon still processes the full cached projection before truncating it.
+the same projection window with `--limit`. Chat responses skip redacting raw
+payloads they do not expose and only convert retained rows to the wire format.
+Inventory resolves repository remote URLs concurrently in bounded batches.
+Exact timeline totals and merge rules still require scanning and projecting the
+whole history, so very large cold chats remain slower than their visible window.
 
 ## One ranked list of what needs you, across every project (2026-11-19)
 

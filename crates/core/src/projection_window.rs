@@ -21,40 +21,113 @@
 use std::collections::HashSet;
 
 use crate::archcar::protocol::ArchcarProjectionItem;
+use crate::provider_projection::ProviderProjectionItem;
+
+trait WindowItem {
+    fn id(&self) -> &str;
+    fn parent_id(&self) -> Option<&str>;
+    fn render_class(&self) -> &str;
+    fn status(&self) -> &str;
+    fn background_agent(&self) -> bool;
+}
+
+impl WindowItem for ArchcarProjectionItem {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn parent_id(&self) -> Option<&str> {
+        self.parent_id.as_deref()
+    }
+    fn render_class(&self) -> &str {
+        &self.render_class
+    }
+    fn status(&self) -> &str {
+        &self.status
+    }
+    fn background_agent(&self) -> bool {
+        self.background_agent
+    }
+}
+
+impl WindowItem for ProviderProjectionItem {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn parent_id(&self) -> Option<&str> {
+        self.parent_id.as_deref()
+    }
+    fn render_class(&self) -> &str {
+        self.render_class.as_str()
+    }
+    fn status(&self) -> &str {
+        self.status.as_str()
+    }
+    fn background_agent(&self) -> bool {
+        self.background_agent
+    }
+}
+
+pub(crate) fn window_provider_items(
+    items: Vec<ProviderProjectionItem>,
+    limit: Option<usize>,
+) -> (Vec<ProviderProjectionItem>, usize, usize, bool) {
+    let total = count_items(&items);
+    let active = count_active_subagents(&items);
+    let leading = limit
+        .map(|limit| has_leading_user_turn(&items, limit))
+        .unwrap_or(false);
+    let items = match limit {
+        Some(limit) => tail_items(items, limit),
+        None => items,
+    };
+    (items, total, active, leading)
+}
 
 /// Rows with no parent in the set — what the client draws as the timeline.
 ///
 /// A row whose `parent_id` names something absent is top-level here for the
 /// same reason it is there: nesting it under a card nobody has would hide it.
 pub fn count_top_level(items: &[ArchcarProjectionItem]) -> usize {
-    let ids: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
-    items.iter().filter(|item| !is_nested(item, &ids)).count()
+    count_items(items)
+}
+
+fn count_items<T: WindowItem>(items: &[T]) -> usize {
+    let ids: HashSet<&str> = items.iter().map(WindowItem::id).collect();
+    items.iter().filter(|item| !is_nested(*item, &ids)).count()
 }
 
 pub fn active_subagent_count(items: &[ArchcarProjectionItem]) -> usize {
+    count_active_subagents(items)
+}
+
+fn count_active_subagents<T: WindowItem>(items: &[T]) -> usize {
     items
         .iter()
         .filter(|item| {
-            item.status == "running"
-                && (item.background_agent
-                    || (item.render_class == "nested_transcript_card")
-                    || (item.render_class == "subagent_card"
-                        && item.parent_id.as_deref().unwrap_or_default().is_empty()))
+            item.status() == "running"
+                && (item.background_agent()
+                    || (item.render_class() == "nested_transcript_card")
+                    || (item.render_class() == "subagent_card"
+                        && item.parent_id().unwrap_or_default().is_empty()))
         })
         .count()
 }
 
 pub fn leading_user_turn(items: &[ArchcarProjectionItem], limit: usize) -> bool {
+    has_leading_user_turn(items, limit)
+}
+
+fn has_leading_user_turn<T: WindowItem>(items: &[T], limit: usize) -> bool {
     if limit == 0 {
         return false;
     }
-    let ids: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
-    let omitted = count_top_level(items).saturating_sub(limit);
+    let ids: HashSet<&str> = items.iter().map(WindowItem::id).collect();
+    let omitted = count_items(items).saturating_sub(limit);
     items
         .iter()
-        .filter(|item| !is_nested(item, &ids))
+        .filter(|item| !is_nested(*item, &ids))
         .take(omitted)
-        .any(|item| item.render_class == "user_chat")
+        .any(|item| item.render_class() == "user_chat")
 }
 
 /// The last `limit` top-level rows, with every row nested under them.
@@ -67,7 +140,11 @@ pub fn tail_top_level(
     items: Vec<ArchcarProjectionItem>,
     limit: usize,
 ) -> Vec<ArchcarProjectionItem> {
-    let ids: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
+    tail_items(items, limit)
+}
+
+fn tail_items<T: WindowItem>(items: Vec<T>, limit: usize) -> Vec<T> {
+    let ids: HashSet<&str> = items.iter().map(WindowItem::id).collect();
     let mut keep: HashSet<String> = HashSet::new();
     let mut seen = 0usize;
     for item in items.iter().rev() {
@@ -78,7 +155,7 @@ pub fn tail_top_level(
             break;
         }
         seen += 1;
-        keep.insert(item.id.clone());
+        keep.insert(item.id().to_owned());
     }
     if seen == 0 {
         return Vec::new();
@@ -89,27 +166,27 @@ pub fn tail_top_level(
     while changed {
         changed = false;
         for item in &items {
-            if keep.contains(&item.id) {
+            if keep.contains(item.id()) {
                 continue;
             }
-            let Some(parent) = item.parent_id.as_deref() else {
+            let Some(parent) = item.parent_id() else {
                 continue;
             };
-            if parent != item.id && keep.contains(parent) {
-                keep.insert(item.id.clone());
+            if parent != item.id() && keep.contains(parent) {
+                keep.insert(item.id().to_owned());
                 changed = true;
             }
         }
     }
     items
         .into_iter()
-        .filter(|item| keep.contains(&item.id))
+        .filter(|item| keep.contains(item.id()))
         .collect()
 }
 
-fn is_nested(item: &ArchcarProjectionItem, ids: &HashSet<&str>) -> bool {
-    match item.parent_id.as_deref() {
-        Some(parent) => parent != item.id && ids.contains(parent),
+fn is_nested<T: WindowItem>(item: &T, ids: &HashSet<&str>) -> bool {
+    match item.parent_id() {
+        Some(parent) => parent != item.id() && ids.contains(parent),
         None => false,
     }
 }

@@ -1102,6 +1102,50 @@ impl Drop for InFlight {
     }
 }
 
+fn chat_projection_response(
+    thread_id: i64,
+    items: Vec<crate::provider_projection::ProviderProjectionItem>,
+    limit: Option<usize>,
+) -> ArchcarResponse {
+    let items = crate::provider_projection::drop_echoed_user_messages(items)
+        .into_iter()
+        .filter(provider_projection_item_is_relevant_chat_event)
+        .collect();
+    let (items, total_top_level, active_subagent_count, leading_user_turn) =
+        crate::projection_window::window_provider_items(items, limit);
+    let items = items
+        .into_iter()
+        .map(|item| ArchcarProjectionItem {
+            id: item.id,
+            sequence: item.sequence,
+            render_class: item.render_class.as_str().to_owned(),
+            role_label: item.render_class.role_label().to_owned(),
+            title: item.title,
+            body: item.body,
+            status: item.status.as_str().to_owned(),
+            stream_state: item.stream_state.as_str().to_owned(),
+            timeline_seq: item.timeline_seq,
+            parent_id: item.parent_id,
+            background_agent: item.background_agent,
+            images: item
+                .images
+                .into_iter()
+                .map(|image| crate::archcar::protocol::ArchcarProjectionImage {
+                    media_type: image.media_type,
+                    bytes: image.bytes,
+                })
+                .collect(),
+        })
+        .collect();
+    ArchcarResponse::ChatProjection {
+        thread_id,
+        items,
+        total_top_level,
+        active_subagent_count,
+        leading_user_turn,
+    }
+}
+
 fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) -> ArchcarResponse {
     let _in_flight = InFlight::enter();
     let mutating = archcar_request_is_mutating(&request);
@@ -1620,60 +1664,10 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
             // Served from the cache when the thread is held; `load` only runs
             // on a miss, so the common case touches neither SQLite nor the JSON
             // parser.
-            match projections.projection(thread_id, || {
+            match projections.chat_projection(thread_id, || {
                 ProviderEventStore::new(&db_path).list_for_chat_thread(thread_id)
             }) {
-                Ok(projection) => {
-                    let items: Vec<ArchcarProjectionItem> =
-                        crate::provider_projection::drop_echoed_user_messages(projection.items)
-                            .into_iter()
-                            // Drop parser noise (MCP loading/loaded, skill/diff
-                            // duplicates, fallback + irrelevant status cards) so the
-                            // desktop timeline matches the GTK surface.
-                            .filter(provider_projection_item_is_relevant_chat_event)
-                            .map(|item| ArchcarProjectionItem {
-                                id: item.id,
-                                sequence: item.sequence,
-                                render_class: item.render_class.as_str().to_owned(),
-                                role_label: item.render_class.role_label().to_owned(),
-                                title: item.title,
-                                body: item.body,
-                                status: item.status.as_str().to_owned(),
-                                stream_state: item.stream_state.as_str().to_owned(),
-                                timeline_seq: item.timeline_seq,
-                                parent_id: item.parent_id,
-                                background_agent: item.background_agent,
-                                images: item
-                                    .images
-                                    .into_iter()
-                                    .map(|image| crate::archcar::protocol::ArchcarProjectionImage {
-                                        media_type: image.media_type,
-                                        bytes: image.bytes,
-                                    })
-                                    .collect(),
-                            })
-                            .collect();
-                    // Counted over the whole timeline, then windowed: a client
-                    // reading the newest rows still needs to know how many
-                    // older ones it can ask for.
-                    let total_top_level = crate::projection_window::count_top_level(&items);
-                    let active_subagent_count =
-                        crate::projection_window::active_subagent_count(&items);
-                    let leading_user_turn = limit
-                        .map(|limit| crate::projection_window::leading_user_turn(&items, limit))
-                        .unwrap_or(false);
-                    let items = match limit {
-                        Some(limit) => crate::projection_window::tail_top_level(items, limit),
-                        None => items,
-                    };
-                    ArchcarResponse::ChatProjection {
-                        thread_id,
-                        items,
-                        total_top_level,
-                        active_subagent_count,
-                        leading_user_turn,
-                    }
-                }
+                Ok(items) => chat_projection_response(thread_id, items, limit),
                 Err(err) => ArchcarResponse::Error {
                     message: err.to_string(),
                 },
@@ -6545,20 +6539,25 @@ fn repository_summaries(db_path: &Path) -> Result<Vec<ArchcarRepositorySummary>>
     RepositoryStore::open(db_path)
         .and_then(|store| store.list_with_workspace_counts())
         .map(|rows| {
+            let remotes: Vec<_> = rows
+                .iter()
+                .map(|(repo, _, _)| (repo.root_path.as_path(), repo.remote_name.as_str()))
+                .collect();
+            let urls = crate::repository::repository_remote_urls(&remotes);
             rows.into_iter()
-                .map(|(repo, active, total)| ArchcarRepositorySummary {
-                    id: repo.id,
-                    name: repo.name,
-                    remote_url: crate::workspace::repository_remote_url(
-                        &repo.root_path,
-                        &repo.remote_name,
-                    ),
-                    root_path: repo.root_path.to_string_lossy().into_owned(),
-                    default_branch: repo.default_branch,
-                    remote_name: repo.remote_name,
-                    active_workspaces: active,
-                    total_workspaces: total,
-                })
+                .zip(urls)
+                .map(
+                    |((repo, active, total), remote_url)| ArchcarRepositorySummary {
+                        id: repo.id,
+                        name: repo.name,
+                        remote_url,
+                        root_path: repo.root_path.to_string_lossy().into_owned(),
+                        default_branch: repo.default_branch,
+                        remote_name: repo.remote_name,
+                        active_workspaces: active,
+                        total_workspaces: total,
+                    },
+                )
                 .collect()
         })
 }
@@ -14866,6 +14865,114 @@ default = true
             })
             .unwrap();
         store
+    }
+
+    #[test]
+    fn chat_response_matches_full_protocol_window_for_tricky_timelines() {
+        use crate::provider_projection::{
+            ProjectionImage, ProviderProjectionCategory as Category, ProviderProjectionItem,
+            ProviderProjectionStatus as Status, ProviderProjectionStreamState as Stream,
+        };
+
+        let item =
+            |id: &str, parent: Option<&str>, class: ProjectionRenderClass| ProviderProjectionItem {
+                id: id.to_owned(),
+                sequence: 17,
+                timeline_seq: Some(123),
+                category: Category::NativeTool,
+                render_class: class,
+                title: format!("title {id}"),
+                body: format!("body {id}"),
+                status: Status::Complete,
+                stream_state: Stream::Complete,
+                parent_id: parent.map(str::to_owned),
+                nested_thread_id: Some("nested".to_owned()),
+                raw_payload: Some("redacted".to_owned()),
+                inspectable: true,
+                images: vec![ProjectionImage {
+                    media_type: "image/png".to_owned(),
+                    bytes: 4,
+                }],
+                background_agent: false,
+            };
+        let mut user = item("user", None, ProjectionRenderClass::UserChat);
+        user.body = "same prompt".to_owned();
+        let mut echo = item("echo", None, ProjectionRenderClass::UserChat);
+        echo.body = "same prompt".to_owned();
+        let mut running = item("agent", None, ProjectionRenderClass::SubagentCard);
+        running.status = Status::Running;
+        running.background_agent = true;
+        let mut nested = item(
+            "nested",
+            Some("agent"),
+            ProjectionRenderClass::NestedTranscriptCard,
+        );
+        nested.status = Status::Running;
+        let mut noise = item("noise", None, ProjectionRenderClass::FallbackCard);
+        noise.raw_payload = Some("secret-should-not-escape".to_owned());
+        let items = vec![
+            user,
+            echo,
+            noise,
+            item("early", Some("child"), ProjectionRenderClass::ToolCard),
+            nested,
+            item("child", Some("agent"), ProjectionRenderClass::ToolCard),
+            running,
+            item("orphan", Some("missing"), ProjectionRenderClass::ToolCard),
+            item("self", Some("self"), ProjectionRenderClass::AssistantChat),
+            item("cycle-a", Some("cycle-b"), ProjectionRenderClass::ToolCard),
+            item("cycle-b", Some("cycle-a"), ProjectionRenderClass::ToolCard),
+        ];
+
+        let protocol: Vec<ArchcarProjectionItem> =
+            crate::provider_projection::drop_echoed_user_messages(items.clone())
+                .into_iter()
+                .filter(provider_projection_item_is_relevant_chat_event)
+                .map(|item| ArchcarProjectionItem {
+                    id: item.id,
+                    sequence: item.sequence,
+                    render_class: item.render_class.as_str().to_owned(),
+                    role_label: item.render_class.role_label().to_owned(),
+                    title: item.title,
+                    body: item.body,
+                    status: item.status.as_str().to_owned(),
+                    stream_state: item.stream_state.as_str().to_owned(),
+                    timeline_seq: item.timeline_seq,
+                    parent_id: item.parent_id,
+                    background_agent: item.background_agent,
+                    images: item
+                        .images
+                        .into_iter()
+                        .map(|image| crate::archcar::protocol::ArchcarProjectionImage {
+                            media_type: image.media_type,
+                            bytes: image.bytes,
+                        })
+                        .collect(),
+                })
+                .collect();
+        for limit in [None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(100)] {
+            let expected = ArchcarResponse::ChatProjection {
+                thread_id: 42,
+                total_top_level: crate::projection_window::count_top_level(&protocol),
+                active_subagent_count: crate::projection_window::active_subagent_count(&protocol),
+                leading_user_turn: limit
+                    .map(|n| crate::projection_window::leading_user_turn(&protocol, n))
+                    .unwrap_or(false),
+                items: match limit {
+                    Some(n) => crate::projection_window::tail_top_level(protocol.clone(), n),
+                    None => protocol.clone(),
+                },
+            };
+            let actual = chat_projection_response(42, items.clone(), limit);
+            assert_eq!(
+                serde_json::to_value(&actual).unwrap(),
+                serde_json::to_value(&expected).unwrap(),
+                "limit {limit:?}"
+            );
+            assert!(!serde_json::to_string(&actual)
+                .unwrap()
+                .contains("secret-should-not-escape"));
+        }
     }
 
     /// The desktop asks for the window its timeline draws, not the thread.

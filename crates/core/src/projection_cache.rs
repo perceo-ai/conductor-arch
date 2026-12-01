@@ -24,7 +24,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use anyhow::Result;
 
 use crate::provider_events::ProviderEventRecord;
-use crate::provider_projection::{provider_projection_from_records, ProviderProjection};
+use crate::provider_projection::{
+    provider_chat_projection_from_iter, provider_chat_projection_from_records,
+    provider_projection_from_records, ProviderProjection, ProviderProjectionItem,
+};
 
 /// Threads kept at once. Beyond this, the least recently used is dropped and
 /// rebuilds from the store on its next pull.
@@ -158,6 +161,23 @@ impl ProjectionCache {
         let projection = provider_projection_from_records(&records);
         self.admit(thread_id, records, generation);
         Ok(projection)
+    }
+
+    pub(crate) fn chat_projection(
+        &self,
+        thread_id: i64,
+        load: impl FnOnce() -> Result<Vec<ProviderEventRecord>>,
+    ) -> Result<Vec<ProviderProjectionItem>> {
+        if let Some(records) = self.retained(thread_id) {
+            return Ok(provider_chat_projection_from_iter(
+                records.iter().map(Arc::as_ref),
+            ));
+        }
+        let generation = self.generation(thread_id);
+        let records = load()?;
+        let items = provider_chat_projection_from_records(&records);
+        self.admit(thread_id, records, generation);
+        Ok(items)
     }
 
     /// Fold a freshly written record into the thread's retained set.
@@ -467,6 +487,43 @@ mod tests {
             provider_projection_from_records(&store.list_for_chat_thread(1).unwrap())
         );
         assert!(after.items.iter().any(|item| item.id.contains("late-1")));
+    }
+
+    #[test]
+    fn chat_projection_observes_writes_and_invalidations_during_a_load() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, _) = seeded_store(temp.path());
+        let cache = ProjectionCache::default();
+        let before = cache
+            .chat_projection(1, || {
+                let rows = store.list_for_chat_thread(1)?;
+                let late =
+                    store.upsert_event(&draft("late-chat", ProviderEventPhase::Started, "late"))?;
+                cache.note_record(&late);
+                Ok(rows)
+            })
+            .unwrap();
+        assert!(!before.iter().any(|item| item.id.contains("late-chat")));
+        assert!(!cache.holds(1));
+        let after = cache
+            .chat_projection(1, || store.list_for_chat_thread(1))
+            .unwrap();
+        assert!(after.iter().any(|item| item.id.contains("late-chat")));
+        assert_eq!(
+            after,
+            cache
+                .chat_projection(1, || panic!("unexpected reload"))
+                .unwrap()
+        );
+        cache.invalidate(1);
+        cache
+            .chat_projection(1, || {
+                let rows = store.list_for_chat_thread(1)?;
+                cache.invalidate(1);
+                Ok(rows)
+            })
+            .unwrap();
+        assert!(!cache.holds(1));
     }
 
     #[test]
