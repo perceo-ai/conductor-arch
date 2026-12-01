@@ -1,0 +1,45 @@
+=== head run 46643784025 job 142629729629 'Linux tests (core-cli-default-parallelism)' on 73054a6a ===
+      1 test result: ok. 0 passed; 0 failed; 0 ignored
+      1 test result: ok. 1446 passed; 0 failed; 2 ignored
+      1 test result: ok. 16 passed; 0 failed; 0 ignored
+      4 test result: ok. 1 passed; 0 failed; 0 ignored
+      1 test result: ok. 2 passed; 0 failed; 0 ignored
+      1 test result: ok. 39 passed; 0 failed; 0 ignored
+      1 test result: ok. 3 passed; 0 failed; 0 ignored
+      1 test result: ok. 60 passed; 0 failed; 0 ignored
+      1 test result: ok. 8 passed; 0 failed; 0 ignored
+
+=== merge-base run 46621756642 job 142562007275, same lane, on f18c2cb1 ===
+      1 test result: ok. 0 passed; 0 failed; 0 ignored
+      1 test result: ok. 1441 passed; 0 failed; 2 ignored
+      1 test result: ok. 16 passed; 0 failed; 0 ignored
+      4 test result: ok. 1 passed; 0 failed; 0 ignored
+      1 test result: ok. 2 passed; 0 failed; 0 ignored
+      1 test result: ok. 39 passed; 0 failed; 0 ignored
+      1 test result: ok. 3 passed; 0 failed; 0 ignored
+      1 test result: ok. 60 passed; 0 failed; 0 ignored
+      1 test result: ok. 8 passed; 0 failed; 0 ignored
+
+=== head desktop job 142629729876 ===
+Test Files  133 passed (133)
+Tests  1234 passed (1234)
+
+=== base desktop job 142562009494 ===
+Test Files  133 passed (133)
+Tests  1234 passed (1234)
+
+=== test-NAME set diff, base vs head (same lane) ===
+base names: 1574   head names: 1579
+--- present on base, ABSENT on head (dropped/renamed pre-existing tests) ---
+(empty above = none)
+--- present on head, absent on base (new tests) ---
+archcar::server::tests::chat_response_matches_full_protocol_window_for_tricky_timelines
+projection_cache::tests::chat_projection_observes_writes_and_invalidations_during_a_load
+provider_projection::tests::server_chat_projection_matches_full_projection_for_claude_fixtures
+provider_projection::tests::server_chat_projection_omits_raw_payload_but_preserves_rendered_fields
+repository::tests::remote_urls_preserve_order_and_track_changes_across_batches
+
+NOTE: extract with 'test <name> \.\.\. ' and NOT '... ok'. This repo's test
+stdout interleaves into the result line - e.g. base log line 'test workspace::tests::
+terminal_process_reconciliation_marks_dead_shells_exited ... [main (root-commit) 91be454] initial'
+- so an '... ok' anchored pattern false-negatives and invents a dropped test.
