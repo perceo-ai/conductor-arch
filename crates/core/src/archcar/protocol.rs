@@ -290,8 +290,13 @@ pub enum ArchcarRequest {
         /// Send only the newest `limit` top-level rows (with their nested rows).
         ///
         /// A projection is as long as the thread, and a client draws a window
-        /// of the newest rows: a real 19,260-item thread answered this request
-        /// with 38MB in 39 seconds, on every refresh tick of a streaming turn.
+        /// of the newest rows: an early uncontrolled run saw a real
+        /// 19,260-item thread answer this request with 38MB in 39 seconds,
+        /// but a later controlled run on a 3,253-row projection measured
+        /// 1,781 ms for the same request (see PR #284's Validation) — the
+        /// runs differ in row count and environment, so neither figure
+        /// bounds any given thread's cost, and it still fires on every
+        /// refresh tick of a streaming turn.
         /// Absent (the CLI, older clients) still means "the whole timeline", so
         /// the wire format stays compatible in both directions.
         #[serde(default, skip_serializing_if = "Option::is_none")]

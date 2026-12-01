@@ -106,10 +106,14 @@ async function refreshThreadSnapshot(threadId: number) {
  * How many of a thread's newest top-level rows each projection pull asks for.
  *
  * A projection is as long as the chat, and the timeline mounts a window of the
- * newest rows: on a real 19,260-item thread one unwindowed pull was 38MB and
- * 39 seconds, and a streaming turn fires this four times a second. Asking for
- * the window the timeline actually draws reduces transfer and renderer work;
- * the daemon still processes the full projection before selecting the tail.
+ * newest rows: an early uncontrolled run against a real 19,260-item thread
+ * saw one unwindowed pull cost 38MB and 39 seconds, but a later controlled
+ * run on a 3,253-row projection measured 1,781 ms for the same unwindowed
+ * request (see PR #284's Validation) — the two runs differ in row count and
+ * environment, so neither figure bounds any given thread's cost. Asking for
+ * the window the timeline actually draws still reduces transfer and renderer
+ * work; the daemon still processes the full projection before selecting the
+ * tail.
  *
  * Matching `TIMELINE_WINDOW_SIZE` is what keeps the two honest: the client
  * never mounts more rows than it fetched, and scrolling back past them asks
