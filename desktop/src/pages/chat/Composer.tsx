@@ -27,6 +27,7 @@ import {
   type ComposerNode,
 } from "@/lib/composerDocument";
 import { composerPrimaryAction } from "@/lib/composerPrimaryAction";
+import { sessionKillProblem } from "@/lib/sessionKill";
 import { parseKeybindingOverrides, resolveShortcut } from "@/lib/shortcuts";
 import {
   contextPreamble,
@@ -123,6 +124,7 @@ export function Composer(props: {
         ? "Agent is still starting"
         : "Agent starting";
   const sessionId = () => slice().session?.session_id ?? null;
+  const [stoppingSession, setStoppingSession] = createSignal(false);
   const modelOptions = agentModelOptions;
   // Shared with the timeline, which needs the same list to resolve the chips in
   // messages that have already been sent.
@@ -491,6 +493,30 @@ export function Composer(props: {
     if (sid != null) await send({ type: "interrupt_turn", session_id: sid }).catch(() => {});
   }
 
+  async function stopSession() {
+    const sid = sessionId();
+    if (sid == null || stoppingSession()) return;
+    setStoppingSession(true);
+    try {
+      const res = await send({ type: "kill_session", session_id: sid });
+      const problem = sessionKillProblem(res);
+      if (problem) {
+        toastsStore.push(problem, "error", 0);
+      } else if (res.type === "session_killed") {
+        toastsStore.push(
+          res.already_exited ? `Session ${res.session_id} had already exited.` : `Session ${res.session_id} stopped.`,
+          "info",
+        );
+      } else {
+        toastsStore.push("Could not stop the session: unexpected response.", "error", 0);
+      }
+    } catch (err) {
+      toastsStore.push(`Could not stop the session: ${sendErrorText(err)}`, "error", 0);
+    } finally {
+      setStoppingSession(false);
+    }
+  }
+
   function defaultEnterSend() {
     void queueSend();
   }
@@ -804,6 +830,17 @@ export function Composer(props: {
               busyLabel={busyStatusLabel()}
               busyTitle={busyStatusTitle()}
             />
+            <button
+              type="button"
+              class="chat-plan-toggle"
+              aria-label="Stop session"
+              title="Stop the agent session"
+              disabled={sessionId() == null || stoppingSession()}
+              style={{ opacity: sessionId() == null || stoppingSession() ? 0.5 : undefined }}
+              onClick={() => void stopSession()}
+            >
+              {stoppingSession() ? "Stopping…" : "Stop session"}
+            </button>
             <ComposerSendButton
               interrupting={composerPrimaryAction(running()) === "interrupt"}
               hasText={text().trim().length > 0}

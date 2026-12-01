@@ -249,7 +249,9 @@ async function waitForSessionGone(daemon: SelectedDaemon, sessionId: number): Pr
       type: "get_session_status",
       session_id: sessionId,
     });
-    if (status.type === "error") return;
+    if (status.type === "error") {
+      throw new Error(`could not confirm session ${sessionId} stopped: ${status.message}; nothing has been pushed`);
+    }
     if (
       status.type === "session_status" &&
       (status.status !== "running" || TERMINAL_SESSION_STATES.has(status.runtime_state))
@@ -826,7 +828,12 @@ export const actions = {
       );
     }
     for (const entry of live) {
-      ensureOk(await sendSource({ type: "kill_session", session_id: entry.session }));
+      const result = ensureOk(await sendSource({ type: "kill_session", session_id: entry.session }));
+      if (result.type === "session_killed" && result.survivors?.length) {
+        throw new Error(
+          `session ${entry.session} still has running processes: ${result.survivors.join(", ")}; nothing has been pushed`,
+        );
+      }
     }
     // Polled, not slept on: the push must not race an agent still writing files.
     for (const entry of live) {

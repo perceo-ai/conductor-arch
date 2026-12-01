@@ -1478,27 +1478,7 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
                 },
             }
         }
-        ArchcarRequest::KillSession { session_id } => {
-            match load_or_restore_session_handle(state, session_id) {
-                Ok(Some(handle)) => {
-                    match handle
-                        .command_tx
-                        .send(crate::archcar::session::SessionCommand::Kill)
-                    {
-                        Ok(_) => ArchcarResponse::Ack,
-                        Err(err) => ArchcarResponse::Error {
-                            message: err.to_string(),
-                        },
-                    }
-                }
-                Ok(None) => ArchcarResponse::Error {
-                    message: format!("unknown session {session_id}"),
-                },
-                Err(err) => ArchcarResponse::Error {
-                    message: err.to_string(),
-                },
-            }
-        }
+        ArchcarRequest::KillSession { session_id } => kill_session(state, session_id),
         ArchcarRequest::GetInventorySnapshot => {
             let db_path = state.lock().unwrap().db_path.clone();
             let git_facts = state.lock().unwrap().git_facts.clone();
@@ -4017,7 +3997,7 @@ fn abort_background_agents(state: &Arc<Mutex<ServerState>>, thread_ids: &[i64]) 
             .collect()
     };
     for command_tx in kills {
-        let _ = command_tx.send(crate::archcar::session::SessionCommand::Kill);
+        let _ = command_tx.send(crate::archcar::session::SessionCommand::Kill(None));
     }
 }
 
@@ -7488,6 +7468,137 @@ mod spawn_registration_gate {
     }
 }
 
+/// How long `kill_session` waits for a killed session's exit to be recorded.
+/// The loop gives the tree `SESSION_KILL_GRACE` on SIGTERM, then SIGKILL and
+/// half a second more; this leaves room for a loop busy mid-iteration.
+const KILL_SESSION_CONFIRM_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Kill a session's process tree and answer only once the exit is recorded,
+/// with what was signalled and whether anything survived.
+fn kill_session(state: &Arc<Mutex<ServerState>>, session_id: i64) -> ArchcarResponse {
+    let handle = match load_or_restore_session_handle(state, session_id) {
+        Ok(Some(handle)) => handle,
+        Ok(None) => {
+            let db_path = state.lock().unwrap().db_path.clone();
+            if let Ok(record) = WorkspaceStore::open_app(&db_path)
+                .and_then(|store| store.get_process_record(session_id))
+            {
+                if record.kind == crate::workspace::ProcessKind::Session
+                    && record.status == crate::workspace::ProcessStatus::Stopped
+                {
+                    return ArchcarResponse::SessionKilled {
+                        session_id,
+                        pid: record.pid,
+                        exit_code: record.exit_code,
+                        processes: 0,
+                        forced: false,
+                        survivors: Vec::new(),
+                        already_exited: true,
+                    };
+                }
+                if record.kind == crate::workspace::ProcessKind::Session
+                    && record.status == crate::workspace::ProcessStatus::Exited
+                {
+                    return ArchcarResponse::Error {
+                        message: format!(
+                            "session {session_id} exited without a confirmed process-tree stop"
+                        ),
+                    };
+                }
+            }
+            return ArchcarResponse::Error {
+                message: format!("unknown session {session_id}"),
+            };
+        }
+        Err(err) => {
+            return ArchcarResponse::Error {
+                message: err.to_string(),
+            }
+        }
+    };
+    let (status, pid) = match handle.snapshot.lock() {
+        Ok(snapshot) => (snapshot.status, snapshot.pid),
+        Err(_) => {
+            return ArchcarResponse::Error {
+                message: format!("session {session_id} state is unreadable"),
+            }
+        }
+    };
+    let already_exited = ArchcarResponse::SessionKilled {
+        session_id,
+        pid,
+        exit_code: None,
+        processes: 0,
+        forced: false,
+        survivors: Vec::new(),
+        already_exited: true,
+    };
+    if status == crate::workspace::ProcessStatus::Stopped {
+        return already_exited;
+    }
+    if status != crate::workspace::ProcessStatus::Running {
+        return ArchcarResponse::Error {
+            message: format!("session {session_id} exited without a confirmed process-tree stop"),
+        };
+    }
+    let (reply_tx, reply_rx) = mpsc::channel();
+    if handle
+        .command_tx
+        .send(crate::archcar::session::SessionCommand::Kill(Some(
+            reply_tx,
+        )))
+        .is_err()
+    {
+        // No loop is left to run the kill. If the snapshot says it ended,
+        // that is the answer; otherwise say plainly that nothing was sent.
+        let stopped = handle
+            .snapshot
+            .lock()
+            .map(|snapshot| snapshot.status == crate::workspace::ProcessStatus::Stopped)
+            .unwrap_or(false);
+        if stopped {
+            return already_exited;
+        }
+        return ArchcarResponse::Error {
+            message: format!(
+                "session {session_id} (pid {pid}) has no live session loop; nothing was signalled"
+            ),
+        };
+    }
+    match reply_rx.recv_timeout(KILL_SESSION_CONFIRM_TIMEOUT) {
+        Ok(Ok(outcome)) => ArchcarResponse::SessionKilled {
+            session_id,
+            pid: outcome.pid,
+            exit_code: outcome.exit_code,
+            processes: outcome.tree.signalled.len(),
+            forced: outcome.tree.forced,
+            survivors: outcome.tree.survivors,
+            already_exited: false,
+        },
+        Ok(Err(message)) => ArchcarResponse::Error { message },
+        Err(mpsc::RecvTimeoutError::Timeout) => ArchcarResponse::Error {
+            message: format!(
+                "kill sent to session {session_id} (pid {pid}), but its exit was not recorded within {}s",
+                KILL_SESSION_CONFIRM_TIMEOUT.as_secs()
+            ),
+        },
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            // The loop ended some other way (a failure path) before it could
+            // answer. Report what the snapshot shows rather than guess.
+            let status = handle
+                .snapshot
+                .lock()
+                .map(|snapshot| snapshot.status.as_str().to_owned())
+                .unwrap_or_else(|_| "unknown".to_owned());
+            ArchcarResponse::Error {
+                message: format!(
+                    "session {session_id} (pid {pid}) ended before confirming the kill; status is now {status}"
+                ),
+            }
+        }
+    }
+}
+
 fn load_or_restore_session_handle(
     state: &Arc<Mutex<ServerState>>,
     session_id: i64,
@@ -7716,42 +7827,17 @@ fn shutdown_managed_sessions_where(
                 snapshot.session_id
             ));
         }
-        let _ = handle
-            .command_tx
-            .send(crate::archcar::session::SessionCommand::Kill);
-        // A provider restart racing this stop can swap in a new pid after the
-        // snapshot above. The session loop will not restart once it sees the
-        // kill, so chase the current pid until it stops changing.
-        let mut pid = snapshot.pid;
-        for _ in 0..3 {
-            if crate::platform::process_alive(pid) {
-                crate::archcar::session::terminate_process(pid);
-            }
-            if !wait_for_process_exit(pid, Duration::from_secs(2)) {
-                errors.push(format!(
-                    "session {} process {} did not exit during shutdown",
-                    snapshot.session_id, pid
-                ));
-                break;
-            }
-            let current = handle.snapshot.lock().map(|state| state.pid).unwrap_or(pid);
-            if current == pid {
-                break;
-            }
-            pid = current;
-        }
-        if let Ok(store) = WorkspaceStore::open(&db_path) {
-            if let Err(err) = store.mark_session_process_stopped(snapshot.session_id, None) {
-                errors.push(format!(
-                    "mark session {} stopped during shutdown: {err:#}",
-                    snapshot.session_id
-                ));
-            }
-        }
-        if let Ok(mut current) = handle.snapshot.lock() {
-            current.status = crate::workspace::ProcessStatus::Stopped;
-            current.ready = false;
-            current.runtime_state = crate::session_state::AgentSessionState::Interrupted;
+        match kill_session(state, snapshot.session_id) {
+            ArchcarResponse::SessionKilled { survivors, .. } if survivors.is_empty() => {}
+            ArchcarResponse::SessionKilled { survivors, .. } => errors.push(format!(
+                "session {} still has surviving processes: {survivors:?}",
+                snapshot.session_id
+            )),
+            ArchcarResponse::Error { message } => errors.push(message),
+            response => errors.push(format!(
+                "unexpected stop response for session {}: {response:?}",
+                snapshot.session_id
+            )),
         }
     }
 
@@ -7762,30 +7848,13 @@ fn shutdown_managed_sessions_where(
     }
 }
 
-fn wait_for_process_exit(pid: u32, timeout: Duration) -> bool {
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if !crate::platform::process_alive(pid) {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    !crate::platform::process_alive(pid)
-}
-
 fn terminate_managed_handle(handle: &SessionHandle) {
-    let snapshot = match handle.snapshot.lock() {
-        Ok(snapshot) => snapshot.clone(),
-        Err(_) => return,
-    };
-    let _ = handle
+    if handle
         .command_tx
-        .send(crate::archcar::session::SessionCommand::Kill);
-    crate::archcar::session::terminate_process(snapshot.pid);
-    if let Ok(mut current) = handle.snapshot.lock() {
-        current.status = crate::workspace::ProcessStatus::Stopped;
-        current.ready = false;
-        current.runtime_state = crate::session_state::AgentSessionState::Interrupted;
+        .send(crate::archcar::session::SessionCommand::Kill(None))
+        .is_err()
+    {
+        warn!("unable to stop an unregistered managed session: its session loop is gone");
     }
 }
 
@@ -8762,7 +8831,7 @@ mod tests {
         let _ = child.wait();
         let _ = handle
             .command_tx
-            .send(crate::archcar::session::SessionCommand::Kill);
+            .send(crate::archcar::session::SessionCommand::Kill(None));
     }
 
     /// The restore round trip a user makes from the chat tab bar: a chat closed
@@ -11385,7 +11454,36 @@ exit 1
             screen: String::new(),
             turns: Default::default(),
         };
-        let (command_tx, _command_rx) = mpsc::channel();
+        let (command_tx, command_rx) = mpsc::channel();
+        let worker_db = db_path.clone();
+        let process_id = process.id;
+        let process_pid = process.pid;
+        let worker = std::thread::spawn(move || {
+            let crate::archcar::session::SessionCommand::Kill(Some(reply)) =
+                command_rx.recv().unwrap()
+            else {
+                panic!("expected confirmed stop");
+            };
+            reply
+                .send(Err("synthetic stop failure".to_owned()))
+                .unwrap();
+            let crate::archcar::session::SessionCommand::Kill(Some(reply)) =
+                command_rx.recv().unwrap()
+            else {
+                panic!("expected confirmed stop retry");
+            };
+            WorkspaceStore::open(&worker_db)
+                .unwrap()
+                .mark_session_process_stopped(process_id, None)
+                .unwrap();
+            reply
+                .send(Ok(crate::archcar::session::SessionKillOutcome {
+                    pid: process_pid,
+                    exit_code: None,
+                    tree: Default::default(),
+                }))
+                .unwrap();
+        });
         let state = Arc::new(Mutex::new(ServerState {
             db_path: db_path.clone(),
             logs_dir,
@@ -11410,7 +11508,14 @@ exit 1
             attention_sweep: None,
         }));
 
+        let error = shutdown_managed_sessions(&state, "Archcar is shutting down.").unwrap_err();
+        assert!(error.to_string().contains("synthetic stop failure"));
+        assert_eq!(
+            store.get_process_record(process.id).unwrap().status,
+            ProcessStatus::Running
+        );
         shutdown_managed_sessions(&state, "Archcar is shutting down.").unwrap();
+        worker.join().unwrap();
 
         assert_eq!(
             store.get_process_record(process.id).unwrap().status,
@@ -11426,6 +11531,14 @@ exit 1
                 .count(),
             1
         );
+        state.lock().unwrap().sessions.remove(&process.id);
+        assert!(matches!(
+            kill_session(&state, process.id),
+            ArchcarResponse::SessionKilled {
+                already_exited: true,
+                ..
+            }
+        ));
     }
 
     #[test]

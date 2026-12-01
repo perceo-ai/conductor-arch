@@ -14089,60 +14089,21 @@ fn workspace_port_ranges_overlap(
 }
 
 #[cfg(unix)]
-fn process_group_matches_pid(pid: u32) -> bool {
-    Command::new("ps")
-        .args(["-o", "pgid=", "-p", &pid.to_string()])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .and_then(|stdout| stdout.trim().parse::<u32>().ok())
-        .map(|pgid| pgid == pid)
-        .unwrap_or(false)
-}
-
-#[cfg(unix)]
 fn stop_process(pid: u32) -> Result<()> {
-    // Try SIGTERM to the process group only when the child owns a distinct group.
-    let group_ok = if process_group_matches_pid(pid) {
-        crate::platform::signal_process_group(pid, "-TERM").context("run kill")?
-    } else {
-        false
-    };
-    if !group_ok {
-        let _ = Command::new("kill")
-            .arg("-TERM")
-            .arg(pid.to_string())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+    // The whole tree, not the process group: an agent's tool shells (Claude
+    // starts each one in a group of its own) survived a group kill.
+    let report = crate::platform::kill_process_tree(pid, Duration::from_secs(3));
+    if !report.survivors.is_empty() {
+        warn!(
+            pid,
+            survivors = ?report.survivors,
+            "processes survived SIGKILL while stopping a process tree"
+        );
     }
-
-    // Give the process up to 3 seconds to exit gracefully.
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while std::time::Instant::now() < deadline {
-        if !process_alive(pid) {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-
-    // Still alive — send SIGKILL to process group, then process.
-    if process_alive(pid) {
-        if process_group_matches_pid(pid) {
-            let _ = crate::platform::signal_process_group(pid, "-KILL");
-        }
-        std::thread::sleep(Duration::from_millis(200));
-        let _ = Command::new("kill")
-            .arg("-KILL")
-            .arg(pid.to_string())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-
+    anyhow::ensure!(
+        !report.survivors.contains(&pid),
+        "process {pid} is still running after SIGKILL"
+    );
     Ok(())
 }
 

@@ -20,6 +20,19 @@ export type ArchcarResponse =
   | { type: "session_messages"; thread_id: number; messages: ArchcarMessage[] }
   | { type: "queued_chat_input"; input: QueuedArchcarInput }
   | { type: "session_status"; session_id: number; status: string; runtime_state: string; ready: boolean }
+  // A session stopped on request, sent only once its exit is recorded. `processes`
+  // counts the agent plus every descendant signalled; `survivors` are any still
+  // alive after SIGKILL, which should always be empty.
+  | {
+      type: "session_killed";
+      session_id: number;
+      pid: number;
+      exit_code?: number;
+      processes: number;
+      forced: boolean;
+      survivors: number[];
+      already_exited: boolean;
+    }
   | { type: "session_screen"; session_id: number; screen: string }
   | { type: "chat_snapshot"; snapshot: ChatSnapshot }
   | { type: "queued_chat_inputs"; thread_id: number; inputs: QueuedArchcarInput[] }

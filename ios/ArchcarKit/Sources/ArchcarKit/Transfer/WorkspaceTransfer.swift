@@ -122,7 +122,12 @@ public enum WorkspaceTransfer {
                 "\(workspace) still has \(count) running: \(named). Nothing has been pushed and nothing has changed.")
         }
         for entry in live {
-            _ = try ok(await source.send("kill_session", ["session_id": .number(Double(entry.session))]))
+            let result = try ok(await source.send("kill_session", ["session_id": .number(Double(entry.session))]))
+            let survivors = result["survivors"]?.array ?? []
+            if result.type == "session_killed", !survivors.isEmpty {
+                let pids = survivors.compactMap(\.int).map(String.init).joined(separator: ", ")
+                throw Failure.refused("session \(entry.session) still has running processes: \(pids); nothing has been pushed")
+            }
         }
         for entry in live {
             try await waitForSessionGone(source, entry.session, timing)
@@ -389,7 +394,9 @@ public enum WorkspaceTransfer {
         let deadline = clock.now + timing.pollTimeout
         while true {
             let status = try await source.send("get_session_status", ["session_id": .number(Double(sessionID))])
-            if status.type == "error" { return }
+            if status.type == "error" {
+                throw Failure.refused("could not confirm session \(sessionID) stopped: \(status["message"]?.string ?? "the daemon refused"); nothing has been pushed")
+            }
             if status.type == "session_status",
                status["status"]?.string != "running"
                 || terminalStates.contains(status["runtime_state"]?.string ?? "")

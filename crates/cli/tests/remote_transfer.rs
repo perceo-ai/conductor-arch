@@ -123,8 +123,8 @@ fn remote_transfer_force_stops_the_source_before_pushing_then_resumes_on_the_tar
     );
     assert_eq!(
         fixture.source_session_status(),
-        ProcessStatus::Exited,
-        "session {source_session} on the source was not recorded as exited"
+        ProcessStatus::Stopped,
+        "session {source_session} on the source was not recorded as stopped"
     );
 
     // Criterion: the target is at the commit that was pushed, with the same

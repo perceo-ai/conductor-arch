@@ -1077,6 +1077,24 @@ pub enum ArchcarResponse {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         capabilities: Option<SessionHarnessCapabilities>,
     },
+    /// A session stopped on request. `Ack` used to come back as soon as the
+    /// kill was queued, so nobody could tell whether it landed; this is sent
+    /// only once the session's exit is recorded. `survivors` are processes
+    /// from its tree still alive after SIGKILL, which should always be empty.
+    SessionKilled {
+        session_id: i64,
+        pid: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+        /// The agent plus every descendant that was signalled.
+        processes: usize,
+        /// SIGTERM was not enough and SIGKILL was sent.
+        forced: bool,
+        #[serde(default)]
+        survivors: Vec<u32>,
+        /// The session had already ended; nothing was signalled.
+        already_exited: bool,
+    },
     SessionScreen {
         session_id: i64,
         screen: String,
@@ -2744,6 +2762,18 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         } => format!(
             "session_spawned workspace={workspace} kind={} session_id={session_id} thread_id={thread_id} pid={pid}",
             session_kind_label(*kind)
+        ),
+        ArchcarResponse::SessionKilled {
+            session_id,
+            pid,
+            exit_code,
+            processes,
+            forced,
+            survivors,
+            already_exited,
+        } => format!(
+            "session_killed session_id={session_id} pid={pid} exit_code={} processes={processes} forced={forced} survivors={survivors:?} already_exited={already_exited}",
+            exit_code.map(|code| code.to_string()).unwrap_or_else(|| "none".to_owned())
         ),
         ArchcarResponse::SessionStatus {
             session_id,

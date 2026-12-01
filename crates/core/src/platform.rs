@@ -280,9 +280,1006 @@ pub fn terminate_process_tree(pid: u32, force: bool) -> std::io::Result<bool> {
     command.status().map(|status| status.success())
 }
 
+/// What a process-tree kill did: enough to log, and to tell the person who
+/// asked whether anything survived it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TreeKillReport {
+    /// Processes successfully signalled, root first when possible.
+    pub signalled: Vec<u32>,
+    /// Known survivors, plus the root when completion could not be verified.
+    pub survivors: Vec<u32>,
+    /// Forceful termination was used.
+    pub forced: bool,
+}
+
+/// `ps -axo pid=,ppid=` output as (pid, ppid) pairs. Unreadable lines are
+/// skipped, never guessed at.
+fn parse_parent_table(text: &str) -> Vec<(u32, u32)> {
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let pid = fields.next()?.parse().ok()?;
+            let ppid = fields.next()?.parse().ok()?;
+            Some((pid, ppid))
+        })
+        .collect()
+}
+
+/// Every descendant of `root` in `table`, parents before their children.
+fn descendants_in(root: u32, table: &[(u32, u32)]) -> Vec<u32> {
+    let mut found = Vec::new();
+    let mut frontier = vec![root];
+    while let Some(parent) = frontier.pop() {
+        for &(pid, ppid) in table {
+            // `pid != root` guards a table that (wrongly) loops back.
+            if ppid == parent && pid != root && !found.contains(&pid) {
+                found.push(pid);
+                frontier.push(pid);
+            }
+        }
+    }
+    found
+}
+
+/// Every live descendant of `root`, found through the parent links.
+///
+/// A process group is not enough: Claude Code starts each Bash tool in a
+/// process group of its own, so signalling the agent's group leaves every
+/// tool shell (and whatever it started) running once the agent is gone.
+#[cfg(unix)]
+pub fn descendant_pids(root: u32) -> Vec<u32> {
+    let Ok(output) = Command::new("ps")
+        .args(["-axo", "pid=,ppid="])
+        .stderr(std::process::Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    descendants_in(
+        root,
+        &parse_parent_table(&String::from_utf8_lossy(&output.stdout)),
+    )
+}
+
+#[cfg(unix)]
+#[derive(Clone, Debug)]
+struct TreeProcess {
+    pid: u32,
+    ppid: u32,
+    started: String,
+    state: String,
+    #[cfg(target_os = "linux")]
+    start_ticks: Option<u64>,
+}
+
+#[cfg(unix)]
+fn tree_process_table() -> Result<Vec<TreeProcess>, String> {
+    let output = Command::new("ps")
+        .args(["-axo", "pid=,ppid=,lstart=,stat="])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map_err(|error| format!("cannot discover processes: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("process discovery failed: {}", output.status));
+    }
+    let text = std::str::from_utf8(&output.stdout)
+        .map_err(|error| format!("invalid process table: {error}"))?;
+    let mut table = Vec::new();
+    for line in text.lines() {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        if fields.len() != 8 {
+            return Err("invalid process table row".into());
+        }
+        table.push(TreeProcess {
+            pid: fields[0].parse().map_err(|_| "invalid process id")?,
+            ppid: fields[1].parse().map_err(|_| "invalid parent process id")?,
+            started: fields[2..7].join(" "),
+            state: fields[7].to_owned(),
+            #[cfg(target_os = "linux")]
+            start_ticks: None,
+        });
+    }
+    if !table
+        .iter()
+        .any(|process| process.pid == std::process::id())
+    {
+        return Err("process table does not contain this process".into());
+    }
+    Ok(table)
+}
+
+#[cfg(unix)]
+fn capture_tree_process(process: TreeProcess) -> Result<TreeProcess, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut process = process;
+        process.start_ticks = Some(
+            process_start_time(process.pid)
+                .ok_or_else(|| format!("cannot read identity of process {}", process.pid))?,
+        );
+        Ok(process)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(process)
+    }
+}
+
+#[cfg(unix)]
+fn tree_process_alive(process: &TreeProcess, table: &[TreeProcess]) -> Result<bool, String> {
+    let Some(current) = table.iter().find(|current| current.pid == process.pid) else {
+        return Ok(false);
+    };
+    if current.started != process.started {
+        return Err(format!("process {} identity changed", process.pid));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let start_ticks = process_start_time(process.pid)
+            .ok_or_else(|| format!("cannot verify identity of process {}", process.pid))?;
+        if Some(start_ticks) != process.start_ticks {
+            return Err(format!("process {} identity changed", process.pid));
+        }
+    }
+    Ok(!current.state.starts_with('Z'))
+}
+
+#[cfg(unix)]
+fn signal_tree_process(process: &TreeProcess, signal: &str) -> Result<bool, String> {
+    if process.pid <= 1 || process.pid == std::process::id() {
+        return Err(format!("refusing to signal process {}", process.pid));
+    }
+    if !tree_process_alive(process, &tree_process_table()?)? {
+        return Ok(false);
+    }
+    let status = Command::new("kill")
+        .arg(signal)
+        .arg("--")
+        .arg(process.pid.to_string())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|error| format!("cannot signal process {}: {error}", process.pid))?;
+    if status.success() {
+        return Ok(true);
+    }
+    if tree_process_alive(process, &tree_process_table()?)? {
+        return Err(format!("cannot signal process {}: {status}", process.pid));
+    }
+    Ok(false)
+}
+
+#[cfg(unix)]
+fn wait_for_tree(
+    processes: &[TreeProcess],
+    timeout: std::time::Duration,
+) -> Result<Vec<TreeProcess>, String> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let table = tree_process_table()?;
+        let mut alive = Vec::new();
+        for process in processes {
+            if tree_process_alive(process, &table)? {
+                alive.push(process.clone());
+            }
+        }
+        if alive.is_empty() || std::time::Instant::now() >= deadline {
+            return Ok(alive);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Stop `root` and its discovered descendants, rechecking their identities
+/// before each signal. Fail closed if discovery or verification fails.
+///
+/// The tree is read before anything is signalled: once `root` dies its
+/// children are reparented and can no longer be found from it. A zombie counts
+/// as gone, so an unreaped `root` does not read as a survivor; the caller still
+/// has to reap it.
+#[cfg(unix)]
+pub fn kill_process_tree(root: u32, grace: std::time::Duration) -> TreeKillReport {
+    let mut report = TreeKillReport::default();
+    let result = (|| -> Result<(), String> {
+        if root <= 1 || root == std::process::id() {
+            return Err(format!("refusing to signal process tree {root}"));
+        }
+        let table = tree_process_table()?;
+        let links: Vec<_> = table
+            .iter()
+            .map(|process| (process.pid, process.ppid))
+            .collect();
+        let mut pids = vec![root];
+        pids.extend(descendants_in(root, &links));
+        if pids.contains(&std::process::id()) {
+            return Err("process tree contains this process".into());
+        }
+        let mut processes = Vec::new();
+        for pid in pids {
+            let process = table
+                .iter()
+                .find(|process| process.pid == pid)
+                .ok_or_else(|| format!("process {pid} not found during discovery"))?;
+            processes.push(capture_tree_process(process.clone())?);
+        }
+        for process in &processes {
+            if signal_tree_process(process, "-TERM")? {
+                report.signalled.push(process.pid);
+            }
+        }
+        let mut alive = wait_for_tree(&processes, grace)?;
+        if !alive.is_empty() {
+            let table = tree_process_table()?;
+            let links: Vec<_> = table
+                .iter()
+                .map(|process| (process.pid, process.ppid))
+                .collect();
+            for process in alive.clone() {
+                if !tree_process_alive(&process, &table)? {
+                    continue;
+                }
+                for pid in descendants_in(process.pid, &links) {
+                    if pid == std::process::id() {
+                        return Err("process tree contains this process".into());
+                    }
+                    if let Some(known) = processes.iter().find(|process| process.pid == pid) {
+                        tree_process_alive(known, &table)?;
+                    } else {
+                        let child = table
+                            .iter()
+                            .find(|process| process.pid == pid)
+                            .ok_or_else(|| format!("process {pid} not found during discovery"))?;
+                        let child = capture_tree_process(child.clone())?;
+                        processes.push(child.clone());
+                        alive.push(child);
+                    }
+                }
+            }
+            for process in &alive {
+                if signal_tree_process(process, "-KILL")? {
+                    report.forced = true;
+                    if !report.signalled.contains(&process.pid) {
+                        report.signalled.push(process.pid);
+                    }
+                }
+            }
+            alive = wait_for_tree(&alive, std::time::Duration::from_millis(500))?;
+        }
+        report.survivors = alive.iter().map(|process| process.pid).collect();
+        Ok(())
+    })();
+    if let Err(error) = result {
+        tracing::warn!(root, %error, "process tree termination incomplete");
+        if !report.survivors.contains(&root) {
+            report.survivors.push(root);
+        }
+    }
+    report
+}
+
+#[cfg(windows)]
+struct WindowsTreeProcess {
+    pid: u32,
+    ppid: u32,
+    created: u64,
+    handle: std::os::windows::io::OwnedHandle,
+}
+
+#[cfg(windows)]
+fn windows_process_table() -> Result<Vec<(u32, u32)>, String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if raw == INVALID_HANDLE_VALUE {
+        return Err(format!(
+            "cannot discover processes: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    if unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) } == 0 {
+        return Err(format!(
+            "cannot enumerate processes: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let mut table = Vec::new();
+    loop {
+        table.push((entry.th32ProcessID, entry.th32ParentProcessID));
+        if unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) } == 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(ERROR_NO_MORE_FILES as i32) {
+                return Err(format!("cannot enumerate processes: {error}"));
+            }
+            break;
+        }
+    }
+    if !table.iter().any(|(pid, _)| *pid == std::process::id()) {
+        return Err("process table does not contain this process".into());
+    }
+    Ok(table)
+}
+
+#[cfg(windows)]
+impl WindowsTreeProcess {
+    fn open(pid: u32, ppid: u32) -> Result<Self, String> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::Foundation::FILETIME;
+        use windows_sys::Win32::System::Threading::{
+            GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            PROCESS_TERMINATE,
+        };
+
+        if pid <= 1 || pid == std::process::id() {
+            return Err(format!("refusing to signal process {pid}"));
+        }
+        let raw = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE | PROCESS_TERMINATE,
+                0,
+                pid,
+            )
+        };
+        if raw.is_null() {
+            return Err(format!(
+                "cannot open process {pid}: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let mut created = FILETIME::default();
+        let mut exited = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        if unsafe {
+            GetProcessTimes(
+                handle.as_raw_handle(),
+                &mut created,
+                &mut exited,
+                &mut kernel,
+                &mut user,
+            )
+        } == 0
+        {
+            return Err(format!(
+                "cannot identify process {pid}: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(Self {
+            pid,
+            ppid,
+            created: (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime),
+            handle,
+        })
+    }
+
+    fn alive(&self) -> Result<bool, String> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+        match unsafe { WaitForSingleObject(self.handle.as_raw_handle(), 0) } {
+            WAIT_OBJECT_0 => Ok(false),
+            WAIT_TIMEOUT => Ok(true),
+            _ => Err(format!(
+                "cannot verify process {}: {}",
+                self.pid,
+                std::io::Error::last_os_error()
+            )),
+        }
+    }
+
+    fn terminate(&self) -> Result<bool, String> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Threading::TerminateProcess;
+
+        if !self.alive()? {
+            return Ok(false);
+        }
+        if unsafe { TerminateProcess(self.handle.as_raw_handle(), 1) } != 0 {
+            return Ok(true);
+        }
+        let error = std::io::Error::last_os_error();
+        if self.alive()? {
+            return Err(format!("cannot terminate process {}: {error}", self.pid));
+        }
+        Ok(false)
+    }
+}
+
+#[cfg(windows)]
+fn windows_capture_tree(root: u32) -> Result<Vec<WindowsTreeProcess>, String> {
+    if root <= 1 || root == std::process::id() {
+        return Err(format!("refusing to signal process tree {root}"));
+    }
+    let mut processes: Vec<WindowsTreeProcess> = Vec::new();
+    for _ in 0..4 {
+        let table = windows_process_table()?;
+        if !table.iter().any(|(pid, _)| *pid == root) {
+            return Err(format!("process {root} not found during discovery"));
+        }
+        let mut pids = vec![root];
+        pids.extend(descendants_in(root, &table));
+        if pids.contains(&std::process::id()) {
+            return Err("process tree contains this process".into());
+        }
+        for process in &processes {
+            if !pids.contains(&process.pid) || !process.alive()? {
+                return Err(format!("process {} changed during discovery", process.pid));
+            }
+            if process.pid != root && !table.contains(&(process.pid, process.ppid)) {
+                return Err(format!(
+                    "process {} parent changed during discovery",
+                    process.pid
+                ));
+            }
+        }
+        let mut added = false;
+        for pid in pids {
+            if !processes.iter().any(|process| process.pid == pid) {
+                let ppid = table
+                    .iter()
+                    .find(|(candidate, _)| *candidate == pid)
+                    .map(|(_, ppid)| *ppid)
+                    .ok_or_else(|| format!("process {pid} not found during discovery"))?;
+                processes.push(WindowsTreeProcess::open(pid, ppid)?);
+                added = true;
+            }
+        }
+        if !added {
+            for process in &processes {
+                if process.pid == root {
+                    continue;
+                }
+                let parent = processes
+                    .iter()
+                    .find(|parent| parent.pid == process.ppid)
+                    .ok_or_else(|| format!("cannot verify parent of process {}", process.pid))?;
+                if process.created <= parent.created {
+                    return Err(format!(
+                        "cannot verify parent identity of process {}",
+                        process.pid
+                    ));
+                }
+            }
+            return Ok(processes);
+        }
+    }
+    Err("process tree did not stabilize during discovery".into())
+}
+
+#[cfg(windows)]
+pub fn kill_process_tree(root: u32, grace: std::time::Duration) -> TreeKillReport {
+    let mut report = TreeKillReport::default();
+    let result = (|| -> Result<(), String> {
+        let processes = windows_capture_tree(root)?;
+        for process in &processes {
+            if process.terminate()? {
+                report.signalled.push(process.pid);
+                report.forced = true;
+            }
+        }
+        let deadline = std::time::Instant::now() + grace.max(std::time::Duration::from_millis(500));
+        loop {
+            let mut alive = Vec::new();
+            for process in &processes {
+                if process.alive()? {
+                    alive.push(process.pid);
+                }
+            }
+            if alive.is_empty() || std::time::Instant::now() >= deadline {
+                report.survivors = alive;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let table = windows_process_table()?;
+        for process in &processes {
+            for pid in descendants_in(process.pid, &table) {
+                let known = processes
+                    .iter()
+                    .find(|known| known.pid == pid)
+                    .ok_or_else(|| {
+                        format!("unverified descendant {pid} appeared during termination")
+                    })?;
+                if !known.alive()? {
+                    return Err(format!("process {pid} identity changed during termination"));
+                }
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        tracing::warn!(root, %error, "process tree termination incomplete");
+        if !report.survivors.contains(&root) {
+            report.survivors.push(root);
+        }
+    }
+    report
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn kill_process_tree(root: u32, _grace: std::time::Duration) -> TreeKillReport {
+    TreeKillReport {
+        signalled: Vec::new(),
+        survivors: vec![root],
+        forced: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn windows_tree_fixture() {
+        use std::io::Read;
+        let role = std::env::var("ARCHDUCTOR_WINDOWS_TREE_ROLE").unwrap();
+        let directory = PathBuf::from(std::env::var_os("ARCHDUCTOR_WINDOWS_TREE_DIR").unwrap());
+        if role == "root" || role == "root_guard" {
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "platform::tests::windows_tree_fixture",
+                    "--ignored",
+                ])
+                .env(
+                    "ARCHDUCTOR_WINDOWS_TREE_ROLE",
+                    if role == "root_guard" {
+                        "child_guard"
+                    } else {
+                        "child"
+                    },
+                )
+                .env(
+                    "ARCHDUCTOR_WINDOWS_TREE_PARENT",
+                    std::process::id().to_string(),
+                )
+                .stdin(std::process::Stdio::inherit())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            std::fs::write(directory.join("child"), child.id().to_string()).unwrap();
+            let _ = std::io::stdin().read_to_end(&mut Vec::new());
+            assert!(child.wait().unwrap().success());
+        } else if role == "child_guard" {
+            let parent = std::env::var("ARCHDUCTOR_WINDOWS_TREE_PARENT")
+                .unwrap()
+                .parse()
+                .unwrap();
+            let report = kill_process_tree(parent, std::time::Duration::ZERO);
+            assert!(report.signalled.is_empty());
+            assert!(report.survivors.contains(&parent));
+            std::fs::write(directory.join("ready"), "ready").unwrap();
+        } else {
+            std::fs::write(directory.join("ready"), "ready").unwrap();
+            let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_tree_kill_stops_disposable_root_and_child() {
+        use std::time::{Duration, Instant};
+        let directory = tempfile::tempdir().unwrap();
+        let mut root = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::tests::windows_tree_fixture",
+                "--ignored",
+            ])
+            .env("ARCHDUCTOR_WINDOWS_TREE_ROLE", "root")
+            .env("ARCHDUCTOR_WINDOWS_TREE_DIR", directory.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let child = loop {
+            if directory.path().join("ready").exists() {
+                if let Ok(pid) = std::fs::read_to_string(directory.path().join("child")) {
+                    if let Ok(pid) = pid.parse::<u32>() {
+                        break pid;
+                    }
+                }
+            }
+            assert!(Instant::now() < deadline, "fixture did not become ready");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let root_pid = root.id();
+        let report = kill_process_tree(root_pid, Duration::from_secs(2));
+        drop(root.stdin.take());
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while root.try_wait().unwrap().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if root.try_wait().unwrap().is_none() {
+            let _ = root.kill();
+        }
+        let _ = root.wait();
+        assert!(report.signalled.contains(&root_pid), "{report:?}");
+        assert!(report.signalled.contains(&child), "{report:?}");
+        assert!(report.survivors.is_empty(), "{report:?}");
+        assert!(report.forced);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_tree_kill_refuses_itself() {
+        let root = std::process::id();
+        let report = kill_process_tree(root, std::time::Duration::ZERO);
+        assert!(report.signalled.is_empty());
+        assert!(report.survivors.contains(&root));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_tree_kill_refuses_an_ancestor_of_itself() {
+        use std::time::{Duration, Instant};
+        let directory = tempfile::tempdir().unwrap();
+        let mut root = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::tests::windows_tree_fixture",
+                "--ignored",
+            ])
+            .env("ARCHDUCTOR_WINDOWS_TREE_ROLE", "root_guard")
+            .env("ARCHDUCTOR_WINDOWS_TREE_DIR", directory.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !directory.path().join("ready").exists() && Instant::now() < deadline {
+            if root.try_wait().unwrap().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ready = directory.path().join("ready").exists();
+        drop(root.stdin.take());
+        let status = root.wait().unwrap();
+        assert!(ready, "ancestor guard fixture did not finish");
+        assert!(status.success(), "disposable ancestor failed: {status}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_terminated_handle_is_not_signalled_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::tests::windows_tree_fixture",
+                "--ignored",
+            ])
+            .env("ARCHDUCTOR_WINDOWS_TREE_ROLE", "child")
+            .env("ARCHDUCTOR_WINDOWS_TREE_DIR", directory.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let process = WindowsTreeProcess::open(child.id(), std::process::id()).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(!process.alive().unwrap());
+        assert!(!process.terminate().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tree_kill_refuses_to_signal_itself() {
+        const FIXTURE: &str = "ARCHDUCTOR_TREE_SELF_FIXTURE";
+        if std::env::var_os(FIXTURE).is_some() {
+            let root = std::process::id();
+            let report = kill_process_tree(root, std::time::Duration::ZERO);
+            assert!(report.signalled.is_empty());
+            assert!(report.survivors.contains(&root));
+            return;
+        }
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::tests::tree_kill_refuses_to_signal_itself",
+            ])
+            .env(FIXTURE, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "disposable test process failed: {status}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tree_kill_fails_closed_without_ps() {
+        const FIXTURE: &str = "ARCHDUCTOR_TREE_NO_PS_FIXTURE";
+        if std::env::var_os(FIXTURE).is_some() {
+            let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+            let root = child.id();
+            let report = kill_process_tree(root, std::time::Duration::ZERO);
+            let still_running = child.try_wait().unwrap().is_none();
+            if still_running {
+                let _ = child.kill();
+            }
+            let _ = child.wait();
+            assert!(still_running, "discovery failure signalled the child");
+            assert!(report.signalled.is_empty());
+            assert!(report.survivors.contains(&root));
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink("/bin/kill", directory.path().join("kill")).unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::tests::tree_kill_fails_closed_without_ps",
+            ])
+            .env(FIXTURE, "1")
+            .env("PATH", directory.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "disposable test process failed: {status}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tree_kill_refuses_an_ancestor_of_itself() {
+        const FIXTURE: &str = "ARCHDUCTOR_TREE_ANCESTOR_FIXTURE";
+        if std::env::var_os(FIXTURE).is_some() {
+            let output = Command::new("ps")
+                .args(["-o", "ppid=", "-p", &std::process::id().to_string()])
+                .output()
+                .unwrap();
+            let root: u32 = std::str::from_utf8(&output.stdout)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            let report = kill_process_tree(root, std::time::Duration::ZERO);
+            assert!(report.signalled.is_empty());
+            assert!(report.survivors.contains(&root));
+            return;
+        }
+        let status = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("\"$1\" --exact platform::tests::tree_kill_refuses_an_ancestor_of_itself; exit $?")
+            .arg("fixture")
+            .arg(std::env::current_exe().unwrap())
+            .env(FIXTURE, "1")
+            .status()
+            .unwrap();
+        assert!(status.success(), "disposable test process failed: {status}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tree_kill_fails_closed_when_verification_fails() {
+        const FIXTURE: &str = "ARCHDUCTOR_TREE_BAD_VERIFY_FIXTURE";
+        if std::env::var_os(FIXTURE).is_some() {
+            let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+            let root = child.id();
+            let report = kill_process_tree(root, std::time::Duration::ZERO);
+            let still_running = child.try_wait().unwrap().is_none();
+            if still_running {
+                let _ = child.kill();
+            }
+            let _ = child.wait();
+            assert!(still_running, "verification failure signalled the child");
+            assert!(report.signalled.is_empty());
+            assert!(report.survivors.contains(&root));
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let ps = directory.path().join("ps");
+        std::fs::write(
+            &ps,
+            "#!/bin/sh\nif [ -e \"$ARCHDUCTOR_PS_SEEN\" ]; then exit 1; fi\n: > \"$ARCHDUCTOR_PS_SEEN\"\nexec /bin/ps \"$@\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&ps, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("/bin/kill", directory.path().join("kill")).unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::tests::tree_kill_fails_closed_when_verification_fails",
+            ])
+            .env(FIXTURE, "1")
+            .env("ARCHDUCTOR_PS_SEEN", directory.path().join("seen"))
+            .env("PATH", directory.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "disposable test process failed: {status}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tree_kill_refuses_a_changed_process_identity() {
+        let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let table = tree_process_table().unwrap();
+        let process = table
+            .iter()
+            .find(|process| process.pid == child.id())
+            .unwrap();
+        let mut process = capture_tree_process(process.clone()).unwrap();
+        process.started.push_str(" different");
+        let result = signal_tree_process(&process, "-KILL");
+        let still_running = child.try_wait().unwrap().is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(result.is_err());
+        assert!(still_running, "identity mismatch signalled the child");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tree_kill_escalates_only_after_verifying_a_survivor() {
+        use std::io::BufRead;
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "trap '' TERM; echo ready; exec /bin/sleep 30"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut ready = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        assert_eq!(ready.trim(), "ready");
+        let report = kill_process_tree(child.id(), std::time::Duration::from_millis(100));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(report.forced);
+        assert!(
+            report.survivors.is_empty(),
+            "survivors: {:?}",
+            report.survivors
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tree_kill_refuses_escalation_when_identity_changes() {
+        const FIXTURE: &str = "ARCHDUCTOR_TREE_BAD_ESCALATION_FIXTURE";
+        if std::env::var_os(FIXTURE).is_some() {
+            use std::io::BufRead;
+            let mut child = Command::new("/bin/sh")
+                .args(["-c", "trap '' TERM; echo ready; exec /bin/sleep 30"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut ready = String::new();
+            std::io::BufReader::new(child.stdout.take().unwrap())
+                .read_line(&mut ready)
+                .unwrap();
+            let root = child.id();
+            std::env::set_var("ARCHDUCTOR_PS_ROOT", root.to_string());
+            let report = kill_process_tree(root, std::time::Duration::ZERO);
+            let still_running = child.try_wait().unwrap().is_none();
+            let _ = child.kill();
+            let _ = child.wait();
+            assert_eq!(ready.trim(), "ready");
+            assert!(still_running, "changed identity was sent SIGKILL");
+            assert!(report.signalled.contains(&root));
+            assert!(report.survivors.contains(&root));
+            assert!(!report.forced);
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let ps = directory.path().join("ps");
+        std::fs::write(
+            &ps,
+            "#!/bin/sh\ncount=0\nif [ -e \"$ARCHDUCTOR_PS_COUNT\" ]; then read -r count < \"$ARCHDUCTOR_PS_COUNT\"; fi\ncount=$((count + 1))\necho \"$count\" > \"$ARCHDUCTOR_PS_COUNT\"\n/bin/ps \"$@\" | /usr/bin/awk -v pid=\"$ARCHDUCTOR_PS_ROOT\" -v count=\"$count\" '$1 == pid && count >= 5 { $4 = \"changed\" } { print }'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&ps, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::os::unix::fs::symlink("/bin/kill", directory.path().join("kill")).unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::tests::tree_kill_refuses_escalation_when_identity_changes",
+            ])
+            .env(FIXTURE, "1")
+            .env("ARCHDUCTOR_PS_COUNT", directory.path().join("count"))
+            .env("PATH", directory.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "disposable test process failed: {status}");
+    }
+
+    #[test]
+    fn parent_table_skips_lines_it_cannot_read() {
+        assert_eq!(
+            parse_parent_table("  10     1\n  11 10\nnope\n12\n 13 11 extra\n"),
+            vec![(10, 1), (11, 10), (13, 11)]
+        );
+    }
+
+    #[test]
+    fn descendants_follow_every_generation_and_nothing_else() {
+        let table = [(10, 1), (11, 10), (12, 10), (13, 11), (14, 99), (10, 13)];
+        let mut found = descendants_in(10, &table);
+        found.sort_unstable();
+        assert_eq!(found, vec![11, 12, 13], "a loop back to the root stops");
+        assert!(descendants_in(99_999, &table).is_empty());
+    }
+
+    /// A tree shaped like a Claude session's: the agent leads its own
+    /// process group, and its tool shell leads another, with a child of its
+    /// own. Signalling the agent's group alone left the tool shell running.
+    #[cfg(unix)]
+    #[test]
+    fn kill_process_tree_reaches_children_in_their_own_process_groups() {
+        use std::os::unix::process::CommandExt;
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("grandchild.pid");
+        // `set -m` turns job control on, so the background job gets a process
+        // group of its own, like a Claude Bash tool. It writes its pid so the
+        // test can watch it outlive (or not) the root.
+        let script = format!(
+            "set -m; sh -c 'echo $$ > {}; sleep 60' & wait",
+            pidfile.display()
+        );
+        let mut child = Command::new("sh")
+            .args(["-c", &script])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let root = child.id();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let grandchild: u32 = loop {
+            if let Some(pid) = std::fs::read_to_string(&pidfile)
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                break pid;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "tool shell never started"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert!(descendant_pids(root).contains(&grandchild));
+        let group = Command::new("ps")
+            .args(["-o", "pgid=", "-p", &grandchild.to_string()])
+            .output()
+            .unwrap();
+        assert_ne!(
+            String::from_utf8_lossy(&group.stdout).trim(),
+            root.to_string(),
+            "the fixture must put the tool shell outside the root's group, or this proves nothing"
+        );
+
+        let report = kill_process_tree(root, std::time::Duration::from_secs(2));
+        let _ = child.wait();
+
+        assert!(report.signalled.contains(&root));
+        assert!(report.signalled.contains(&grandchild));
+        assert!(
+            report.survivors.is_empty(),
+            "survivors: {:?}",
+            report.survivors
+        );
+        assert!(
+            !process_alive(grandchild),
+            "the tool shell outlived the kill"
+        );
+    }
 
     /// A `/proc/<pid>/stat` line for `comm`, whose starttime (field 22) is
     /// 987654.

@@ -111,7 +111,16 @@ to add a nice-to-have wastes the turn.
 `archductor archcar interrupt <session-id>` stops the turn without sending
 anything. It stops the turn, not the session: the agent stays up, the turn ends
 marked interrupted, and the next message you send goes into a new turn. (In the
-app that is the stop button the composer shows while a turn runs.)
+app that is the stop button the composer shows while a turn runs.) The command
+acknowledges that the interruption was queued, not that the turn has finished.
+
+To stop the session itself, use `archductor archcar kill <session-id>` or the
+composer's **Stop session** button. The response waits for the session's exit
+to be recorded and reports any known surviving processes; an error means the
+stop could not be confirmed. This is different from interrupting a turn.
+For daemon-managed sessions, `archductor session stop <workspace>` uses the
+same confirmation and will not fall back to killing only the agent process.
+Older daemons that only acknowledge the request cannot confirm the stop.
 
 Steering needs an agent that can take input mid-turn, and Codex and Claude can.
 ACP agents such as Devin and Gemini take one prompt at a time, so for them

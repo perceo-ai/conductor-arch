@@ -2096,9 +2096,9 @@ fn run_cli() -> Result<()> {
                     })?);
                 }
                 ArchcarCommand::Kill { session_id } => {
-                    print_archcar_response(
+                    print_archcar_response(confirmed_session_stop(
                         client.send(ArchcarRequest::KillSession { session_id })?,
-                    );
+                    )?);
                 }
                 ArchcarCommand::Workspaces => {
                     print_archcar_response(client.send(ArchcarRequest::ListWorkspaces)?);
@@ -3484,12 +3484,14 @@ fn run_cli() -> Result<()> {
                         &store, record,
                     )?) {
                         let client = ArchcarClient::from_paths(&paths);
-                        let _ = client.send(ArchcarRequest::KillSession {
+                        let response = client.send(ArchcarRequest::KillSession {
                             session_id: record.id,
-                        });
+                        })?;
+                        print_archcar_response(confirmed_session_stop(response)?);
+                    } else {
+                        let process = store.stop_session_process(&workspace, record.id)?;
+                        println!("Stopped session for {} (pid {})", workspace, process.pid);
                     }
-                    let process = store.stop_session_process(&workspace, record.id)?;
-                    println!("Stopped session for {} (pid {})", workspace, process.pid);
                 }
                 SessionCommand::Attach {
                     workspace,
@@ -4576,6 +4578,52 @@ fn attention_glyph(kind: AttentionKind) -> char {
     }
 }
 
+/// One line saying what a kill did, so "did it go through" has an answer.
+fn describe_session_killed(
+    session_id: i64,
+    pid: u32,
+    exit_code: Option<i32>,
+    processes: usize,
+    forced: bool,
+    survivors: &[u32],
+    already_exited: bool,
+) -> String {
+    if already_exited {
+        return format!("session {session_id} (pid {pid}) had already exited; nothing to stop");
+    }
+    let how = if forced {
+        "needed SIGKILL"
+    } else {
+        "exited on SIGTERM"
+    };
+    let code = exit_code
+        .map(|code| format!("exit code {code}"))
+        .unwrap_or_else(|| "signalled".to_owned());
+    let mut line = format!(
+        "stopped session {session_id} (pid {pid}): {processes} process{} signalled, {how}, {code}",
+        if processes == 1 { "" } else { "es" }
+    );
+    if !survivors.is_empty() {
+        let pids: Vec<String> = survivors.iter().map(u32::to_string).collect();
+        line.push_str(&format!(
+            "; still running after SIGKILL: {}",
+            pids.join(", ")
+        ));
+    }
+    line
+}
+
+fn confirmed_session_stop(response: ArchcarResponse) -> Result<ArchcarResponse> {
+    match &response {
+        ArchcarResponse::SessionKilled { survivors, .. } if survivors.is_empty() => Ok(response),
+        ArchcarResponse::SessionKilled { survivors, .. } => {
+            anyhow::bail!("session stop incomplete; possible survivors: {survivors:?}")
+        }
+        ArchcarResponse::Error { message } => anyhow::bail!("could not stop session: {message}"),
+        _ => anyhow::bail!("daemon did not confirm the session stop"),
+    }
+}
+
 fn print_archcar_response(response: ArchcarResponse) {
     match response {
         ArchcarResponse::Ack => println!("ok"),
@@ -4619,6 +4667,26 @@ fn print_archcar_response(response: ArchcarResponse) {
                 }
             }
         }
+        ArchcarResponse::SessionKilled {
+            session_id,
+            pid,
+            exit_code,
+            processes,
+            forced,
+            survivors,
+            already_exited,
+        } => println!(
+            "{}",
+            describe_session_killed(
+                session_id,
+                pid,
+                exit_code,
+                processes,
+                forced,
+                &survivors,
+                already_exited
+            )
+        ),
         ArchcarResponse::SessionSpawnQueued { workspace, kind } => {
             println!("queued {} session for {}", kind.display_name(), workspace);
             // The id does not exist until the spawn lands, and `send` needs
@@ -6923,6 +6991,18 @@ fn stop_source_sessions(
     chats: &[TransferChat],
     force: bool,
 ) -> Result<()> {
+    stop_source_sessions_with(&source.label, workspace, chats, force, &mut |request| {
+        source.client.send(request)
+    })
+}
+
+fn stop_source_sessions_with(
+    source_label: &str,
+    workspace: &str,
+    chats: &[TransferChat],
+    force: bool,
+    send: &mut impl FnMut(ArchcarRequest) -> Result<ArchcarResponse>,
+) -> Result<()> {
     let live: Vec<(&TransferChat, i64)> = chats
         .iter()
         .filter_map(|chat| chat.live_session.map(|session| (chat, session)))
@@ -6942,7 +7022,7 @@ fn stop_source_sessions(
             "`{workspace}` on {} still has {} running: {named}. Nothing has been pushed and \
              nothing has changed. Let it finish, or retry with `--force` to stop it — its turn \
              is lost either way",
-            source.label,
+            source_label,
             if live.len() == 1 {
                 "a session".to_owned()
             } else {
@@ -6953,23 +7033,31 @@ fn stop_source_sessions(
     for (chat, session) in &live {
         println!(
             "stopping session {session} ({}) on {}",
-            chat.provider, source.label
+            chat.provider, source_label
         );
-        if let ArchcarResponse::Error { message } =
-            source.client.send(ArchcarRequest::KillSession {
-                session_id: *session,
-            })?
-        {
-            anyhow::bail!(
-                "could not stop session {session} on {}: {message}",
-                source.label
-            );
+        match send(ArchcarRequest::KillSession {
+            session_id: *session,
+        })? {
+            ArchcarResponse::Error { message } => {
+                anyhow::bail!("could not stop session {session} on {source_label}: {message}")
+            }
+            ArchcarResponse::SessionKilled { survivors, .. } if !survivors.is_empty() => {
+                let pids = survivors
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                anyhow::bail!(
+                    "session {session} on {source_label} still has running processes: {pids}; nothing has been pushed"
+                );
+            }
+            _ => {}
         }
     }
     // Polled, not slept on. The push below must not race an agent still
     // writing files, and the ordering is only real if the exit is observed.
     for (_, session) in &live {
-        wait_for_source_session_exit(source, *session)?;
+        wait_for_source_session_exit(source_label, *session, send)?;
     }
     Ok(())
 }
@@ -6977,29 +7065,28 @@ fn stop_source_sessions(
 const TRANSFER_SESSION_EXIT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Wait until the source daemon agrees a session it was asked to kill is gone.
-///
-/// "Unknown session" counts as gone: the daemon cannot reach it either, and the
-/// id came from a snapshot taken moments ago, so it is not a session still
-/// being spawned.
-fn wait_for_source_session_exit(source: &TransferEndpoint, session_id: i64) -> Result<()> {
+fn wait_for_source_session_exit(
+    source_label: &str,
+    session_id: i64,
+    send: &mut impl FnMut(ArchcarRequest) -> Result<ArchcarResponse>,
+) -> Result<()> {
     let deadline = Instant::now() + TRANSFER_SESSION_EXIT_TIMEOUT;
     loop {
-        match source
-            .client
-            .send(ArchcarRequest::GetSessionStatus { session_id })?
-        {
+        match send(ArchcarRequest::GetSessionStatus { session_id })? {
             ArchcarResponse::SessionStatus {
                 status,
                 runtime_state,
                 ..
             } if archcar_status_is_terminal(&status, runtime_state) => return Ok(()),
-            ArchcarResponse::Error { .. } => return Ok(()),
+            ArchcarResponse::Error { message } => anyhow::bail!(
+                "could not confirm session {session_id} stopped on {source_label}: {message}; nothing has been pushed"
+            ),
             _ => {}
         }
         anyhow::ensure!(
             Instant::now() < deadline,
             "session {session_id} on {} did not stop within {}s; nothing has been pushed",
-            source.label,
+            source_label,
             TRANSFER_SESSION_EXIT_TIMEOUT.as_secs()
         );
         thread::sleep(Duration::from_millis(100));
@@ -9115,6 +9202,122 @@ fn print_setup(report: doctor::SetupReport) {
 #[cfg(test)]
 mod tests {
     use super::{format_chat_projection, ArchcarCommand, ArchcarProjectionItem, Command};
+
+    #[test]
+    fn transfer_stop_refuses_survivors_and_errors_before_publishing() {
+        use super::{stop_source_sessions_with, ArchcarRequest, ArchcarResponse, TransferChat};
+        use archductor_core::session_state::AgentSessionState;
+
+        let chats = [TransferChat {
+            thread_id: 7,
+            provider: "codex".into(),
+            title: "Parser".into(),
+            updated_at: "1".into(),
+            live_session: Some(42),
+        }];
+        for scenario in ["survivors", "kill error", "status error", "ack", "clean"] {
+            let mut requests = Vec::new();
+            let result = stop_source_sessions_with("src", "parser", &chats, true, &mut |request| {
+                match request {
+                    ArchcarRequest::KillSession { .. } => {
+                        requests.push("kill");
+                        Ok(match scenario {
+                            "kill error" => ArchcarResponse::Error {
+                                message: "kill denied".into(),
+                            },
+                            "ack" | "status error" => ArchcarResponse::Ack,
+                            _ => ArchcarResponse::SessionKilled {
+                                session_id: 42,
+                                pid: 10,
+                                exit_code: None,
+                                processes: 2,
+                                forced: true,
+                                survivors: if scenario == "survivors" {
+                                    vec![123, 456]
+                                } else {
+                                    vec![]
+                                },
+                                already_exited: false,
+                            },
+                        })
+                    }
+                    ArchcarRequest::GetSessionStatus { .. } => {
+                        requests.push("status");
+                        Ok(if scenario == "status error" {
+                            ArchcarResponse::Error {
+                                message: "status unavailable".into(),
+                            }
+                        } else {
+                            ArchcarResponse::SessionStatus {
+                                session_id: 42,
+                                status: "exited".into(),
+                                runtime_state: AgentSessionState::Exited,
+                                ready: false,
+                                pending_interactions: 0,
+                                capabilities: None,
+                            }
+                        })
+                    }
+                    _ => panic!("unexpected request"),
+                }
+            });
+            match scenario {
+                "survivors" | "kill error" | "status error" => {
+                    let message = result.unwrap_err().to_string();
+                    let expected = match scenario {
+                        "survivors" => "123, 456",
+                        "kill error" => "kill denied",
+                        _ => "status unavailable",
+                    };
+                    assert!(message.contains(expected), "{message}");
+                }
+                _ => assert!(result.is_ok()),
+            }
+            assert_eq!(requests[0], "kill");
+            assert_eq!(
+                requests.contains(&"status"),
+                scenario != "survivors" && scenario != "kill error"
+            );
+        }
+    }
+
+    #[test]
+    fn a_kill_says_what_it_stopped_and_what_survived() {
+        use super::describe_session_killed;
+        assert_eq!(
+            describe_session_killed(7, 4242, None, 3, false, &[], false),
+            "stopped session 7 (pid 4242): 3 processes signalled, exited on SIGTERM, signalled"
+        );
+        assert_eq!(
+            describe_session_killed(7, 4242, Some(137), 1, true, &[99, 100], false),
+            "stopped session 7 (pid 4242): 1 process signalled, needed SIGKILL, exit code 137; \
+             still running after SIGKILL: 99, 100"
+        );
+        assert_eq!(
+            describe_session_killed(7, 4242, None, 0, false, &[], true),
+            "session 7 (pid 4242) had already exited; nothing to stop"
+        );
+    }
+
+    #[test]
+    fn a_session_stop_must_be_confirmed_without_survivors() {
+        let response = |survivors| ArchcarResponse::SessionKilled {
+            session_id: 7,
+            pid: 4242,
+            exit_code: None,
+            processes: 1,
+            forced: false,
+            survivors,
+            already_exited: false,
+        };
+        assert!(confirmed_session_stop(response(vec![])).is_ok());
+        assert!(confirmed_session_stop(response(vec![99])).is_err());
+        assert!(confirmed_session_stop(ArchcarResponse::Error {
+            message: "unverified".into(),
+        })
+        .is_err());
+        assert!(confirmed_session_stop(ArchcarResponse::Ack).is_err());
+    }
 
     fn projection_item(
         id: &str,

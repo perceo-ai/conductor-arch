@@ -725,7 +725,13 @@ describe("actions.transferWorkspace", () => {
   });
 
   /** The source: one workspace, one chat, by default one live agent on it. */
-  function routeSource(opts: { liveSession?: boolean; transcript?: unknown[]; changes?: unknown[] } = {}) {
+  function routeSource(opts: {
+    liveSession?: boolean;
+    transcript?: unknown[];
+    changes?: unknown[];
+    killReply?: unknown;
+    statusReply?: unknown;
+  } = {}) {
     const live = opts.liveSession ?? true;
     let killed = false;
     const transcript = opts.transcript ?? [{ role: "user", content: "port it", created_at: "1" }];
@@ -760,9 +766,9 @@ describe("actions.transferWorkspace", () => {
           };
         case "kill_session":
           killed = true;
-          return { type: "ack" };
+          return opts.killReply ?? { type: "ack" };
         case "get_session_status":
-          return {
+          return opts.statusReply ?? {
             type: "session_status",
             session_id: 42,
             status: killed ? "exited" : "running",
@@ -947,6 +953,38 @@ describe("actions.transferWorkspace", () => {
     expect(order.indexOf("src:kill_session")).toBeLessThan(order.indexOf("src:push_branch"));
     // And the kill was waited on, not fired and forgotten.
     expect(order.indexOf("src:get_session_status")).toBeLessThan(order.indexOf("src:push_branch"));
+  });
+
+  it.each([
+    ["surviving processes", {
+      type: "session_killed", session_id: 42, pid: 10, processes: 2, forced: true,
+      survivors: [123, 456], already_exited: false,
+    }, undefined, "123"],
+    ["kill errors", { type: "error", message: "kill denied" }, undefined, "kill denied"],
+    ["status errors", { type: "ack" }, { type: "error", message: "status unavailable" }, "status unavailable"],
+  ])("does not publish after %s", async (_label, killReply, statusReply, message) => {
+    routeSource({ killReply, statusReply });
+    routeTarget();
+    const { actions } = await import("./actions");
+
+    await expect(actions.transferWorkspace({ ...input, force: true })).rejects.toThrow(message);
+    expect(order).toContain("src:kill_session");
+    expect(order).not.toContain("src:commit_workspace_changes");
+    expect(order).not.toContain("src:push_branch");
+    expect(order).not.toContain("dst:import_workspace_from_remote");
+    expect(order).not.toContain("src:archive_workspace");
+  });
+
+  it("accepts a completed kill with no survivors", async () => {
+    routeSource({ killReply: {
+      type: "session_killed", session_id: 42, pid: 10, processes: 2, forced: false,
+      survivors: [], already_exited: false,
+    } });
+    routeTarget();
+    const { actions } = await import("./actions");
+
+    await actions.transferWorkspace({ ...input, force: true });
+    expect(order).toContain("src:push_branch");
   });
 
   it("commits source changes before transferring", async () => {
