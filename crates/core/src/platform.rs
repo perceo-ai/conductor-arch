@@ -868,21 +868,36 @@ fn windows_capture_tree(root: u32) -> Result<Vec<WindowsTreeProcess>, String> {
             }
         }
         processes.retain(|process| !gone.contains(&process.pid));
+        // `root` itself has no exemption in `windows_tree_process_gone`'s
+        // handle-liveness check (only the parent-table check a few lines
+        // below it has a `pid != root` guard), so root's own captured
+        // handle can land it in `gone` here. Fail closed immediately
+        // rather than letting the loop run another pass looking for it:
+        // every other identity check in this function trusts `pid == root`
+        // unconditionally (see the `!added && !dropped` walk below, which
+        // explicitly skips verifying root's own identity), so a later pass
+        // that re-discovers `root`'s pid would adopt whatever process now
+        // holds it -- including an unrelated process the OS recycled that
+        // exact pid to in the meantime -- with no check that it is the
+        // same process, and go on to terminate it. Erroring here instead
+        // keeps that recycled-pid window at zero: once root is confirmed
+        // gone, nothing past this point ever looks its pid up again.
+        if gone.contains(&root) {
+            return Err(format!("process {root} exited during discovery"));
+        }
         // A pass that drops a confirmed-gone pid must not be allowed to
         // converge on this same pass's now-stale `table`/`pids` snapshot:
-        // that snapshot cannot see (a) a pid getting recycled, in this
-        // same window, by a new live process (the dropped pid would never
-        // be captured again — it is skipped below on pid equality, and
-        // the stale table has no later record of its replacement), or
-        // (b) `root` itself landing in `gone` (`windows_tree_process_gone`
-        // has no `pid != root` guard against classifying root as exited;
-        // with nothing else captured this would return `Ok(vec![])` and
-        // report a clean stop having signalled nothing). `dropped` forces
-        // one more pass with a fresh `windows_process_table()` so both
-        // are re-verified instead of silently succeeding. The existing
-        // 4-pass cap bounds how long a steadily-dropping tree can keep
-        // forcing extra passes; exhausting it is itself fail-closed via
-        // the `Err` below.
+        // that snapshot cannot see a pid getting recycled, in this same
+        // window, by a new live process (the dropped pid would never be
+        // captured again — it is skipped below on pid equality, and the
+        // stale table has no later record of its replacement). `dropped`
+        // forces one more pass with a fresh `windows_process_table()` so
+        // the replacement is re-verified instead of silently going
+        // uncaptured. The existing 4-pass cap bounds how long a
+        // steadily-dropping tree can keep forcing extra passes; exhausting
+        // it is itself fail-closed via the `Err` below. (Root landing in
+        // `gone` is handled above, before reaching this point, precisely
+        // so it cannot also go through this forced-extra-pass path.)
         let dropped = !gone.is_empty();
         let mut added = false;
         for pid in pids {
