@@ -1,0 +1,102 @@
+qa probe transcript — PR #287 (task t_fe4dd512)
+Probe: desktop/src/store/qa_strip_order_probe.test.ts (attached)
+Only variable between phases: addThread's insertion side in desktop/src/store/threads.ts.
+Probe references only symbols present on BOTH base and head (setThreads/addThread/list).
+
+################ PHASE 1: HEAD 4dcf35a2 (prepend) ################
+sentinel: grep -c '[thread, ...existing]' desktop/src/store/threads.ts  => 1
+threads.ts:60  setState("byWorkspace", workspace, [thread, ...existing]);
+
+PROBE  {"onOpen":[2,3],"afterAddThread":[9,2,3],"afterRefresh":[2,3,9],
+        "store_order_for_contrast":[9,3,2],
+        "newTabIndex_afterAddThread":0,"newTabIndex_afterRefresh":2,"newTabJumped":true}
+PROBE2 {"shown":[9,2,3],"afterRefresh":[2,3,9]}
+
+ ✓ src/store/threads.test.ts (3 tests) 338ms          <-- dev's test PASSES
+ × qa probe > the position it is drawn at equals the position after the next refresh
+ × qa probe > reproduces Greptile's stated scenario verbatim: existing [2,3], create 9
+ FAIL  AssertionError: expected [ 9, 2, 3 ] to deeply equal [ 2, 3, 9 ]
+ Test Files  1 failed | 1 passed (2)
+      Tests  2 failed | 3 passed (5)
+
+################ PHASE 2: BASE main b6aa7c5e (append) ################
+git checkout base -- desktop/src/store/threads.ts
+sentinel: grep -c '[...existing, thread]' => 1
+threads.ts:55  setState("byWorkspace", workspace, [...existing, thread]);
+
+PROBE  {"onOpen":[2,3],"afterAddThread":[2,3,9],"afterRefresh":[2,3,9],
+        "store_order_for_contrast":[9,3,2],
+        "newTabIndex_afterAddThread":2,"newTabIndex_afterRefresh":2,"newTabJumped":false}
+PROBE2 {"shown":[2,3,9],"afterRefresh":[2,3,9]}
+
+ FAIL  src/store/threads.test.ts > ... matching the backend's ORDER BY updated_at DESC refresh order
+       AssertionError: expected [ 3, 2, 9 ] to deeply equal [ 9, 2, 3 ]
+ FAIL  src/store/threads.test.ts > does not duplicate or reorder an already-present thread
+       AssertionError: expected [ 3, 2 ] to deeply equal [ 2, 3 ]
+ Test Files  1 failed | 1 passed (2)
+      Tests  2 failed | 3 passed (5)
+       => my probe PASSES on base; dev's test is red on append, as criterion 2 demanded.
+
+################ RESTORE ################
+git checkout 4dcf35a2... -- desktop/src/store/threads.ts
+RESTORED byte-identical to head  (git rev-parse HEAD:<path> == git hash-object <path>)
+
+################ RUST PIN (this box) ################
+cargo test --locked -p archductor-core --lib chat_threads_list_in_creation_order_not_by_recency
+test archcar::server::tests::chat_threads_list_in_creation_order_not_by_recency ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1471 filtered out; finished in 1.26s
+  => the client-facing order IS creation order (id ascending), not recency.
+
+CONCLUSION
+  main today (append):  drawn at end   -> after refresh end   -> NO jump
+  PR #287  (prepend):   drawn at front -> after refresh end   -> JUMPS
+
+
+Candidate remedy verification — PR #287 (task t_fe4dd512)
+Applied to a pristine checkout of head 4dcf35a2, then fully reverted.
+
+Remedy = (a) threads.ts back to append with a corrected WHY comment naming
+             chat_threads_for_workspace's id-ascending re-sort and PR #252;
+         (b) threads.test.ts re-pointed at the no-jump criterion via asServerSends();
+         (c) finding 2's four perf-comment rewords KEPT UNCHANGED.
+
+--- remedy applied: probe + corrected test ---
+PROBE  {"onOpen":[2,3],"afterAddThread":[2,3,9],"afterRefresh":[2,3,9],
+        "store_order_for_contrast":[9,3,2],
+        "newTabIndex_afterAddThread":2,"newTabIndex_afterRefresh":2,"newTabJumped":false}
+PROBE2 {"shown":[2,3,9],"afterRefresh":[2,3,9]}
+ Test Files  2 passed (2)
+      Tests  5 passed (5)
+
+--- remedy applied: FULL desktop suite ---
+ Test Files  137 passed (137)
+      Tests  1260 passed (1260)
+   Duration  151.10s
+
+--- remedy applied: typecheck ---
+npx tsc --noEmit  => exit 0
+
+--- corrected test AGAINST THE PR's PREPEND (must be red) ---
+git checkout 4dcf35a2 -- desktop/src/store/threads.ts   # prepend restored
+ FAIL  threadsStore.addThread ordering > draws a newly created thread where the next
+       refresh will keep it, so the tab never jumps
+       AssertionError: expected [ 9, 2, 3 ] to deeply equal [ 2, 3, 9 ]
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+  => correct red/green cycle: RED on prepend, GREEN on append.
+
+--- restore ---
+RESTORED desktop/src/store/threads.ts        (hash-identical to head)
+RESTORED desktop/src/store/threads.test.ts   (hash-identical to head)
+
+--- MERGETEST onto new main 41c9035 (PR #286 landed mid-review) ---
+git merge --no-commit --no-ff origin/main  => exit 0
+  Auto-merging crates/core/src/archcar/server.rs
+  Auto-merging crates/core/src/projection_window.rs
+  Automatic merge went well; stopped before committing as requested
+conflicted paths: (none)
+merged tree, all four perf comments still qualified:
+  crates/core/src/projection_window.rs : 38MB=1 qualifier=1
+  crates/core/src/archcar/server.rs    : 38MB=1 qualifier=1
+  crates/core/src/archcar/protocol.rs  : 38MB=1 qualifier=1
+  desktop/src/store/reducer.ts         : 38MB=1 qualifier=1
