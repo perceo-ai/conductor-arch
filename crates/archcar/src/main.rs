@@ -1,6 +1,12 @@
 use std::fs::{self, OpenOptions};
+#[cfg(unix)]
+use std::time::Duration;
 
 use anyhow::{Context, Result};
+#[cfg(unix)]
+use archductor_core::archcar::handoff;
+#[cfg(unix)]
+use archductor_core::archcar::server::wait_for_endpoint_release;
 use archductor_core::archcar::server::{reconcile_managed_sessions_on_startup, ArchcarServer};
 use archductor_core::paths::AppPaths;
 use tracing_appender::non_blocking::WorkerGuard;
@@ -29,9 +35,41 @@ fn main() -> Result<()> {
     }
     let paths = AppPaths::from_env();
     let _log_guard = init_logger(&paths)?;
+    #[cfg(unix)]
+    wait_for_endpoint_if_service_managed(&paths);
     reconcile_managed_sessions_on_startup(&paths)?;
     let server = ArchcarServer::bind(paths)?;
     server.serve()
+}
+
+/// Started by launchd or systemd while some other daemon already serves the
+/// endpoint (typically one a client spawned while this service was
+/// restarting): wait for it to go away instead of exiting into a restart loop.
+/// Before session reconciliation, so this daemon does not touch the sessions
+/// the live one is running. Unix only: Windows' scheduled task is not a
+/// service manager that restarts archcar on its own.
+#[cfg(unix)]
+fn wait_for_endpoint_if_service_managed(paths: &AppPaths) {
+    // An in-place restart hands over its own listener; that is not a rival.
+    if std::env::var_os(handoff::LOCAL_FD_ENV).is_some()
+        || !archductor_core::service::started_by_service_manager()
+    {
+        return;
+    }
+    let endpoint = paths.archcar_endpoint_path();
+    wait_for_endpoint_release(&endpoint, Duration::from_secs(5), || {
+        let message = format!(
+            "archcar endpoint {} is already served by another archcar daemon that this service \
+             did not start (likely one a client spawned while the service was restarting). \
+             Waiting for it to exit, then this service takes over. To hand over now, stop that \
+             daemon (`pgrep -fl archcar` lists it).",
+            endpoint.display()
+        );
+        // stderr is the service log (archcar.service.log); the tracing file
+        // is archcar.log. Both, once.
+        eprintln!("{message}");
+        tracing::warn!(endpoint = %endpoint.display(), "{message}");
+    });
 }
 
 fn init_logger(paths: &AppPaths) -> Result<WorkerGuard> {

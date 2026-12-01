@@ -461,6 +461,91 @@ pub fn status(paths: &AppPaths) -> Result<ServiceStatus> {
     })
 }
 
+// --- Who owns the local endpoint --------------------------------------------
+
+/// The installed service unit that owns `endpoint`, when there is one.
+///
+/// A client that finds no daemon listening must not start its own while a
+/// service manager is responsible for that endpoint: the service may only be
+/// restarting (`launchctl kickstart -k`, an app update), and a client-spawned
+/// daemon that wins the race keeps the socket from then on. The service then
+/// crash-loops on "already has a live listener", and the orphan goes on
+/// serving whatever binary it was started from across app updates.
+///
+/// Only launchd and systemd units count: they are the managers that restart
+/// archcar on their own. The unit serves the endpoint of
+/// [`AppPaths::service_default`], so a client pointed at another state dir (a
+/// dev instance, a test) still spawns its own daemon.
+pub fn installed_service_for_endpoint(endpoint: &Path) -> Option<PathBuf> {
+    let manager = ServiceManager::detect();
+    let service_paths = AppPaths::service_default();
+    let unit = unit_path(&service_paths, manager)?;
+    let installed = unit.exists();
+    service_owns_endpoint(
+        manager,
+        installed,
+        endpoint,
+        &service_paths.archcar_endpoint_path(),
+    )
+    .then_some(unit)
+}
+
+/// The decision behind [`installed_service_for_endpoint`], free of the
+/// filesystem and the platform so it can be tested on any of them.
+pub fn service_owns_endpoint(
+    manager: ServiceManager,
+    unit_installed: bool,
+    endpoint: &Path,
+    service_endpoint: &Path,
+) -> bool {
+    matches!(manager, ServiceManager::Launchd | ServiceManager::Systemd)
+        && unit_installed
+        && endpoint == service_endpoint
+}
+
+/// Whether this process was started by archductor's own service unit, as
+/// opposed to by a client, the desktop app, or a shell.
+///
+/// launchd names the job in `XPC_SERVICE_NAME` and is the direct parent of
+/// what it starts (pid 1). The variable alone is not enough: everything the
+/// daemon runs (agents, and the CLI those agents call) inherits it. systemd
+/// puts the unit's processes in a cgroup named after the unit.
+pub fn started_by_service_manager() -> bool {
+    #[cfg(unix)]
+    {
+        let xpc_service = std::env::var("XPC_SERVICE_NAME").ok();
+        let cgroup = if cfg!(target_os = "linux") {
+            std::fs::read_to_string("/proc/self/cgroup").ok()
+        } else {
+            None
+        };
+        is_service_managed_process(
+            xpc_service.as_deref(),
+            std::os::unix::process::parent_id(),
+            cgroup.as_deref(),
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// The decision behind [`started_by_service_manager`].
+pub fn is_service_managed_process(
+    xpc_service_name: Option<&str>,
+    parent_pid: u32,
+    cgroup: Option<&str>,
+) -> bool {
+    let launchd = xpc_service_name == Some(SERVICE_LABEL) && parent_pid == 1;
+    let systemd = cgroup.is_some_and(|cgroup| {
+        cgroup
+            .lines()
+            .any(|line| line.trim_end().ends_with(&format!("/{SYSTEMD_UNIT_NAME}")))
+    });
+    launchd || systemd
+}
+
 // --- Boot persistence ----------------------------------------------------
 
 /// Make the daemon survive the installing session ending, and say plainly when
@@ -1546,6 +1631,79 @@ mod tests {
         assert!(socket_conflict_warning(&paths, Some(requested), Some(requested)).is_none());
         // No listener requested at all: nothing to warn about either.
         assert!(socket_conflict_warning(&paths, None, None).is_none());
+    }
+
+    #[test]
+    fn only_an_installed_launchd_or_systemd_unit_owns_the_default_endpoint() {
+        let default = Path::new("/Users/u/.local/state/archductor/archcar.sock");
+        let other = Path::new("/tmp/dev-instance/state/archductor/archcar.sock");
+
+        // Installed service, client on the endpoint it serves: wait, never spawn.
+        assert!(service_owns_endpoint(
+            ServiceManager::Launchd,
+            true,
+            default,
+            default
+        ));
+        assert!(service_owns_endpoint(
+            ServiceManager::Systemd,
+            true,
+            default,
+            default
+        ));
+        // No service installed: keep auto-spawning.
+        assert!(!service_owns_endpoint(
+            ServiceManager::Launchd,
+            false,
+            default,
+            default
+        ));
+        // A client on another state dir (dev instance, test) is not the
+        // service's business.
+        assert!(!service_owns_endpoint(
+            ServiceManager::Launchd,
+            true,
+            other,
+            default
+        ));
+        // Managers that do not restart archcar themselves keep the old path.
+        assert!(!service_owns_endpoint(
+            ServiceManager::ScheduledTask,
+            true,
+            default,
+            default
+        ));
+        assert!(!service_owns_endpoint(
+            ServiceManager::Unsupported,
+            true,
+            default,
+            default
+        ));
+    }
+
+    #[test]
+    fn service_managed_process_needs_launchd_as_parent_or_the_units_cgroup() {
+        // launchd started it.
+        assert!(is_service_managed_process(Some(SERVICE_LABEL), 1, None));
+        // Something the daemon ran inherited the variable but not the parent.
+        assert!(!is_service_managed_process(Some(SERVICE_LABEL), 4242, None));
+        // A terminal or another launchd job.
+        assert!(!is_service_managed_process(
+            Some("application.com.apple.Terminal.1234"),
+            1,
+            None
+        ));
+        assert!(!is_service_managed_process(None, 1, None));
+        // systemd user unit.
+        let unit_cgroup = format!(
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/{SYSTEMD_UNIT_NAME}\n"
+        );
+        assert!(is_service_managed_process(None, 900, Some(&unit_cgroup)));
+        assert!(!is_service_managed_process(
+            None,
+            900,
+            Some("0::/user.slice/user-1000.slice/session-3.scope\n")
+        ));
     }
 
     #[test]

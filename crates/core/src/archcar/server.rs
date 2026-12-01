@@ -252,6 +252,32 @@ impl Drop for QueueDrainGuard {
     }
 }
 
+/// Block while another process is serving `endpoint`, calling `report` once
+/// the first time it finds one. Returns whether it had to wait.
+///
+/// For a daemon started by its service manager. Exiting on "already has a
+/// live listener" only has launchd or systemd start it again a couple of
+/// seconds later, so a daemon some client spawned during a service restart
+/// turned into an endless crash loop and the same error every few seconds in
+/// the service log. Waiting instead logs it once, and the service takes the
+/// endpoint over by itself as soon as the other daemon exits. Nothing here
+/// stops that daemon: it may be serving clients.
+pub fn wait_for_endpoint_release(
+    endpoint: &Path,
+    poll_interval: Duration,
+    mut report: impl FnMut(),
+) -> bool {
+    let mut waited = false;
+    while endpoint.exists() && transport::connect(endpoint).is_ok() {
+        if !waited {
+            report();
+            waited = true;
+        }
+        thread::sleep(poll_interval);
+    }
+    waited
+}
+
 pub fn reconcile_managed_sessions_on_startup(paths: &AppPaths) -> Result<()> {
     let store = WorkspaceStore::open_app_with_logs(&paths.database_path, &paths.logs_dir)?;
     let provider_events = ProviderEventStore::new(&paths.database_path);
@@ -8078,6 +8104,52 @@ fn terminate_managed_handle(handle: &SessionHandle) {
 
 #[cfg(test)]
 mod tests {
+
+    #[cfg(unix)]
+    #[test]
+    fn a_service_daemon_waits_out_a_live_listener_and_reports_it_once() {
+        let temp = tempfile::Builder::new()
+            .prefix("archcar-wait-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let endpoint = temp.path().join("archcar.sock");
+
+        // Nothing there: no wait, no report.
+        let mut reports = 0;
+        assert!(!wait_for_endpoint_release(
+            &endpoint,
+            Duration::from_millis(10),
+            || reports += 1
+        ));
+        assert_eq!(reports, 0);
+
+        // A rival daemon that exits a little later.
+        let listener = std::os::unix::net::UnixListener::bind(&endpoint).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let rival = std::thread::spawn(move || {
+            let until = Instant::now() + Duration::from_millis(200);
+            while Instant::now() < until {
+                let _ = listener.accept();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let started = Instant::now();
+        let mut reports = 0;
+        assert!(wait_for_endpoint_release(
+            &endpoint,
+            Duration::from_millis(20),
+            || reports += 1
+        ));
+        rival.join().unwrap();
+        assert_eq!(
+            reports, 1,
+            "the live listener must be reported exactly once"
+        );
+        assert!(started.elapsed() >= Duration::from_millis(150));
+        // Left behind for `transport::bind` to clear as stale; never removed
+        // while it was live.
+        assert!(endpoint.exists());
+    }
 
     /// A clone into a folder macOS refuses the daemon fails before the
     /// repository is ever registered, so the permission mapping in

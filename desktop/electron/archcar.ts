@@ -21,6 +21,14 @@ export interface RpcEnvelope<T> {
 const RPC_TIMEOUT_MS = 30_000;
 const STARTUP_ATTEMPTS = 20;
 const STARTUP_POLL_MS = 100;
+// How long to wait for an installed background service to come back (say,
+// from `launchctl kickstart -k` or an app update) before giving up. Mirrors
+// ARCHCAR_SERVICE_WAIT_TIMEOUT in crates/core/src/archcar/client.rs.
+const SERVICE_WAIT_MS = 20_000;
+const SERVICE_POLL_MS = 250;
+// Mirror SERVICE_LABEL / SYSTEMD_UNIT_NAME in crates/core/src/service.rs.
+const SERVICE_LABEL = "ai.perceo.archductor.archcar";
+const SYSTEMD_UNIT_NAME = "archductor-archcar.service";
 
 let cachedPath: string | null = null;
 
@@ -60,6 +68,63 @@ function stateDir(): string {
   return path.join(base, "archductor");
 }
 
+/**
+ * The service unit archductor installs (`archductor service install`), or null
+ * where the platform's manager does not restart archcar by itself. Mirrors
+ * `unit_path` in crates/core/src/service.rs.
+ */
+export function serviceUnitPath(
+  platform: NodeJS.Platform = process.platform,
+  home: string = os.homedir(),
+): string | null {
+  if (platform === "darwin") {
+    return path.join(home, "Library/LaunchAgents", `${SERVICE_LABEL}.plist`);
+  }
+  if (platform === "linux") return path.join(home, ".config/systemd/user", SYSTEMD_UNIT_NAME);
+  return null;
+}
+
+/**
+ * The endpoint the installed service serves. Its unit sets no XDG variables,
+ * so it resolves its state dir from HOME alone. Mirrors
+ * `AppPaths::service_default` in crates/core/src/paths.rs.
+ */
+export function serviceEndpointPath(home: string = os.homedir()): string {
+  return unixEndpointFor(path.join(home, ".local/state", "archductor"));
+}
+
+/**
+ * Whether an installed service owns `endpoint`, so the app must wait for it
+ * rather than spawn a daemon of its own. A daemon spawned while the service is
+ * restarting keeps the socket from then on: the service crash-loops on "already
+ * has a live listener" and the stray daemon outlives app updates. Mirrors
+ * `service_owns_endpoint` in crates/core/src/service.rs.
+ */
+export function serviceOwnsEndpoint(
+  endpoint: string,
+  unitPath: string | null,
+  unitInstalled: boolean,
+  serviceEndpoint: string,
+): boolean {
+  return unitPath !== null && unitInstalled && endpoint === serviceEndpoint;
+}
+
+function installedServiceUnit(endpoint: string): string | null {
+  if (isWindows) return null;
+  const unit = serviceUnitPath();
+  const installed = unit !== null && fs.existsSync(unit);
+  return serviceOwnsEndpoint(endpoint, unit, installed, serviceEndpointPath()) ? unit : null;
+}
+
+export function serviceNotReadyError(unit: string, endpoint: string, waitedMs: number): Error {
+  return new Error(
+    `the archcar background service (${unit}) is installed but did not accept connections at ` +
+      `${endpoint} within ${Math.round(waitedMs / 1000)}s. Not starting a separate daemon, ` +
+      "because it would take the socket away from the service. Check it with " +
+      "`archductor service status`.",
+  );
+}
+
 // UNIX_SOCKET_PATH_LIMIT is ~104-108 bytes; core falls back to a short hashed
 // name when the direct path is too long. Keep this in lockstep with
 // crates/core/src/paths.rs so deep Conductor workspaces can still auto-spawn.
@@ -75,9 +140,13 @@ export function endpointPath(): string {
     // transport.rs).
     return path.join(stateDir(), "archcar.endpoint");
   }
-  const direct = path.join(stateDir(), "archcar.sock");
+  return unixEndpointFor(stateDir());
+}
+
+function unixEndpointFor(state: string): string {
+  const direct = path.join(state, "archcar.sock");
   if (Buffer.byteLength(direct) < UNIX_SOCKET_PATH_LIMIT) return direct;
-  return shortUnixEndpoint(stateDir());
+  return shortUnixEndpoint(state);
 }
 
 function shortUnixEndpoint(state: string): string {
@@ -612,6 +681,9 @@ async function ensureDaemonOnce(endpoint: string): Promise<void> {
   } catch {
     // not up yet
   }
+  // A launchd/systemd service owns this endpoint: wait for it, never race it.
+  const unit = installedServiceUnit(endpoint);
+  if (unit !== null) return waitForService(endpoint, unit);
   // Spawn detached; it binds the endpoint itself.
   //
   // macOS file access: whether this child inherits the app's TCC responsibility
@@ -661,6 +733,21 @@ async function ensureDaemonOnce(endpoint: string): Promise<void> {
   }
   if (spawned.failure) throw daemonSpawnError(binary, spawned.failure);
   throw new Error(`archcar did not come up at ${endpoint}`);
+}
+
+async function waitForService(endpoint: string, unit: string): Promise<void> {
+  const deadline = Date.now() + SERVICE_WAIT_MS;
+  for (;;) {
+    try {
+      const s = await connectOnce(endpoint);
+      s.destroy();
+      return;
+    } catch {
+      // still restarting
+    }
+    if (Date.now() >= deadline) throw serviceNotReadyError(unit, endpoint, SERVICE_WAIT_MS);
+    await new Promise((r) => setTimeout(r, SERVICE_POLL_MS));
+  }
 }
 
 /**

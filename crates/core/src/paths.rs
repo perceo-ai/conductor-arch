@@ -15,6 +15,22 @@ pub struct AppPaths {
 
 impl AppPaths {
     pub fn from_env() -> Self {
+        Self::from_lookup(|name| env::var_os(name))
+    }
+
+    /// The directories a daemon started by the per-user service manager uses.
+    ///
+    /// The service units archductor writes set no XDG variables, so the daemon
+    /// they start resolves every directory from `HOME` alone, whatever this
+    /// process's own environment overrides.
+    pub fn service_default() -> Self {
+        Self::from_lookup(|_| None)
+    }
+
+    fn from_lookup(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+        let env_path = |name: &str, fallback: PathBuf| -> PathBuf {
+            lookup(name).map(PathBuf::from).unwrap_or(fallback)
+        };
         let home = crate::platform::home_dir().unwrap_or_else(|| PathBuf::from("."));
 
         #[cfg(windows)]
@@ -67,10 +83,6 @@ impl AppPaths {
     pub fn shared_settings_path(&self) -> PathBuf {
         self.config_dir.join("settings.toml")
     }
-}
-
-fn env_path(name: &str, fallback: PathBuf) -> PathBuf {
-    env::var_os(name).map(PathBuf::from).unwrap_or(fallback)
 }
 
 #[cfg(unix)]
