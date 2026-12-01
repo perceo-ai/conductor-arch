@@ -1090,7 +1090,6 @@ pub enum ArchcarResponse {
         processes: usize,
         /// SIGTERM was not enough and SIGKILL was sent.
         forced: bool,
-        #[serde(default)]
         survivors: Vec<u32>,
         /// The session had already ended; nothing was signalled.
         already_exited: bool,
@@ -3517,6 +3516,14 @@ pub enum ArchcarEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_kill_confirmation_requires_survivor_list() {
+        let incomplete = r#"{"type":"session_killed","session_id":1,"pid":123,"processes":1,"forced":false,"already_exited":false}"#;
+        assert!(serde_json::from_str::<ArchcarResponse>(incomplete).is_err());
+        let complete = r#"{"type":"session_killed","session_id":1,"pid":123,"processes":1,"forced":false,"survivors":[],"already_exited":false}"#;
+        assert!(serde_json::from_str::<ArchcarResponse>(complete).is_ok());
+    }
     use crate::archcar::harness_contract::{
         ProviderInteractionKind, ProviderInteractionResolution,
     };

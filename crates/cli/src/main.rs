@@ -7041,17 +7041,27 @@ fn stop_source_sessions_with(
             ArchcarResponse::Error { message } => {
                 anyhow::bail!("could not stop session {session} on {source_label}: {message}")
             }
-            ArchcarResponse::SessionKilled { survivors, .. } if !survivors.is_empty() => {
-                let pids = survivors
-                    .iter()
-                    .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ");
+            ArchcarResponse::SessionKilled {
+                session_id,
+                survivors,
+                ..
+            } if session_id == *session => {
+                if !survivors.is_empty() {
+                    let pids = survivors
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    anyhow::bail!(
+                        "session {session} on {source_label} still has running processes: {pids}; nothing has been pushed"
+                    );
+                }
+            }
+            _ => {
                 anyhow::bail!(
-                    "session {session} on {source_label} still has running processes: {pids}; nothing has been pushed"
+                    "{source_label} did not confirm session {session} stopped; update the source daemon and retry; nothing has been pushed"
                 );
             }
-            _ => {}
         }
     }
     // Polled, not slept on. The push below must not race an agent still
@@ -9215,7 +9225,14 @@ mod tests {
             updated_at: "1".into(),
             live_session: Some(42),
         }];
-        for scenario in ["survivors", "kill error", "status error", "ack", "clean"] {
+        for scenario in [
+            "survivors",
+            "kill error",
+            "status error",
+            "ack",
+            "wrong session",
+            "clean",
+        ] {
             let mut requests = Vec::new();
             let result = stop_source_sessions_with("src", "parser", &chats, true, &mut |request| {
                 match request {
@@ -9225,9 +9242,9 @@ mod tests {
                             "kill error" => ArchcarResponse::Error {
                                 message: "kill denied".into(),
                             },
-                            "ack" | "status error" => ArchcarResponse::Ack,
+                            "ack" => ArchcarResponse::Ack,
                             _ => ArchcarResponse::SessionKilled {
-                                session_id: 42,
+                                session_id: if scenario == "wrong session" { 99 } else { 42 },
                                 pid: 10,
                                 exit_code: None,
                                 processes: 2,
@@ -9262,12 +9279,13 @@ mod tests {
                 }
             });
             match scenario {
-                "survivors" | "kill error" | "status error" => {
+                "survivors" | "kill error" | "status error" | "ack" | "wrong session" => {
                     let message = result.unwrap_err().to_string();
                     let expected = match scenario {
                         "survivors" => "123, 456",
                         "kill error" => "kill denied",
-                        _ => "status unavailable",
+                        "status error" => "status unavailable",
+                        _ => "did not confirm",
                     };
                     assert!(message.contains(expected), "{message}");
                 }
@@ -9276,7 +9294,7 @@ mod tests {
             assert_eq!(requests[0], "kill");
             assert_eq!(
                 requests.contains(&"status"),
-                scenario != "survivors" && scenario != "kill error"
+                scenario == "status error" || scenario == "clean"
             );
         }
     }

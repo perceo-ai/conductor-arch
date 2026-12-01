@@ -7484,24 +7484,11 @@ fn kill_session(state: &Arc<Mutex<ServerState>>, session_id: i64) -> ArchcarResp
                 .and_then(|store| store.get_process_record(session_id))
             {
                 if record.kind == crate::workspace::ProcessKind::Session
-                    && record.status == crate::workspace::ProcessStatus::Stopped
-                {
-                    return ArchcarResponse::SessionKilled {
-                        session_id,
-                        pid: record.pid,
-                        exit_code: record.exit_code,
-                        processes: 0,
-                        forced: false,
-                        survivors: Vec::new(),
-                        already_exited: true,
-                    };
-                }
-                if record.kind == crate::workspace::ProcessKind::Session
-                    && record.status == crate::workspace::ProcessStatus::Exited
+                    && record.status != crate::workspace::ProcessStatus::Running
                 {
                     return ArchcarResponse::Error {
                         message: format!(
-                            "session {session_id} exited without a confirmed process-tree stop"
+                            "session {session_id} is no longer managed; its process-tree stop cannot be confirmed"
                         ),
                     };
                 }
@@ -11534,10 +11521,7 @@ exit 1
         state.lock().unwrap().sessions.remove(&process.id);
         assert!(matches!(
             kill_session(&state, process.id),
-            ArchcarResponse::SessionKilled {
-                already_exited: true,
-                ..
-            }
+            ArchcarResponse::Error { message } if message.contains("cannot be confirmed")
         ));
     }
 

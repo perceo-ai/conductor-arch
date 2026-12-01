@@ -766,7 +766,10 @@ describe("actions.transferWorkspace", () => {
           };
         case "kill_session":
           killed = true;
-          return opts.killReply ?? { type: "ack" };
+          return opts.killReply ?? {
+            type: "session_killed", session_id: 42, pid: 10, processes: 2, forced: false,
+            survivors: [], already_exited: false,
+          };
         case "get_session_status":
           return opts.statusReply ?? {
             type: "session_status",
@@ -961,7 +964,23 @@ describe("actions.transferWorkspace", () => {
       survivors: [123, 456], already_exited: false,
     }, undefined, "123"],
     ["kill errors", { type: "error", message: "kill denied" }, undefined, "kill denied"],
-    ["status errors", { type: "ack" }, { type: "error", message: "status unavailable" }, "status unavailable"],
+    ["legacy acknowledgements", { type: "ack" }, undefined, "did not confirm"],
+    ["another session's confirmation", {
+      type: "session_killed", session_id: 99, pid: 10, processes: 2, forced: false,
+      survivors: [], already_exited: false,
+    }, undefined, "did not confirm"],
+    ["missing survivors", {
+      type: "session_killed", session_id: 42, pid: 10, processes: 2, forced: false,
+      already_exited: false,
+    }, undefined, "did not confirm"],
+    ["non-array survivors", {
+      type: "session_killed", session_id: 42, pid: 10, processes: 2, forced: false,
+      survivors: null, already_exited: false,
+    }, undefined, "did not confirm"],
+    ["status errors", {
+      type: "session_killed", session_id: 42, pid: 10, processes: 2, forced: false,
+      survivors: [], already_exited: false,
+    }, { type: "error", message: "status unavailable" }, "status unavailable"],
   ])("does not publish after %s", async (_label, killReply, statusReply, message) => {
     routeSource({ killReply, statusReply });
     routeTarget();
@@ -969,6 +988,7 @@ describe("actions.transferWorkspace", () => {
 
     await expect(actions.transferWorkspace({ ...input, force: true })).rejects.toThrow(message);
     expect(order).toContain("src:kill_session");
+    if (statusReply === undefined) expect(order).not.toContain("src:get_session_status");
     expect(order).not.toContain("src:commit_workspace_changes");
     expect(order).not.toContain("src:push_branch");
     expect(order).not.toContain("dst:import_workspace_from_remote");

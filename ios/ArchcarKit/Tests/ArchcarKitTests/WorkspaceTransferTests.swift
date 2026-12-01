@@ -10,7 +10,7 @@ private actor TwoDaemons {
     // Source state
     var liveSession = false
     var archivedSource = false
-    var killReply: JSONValue = .object(["type": "ack"])
+    var killReply: JSONValue = .object(["type": "session_killed", "session_id": 42, "survivors": .array([])])
     var statusReply: JSONValue?
     // Target state
     var targetWorkspace: (status: String, head: String)?
@@ -186,7 +186,11 @@ private let fast = WorkspaceTransfer.Timing(pollInterval: .milliseconds(1), poll
     @Test(arguments: [
         (JSONValue.object(["type": "session_killed", "session_id": 42, "survivors": .array([123, 456])]), nil as JSONValue?, "123"),
         (.object(["type": "error", "message": "kill denied"]), nil, "kill denied"),
-        (.object(["type": "ack"]), .object(["type": "error", "message": "status unavailable"]), "status unavailable"),
+        (.object(["type": "ack"]), nil, "did not confirm"),
+        (.object(["type": "session_killed", "session_id": 99, "survivors": .array([])]), nil, "did not confirm"),
+        (.object(["type": "session_killed", "session_id": 42]), nil, "did not confirm"),
+        (.object(["type": "session_killed", "session_id": 42, "survivors": .null]), nil, "did not confirm"),
+        (.object(["type": "session_killed", "session_id": 42, "survivors": .array([])]), .object(["type": "error", "message": "status unavailable"]), "status unavailable"),
     ])
     func refusesToPublishAfterKillOrStatusFailure(kill: JSONValue, status: JSONValue?, message: String) async throws {
         let daemons = TwoDaemons()
@@ -204,6 +208,7 @@ private let fast = WorkspaceTransfer.Timing(pollInterval: .milliseconds(1), poll
         }
         let order = await daemons.order
         #expect(order.contains("src:kill_session"))
+        if status == nil { #expect(!order.contains("src:get_session_status")) }
         #expect(!order.contains("src:commit_workspace_changes"))
         #expect(!order.contains("src:push_branch"))
         #expect(!order.contains("dst:import_workspace_from_remote"))

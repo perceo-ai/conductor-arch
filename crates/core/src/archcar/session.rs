@@ -2363,6 +2363,8 @@ fn run_session_loop(
     let mut native_thread_id_resolved = false;
     let mut codex_busy_since_input = false;
     let mut pending_kill: Option<PendingKill> = None;
+    let mut failed_kill: Option<PendingKill> = None;
+    let mut deferred_commands = VecDeque::new();
     let runtime_store = RuntimeSessionStore::new(db_path.clone());
     let mut user_input_sequence =
         match runtime_store.max_runtime_input_provider_sequence(started.session_id) {
@@ -2399,7 +2401,10 @@ fn run_session_loop(
         "session_started",
     );
     loop {
-        while let Ok(command) = command_rx.try_recv() {
+        while let Some(command) = deferred_commands
+            .pop_front()
+            .or_else(|| command_rx.try_recv().ok())
+        {
             let (command, queued_handoff) = command.split_queued_claim();
             match command {
                 SessionCommand::SendInput {
@@ -2623,6 +2628,12 @@ fn run_session_loop(
                             pending
                         }
                     });
+                    finish_kill_attempt(
+                        &mut pending_kill,
+                        &mut failed_kill,
+                        &command_rx,
+                        &mut deferred_commands,
+                    );
                 }
                 SessionCommand::InterruptTurn => {}
                 SessionCommand::Resize { rows, cols } => {
@@ -2739,14 +2750,14 @@ fn run_session_loop(
                     &snapshot,
                     current.session_id,
                     None,
-                    &pending_kill,
+                    pending_kill.as_ref().or(failed_kill.as_ref()),
                 );
                 let _ = event_tx.send(ArchcarEvent::SessionExited {
                     session_id: current.session_id,
                     exit_code: None,
                 });
                 answer_session_kill(
-                    pending_kill.take(),
+                    pending_kill.take().or(failed_kill.take()),
                     None,
                     recorded,
                     command_rx,
@@ -2872,6 +2883,8 @@ fn run_codex_app_server_session_loop(
     // everything it wrote before the sweep decides what it left unanswered.
     let mut exited_stdout_deadline: Option<Instant> = None;
     let mut pending_kill: Option<PendingKill> = None;
+    let mut failed_kill: Option<PendingKill> = None;
+    let mut deferred_commands = VecDeque::new();
     loop {
         while let Some(line) = next_stdout_line(&connection.stdout_rx, exited_stdout_deadline) {
             connection.next_read_line += 1;
@@ -3204,7 +3217,11 @@ fn run_codex_app_server_session_loop(
         // read.
         while let Some(command) = exited_stdout_deadline
             .is_none()
-            .then(|| command_rx.try_recv().ok())
+            .then(|| {
+                deferred_commands
+                    .pop_front()
+                    .or_else(|| command_rx.try_recv().ok())
+            })
             .flatten()
         {
             let (command, queued_handoff) = command.split_queued_claim();
@@ -3426,6 +3443,12 @@ fn run_codex_app_server_session_loop(
                     } else {
                         pending_kill =
                             Some(kill_provider_connection(&started, &mut connection, reply));
+                        finish_kill_attempt(
+                            &mut pending_kill,
+                            &mut failed_kill,
+                            &command_rx,
+                            &mut deferred_commands,
+                        );
                     }
                 }
                 SessionCommand::InterruptTurn => {
@@ -3473,7 +3496,7 @@ fn run_codex_app_server_session_loop(
                     &snapshot,
                     started.session_id,
                     code,
-                    &pending_kill,
+                    pending_kill.as_ref().or(failed_kill.as_ref()),
                 );
                 // An agent exits on its own as well as on command, and
                 // anything it was still holding went with it. Put it back
@@ -3496,7 +3519,7 @@ fn run_codex_app_server_session_loop(
                     exit_code: code,
                 });
                 answer_session_kill(
-                    pending_kill.take(),
+                    pending_kill.take().or(failed_kill.take()),
                     code,
                     recorded,
                     command_rx,
@@ -3593,6 +3616,8 @@ fn run_claude_stream_session_loop(
     // on unseen and recreate it.
     let mut kill_requested = false;
     let mut pending_kill: Option<PendingKill> = None;
+    let mut failed_kill: Option<PendingKill> = None;
+    let mut deferred_commands = VecDeque::new();
 
     loop {
         drain_claude_stdout(
@@ -3605,7 +3630,10 @@ fn run_claude_stream_session_loop(
             None,
         );
 
-        while let Ok(command) = command_rx.try_recv() {
+        while let Some(command) = deferred_commands
+            .pop_front()
+            .or_else(|| command_rx.try_recv().ok())
+        {
             let (command, queued_handoff) = command.split_queued_claim();
             match command {
                 SessionCommand::SendInput {
@@ -3773,6 +3801,12 @@ fn run_claude_stream_session_loop(
                     } else {
                         pending_kill =
                             Some(kill_provider_connection(&started, &mut connection, reply));
+                        finish_kill_attempt(
+                            &mut pending_kill,
+                            &mut failed_kill,
+                            &command_rx,
+                            &mut deferred_commands,
+                        );
                     }
                 }
                 SessionCommand::InterruptTurn => {
@@ -3905,7 +3939,7 @@ fn run_claude_stream_session_loop(
                     &snapshot,
                     started.session_id,
                     code,
-                    &pending_kill,
+                    pending_kill.as_ref().or(failed_kill.as_ref()),
                 );
                 // An agent exits on its own as well as on command, and
                 // anything it was still holding went with it. Put it back
@@ -3928,7 +3962,7 @@ fn run_claude_stream_session_loop(
                     exit_code: code,
                 });
                 answer_session_kill(
-                    pending_kill.take(),
+                    pending_kill.take().or(failed_kill.take()),
                     code,
                     recorded,
                     command_rx,
@@ -4109,6 +4143,8 @@ fn run_acp_session_loop(
     let mut held_inputs = VecDeque::new();
 
     let mut pending_kill: Option<PendingKill> = None;
+    let mut failed_kill: Option<PendingKill> = None;
+    let mut deferred_commands = VecDeque::new();
     loop {
         if drain_acp_stdout(
             &runtime_store,
@@ -4171,9 +4207,9 @@ fn run_acp_session_loop(
                 .then(|| held_inputs.pop_front())
                 .flatten();
             let Some((command, queued_handoff)) = held.or_else(|| {
-                command_rx
-                    .try_recv()
-                    .ok()
+                deferred_commands
+                    .pop_front()
+                    .or_else(|| command_rx.try_recv().ok())
                     .map(SessionCommand::split_queued_claim)
             }) else {
                 break;
@@ -4358,6 +4394,12 @@ fn run_acp_session_loop(
                     } else {
                         pending_kill =
                             Some(kill_provider_connection(&started, &mut connection, reply));
+                        finish_kill_attempt(
+                            &mut pending_kill,
+                            &mut failed_kill,
+                            &command_rx,
+                            &mut deferred_commands,
+                        );
                     }
                 }
                 SessionCommand::InterruptTurn => {
@@ -4408,7 +4450,7 @@ fn run_acp_session_loop(
                     &snapshot,
                     started.session_id,
                     code,
-                    &pending_kill,
+                    pending_kill.as_ref().or(failed_kill.as_ref()),
                 );
                 // An agent exits on its own as well as on command, and
                 // anything it was still holding went with it. Put it back
@@ -4439,7 +4481,7 @@ fn run_acp_session_loop(
                     &mut pending_kill,
                 );
                 answer_session_kill(
-                    pending_kill.take(),
+                    pending_kill.take().or(failed_kill.take()),
                     code,
                     recorded,
                     command_rx,
@@ -5076,13 +5118,57 @@ struct PendingKill {
 impl PendingKill {
     fn add_reply(&mut self, reply: Option<SessionKillReply>) {
         if let Some(reply) = reply {
-            if let Some(error) = &self.error {
-                let _ = reply.send(Err(error.clone()));
-            } else {
-                self.replies.push(reply);
+            self.replies.push(reply);
+        }
+    }
+}
+
+fn finish_kill_attempt(
+    pending: &mut Option<PendingKill>,
+    failed: &mut Option<PendingKill>,
+    command_rx: &Receiver<SessionCommand>,
+    deferred: &mut VecDeque<SessionCommand>,
+) {
+    if let (Some(previous), Some(current)) = (failed.as_ref(), pending.as_mut()) {
+        if current.error.is_none() {
+            let unverified: Vec<_> = previous
+                .tree
+                .survivors
+                .iter()
+                .copied()
+                .filter(|pid| !current.tree.signalled.contains(pid))
+                .collect();
+            if !unverified.is_empty() {
+                current.error = Some(format!(
+                    "session process tree termination could not verify survivors from the previous attempt: {unverified:?}"
+                ));
+                current.tree.survivors = unverified;
+            }
+        } else {
+            for pid in &previous.tree.survivors {
+                if !current.tree.survivors.contains(pid) {
+                    current.tree.survivors.push(*pid);
+                }
             }
         }
     }
+    let Some(error) = pending.as_ref().and_then(|kill| kill.error.clone()) else {
+        *failed = None;
+        return;
+    };
+    let mut attempt = pending.take().unwrap();
+    let mut queued = std::mem::take(deferred);
+    queued.extend(command_rx.try_iter());
+    for command in queued {
+        match command {
+            SessionCommand::Kill(reply) => attempt.add_reply(reply),
+            command => deferred.push_back(command),
+        }
+    }
+    for reply in attempt.replies.drain(..) {
+        let _ = reply.send(Err(error.clone()));
+    }
+    *failed = Some(attempt);
 }
 
 /// Stop `pid` and every process under it, and log what happened.
@@ -5195,9 +5281,9 @@ fn record_session_end_after_kill(
     snapshot: &Arc<Mutex<SessionSnapshot>>,
     session_id: i64,
     exit_code: Option<i32>,
-    pending: &Option<PendingKill>,
+    pending: Option<&PendingKill>,
 ) -> std::result::Result<(), String> {
-    if let Some(error) = pending.as_ref().and_then(|kill| kill.error.as_ref()) {
+    if let Some(error) = pending.and_then(|kill| kill.error.as_ref()) {
         if let Err(record_error) = runtime_store.mark_session_process_exited(session_id, exit_code)
         {
             return Err(format!(
@@ -6769,7 +6855,13 @@ mod tests {
         });
         let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
         assert_eq!(
-            record_session_end_after_kill(&runtime_store, &snapshot, process.id, None, &pending),
+            record_session_end_after_kill(
+                &runtime_store,
+                &snapshot,
+                process.id,
+                None,
+                pending.as_ref()
+            ),
             Err("tree termination incomplete".to_owned())
         );
         assert_eq!(snapshot.lock().unwrap().status, ProcessStatus::Exited);
@@ -6780,6 +6872,198 @@ mod tests {
         assert_eq!(
             store.get_process_record(process.id).unwrap().status,
             ProcessStatus::Exited
+        );
+    }
+
+    #[test]
+    fn failed_kill_preserves_other_commands_and_unverified_survivors() {
+        let (first_tx, first_rx) = mpsc::channel();
+        let (duplicate_tx, duplicate_rx) = mpsc::channel();
+        let (command_tx, command_rx) = mpsc::channel();
+        command_tx
+            .send(SessionCommand::Resize { rows: 30, cols: 80 })
+            .unwrap();
+        command_tx
+            .send(SessionCommand::Kill(Some(duplicate_tx)))
+            .unwrap();
+        let mut pending = Some(PendingKill {
+            replies: vec![first_tx],
+            pid: 12345,
+            tree: crate::platform::TreeKillReport {
+                signalled: vec![12345],
+                survivors: vec![12345, 12346],
+                forced: false,
+            },
+            error: Some("incomplete discovery".to_owned()),
+        });
+        let mut failed = None;
+        let mut deferred = VecDeque::new();
+        finish_kill_attempt(&mut pending, &mut failed, &command_rx, &mut deferred);
+        assert!(pending.is_none());
+        assert_eq!(
+            first_rx.recv().unwrap(),
+            Err("incomplete discovery".to_owned())
+        );
+        assert_eq!(
+            duplicate_rx.recv().unwrap(),
+            Err("incomplete discovery".to_owned())
+        );
+        assert!(matches!(
+            deferred.pop_front(),
+            Some(SessionCommand::Resize { rows: 30, cols: 80 })
+        ));
+        let (retry_tx, retry_rx) = mpsc::channel();
+        pending = Some(PendingKill {
+            replies: vec![retry_tx],
+            pid: 12345,
+            tree: crate::platform::TreeKillReport {
+                signalled: vec![12345],
+                survivors: Vec::new(),
+                forced: false,
+            },
+            error: None,
+        });
+        finish_kill_attempt(&mut pending, &mut failed, &command_rx, &mut deferred);
+        assert!(pending.is_none());
+        assert!(retry_rx.recv().unwrap().unwrap_err().contains("12346"));
+        assert_eq!(failed.unwrap().tree.survivors, vec![12346]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_kill_coalesces_concurrent_requests_and_allows_a_later_retry() {
+        const FIXTURE: &str = "ARCHDUCTOR_SESSION_KILL_RETRY_FIXTURE";
+        if let Some(directory) = std::env::var_os(FIXTURE) {
+            use std::os::fd::OwnedFd;
+
+            struct ChildGuard(Child);
+            impl Drop for ChildGuard {
+                fn drop(&mut self) {
+                    if matches!(self.0.try_wait(), Ok(None)) {
+                        let _ = self.0.kill();
+                    }
+                    let _ = self.0.wait();
+                }
+            }
+
+            let directory = PathBuf::from(directory);
+            let temp = tempfile::tempdir().unwrap();
+            let store = seeded_workspace_store(temp.path());
+            let thread = store
+                .create_chat_thread("berlin", "shell", "Shell", None)
+                .unwrap();
+            let launch = store.session_launch("berlin", SessionKind::SHELL).unwrap();
+            let mut command = ProcessCommand::new("/bin/cat");
+            command.stdin(Stdio::piped()).stdout(Stdio::null());
+            crate::platform::configure_new_process_group(&mut command);
+            let mut child = ChildGuard(command.spawn().unwrap());
+            let pid = child.0.id();
+            let write = fs::File::from(OwnedFd::from(child.0.stdin.take().unwrap()));
+            let process = store
+                .record_session_process_for_thread("berlin", thread.id, &launch, pid)
+                .unwrap();
+            let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+                process.id,
+                thread.id,
+                "berlin".to_owned(),
+                SessionKind::SHELL,
+                pid,
+                true,
+            )));
+            let connection = ManagedSessionConnection::Reattached {
+                write,
+                output: Arc::new(Mutex::new(String::new())),
+                read_cursor: 0,
+                pid,
+            };
+            let (command_tx, command_rx) = mpsc::channel();
+            let (event_tx, event_rx) = mpsc::channel();
+            let loop_thread = thread::spawn(move || {
+                run_session_loop(
+                    temp.path().join("state.db"),
+                    temp.path().join("logs"),
+                    snapshot,
+                    controller_for_kind(SessionKind::SHELL),
+                    connection,
+                    command_rx,
+                    event_tx,
+                )
+            });
+            recv_archcar_event_until(&event_rx, |event| {
+                matches!(event, ArchcarEvent::SessionStarted { .. })
+            });
+            let (first_tx, first_rx) = mpsc::channel();
+            command_tx
+                .send(SessionCommand::Kill(Some(first_tx)))
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !directory.join("started").exists() {
+                assert!(Instant::now() < deadline, "discovery never started");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let (duplicate_tx, duplicate_rx) = mpsc::channel();
+            command_tx
+                .send(SessionCommand::Kill(Some(duplicate_tx)))
+                .unwrap();
+            fs::write(directory.join("release"), "").unwrap();
+            let first = first_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(
+                duplicate_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap_err(),
+                first
+            );
+            assert_eq!(
+                fs::read_to_string(directory.join("attempts"))
+                    .unwrap()
+                    .lines()
+                    .count(),
+                1
+            );
+            assert!(child.0.try_wait().unwrap().is_none());
+            fs::write(directory.join("allow"), "").unwrap();
+            let (retry_tx, retry_rx) = mpsc::channel();
+            command_tx
+                .send(SessionCommand::Kill(Some(retry_tx)))
+                .unwrap();
+            let outcome = retry_rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+                .unwrap();
+            assert_eq!(outcome.pid, pid);
+            assert!(outcome.tree.survivors.is_empty());
+            assert_eq!(
+                store.get_process_record(process.id).unwrap().status,
+                ProcessStatus::Stopped
+            );
+            drop(command_tx);
+            loop_thread.join().unwrap();
+            return;
+        }
+
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let ps = directory.path().join("ps");
+        fs::write(&ps, "#!/bin/sh\nif [ \"$1\" = -axo ] && [ ! -e \"$ARCHDUCTOR_SESSION_KILL_RETRY_FIXTURE/allow\" ]; then\n  : > \"$ARCHDUCTOR_SESSION_KILL_RETRY_FIXTURE/started\"\n  while [ ! -e \"$ARCHDUCTOR_SESSION_KILL_RETRY_FIXTURE/release\" ]; do /bin/sleep 0.01; done\n  echo failed >> \"$ARCHDUCTOR_SESSION_KILL_RETRY_FIXTURE/attempts\"\n  exit 1\nfi\nexec /bin/ps \"$@\"\n").unwrap();
+        fs::set_permissions(&ps, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:{}",
+            directory.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let status = ProcessCommand::new(std::env::current_exe().unwrap())
+            .args(["--exact", "archcar::session::tests::failed_kill_coalesces_concurrent_requests_and_allows_a_later_retry"])
+            .env(FIXTURE, directory.path())
+            .env("PATH", path)
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "disposable kill retry fixture failed: {status}"
         );
     }
 
@@ -6826,10 +7110,19 @@ mod tests {
             forced: false,
         };
         let (reply, receiver) = mpsc::channel();
-        let mut pending =
-            kill_provider_connection_with(&snapshot, &mut fixture.0, Some(reply), fail_discovery);
+        let mut pending = Some(kill_provider_connection_with(
+            &snapshot,
+            &mut fixture.0,
+            Some(reply),
+            fail_discovery,
+        ));
         let (duplicate, duplicate_receiver) = mpsc::channel();
-        pending.add_reply(Some(duplicate));
+        let (command_tx, command_rx) = mpsc::channel();
+        command_tx
+            .send(SessionCommand::Kill(Some(duplicate)))
+            .unwrap();
+        let mut failed = None;
+        finish_kill_attempt(&mut pending, &mut failed, &command_rx, &mut VecDeque::new());
         let error = receiver.recv().unwrap().unwrap_err();
         assert!(
             error.contains("incomplete or could not be verified"),

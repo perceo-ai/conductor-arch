@@ -391,15 +391,43 @@ fn tree_process_table() -> Result<Vec<TreeProcess>, String> {
     Ok(table)
 }
 
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn linux_tree_start_time(pid: u32, stat: std::io::Result<Vec<u8>>) -> Result<Option<u64>, String> {
+    match stat {
+        Ok(stat) => stat_start_time(&stat)
+            .map(Some)
+            .ok_or_else(|| format!("cannot read identity of process {pid}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let pid = i32::try_from(pid)
+                .ok()
+                .filter(|pid| *pid > 1)
+                .ok_or_else(|| format!("invalid process id {pid}"))?;
+            unsafe extern "C" {
+                fn kill(pid: i32, signal: i32) -> i32;
+            }
+            if unsafe { kill(pid, 0) } == 0 {
+                return Err(format!("cannot verify identity of process {pid}"));
+            }
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error()) {
+                Ok(None)
+            } else {
+                Err(format!("cannot verify process {pid}: {error}"))
+            }
+        }
+        Err(error) => Err(format!("cannot read identity of process {pid}: {error}")),
+    }
+}
+
 #[cfg(unix)]
 fn capture_tree_process(process: TreeProcess) -> Result<TreeProcess, String> {
     #[cfg(target_os = "linux")]
     {
         let mut process = process;
-        process.start_ticks = Some(
-            process_start_time(process.pid)
-                .ok_or_else(|| format!("cannot read identity of process {}", process.pid))?,
-        );
+        process.start_ticks = linux_tree_start_time(
+            process.pid,
+            std::fs::read(format!("/proc/{}/stat", process.pid)),
+        )?;
         Ok(process)
     }
     #[cfg(not(target_os = "linux"))]
@@ -418,8 +446,16 @@ fn tree_process_alive(process: &TreeProcess, table: &[TreeProcess]) -> Result<bo
     }
     #[cfg(target_os = "linux")]
     {
-        let start_ticks = process_start_time(process.pid)
-            .ok_or_else(|| format!("cannot verify identity of process {}", process.pid))?;
+        if process.start_ticks.is_none() {
+            return Err(format!("process {} identity changed", process.pid));
+        }
+        let Some(start_ticks) = linux_tree_start_time(
+            process.pid,
+            std::fs::read(format!("/proc/{}/stat", process.pid)),
+        )?
+        else {
+            return Ok(false);
+        };
         if Some(start_ticks) != process.start_ticks {
             return Err(format!("process {} identity changed", process.pid));
         }
@@ -1166,7 +1202,8 @@ mod tests {
                 .read_line(&mut ready)
                 .unwrap();
             let root = child.id();
-            std::env::set_var("ARCHDUCTOR_PS_ROOT", root.to_string());
+            let mut env = crate::test_support::EnvGuard::lock();
+            env.set("ARCHDUCTOR_PS_ROOT", root.to_string());
             let report = kill_process_tree(root, std::time::Duration::ZERO);
             let still_running = child.try_wait().unwrap().is_none();
             let _ = child.kill();
@@ -1218,35 +1255,63 @@ mod tests {
         assert!(descendants_in(99_999, &table).is_empty());
     }
 
-    /// A tree shaped like a Claude session's: the agent leads its own
-    /// process group, and its tool shell leads another, with a child of its
-    /// own. Signalling the agent's group alone left the tool shell running.
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn separate_process_group_fixture() {
+        use std::io::Read;
+        use std::os::unix::process::CommandExt;
+
+        let directory = PathBuf::from(std::env::var_os("ARCHDUCTOR_GROUP_FIXTURE_DIR").unwrap());
+        if std::env::var_os("ARCHDUCTOR_GROUP_FIXTURE_CHILD").is_some() {
+            std::fs::write(directory.join("ready"), "ready").unwrap();
+            let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        } else {
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "platform::tests::separate_process_group_fixture",
+                    "--ignored",
+                ])
+                .env("ARCHDUCTOR_GROUP_FIXTURE_CHILD", "1")
+                .stdin(std::process::Stdio::inherit())
+                .stdout(std::process::Stdio::null())
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            std::fs::write(directory.join("child"), child.id().to_string()).unwrap();
+            let _ = std::io::stdin().read_to_end(&mut Vec::new());
+            let _ = child.wait();
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn kill_process_tree_reaches_children_in_their_own_process_groups() {
         use std::os::unix::process::CommandExt;
         let dir = tempfile::tempdir().unwrap();
-        let pidfile = dir.path().join("grandchild.pid");
-        // `set -m` turns job control on, so the background job gets a process
-        // group of its own, like a Claude Bash tool. It writes its pid so the
-        // test can watch it outlive (or not) the root.
-        let script = format!(
-            "set -m; sh -c 'echo $$ > {}; sleep 60' & wait",
-            pidfile.display()
-        );
-        let mut child = Command::new("sh")
-            .args(["-c", &script])
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::tests::separate_process_group_fixture",
+                "--ignored",
+            ])
+            .env("ARCHDUCTOR_GROUP_FIXTURE_DIR", dir.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
             .process_group(0)
             .spawn()
             .unwrap();
         let root = child.id();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let grandchild: u32 = loop {
-            if let Some(pid) = std::fs::read_to_string(&pidfile)
-                .ok()
-                .and_then(|text| text.trim().parse().ok())
-            {
-                break pid;
+            if dir.path().join("ready").exists() {
+                if let Some(pid) = std::fs::read_to_string(dir.path().join("child"))
+                    .ok()
+                    .and_then(|text| text.trim().parse().ok())
+                {
+                    break pid;
+                }
             }
             assert!(
                 std::time::Instant::now() < deadline,
@@ -1259,13 +1324,16 @@ mod tests {
             .args(["-o", "pgid=", "-p", &grandchild.to_string()])
             .output()
             .unwrap();
-        assert_ne!(
+        assert_eq!(
             String::from_utf8_lossy(&group.stdout).trim(),
-            root.to_string(),
-            "the fixture must put the tool shell outside the root's group, or this proves nothing"
+            grandchild.to_string(),
+            "the fixture child must lead its own process group"
         );
+        assert_ne!(grandchild, root);
 
         let report = kill_process_tree(root, std::time::Duration::from_secs(2));
+        let grandchild_gone = !process_alive(grandchild);
+        drop(child.stdin.take());
         let _ = child.wait();
 
         assert!(report.signalled.contains(&root));
@@ -1275,10 +1343,111 @@ mod tests {
             "survivors: {:?}",
             report.survivors
         );
-        assert!(
-            !process_alive(grandchild),
-            "the tool shell outlived the kill"
+        assert!(grandchild_gone, "the fixture child outlived the kill");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_revalidation_skips_a_child_that_exited_after_the_snapshot() {
+        let mut exited = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let mut other = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let table = tree_process_table().unwrap();
+        let exited_process = capture_tree_process(
+            table
+                .iter()
+                .find(|process| process.pid == exited.id())
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+        let other_process = capture_tree_process(
+            table
+                .iter()
+                .find(|process| process.pid == other.id())
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+        exited.kill().unwrap();
+        exited.wait().unwrap();
+        let gone = tree_process_alive(&exited_process, &table);
+        let other_signalled = signal_tree_process(&other_process, "-TERM");
+        let _ = other.kill();
+        let _ = other.wait();
+        assert_eq!(gone, Ok(false));
+        assert_eq!(other_signalled, Ok(true));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_capture_skips_a_child_that_exited_after_the_snapshot() {
+        let mut exited = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let mut other = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let table = tree_process_table().unwrap();
+        let exited_process = table
+            .iter()
+            .find(|process| process.pid == exited.id())
+            .unwrap()
+            .clone();
+        let other_process = table
+            .iter()
+            .find(|process| process.pid == other.id())
+            .unwrap()
+            .clone();
+        exited.kill().unwrap();
+        exited.wait().unwrap();
+        let captured = capture_tree_process(exited_process);
+        let other_process = capture_tree_process(other_process).unwrap();
+        let other_signalled = signal_tree_process(&other_process, "-TERM");
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(captured.is_ok());
+        assert_eq!(signal_tree_process(&captured.unwrap(), "-TERM"), Ok(false));
+        assert_eq!(other_signalled, Ok(true));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_does_not_signal_a_pid_reappearing_after_capture() {
+        let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let table = tree_process_table().unwrap();
+        let process = table
+            .iter()
+            .find(|process| process.pid == child.id())
+            .unwrap();
+        let mut process = capture_tree_process(process.clone()).unwrap();
+        process.start_ticks = None;
+        let result = signal_tree_process(&process, "-TERM");
+        let still_running = child.try_wait().unwrap().is_none();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(result.is_err());
+        assert!(still_running, "unverified PID was signalled");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_stat_is_only_ignored_when_the_process_has_exited() {
+        let mut exited = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let mut alive = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let exited_pid = exited.id();
+        let alive_pid = alive.id();
+        exited.kill().unwrap();
+        exited.wait().unwrap();
+        let missing = || Err(std::io::Error::from(std::io::ErrorKind::NotFound));
+        let gone = linux_tree_start_time(exited_pid, missing());
+        let reused_or_unverifiable = linux_tree_start_time(alive_pid, missing());
+        let denied = linux_tree_start_time(
+            alive_pid,
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
         );
+        let still_running = alive.try_wait().unwrap().is_none();
+        let _ = alive.kill();
+        let _ = alive.wait();
+        assert_eq!(gone, Ok(None));
+        assert!(reused_or_unverifiable.is_err());
+        assert!(denied.is_err());
+        assert!(still_running);
     }
 
     /// A `/proc/<pid>/stat` line for `comm`, whose starttime (field 22) is

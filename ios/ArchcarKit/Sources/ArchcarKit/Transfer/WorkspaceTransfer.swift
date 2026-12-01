@@ -123,8 +123,11 @@ public enum WorkspaceTransfer {
         }
         for entry in live {
             let result = try ok(await source.send("kill_session", ["session_id": .number(Double(entry.session))]))
-            let survivors = result["survivors"]?.array ?? []
-            if result.type == "session_killed", !survivors.isEmpty {
+            guard result.type == "session_killed", result["session_id"]?.int == entry.session,
+                  case .array(let survivors)? = result["survivors"] else {
+                throw Failure.refused("\(source.label) did not confirm session \(entry.session) stopped; update the source daemon and retry; nothing has been pushed")
+            }
+            if !survivors.isEmpty {
                 let pids = survivors.compactMap(\.int).map(String.init).joined(separator: ", ")
                 throw Failure.refused("session \(entry.session) still has running processes: \(pids); nothing has been pushed")
             }

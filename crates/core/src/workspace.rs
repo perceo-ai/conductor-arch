@@ -14088,40 +14088,26 @@ fn workspace_port_ranges_overlap(
     left_start <= right_end && right_start <= left_end
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn stop_process(pid: u32) -> Result<()> {
-    // The whole tree, not the process group: an agent's tool shells (Claude
-    // starts each one in a group of its own) survived a group kill.
     let report = crate::platform::kill_process_tree(pid, Duration::from_secs(3));
+    stop_process_result(pid, report)
+}
+
+#[cfg(any(unix, windows))]
+fn stop_process_result(pid: u32, report: crate::platform::TreeKillReport) -> Result<()> {
     if !report.survivors.is_empty() {
         warn!(
             pid,
             survivors = ?report.survivors,
-            "processes survived SIGKILL while stopping a process tree"
+            "process tree termination incomplete"
         );
     }
     anyhow::ensure!(
-        !report.survivors.contains(&pid),
-        "process {pid} is still running after SIGKILL"
+        report.survivors.is_empty(),
+        "process tree {pid} has surviving or unverified processes: {:?}",
+        report.survivors
     );
-    Ok(())
-}
-
-#[cfg(windows)]
-fn stop_process(pid: u32) -> Result<()> {
-    let _ = crate::platform::terminate_process_tree(pid, false)
-        .with_context(|| format!("stop process tree {pid}"))?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while std::time::Instant::now() < deadline {
-        if !process_alive(pid) {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    if process_alive(pid) {
-        let _ = crate::platform::terminate_process_tree(pid, true)
-            .with_context(|| format!("force stop process tree {pid}"))?;
-    }
     Ok(())
 }
 
@@ -14462,6 +14448,23 @@ pub(crate) mod tests {
     use std::fs;
     use std::path::Path;
     use std::process::{Command, Stdio};
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn stop_process_rejects_any_surviving_process() {
+        for survivors in [vec![100], vec![101], vec![100, 101]] {
+            let report = crate::platform::TreeKillReport {
+                signalled: vec![100, 101],
+                survivors: survivors.clone(),
+                forced: true,
+            };
+            let error = stop_process_result(100, report).unwrap_err();
+            for survivor in survivors {
+                assert!(error.to_string().contains(&survivor.to_string()));
+            }
+        }
+        assert!(stop_process_result(100, crate::platform::TreeKillReport::default()).is_ok());
+    }
 
     #[test]
     fn start_times_agree_only_a_different_start_time_proves_pid_reuse() {
@@ -18176,6 +18179,9 @@ CUSTOM_VALUE = "from-settings"
         let launch = store.session_launch("berlin", SessionKind::CODEX).unwrap();
         let process = store
             .record_session_process_for_thread("berlin", thread.id, &launch, exited_child_pid())
+            .unwrap();
+        store
+            .mark_session_process_exited(process.id, Some(0))
             .unwrap();
         store
             .append_pty_chunk(process.id, "stdout_pty", "raw codex output\n")

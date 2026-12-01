@@ -829,7 +829,12 @@ export const actions = {
     }
     for (const entry of live) {
       const result = ensureOk(await sendSource({ type: "kill_session", session_id: entry.session }));
-      if (result.type === "session_killed" && result.survivors?.length) {
+      if (result.type !== "session_killed" || result.session_id !== entry.session || !Array.isArray(result.survivors)) {
+        throw new Error(
+          `${input.fromLabel} did not confirm session ${entry.session} stopped; update the source daemon and retry; nothing has been pushed`,
+        );
+      }
+      if (result.survivors.length) {
         throw new Error(
           `session ${entry.session} still has running processes: ${result.survivors.join(", ")}; nothing has been pushed`,
         );
