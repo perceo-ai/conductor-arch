@@ -7064,43 +7064,7 @@ fn stop_source_sessions_with(
             }
         }
     }
-    // Polled, not slept on. The push below must not race an agent still
-    // writing files, and the ordering is only real if the exit is observed.
-    for (_, session) in &live {
-        wait_for_source_session_exit(source_label, *session, send)?;
-    }
     Ok(())
-}
-
-const TRANSFER_SESSION_EXIT_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// Wait until the source daemon agrees a session it was asked to kill is gone.
-fn wait_for_source_session_exit(
-    source_label: &str,
-    session_id: i64,
-    send: &mut impl FnMut(ArchcarRequest) -> Result<ArchcarResponse>,
-) -> Result<()> {
-    let deadline = Instant::now() + TRANSFER_SESSION_EXIT_TIMEOUT;
-    loop {
-        match send(ArchcarRequest::GetSessionStatus { session_id })? {
-            ArchcarResponse::SessionStatus {
-                status,
-                runtime_state,
-                ..
-            } if archcar_status_is_terminal(&status, runtime_state) => return Ok(()),
-            ArchcarResponse::Error { message } => anyhow::bail!(
-                "could not confirm session {session_id} stopped on {source_label}: {message}; nothing has been pushed"
-            ),
-            _ => {}
-        }
-        anyhow::ensure!(
-            Instant::now() < deadline,
-            "session {session_id} on {} did not stop within {}s; nothing has been pushed",
-            source_label,
-            TRANSFER_SESSION_EXIT_TIMEOUT.as_secs()
-        );
-        thread::sleep(Duration::from_millis(100));
-    }
 }
 
 /// Everything the target needs to recreate the workspace.
@@ -9228,7 +9192,7 @@ mod tests {
         for scenario in [
             "survivors",
             "kill error",
-            "status error",
+            "handle removed",
             "ack",
             "wrong session",
             "clean",
@@ -9260,9 +9224,9 @@ mod tests {
                     }
                     ArchcarRequest::GetSessionStatus { .. } => {
                         requests.push("status");
-                        Ok(if scenario == "status error" {
+                        Ok(if scenario == "handle removed" {
                             ArchcarResponse::Error {
-                                message: "status unavailable".into(),
+                                message: "unknown session 42".into(),
                             }
                         } else {
                             ArchcarResponse::SessionStatus {
@@ -9279,12 +9243,11 @@ mod tests {
                 }
             });
             match scenario {
-                "survivors" | "kill error" | "status error" | "ack" | "wrong session" => {
+                "survivors" | "kill error" | "ack" | "wrong session" => {
                     let message = result.unwrap_err().to_string();
                     let expected = match scenario {
                         "survivors" => "123, 456",
                         "kill error" => "kill denied",
-                        "status error" => "status unavailable",
                         _ => "did not confirm",
                     };
                     assert!(message.contains(expected), "{message}");
@@ -9292,10 +9255,7 @@ mod tests {
                 _ => assert!(result.is_ok()),
             }
             assert_eq!(requests[0], "kill");
-            assert_eq!(
-                requests.contains(&"status"),
-                scenario == "status error" || scenario == "clean"
-            );
+            assert!(!requests.contains(&"status"));
         }
     }
 

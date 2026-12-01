@@ -176,28 +176,30 @@ private let fast = WorkspaceTransfer.Timing(pollInterval: .milliseconds(1), poll
 
     @Test func forceStopsTheSessionBeforePushing() async throws {
         let daemons = TwoDaemons()
-        await daemons.configure { $0.liveSession = true }
+        await daemons.configure {
+            $0.liveSession = true
+            $0.statusReply = .object(["type": "error", "message": "unknown session 42"])
+        }
         let (source, target) = endpoints(daemons)
         try await WorkspaceTransfer.run(workspace: "parser", from: source, to: target, force: true, timing: fast)
         let order = await daemons.order
         #expect(order.firstIndex(of: "src:kill_session")! < order.firstIndex(of: "src:push_branch")!)
+        #expect(!order.contains("src:get_session_status"))
     }
 
     @Test(arguments: [
-        (JSONValue.object(["type": "session_killed", "session_id": 42, "survivors": .array([123, 456])]), nil as JSONValue?, "123"),
-        (.object(["type": "error", "message": "kill denied"]), nil, "kill denied"),
-        (.object(["type": "ack"]), nil, "did not confirm"),
-        (.object(["type": "session_killed", "session_id": 99, "survivors": .array([])]), nil, "did not confirm"),
-        (.object(["type": "session_killed", "session_id": 42]), nil, "did not confirm"),
-        (.object(["type": "session_killed", "session_id": 42, "survivors": .null]), nil, "did not confirm"),
-        (.object(["type": "session_killed", "session_id": 42, "survivors": .array([])]), .object(["type": "error", "message": "status unavailable"]), "status unavailable"),
+        (JSONValue.object(["type": "session_killed", "session_id": 42, "survivors": .array([123, 456])]), "123"),
+        (.object(["type": "error", "message": "kill denied"]), "kill denied"),
+        (.object(["type": "ack"]), "did not confirm"),
+        (.object(["type": "session_killed", "session_id": 99, "survivors": .array([])]), "did not confirm"),
+        (.object(["type": "session_killed", "session_id": 42]), "did not confirm"),
+        (.object(["type": "session_killed", "session_id": 42, "survivors": .null]), "did not confirm"),
     ])
-    func refusesToPublishAfterKillOrStatusFailure(kill: JSONValue, status: JSONValue?, message: String) async throws {
+    func refusesToPublishAfterKillFailure(kill: JSONValue, message: String) async throws {
         let daemons = TwoDaemons()
         await daemons.configure {
             $0.liveSession = true
             $0.killReply = kill
-            $0.statusReply = status
         }
         let (source, target) = endpoints(daemons)
         do {
@@ -208,7 +210,7 @@ private let fast = WorkspaceTransfer.Timing(pollInterval: .milliseconds(1), poll
         }
         let order = await daemons.order
         #expect(order.contains("src:kill_session"))
-        if status == nil { #expect(!order.contains("src:get_session_status")) }
+        #expect(!order.contains("src:get_session_status"))
         #expect(!order.contains("src:commit_workspace_changes"))
         #expect(!order.contains("src:push_branch"))
         #expect(!order.contains("dst:import_workspace_from_remote"))

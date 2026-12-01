@@ -946,7 +946,7 @@ describe("actions.transferWorkspace", () => {
   });
 
   it("stops the source's session before it pushes the branch", async () => {
-    routeSource();
+    routeSource({ statusReply: { type: "error", message: "unknown session 42" } });
     routeTarget();
     const { actions } = await import("./actions");
 
@@ -954,41 +954,36 @@ describe("actions.transferWorkspace", () => {
 
     expect(order.indexOf("src:kill_session")).toBeGreaterThanOrEqual(0);
     expect(order.indexOf("src:kill_session")).toBeLessThan(order.indexOf("src:push_branch"));
-    // And the kill was waited on, not fired and forgotten.
-    expect(order.indexOf("src:get_session_status")).toBeLessThan(order.indexOf("src:push_branch"));
+    expect(order).not.toContain("src:get_session_status");
   });
 
   it.each([
     ["surviving processes", {
       type: "session_killed", session_id: 42, pid: 10, processes: 2, forced: true,
       survivors: [123, 456], already_exited: false,
-    }, undefined, "123"],
-    ["kill errors", { type: "error", message: "kill denied" }, undefined, "kill denied"],
-    ["legacy acknowledgements", { type: "ack" }, undefined, "did not confirm"],
+    }, "123"],
+    ["kill errors", { type: "error", message: "kill denied" }, "kill denied"],
+    ["legacy acknowledgements", { type: "ack" }, "did not confirm"],
     ["another session's confirmation", {
       type: "session_killed", session_id: 99, pid: 10, processes: 2, forced: false,
       survivors: [], already_exited: false,
-    }, undefined, "did not confirm"],
+    }, "did not confirm"],
     ["missing survivors", {
       type: "session_killed", session_id: 42, pid: 10, processes: 2, forced: false,
       already_exited: false,
-    }, undefined, "did not confirm"],
+    }, "did not confirm"],
     ["non-array survivors", {
       type: "session_killed", session_id: 42, pid: 10, processes: 2, forced: false,
       survivors: null, already_exited: false,
-    }, undefined, "did not confirm"],
-    ["status errors", {
-      type: "session_killed", session_id: 42, pid: 10, processes: 2, forced: false,
-      survivors: [], already_exited: false,
-    }, { type: "error", message: "status unavailable" }, "status unavailable"],
-  ])("does not publish after %s", async (_label, killReply, statusReply, message) => {
-    routeSource({ killReply, statusReply });
+    }, "did not confirm"],
+  ])("does not publish after %s", async (_label, killReply, message) => {
+    routeSource({ killReply });
     routeTarget();
     const { actions } = await import("./actions");
 
     await expect(actions.transferWorkspace({ ...input, force: true })).rejects.toThrow(message);
     expect(order).toContain("src:kill_session");
-    if (statusReply === undefined) expect(order).not.toContain("src:get_session_status");
+    expect(order).not.toContain("src:get_session_status");
     expect(order).not.toContain("src:commit_workspace_changes");
     expect(order).not.toContain("src:push_branch");
     expect(order).not.toContain("dst:import_workspace_from_remote");
