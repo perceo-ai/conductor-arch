@@ -980,10 +980,8 @@ mod tests {
 
     /// The cost this guard exists to remove.
     ///
-    /// Every store opens a connection per operation, and migrating takes the
-    /// write lock, so an unguarded open serialised every read behind whatever
-    /// agent happened to be streaming. The proof that matters is behavioural:
-    /// a second open of the same database must not run the DDL again.
+    /// Every store opens a connection per operation, so repeating schema probes
+    /// adds overhead. A second open of the same database must skip the DDL.
     #[test]
     fn a_second_open_of_one_database_does_not_migrate_again() {
         let temp = tempfile::tempdir().unwrap();

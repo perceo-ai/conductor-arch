@@ -68,7 +68,9 @@ export function Timeline(props: { threadId: number; workspace: string }) {
       blockedOnUser: interactionsStore.pending(props.threadId) != null
     }),
   );
-  const forkableItems = createMemo(() => forkableTurnEndIds(items(), generation() === "idle"));
+  const forkableItems = createMemo(() =>
+    forkableTurnEndIds(items(), generation() === "idle", slice().projectionLeadingUserTurn),
+  );
   // Only the newest rows are mounted; scrolling back extends the window rather
   // than paying for the whole history up front. Turn boundaries are still
   // computed over every item, so which rows are forkable does not change.
@@ -81,8 +83,9 @@ export function Timeline(props: { threadId: number; workspace: string }) {
   // window the timeline draws, because a long thread's whole projection is
   // tens of megabytes — so scrolling back past what was fetched has to widen
   // the request, not just the mounted window.
+  const fetchedTopLevelCount = createMemo(() => nestTimelineItems(slice().projection).top.length);
   const withheldOlder = () =>
-    Math.max(0, (slice().projectionTotal ?? 0) - nested().top.length);
+    Math.max(0, (slice().projectionTotal ?? 0) - fetchedTopLevelCount());
   const hiddenOlder = () => windowed().hidden + withheldOlder();
 
   function revealOlder() {

@@ -34,6 +34,8 @@ export interface ChatSlice {
   /// `projection` holds whenever the pull was windowed. The timeline needs it
   /// to say how many earlier rows are still there to ask for.
   projectionTotal: number;
+  projectionActiveSubagents: number | undefined;
+  projectionLeadingUserTurn: boolean;
   queue: QueuedArchcarInput[];
   session: { session_id: number; status: string; runtime_state: string; ready: boolean } | null;
   phase: ChatUiPhase;
@@ -51,6 +53,8 @@ function emptySlice(): ChatSlice {
     pendingMessages: [],
     projection: [],
     projectionTotal: 0,
+    projectionActiveSubagents: undefined,
+    projectionLeadingUserTurn: false,
     queue: [],
     session: null,
     phase: { kind: "ready" },
@@ -118,6 +122,8 @@ export const chatStore = {
           pendingMessages,
           projection: chat[snap.thread_id]?.projection ?? [],
           projectionTotal: chat[snap.thread_id]?.projectionTotal ?? 0,
+          projectionActiveSubagents: chat[snap.thread_id]?.projectionActiveSubagents,
+          projectionLeadingUserTurn: chat[snap.thread_id]?.projectionLeadingUserTurn ?? false,
           queue: snap.queued_inputs,
           session: snap.live_session
             ? {
@@ -152,10 +158,12 @@ export const chatStore = {
    * `total` is the daemon's count of top-level rows for the whole thread, which
    * exceeds what `items` carries when the pull asked for a window.
    */
-  setProjection(threadId: number, items: ArchcarProjectionItem[], total?: number) {
+  setProjection(threadId: number, items: ArchcarProjectionItem[], total?: number, activeSubagents?: number, leadingUserTurn?: boolean) {
     ensure(threadId);
     setChat(threadId, "projection", reconcile(items, { key: "id", merge: true }));
     if (total != null) setChat(threadId, "projectionTotal", total);
+    setChat(threadId, "projectionActiveSubagents", activeSubagents);
+    setChat(threadId, "projectionLeadingUserTurn", leadingUserTurn ?? false);
     recordUpdate(`chat.projection.${threadId}`);
   },
 

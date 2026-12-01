@@ -77,7 +77,7 @@ async function refreshThreadSnapshot(threadId: number) {
       chatStore.applySnapshot((snap as { snapshot: ChatSnapshot }).snapshot);
     }
     if (proj.type === "chat_projection") {
-      chatStore.setProjection(threadId, proj.items, proj.total_top_level);
+      chatStore.setProjection(threadId, proj.items, proj.total_top_level, proj.active_subagent_count, proj.leading_user_turn);
     }
     if (interactions.type === "provider_interactions") {
       interactionsStore.setPending(threadId, interactions.interactions);
@@ -108,8 +108,8 @@ async function refreshThreadSnapshot(threadId: number) {
  * A projection is as long as the chat, and the timeline mounts a window of the
  * newest rows: on a real 19,260-item thread one unwindowed pull was 38MB and
  * 39 seconds, and a streaming turn fires this four times a second. Asking for
- * the window the timeline actually draws makes a pull cost what is on screen
- * instead of what the chat has ever contained.
+ * the window the timeline actually draws reduces transfer and renderer work;
+ * the daemon still processes the full projection before selecting the tail.
  *
  * Matching `TIMELINE_WINDOW_SIZE` is what keeps the two honest: the client
  * never mounts more rows than it fetched, and scrolling back past them asks

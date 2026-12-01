@@ -31,6 +31,32 @@ pub fn count_top_level(items: &[ArchcarProjectionItem]) -> usize {
     items.iter().filter(|item| !is_nested(item, &ids)).count()
 }
 
+pub fn active_subagent_count(items: &[ArchcarProjectionItem]) -> usize {
+    items
+        .iter()
+        .filter(|item| {
+            item.status == "running"
+                && (item.background_agent
+                    || (item.render_class == "nested_transcript_card")
+                    || (item.render_class == "subagent_card"
+                        && item.parent_id.as_deref().unwrap_or_default().is_empty()))
+        })
+        .count()
+}
+
+pub fn leading_user_turn(items: &[ArchcarProjectionItem], limit: usize) -> bool {
+    if limit == 0 {
+        return false;
+    }
+    let ids: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
+    let omitted = count_top_level(items).saturating_sub(limit);
+    items
+        .iter()
+        .filter(|item| !is_nested(item, &ids))
+        .take(omitted)
+        .any(|item| item.render_class == "user_chat")
+}
+
 /// The last `limit` top-level rows, with every row nested under them.
 ///
 /// Order is preserved, and a kept parent's children are kept wherever they sit
@@ -123,6 +149,26 @@ mod tests {
             item("orphan", Some("gone")),
         ];
         assert_eq!(count_top_level(&items), 3);
+    }
+
+    #[test]
+    fn activity_and_turn_boundary_include_omitted_rows() {
+        let mut user = item("user", None);
+        user.render_class = "user_chat".to_owned();
+        let mut agent = item("agent", None);
+        agent.render_class = "subagent_card".to_owned();
+        agent.status = "running".to_owned();
+        let mut prompt = item("prompt", Some("agent"));
+        prompt.render_class = "subagent_card".to_owned();
+        prompt.status = "running".to_owned();
+        let mut command = item("command", None);
+        command.render_class = "background_card".to_owned();
+        command.status = "running".to_owned();
+        let items = vec![user, agent, prompt, command, item("answer", None)];
+        assert_eq!(active_subagent_count(&items), 1);
+        assert!(leading_user_turn(&items, 1));
+        assert!(!leading_user_turn(&items, 4));
+        assert!(!leading_user_turn(&items, 0));
     }
 
     #[test]

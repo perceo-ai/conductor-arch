@@ -47,6 +47,8 @@ export type ArchcarResponse =
       items: ArchcarProjectionItem[];
       /** Top-level rows the whole timeline has; a windowed pull returns fewer. */
       total_top_level?: number;
+      active_subagent_count?: number;
+      leading_user_turn?: boolean;
     }
   | {
       type: "chat_image";

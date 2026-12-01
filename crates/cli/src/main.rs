@@ -2226,6 +2226,7 @@ fn run_cli() -> Result<()> {
                         thread_id,
                         items,
                         total_top_level,
+                        ..
                     } => {
                         print!(
                             "{}",
@@ -4816,6 +4817,7 @@ fn print_archcar_response(response: ArchcarResponse) {
             thread_id,
             items,
             total_top_level,
+            ..
         } => {
             print!(
                 "{}",

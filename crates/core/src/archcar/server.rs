@@ -1657,6 +1657,11 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
                     // reading the newest rows still needs to know how many
                     // older ones it can ask for.
                     let total_top_level = crate::projection_window::count_top_level(&items);
+                    let active_subagent_count =
+                        crate::projection_window::active_subagent_count(&items);
+                    let leading_user_turn = limit
+                        .map(|limit| crate::projection_window::leading_user_turn(&items, limit))
+                        .unwrap_or(false);
                     let items = match limit {
                         Some(limit) => crate::projection_window::tail_top_level(items, limit),
                         None => items,
@@ -1665,6 +1670,8 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
                         thread_id,
                         items,
                         total_top_level,
+                        active_subagent_count,
+                        leading_user_turn,
                     }
                 }
                 Err(err) => ArchcarResponse::Error {
@@ -14934,6 +14941,9 @@ default = true
             },
             &state,
         );
+        let metadata = serde_json::to_value(&windowed).unwrap();
+        assert_eq!(metadata["active_subagent_count"], 0);
+        assert_eq!(metadata["leading_user_turn"], false);
         let ArchcarResponse::ChatProjection {
             items: newest,
             total_top_level: still_six,

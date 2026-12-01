@@ -263,6 +263,15 @@ describe("refreshInventory: missing-on-disk repositories", () => {
 });
 
 describe("catching up on events that were missed", () => {
+  const thread = (id: number, status = "active") => ({
+    id,
+    provider: "codex",
+    title: `Chat ${id}`,
+    status,
+    fast_mode: false,
+    updated_at: "2026-08-18T00:00:00Z",
+  });
+
   /** The chat RPCs a resync of one thread fires. */
   const chatPulls = (calls: unknown[][]) =>
     calls
@@ -287,7 +296,20 @@ describe("catching up on events that were missed", () => {
         };
       }
       if (req.type === "get_chat_projection") {
-        return { type: "chat_projection", thread_id: req.thread_id, items: [] };
+        return {
+          type: "chat_projection",
+          thread_id: req.thread_id,
+          items: [{
+            id: `item-${req.thread_id}`,
+            sequence: 1,
+            render_class: "assistant_chat",
+            role_label: "assistant",
+            title: "",
+            body: `updated-${req.thread_id}`,
+            status: "complete",
+            stream_state: "complete",
+          }],
+        };
       }
       return { type: "ack" };
     });
@@ -295,11 +317,12 @@ describe("catching up on events that were missed", () => {
 
   it("re-reads the open chats when the event stream comes back", async () => {
     answerEverything();
-    const { startStore, resyncOpenChats } = await import("./index");
+    const { startStore, resyncOpenChats, threadsStore } = await import("./index");
     const { chatStore } = await import("./chat");
     await startStore();
 
     // A tab is open on this chat.
+    threadsStore.setMany({ alpha: [thread(12)] });
     chatStore.slice(12);
     const before = chatPulls(api.request.mock.calls).length;
 
@@ -320,9 +343,10 @@ describe("catching up on events that were missed", () => {
 
   it("re-reads the open chats when the window regains focus", async () => {
     answerEverything();
-    const { startStore } = await import("./index");
+    const { startStore, threadsStore } = await import("./index");
     const { chatStore } = await import("./chat");
     await startStore();
+    threadsStore.setMany({ alpha: [thread(21)] });
     chatStore.slice(21);
     const before = chatPulls(api.request.mock.calls).length;
 
@@ -335,6 +359,27 @@ describe("catching up on events that were missed", () => {
     onFocus!(true);
     await vi.waitFor(() => {
       expect(chatPulls(api.request.mock.calls).some((req) => req.thread_id === 21)).toBe(true);
+    });
+  });
+
+  it("resyncs cached open tabs, including background chats, but not closed or unlisted slices", async () => {
+    answerEverything();
+    const { resyncOpenChats, threadsStore, nav } = await import("./index");
+    const { chatStore } = await import("./chat");
+    threadsStore.setMany({
+      alpha: [thread(1), thread(3), thread(4, "closed")],
+      beta: [thread(2)],
+    });
+    nav.selectWorkspace("alpha");
+    nav.selectChatThread(1);
+    for (const threadId of [1, 2, 4, 5, 6]) chatStore.slice(threadId);
+    chatStore.setSession(6, { session_id: 60, status: "running", runtime_state: "idle", ready: true });
+
+    resyncOpenChats();
+
+    expect(chatPulls(api.request.mock.calls).map((req) => req.thread_id).sort()).toEqual([1, 2, 6]);
+    await vi.waitFor(() => {
+      expect(chatStore.slice(2).projection[0]?.body).toBe("updated-2");
     });
   });
 });

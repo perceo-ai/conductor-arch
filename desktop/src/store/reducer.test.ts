@@ -344,6 +344,8 @@ describe("projection window", () => {
           thread_id: req.thread_id,
           items: [],
           total_top_level: 4096,
+          active_subagent_count: 1,
+          leading_user_turn: true,
         };
       }
       return { type: "ack" };
@@ -354,5 +356,7 @@ describe("projection window", () => {
 
     loadThread(7);
     await vi.waitFor(() => expect(chatStore.slice(7).projectionTotal).toBe(4096));
+    expect(chatStore.slice(7).projectionActiveSubagents).toBe(1);
+    expect(chatStore.slice(7).projectionLeadingUserTurn).toBe(true);
   });
 });

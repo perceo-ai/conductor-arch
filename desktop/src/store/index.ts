@@ -72,17 +72,21 @@ async function refreshInventorySnapshot(): Promise<boolean> {
 }
 
 /**
- * Re-read every chat this renderer holds state for.
+ * Re-read every open chat this renderer holds state for.
  *
  * archcar events are notifications with no replay, so anything that happened
  * while the renderer was not listening — a dropped event stream, a daemon
  * restart — is simply lost. The inventory refresh on window focus covered the
  * sidebar and left the open chat frozen, which is what "it stopped
- * re-rendering" looked like. Only threads with a slice are pulled: those are
- * the ones a tab has opened.
+ * re-rendering" looked like. Pull cached slices for open tabs and sessions
+ * still running outside the tab lists.
  */
 export function resyncOpenChats(): void {
-  for (const threadId of chatStore.threadIds()) loadThread(threadId);
+  for (const threadId of chatStore.threadIds()) {
+    if (threadsStore.workspaceForThread(threadId) !== undefined || chatStore.slice(threadId).session != null) {
+      loadThread(threadId);
+    }
+  }
 }
 
 export async function refreshWorkspaceChats(): Promise<void> {

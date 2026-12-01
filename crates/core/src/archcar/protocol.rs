@@ -1159,6 +1159,10 @@ pub enum ArchcarResponse {
         /// Equals `items`' own top-level count when nothing was withheld.
         #[serde(default)]
         total_top_level: usize,
+        #[serde(default)]
+        active_subagent_count: usize,
+        #[serde(default)]
+        leading_user_turn: bool,
     },
     ChatImage {
         thread_id: i64,
@@ -2853,6 +2857,7 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             thread_id,
             items,
             total_top_level,
+            ..
         } => {
             format!(
                 "chat_projection thread_id={thread_id} items={} total_top_level={total_top_level}",
