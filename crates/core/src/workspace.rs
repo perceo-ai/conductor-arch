@@ -2666,13 +2666,16 @@ impl WorkspaceStore {
                 row_to_process,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut still_running = Vec::new();
         for process in processes {
-            stop_process(process.pid)?;
-            if process_alive(process.pid) {
-                still_running.push(process);
-                continue;
-            }
+            stop_process(process.pid).with_context(|| {
+                format!(
+                    "stop {} process #{} (pid {}) in workspace {}",
+                    process.kind.as_str(),
+                    process.id,
+                    process.pid,
+                    workspace.name
+                )
+            })?;
             let now = timestamp();
             self.conn.execute(
                 "UPDATE processes SET status = ?1, ended_at = ?2, exit_code = ?3 WHERE id = ?4",
@@ -2689,29 +2692,6 @@ impl WorkspaceStore {
                 "session.stopped",
                 &format!("Stopped session process #{}", process.id),
             )?;
-        }
-        if !still_running.is_empty() {
-            let named = still_running
-                .iter()
-                .map(|process| {
-                    format!(
-                        "{} process #{} (pid {})",
-                        process.kind.as_str(),
-                        process.id,
-                        process.pid
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            let pids = still_running
-                .iter()
-                .map(|process| process.pid.to_string())
-                .collect::<Vec<_>>()
-                .join(" ");
-            anyhow::bail!(
-                "could not stop {named} in workspace {}; stop it with `kill -9 {pids}` and retry",
-                workspace.name
-            );
         }
         Ok(())
     }
@@ -18874,6 +18854,110 @@ CUSTOM_VALUE = "from-settings"
         assert_eq!(restored.status, "active");
         assert!(restored.archived_at.is_none());
         assert!(workspace.path.join("wip.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn archive_accepts_verified_zombie_when_later_pid_probe_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::process::CommandExt;
+
+        const FIXTURE_ENV: &str = "ARCHDUCTOR_TEST_ARCHIVE_ZOMBIE_FIXTURE";
+        if std::env::var_os(FIXTURE_ENV).is_none() {
+            let temp = tempfile::tempdir().unwrap();
+            let ps = temp.path().join("ps");
+            fs::write(
+                &ps,
+                "#!/bin/sh\nif [ \"$1\" = -o ] && [ \"$2\" = stat= ]; then exit 1; fi\nexec /bin/ps \"$@\"\n",
+            )
+            .unwrap();
+            fs::set_permissions(&ps, fs::Permissions::from_mode(0o755)).unwrap();
+            let path = std::env::join_paths(std::iter::once(temp.path().to_path_buf()).chain(
+                std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+            ))
+            .unwrap();
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "workspace::tests::archive_accepts_verified_zombie_when_later_pid_probe_fails",
+                    "--nocapture",
+                ])
+                .env(FIXTURE_ENV, "1")
+                .env("PATH", path)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        struct UnreapedChild(std::process::Child);
+        impl Drop for UnreapedChild {
+            fn drop(&mut self) {
+                let _ = self.0.wait();
+            }
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        let (store, workspace, _) = demo_store_with_workspace(temp.path());
+        let child = UnreapedChild(
+            Command::new("/bin/sh")
+                .args(["-c", "exit 0"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .process_group(0)
+                .spawn()
+                .unwrap(),
+        );
+        let pid = child.0.id();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let output = Command::new("/bin/ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+                .unwrap();
+            if output.status.success()
+                && String::from_utf8_lossy(&output.stdout)
+                    .trim_start()
+                    .starts_with('Z')
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "child did not become a zombie"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            process_alive(pid),
+            "the injected PID probe failure must read as alive"
+        );
+        let process = store
+            .record_process(RecordProcessInput {
+                kind: ProcessKind::Session,
+                workspace: &workspace,
+                chat_thread_id: None,
+                command: "exited fixture",
+                pid,
+                file_prefix: "session",
+                session: ProcessSessionMetadata {
+                    harness_metadata: None,
+                    resume_id: None,
+                },
+            })
+            .unwrap();
+        let archived = store.archive("berlin").unwrap();
+        assert_eq!(archived.status, "archived");
+        assert_eq!(
+            store.get_process_record(process.id).unwrap().status,
+            ProcessStatus::Stopped
+        );
     }
 
     #[test]
