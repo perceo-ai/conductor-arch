@@ -15074,8 +15074,12 @@ default = true
 
     /// The desktop asks for the window its timeline draws, not the thread.
     ///
-    /// A real 19,260-item thread answered an unwindowed pull with 38MB in 39
-    /// seconds, and the renderer fires this four times a second during a turn.
+    /// An early uncontrolled run against a real 19,260-item thread saw an
+    /// unwindowed pull cost 38MB and 39 seconds; a later controlled run on a
+    /// 3,253-row projection measured 1,781 ms for the same request (see PR
+    /// #284's Validation) — the runs differ in row count and environment, so
+    /// neither figure bounds any given thread's cost. The renderer still
+    /// fires this request four times a second during a turn.
     #[test]
     fn a_chat_projection_can_be_asked_for_just_its_newest_rows() {
         let temp = tempfile::tempdir().unwrap();
