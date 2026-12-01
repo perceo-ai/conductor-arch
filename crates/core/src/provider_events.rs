@@ -840,8 +840,15 @@ fn open_migrated_connection(path: &Path) -> Result<Connection> {
     let conn =
         Connection::open(path).with_context(|| format!("open database {}", path.display()))?;
     crate::storage::migrate_workspace_db(&conn)?;
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS provider_event_raw_payloads (
+    // A connection per operation, and `upsert_event` runs once per streamed
+    // provider event, so this DDL was being re-run on every token.
+    crate::storage::migrate_once(
+        &conn,
+        "provider_event_raw_payloads",
+        "provider_event_raw_payloads",
+        |conn| {
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS provider_event_raw_payloads (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           identity_key TEXT NOT NULL,
           provider TEXT NOT NULL,
@@ -859,6 +866,9 @@ fn open_migrated_connection(path: &Path) -> Result<Connection> {
           ON provider_event_raw_payloads(identity_key, raw_sequence, id);
         CREATE INDEX IF NOT EXISTS idx_provider_event_raw_payloads_chat_thread
           ON provider_event_raw_payloads(chat_thread_id, raw_sequence, id);",
+            )?;
+            Ok(())
+        },
     )?;
     Ok(conn)
 }

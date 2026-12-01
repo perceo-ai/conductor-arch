@@ -278,3 +278,85 @@ describe("applyEvent attention invalidation", () => {
     attentionStore.reset();
   });
 });
+
+describe("projection window", () => {
+  it("asks for the newest window rather than the whole timeline", async () => {
+    const { loadThread } = await import("./reducer");
+    const { TIMELINE_WINDOW_SIZE } = await import("@/lib/timeline");
+
+    loadThread(4);
+    await vi.waitFor(() => {
+      expect(
+        api.request.mock.calls.some(
+          (call) => (call[0] as { type: string }).type === "get_chat_projection",
+        ),
+      ).toBe(true);
+    });
+
+    const pull = api.request.mock.calls
+      .map((call) => call[0] as { type: string; limit?: number })
+      .find((req) => req.type === "get_chat_projection");
+    expect(pull?.limit).toBe(TIMELINE_WINDOW_SIZE);
+  });
+
+  it("widens one thread's window a step at a time, and leaves other threads alone", async () => {
+    const { loadThread, expandThreadProjection } = await import("./reducer");
+    const { TIMELINE_WINDOW_SIZE, TIMELINE_WINDOW_STEP } = await import("@/lib/timeline");
+
+    const limitsFor = (threadId: number) =>
+      api.request.mock.calls
+        .map((call) => call[0] as { type: string; thread_id?: number; limit?: number })
+        .filter((req) => req.type === "get_chat_projection" && req.thread_id === threadId)
+        .map((req) => req.limit);
+
+    expandThreadProjection(5);
+    await vi.waitFor(() => expect(limitsFor(5).length).toBeGreaterThan(0));
+    expect(limitsFor(5).at(-1)).toBe(TIMELINE_WINDOW_SIZE + TIMELINE_WINDOW_STEP);
+
+    expandThreadProjection(5);
+    await vi.waitFor(() =>
+      expect(limitsFor(5).at(-1)).toBe(TIMELINE_WINDOW_SIZE + 2 * TIMELINE_WINDOW_STEP),
+    );
+
+    // A reader who scrolled back in one chat has not asked anything of another.
+    loadThread(6);
+    await vi.waitFor(() => expect(limitsFor(6).length).toBeGreaterThan(0));
+    expect(limitsFor(6).at(-1)).toBe(TIMELINE_WINDOW_SIZE);
+  });
+
+  it("records how many top-level rows the thread has, so earlier ones stay reachable", async () => {
+    api.request.mockImplementation(async (req: { type: string; thread_id?: number }) => {
+      if (req.type === "get_chat_snapshot") {
+        return {
+          type: "chat_snapshot",
+          snapshot: {
+            thread_id: req.thread_id,
+            messages: [],
+            events: [],
+            provider_events: [],
+            queued_inputs: [],
+          },
+        };
+      }
+      if (req.type === "get_chat_projection") {
+        return {
+          type: "chat_projection",
+          thread_id: req.thread_id,
+          items: [],
+          total_top_level: 4096,
+          active_subagent_count: 1,
+          leading_user_turn: true,
+        };
+      }
+      return { type: "ack" };
+    });
+
+    const { loadThread } = await import("./reducer");
+    const { chatStore } = await import("./chat");
+
+    loadThread(7);
+    await vi.waitFor(() => expect(chatStore.slice(7).projectionTotal).toBe(4096));
+    expect(chatStore.slice(7).projectionActiveSubagents).toBe(1);
+    expect(chatStore.slice(7).projectionLeadingUserTurn).toBe(true);
+  });
+});

@@ -123,7 +123,8 @@ export default function WorkspacePrBar(props: { workspace: string }) {
       title: "Git control",
     });
     if (created.type !== "chat_thread_created") throw new Error("Unable to create chat thread.");
-    await threadsStore.refresh(props.workspace);
+    // The answer carries the thread; no re-list needed to show its tab.
+    threadsStore.addThread(props.workspace, created.thread);
     return created.thread;
   }
 

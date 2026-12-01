@@ -97,6 +97,11 @@ describe("isChatGenerating", () => {
     expect(isChatGenerating(input({ session: READY, projection: [subagent("complete")] }))).toBe(false);
   });
 
+  it("counts running subagents outside the fetched projection window", () => {
+    expect(isChatGenerating(input({ session: READY, projection: [], activeSubagents: 1 }))).toBe(true);
+    expect(isChatGenerating(input({ session: READY, projection: [], activeSubagents: 0 }))).toBe(false);
+  });
+
   it("an agent blocked on the user is idle unless a subagent is still working", () => {
     expect(isChatGenerating(input({ session: STREAMING, blockedOnUser: true }))).toBe(false);
     expect(

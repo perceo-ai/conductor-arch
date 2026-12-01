@@ -1,5 +1,8 @@
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -26,8 +29,97 @@ pub(crate) fn begin_write_transaction(conn: &mut Connection) -> Result<Transacti
     Ok(conn.transaction_with_behavior(TransactionBehavior::Immediate)?)
 }
 
-pub(crate) fn migrate_workspace_db(conn: &Connection) -> Result<()> {
+/// Schemas this process has already brought up to date, keyed by database file.
+///
+/// Migrating is idempotent but not free: [`migrate_workspace_db`] is some
+/// ninety `CREATE ... IF NOT EXISTS` statements plus a `PRAGMA table_info`
+/// probe per column it might have to add. Every store ran all of it on every
+/// connection, and the stores open a connection per operation — including
+/// `ProviderEventStore::upsert_event`, once per streamed provider event — so an
+/// agent mid-turn re-ran the batch thousands of times.
+///
+/// This is a CPU and round-trip saving, not a lock one: on an up-to-date
+/// database the statements find their work already done and take no write
+/// lock. What did take it on every open was the timeline-seq backfill, which
+/// now asks with a read first — see
+/// `WorkspaceStore::backfill_chat_message_timeline_seq`.
+///
+/// Keyed per schema as well as per path, because several schemas share one
+/// database file.
+fn migrated_schemas() -> &'static Mutex<HashSet<(PathBuf, &'static str)>> {
+    static MIGRATED: OnceLock<Mutex<HashSet<(PathBuf, &'static str)>>> = OnceLock::new();
+    MIGRATED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// The database a connection points at, when it has a stable identity to
+/// remember it by. In-memory databases have none — each connection is its own
+/// database — so they always migrate.
+fn database_key(conn: &Connection) -> Option<PathBuf> {
+    match conn.path() {
+        Some(path) if !path.is_empty() && path != ":memory:" => Some(PathBuf::from(path)),
+        _ => None,
+    }
+}
+
+fn table_exists(conn: &Connection, table: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [table],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// Run `body` unless this process already migrated `schema` in this database.
+///
+/// Reports whether `body` ran, so a caller can skip one-off backfills that only
+/// make sense beside the DDL.
+///
+/// `marker_table` is read back before the work is skipped: a database deleted
+/// and recreated at a path this process has seen before — which tests do — must
+/// be migrated again rather than used empty. That check is a `sqlite_master`
+/// read, so the fast path takes no write lock at all.
+pub(crate) fn migrate_once(
+    conn: &Connection,
+    schema: &'static str,
+    marker_table: &str,
+    body: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<bool> {
+    let key = database_key(conn);
+    if let Some(key) = key.as_ref() {
+        let known = migrated_schemas()
+            .lock()
+            .map(|seen| seen.contains(&(key.clone(), schema)))
+            .unwrap_or(false);
+        if known && table_exists(conn, marker_table)? {
+            return Ok(false);
+        }
+    }
+    body(conn)?;
+    if let Some(key) = key {
+        if let Ok(mut seen) = migrated_schemas().lock() {
+            seen.insert((key, schema));
+        }
+    }
+    Ok(true)
+}
+
+/// Bring the workspace database's schema up to date, at most once per process
+/// per database. Reports whether the migration actually ran.
+pub(crate) fn migrate_workspace_db(conn: &Connection) -> Result<bool> {
     configure_workspace_db(conn)?;
+    let migrated = migrate_once(conn, "workspace", "workspaces", migrate_workspace_schema)?;
+    // Outside the guard on purpose: this one is owed by databases that already
+    // have the schema, so skipping it with the DDL would leave the gap it
+    // exists to close. It reads first and writes only when it finds work, so a
+    // normal open still takes no write lock.
+    let _ = backfill_workspace_name_discoveries(conn);
+    Ok(migrated)
+}
+
+fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
     let journal_mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
     if journal_mode != "wal" {
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -514,7 +606,6 @@ pub(crate) fn migrate_workspace_db(conn: &Connection) -> Result<()> {
     )?;
     // Discovery is a toy; it does not get to fail opening the database. A miss
     // here is retried on the next open.
-    let _ = backfill_workspace_name_discoveries(conn);
     remove_chat_events_exact_unique_constraint(conn)?;
     ensure_column(
         conn,
@@ -551,6 +642,13 @@ pub(crate) fn migrate_workspace_db(conn: &Connection) -> Result<()> {
         "chat_messages",
         "timeline_seq",
         "ALTER TABLE chat_messages ADD COLUMN timeline_seq INTEGER",
+    )?;
+    // Partial, over the un-numbered rows alone: every store open asks whether
+    // the timeline-seq backfill is owed, and this makes that question a lookup
+    // in an index that is empty on a database where it is not.
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_chat_messages_timeline_seq_missing
+           ON chat_messages(id) WHERE timeline_seq IS NULL",
     )?;
     ensure_column(
         conn,
@@ -857,6 +955,7 @@ mod tests {
 
     use rusqlite::Connection;
 
+    use super::{migrate_workspace_db, table_exists};
     use crate::workspace::WorkspaceStore;
 
     #[test]
@@ -877,6 +976,78 @@ mod tests {
             .join()
             .unwrap()
             .expect("a short writer lock should not fail an Archductor request");
+    }
+
+    /// The cost this guard exists to remove.
+    ///
+    /// Every store opens a connection per operation, so repeating schema probes
+    /// adds overhead. A second open of the same database must skip the DDL.
+    #[test]
+    fn a_second_open_of_one_database_does_not_migrate_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("state.db");
+
+        let first = Connection::open(&db_path).unwrap();
+        assert!(
+            migrate_workspace_db(&first).unwrap(),
+            "the first open has to build the schema"
+        );
+
+        let second = Connection::open(&db_path).unwrap();
+        assert!(
+            !migrate_workspace_db(&second).unwrap(),
+            "a later connection to a migrated database must skip the DDL"
+        );
+    }
+
+    /// The property every request depends on, through the real door.
+    ///
+    /// `WorkspaceStore::open` runs on every request, and it used to open a
+    /// write transaction on each one for a backfill of rows nobody has written
+    /// in months — so a read waited out whatever agent was streaming. With the
+    /// probe in front of it, opening a store on an up-to-date database takes no
+    /// write lock at all. Removing that probe fails this in 23 seconds with
+    /// "database is locked", which is what the daemon was doing to itself.
+    #[test]
+    fn opening_a_store_on_a_migrated_database_does_not_wait_for_a_writer() {
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("state.db");
+        let logs = temp.path().join("logs");
+        WorkspaceStore::open_with_logs(&db_path, &logs).unwrap();
+
+        let blocker = Connection::open(&db_path).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+        let started = std::time::Instant::now();
+        let opened = WorkspaceStore::open_with_logs(&db_path, &logs);
+        let elapsed = started.elapsed();
+        blocker.execute_batch("COMMIT").unwrap();
+
+        opened.expect("opening an up-to-date database must not need the write lock");
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "opening a store waited {elapsed:?} on a writer"
+        );
+    }
+
+    /// Memoized by path, so a database replaced at a path this process has
+    /// already seen — which tests do constantly — must be built again rather
+    /// than used empty.
+    #[test]
+    fn a_database_recreated_at_a_known_path_migrates_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("state.db");
+        let first = Connection::open(&db_path).unwrap();
+        migrate_workspace_db(&first).unwrap();
+        drop(first);
+
+        std::fs::remove_file(&db_path).unwrap();
+        let fresh = Connection::open(&db_path).unwrap();
+        assert!(
+            migrate_workspace_db(&fresh).unwrap(),
+            "a new database at a seen path still needs its schema"
+        );
+        assert!(table_exists(&fresh, "workspaces").unwrap());
     }
 
     #[test]

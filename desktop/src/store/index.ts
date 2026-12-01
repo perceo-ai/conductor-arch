@@ -1,5 +1,6 @@
-import { connectEvents, onWindowFocus, send } from "@/bridge/client";
-import { applyEvent } from "./reducer";
+import { connectEvents, onEventsReconnected, onWindowFocus, send } from "@/bridge/client";
+import { applyEvent, loadThread } from "./reducer";
+import { chatStore } from "./chat";
 import { nav } from "./nav";
 import { workspacesStore } from "./workspaces";
 import { repositoriesStore } from "./repositories";
@@ -11,7 +12,7 @@ import { appearanceStore } from "./appearance";
 export { nav } from "./nav";
 export { chatStore } from "./chat";
 export type { ChatSlice, ChatUiPhase } from "./chat";
-export { loadThread } from "./reducer";
+export { loadThread, expandThreadProjection } from "./reducer";
 export { workspacesStore } from "./workspaces";
 export type { WorkspaceRow } from "./workspaces";
 export { repositoriesStore } from "./repositories";
@@ -70,6 +71,24 @@ async function refreshInventorySnapshot(): Promise<boolean> {
   }
 }
 
+/**
+ * Re-read every open chat this renderer holds state for.
+ *
+ * archcar events are notifications with no replay, so anything that happened
+ * while the renderer was not listening — a dropped event stream, a daemon
+ * restart — is simply lost. The inventory refresh on window focus covered the
+ * sidebar and left the open chat frozen, which is what "it stopped
+ * re-rendering" looked like. Pull cached slices for open tabs and sessions
+ * still running outside the tab lists.
+ */
+export function resyncOpenChats(): void {
+  for (const threadId of chatStore.threadIds()) {
+    if (threadsStore.workspaceForThread(threadId) !== undefined || chatStore.slice(threadId).session != null) {
+      loadThread(threadId);
+    }
+  }
+}
+
 export async function refreshWorkspaceChats(): Promise<void> {
   const activeWorkspaces = workspacesStore.state.order.filter(
     (name) => workspacesStore.row(name)?.status !== "archived",
@@ -90,7 +109,16 @@ export function startStore(): Promise<void> {
         nav.setWindowFocused(focused);
         // Re-pull inventory when the window regains focus (parity with the GTK
         // sidebar's on-focus refresh). Failures are non-fatal.
-        if (focused) void refreshInventory().catch(() => {});
+        if (!focused) return;
+        void refreshInventory().catch(() => {});
+        // Coming back to the window is also when a missed event shows: the
+        // open chat has to be re-read, not just the sidebar.
+        resyncOpenChats();
+      });
+      // A reconnect means events were missed with nothing to replay them.
+      onEventsReconnected(() => {
+        void refreshInventory().catch(() => {});
+        resyncOpenChats();
       });
       focusWired = true;
     }

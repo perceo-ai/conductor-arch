@@ -191,8 +191,11 @@ impl RepositoryStore {
     }
 
     fn migrate(&self) -> Result<()> {
-        self.conn.execute_batch(
-            "
+        // Once per process per database: `open` runs on every request, and
+        // re-running the DDL to find it already done is pure overhead.
+        crate::storage::migrate_once(&self.conn, "repository", "repositories", |conn| {
+            conn.execute_batch(
+                "
             CREATE TABLE IF NOT EXISTS repositories (
               id INTEGER PRIMARY KEY,
               name TEXT NOT NULL,
@@ -204,7 +207,9 @@ impl RepositoryStore {
               updated_at TEXT NOT NULL
             );
             ",
-        )?;
+            )?;
+            Ok(())
+        })?;
         Ok(())
     }
 }

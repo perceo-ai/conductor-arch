@@ -287,6 +287,15 @@ pub enum ArchcarRequest {
     },
     GetChatProjection {
         thread_id: i64,
+        /// Send only the newest `limit` top-level rows (with their nested rows).
+        ///
+        /// A projection is as long as the thread, and a client draws a window
+        /// of the newest rows: a real 19,260-item thread answered this request
+        /// with 38MB in 39 seconds, on every refresh tick of a streaming turn.
+        /// Absent (the CLI, older clients) still means "the whole timeline", so
+        /// the wire format stays compatible in both directions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
     },
     /// Bytes of one image a projected timeline item carries.
     ///
@@ -1145,6 +1154,15 @@ pub enum ArchcarResponse {
     ChatProjection {
         thread_id: i64,
         items: Vec<ArchcarProjectionItem>,
+        /// How many top-level rows the whole timeline has, so a client that
+        /// asked for a window knows how many older rows it can still ask for.
+        /// Equals `items`' own top-level count when nothing was withheld.
+        #[serde(default)]
+        total_top_level: usize,
+        #[serde(default)]
+        active_subagent_count: usize,
+        #[serde(default)]
+        leading_user_turn: bool,
     },
     ChatImage {
         thread_id: i64,
@@ -2087,9 +2105,10 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ListClosedChatThreads { workspace } => {
             format!("list_closed_chat_threads workspace={workspace}")
         }
-        ArchcarRequest::GetChatProjection { thread_id } => {
-            format!("get_chat_projection thread_id={thread_id}")
-        }
+        ArchcarRequest::GetChatProjection { thread_id, limit } => match limit {
+            Some(limit) => format!("get_chat_projection thread_id={thread_id} limit={limit}"),
+            None => format!("get_chat_projection thread_id={thread_id}"),
+        },
         ArchcarRequest::GetChatImage {
             thread_id,
             item_id,
@@ -2834,8 +2853,16 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         ArchcarResponse::ChatThreads { workspace, threads } => {
             format!("chat_threads workspace={workspace} count={}", threads.len())
         }
-        ArchcarResponse::ChatProjection { thread_id, items } => {
-            format!("chat_projection thread_id={thread_id} items={}", items.len())
+        ArchcarResponse::ChatProjection {
+            thread_id,
+            items,
+            total_top_level,
+            ..
+        } => {
+            format!(
+                "chat_projection thread_id={thread_id} items={} total_top_level={total_top_level}",
+                items.len()
+            )
         }
         ArchcarResponse::ChatImage {
             thread_id,

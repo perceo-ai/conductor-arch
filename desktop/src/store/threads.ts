@@ -39,6 +39,23 @@ export const threadsStore = {
     }
   },
 
+  /**
+   * Put one freshly created chat in its workspace's strip.
+   *
+   * `create_chat_thread` answers with the thread it made, so a new chat can
+   * open on that answer alone. Re-listing the workspace first cost a second
+   * round trip before the tab appeared, and replaced the whole strip — on a
+   * daemon busy with a turn that was seconds of nothing happening. A later
+   * list reconciles by id, so this row simply survives it.
+   */
+  addThread(workspace: string, thread: ArchcarChatThread) {
+    const existing = state.byWorkspace[workspace] ?? [];
+    if (existing.some((candidate) => candidate.id === thread.id)) return;
+    workspaceByThread.set(thread.id, workspace);
+    setState("byWorkspace", workspace, [...existing, thread]);
+    recordUpdate(`threads.${workspace}`);
+  },
+
   workspaceForThread(threadId: number): string | undefined {
     return workspaceByThread.get(threadId);
   },
