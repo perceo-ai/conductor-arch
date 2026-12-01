@@ -272,7 +272,7 @@ fn cli_archcar_shell_accepts_raw_terminal_pwd_and_stops() {
         .args(["archcar", "kill", &session_id.to_string()])
         .assert()
         .success()
-        .stdout(contains("ok"));
+        .stdout(contains("stopped session"));
     wait_for_session_exit(temp.path(), session_id);
 }
 

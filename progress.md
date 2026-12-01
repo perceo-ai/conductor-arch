@@ -1,5 +1,17 @@
 # Progress
 
+## Session Stop (2026-12-01)
+
+- Managed session stops wait for a recorded exit and report incomplete process
+  tree termination in the CLI and Electron. Workspace transfer refuses an
+  unconfirmed stop; the composer distinguishes stopping a session from
+  interrupting a turn.
+- Descendant discovery uses process snapshots, not OS-enforced containment;
+  a child that escapes between snapshots may not be detected. If a stop is
+  incomplete and the leader later exits, its unverified descendants are not
+  durably fenced from later transfer or workspace removal. Windows uses
+  forceful handle-based termination and needs runtime verification on Windows.
+
 Current as of 2026-11-19.
 
 The desktop GUI is now an Electron + Solid.js app (`desktop/`) that talks to the

@@ -10,6 +10,8 @@ private actor TwoDaemons {
     // Source state
     var liveSession = false
     var archivedSource = false
+    var killReply: JSONValue = .object(["type": "session_killed", "session_id": 42, "survivors": .array([])])
+    var statusReply: JSONValue?
     // Target state
     var targetWorkspace: (status: String, head: String)?
     var restorable = true
@@ -52,9 +54,9 @@ private actor TwoDaemons {
             ])])
         case "kill_session":
             liveSession = false
-            return .object(["type": "ack"])
+            return killReply
         case "get_session_status":
-            return .object(["type": "session_status", "session_id": 42, "status": "exited", "runtime_state": "exited", "ready": false])
+            return statusReply ?? .object(["type": "session_status", "session_id": 42, "status": "exited", "runtime_state": "exited", "ready": false])
         case "get_chat_transcript":
             return .object(["type": "chat_transcript", "thread_id": 5, "title": "Parser port", "messages": .array([
                 .object(["role": "user", "content": "port the parser", "created_at": "1"]),
@@ -174,11 +176,56 @@ private let fast = WorkspaceTransfer.Timing(pollInterval: .milliseconds(1), poll
 
     @Test func forceStopsTheSessionBeforePushing() async throws {
         let daemons = TwoDaemons()
-        await daemons.configure { $0.liveSession = true }
+        await daemons.configure {
+            $0.liveSession = true
+            $0.statusReply = .object(["type": "error", "message": "unknown session 42"])
+        }
         let (source, target) = endpoints(daemons)
         try await WorkspaceTransfer.run(workspace: "parser", from: source, to: target, force: true, timing: fast)
         let order = await daemons.order
         #expect(order.firstIndex(of: "src:kill_session")! < order.firstIndex(of: "src:push_branch")!)
+        #expect(!order.contains("src:get_session_status"))
+    }
+
+    @Test(arguments: [
+        (JSONValue.object(["type": "session_killed", "session_id": 42, "survivors": .array([123, 456])]), "123"),
+        (.object(["type": "error", "message": "kill denied"]), "kill denied"),
+        (.object(["type": "ack"]), "did not confirm"),
+        (.object(["type": "session_killed", "session_id": 99, "survivors": .array([])]), "did not confirm"),
+        (.object(["type": "session_killed", "session_id": 42]), "did not confirm"),
+        (.object(["type": "session_killed", "session_id": 42, "survivors": .null]), "did not confirm"),
+    ])
+    func refusesToPublishAfterKillFailure(kill: JSONValue, message: String) async throws {
+        let daemons = TwoDaemons()
+        await daemons.configure {
+            $0.liveSession = true
+            $0.killReply = kill
+        }
+        let (source, target) = endpoints(daemons)
+        do {
+            try await WorkspaceTransfer.run(workspace: "parser", from: source, to: target, force: true, timing: fast)
+            Issue.record("transfer unexpectedly succeeded")
+        } catch {
+            #expect(error.localizedDescription.contains(message))
+        }
+        let order = await daemons.order
+        #expect(order.contains("src:kill_session"))
+        #expect(!order.contains("src:get_session_status"))
+        #expect(!order.contains("src:commit_workspace_changes"))
+        #expect(!order.contains("src:push_branch"))
+        #expect(!order.contains("dst:import_workspace_from_remote"))
+        #expect(!order.contains("src:archive_workspace"))
+    }
+
+    @Test func acceptsACompletedKillWithNoSurvivors() async throws {
+        let daemons = TwoDaemons()
+        await daemons.configure {
+            $0.liveSession = true
+            $0.killReply = .object(["type": "session_killed", "session_id": 42, "survivors": .array([])])
+        }
+        let (source, target) = endpoints(daemons)
+        try await WorkspaceTransfer.run(workspace: "parser", from: source, to: target, force: true, timing: fast)
+        #expect(await daemons.order.contains("src:push_branch"))
     }
 
     @Test func takesAWorkspaceBackByRestoringItsArchivedOriginal() async throws {

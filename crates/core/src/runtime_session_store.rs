@@ -257,6 +257,16 @@ impl RuntimeSessionStore {
         Ok(())
     }
 
+    pub fn mark_session_process_stopped(
+        &self,
+        process_id: i64,
+        exit_code: Option<i32>,
+    ) -> Result<()> {
+        self.open()?
+            .mark_session_process_stopped(process_id, exit_code)?;
+        Ok(())
+    }
+
     pub fn update_chat_thread_harness_metadata(
         &self,
         thread_id: i64,

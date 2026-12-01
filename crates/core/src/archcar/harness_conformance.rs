@@ -40,15 +40,14 @@ fn run_managed_harness_conformance(
     passed.insert(HarnessFeature::Preflight);
 
     let initialized = driver.start_and_initialize()?;
-    if initialized
+    let initialized_and_ready = initialized
         .iter()
         .any(|effect| matches!(effect, HarnessEffect::Initialized { .. }))
         && initialized
             .iter()
-            .any(|effect| matches!(effect, HarnessEffect::Ready))
-    {
+            .any(|effect| matches!(effect, HarnessEffect::Ready));
+    if initialized_and_ready {
         passed.insert(HarnessFeature::ThreadScopedSession);
-        passed.insert(HarnessFeature::ProcessLifecycle);
         passed.insert(HarnessFeature::Resume);
     }
     if initialized.iter().any(|effect| {
@@ -157,7 +156,7 @@ fn run_managed_harness_conformance(
         passed.insert(HarnessFeature::ProviderInteractions);
     }
 
-    if driver.kill_and_descendants()?.is_empty() {
+    if driver.kill_and_descendants()?.is_empty() && initialized_and_ready {
         passed.insert(HarnessFeature::ProcessLifecycle);
     }
 
@@ -297,7 +296,239 @@ impl ManagedHarnessConformanceDriver for DeterministicHarnessDriver {
     }
 
     fn kill_and_descendants(&mut self) -> anyhow::Result<Vec<u32>> {
-        Ok(Vec::new())
+        exercise_tree_kill(|root, _, grace| crate::platform::kill_process_tree(root, grace))
+    }
+}
+
+#[cfg(any(unix, windows))]
+fn exercise_tree_kill(
+    kill: impl FnOnce(u32, u32, std::time::Duration) -> crate::platform::TreeKillReport,
+) -> anyhow::Result<Vec<u32>> {
+    use anyhow::Context;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    struct Fixture {
+        root: std::process::Child,
+        descendant: Option<u32>,
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            drop(self.root.stdin.take());
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while matches!(self.root.try_wait(), Ok(None)) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if matches!(self.root.try_wait(), Ok(None) | Err(_)) {
+                let _ = self.root.kill();
+            }
+            let _ = self.root.wait();
+            if let Some(pid) = self.descendant {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while crate::platform::process_alive(pid) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        }
+    }
+
+    let directory = tempfile::tempdir()?;
+    let mut command = Command::new(std::env::current_exe()?);
+    command
+        .args([
+            "--exact",
+            "archcar::harness_conformance::isolated_tree_fixture",
+            "--ignored",
+        ])
+        .env("ARCHDUCTOR_TREE_FIXTURE", "root")
+        .env("ARCHDUCTOR_TREE_FIXTURE_DIR", directory.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    fixture_process_group(&mut command);
+    let mut fixture = Fixture {
+        root: command.spawn().context("spawn isolated tree root")?,
+        descendant: None,
+    };
+    let root = fixture.root.id();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let descendant = loop {
+        if let Some(pid) = std::fs::read_to_string(directory.path().join("descendant"))
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+            .filter(|_| directory.path().join("ready").exists())
+        {
+            break pid;
+        }
+        anyhow::ensure!(
+            fixture.root.try_wait()?.is_none(),
+            "tree fixture exited early"
+        );
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "tree fixture did not become ready"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    anyhow::ensure!(descendant > 1 && descendant != root, "invalid fixture pid");
+    fixture.descendant = Some(descendant);
+    anyhow::ensure!(
+        crate::platform::process_alive(root),
+        "fixture root is not alive"
+    );
+    anyhow::ensure!(
+        crate::platform::process_alive(descendant),
+        "fixture descendant is not alive"
+    );
+    #[cfg(unix)]
+    {
+        for pid in [root, descendant] {
+            let output = Command::new("ps")
+                .args(["-o", "ppid=,pgid=", "-p", &pid.to_string()])
+                .output()?;
+            let fields = String::from_utf8_lossy(&output.stdout)
+                .split_whitespace()
+                .filter_map(|field| field.parse::<u32>().ok())
+                .collect::<Vec<_>>();
+            anyhow::ensure!(
+                output.status.success() && fields.len() == 2 && fields[1] == pid,
+                "fixture {pid} is not in its own process group",
+            );
+            if pid == descendant {
+                anyhow::ensure!(fields[0] == root, "fixture is not a direct descendant");
+            }
+        }
+    }
+
+    let report = kill(root, descendant, Duration::from_millis(500));
+    let mut survivors = report.survivors;
+    if !report.signalled.contains(&root) && !survivors.contains(&root) {
+        survivors.push(root);
+    }
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        let alive = [root, descendant]
+            .into_iter()
+            .filter(|pid| crate::platform::process_alive(*pid))
+            .collect::<Vec<_>>();
+        if alive.is_empty() || Instant::now() >= deadline {
+            for pid in alive {
+                if !survivors.contains(&pid) {
+                    survivors.push(pid);
+                }
+            }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Ok(survivors)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn exercise_tree_kill(
+    _kill: impl FnOnce(u32, u32, std::time::Duration) -> crate::platform::TreeKillReport,
+) -> anyhow::Result<Vec<u32>> {
+    anyhow::bail!("process-tree conformance is unsupported on this platform")
+}
+
+#[cfg(any(unix, windows))]
+fn fixture_process_group(command: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0000_0200);
+    }
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+#[ignore]
+fn isolated_tree_fixture() -> anyhow::Result<()> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    let Ok(mode) = std::env::var("ARCHDUCTOR_TREE_FIXTURE") else {
+        return Ok(());
+    };
+    let directory = std::path::PathBuf::from(
+        std::env::var_os("ARCHDUCTOR_TREE_FIXTURE_DIR")
+            .ok_or_else(|| anyhow::anyhow!("missing fixture directory"))?,
+    );
+    if mode == "root" {
+        let mut command = Command::new(std::env::current_exe()?);
+        command
+            .args([
+                "--exact",
+                "archcar::harness_conformance::isolated_tree_fixture",
+                "--ignored",
+            ])
+            .env("ARCHDUCTOR_TREE_FIXTURE", "descendant")
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        fixture_process_group(&mut command);
+        let mut descendant = command.spawn()?;
+        std::fs::write(directory.join("descendant"), descendant.id().to_string())?;
+        std::io::stdin().read_to_end(&mut Vec::new())?;
+        let _ = descendant.wait();
+    } else {
+        std::fs::write(directory.join("ready"), b"ready")?;
+        std::io::stdin().read_to_end(&mut Vec::new())?;
+    }
+    Ok(())
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn tree_fixture_detects_a_descendant_surviving_a_root_only_kill() -> anyhow::Result<()> {
+    let descendant_pid = std::cell::Cell::new(0);
+    let survivors = exercise_tree_kill(|root, descendant, _| {
+        descendant_pid.set(descendant);
+        #[cfg(unix)]
+        let status = std::process::Command::new("kill")
+            .args(["-KILL", "--", &root.to_string()])
+            .status();
+        #[cfg(windows)]
+        let status = std::process::Command::new("taskkill.exe")
+            .args(["/PID", &root.to_string(), "/F"])
+            .status();
+        assert!(status.expect("kill fixture root").success());
+        crate::platform::TreeKillReport {
+            signalled: vec![root],
+            survivors: Vec::new(),
+            forced: true,
+        }
+    })?;
+    assert!(
+        survivors.contains(&descendant_pid.get()),
+        "surviving descendant went undetected: {survivors:?}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn tree_fixture_cleans_up_after_a_panic() {
+    let mut fixture_pids = Vec::new();
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = exercise_tree_kill(|root, descendant, _| {
+            fixture_pids.push(root);
+            fixture_pids.push(descendant);
+            panic!("simulate fixture failure");
+        });
+    }));
+    assert!(outcome.is_err());
+    assert!(fixture_pids.len() >= 2);
+    for pid in fixture_pids {
+        assert!(
+            !crate::platform::process_alive(pid),
+            "fixture {pid} survived cleanup"
+        );
     }
 }
 
@@ -480,6 +711,7 @@ fn descriptor_with(extended: Vec<(HarnessFeature, SupportMode)>) -> HarnessDescr
     }
 }
 
+#[cfg(any(unix, windows))]
 #[test]
 fn managed_harnesses_pass_complete_required_conformance_matrix() -> anyhow::Result<()> {
     for mut driver in managed_harness_conformance_drivers() {
@@ -493,6 +725,46 @@ fn managed_harnesses_pass_complete_required_conformance_matrix() -> anyhow::Resu
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn surviving_descendants_fail_process_lifecycle_conformance() -> anyhow::Result<()> {
+    struct SurvivingDescendantDriver(DeterministicHarnessDriver);
+
+    impl ManagedHarnessConformanceDriver for SurvivingDescendantDriver {
+        fn descriptor(&self) -> &'static HarnessDescriptor {
+            self.0.descriptor()
+        }
+        fn preflight(&mut self) -> anyhow::Result<()> {
+            self.0.preflight()
+        }
+        fn start_and_initialize(&mut self) -> anyhow::Result<Vec<HarnessEffect>> {
+            self.0.start_and_initialize()
+        }
+        fn send(&mut self, delivery: ArchcarInputDelivery) -> anyhow::Result<Vec<HarnessEffect>> {
+            self.0.send(delivery)
+        }
+        fn set_controls(&mut self) -> anyhow::Result<Vec<HarnessEffect>> {
+            self.0.set_controls()
+        }
+        fn interrupt(&mut self) -> anyhow::Result<Vec<HarnessEffect>> {
+            self.0.interrupt()
+        }
+        fn crash_and_resume(&mut self, acknowledged: bool) -> anyhow::Result<Vec<HarnessEffect>> {
+            self.0.crash_and_resume(acknowledged)
+        }
+        fn interact_and_resolve(&mut self) -> anyhow::Result<Vec<HarnessEffect>> {
+            self.0.interact_and_resolve()
+        }
+        fn kill_and_descendants(&mut self) -> anyhow::Result<Vec<u32>> {
+            Ok(vec![42])
+        }
+    }
+
+    let mut driver = SurvivingDescendantDriver(DeterministicHarnessDriver::new(SessionKind::CODEX));
+    let report = run_managed_harness_conformance(&mut driver)?;
+    assert!(!report.passed.contains(&HarnessFeature::ProcessLifecycle));
     Ok(())
 }
 

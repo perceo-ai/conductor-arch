@@ -137,8 +137,24 @@ pub enum SessionCommand {
         cols: u16,
     },
     InterruptTurn,
-    Kill,
+    /// Stop the session's whole process tree. The reply, when there is one,
+    /// is answered only after the exit has been recorded, so whoever asked
+    /// learns whether the kill landed and not just that it was queued.
+    Kill(Option<SessionKillReply>),
 }
+
+/// What a kill did, answered once the session's exit is recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionKillOutcome {
+    pub pid: u32,
+    pub exit_code: Option<i32>,
+    pub tree: crate::platform::TreeKillReport,
+}
+
+pub type SessionKillReply = Sender<Result<SessionKillOutcome, String>>;
+
+/// How long a killed session's tree gets to exit on SIGTERM before SIGKILL.
+pub const SESSION_KILL_GRACE: Duration = Duration::from_secs(2);
 
 impl SessionCommand {
     /// A queued input is handed over like an automatic send; the claim it
@@ -561,16 +577,13 @@ impl ManagedSessionConnection {
         }
     }
 
-    fn stop(&mut self) -> Result<()> {
+    fn pid(&self) -> Option<u32> {
         match self {
-            Self::Live(session) => session.stop(),
+            Self::Live(session) => session.process_id(),
             Self::CodexAppServer(connection)
             | Self::ClaudeStream(connection)
-            | Self::Acp(connection) => {
-                connection.child.kill()?;
-                Ok(())
-            }
-            Self::Reattached { pid, .. } => stop_reattached_process(*pid),
+            | Self::Acp(connection) => Some(connection.child.id()),
+            Self::Reattached { pid, .. } => Some(*pid),
         }
     }
 
@@ -1815,8 +1828,14 @@ fn restart_claude_stream_connection(
         settings_json: hook_settings,
     });
 
-    let _ = crate::platform::terminate_process_group(connection.child.id(), false);
-    let _ = connection.child.kill();
+    // The old agent's tool shells sit in process groups of their own; only a
+    // tree kill takes them down with it.
+    let report = crate::platform::kill_process_tree(connection.child.id(), SESSION_KILL_GRACE);
+    anyhow::ensure!(
+        report.survivors.is_empty(),
+        "Claude process tree termination incomplete or unverifiable; possible survivors: {:?}",
+        report.survivors
+    );
     let _ = connection.child.wait();
 
     let mut command = ProcessCommand::new(&connection.program);
@@ -1931,7 +1950,7 @@ fn apply_provider_control_plan(
                 .write_all(&native_write.payload)
                 .and_then(|_| connection.stdin.flush())
             {
-                let _ = connection.child.kill();
+                let _ = force_kill_connection(connection);
                 mark_provider_session_failed(
                     runtime_store,
                     snapshot,
@@ -2343,6 +2362,9 @@ fn run_session_loop(
     let mut last_persisted_screen_fingerprint = None;
     let mut native_thread_id_resolved = false;
     let mut codex_busy_since_input = false;
+    let mut pending_kill: Option<PendingKill> = None;
+    let mut failed_kill: Option<PendingKill> = None;
+    let mut deferred_commands = VecDeque::new();
     let runtime_store = RuntimeSessionStore::new(db_path.clone());
     let mut user_input_sequence =
         match runtime_store.max_runtime_input_provider_sequence(started.session_id) {
@@ -2379,7 +2401,10 @@ fn run_session_loop(
         "session_started",
     );
     loop {
-        while let Ok(command) = command_rx.try_recv() {
+        while let Some(command) = deferred_commands
+            .pop_front()
+            .or_else(|| command_rx.try_recv().ok())
+        {
             let (command, queued_handoff) = command.split_queued_claim();
             match command {
                 SessionCommand::SendInput {
@@ -2415,18 +2440,13 @@ fn run_session_loop(
                                     thread_id: Some(current.thread_id),
                                     message,
                                 });
-                                let stopped = match pty.stop() {
-                                    Ok(()) => true,
-                                    Err(stop_err) => {
-                                        warn!(
-                                            session_id = current.session_id,
-                                            thread_id = current.thread_id,
-                                            error = %stop_err,
-                                            "archcar session stop after raw terminal write failure failed"
-                                        );
-                                        pty.has_exited().unwrap_or(false)
-                                    }
-                                };
+                                let stopped = pty
+                                    .pid()
+                                    .map(|pid| {
+                                        let pending = kill_session_tree(&current, pid, None);
+                                        pending.error.is_none() && pty.has_exited().unwrap_or(false)
+                                    })
+                                    .unwrap_or(false);
                                 if stopped {
                                     let _ = runtime_store
                                         .mark_session_process_exited(current.session_id, None);
@@ -2439,7 +2459,10 @@ fn run_session_loop(
                                     state.ready = false;
                                     state.runtime_state = AgentSessionState::Failed;
                                 }
-                                return;
+                                if stopped {
+                                    return;
+                                }
+                                continue;
                             }
                         }
                         continue;
@@ -2575,7 +2598,11 @@ fn run_session_loop(
                 SessionCommand::SendQueuedInput { .. } => {
                     unreachable!("split_queued_claim hands a queued input over as SendInput")
                 }
-                SessionCommand::Kill => {
+                SessionCommand::Kill(reply) => {
+                    if let Some(pending) = &mut pending_kill {
+                        pending.add_reply(reply);
+                        continue;
+                    }
                     let current = snapshot.lock().unwrap().clone();
                     info!(
                         session_id = current.session_id,
@@ -2583,14 +2610,30 @@ fn run_session_loop(
                         workspace = %current.workspace,
                         "archcar session kill dequeued"
                     );
-                    if let Err(err) = pty.stop() {
-                        warn!(
-                            session_id = current.session_id,
-                            thread_id = current.thread_id,
-                            error = %err,
-                            "archcar session kill failed"
-                        );
-                    }
+                    // The tree first: once the shell is gone its children are
+                    // reparented and can no longer be found from it.
+                    pending_kill = Some(match pty.pid() {
+                        Some(pid) => kill_session_tree(&current, pid, reply),
+                        None => {
+                            let mut pending = PendingKill {
+                                replies: Vec::new(),
+                                pid: current.pid,
+                                tree: Default::default(),
+                                error: Some(format!(
+                                    "session {} has no verifiable process id",
+                                    current.session_id
+                                )),
+                            };
+                            pending.add_reply(reply);
+                            pending
+                        }
+                    });
+                    finish_kill_attempt(
+                        &mut pending_kill,
+                        &mut failed_kill,
+                        &command_rx,
+                        &mut deferred_commands,
+                    );
                 }
                 SessionCommand::InterruptTurn => {}
                 SessionCommand::Resize { rows, cols } => {
@@ -2702,17 +2745,25 @@ fn run_session_loop(
                     }),
                     "session_exited",
                 );
-                let _ = runtime_store.mark_session_process_exited(current.session_id, None);
-                if let Ok(mut state) = snapshot.lock() {
-                    state.status = ProcessStatus::Exited;
-                    let mut machine = SessionStateMachine::from_state(state.runtime_state);
-                    machine.mark_exited(None);
-                    state.runtime_state = machine.state();
-                }
+                let recorded = record_session_end_after_kill(
+                    &runtime_store,
+                    &snapshot,
+                    current.session_id,
+                    None,
+                    pending_kill.as_ref().or(failed_kill.as_ref()),
+                );
                 let _ = event_tx.send(ArchcarEvent::SessionExited {
                     session_id: current.session_id,
                     exit_code: None,
                 });
+                answer_session_kill(
+                    pending_kill.take().or(failed_kill.take()),
+                    None,
+                    recorded,
+                    command_rx,
+                    db_path,
+                    event_tx,
+                );
                 break;
             }
             Ok(false) => {}
@@ -2831,6 +2882,9 @@ fn run_codex_app_server_session_loop(
     // Set once the agent is seen to have exited: one more pass then reads
     // everything it wrote before the sweep decides what it left unanswered.
     let mut exited_stdout_deadline: Option<Instant> = None;
+    let mut pending_kill: Option<PendingKill> = None;
+    let mut failed_kill: Option<PendingKill> = None;
+    let mut deferred_commands = VecDeque::new();
     loop {
         while let Some(line) = next_stdout_line(&connection.stdout_rx, exited_stdout_deadline) {
             connection.next_read_line += 1;
@@ -2846,7 +2900,7 @@ fn run_codex_app_server_session_loop(
                         && codex_response_id(&message) == Some(1)
                     {
                         if let Some(error) = codex_response_error(&message) {
-                            let _ = connection.child.kill();
+                            let _ = force_kill_connection(&mut connection);
                             mark_provider_session_failed(
                                 &runtime_store,
                                 &snapshot,
@@ -2859,7 +2913,7 @@ fn run_codex_app_server_session_loop(
                         if let Err(err) =
                             continue_codex_app_server_startup_after_initialize(&mut connection)
                         {
-                            let _ = connection.child.kill();
+                            let _ = force_kill_connection(&mut connection);
                             mark_provider_session_failed(
                                 &runtime_store,
                                 &snapshot,
@@ -2880,7 +2934,7 @@ fn run_codex_app_server_session_loop(
                         && codex_response_id(&message) == Some(startup_request_id)
                     {
                         if let Some(error) = codex_response_error(&message) {
-                            let _ = connection.child.kill();
+                            let _ = force_kill_connection(&mut connection);
                             mark_provider_session_failed(
                                 &runtime_store,
                                 &snapshot,
@@ -3011,7 +3065,7 @@ fn run_codex_app_server_session_loop(
                                         fallback_request_id,
                                         &params,
                                     ) {
-                                        let _ = connection.child.kill();
+                                        let _ = force_kill_connection(&mut connection);
                                         mark_provider_session_failed(
                                             &runtime_store,
                                             &snapshot,
@@ -3163,7 +3217,11 @@ fn run_codex_app_server_session_loop(
         // read.
         while let Some(command) = exited_stdout_deadline
             .is_none()
-            .then(|| command_rx.try_recv().ok())
+            .then(|| {
+                deferred_commands
+                    .pop_front()
+                    .or_else(|| command_rx.try_recv().ok())
+            })
             .flatten()
         {
             let (command, queued_handoff) = command.split_queued_claim();
@@ -3301,7 +3359,7 @@ fn run_codex_app_server_session_loop(
                     if let Err(err) = write_result {
                         let _ = runtime_store
                             .mark_provider_input_failed(&local_input_id, &err.to_string());
-                        let _ = connection.child.kill();
+                        let _ = force_kill_connection(&mut connection);
                         let requeued = requeue_failed_direct_input(
                             &db_path,
                             &event_tx,
@@ -3329,7 +3387,7 @@ fn run_codex_app_server_session_loop(
                     } else if let Err(err) =
                         runtime_store.mark_provider_input_written(&local_input_id)
                     {
-                        let _ = connection.child.kill();
+                        let _ = force_kill_connection(&mut connection);
                         let outcome = recover_unrecorded_input_write(
                             &db_path,
                             &event_tx,
@@ -3379,8 +3437,19 @@ fn run_codex_app_server_session_loop(
                 SessionCommand::SendQueuedInput { .. } => {
                     unreachable!("split_queued_claim hands a queued input over as SendInput")
                 }
-                SessionCommand::Kill => {
-                    let _ = connection.child.kill();
+                SessionCommand::Kill(reply) => {
+                    if let Some(pending) = &mut pending_kill {
+                        pending.add_reply(reply);
+                    } else {
+                        pending_kill =
+                            Some(kill_provider_connection(&started, &mut connection, reply));
+                        finish_kill_attempt(
+                            &mut pending_kill,
+                            &mut failed_kill,
+                            &command_rx,
+                            &mut deferred_commands,
+                        );
+                    }
                 }
                 SessionCommand::InterruptTurn => {
                     control_adapter.set_native_session_id(provider_thread_id.clone());
@@ -3422,8 +3491,13 @@ fn run_codex_app_server_session_loop(
             }
             Ok(Some(status)) => {
                 let code = status.code();
-                let _ = runtime_store.mark_session_process_exited(started.session_id, code);
-                mark_snapshot_exited(&snapshot, code);
+                let recorded = record_session_end_after_kill(
+                    &runtime_store,
+                    &snapshot,
+                    started.session_id,
+                    code,
+                    pending_kill.as_ref().or(failed_kill.as_ref()),
+                );
                 // An agent exits on its own as well as on command, and
                 // anything it was still holding went with it. Put it back
                 // before the exit is announced, so a client reacting to the
@@ -3444,6 +3518,14 @@ fn run_codex_app_server_session_loop(
                     session_id: started.session_id,
                     exit_code: code,
                 });
+                answer_session_kill(
+                    pending_kill.take().or(failed_kill.take()),
+                    code,
+                    recorded,
+                    command_rx,
+                    db_path,
+                    event_tx,
+                );
                 break;
             }
             Ok(None) => {}
@@ -3533,6 +3615,9 @@ fn run_claude_stream_session_loop(
     // remove its worktree, and a replacement spawned after the kill would run
     // on unseen and recreate it.
     let mut kill_requested = false;
+    let mut pending_kill: Option<PendingKill> = None;
+    let mut failed_kill: Option<PendingKill> = None;
+    let mut deferred_commands = VecDeque::new();
 
     loop {
         drain_claude_stdout(
@@ -3545,7 +3630,10 @@ fn run_claude_stream_session_loop(
             None,
         );
 
-        while let Ok(command) = command_rx.try_recv() {
+        while let Some(command) = deferred_commands
+            .pop_front()
+            .or_else(|| command_rx.try_recv().ok())
+        {
             let (command, queued_handoff) = command.split_queued_claim();
             match command {
                 SessionCommand::SendInput {
@@ -3641,7 +3729,7 @@ fn run_claude_stream_session_loop(
                         let _ = runtime_store
                             .mark_provider_input_failed(&local_input_id, &err.to_string());
                         adapter.settle_failed_input_write(&local_input_id);
-                        let _ = connection.child.kill();
+                        let _ = force_kill_connection(&mut connection);
                         let requeued = requeue_failed_direct_input(
                             &db_path,
                             &event_tx,
@@ -3670,7 +3758,7 @@ fn run_claude_stream_session_loop(
                         runtime_store.mark_provider_input_written(&local_input_id)
                     {
                         adapter.settle_failed_input_write(&local_input_id);
-                        let _ = connection.child.kill();
+                        let _ = force_kill_connection(&mut connection);
                         let outcome = recover_unrecorded_input_write(
                             &db_path,
                             &event_tx,
@@ -3705,10 +3793,21 @@ fn run_claude_stream_session_loop(
                 SessionCommand::SendQueuedInput { .. } => {
                     unreachable!("split_queued_claim hands a queued input over as SendInput")
                 }
-                SessionCommand::Kill => {
+                SessionCommand::Kill(reply) => {
                     kill_requested = true;
                     pending_restart = false;
-                    let _ = connection.child.kill();
+                    if let Some(pending) = &mut pending_kill {
+                        pending.add_reply(reply);
+                    } else {
+                        pending_kill =
+                            Some(kill_provider_connection(&started, &mut connection, reply));
+                        finish_kill_attempt(
+                            &mut pending_kill,
+                            &mut failed_kill,
+                            &command_rx,
+                            &mut deferred_commands,
+                        );
+                    }
                 }
                 SessionCommand::InterruptTurn => {
                     let plan = adapter.plan_control(HarnessControl::Interrupt);
@@ -3810,7 +3909,6 @@ fn run_claude_stream_session_loop(
                     });
                 }
                 Err(err) => {
-                    let _ = connection.child.kill();
                     mark_provider_session_failed(
                         &runtime_store,
                         &snapshot,
@@ -3836,8 +3934,13 @@ fn run_claude_stream_session_loop(
                     Some(Instant::now() + EXITED_STDOUT_GRACE),
                 );
                 let code = status.code();
-                let _ = runtime_store.mark_session_process_exited(started.session_id, code);
-                mark_snapshot_exited(&snapshot, code);
+                let recorded = record_session_end_after_kill(
+                    &runtime_store,
+                    &snapshot,
+                    started.session_id,
+                    code,
+                    pending_kill.as_ref().or(failed_kill.as_ref()),
+                );
                 // An agent exits on its own as well as on command, and
                 // anything it was still holding went with it. Put it back
                 // before the exit is announced, so a client reacting to the
@@ -3858,6 +3961,14 @@ fn run_claude_stream_session_loop(
                     session_id: started.session_id,
                     exit_code: code,
                 });
+                answer_session_kill(
+                    pending_kill.take().or(failed_kill.take()),
+                    code,
+                    recorded,
+                    command_rx,
+                    db_path,
+                    event_tx,
+                );
                 break;
             }
             Ok(None) => {}
@@ -4005,7 +4116,7 @@ fn run_acp_session_loop(
     );
     let initialize = adapter.initialize_request();
     if let Err(err) = write_acp_request(&mut connection, &initialize.payload) {
-        let _ = connection.child.kill();
+        let _ = force_kill_connection(&mut connection);
         mark_provider_session_failed(
             &runtime_store,
             &snapshot,
@@ -4013,7 +4124,14 @@ fn run_acp_session_loop(
             &started,
             format!("ACP initialize failed: {err:#}"),
         );
-        release_held_acp_inputs(&db_path, &event_tx, &started, VecDeque::new(), &command_rx);
+        release_held_acp_inputs(
+            &db_path,
+            &event_tx,
+            &started,
+            VecDeque::new(),
+            &command_rx,
+            &mut None,
+        );
         return;
     }
     // `session/new` is the second half of the handshake and cannot be sent
@@ -4024,6 +4142,9 @@ fn run_acp_session_loop(
     // turn ahead of it rather than replacing it.
     let mut held_inputs = VecDeque::new();
 
+    let mut pending_kill: Option<PendingKill> = None;
+    let mut failed_kill: Option<PendingKill> = None;
+    let mut deferred_commands = VecDeque::new();
     loop {
         if drain_acp_stdout(
             &runtime_store,
@@ -4042,7 +4163,14 @@ fn run_acp_session_loop(
                 &started,
                 &mut connection,
             );
-            release_held_acp_inputs(&db_path, &event_tx, &started, held_inputs, &command_rx);
+            release_held_acp_inputs(
+                &db_path,
+                &event_tx,
+                &started,
+                held_inputs,
+                &command_rx,
+                &mut pending_kill,
+            );
             return;
         }
 
@@ -4052,7 +4180,7 @@ fn run_acp_session_loop(
             match write_acp_request(&mut connection, &request.payload) {
                 Ok(()) => session_new_sent = true,
                 Err(err) => {
-                    let _ = connection.child.kill();
+                    let _ = force_kill_connection(&mut connection);
                     mark_provider_session_failed(
                         &runtime_store,
                         &snapshot,
@@ -4066,6 +4194,7 @@ fn run_acp_session_loop(
                         &started,
                         held_inputs,
                         &command_rx,
+                        &mut pending_kill,
                     );
                     return;
                 }
@@ -4078,9 +4207,9 @@ fn run_acp_session_loop(
                 .then(|| held_inputs.pop_front())
                 .flatten();
             let Some((command, queued_handoff)) = held.or_else(|| {
-                command_rx
-                    .try_recv()
-                    .ok()
+                deferred_commands
+                    .pop_front()
+                    .or_else(|| command_rx.try_recv().ok())
                     .map(SessionCommand::split_queued_claim)
             }) else {
                 break;
@@ -4183,7 +4312,7 @@ fn run_acp_session_loop(
                     if let Err(err) = write_result {
                         let _ = runtime_store
                             .mark_provider_input_failed(&local_input_id, &err.to_string());
-                        let _ = connection.child.kill();
+                        let _ = force_kill_connection(&mut connection);
                         let requeued = requeue_failed_direct_input(
                             &db_path,
                             &event_tx,
@@ -4211,7 +4340,7 @@ fn run_acp_session_loop(
                     } else if let Err(err) =
                         runtime_store.mark_provider_input_written(&local_input_id)
                     {
-                        let _ = connection.child.kill();
+                        let _ = force_kill_connection(&mut connection);
                         let outcome = recover_unrecorded_input_write(
                             &db_path,
                             &event_tx,
@@ -4259,8 +4388,19 @@ fn run_acp_session_loop(
                 SessionCommand::SendQueuedInput { .. } => {
                     unreachable!("split_queued_claim hands a queued input over as SendInput")
                 }
-                SessionCommand::Kill => {
-                    let _ = connection.child.kill();
+                SessionCommand::Kill(reply) => {
+                    if let Some(pending) = &mut pending_kill {
+                        pending.add_reply(reply);
+                    } else {
+                        pending_kill =
+                            Some(kill_provider_connection(&started, &mut connection, reply));
+                        finish_kill_attempt(
+                            &mut pending_kill,
+                            &mut failed_kill,
+                            &command_rx,
+                            &mut deferred_commands,
+                        );
+                    }
                 }
                 SessionCommand::InterruptTurn => {
                     let plan = adapter.plan_control(HarnessControl::Interrupt);
@@ -4305,8 +4445,13 @@ fn run_acp_session_loop(
                     Some(Instant::now() + EXITED_STDOUT_GRACE),
                 );
                 let code = status.code();
-                let _ = runtime_store.mark_session_process_exited(started.session_id, code);
-                mark_snapshot_exited(&snapshot, code);
+                let recorded = record_session_end_after_kill(
+                    &runtime_store,
+                    &snapshot,
+                    started.session_id,
+                    code,
+                    pending_kill.as_ref().or(failed_kill.as_ref()),
+                );
                 // An agent exits on its own as well as on command, and
                 // anything it was still holding went with it. Put it back
                 // before the exit is announced, so a client reacting to the
@@ -4327,7 +4472,23 @@ fn run_acp_session_loop(
                     session_id: started.session_id,
                     exit_code: code,
                 });
-                break;
+                release_held_acp_inputs(
+                    &db_path,
+                    &event_tx,
+                    &started,
+                    std::mem::take(&mut held_inputs),
+                    &command_rx,
+                    &mut pending_kill,
+                );
+                answer_session_kill(
+                    pending_kill.take().or(failed_kill.take()),
+                    code,
+                    recorded,
+                    command_rx,
+                    db_path,
+                    event_tx,
+                );
+                return;
             }
             Ok(None) => {}
             Err(err) => {
@@ -4338,7 +4499,14 @@ fn run_acp_session_loop(
 
         thread::sleep(Duration::from_millis(50));
     }
-    release_held_acp_inputs(&db_path, &event_tx, &started, held_inputs, &command_rx);
+    release_held_acp_inputs(
+        &db_path,
+        &event_tx,
+        &started,
+        held_inputs,
+        &command_rx,
+        &mut pending_kill,
+    );
 }
 
 /// Every send here was acknowledged and none reached the agent, whether it was
@@ -4352,11 +4520,20 @@ fn release_held_acp_inputs(
     started: &SessionSnapshot,
     held_inputs: VecDeque<(SessionCommand, Option<QueuedChatInputRecord>)>,
     command_rx: &Receiver<SessionCommand>,
+    pending_kill: &mut Option<PendingKill>,
 ) {
     let unread = command_rx
         .try_iter()
         .map(SessionCommand::split_queued_claim);
     for (command, queued_handoff) in held_inputs.into_iter().chain(unread) {
+        if let SessionCommand::Kill(reply) = command {
+            if let Some(pending) = pending_kill {
+                pending.add_reply(reply);
+            } else if let Some(reply) = reply {
+                let _ = reply.send(Err("session exited before the kill was applied".to_owned()));
+            }
+            continue;
+        }
         if queued_handoff.is_some() {
             requeue_failed_queued_handoff(db_path, event_tx, queued_handoff);
             continue;
@@ -4426,7 +4603,10 @@ fn end_failed_acp_session(
     started: &SessionSnapshot,
     connection: &mut ProviderProcessConnection,
 ) {
-    let _ = connection.child.kill();
+    if let Err(err) = force_kill_connection(connection) {
+        mark_provider_session_failed(runtime_store, snapshot, event_tx, started, err);
+        return;
+    }
     let code = connection
         .child
         .wait()
@@ -4927,6 +5107,290 @@ fn mark_snapshot_running_not_ready(snapshot: &Arc<Mutex<SessionSnapshot>>) {
     }
 }
 
+/// A kill the loop carried out and has not yet seen the exit of.
+struct PendingKill {
+    replies: Vec<SessionKillReply>,
+    pid: u32,
+    tree: crate::platform::TreeKillReport,
+    error: Option<String>,
+}
+
+impl PendingKill {
+    fn add_reply(&mut self, reply: Option<SessionKillReply>) {
+        if let Some(reply) = reply {
+            self.replies.push(reply);
+        }
+    }
+}
+
+fn finish_kill_attempt(
+    pending: &mut Option<PendingKill>,
+    failed: &mut Option<PendingKill>,
+    command_rx: &Receiver<SessionCommand>,
+    deferred: &mut VecDeque<SessionCommand>,
+) {
+    if let (Some(previous), Some(current)) = (failed.as_ref(), pending.as_mut()) {
+        if current.error.is_none() {
+            let unverified: Vec<_> = previous
+                .tree
+                .survivors
+                .iter()
+                .copied()
+                .filter(|pid| !current.tree.signalled.contains(pid))
+                .collect();
+            if !unverified.is_empty() {
+                current.error = Some(format!(
+                    "session process tree termination could not verify survivors from the previous attempt: {unverified:?}"
+                ));
+                current.tree.survivors = unverified;
+            }
+        } else {
+            for pid in &previous.tree.survivors {
+                if !current.tree.survivors.contains(pid) {
+                    current.tree.survivors.push(*pid);
+                }
+            }
+        }
+    }
+    let Some(error) = pending.as_ref().and_then(|kill| kill.error.clone()) else {
+        *failed = None;
+        return;
+    };
+    let mut attempt = pending.take().unwrap();
+    let mut queued = std::mem::take(deferred);
+    queued.extend(command_rx.try_iter());
+    for command in queued {
+        match command {
+            SessionCommand::Kill(reply) => attempt.add_reply(reply),
+            command => deferred.push_back(command),
+        }
+    }
+    for reply in attempt.replies.drain(..) {
+        let _ = reply.send(Err(error.clone()));
+    }
+    *failed = Some(attempt);
+}
+
+/// Stop `pid` and every process under it, and log what happened.
+///
+/// A bare `child.kill()` reached the agent alone: Claude starts each Bash tool
+/// in a process group of its own, so its tool shells, and anything they ran,
+/// outlived every kill.
+fn kill_session_tree(
+    started: &SessionSnapshot,
+    pid: u32,
+    reply: Option<SessionKillReply>,
+) -> PendingKill {
+    kill_session_tree_with(started, pid, reply, crate::platform::kill_process_tree)
+}
+
+fn kill_session_tree_with(
+    started: &SessionSnapshot,
+    pid: u32,
+    reply: Option<SessionKillReply>,
+    terminate: impl FnOnce(u32, Duration) -> crate::platform::TreeKillReport,
+) -> PendingKill {
+    info!(
+        session_id = started.session_id,
+        thread_id = started.thread_id,
+        workspace = %started.workspace,
+        pid,
+        "archcar session kill: stopping the process tree"
+    );
+    let tree = terminate(pid, SESSION_KILL_GRACE);
+    if tree.survivors.is_empty() {
+        info!(
+            session_id = started.session_id,
+            pid,
+            processes = tree.signalled.len(),
+            forced = tree.forced,
+            "archcar session kill: process tree stopped"
+        );
+    } else {
+        warn!(
+            session_id = started.session_id,
+            pid,
+            processes = tree.signalled.len(),
+            survivors = ?tree.survivors,
+            "archcar session kill: processes survived SIGKILL"
+        );
+    }
+    let error = (!tree.survivors.is_empty()).then(|| {
+        format!(
+            "session {} process tree termination was incomplete or could not be verified; possible survivors: {:?}",
+            started.session_id, tree.survivors
+        )
+    });
+    let mut pending = PendingKill {
+        replies: Vec::new(),
+        pid,
+        tree,
+        error,
+    };
+    pending.add_reply(reply);
+    pending
+}
+
+/// Stop a provider connection's tree without bypassing verification.
+fn kill_provider_connection(
+    started: &SessionSnapshot,
+    connection: &mut ProviderProcessConnection,
+    reply: Option<SessionKillReply>,
+) -> PendingKill {
+    kill_provider_connection_with(
+        started,
+        connection,
+        reply,
+        crate::platform::kill_process_tree,
+    )
+}
+
+fn kill_provider_connection_with(
+    started: &SessionSnapshot,
+    connection: &mut ProviderProcessConnection,
+    reply: Option<SessionKillReply>,
+    terminate: impl FnOnce(u32, Duration) -> crate::platform::TreeKillReport,
+) -> PendingKill {
+    kill_session_tree_with(started, connection.child.id(), reply, terminate)
+}
+
+/// Kill a provider connection's whole tree at once, on a failure path where
+/// nothing is waiting on a graceful exit.
+fn force_kill_connection(connection: &mut ProviderProcessConnection) -> Result<()> {
+    force_kill_connection_with(connection, crate::platform::kill_process_tree)
+}
+
+fn force_kill_connection_with(
+    connection: &mut ProviderProcessConnection,
+    terminate: impl FnOnce(u32, Duration) -> crate::platform::TreeKillReport,
+) -> Result<()> {
+    let report = terminate(connection.child.id(), Duration::ZERO);
+    if !report.survivors.is_empty() {
+        let error = format!(
+            "process tree termination incomplete or unverifiable; possible survivors: {:?}",
+            report.survivors
+        );
+        warn!(pid = connection.child.id(), %error, "archcar could not stop provider connection");
+        anyhow::bail!(error);
+    }
+    Ok(())
+}
+
+fn record_session_end_after_kill(
+    runtime_store: &RuntimeSessionStore,
+    snapshot: &Arc<Mutex<SessionSnapshot>>,
+    session_id: i64,
+    exit_code: Option<i32>,
+    pending: Option<&PendingKill>,
+) -> std::result::Result<(), String> {
+    if let Some(error) = pending.and_then(|kill| kill.error.as_ref()) {
+        if let Err(record_error) = runtime_store.mark_session_process_exited(session_id, exit_code)
+        {
+            return Err(format!(
+                "{error}; session {session_id} exit could not be recorded: {record_error:#}"
+            ));
+        }
+        if let Ok(mut state) = snapshot.lock() {
+            state.status = ProcessStatus::Exited;
+            state.ready = false;
+            state.runtime_state = AgentSessionState::Failed;
+        }
+        return Err(error.clone());
+    }
+    record_session_end(
+        runtime_store,
+        snapshot,
+        session_id,
+        exit_code,
+        pending.is_some(),
+    )
+}
+
+/// Record the end of a session: `stopped` when it was killed on request,
+/// `exited` when it went on its own. Both read the same as a crash otherwise.
+fn record_session_end(
+    runtime_store: &RuntimeSessionStore,
+    snapshot: &Arc<Mutex<SessionSnapshot>>,
+    session_id: i64,
+    exit_code: Option<i32>,
+    killed: bool,
+) -> std::result::Result<(), String> {
+    if killed {
+        runtime_store
+            .mark_session_process_stopped(session_id, exit_code)
+            .map_err(|err| {
+                format!("session {session_id} exited, but its stop could not be recorded: {err:#}")
+            })?;
+        if let Ok(mut state) = snapshot.lock() {
+            state.status = ProcessStatus::Stopped;
+            state.ready = false;
+            // A requested stop is not a failure, whatever code the signal
+            // left behind.
+            let mut machine = SessionStateMachine::from_state(state.runtime_state);
+            machine.mark_exited(None);
+            state.runtime_state = machine.state();
+        }
+    } else {
+        runtime_store
+            .mark_session_process_exited(session_id, exit_code)
+            .map_err(|err| {
+                format!("session {session_id} exited, but its exit could not be recorded: {err:#}")
+            })?;
+        mark_snapshot_exited(snapshot, exit_code);
+    }
+    Ok(())
+}
+
+/// Tell whoever asked for the kill that the session is gone, and how.
+fn answer_session_kill(
+    pending: Option<PendingKill>,
+    exit_code: Option<i32>,
+    recorded: std::result::Result<(), String>,
+    command_rx: Receiver<SessionCommand>,
+    db_path: PathBuf,
+    event_tx: Sender<ArchcarEvent>,
+) {
+    if let Err(error) = &recorded {
+        warn!(%error, "archcar could not record session exit");
+    }
+    let result = if let Some(pending) = pending {
+        let result = match pending.error {
+            Some(error) => Err(error),
+            None => recorded.map(|()| SessionKillOutcome {
+                pid: pending.pid,
+                exit_code,
+                tree: pending.tree,
+            }),
+        };
+        for reply in pending.replies {
+            let _ = reply.send(result.clone());
+        }
+        result
+    } else {
+        Err(recorded
+            .err()
+            .unwrap_or_else(|| "session exited before the kill was applied".to_owned()))
+    };
+    thread::spawn(move || {
+        while let Ok(command) = command_rx.recv() {
+            let (command, queued_handoff) = command.split_queued_claim();
+            if let SessionCommand::Kill(reply) = command {
+                if let Some(reply) = reply {
+                    let _ = reply.send(result.clone());
+                }
+                continue;
+            }
+            requeue_failed_queued_handoff(&db_path, &event_tx, queued_handoff);
+            if let SessionCommand::SendInput { ack, .. } = command {
+                answer_input_write(
+                    &ack,
+                    Err("session exited before the input was delivered".to_owned()),
+                );
+            }
+        }
+    });
+}
+
 fn mark_snapshot_exited(snapshot: &Arc<Mutex<SessionSnapshot>>, exit_code: Option<i32>) {
     if let Ok(mut state) = snapshot.lock() {
         state.status = ProcessStatus::Exited;
@@ -5265,25 +5729,6 @@ fn terminal_process_alive(process_id: u32) -> bool {
     crate::platform::process_alive(process_id)
 }
 
-fn stop_reattached_process(process_id: u32) -> Result<()> {
-    if !terminal_process_alive(process_id) {
-        return Ok(());
-    }
-    request_process_stop(process_id);
-    if wait_for_process_exit(process_id, Duration::from_secs(3)) {
-        return Ok(());
-    }
-    force_process_stop(process_id);
-    if wait_for_process_exit(process_id, Duration::from_millis(500)) {
-        return Ok(());
-    }
-    hard_kill_process(process_id);
-    if wait_for_process_exit(process_id, Duration::from_secs(1)) {
-        return Ok(());
-    }
-    anyhow::bail!("process {process_id} remained alive after forced termination")
-}
-
 fn terminate_process_and_wait(process_id: u32) -> bool {
     terminate_process(process_id);
     if wait_for_process_exit(process_id, Duration::from_secs(1)) {
@@ -5302,23 +5747,6 @@ fn wait_for_process_exit(process_id: u32, timeout: Duration) -> bool {
         thread::sleep(Duration::from_millis(50));
     }
     !terminal_process_alive(process_id)
-}
-
-fn request_process_stop(process_id: u32) {
-    if crate::platform::terminate_process_group(process_id, false).unwrap_or(false) {
-        return;
-    }
-    #[cfg(unix)]
-    {
-        let _ = std::process::Command::new("kill")
-            .arg("-TERM")
-            .arg(process_id.to_string())
-            .status();
-    }
-    #[cfg(windows)]
-    {
-        let _ = crate::platform::terminate_process_tree(process_id, false);
-    }
 }
 
 fn force_process_stop(process_id: u32) {
@@ -6039,7 +6467,7 @@ mod tests {
             assert!(!state.ready);
         }
 
-        command_tx.send(SessionCommand::Kill).unwrap();
+        command_tx.send(SessionCommand::Kill(None)).unwrap();
         drop(command_tx);
         loop_thread.join().unwrap();
         let _ = child.wait();
@@ -6159,9 +6587,550 @@ mod tests {
             .iter()
             .all(|message| message.content != "run the tests"));
 
-        let _ = command_tx.send(SessionCommand::Kill);
+        let _ = command_tx.send(SessionCommand::Kill(None));
         drop(command_tx);
         loop_thread.join().unwrap();
+    }
+
+    /// A kill has to take the agent's tool shells with it and say so. Claude
+    /// starts each Bash tool in a process group of its own, so the old leader
+    /// SIGKILL left them running, answered before anything died, and recorded
+    /// the session as `exited` like a crash.
+    #[cfg(unix)]
+    #[test]
+    fn claude_kill_stops_the_whole_tree_and_answers_after_the_exit_is_recorded() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let pidfile = temp.path().join("tool-shell.pid");
+        // A stand-in for claude: a "tool shell" in a process group of its own
+        // (job control on), then `cat` holding the transport open.
+        let script = format!(
+            "set -m; sh -c 'echo $$ > {}; exec sleep 60' & exec cat",
+            pidfile.display()
+        );
+        let mut command = ProcessCommand::new("bash");
+        command
+            .args(["-c", &script])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        crate::platform::configure_new_process_group(&mut command);
+        let mut child = command.spawn().unwrap();
+        let pid = child.id();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let tool_shell: u32 = loop {
+            if let Some(pid) = fs::read_to_string(&pidfile)
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                break pid;
+            }
+            assert!(Instant::now() < deadline, "the tool shell never started");
+            thread::sleep(Duration::from_millis(20));
+        };
+        let process = record_thread_session_with_port_and_pid(&store, &thread, 43979, pid);
+        let connection = ProviderProcessConnection {
+            child,
+            stdin,
+            stdout_rx: spawn_stdout_line_reader(stdout),
+            next_read_line: 0,
+            native_thread_id: None,
+            program: PathBuf::from("bash"),
+            env: Vec::new(),
+            cwd: PathBuf::from("/tmp/workspace"),
+            model: Some("claude-sonnet-fixture".to_owned()),
+            approval_policy: None,
+            reasoning_mode: None,
+            effort_mode: None,
+            personality: None,
+            fast_mode: false,
+            pending_recovery_context: None,
+        };
+        let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            pid,
+            false,
+        )));
+        let snapshot_for_loop = Arc::clone(&snapshot);
+        let (command_tx, command_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
+        let db_path = temp.path().join("state.db");
+        let loop_thread = thread::spawn(move || {
+            run_claude_stream_session_loop(
+                db_path,
+                snapshot_for_loop,
+                connection,
+                command_rx,
+                event_tx,
+            )
+        });
+        recv_archcar_event_until(
+            &event_rx,
+            |event| matches!(event, ArchcarEvent::SessionReady { session_id, .. } if *session_id == process.id),
+        );
+        assert!(crate::platform::process_alive(tool_shell));
+
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let (duplicate_tx, duplicate_rx) = mpsc::channel();
+        command_tx
+            .send(SessionCommand::Kill(Some(reply_tx)))
+            .unwrap();
+        command_tx
+            .send(SessionCommand::Kill(Some(duplicate_tx)))
+            .unwrap();
+        let outcome = reply_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the kill was never answered")
+            .expect("the kill failed");
+        let duplicate = duplicate_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the duplicate kill was never answered")
+            .expect("the duplicate kill failed");
+        assert_eq!(outcome, duplicate);
+
+        assert_eq!(outcome.pid, pid);
+        assert!(
+            outcome.tree.signalled.contains(&tool_shell),
+            "the tool shell was never signalled: {:?}",
+            outcome.tree.signalled
+        );
+        assert!(
+            outcome.tree.survivors.is_empty(),
+            "{:?}",
+            outcome.tree.survivors
+        );
+        assert!(
+            !crate::platform::process_alive(tool_shell),
+            "the tool shell outlived the kill"
+        );
+        // Answered after the exit was recorded, and recorded as a stop.
+        assert_eq!(snapshot.lock().unwrap().status, ProcessStatus::Stopped);
+        assert_eq!(
+            store.get_process_record(process.id).unwrap().status,
+            ProcessStatus::Stopped
+        );
+        recv_archcar_event_until(
+            &event_rx,
+            |event| matches!(event, ArchcarEvent::SessionExited { session_id, .. } if *session_id == process.id),
+        );
+        drop(command_tx);
+        loop_thread.join().unwrap();
+    }
+
+    #[test]
+    fn failed_kill_persistence_does_not_mark_snapshot_stopped() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let process = record_thread_session_with_port_and_pid(&store, &thread, 43979, 12345);
+        let database = rusqlite::Connection::open(temp.path().join("state.db")).unwrap();
+        database
+            .execute_batch(
+                "CREATE TRIGGER reject_stop BEFORE UPDATE ON processes
+                 BEGIN SELECT RAISE(FAIL, 'fixture rejected stop'); END;",
+            )
+            .unwrap();
+        let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            12345,
+            false,
+        )));
+        let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+
+        let recorded = record_session_end(&runtime_store, &snapshot, process.id, None, true);
+        let (reply, receiver) = mpsc::channel();
+        let (duplicate, duplicate_receiver) = mpsc::channel();
+        let (command_tx, command_rx) = mpsc::channel();
+        command_tx
+            .send(SessionCommand::Kill(Some(duplicate)))
+            .unwrap();
+        let pending = PendingKill {
+            replies: vec![reply],
+            pid: 12345,
+            tree: Default::default(),
+            error: None,
+        };
+        let (event_tx, _event_rx) = mpsc::channel();
+        answer_session_kill(
+            Some(pending),
+            None,
+            recorded,
+            command_rx,
+            temp.path().join("state.db"),
+            event_tx,
+        );
+        let error = receiver.recv().unwrap().unwrap_err();
+        assert!(error.contains("fixture rejected stop"), "{error}");
+        assert_eq!(duplicate_receiver.recv().unwrap().unwrap_err(), error);
+        let (late_reply, late_receiver) = mpsc::channel();
+        command_tx
+            .send(SessionCommand::Kill(Some(late_reply)))
+            .unwrap();
+        assert_eq!(late_receiver.recv().unwrap().unwrap_err(), error);
+
+        assert_eq!(snapshot.lock().unwrap().status, ProcessStatus::Running);
+        assert_eq!(
+            store.get_process_record(process.id).unwrap().status,
+            ProcessStatus::Running
+        );
+    }
+
+    #[test]
+    fn late_kill_waiter_gets_the_first_completed_outcome() {
+        let (command_tx, command_rx) = mpsc::channel();
+        let (reply, receiver) = mpsc::channel();
+        let (event_tx, _event_rx) = mpsc::channel();
+        let pending = PendingKill {
+            replies: vec![reply],
+            pid: 12345,
+            tree: crate::platform::TreeKillReport {
+                signalled: vec![12345],
+                survivors: Vec::new(),
+                forced: false,
+            },
+            error: None,
+        };
+        answer_session_kill(
+            Some(pending),
+            Some(0),
+            Ok(()),
+            command_rx,
+            PathBuf::new(),
+            event_tx,
+        );
+        let first = receiver
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap()
+            .unwrap();
+        let (late_reply, late_receiver) = mpsc::channel();
+        command_tx
+            .send(SessionCommand::Kill(Some(late_reply)))
+            .unwrap();
+        assert_eq!(
+            late_receiver
+                .recv_timeout(Duration::from_secs(1))
+                .unwrap()
+                .unwrap(),
+            first
+        );
+    }
+
+    #[test]
+    fn incomplete_kill_does_not_record_an_exited_leader_as_stopped() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let process = record_thread_session_with_port_and_pid(&store, &thread, 43979, 12345);
+        let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            12345,
+            false,
+        )));
+        let pending = Some(PendingKill {
+            replies: Vec::new(),
+            pid: 12345,
+            tree: crate::platform::TreeKillReport {
+                signalled: vec![12345],
+                survivors: vec![12346],
+                forced: false,
+            },
+            error: Some("tree termination incomplete".to_owned()),
+        });
+        let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+        assert_eq!(
+            record_session_end_after_kill(
+                &runtime_store,
+                &snapshot,
+                process.id,
+                None,
+                pending.as_ref()
+            ),
+            Err("tree termination incomplete".to_owned())
+        );
+        assert_eq!(snapshot.lock().unwrap().status, ProcessStatus::Exited);
+        assert_eq!(
+            snapshot.lock().unwrap().runtime_state,
+            AgentSessionState::Failed
+        );
+        assert_eq!(
+            store.get_process_record(process.id).unwrap().status,
+            ProcessStatus::Exited
+        );
+    }
+
+    #[test]
+    fn failed_kill_preserves_other_commands_and_unverified_survivors() {
+        let (first_tx, first_rx) = mpsc::channel();
+        let (duplicate_tx, duplicate_rx) = mpsc::channel();
+        let (command_tx, command_rx) = mpsc::channel();
+        command_tx
+            .send(SessionCommand::Resize { rows: 30, cols: 80 })
+            .unwrap();
+        command_tx
+            .send(SessionCommand::Kill(Some(duplicate_tx)))
+            .unwrap();
+        let mut pending = Some(PendingKill {
+            replies: vec![first_tx],
+            pid: 12345,
+            tree: crate::platform::TreeKillReport {
+                signalled: vec![12345],
+                survivors: vec![12345, 12346],
+                forced: false,
+            },
+            error: Some("incomplete discovery".to_owned()),
+        });
+        let mut failed = None;
+        let mut deferred = VecDeque::new();
+        finish_kill_attempt(&mut pending, &mut failed, &command_rx, &mut deferred);
+        assert!(pending.is_none());
+        assert_eq!(
+            first_rx.recv().unwrap(),
+            Err("incomplete discovery".to_owned())
+        );
+        assert_eq!(
+            duplicate_rx.recv().unwrap(),
+            Err("incomplete discovery".to_owned())
+        );
+        assert!(matches!(
+            deferred.pop_front(),
+            Some(SessionCommand::Resize { rows: 30, cols: 80 })
+        ));
+        let (retry_tx, retry_rx) = mpsc::channel();
+        pending = Some(PendingKill {
+            replies: vec![retry_tx],
+            pid: 12345,
+            tree: crate::platform::TreeKillReport {
+                signalled: vec![12345],
+                survivors: Vec::new(),
+                forced: false,
+            },
+            error: None,
+        });
+        finish_kill_attempt(&mut pending, &mut failed, &command_rx, &mut deferred);
+        assert!(pending.is_none());
+        assert!(retry_rx.recv().unwrap().unwrap_err().contains("12346"));
+        assert_eq!(failed.unwrap().tree.survivors, vec![12346]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_kill_coalesces_concurrent_requests_and_allows_a_later_retry() {
+        const FIXTURE: &str = "ARCHDUCTOR_SESSION_KILL_RETRY_FIXTURE";
+        if let Some(directory) = std::env::var_os(FIXTURE) {
+            use std::os::fd::OwnedFd;
+
+            struct ChildGuard(Child);
+            impl Drop for ChildGuard {
+                fn drop(&mut self) {
+                    if matches!(self.0.try_wait(), Ok(None)) {
+                        let _ = self.0.kill();
+                    }
+                    let _ = self.0.wait();
+                }
+            }
+
+            let directory = PathBuf::from(directory);
+            let temp = tempfile::tempdir().unwrap();
+            let store = seeded_workspace_store(temp.path());
+            let thread = store
+                .create_chat_thread("berlin", "shell", "Shell", None)
+                .unwrap();
+            let launch = store.session_launch("berlin", SessionKind::SHELL).unwrap();
+            let mut command = ProcessCommand::new("/bin/cat");
+            command.stdin(Stdio::piped()).stdout(Stdio::null());
+            crate::platform::configure_new_process_group(&mut command);
+            let mut child = ChildGuard(command.spawn().unwrap());
+            let pid = child.0.id();
+            let write = fs::File::from(OwnedFd::from(child.0.stdin.take().unwrap()));
+            let process = store
+                .record_session_process_for_thread("berlin", thread.id, &launch, pid)
+                .unwrap();
+            let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+                process.id,
+                thread.id,
+                "berlin".to_owned(),
+                SessionKind::SHELL,
+                pid,
+                true,
+            )));
+            let connection = ManagedSessionConnection::Reattached {
+                write,
+                output: Arc::new(Mutex::new(String::new())),
+                read_cursor: 0,
+                pid,
+            };
+            let (command_tx, command_rx) = mpsc::channel();
+            let (event_tx, event_rx) = mpsc::channel();
+            let loop_thread = thread::spawn(move || {
+                run_session_loop(
+                    temp.path().join("state.db"),
+                    temp.path().join("logs"),
+                    snapshot,
+                    controller_for_kind(SessionKind::SHELL),
+                    connection,
+                    command_rx,
+                    event_tx,
+                )
+            });
+            recv_archcar_event_until(&event_rx, |event| {
+                matches!(event, ArchcarEvent::SessionStarted { .. })
+            });
+            let (first_tx, first_rx) = mpsc::channel();
+            command_tx
+                .send(SessionCommand::Kill(Some(first_tx)))
+                .unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !directory.join("started").exists() {
+                assert!(Instant::now() < deadline, "discovery never started");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let (duplicate_tx, duplicate_rx) = mpsc::channel();
+            command_tx
+                .send(SessionCommand::Kill(Some(duplicate_tx)))
+                .unwrap();
+            fs::write(directory.join("release"), "").unwrap();
+            let first = first_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(
+                duplicate_rx
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .unwrap_err(),
+                first
+            );
+            assert_eq!(
+                fs::read_to_string(directory.join("attempts"))
+                    .unwrap()
+                    .lines()
+                    .count(),
+                1
+            );
+            assert!(child.0.try_wait().unwrap().is_none());
+            fs::write(directory.join("allow"), "").unwrap();
+            let (retry_tx, retry_rx) = mpsc::channel();
+            command_tx
+                .send(SessionCommand::Kill(Some(retry_tx)))
+                .unwrap();
+            let outcome = retry_rx
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap()
+                .unwrap();
+            assert_eq!(outcome.pid, pid);
+            assert!(outcome.tree.survivors.is_empty());
+            assert_eq!(
+                store.get_process_record(process.id).unwrap().status,
+                ProcessStatus::Stopped
+            );
+            drop(command_tx);
+            loop_thread.join().unwrap();
+            return;
+        }
+
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let ps = directory.path().join("ps");
+        fs::write(&ps, "#!/bin/sh\nif [ \"$1\" = -axo ] && [ ! -e \"$ARCHDUCTOR_SESSION_KILL_RETRY_FIXTURE/allow\" ]; then\n  : > \"$ARCHDUCTOR_SESSION_KILL_RETRY_FIXTURE/started\"\n  while [ ! -e \"$ARCHDUCTOR_SESSION_KILL_RETRY_FIXTURE/release\" ]; do /bin/sleep 0.01; done\n  echo failed >> \"$ARCHDUCTOR_SESSION_KILL_RETRY_FIXTURE/attempts\"\n  exit 1\nfi\nexec /bin/ps \"$@\"\n").unwrap();
+        fs::set_permissions(&ps, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:{}",
+            directory.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let status = ProcessCommand::new(std::env::current_exe().unwrap())
+            .args(["--exact", "archcar::session::tests::failed_kill_coalesces_concurrent_requests_and_allows_a_later_retry"])
+            .env(FIXTURE, directory.path())
+            .env("PATH", path)
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "disposable kill retry fixture failed: {status}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn incomplete_tree_discovery_never_falls_back_to_killing_the_provider() {
+        struct Fixture(ProviderProcessConnection);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = self.0.child.kill();
+                let _ = self.0.child.wait();
+            }
+        }
+        let mut child = ProcessCommand::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut fixture = Fixture(ProviderProcessConnection {
+            child,
+            stdin,
+            stdout_rx: spawn_stdout_line_reader(stdout),
+            next_read_line: 0,
+            native_thread_id: None,
+            program: PathBuf::from("cat"),
+            env: Vec::new(),
+            cwd: PathBuf::from("/tmp"),
+            model: None,
+            approval_policy: None,
+            reasoning_mode: None,
+            effort_mode: None,
+            personality: None,
+            fast_mode: false,
+            pending_recovery_context: None,
+        });
+        let snapshot =
+            running_session_snapshot(1, 2, "fixture".to_owned(), SessionKind::CLAUDE, pid, false);
+        let fail_discovery = |pid, _| crate::platform::TreeKillReport {
+            signalled: Vec::new(),
+            survivors: vec![pid],
+            forced: false,
+        };
+        let (reply, receiver) = mpsc::channel();
+        let mut pending = Some(kill_provider_connection_with(
+            &snapshot,
+            &mut fixture.0,
+            Some(reply),
+            fail_discovery,
+        ));
+        let (duplicate, duplicate_receiver) = mpsc::channel();
+        let (command_tx, command_rx) = mpsc::channel();
+        command_tx
+            .send(SessionCommand::Kill(Some(duplicate)))
+            .unwrap();
+        let mut failed = None;
+        finish_kill_attempt(&mut pending, &mut failed, &command_rx, &mut VecDeque::new());
+        let error = receiver.recv().unwrap().unwrap_err();
+        assert!(
+            error.contains("incomplete or could not be verified"),
+            "{error}"
+        );
+        assert_eq!(duplicate_receiver.recv().unwrap().unwrap_err(), error);
+        assert!(force_kill_connection_with(&mut fixture.0, fail_discovery).is_err());
+        assert!(fixture.0.child.try_wait().unwrap().is_none());
     }
 
     /// A direct send with the same words as a queued input, ahead of it in
@@ -6281,7 +7250,7 @@ mod tests {
 
         let _ = child.kill();
         let _ = child.wait();
-        let _ = command_tx.send(SessionCommand::Kill);
+        let _ = command_tx.send(SessionCommand::Kill(None));
         drop(command_tx);
         loop_thread.join().unwrap();
     }
@@ -7005,7 +7974,7 @@ mod tests {
 
         // The agent goes; the loop sees it gone and starts its final read.
         // Only then does the refusal of the steer come through.
-        command_tx.send(SessionCommand::Kill).unwrap();
+        command_tx.send(SessionCommand::Kill(None)).unwrap();
         thread::sleep(Duration::from_millis(300));
         native_tx
             .send(r#"{"id":11,"error":{"message":"no active turn to steer"}}"#.to_owned())
@@ -7230,6 +8199,7 @@ mod tests {
             &started,
             held,
             &command_rx,
+            &mut None,
         );
 
         assert_eq!(
@@ -7456,7 +8426,7 @@ mod tests {
         );
         wait_for_snapshot_readiness(&snapshot, true);
 
-        command_tx.send(SessionCommand::Kill).unwrap();
+        command_tx.send(SessionCommand::Kill(None)).unwrap();
         loop_thread.join().unwrap();
 
         assert!(
@@ -9222,7 +10192,7 @@ while True:
     }
 
     fn stop_fake_acp_session(session: FakeAcpSession) {
-        let _ = session.command_tx.send(SessionCommand::Kill);
+        let _ = session.command_tx.send(SessionCommand::Kill(None));
         drop(session.command_tx);
         session.loop_thread.join().unwrap();
     }
@@ -9431,7 +10401,7 @@ while True:
         // session before that turn can answer.
         send_acp_input(&session, "first question");
         send_immediate_acp_input(&session, "second question");
-        session.command_tx.send(SessionCommand::Kill).unwrap();
+        session.command_tx.send(SessionCommand::Kill(None)).unwrap();
         let store = WorkspaceStore::open_app(&session.db_path).unwrap();
         let thread_id = session.thread.id;
         stop_fake_acp_session(session);

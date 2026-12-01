@@ -5,6 +5,7 @@ import TerminalPanel from "./TerminalPanel";
 import type { ArchcarRunScript } from "@/bridge/protocol";
 import { runScriptAvailabilityLabel, runScriptStatusText, scriptConsoleActions } from "@/lib/runScripts";
 import { ansiToHtml } from "@/lib/ansi";
+import { sessionKillProblem } from "@/lib/sessionKill";
 import Icon from "@/components/Icon";
 import { configuredShortcut } from "@/lib/configuredShortcut";
 import { usePane } from "./paneContext";
@@ -267,7 +268,16 @@ export default function TerminalDock(props: { workspace: string }) {
 
   function closeTerm(tabId: string) {
     const sid = terminalStore.sessionId(props.workspace, tabId);
-    if (sid != null) void send({ type: "kill_session", session_id: sid }).catch(() => {});
+    if (sid != null) {
+      // The tab goes at once; the kill's answer only arrives once the shell's
+      // whole tree is down, so a failure is reported rather than dropped.
+      void send({ type: "kill_session", session_id: sid })
+        .then((res) => {
+          const problem = sessionKillProblem(res, sid);
+          if (problem) toastsStore.push(problem, "error");
+        })
+        .catch((err) => toastsStore.push(err instanceof Error ? err.message : "Unable to stop the terminal.", "error"));
+    }
     terminalStore.removeTerminal(props.workspace, tabId);
     if (activeTermId() === tabId) setTab("setup");
   }

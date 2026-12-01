@@ -236,34 +236,6 @@ const TRANSFER_POLL_INTERVAL_MS = 250;
 const TRANSFER_POLL_TIMEOUT_MS = 60_000;
 
 /**
- * Wait until the source daemon agrees a session it was asked to kill is gone.
- *
- * An error response counts as gone: the daemon cannot reach it either, and the
- * id came from a snapshot taken moments ago, so it is not a session still
- * being spawned.
- */
-async function waitForSessionGone(daemon: SelectedDaemon, sessionId: number): Promise<void> {
-  const deadline = Date.now() + TRANSFER_POLL_TIMEOUT_MS;
-  for (;;) {
-    const status = await sendToDaemon(daemon, {
-      type: "get_session_status",
-      session_id: sessionId,
-    });
-    if (status.type === "error") return;
-    if (
-      status.type === "session_status" &&
-      (status.status !== "running" || TERMINAL_SESSION_STATES.has(status.runtime_state))
-    ) {
-      return;
-    }
-    if (Date.now() >= deadline) {
-      throw new Error(`session ${sessionId} did not stop in time; nothing has been pushed`);
-    }
-    await sleep(TRANSFER_POLL_INTERVAL_MS);
-  }
-}
-
-/**
  * The one message the resumed session is handed.
  *
  * The transcript itself is already seeded on the target and replayed to the
@@ -826,13 +798,18 @@ export const actions = {
       );
     }
     for (const entry of live) {
-      ensureOk(await sendSource({ type: "kill_session", session_id: entry.session }));
+      const result = ensureOk(await sendSource({ type: "kill_session", session_id: entry.session }));
+      if (result.type !== "session_killed" || result.session_id !== entry.session || !Array.isArray(result.survivors)) {
+        throw new Error(
+          `${input.fromLabel} did not confirm session ${entry.session} stopped; update the source daemon and retry; nothing has been pushed`,
+        );
+      }
+      if (result.survivors.length) {
+        throw new Error(
+          `session ${entry.session} still has running processes: ${result.survivors.join(", ")}; nothing has been pushed`,
+        );
+      }
     }
-    // Polled, not slept on: the push must not race an agent still writing files.
-    for (const entry of live) {
-      await waitForSessionGone(fromDaemon, entry.session);
-    }
-
     // Which chat moves: the most recently touched live one.
     const moving = [...threads].sort((a, b) => Number(b.updated_at) - Number(a.updated_at))[0];
     let transcript: { role: string; content: string; created_at: string }[] = [];
