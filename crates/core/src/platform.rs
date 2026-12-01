@@ -879,9 +879,17 @@ fn windows_capture_tree(root: u32) -> Result<Vec<WindowsTreeProcess>, String> {
             // and aborts discovery via `?` before any `terminate()` runs,
             // which is exactly the forbidden outcome this function exists
             // to avoid. Skip it: the pass still converges (nothing to add
-            // for this pid), and a *live* descendant of the exited
-            // process remains in `pids` independently and is still
-            // re-added normally, so it is not silently abandoned.
+            // for this pid). A *live* descendant of the exited process is
+            // not silently abandoned either — but not because it is
+            // re-added. It stays in `processes` with its captured `ppid`
+            // still pointing at the dropped parent, so the `!added`
+            // parent-identity block below cannot resolve that parent and
+            // returns Err("cannot verify parent of process {pid}") in this
+            // same pass, which `kill_process_tree`'s error arm turns into
+            // survivors = [root]. Base reached the same fail-closed
+            // outcome by a different route (the descendant falls out of
+            // the next pass's `pids` and trips the membership check), so
+            // nothing observable regresses here.
             if gone.contains(&pid) {
                 continue;
             }
