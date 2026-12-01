@@ -26,6 +26,10 @@ const [session, setSession] = createSignal({ runtime_state: "ready", ready: true
 // A reactive feed for tests that change the thread after it is mounted, the
 // way the store does while an agent streams. Null falls back to `items`.
 const [liveItems, setLiveItems] = createSignal<ArchcarProjectionItem[] | null>(null);
+// What the daemon says the whole thread holds, which is more than was fetched
+// whenever the pull was windowed.
+const [projectionTotal, setProjectionTotal] = createSignal(0);
+const expandThreadProjection = vi.fn();
 
 function projectionItem(over: Partial<ArchcarProjectionItem>): ArchcarProjectionItem {
   return {
@@ -65,8 +69,12 @@ vi.mock("@/store", () => ({
       },
       phase: { kind: "ready" },
       queue: [],
+      get projectionTotal() {
+        return projectionTotal();
+      },
     }),
   },
+  expandThreadProjection,
   interactionsStore: { pending: () => pending },
   actions: { resolveInteraction: vi.fn(() => Promise.resolve()), revealPanel: vi.fn() },
 }));
@@ -103,6 +111,8 @@ afterEach(() => {
   setLiveItems(null);
   pending = null;
   setSession({ runtime_state: "ready", ready: true });
+  setProjectionTotal(0);
+  expandThreadProjection.mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -737,5 +747,54 @@ describe("Timeline", () => {
       ];
       expect(mount().querySelector(".chat-inline-event-body")).toBeNull();
     });
+  });
+});
+
+describe("Timeline window against the daemon's", () => {
+  it("counts rows the daemon holds but this pull did not fetch", () => {
+    // 150 fetched out of 4000: the reveal control speaks for the whole thread,
+    // not just the part of it that reached the renderer.
+    items = Array.from({ length: 150 }, (_, i) =>
+      projectionItem({ id: `m${i}`, body: `message ${i}` }),
+    );
+    setProjectionTotal(4000);
+
+    const el = mount();
+    const reveal = el.querySelector<HTMLButtonElement>(".chat-timeline-reveal-older");
+    expect(reveal?.textContent).toContain("3850");
+  });
+
+  it("asks the daemon for more once the mounted window has caught up", () => {
+    items = Array.from({ length: 150 }, (_, i) =>
+      projectionItem({ id: `m${i}`, body: `message ${i}` }),
+    );
+    setProjectionTotal(4000);
+
+    const el = mount();
+    el.querySelector<HTMLButtonElement>(".chat-timeline-reveal-older")!.click();
+    expect(expandThreadProjection).toHaveBeenCalledWith(1);
+  });
+
+  it("does not ask the daemon while unmounted rows are already here", () => {
+    // 400 fetched, 150 mounted: revealing is a local window change, and a pull
+    // here would re-read the thread for rows the renderer already holds.
+    items = Array.from({ length: 400 }, (_, i) =>
+      projectionItem({ id: `m${i}`, body: `message ${i}` }),
+    );
+    setProjectionTotal(400);
+
+    const el = mount();
+    el.querySelector<HTMLButtonElement>(".chat-timeline-reveal-older")!.click();
+    expect(expandThreadProjection).not.toHaveBeenCalled();
+  });
+
+  it("drops the reveal control when the daemon holds nothing older", () => {
+    items = Array.from({ length: 20 }, (_, i) =>
+      projectionItem({ id: `m${i}`, body: `message ${i}` }),
+    );
+    setProjectionTotal(20);
+
+    const el = mount();
+    expect(el.querySelector(".chat-timeline-reveal-older")).toBeNull();
   });
 });

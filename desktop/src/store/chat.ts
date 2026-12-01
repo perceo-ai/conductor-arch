@@ -27,8 +27,13 @@ export type ChatUiPhase =
 export interface ChatSlice {
   messages: ArchcarMessage[];
   pendingMessages: ArchcarMessage[];
-  // projected timeline items (built in core, keyed by id for delta reconcile)
+  // projected timeline items (built in core, keyed by id for delta reconcile).
+  // Only the newest window is fetched — see `projectionTotal`.
   projection: ArchcarProjectionItem[];
+  /// Top-level rows the daemon holds for this thread, which is more than
+  /// `projection` holds whenever the pull was windowed. The timeline needs it
+  /// to say how many earlier rows are still there to ask for.
+  projectionTotal: number;
   queue: QueuedArchcarInput[];
   session: { session_id: number; status: string; runtime_state: string; ready: boolean } | null;
   phase: ChatUiPhase;
@@ -45,6 +50,7 @@ function emptySlice(): ChatSlice {
     messages: [],
     pendingMessages: [],
     projection: [],
+    projectionTotal: 0,
     queue: [],
     session: null,
     phase: { kind: "ready" },
@@ -84,6 +90,11 @@ function ensure(threadId: number) {
 }
 
 export const chatStore = {
+  /** Threads this renderer has state for — the ones a resync has to re-pull. */
+  threadIds(): number[] {
+    return Object.keys(chat).map(Number);
+  },
+
   /** Reactive read of a thread slice (creates an empty one on first access). */
   slice(threadId: number): ChatSlice {
     ensure(threadId);
@@ -106,6 +117,7 @@ export const chatStore = {
           messages: snap.messages,
           pendingMessages,
           projection: chat[snap.thread_id]?.projection ?? [],
+          projectionTotal: chat[snap.thread_id]?.projectionTotal ?? 0,
           queue: snap.queued_inputs,
           session: snap.live_session
             ? {
@@ -134,10 +146,16 @@ export const chatStore = {
     recordUpdate(`chat.messages.${threadId}`);
   },
 
-  /** Replace the projected timeline (keyed by id → only changed items render). */
-  setProjection(threadId: number, items: ArchcarProjectionItem[]) {
+  /**
+   * Replace the projected timeline (keyed by id → only changed items render).
+   *
+   * `total` is the daemon's count of top-level rows for the whole thread, which
+   * exceeds what `items` carries when the pull asked for a window.
+   */
+  setProjection(threadId: number, items: ArchcarProjectionItem[], total?: number) {
     ensure(threadId);
     setChat(threadId, "projection", reconcile(items, { key: "id", merge: true }));
+    if (total != null) setChat(threadId, "projectionTotal", total);
     recordUpdate(`chat.projection.${threadId}`);
   },
 

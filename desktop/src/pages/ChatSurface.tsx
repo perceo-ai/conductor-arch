@@ -163,13 +163,14 @@ export default function ChatSurface(props: { workspace: string }) {
         provider: chosen,
         title: "New chat"
       });
-      const list = await threadsStore.refresh(props.workspace);
       if (res.type === "chat_thread_created") {
         // Seed the new chat with the default model so it opens ready to run.
         const seed = model || prefsStore.seedModelFor(chosen);
         if (seed) setPendingSeed((p) => ({ ...p, [res.thread.id]: seed }));
-        const created = list.find((t) => t.id === res.thread.id);
-        if (created) selectThread(created);
+        // Open on the created record: the chat exists, and waiting out a
+        // re-list of the workspace only delayed the tab appearing.
+        threadsStore.addThread(props.workspace, res.thread);
+        selectThread(res.thread);
       }
     } catch {
       // non-fatal

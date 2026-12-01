@@ -130,6 +130,19 @@ const api = {
     return () => ipcRenderer.off("archcar:event", handler);
   },
 
+  /**
+   * The event stream dropped and came back.
+   *
+   * Events are notifications, not payloads: whatever happened while the stream
+   * was down has no replay, so a reconnect is the renderer's cue to re-read
+   * the state it cares about rather than sit on what it last heard.
+   */
+  onEventsReconnected: (cb: () => void): (() => void) => {
+    const handler = () => cb();
+    ipcRenderer.on("archcar:events-reconnected", handler);
+    return () => ipcRenderer.off("archcar:events-reconnected", handler);
+  },
+
   /** Window focus changes (for foreground-gated sampling parity with gtk-app). */
   onWindowFocus: (cb: (focused: boolean) => void): (() => void) => {
     const handler = (_e: unknown, focused: boolean) => cb(focused);

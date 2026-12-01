@@ -217,6 +217,7 @@ archductor archcar chat-threads fix-auth
 archductor archcar chat-transcript <thread-id>
 archductor archcar chat-projection <thread-id>          # the timeline the desktop draws, one line per card
 archductor archcar chat-projection <thread-id> --full   # every body in full: command output, subagent reports
+archductor archcar chat-projection <thread-id> --limit 150 # newest 150 top-level rows and their nested cards
 archductor archcar create-chat fix-auth
 archductor archcar close-chat <thread-id>
 archductor archcar closed-chats fix-auth                # chats closed here, newest first
@@ -236,7 +237,8 @@ archductor archcar save-attachment <thread-id> ./dump.bin --label crash-dump.bin
 `chat-projection` prints each card's title with a one-line preview. Rows a
 subagent produced are indented under the Agent card that spawned it, and
 backgrounded commands and agents appear as their own cards. Pass `--full` to
-print bodies untruncated, for example to read a command's whole output.
+print bodies untruncated, for example to read a command's whole output. Pass
+`--limit` to fetch the newest top-level rows; the header reports the total.
 
 `save-attachment` copies a local file into the chat's attachment directory —
 the same place the desktop composer puts a pasted image or file — and prints

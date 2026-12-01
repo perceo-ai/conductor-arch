@@ -6,6 +6,7 @@ import type {
 import { notify, send } from "@/bridge/client";
 import { notificationForArchcarEvent, type NotificationContext } from "@/lib/eventNotifications";
 import { createRefreshCoalescer } from "@/lib/refreshCoalescer";
+import { TIMELINE_WINDOW_SIZE, TIMELINE_WINDOW_STEP } from "@/lib/timeline";
 import { chatStore } from "./chat";
 import { terminalStore } from "./terminal";
 import { interactionsStore } from "./interactions";
@@ -64,7 +65,11 @@ async function refreshThreadSnapshot(threadId: number) {
       // messages, the queue and the live session. Provider events are the bulk
       // of it and nothing here consumes them.
       send({ type: "get_chat_snapshot", thread_id: threadId, include_provider_events: false }),
-      send({ type: "get_chat_projection", thread_id: threadId }),
+      send({
+        type: "get_chat_projection",
+        thread_id: threadId,
+        limit: projectionLimit(threadId),
+      }),
       send({ type: "list_provider_interactions", thread_id: threadId, pending_only: true }),
       send({ type: "get_chat_plan", thread_id: threadId }),
     ]);
@@ -72,7 +77,7 @@ async function refreshThreadSnapshot(threadId: number) {
       chatStore.applySnapshot((snap as { snapshot: ChatSnapshot }).snapshot);
     }
     if (proj.type === "chat_projection") {
-      chatStore.setProjection(threadId, proj.items);
+      chatStore.setProjection(threadId, proj.items, proj.total_top_level);
     }
     if (interactions.type === "provider_interactions") {
       interactionsStore.setPending(threadId, interactions.interactions);
@@ -95,6 +100,43 @@ async function refreshThreadSnapshot(threadId: number) {
     }
     if (followUp) void refreshThreadSnapshot(threadId);
   }
+}
+
+/**
+ * How many of a thread's newest top-level rows each projection pull asks for.
+ *
+ * A projection is as long as the chat, and the timeline mounts a window of the
+ * newest rows: on a real 19,260-item thread one unwindowed pull was 38MB and
+ * 39 seconds, and a streaming turn fires this four times a second. Asking for
+ * the window the timeline actually draws makes a pull cost what is on screen
+ * instead of what the chat has ever contained.
+ *
+ * Matching `TIMELINE_WINDOW_SIZE` is what keeps the two honest: the client
+ * never mounts more rows than it fetched, and scrolling back past them asks
+ * for more (`expandThreadProjection`) rather than silently showing a short
+ * history as the whole one.
+ */
+let projectionLimits = new Map<number, number>();
+
+function projectionLimit(threadId: number): number {
+  return projectionLimits.get(threadId) ?? TIMELINE_WINDOW_SIZE;
+}
+
+/**
+ * Widen one thread's window by a step and re-pull, for "Show earlier messages".
+ *
+ * The widened window sticks for the rest of the session: a reader who scrolled
+ * back and then watched the turn continue must not have the rows they revealed
+ * pulled out from under them by the next refresh tick.
+ */
+export function expandThreadProjection(threadId: number): void {
+  projectionLimits.set(threadId, projectionLimit(threadId) + TIMELINE_WINDOW_STEP);
+  chatRefresh.flush(threadId);
+}
+
+/** Test seam: forget every widened window. */
+export function resetProjectionLimits(): void {
+  projectionLimits = new Map();
 }
 
 // A streaming turn emits `session_messages_updated` once per provider event —

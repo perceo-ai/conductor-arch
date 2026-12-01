@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
 import {
   chatStore,
+  expandThreadProjection,
   interactionsStore,
 } from "@/store";
 import { timelineItemsForSlice } from "@/store/chat";
@@ -76,11 +77,24 @@ export function Timeline(props: { threadId: number; workspace: string }) {
   // A different chat starts at the bottom of its own history.
   createEffect(on(() => props.threadId, () => setVisibleCount(TIMELINE_WINDOW_SIZE), { defer: true }));
 
+  // Rows the daemon has but this renderer did not ask for. A pull fetches the
+  // window the timeline draws, because a long thread's whole projection is
+  // tens of megabytes — so scrolling back past what was fetched has to widen
+  // the request, not just the mounted window.
+  const withheldOlder = () =>
+    Math.max(0, (slice().projectionTotal ?? 0) - nested().top.length);
+  const hiddenOlder = () => windowed().hidden + withheldOlder();
+
   function revealOlder() {
     const el = scrollRef;
     // Anchor on distance from the bottom: prepending rows grows scrollHeight,
     // and keeping scrollTop would slide the reader up into the new content.
     const anchor = el ? el.scrollHeight - el.scrollTop : null;
+    // Ask the daemon for a wider window when the mounted one has caught up
+    // with what was fetched; the rows arrive on the next pull.
+    if (windowed().hidden === 0 && withheldOlder() > 0) {
+      expandThreadProjection(props.threadId);
+    }
     setVisibleCount((count) => count + TIMELINE_WINDOW_STEP);
     if (el && anchor != null) {
       requestAnimationFrame(() => {
@@ -145,9 +159,9 @@ export function Timeline(props: { threadId: number; workspace: string }) {
           when={!showsNewChatIntro(items().length, pendingPlan() != null)}
           fallback={<NewChatIntro workspace={props.workspace} threadId={props.threadId} />}
         >
-          <Show when={windowed().hidden > 0}>
+          <Show when={hiddenOlder() > 0}>
             <button class="chat-timeline-reveal-older" onClick={revealOlder}>
-              Show earlier messages ({windowed().hidden})
+              Show earlier messages ({hiddenOlder()})
             </button>
           </Show>
           <For each={windowed().visible}>
