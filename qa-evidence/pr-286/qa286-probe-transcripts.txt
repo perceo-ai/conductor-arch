@@ -1,0 +1,161 @@
+qa review of PR #286 — probe transcripts
+head 73054a6ab97f57f24337bec4d4c79b142552dd2c
+merge base f18c2cb1a061282db76dc83fe6d218f011b1a667
+clone: /home/claw/work/qa286/src (fresh, mine; /home/claw/work/qa285-r2ev untouched)
+box: rustc 1.98.0, cargo 1.98.0, 4 cores, node v22.22.2, pnpm 11.28.6
+
+All three probes were written by me, applied to the head tree, run, and then
+removed. The worktree was verified byte-identical to 73054a6a afterwards:
+
+    restored-identical crates/core/src/archcar/server.rs
+    restored-identical crates/core/src/repository.rs
+    restored-identical crates/core/src/projection_window.rs
+    restored-identical crates/core/src/projection_cache.rs
+    restored-identical crates/core/src/provider_projection.rs
+    (git status --porcelain: empty)
+
+Probe source is in qa286-probes.rs next to this file.
+
+
+================================================================================
+PROBE 1 — criteria 1, 3, 4: old pipeline vs new pipeline, byte-for-byte
+================================================================================
+Builds ProviderEventRecords through a real SQLite ProviderEventStore from ALL
+SEVEN crates/core/tests/fixtures/claude_stream/*.jsonl fixtures (the dev's own
+equality test uses four of them), then compares:
+
+  OLD  provider_projection_from_records  (raw payloads built AND redacted)
+       -> drop_echoed_user_messages -> filter -> wire conversion -> window
+       (verbatim the f18c2cb1 order of operations)
+
+  NEW  provider_chat_projection_from_records (raw payloads never built)
+       -> chat_projection_response  (the real function, head)
+
+at limits none / 0 / 1 / rows-1 / rows / rows+1 / 150, and additionally pushes
+the FULL items through the NEW builder to prove the skipped work is invisible.
+
+$ QA286_OUT=/home/claw/work/qa286/resp cargo test -p archductor-core --lib \
+    qa286_probe_response -- --nocapture
+
+running 1 test
+qa286 fixture background_subagent: 22 records, 4 top-level rows
+qa286 fixture basic_turn: 13 records, 3 top-level rows
+qa286 fixture deferred_and_failed_results: 4 records, 3 top-level rows
+qa286 fixture image_read: 3 records, 1 top-level rows
+qa286 fixture skill_invocation: 3 records, 1 top-level rows
+qa286 fixture subagents_and_background_tasks: 16 records, 5 top-level rows
+qa286 fixture tools_hooks_limits: 9 records, 5 top-level rows
+qa286: 49 response pairs compared byte-for-byte
+test archcar::server::tests::qa286_probe_response_equals_pre_change_path_on_every_real_fixture ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1448 filtered out
+
+45 unique SHA-256 digest pairs, all MATCH, 0 differing — see
+qa286-response-digests.txt. The digests also show the boundary behaviour
+directly: for each fixture, limit==rows, limit==rows+1, limit==150 and no-limit
+all carry the SAME digest, while limit 0 / 1 / rows-1 differ.
+
+--------------------------------------------------------------------------------
+NEGATIVE CONTROL — the probe discriminates
+--------------------------------------------------------------------------------
+One-row window shift in projection_window.rs:
+    -        Some(limit) => tail_items(items, limit),
+    +        Some(limit) => tail_items(items, limit + 1),
+
+thread '...qa286_probe_response_equals_pre_change_path_on_every_real_fixture'
+panicked at crates/core/src/archcar/server.rs:15027:17:
+assertion `left == right` failed: background_subagent limit0: response differs
+  left: "{\"type\":\"chat_projection\",\"thread_id\":7,\"items\":[],\"total_top_level\":4,...}"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1448 filtered out
+
+projection_window.rs restored byte-identical afterwards: yes
+
+
+================================================================================
+PROBE 2 — criterion 5: failure path, concurrency bound, hang path
+================================================================================
+Three real failure modes straddling the 8-wide batch boundary (11 slots), then a
+slow `git` shim on PATH to measure the bound and the hang, with the pre-change
+SERIAL loop as the control on the same tree and the same shim.
+
+$ cargo test -p archductor-core --lib \
+    repository::tests::qa286_probe_remote_urls_bound_failure_and_hang \
+    -- --exact --test-threads=1 --nocapture
+
+running 1 test
+qa286 failure path: 11 slots, failures at 2/7/8 -> None, order intact
+qa286 bound: 8 of 9 `git` invocations in flight at t=1.2s (batch width 8); 9 slots resolved; parallel wall 6.010238498s
+qa286 control: serial wall 27.027089205s vs parallel 6.010238498s for 9 repositories at 3s per `git`
+qa286 zombies after the run: 1
+ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1449 filtered out
+
+Failure modes exercised, in slots 2 / 7 / 8:
+  2  a directory that is not a git repository   -> git exits non-zero -> None
+  7  a directory that does not exist            -> git -C fails       -> None
+  8  a remote name that does not exist          -> git exits non-zero -> None
+Every other slot resolved to the correct URL; length and order preserved.
+
+Hang: the call did NOT return while `git` was sleeping (assert on a 10 ms
+recv_timeout at t=1.2 s), confirming there is no timeout on `git remote
+get-url` — a hang blocks the inventory request. The serial control in the same
+probe blocks identically, so this diff narrows the exposure ~4.5x rather than
+widening it. Pre-existing, out of scope for this PR.
+
+Zombies: the box baseline is 1 (`ps -eo stat= | grep -c '^Z'` measured
+independently immediately afterwards), so zero processes leaked —
+Command::output() waits on and reaps every child it spawns.
+
+First run of this probe FAILED as a probe bug of mine, not a product defect: I
+clobbered PATH instead of prepending to it, so the shim's own `sleep` could not
+resolve and `git` returned instantly. Recorded here because the transcript
+should be an honest record.
+
+
+================================================================================
+PROBE 3 — criterion 6: direction of the claimed improvement
+================================================================================
+Single tree, release build, median of 3. Both pipelines exist on the head, so no
+base checkout is involved and the only variable is the pipeline. Responses are
+asserted byte-identical inside the probe.
+
+$ cargo test --release -p archductor-core --lib \
+    archcar::server::tests::qa286_probe_cold_chat_projection_direction \
+    -- --exact --ignored --nocapture
+
+qa286 perf: 20000 records, limit=150 -> old 653.787091ms, new 58.713387ms, speedup 11.14x, response 30726 bytes (identical)
+qa286 perf: 59823 records, limit=150 -> old 1.969088736s,  new 174.103631ms, speedup 11.31x, response 30726 bytes (identical)
+
+READ THIS AS DIRECTION ONLY. It overstates the end-to-end win on purpose-built
+input: it excludes the SQLite load and the JSON parse, and every synthetic
+record is a chunky raw-payload-bearing tool call, which is the best case for
+the change. The PR body's end-to-end 2,132 -> 1,273 ms (1.67x) on a real mixed
+chat is the honest figure and remains self-reported.
+
+Inventory direction, from probe 2: 27.03 s serial -> 6.01 s parallel for 9
+repositories at 3 s per `git`. The body's 149 -> 122 ms for 7 repositories
+remains self-reported.
+
+
+================================================================================
+LOCAL VERIFICATION (criterion 7), all re-measured by me on this box
+================================================================================
+cargo fmt --all -- --check .............................. exit 0
+cargo clippy --all-targets -- -D warnings ............... exit 0
+cargo test -p archductor-core --lib ..................... 1446 passed, 0 failed,
+                                                          2 ignored, 319.27s
+  -> identical to CI job 142629729629 (1446/0/2)
+cargo test -p archductor-core --lib projection_window ... 8 passed
+cargo test -p archductor-core --lib projection_cache .... 10 passed
+the five new tests, each by --exact name .................. all ok
+  provider_projection::tests::server_chat_projection_omits_raw_payload_but_preserves_rendered_fields
+  provider_projection::tests::server_chat_projection_matches_full_projection_for_claude_fixtures
+  projection_cache::tests::chat_projection_observes_writes_and_invalidations_during_a_load
+  repository::tests::remote_urls_preserve_order_and_track_changes_across_batches
+  archcar::server::tests::chat_response_matches_full_protocol_window_for_tricky_timelines
+desktop: pnpm install --frozen-lockfile; pnpm typecheck .. exit 0
+desktop: pnpm test ...................................... 133 files, 1234 tests
+  -> identical to CI job 142629729876 (133/1234)
+
+(`npm ci` cannot run here: the repo ships pnpm-lock.yaml, no package-lock.json.
+CI uses pnpm 11 + --frozen-lockfile; I used the same.)
