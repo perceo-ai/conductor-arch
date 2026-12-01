@@ -1,0 +1,106 @@
+=== fmt ===
+fmt_exit=0
+=== clippy ===
+   Compiling parking_lot_core v0.9.12
+    Checking difflib v0.4.0
+   Compiling convert_case v0.10.0
+    Checking predicates v3.1.4
+    Checking predicates-tree v1.0.13
+    Checking signal-hook-registry v1.4.8
+    Checking clap v4.6.6
+    Checking wait-timeout v0.2.1
+    Checking scopeguard v1.2.0
+    Checking lock_api v0.4.14
+   Compiling derive_more-impl v2.1.1
+    Checking mio v1.2.1
+   Compiling litrs v1.0.0
+   Compiling crossbeam-utils v0.8.21
+    Checking signal-hook-mio v0.2.5
+    Checking parking_lot v0.12.5
+    Checking derive_more v2.1.1
+    Checking lazy_static v1.5.0
+   Compiling document-features v0.2.12
+    Checking sharded-slab v0.1.7
+    Checking rusqlite v0.41.1
+    Checking tracing-log v0.2.0
+    Checking matchers v0.2.0
+    Checking crossterm v0.29.0
+    Checking thread_local v1.1.9
+    Checking powerfmt v0.2.0
+    Checking time-core v0.1.9
+    Checking deranged v0.5.8
+    Checking nu-ansi-term v0.50.3
+    Checking num-conv v0.2.2
+    Checking tracing-subscriber v0.3.23
+    Checking archductor-core v0.1.0 (/home/claw/work/qa286/src/crates/core)
+    Checking crossbeam-channel v0.5.15
+    Checking symlink v0.1.0
+    Checking time v0.3.51
+    Checking tracing-appender v0.2.5
+    Checking archductor-dev-runner v0.1.0 (/home/claw/work/qa286/src/crates/dev-runner)
+    Checking archductor v0.1.0 (/home/claw/work/qa286/src/crates/cli)
+    Checking archcar v0.1.0 (/home/claw/work/qa286/src/crates/archcar)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 15s
+clippy_exit=0
+=== core lib tests ===
+[main (root-commit) c55b056] initial
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+test workspace_intel::tests::refresh_still_rewrites_its_own_earlier_draft ... ok
+Initialized empty Git repository in /home/claw/.hermes/profiles/qa/cache/scratch/.tmpkAZ86f/demo/.git/
+[main (root-commit) f76d866] initial
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+test workspace_intel::tests::refresh_task_summary_reports_task_state ... ok
+Initialized empty Git repository in /home/claw/.hermes/profiles/qa/cache/scratch/.tmpwIiK3B/demo/.git/
+[main (root-commit) f76d866] initial
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+test workspace_intel::tests::refresh_workspace_summary_records_evidence_cursor ... ok
+Initialized empty Git repository in /home/claw/.hermes/profiles/qa/cache/scratch/.tmp5irHn5/demo/.git/
+[main (root-commit) cf8f581] initial
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+test workspace_intel::tests::session_metadata_mutations_are_scoped_to_the_named_workspace ... ok
+Initialized empty Git repository in /home/claw/.hermes/profiles/qa/cache/scratch/.tmpVwgEaf/demo/.git/
+[main (root-commit) cf8f581] initial
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+test workspace_intel::tests::session_summary_reports_the_conversation_not_the_metadata ... ok
+Initialized empty Git repository in /home/claw/.hermes/profiles/qa/cache/scratch/.tmphDE9Je/demo/.git/
+[main (root-commit) 50475ce] initial
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+test workspace_intel::tests::session_model_is_first_class_and_run_history_is_scoped ... ok
+Initialized empty Git repository in /home/claw/.hermes/profiles/qa/cache/scratch/.tmpBnkPFy/demo/.git/
+[main (root-commit) 50475ce] initial
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+test workspace_intel::tests::session_summary_says_so_when_the_chat_is_empty ... ok
+Initialized empty Git repository in /home/claw/.hermes/profiles/qa/cache/scratch/.tmpG3RWae/demo/.git/
+test workspace_intel::tests::summaries_upsert_per_scope_and_reject_unknown_scopes ... ok
+[main (root-commit) c2a2680] initial
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+Initialized empty Git repository in /home/claw/.hermes/profiles/qa/cache/scratch/.tmprbs0aH/demo/.git/
+[main (root-commit) c2a2680] initial
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+test workspace_intel::tests::task_records_human_owner_review_notes_and_linked_sessions ... ok
+Initialized empty Git repository in /home/claw/.hermes/profiles/qa/cache/scratch/.tmpCMs5gy/demo/.git/
+[main (root-commit) 62732e6] initial
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+test workspace_intel::tests::sync_chat_tasks_adds_bulleted_action_items_once ... ok
+Initialized empty Git repository in /home/claw/.hermes/profiles/qa/cache/scratch/.tmp9HlQMG/demo/.git/
+[main (root-commit) 62732e6] initial
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+test workspace_intel::tests::task_status_is_validated_and_blocked_requires_a_reason ... ok
+test workspace_intel::tests::tasks_are_created_listed_updated_and_deleted ... ok
+test workspace_intel::tests::workspace_summary_draft_reports_goal_blockers_and_next_actions ... ok
+test workspace_intel::tests::workspace_scoped_mutations_refuse_ids_from_another_workspace ... ok
+
+test result: ok. 1446 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 319.27s
+
+core_exit=0
