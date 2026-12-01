@@ -10,7 +10,7 @@
   a child that escapes between snapshots may not be detected. If a stop is
   incomplete and the leader later exits, its unverified descendants are not
   durably fenced from later transfer or workspace removal. Windows uses
-  forceful handle-based termination and needs runtime verification in CI.
+  forceful handle-based termination and needs runtime verification on Windows.
 
 Current as of 2026-11-19.
 
