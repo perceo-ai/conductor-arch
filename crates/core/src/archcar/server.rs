@@ -673,7 +673,37 @@ fn tick_background_tasks(
     Ok(advanced)
 }
 
-/// Derive every workspace's git facts once, off the request path.
+/// Seed the in-memory git-fact cache from the persisted rows, without running
+/// git.
+///
+/// A daemon restart should show the last known inventory immediately, not kick
+/// off six git subprocesses per workspace before the first desktop screen has
+/// settled. The periodic refresher will still recompute facts after the normal
+/// age window; facts that have never been measured remain dirty.
+fn hydrate_git_facts_from_persisted(
+    db_path: &Path,
+    git_facts: &GitFactCache,
+    now_ms: u64,
+) -> Result<Vec<String>> {
+    let store = WorkspaceStore::open_app(db_path)?;
+    let mut hydrated = Vec::new();
+    for workspace in store.list()? {
+        if workspace.status != "active" {
+            continue;
+        }
+        match store.stored_git_facts(&workspace.name)? {
+            Some(mut facts) => {
+                facts.computed_at_ms = now_ms;
+                git_facts.publish(&workspace.name, facts);
+                hydrated.push(workspace.name);
+            }
+            None => git_facts.mark_dirty(&workspace.name),
+        }
+    }
+    Ok(hydrated)
+}
+
+/// Prime every workspace's git facts once, off the request path.
 ///
 /// The migration that added the persisted columns leaves them null, so on the
 /// first run after an upgrade nothing is known and `list_workspaces` would
@@ -684,11 +714,15 @@ fn prime_git_facts(state: &Arc<Mutex<ServerState>>) {
     let state = Arc::clone(state);
     std::thread::spawn(move || {
         let _in_flight = InFlight::enter();
-        // `max_age_ms: 0` so every workspace is derived, and the same
-        // broadcast as the periodic refresher: a client that read before this
-        // finished is holding the migration's nulls, and nothing else would
-        // tell it they had been replaced.
-        refresh_git_facts_and_broadcast(&state, 0, "initial git fact derivation failed");
+        let (db_path, git_facts) = {
+            let Ok(guard) = state.lock() else { return };
+            (guard.db_path.clone(), guard.git_facts.clone())
+        };
+        if let Err(err) =
+            hydrate_git_facts_from_persisted(&db_path, &git_facts, crate::agent_status::now_ms())
+        {
+            debug!(error = %err, "initial git fact hydration failed");
+        }
     });
 }
 
@@ -1150,7 +1184,32 @@ fn indexed_chat_projection(
             leading_user_turn: window.leading_user_turn,
         }),
         Ok(None) => {
-            crate::projection_index::schedule_rebuild(db_path, thread_id);
+            if crate::projection_index::schedule_rebuild_and_wait(
+                db_path,
+                thread_id,
+                Duration::from_secs(3),
+            ) {
+                let rebuilt = (|| -> Result<_> {
+                    let mut conn = rusqlite::Connection::open(db_path)?;
+                    crate::storage::migrate_workspace_db(&conn)?;
+                    crate::projection_index::load_window(&mut conn, thread_id, limit)
+                })();
+                match rebuilt {
+                    Ok(Some(window)) => {
+                        return Some(ArchcarResponse::ChatProjection {
+                            thread_id,
+                            items: window.items,
+                            total_top_level: window.total_top_level,
+                            active_subagent_count: window.active_subagent_count,
+                            leading_user_turn: window.leading_user_turn,
+                        });
+                    }
+                    Ok(None) => {}
+                    Err(err) => {
+                        warn!(thread_id, %err, "chat projection index unavailable after rebuild")
+                    }
+                }
+            }
             None
         }
         Err(err) => {
@@ -1161,7 +1220,7 @@ fn indexed_chat_projection(
 }
 
 /// Chats indexed ahead of their first open, newest first.
-const CHAT_PROJECTION_BACKFILL_THREADS: usize = 24;
+const CHAT_PROJECTION_BACKFILL_THREADS: usize = 8;
 
 /// Index the most recently used chats in the background shortly after start,
 /// so their first window is served from the index. Off the request path: the
@@ -1174,7 +1233,10 @@ fn spawn_chat_projection_backfill(state: &Arc<Mutex<ServerState>>) {
     let _ = thread::Builder::new()
         .name("chat-projection-backfill".to_owned())
         .spawn(move || {
-            // Let startup's own reads go first.
+            // Let startup's own reads and likely first click go first. The
+            // foreground miss path waits for its own rebuild; if this worker is
+            // already busy with another large chat, that first click can lose
+            // seconds before it even starts building the chat the user opened.
             thread::sleep(Duration::from_secs(3));
             if let Err(err) = crate::projection_index::clear_abandoned_builds(&db_path) {
                 warn!(%err, "could not clear abandoned chat projection builds");
@@ -15083,6 +15145,27 @@ default = true
         // renderer no longer pulls the inventory per streamed token, so without
         // a broadcast the diff badge would sit still for a whole turn.
         assert_eq!(refreshed, vec!["berlin".to_owned()]);
+    }
+
+    #[test]
+    fn startup_hydrates_git_facts_from_persisted_state_without_refreshing() {
+        let temp = tempfile::tempdir().unwrap();
+        let logs = temp.path().join("logs");
+        let db_path = temp.path().join("state.db");
+        let store = seeded_workspace_store(&db_path, &logs, temp.path());
+        store.store_git_facts("berlin", &git_facts(5, 1)).unwrap();
+        let cache = GitFactCache::default();
+
+        let hydrated = hydrate_git_facts_from_persisted(&db_path, &cache, 30_000).unwrap();
+
+        assert_eq!(hydrated, vec!["berlin".to_owned()]);
+        let facts = cache.get("berlin").expect("persisted facts hydrated");
+        assert_eq!(facts.changed_files, 5);
+        assert_eq!(facts.computed_at_ms, 30_000);
+        assert!(
+            cache.dirty_workspaces().is_empty(),
+            "persisted facts should not trigger immediate startup git work"
+        );
     }
 
     #[test]

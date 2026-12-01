@@ -34,23 +34,68 @@ pub struct RepositoryStore {
     conn: Connection,
 }
 
-/// `git remote get-url`, remembered until the repository's `.git/config`
-/// changes.
+fn max_time(left: SystemTime, right: SystemTime) -> SystemTime {
+    if left >= right {
+        left
+    } else {
+        right
+    }
+}
+
+fn gitdir_from_file(root_path: &Path, git_file: &Path) -> Option<PathBuf> {
+    let content = std::fs::read_to_string(git_file).ok()?;
+    let raw = content.trim().strip_prefix("gitdir:")?.trim();
+    let path = PathBuf::from(raw);
+    Some(if path.is_absolute() {
+        path
+    } else {
+        root_path.join(path)
+    })
+}
+
+fn common_git_config_for_gitdir(gitdir: &Path) -> Option<PathBuf> {
+    if gitdir
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        == Some("worktrees")
+    {
+        return gitdir
+            .parent()?
+            .parent()
+            .map(|common| common.join("config"));
+    }
+    Some(gitdir.join("config"))
+}
+
+fn git_config_stamp(root_path: &Path) -> Option<SystemTime> {
+    let git = root_path.join(".git");
+    let meta = std::fs::metadata(&git).ok()?;
+    if meta.is_dir() {
+        return std::fs::metadata(git.join("config"))
+            .and_then(|meta| meta.modified())
+            .ok();
+    }
+    let git_file_modified = meta.modified().ok()?;
+    let gitdir = gitdir_from_file(root_path, &git)?;
+    let config_modified = std::fs::metadata(common_git_config_for_gitdir(&gitdir)?)
+        .and_then(|meta| meta.modified())
+        .ok()?;
+    Some(max_time(git_file_modified, config_modified))
+}
+
+/// `git remote get-url`, remembered until the repository's git config changes.
 ///
 /// The inventory asks for every repository's remote on every snapshot, and
 /// the desktop takes a snapshot at startup and on every refresh: one git
 /// subprocess per repository each time, most of the snapshot's cost, for an
-/// answer that only changes when the config file does. A repository whose
-/// config cannot be stat'ed (a `.git` file pointing elsewhere) is not cached.
+/// answer that only changes when the config file does.
 fn cached_repository_remote_url(root_path: &Path, remote_name: &str) -> Option<String> {
     type Key = (std::path::PathBuf, String);
     type Entry = (std::time::SystemTime, Option<String>);
     static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<Key, Entry>>> =
         std::sync::OnceLock::new();
-    let Some(modified) = std::fs::metadata(root_path.join(".git").join("config"))
-        .and_then(|meta| meta.modified())
-        .ok()
-    else {
+    let Some(modified) = git_config_stamp(root_path) else {
         return crate::workspace::repository_remote_url(root_path, remote_name);
     };
     let cache = CACHE.get_or_init(Default::default);
@@ -468,6 +513,70 @@ mod tests {
             .success());
         assert_eq!(
             repository_remote_urls(&inputs)[0].as_deref(),
+            Some("https://example.invalid/two.git")
+        );
+    }
+
+    #[test]
+    fn worktree_git_config_stamp_tracks_the_common_config() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo_path = temp.path().join("demo");
+        let worktree_path = temp.path().join("demo-worktree");
+        let git = |dir: &Path, args: &[&str]| {
+            assert!(Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args([
+                    "-c",
+                    "user.name=Archductor",
+                    "-c",
+                    "user.email=archductor@example.test",
+                ])
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        };
+        assert!(Command::new("git")
+            .args(["init", "--initial-branch", "main"])
+            .arg(&repo_path)
+            .status()
+            .unwrap()
+            .success());
+        fs::write(repo_path.join("README.md"), "demo\n").unwrap();
+        git(&repo_path, &["add", "README.md"]);
+        git(&repo_path, &["commit", "-m", "initial"]);
+        git(
+            &repo_path,
+            &["remote", "add", "origin", "https://example.invalid/one.git"],
+        );
+        git(
+            &repo_path,
+            &[
+                "worktree",
+                "add",
+                worktree_path.to_str().unwrap(),
+                "-b",
+                "feature",
+            ],
+        );
+
+        let before = git_config_stamp(&worktree_path).expect("worktree config stamp");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        git(
+            &repo_path,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://example.invalid/two.git",
+            ],
+        );
+        let after = git_config_stamp(&worktree_path).expect("worktree config stamp after change");
+
+        assert!(after > before);
+        assert_eq!(
+            cached_repository_remote_url(&worktree_path, "origin").as_deref(),
             Some("https://example.invalid/two.git")
         );
     }

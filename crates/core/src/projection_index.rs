@@ -1125,6 +1125,40 @@ pub(crate) fn schedule_rebuild(db_path: &Path, thread_id: i64) {
     }
 }
 
+/// Queue a rebuild, then wait until that queued rebuild has finished or the
+/// timeout expires.
+///
+/// Used by a windowed request on an index miss: doing the full projection on
+/// the request thread while the worker builds the same thread doubles the cold
+/// first-open cost. Waiting lets the request serve the indexed window when the
+/// worker wins quickly, while still falling back if it does not.
+pub(crate) fn schedule_rebuild_and_wait(db_path: &Path, thread_id: i64, timeout: Duration) -> bool {
+    schedule_rebuild(db_path, thread_id);
+    let key = (db_path.to_path_buf(), thread_id);
+    let deadline = std::time::Instant::now() + timeout;
+    let (lock, ready) = queue();
+    let Ok(mut queue) = lock.lock() else {
+        return false;
+    };
+    if let Some(position) = queue.pending.iter().position(|queued| queued == &key) {
+        if let Some(queued) = queue.pending.remove(position) {
+            queue.pending.push_front(queued);
+            ready.notify_one();
+        }
+    }
+    while queue.queued.contains(&key) {
+        let now = std::time::Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        let Ok((guard, _)) = ready.wait_timeout(queue, deadline - now) else {
+            return false;
+        };
+        queue = guard;
+    }
+    true
+}
+
 fn worker() {
     let (lock, ready) = queue();
     loop {
@@ -1162,6 +1196,7 @@ fn worker() {
         }
         if let Ok(mut queue) = lock.lock() {
             queue.queued.remove(&next);
+            ready.notify_all();
         }
     }
 }
