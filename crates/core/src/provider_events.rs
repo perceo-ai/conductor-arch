@@ -865,7 +865,12 @@ fn open_migrated_connection(path: &Path) -> Result<Connection> {
         CREATE INDEX IF NOT EXISTS idx_provider_event_raw_payloads_identity
           ON provider_event_raw_payloads(identity_key, raw_sequence, id);
         CREATE INDEX IF NOT EXISTS idx_provider_event_raw_payloads_chat_thread
-          ON provider_event_raw_payloads(chat_thread_id, raw_sequence, id);",
+          ON provider_event_raw_payloads(chat_thread_id, raw_sequence, id);
+        -- Every event write allocates `MAX(raw_sequence) + 1`. Without this the
+        -- MAX walked a whole index of the table (2.5M rows, ~90 ms on a real
+        -- database) while holding the write lock.
+        CREATE INDEX IF NOT EXISTS idx_provider_event_raw_payloads_raw_sequence
+          ON provider_event_raw_payloads(raw_sequence);",
             )?;
             Ok(())
         },
@@ -907,7 +912,7 @@ fn next_raw_sequence(conn: &Connection) -> Result<i64> {
     .map_err(Into::into)
 }
 
-fn provider_event_select_sql(where_clause: &str) -> String {
+pub(crate) fn provider_event_select_sql(where_clause: &str) -> String {
     format!(
         "SELECT id, identity_key, provider, provider_event_id, provider_item_id,
             provider_thread_id, provider_turn_id, parent_provider_item_id,
@@ -919,7 +924,9 @@ fn provider_event_select_sql(where_clause: &str) -> String {
     )
 }
 
-fn row_to_provider_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProviderEventRecord> {
+pub(crate) fn row_to_provider_event(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<ProviderEventRecord> {
     let normalized_payload_json: String = row.get(19)?;
     let raw_json: String = row.get(20)?;
     let phase: String = row.get(12)?;
@@ -1103,6 +1110,8 @@ fn upsert_event_in_tx(tx: &rusqlite::Transaction<'_>, draft: &ProviderEventDraft
             now
         ],
     )?;
+    // The chat projection index follows the event in the same transaction.
+    crate::projection_index::apply_pending(tx)?;
     Ok(())
 }
 

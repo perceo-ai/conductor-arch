@@ -368,15 +368,46 @@ fn session_reports(
         }
     }
 
+    // Live agents always; the rest only while the workspace is in use, and
+    // only the most recent few, so an old workspace does not flood the output.
+    //
+    // Decided before any events are read: reading and parsing a session's
+    // whole history only to drop the report was most of `status`'s time on a
+    // database with long, finished chats.
+    let archived = workspace.status == "archived";
+    let mut newest = newest.into_iter().collect::<Vec<_>>();
+    newest.sort_by_key(|(_, process)| std::cmp::Reverse(process.id));
+    let mut stopped = 0;
     let mut reports = Vec::new();
     for (thread_id, process) in newest {
+        let live = probe(&process);
+        let alive = match live {
+            Some(live) => live.alive,
+            None => {
+                process.status == ProcessStatus::Running
+                    && crate::platform::process_alive(process.pid)
+            }
+        };
+        if !alive {
+            stopped += 1;
+            if archived || stopped > STOPPED_SESSIONS_PER_WORKSPACE {
+                continue;
+            }
+        }
+        // The first look reuses the answer just taken; a second look, when
+        // `read_session` needs one, asks again.
+        let mut first = Some(live);
+        let mut probe_once = |process: &ProcessRecord| match first.take() {
+            Some(live) => live,
+            None => probe(process),
+        };
         let SessionRead {
             live,
             records,
             turns,
         } = read_session(
             Some(&process),
-            probe,
+            &mut probe_once,
             events,
             thread_id,
             &TranscriptOptions {
@@ -398,19 +429,6 @@ fn session_reports(
             now_ms,
         ));
     }
-
-    // Live agents always; the rest only while the workspace is in use, and
-    // only the most recent few, so an old workspace does not flood the output.
-    let archived = workspace.status == "archived";
-    reports.sort_by_key(|report| std::cmp::Reverse(report.session_id));
-    let mut stopped = 0;
-    reports.retain(|report| {
-        if report.alive {
-            return true;
-        }
-        stopped += 1;
-        !archived && stopped <= STOPPED_SESSIONS_PER_WORKSPACE
-    });
     Ok(reports)
 }
 
@@ -1032,6 +1050,62 @@ mod tests {
             report.workspaces[0].sessions[0].state,
             AgentActivity::Stalled
         );
+    }
+
+    #[test]
+    fn only_live_sessions_and_the_newest_stopped_ones_are_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, db_path, first, last_ms) = board_with_a_stale_pid(temp.path());
+        let mut processes = vec![first];
+        for index in 0..5 {
+            let thread = store
+                .create_chat_thread("berlin", "claude", &format!("chat {index}"), None)
+                .unwrap();
+            processes.push(
+                store
+                    .record_session_process_for_thread(
+                        "berlin",
+                        thread.id,
+                        &SessionLaunch {
+                            kind: SessionKind::CLAUDE,
+                            program: "claude".into(),
+                            args: Vec::new(),
+                            cwd: temp.path().to_path_buf(),
+                            env: Vec::new(),
+                            harness_metadata: None,
+                            session_resume_id: None,
+                        },
+                        processes[0].pid,
+                    )
+                    .unwrap(),
+            );
+        }
+        // The oldest session is live; the other five have stopped.
+        let live_id = processes[0].id;
+        let mut probed = Vec::new();
+        let report = collect_status(&store, &db_path, None, last_ms, &mut |process| {
+            probed.push(process.id);
+            Some(LiveProbe {
+                alive: process.id == live_id,
+                runtime_state: None,
+            })
+        })
+        .unwrap();
+        let mut reported = report.workspaces[0]
+            .sessions
+            .iter()
+            .map(|session| session.session_id)
+            .collect::<Vec<_>>();
+        reported.sort_unstable();
+        let mut expected = processes[3..].iter().map(|p| p.id).collect::<Vec<_>>();
+        expected.push(live_id);
+        expected.sort_unstable();
+        assert_eq!(reported, expected);
+        // Each session is asked about once, and none twice for a report that
+        // is then thrown away.
+        probed.sort_unstable();
+        probed.dedup();
+        assert_eq!(probed.len(), processes.len());
     }
 
     #[test]

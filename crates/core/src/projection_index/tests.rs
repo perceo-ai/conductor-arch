@@ -1,0 +1,589 @@
+use super::*;
+use crate::provider_events::{
+    ProviderEventDraft, ProviderEventKind, ProviderEventPhase, ProviderEventStore,
+};
+use crate::provider_projection::provider_chat_projection_from_records;
+use serde_json::json;
+
+const LIMITS: [usize; 9] = [0, 1, 2, 3, 5, 8, 20, 150, usize::MAX];
+
+struct Fixture {
+    _temp: tempfile::TempDir,
+    db: PathBuf,
+    store: ProviderEventStore,
+}
+
+fn fixture() -> Fixture {
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("state.db");
+    let conn = Connection::open(&db).unwrap();
+    crate::storage::configure_workspace_db(&conn).unwrap();
+    crate::storage::migrate_workspace_db(&conn).unwrap();
+    conn.execute(
+        "INSERT INTO repositories (
+            id, name, root_path, default_branch, remote_name, workspace_parent_path, created_at, updated_at
+         ) VALUES (1, 'repo', ?1, 'main', 'origin', ?2, '1', '1')",
+        params![
+            temp.path().join("repo").display().to_string(),
+            temp.path().join("workspaces").display().to_string(),
+        ],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO workspaces (
+            id, repository_id, name, path, branch, base_ref, port_base, status, created_at, updated_at
+         ) VALUES (1, 1, 'berlin', ?1, 'feature/berlin', 'main', 3000, 'active', '1', '1')",
+        [temp.path().join("workspaces/berlin").display().to_string()],
+    )
+    .unwrap();
+    for thread_id in [1, 2] {
+        conn.execute(
+            "INSERT INTO chat_threads (id, workspace_id, provider, title, status, created_at, updated_at)
+             VALUES (?1, 1, 'claude', 'Claude', 'active', '1', '1')",
+            [thread_id],
+        )
+        .unwrap();
+    }
+    let store = ProviderEventStore::new(&db);
+    Fixture {
+        _temp: temp,
+        db,
+        store,
+    }
+}
+
+struct Event {
+    item: String,
+    kind: ProviderEventKind,
+    subtype: Option<&'static str>,
+    phase: ProviderEventPhase,
+    parent: Option<String>,
+    body: String,
+    turn: Option<String>,
+    raw: serde_json::Value,
+    at: u64,
+}
+
+fn event(item: &str, kind: ProviderEventKind, phase: ProviderEventPhase, body: &str) -> Event {
+    Event {
+        item: item.to_owned(),
+        kind,
+        subtype: None,
+        phase,
+        parent: None,
+        body: body.to_owned(),
+        turn: None,
+        raw: json!({}),
+        at: 1_000,
+    }
+}
+
+fn draft(thread_id: i64, event: &Event) -> ProviderEventDraft {
+    ProviderEventDraft {
+        provider: "claude".to_owned(),
+        provider_event_id: None,
+        provider_item_id: Some(event.item.clone()),
+        provider_thread_id: Some("session".to_owned()),
+        provider_turn_id: event.turn.clone(),
+        parent_provider_item_id: event.parent.clone(),
+        parent_provider_thread_id: None,
+        workspace_id: Some(1),
+        chat_thread_id: Some(thread_id),
+        process_id: None,
+        phase: event.phase,
+        kind: event.kind,
+        provider_subtype: event.subtype.map(str::to_owned),
+        provider_sequence: None,
+        occurred_at_ms: event.at,
+        normalized_payload: json!({"title": event.item, "body": event.body}),
+        raw_json: event.raw.clone(),
+        schema_version: 1,
+        adapter_version: "test".to_owned(),
+    }
+}
+
+fn expected(store: &ProviderEventStore, thread_id: i64, limit: usize) -> IndexedWindow {
+    let records = store.list_for_chat_thread(thread_id).unwrap();
+    let items = chat_timeline_items(provider_chat_projection_from_records(&records));
+    let (items, total_top_level, active_subagent_count, leading_user_turn) =
+        crate::projection_window::window_provider_items(items, Some(limit));
+    IndexedWindow {
+        items: items.into_iter().map(archcar_projection_item).collect(),
+        total_top_level,
+        active_subagent_count,
+        leading_user_turn,
+    }
+}
+
+fn indexed(db: &Path, thread_id: i64, limit: usize) -> Option<IndexedWindow> {
+    let mut conn = Connection::open(db).unwrap();
+    load_window(&mut conn, thread_id, limit).unwrap()
+}
+
+#[track_caller]
+fn assert_matches(fixture: &Fixture, thread_id: i64, context: &str) {
+    for limit in LIMITS {
+        let got = indexed(&fixture.db, thread_id, limit)
+            .unwrap_or_else(|| panic!("{context}: index not current (limit {limit})"));
+        assert_eq!(
+            got,
+            expected(&fixture.store, thread_id, limit),
+            "{context}: limit {limit}"
+        );
+    }
+}
+
+/// A small deterministic generator.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+    fn pick<'a>(&mut self, items: &'a [String]) -> Option<&'a String> {
+        (!items.is_empty()).then(|| &items[self.below(items.len())])
+    }
+}
+
+/// A chat with users (and their echoes), streamed assistant text, turns,
+/// subagent cards nesting tools and further subagents, background tasks that
+/// fold into their Agent cards (some written before the card), orphans and
+/// parent cycles.
+fn random_event(
+    rng: &mut Rng,
+    step: usize,
+    pool: &mut Vec<String>,
+    agents: &mut Vec<String>,
+) -> Event {
+    use ProviderEventKind as K;
+    use ProviderEventPhase as P;
+    let phase = |rng: &mut Rng| match rng.below(4) {
+        0 => P::Started,
+        1 => P::Delta,
+        2 => P::Completed,
+        _ => P::Failed,
+    };
+    let reuse = rng.below(3) == 0 && !pool.is_empty();
+    let mut e = match rng.below(10) {
+        0 | 1 => {
+            let bodies = ["hello", "again", "hello", "", "different"];
+            let item = if reuse && rng.below(2) == 0 {
+                pool[rng.below(pool.len())].clone()
+            } else {
+                format!("user-{step}")
+            };
+            event(
+                &item,
+                K::UserInput,
+                P::Completed,
+                bodies[rng.below(bodies.len())],
+            )
+        }
+        2 | 3 => {
+            let bodies = ["", "thinking out loud", "done", "hello"];
+            let item = if reuse {
+                pool[rng.below(pool.len())].clone()
+            } else {
+                format!("assistant-{step}")
+            };
+            let p = phase(rng);
+            event(
+                &item,
+                K::AssistantOutput,
+                p,
+                bodies[rng.below(bodies.len())],
+            )
+        }
+        4 => {
+            let item = format!("agent-{step}");
+            agents.push(item.clone());
+            let mut e = event(
+                &item,
+                K::SubagentCollaboration,
+                P::Started,
+                "Working in the background.",
+            );
+            e.phase = if rng.below(2) == 0 {
+                P::Started
+            } else {
+                P::Completed
+            };
+            e
+        }
+        5 | 6 => {
+            let item = if reuse {
+                pool[rng.below(pool.len())].clone()
+            } else {
+                format!("tool-{step}")
+            };
+            let p = phase(rng);
+            event(&item, K::Tool, p, "ls -la")
+        }
+        7 => {
+            let target = rng
+                .pick(agents)
+                .cloned()
+                .unwrap_or_else(|| format!("agent-{}", step + 3));
+            let item = format!("task-{}", rng.below(6));
+            let mut e = event(&item, K::GoalTask, phase(rng), "subagent report");
+            e.subtype = Some(crate::provider_projection::BACKGROUND_AGENT_TASK_SUBTYPE);
+            e.raw = json!({"tool_use_id": target});
+            e
+        }
+        8 => {
+            let turn = format!("turn-{}", rng.below(4));
+            let mut e = event(&turn, K::Turn, phase(rng), "");
+            e.turn = Some(turn);
+            e.at = 1_000 + step as u64 * 250;
+            e
+        }
+        _ => {
+            let mut e = event(
+                &format!("nested-{step}"),
+                K::SubagentCollaboration,
+                P::Started,
+                "nested transcript text",
+            );
+            e.subtype = Some("nested_transcript");
+            e
+        }
+    };
+    if e.kind != K::UserInput && e.kind != K::Turn {
+        e.parent = match rng.below(5) {
+            0 | 1 => None,
+            2 => rng.pick(agents).cloned(),
+            3 => rng.pick(pool).cloned(),
+            _ => Some("missing-parent".to_owned()),
+        };
+        if e.parent.as_deref() == Some(e.item.as_str()) && rng.below(2) == 0 {
+            e.parent = None;
+        }
+    }
+    if !pool.contains(&e.item) {
+        pool.push(e.item.clone());
+    }
+    e
+}
+
+#[test]
+fn full_build_matches_the_projection_at_every_limit() {
+    for seed in 1..=6u64 {
+        let fixture = fixture();
+        let mut rng = Rng(seed);
+        let (mut pool, mut agents) = (Vec::new(), Vec::new());
+        for step in 0..180 {
+            let e = random_event(&mut rng, step, &mut pool, &mut agents);
+            fixture.store.upsert_event(&draft(1, &e)).unwrap();
+        }
+        assert!(indexed(&fixture.db, 1, 10).is_none(), "never built");
+        assert_eq!(rebuild_thread(&fixture.db, 1).unwrap(), Rebuild::Built);
+        assert_matches(&fixture, 1, &format!("seed {seed} build"));
+        assert_eq!(rebuild_thread(&fixture.db, 1).unwrap(), Rebuild::Current);
+    }
+}
+
+#[test]
+fn event_writes_keep_the_index_current_in_their_own_transaction() {
+    let seeds: u64 = std::env::var("PROJECTION_FUZZ_SEEDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(6);
+    for seed in 11..11 + seeds {
+        let fixture = fixture();
+        let mut rng = Rng(seed);
+        let (mut pool, mut agents) = (Vec::new(), Vec::new());
+        for step in 0..20 {
+            let e = random_event(&mut rng, step, &mut pool, &mut agents);
+            fixture.store.upsert_event(&draft(1, &e)).unwrap();
+        }
+        assert_eq!(rebuild_thread(&fixture.db, 1).unwrap(), Rebuild::Built);
+        for step in 20..200 {
+            let e = random_event(&mut rng, step, &mut pool, &mut agents);
+            fixture.store.upsert_event(&draft(1, &e)).unwrap();
+            // Checking every limit after every write is slow in debug; the
+            // full check runs every few steps and the newest window always.
+            if step % 7 == 0 {
+                assert_matches(&fixture, 1, &format!("seed {seed} step {step}"));
+            } else {
+                assert_eq!(
+                    indexed(&fixture.db, 1, 5),
+                    Some(expected(&fixture.store, 1, 5)),
+                    "seed {seed} step {step}"
+                );
+            }
+        }
+        assert_matches(&fixture, 1, &format!("seed {seed} end"));
+    }
+}
+
+#[test]
+fn writes_that_bypass_the_store_make_a_miss_then_catch_up() {
+    let fixture = fixture();
+    let mut rng = Rng(99);
+    let (mut pool, mut agents) = (Vec::new(), Vec::new());
+    for step in 0..120 {
+        let e = random_event(&mut rng, step, &mut pool, &mut agents);
+        fixture.store.upsert_event(&draft(1, &e)).unwrap();
+    }
+    assert_eq!(rebuild_thread(&fixture.db, 1).unwrap(), Rebuild::Built);
+    let conn = Connection::open(&fixture.db).unwrap();
+    // A delete, an edit and a fork-style move to another chat, none of which
+    // goes through the event store.
+    conn.execute_batch(
+        "DELETE FROM provider_events WHERE id IN (
+            SELECT id FROM provider_events WHERE chat_thread_id = 1 ORDER BY id LIMIT 5
+         );
+         UPDATE provider_events SET normalized_payload_json = '{\"title\":\"x\",\"body\":\"edited\"}'
+         WHERE id IN (SELECT id FROM provider_events WHERE chat_thread_id = 1 ORDER BY id DESC LIMIT 3);
+         UPDATE provider_events SET chat_thread_id = 2
+         WHERE id IN (SELECT id FROM provider_events WHERE chat_thread_id = 1 ORDER BY id LIMIT 4 OFFSET 20);",
+    )
+    .unwrap();
+    assert!(
+        indexed(&fixture.db, 1, 10).is_none(),
+        "stale index is a miss"
+    );
+    assert_eq!(rebuild_thread(&fixture.db, 1).unwrap(), Rebuild::CaughtUp);
+    assert_matches(&fixture, 1, "after catch-up");
+    assert_eq!(rebuild_thread(&fixture.db, 2).unwrap(), Rebuild::Built);
+    assert_matches(&fixture, 2, "the chat the events moved to");
+}
+
+#[test]
+fn writes_during_a_build_are_replayed_before_it_is_served() {
+    let fixture = fixture();
+    let mut rng = Rng(7);
+    let (mut pool, mut agents) = (Vec::new(), Vec::new());
+    for step in 0..80 {
+        let e = random_event(&mut rng, step, &mut pool, &mut agents);
+        fixture.store.upsert_event(&draft(1, &e)).unwrap();
+    }
+    // Tracking on, as the build does before its snapshot; then writes land
+    // while there is no usable index.
+    Connection::open(&fixture.db)
+        .unwrap()
+        .execute(
+            "UPDATE chat_projection_state SET tracking = 1 WHERE thread_id = 1",
+            [],
+        )
+        .unwrap();
+    for step in 80..120 {
+        let e = random_event(&mut rng, step, &mut pool, &mut agents);
+        fixture.store.upsert_event(&draft(1, &e)).unwrap();
+        assert!(indexed(&fixture.db, 1, 3).is_none());
+    }
+    assert_eq!(rebuild_thread(&fixture.db, 1).unwrap(), Rebuild::Built);
+    assert_matches(&fixture, 1, "after build");
+}
+
+#[test]
+fn a_fold_chain_falls_back_to_a_full_rebuild() {
+    use ProviderEventKind as K;
+    use ProviderEventPhase as P;
+    let fixture = fixture();
+    let write = |e: &Event| fixture.store.upsert_event(&draft(1, e)).unwrap();
+    write(&event("user", K::UserInput, P::Completed, "go"));
+    write(&event(
+        "agent",
+        K::SubagentCollaboration,
+        P::Started,
+        "Working in the background.",
+    ));
+    assert_eq!(rebuild_thread(&fixture.db, 1).unwrap(), Rebuild::Built);
+    let task = |item: &str, target: &str| {
+        let mut e = event(item, K::GoalTask, P::Completed, &format!("{item} report"));
+        e.subtype = Some(crate::provider_projection::BACKGROUND_AGENT_TASK_SUBTYPE);
+        e.raw = json!({"tool_use_id": target});
+        e
+    };
+    write(&task("task-a", "agent"));
+    assert_matches(&fixture, 1, "simple fold");
+    // A task folding into a card that itself folds: not patched locally.
+    write(&task("task-b", "task-a"));
+    assert!(indexed(&fixture.db, 1, 10).is_none(), "chain invalidates");
+    assert_eq!(rebuild_thread(&fixture.db, 1).unwrap(), Rebuild::Built);
+    assert_matches(&fixture, 1, "rebuilt chain");
+}
+
+#[test]
+fn deleting_a_chat_drops_its_index() {
+    let fixture = fixture();
+    let mut rng = Rng(3);
+    let (mut pool, mut agents) = (Vec::new(), Vec::new());
+    for step in 0..30 {
+        let e = random_event(&mut rng, step, &mut pool, &mut agents);
+        fixture.store.upsert_event(&draft(1, &e)).unwrap();
+    }
+    assert_eq!(rebuild_thread(&fixture.db, 1).unwrap(), Rebuild::Built);
+    let conn = Connection::open(&fixture.db).unwrap();
+    conn.execute_batch("PRAGMA foreign_keys = ON; DELETE FROM chat_threads WHERE id = 1;")
+        .unwrap();
+    let rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM chat_projection_rows WHERE thread_id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 0);
+    assert!(indexed(&fixture.db, 1, 10).is_none());
+}
+
+#[test]
+fn window_reads_use_the_indexes() {
+    let fixture = fixture();
+    let conn = Connection::open(&fixture.db).unwrap();
+    let plan = |sql: &str| -> String {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        rows.join("\n")
+    };
+    let roots = plan(
+        "SELECT id FROM chat_projection_rows WHERE thread_id = 1 AND is_root = 1
+         ORDER BY sequence DESC, id DESC LIMIT 150",
+    );
+    assert!(roots.contains("idx_chat_projection_roots"), "{roots}");
+    assert!(!roots.contains("TEMP B-TREE"), "{roots}");
+    let children =
+        plan("SELECT id FROM chat_projection_rows WHERE thread_id = 1 AND parent_id = 'x'");
+    assert!(
+        children.contains("idx_chat_projection_children"),
+        "{children}"
+    );
+}
+
+/// Event-write latency on a real database copy, with and without the index.
+/// `ARCH_BENCH_DB=<copy> cargo test --release -p archductor-core --lib \
+///   projection_index::tests::bench_event_writes -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn bench_event_writes() {
+    let Some(db) = std::env::var_os("ARCH_BENCH_DB").map(PathBuf::from) else {
+        return;
+    };
+    let thread_id: i64 = std::env::var("ARCH_BENCH_THREAD")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(106);
+    let store = ProviderEventStore::new(&db);
+    let time_writes = |label: &str, offset: usize| {
+        let mut times = Vec::new();
+        for step in 0..200 {
+            let mut e = if step % 4 == 0 {
+                event(
+                    &format!("bench-tool-{label}-{}", step + offset),
+                    ProviderEventKind::Tool,
+                    ProviderEventPhase::Completed,
+                    "ls",
+                )
+            } else {
+                event(
+                    &format!("bench-assistant-{label}"),
+                    ProviderEventKind::AssistantOutput,
+                    ProviderEventPhase::Delta,
+                    "more text ",
+                )
+            };
+            e.at = 2_000_000 + step as u64;
+            let started = std::time::Instant::now();
+            let mut d = draft(thread_id, &e);
+            d.workspace_id = None;
+            store.upsert_event(&d).unwrap();
+            times.push(started.elapsed().as_secs_f64() * 1000.0);
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "{label}: p50 {:.2} ms  p95 {:.2} ms  max {:.2} ms",
+            times[times.len() / 2],
+            times[times.len() * 95 / 100],
+            times[times.len() - 1]
+        );
+    };
+    time_writes("unindexed", 0);
+    let started = std::time::Instant::now();
+    println!(
+        "build: {:?} in {} ms",
+        rebuild_thread(&db, thread_id).unwrap(),
+        started.elapsed().as_millis()
+    );
+    time_writes("indexed", 1000);
+    let mut conn = Connection::open(&db).unwrap();
+    for limit in [150usize, 0, usize::MAX] {
+        let started = std::time::Instant::now();
+        let window = load_window(&mut conn, thread_id, limit).unwrap().unwrap();
+        println!(
+            "window {limit}: {} items, {} roots, {:.1} ms",
+            window.items.len(),
+            window.total_top_level,
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+    }
+}
+
+/// How long an unrelated write waits while an agent streams events.
+/// `ARCH_BENCH_DB=<copy> cargo test --release -p archductor-core --lib \
+///   projection_index::tests::bench_writer_starvation -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn bench_writer_starvation() {
+    let Some(db) = std::env::var_os("ARCH_BENCH_DB").map(PathBuf::from) else {
+        return;
+    };
+    // Migrate before timing anything.
+    drop(
+        ProviderEventStore::new(&db)
+            .list_for_chat_thread(-1)
+            .unwrap(),
+    );
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let streamer = {
+        let (db, stop) = (db.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let store = ProviderEventStore::new(&db);
+            let mut step = 0u64;
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                let mut e = event(
+                    "starvation-stream",
+                    ProviderEventKind::AssistantOutput,
+                    ProviderEventPhase::Delta,
+                    "token ",
+                );
+                e.at = 3_000_000 + step;
+                let mut d = draft(106, &e);
+                d.workspace_id = None;
+                store.upsert_event(&d).unwrap();
+                step += 1;
+            }
+            step
+        })
+    };
+    let mut times = Vec::new();
+    for _ in 0..20 {
+        let conn = Connection::open(&db).unwrap();
+        crate::storage::configure_workspace_db(&conn).unwrap();
+        let started = std::time::Instant::now();
+        let result = conn.execute("UPDATE chat_threads SET title = title WHERE id = 106", []);
+        times.push((started.elapsed().as_secs_f64() * 1000.0, result.is_ok()));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let events = streamer.join().unwrap();
+    let failed = times.iter().filter(|(_, ok)| !ok).count();
+    let mut ms = times.iter().map(|(ms, _)| *ms).collect::<Vec<_>>();
+    ms.sort_by(f64::total_cmp);
+    println!(
+        "contended write: p50 {:.1} ms  max {:.1} ms  failed {failed}/20; streamer wrote {events} events",
+        ms[10], ms[19]
+    );
+}

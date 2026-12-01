@@ -382,6 +382,33 @@ pub fn render_provider_event_projection(
 fn render_provider_event_projection_items(
     events: Vec<ProviderProjectionEvent>,
 ) -> Vec<ProviderProjectionItem> {
+    finish_projection(merge_projection_events(events))
+}
+
+/// A background task card that folds into the `Agent` card that started it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BackgroundFold {
+    /// The task card's id.
+    pub task: String,
+    /// The `Agent` card it folds into.
+    pub agent: String,
+    /// Sequence of the first event that named the fold. Folds apply in
+    /// `(sequence, task)` order, the order the merge meets them in.
+    pub sequence: u64,
+}
+
+/// Every card merged from its events, before background folds are applied.
+///
+/// A card's merged state depends only on the events that share its id, which
+/// is what lets the chat projection index rebuild one card at a time.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct MergedProjection {
+    /// Merged cards, in the order their first event was met.
+    pub items: Vec<ProviderProjectionItem>,
+    pub folds: Vec<BackgroundFold>,
+}
+
+pub(crate) fn merge_projection_events(events: Vec<ProviderProjectionEvent>) -> MergedProjection {
     let mut events = events;
     events.sort_by(|left, right| {
         left.sequence
@@ -391,20 +418,24 @@ fn render_provider_event_projection_items(
 
     let mut items = Vec::<ProviderProjectionItem>::new();
     let mut positions = HashMap::<String, usize>::new();
-    // background card id → the `Agent` card it duplicates. Insertion order is
+    // Background card id → the `Agent` card it duplicates. Insertion order is
     // preserved because folds are applied in order and a later fold can append
     // to a card an earlier one already wrote.
-    let mut background_agent_folds = Vec::<(String, String)>::new();
-    // Which card ids are already in `background_agent_folds`. A linear scan of
-    // the vec per event made this quadratic in the number of background cards,
-    // which is the bulk of the projection cost on a long multi-agent chat.
+    let mut folds = Vec::<BackgroundFold>::new();
+    // Which card ids already fold. A linear scan of `folds` per event made this
+    // quadratic in the number of background cards, which is the bulk of the
+    // projection cost on a long multi-agent chat.
     let mut background_agent_folded = HashSet::<String>::new();
 
     for event in events {
         let id = canonical_projection_id(&event);
         if let Some(agent_id) = event.background_agent_card_for.clone() {
             if background_agent_folded.insert(id.clone()) {
-                background_agent_folds.push((id.clone(), agent_id));
+                folds.push(BackgroundFold {
+                    task: id.clone(),
+                    agent: agent_id,
+                    sequence: event.sequence,
+                });
             }
         }
         let mut item = projection_item_from_event(id.clone(), event);
@@ -428,8 +459,22 @@ fn render_provider_event_projection_items(
             items.push(item);
         }
     }
+    MergedProjection { items, folds }
+}
 
-    fold_background_agent_cards(&mut items, &positions, &background_agent_folds);
+/// Apply background folds and put the cards in timeline order.
+pub(crate) fn finish_projection(merged: MergedProjection) -> Vec<ProviderProjectionItem> {
+    let MergedProjection { mut items, folds } = merged;
+    let positions = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (item.id.clone(), index))
+        .collect::<HashMap<_, _>>();
+    let folds = folds
+        .into_iter()
+        .map(|fold| (fold.task, fold.agent))
+        .collect::<Vec<_>>();
+    fold_background_agent_cards(&mut items, &positions, &folds);
 
     items.sort_by(|left, right| {
         left.sequence
@@ -437,6 +482,40 @@ fn render_provider_event_projection_items(
             .then_with(|| left.id.cmp(&right.id))
     });
     items
+}
+
+/// The merged chat cards and folds for a set of records, with no raw payloads.
+pub(crate) fn merge_chat_projection_records<'a>(
+    records: impl Iterator<Item = &'a ProviderEventRecord> + Clone,
+) -> MergedProjection {
+    let turn_durations = provider_turn_durations(records.clone());
+    merge_projection_events(
+        records
+            .map(|record| {
+                provider_projection_event_from_record(
+                    record,
+                    turn_durations
+                        .get(&provider_projection_canonical_id(record))
+                        .copied(),
+                    false,
+                )
+            })
+            .collect(),
+    )
+}
+
+/// The id of the card a record lands on.
+pub(crate) fn provider_projection_item_id(record: &ProviderEventRecord) -> String {
+    let id = provider_projection_canonical_id(record);
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        format!(
+            "missing-canonical-id-{}",
+            record.received_sequence.max(0) as u64
+        )
+    } else {
+        trimmed.to_owned()
+    }
 }
 
 /// Fold a background subagent's task card into the `Agent` card that started it.
@@ -463,7 +542,7 @@ fn fold_background_agent_cards(
     positions: &HashMap<String, usize>,
     folds: &[(String, String)],
 ) {
-    let mut dropped = Vec::<usize>::new();
+    let mut dropped = HashSet::<usize>::new();
     for (card_id, agent_id) in folds {
         let Some(card_index) = positions.get(card_id).copied() else {
             continue;
@@ -473,29 +552,9 @@ fn fold_background_agent_cards(
             // provider started without one. The task card is all there is.
             continue;
         };
-        let task = &items[card_index];
-        let (status, stream_state) = (task.status, task.stream_state);
-        let report = (!matches!(
-            status,
-            ProviderProjectionStatus::Pending | ProviderProjectionStatus::Running
-        ))
-        .then(|| task.body.trim().to_owned())
-        .filter(|report| !report.is_empty());
-        let agent = &mut items[agent_index];
-        agent.background_agent = true;
-        agent.status = status;
-        agent.stream_state = stream_state;
-        if let Some(report) = report {
-            let body = agent.body.trim();
-            agent.body = if body.is_empty() || body == BACKGROUND_AGENT_LAUNCH_BODY {
-                report
-            } else if body.contains(&report) {
-                agent.body.clone()
-            } else {
-                format!("{body}\n\n{report}")
-            };
-        }
-        dropped.push(card_index);
+        let task = items[card_index].clone();
+        apply_background_fold(&mut items[agent_index], &task);
+        dropped.insert(card_index);
     }
     if dropped.is_empty() {
         return;
@@ -506,6 +565,33 @@ fn fold_background_agent_cards(
         index += 1;
         keep
     });
+}
+
+/// Move a background task card's state onto the `Agent` card it duplicates.
+pub(crate) fn apply_background_fold(
+    agent: &mut ProviderProjectionItem,
+    task: &ProviderProjectionItem,
+) {
+    let (status, stream_state) = (task.status, task.stream_state);
+    let report = (!matches!(
+        status,
+        ProviderProjectionStatus::Pending | ProviderProjectionStatus::Running
+    ))
+    .then(|| task.body.trim().to_owned())
+    .filter(|report| !report.is_empty());
+    agent.background_agent = true;
+    agent.status = status;
+    agent.stream_state = stream_state;
+    if let Some(report) = report {
+        let body = agent.body.trim();
+        agent.body = if body.is_empty() || body == BACKGROUND_AGENT_LAUNCH_BODY {
+            report
+        } else if body.contains(&report) {
+            agent.body.clone()
+        } else {
+            format!("{body}\n\n{report}")
+        };
+    }
 }
 
 /// Drop user messages the provider echoes back to us.
