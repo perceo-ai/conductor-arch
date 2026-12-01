@@ -68,6 +68,7 @@ interface ArchductorApi {
   requestClient<Res = unknown>(clientId: string | null, payload: unknown): Promise<Res>;
   ensureEvents(): Promise<{ ok: boolean }>;
   onEvent(cb: (event: unknown) => void): () => void;
+  onEventsReconnected?(cb: () => void): () => void;
   onWindowFocus(cb: (focused: boolean) => void): () => void;
   window: { minimize(): void; toggleMaximize(): void; close(): void };
   selectFolder(opts?: { title?: string; defaultPath?: string }): Promise<string | null>;
@@ -226,6 +227,15 @@ export async function connectEvents(onEvent: (event: ArchcarEvent) => void): Pro
   }
   return off;
 }
+
+/**
+ * Subscribe to "the event stream dropped and came back".
+ *
+ * Optional on the bridge so a renderer running against an older preload (or a
+ * test stub) still starts; it then simply never fires.
+ */
+export const onEventsReconnected = (cb: () => void): (() => void) =>
+  api().onEventsReconnected?.(cb) ?? (() => {});
 
 export const onWindowFocus = (cb: (focused: boolean) => void) => api().onWindowFocus(cb);
 export const windowControls = () => api().window;

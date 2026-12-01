@@ -13,6 +13,7 @@ interface MockApi {
   ensureEvents: ReturnType<typeof vi.fn>;
   onEvent: ReturnType<typeof vi.fn>;
   onWindowFocus: ReturnType<typeof vi.fn>;
+  onEventsReconnected: ReturnType<typeof vi.fn>;
   pathExists: ReturnType<typeof vi.fn>;
   window: { minimize: () => void; toggleMaximize: () => void; close: () => void };
 }
@@ -55,6 +56,7 @@ beforeEach(() => {
     ensureEvents: vi.fn(async () => ({ ok: true })),
     onEvent: vi.fn(() => offEvent),
     onWindowFocus: vi.fn(() => () => {}),
+    onEventsReconnected: vi.fn(() => () => {}),
     pathExists: vi.fn(async () => ({ exists: true })),
     window: { minimize: () => {}, toggleMaximize: () => {}, close: () => {} },
   };
@@ -257,5 +259,127 @@ describe("refreshInventory: missing-on-disk repositories", () => {
     expect(api.request).not.toHaveBeenCalledWith({ type: "list_chat_threads", workspace: "old" });
     expect(threadsStore.workspaceForThread(10)).toBe("alpha");
     expect(threadsStore.workspaceForThread(20)).toBe("beta");
+  });
+});
+
+describe("catching up on events that were missed", () => {
+  const thread = (id: number, status = "active") => ({
+    id,
+    provider: "codex",
+    title: `Chat ${id}`,
+    status,
+    fast_mode: false,
+    updated_at: "2026-08-18T00:00:00Z",
+  });
+
+  /** The chat RPCs a resync of one thread fires. */
+  const chatPulls = (calls: unknown[][]) =>
+    calls
+      .map((call) => call[0] as { type: string; thread_id?: number })
+      .filter((req) => req.type === "get_chat_projection");
+
+  function answerEverything() {
+    api.request.mockImplementation(async (req: { type: string; thread_id?: number }) => {
+      if (req.type === "get_inventory_snapshot") {
+        return { type: "inventory_snapshot", repositories: [], workspaces: [], chat_threads: {} };
+      }
+      if (req.type === "get_chat_snapshot") {
+        return {
+          type: "chat_snapshot",
+          snapshot: {
+            thread_id: req.thread_id,
+            messages: [],
+            events: [],
+            provider_events: [],
+            queued_inputs: [],
+          },
+        };
+      }
+      if (req.type === "get_chat_projection") {
+        return {
+          type: "chat_projection",
+          thread_id: req.thread_id,
+          items: [{
+            id: `item-${req.thread_id}`,
+            sequence: 1,
+            render_class: "assistant_chat",
+            role_label: "assistant",
+            title: "",
+            body: `updated-${req.thread_id}`,
+            status: "complete",
+            stream_state: "complete",
+          }],
+        };
+      }
+      return { type: "ack" };
+    });
+  }
+
+  it("re-reads the open chats when the event stream comes back", async () => {
+    answerEverything();
+    const { startStore, resyncOpenChats, threadsStore } = await import("./index");
+    const { chatStore } = await import("./chat");
+    await startStore();
+
+    // A tab is open on this chat.
+    threadsStore.setMany({ alpha: [thread(12)] });
+    chatStore.slice(12);
+    const before = chatPulls(api.request.mock.calls).length;
+
+    const reconnected = api.onEventsReconnected.mock.calls[0]?.[0] as (() => void) | undefined;
+    expect(reconnected).toBeTypeOf("function");
+    reconnected!();
+
+    await vi.waitFor(() => {
+      const pulls = chatPulls(api.request.mock.calls);
+      expect(pulls.length).toBeGreaterThan(before);
+      expect(pulls.some((req) => req.thread_id === 12)).toBe(true);
+    });
+
+    // And the sidebar, which the reconnect also left behind.
+    expect(api.request).toHaveBeenCalledWith({ type: "get_inventory_snapshot" });
+    resyncOpenChats();
+  });
+
+  it("re-reads the open chats when the window regains focus", async () => {
+    answerEverything();
+    const { startStore, threadsStore } = await import("./index");
+    const { chatStore } = await import("./chat");
+    await startStore();
+    threadsStore.setMany({ alpha: [thread(21)] });
+    chatStore.slice(21);
+    const before = chatPulls(api.request.mock.calls).length;
+
+    const onFocus = api.onWindowFocus.mock.calls[0]?.[0] as ((focused: boolean) => void) | undefined;
+    expect(onFocus).toBeTypeOf("function");
+    // Losing focus pulls nothing; regaining it is the catch-up moment.
+    onFocus!(false);
+    expect(chatPulls(api.request.mock.calls).length).toBe(before);
+
+    onFocus!(true);
+    await vi.waitFor(() => {
+      expect(chatPulls(api.request.mock.calls).some((req) => req.thread_id === 21)).toBe(true);
+    });
+  });
+
+  it("resyncs cached open tabs, including background chats, but not closed or unlisted slices", async () => {
+    answerEverything();
+    const { resyncOpenChats, threadsStore, nav } = await import("./index");
+    const { chatStore } = await import("./chat");
+    threadsStore.setMany({
+      alpha: [thread(1), thread(3), thread(4, "closed")],
+      beta: [thread(2)],
+    });
+    nav.selectWorkspace("alpha");
+    nav.selectChatThread(1);
+    for (const threadId of [1, 2, 4, 5, 6]) chatStore.slice(threadId);
+    chatStore.setSession(6, { session_id: 60, status: "running", runtime_state: "idle", ready: true });
+
+    resyncOpenChats();
+
+    expect(chatPulls(api.request.mock.calls).map((req) => req.thread_id).sort()).toEqual([1, 2, 6]);
+    await vi.waitFor(() => {
+      expect(chatStore.slice(2).projection[0]?.body).toBe("updated-2");
+    });
   });
 });

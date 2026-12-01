@@ -26,6 +26,12 @@ const [session, setSession] = createSignal({ runtime_state: "ready", ready: true
 // A reactive feed for tests that change the thread after it is mounted, the
 // way the store does while an agent streams. Null falls back to `items`.
 const [liveItems, setLiveItems] = createSignal<ArchcarProjectionItem[] | null>(null);
+const [rawProjection, setRawProjection] = createSignal<ArchcarProjectionItem[] | null>(null);
+// What the daemon says the whole thread holds, which is more than was fetched
+// whenever the pull was windowed.
+const [projectionTotal, setProjectionTotal] = createSignal(0);
+const [projectionLeadingUserTurn, setProjectionLeadingUserTurn] = createSignal(false);
+const expandThreadProjection = vi.fn();
 
 function projectionItem(over: Partial<ArchcarProjectionItem>): ArchcarProjectionItem {
   return {
@@ -65,8 +71,18 @@ vi.mock("@/store", () => ({
       },
       phase: { kind: "ready" },
       queue: [],
+      get projection() {
+        return rawProjection() ?? liveItems() ?? items;
+      },
+      get projectionTotal() {
+        return projectionTotal();
+      },
+      get projectionLeadingUserTurn() {
+        return projectionLeadingUserTurn();
+      },
     }),
   },
+  expandThreadProjection,
   interactionsStore: { pending: () => pending },
   actions: { resolveInteraction: vi.fn(() => Promise.resolve()), revealPanel: vi.fn() },
 }));
@@ -101,8 +117,12 @@ afterEach(() => {
   host = undefined;
   items = [];
   setLiveItems(null);
+  setRawProjection(null);
   pending = null;
   setSession({ runtime_state: "ready", ready: true });
+  setProjectionTotal(0);
+  setProjectionLeadingUserTurn(false);
+  expandThreadProjection.mockClear();
   vi.unstubAllGlobals();
 });
 
@@ -300,6 +320,24 @@ describe("Timeline", () => {
       true,
       false,
     ]);
+  });
+
+  it("updates fork controls when the fetched window starts inside a user turn", () => {
+    items = [
+      projectionItem({ id: "a1", body: "first done", timeline_seq: 2 }),
+      projectionItem({ id: "u2", render_class: "user_chat", body: "second", timeline_seq: 3 }),
+      projectionItem({ id: "a2", body: "second done", timeline_seq: 4 }),
+    ];
+    const el = mount();
+    const forkable = () => [...el.querySelectorAll(".chat-agent-turn")].map(
+      (turn) => turn.querySelector("button[aria-label='Fork turn']") != null,
+    );
+
+    expect(forkable()).toEqual([false, true]);
+    setProjectionLeadingUserTurn(true);
+    expect(forkable()).toEqual([true, true]);
+    setProjectionLeadingUserTurn(false);
+    expect(forkable()).toEqual([false, true]);
   });
 
   it("mounts only the newest rows and reveals the rest on demand", () => {
@@ -737,5 +775,93 @@ describe("Timeline", () => {
       ];
       expect(mount().querySelector(".chat-inline-event-body")).toBeNull();
     });
+  });
+});
+
+describe("Timeline window against the daemon's", () => {
+  it("does not offer earlier messages for fetched rows hidden by display filtering", () => {
+    items = [
+      projectionItem({ id: "visible" }),
+      projectionItem({ id: "status", render_class: "status_card" }),
+      projectionItem({ id: "streaming", stream_state: "streaming" }),
+    ];
+    setProjectionTotal(3);
+
+    const el = mount();
+    expect(el.querySelector(".chat-timeline-reveal-older")).toBeNull();
+    expect(expandThreadProjection).not.toHaveBeenCalled();
+  });
+
+  it("counts fetched nested rows and filtered parents in the daemon's units", () => {
+    items = [
+      projectionItem({ id: "parent", render_class: "status_card" }),
+      projectionItem({ id: "child", parent_id: "parent" }),
+      projectionItem({ id: "child-2", parent_id: "parent" }),
+      projectionItem({ id: "visible" }),
+    ];
+    setProjectionTotal(4);
+
+    const el = mount();
+    const reveal = el.querySelector<HTMLButtonElement>(".chat-timeline-reveal-older");
+    expect(reveal?.textContent).toContain("(2)");
+    reveal!.click();
+    expect(expandThreadProjection).toHaveBeenCalledWith(1);
+  });
+
+  it("does not count locally pending rows as fetched projection rows", () => {
+    const fetched = projectionItem({ id: "fetched" });
+    items = [fetched, projectionItem({ id: "pending", render_class: "user_chat" })];
+    setRawProjection([fetched]);
+    setProjectionTotal(3);
+
+    const el = mount();
+    expect(el.querySelector(".chat-timeline-reveal-older")?.textContent).toContain("(2)");
+  });
+
+  it("counts rows the daemon holds but this pull did not fetch", () => {
+    // 150 fetched out of 4000: the reveal control speaks for the whole thread,
+    // not just the part of it that reached the renderer.
+    items = Array.from({ length: 150 }, (_, i) =>
+      projectionItem({ id: `m${i}`, body: `message ${i}` }),
+    );
+    setProjectionTotal(4000);
+
+    const el = mount();
+    const reveal = el.querySelector<HTMLButtonElement>(".chat-timeline-reveal-older");
+    expect(reveal?.textContent).toContain("3850");
+  });
+
+  it("asks the daemon for more once the mounted window has caught up", () => {
+    items = Array.from({ length: 150 }, (_, i) =>
+      projectionItem({ id: `m${i}`, body: `message ${i}` }),
+    );
+    setProjectionTotal(4000);
+
+    const el = mount();
+    el.querySelector<HTMLButtonElement>(".chat-timeline-reveal-older")!.click();
+    expect(expandThreadProjection).toHaveBeenCalledWith(1);
+  });
+
+  it("does not ask the daemon while unmounted rows are already here", () => {
+    // 400 fetched, 150 mounted: revealing is a local window change, and a pull
+    // here would re-read the thread for rows the renderer already holds.
+    items = Array.from({ length: 400 }, (_, i) =>
+      projectionItem({ id: `m${i}`, body: `message ${i}` }),
+    );
+    setProjectionTotal(400);
+
+    const el = mount();
+    el.querySelector<HTMLButtonElement>(".chat-timeline-reveal-older")!.click();
+    expect(expandThreadProjection).not.toHaveBeenCalled();
+  });
+
+  it("drops the reveal control when the daemon holds nothing older", () => {
+    items = Array.from({ length: 20 }, (_, i) =>
+      projectionItem({ id: `m${i}`, body: `message ${i}` }),
+    );
+    setProjectionTotal(20);
+
+    const el = mount();
+    expect(el.querySelector(".chat-timeline-reveal-older")).toBeNull();
   });
 });

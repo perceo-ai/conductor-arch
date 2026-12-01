@@ -248,6 +248,14 @@ function createWindow() {
       // preload's context from page JS, and the preload only touches
       // contextBridge/ipcRenderer — no untrusted code runs here.
       sandbox: false,
+      // Archductor's whole point is watching agents work while you do
+      // something else, so the window is routinely hidden or behind another
+      // app for long stretches. Chromium throttles a hidden renderer's timers
+      // — to once a minute after five minutes out of sight — and the chat's
+      // refresh coalescer is a timer, so the timeline quietly stopped updating
+      // the longer the app was left in the background. The work it does while
+      // hidden is bounded by the same coalescers that bound it in front.
+      backgroundThrottling: false,
     },
   });
 
@@ -358,6 +366,13 @@ ipcMain.handle("fs:list-workspace-files", async (_evt, opts: { rootPath?: string
 // Start the event subscription, forwarding each event to the renderer. Auto
 // reconnects with backoff if the daemon connection drops.
 let subscribing = false;
+/// Whether the stream has been up before. A resubscribe after that is a gap in
+/// the renderer's knowledge, not a first connection, and archcar events have no
+/// replay — so the renderer is told to re-read rather than left holding
+/// whatever it heard last. Without this a daemon restart (or any dropped
+/// stream) left an open chat frozen until something else happened to refresh
+/// it, which reads as the app having stopped updating.
+let streamWasUp = false;
 async function startSubscription() {
   if (subscribing) return;
   subscribing = true;
@@ -371,6 +386,11 @@ async function startSubscription() {
   };
   try {
     await bridge.subscribe(forward, reconnect);
+    if (streamWasUp) {
+      logLine("event", "events reconnected");
+      sendToRenderer("archcar:events-reconnected");
+    }
+    streamWasUp = true;
   } catch {
     reconnect();
   }

@@ -660,6 +660,12 @@ enum ArchcarCommand {
         /// instead of a one-line preview.
         #[arg(long)]
         full: bool,
+        /// Ask only for the newest N top-level rows, as the desktop does.
+        ///
+        /// A long thread's whole timeline is megabytes; this is the same
+        /// window the app reads, and the header still reports the total.
+        #[arg(long)]
+        limit: Option<usize>,
     },
     /// List recent non-empty chats offered as attachable transcripts.
     ChatTranscripts {
@@ -2211,14 +2217,24 @@ fn run_cli() -> Result<()> {
                         client.send(ArchcarRequest::ListClosedChatThreads { workspace })?,
                     );
                 }
-                ArchcarCommand::ChatProjection { thread_id, full } => {
-                    match client.send(ArchcarRequest::GetChatProjection { thread_id })? {
-                        ArchcarResponse::ChatProjection { thread_id, items } => {
-                            print!("{}", format_chat_projection(thread_id, &items, full));
-                        }
-                        other => print_archcar_response(other),
+                ArchcarCommand::ChatProjection {
+                    thread_id,
+                    full,
+                    limit,
+                } => match client.send(ArchcarRequest::GetChatProjection { thread_id, limit })? {
+                    ArchcarResponse::ChatProjection {
+                        thread_id,
+                        items,
+                        total_top_level,
+                        ..
+                    } => {
+                        print!(
+                            "{}",
+                            format_chat_projection(thread_id, &items, full, total_top_level)
+                        );
                     }
-                }
+                    other => print_archcar_response(other),
+                },
                 ArchcarCommand::ChatTranscripts { workspace, limit } => {
                     print_archcar_response(
                         client.send(ArchcarRequest::ListChatTranscripts { workspace, limit })?,
@@ -4416,7 +4432,12 @@ fn render_layout_preset_list(
 /// The chat timeline as text. A card leads with its title (the command, the
 /// file, the task), and a subagent's items sit indented under the Agent card
 /// that spawned them, the way the desktop app nests them.
-fn format_chat_projection(thread_id: i64, items: &[ArchcarProjectionItem], full: bool) -> String {
+fn format_chat_projection(
+    thread_id: i64,
+    items: &[ArchcarProjectionItem],
+    full: bool,
+    total_top_level: usize,
+) -> String {
     let ids = items
         .iter()
         .map(|item| item.id.as_str())
@@ -4431,10 +4452,14 @@ fn format_chat_projection(thread_id: i64, items: &[ArchcarProjectionItem], full:
             _ => top.push(item),
         }
     }
+    // `rows` is what came back, `of` the whole timeline: a windowed pull says
+    // how many older rows it did not ask for rather than looking truncated.
     let mut out = format!(
-        "chat_projection thread {} items {}\n",
+        "chat_projection thread {} items {} rows {} of {}\n",
         thread_id,
-        items.len()
+        items.len(),
+        top.len(),
+        total_top_level
     );
     let mut stack = top
         .into_iter()
@@ -4856,8 +4881,16 @@ fn print_archcar_response(response: ArchcarResponse) {
                 );
             }
         }
-        ArchcarResponse::ChatProjection { thread_id, items } => {
-            print!("{}", format_chat_projection(thread_id, &items, false));
+        ArchcarResponse::ChatProjection {
+            thread_id,
+            items,
+            total_top_level,
+            ..
+        } => {
+            print!(
+                "{}",
+                format_chat_projection(thread_id, &items, false, total_top_level)
+            );
         }
         ArchcarResponse::ChatTranscripts {
             workspace,
@@ -9440,15 +9473,16 @@ mod tests {
         ];
 
         assert_eq!(
-            format_chat_projection(7, &items, false),
-            "chat_projection thread 7 items 3\n\
+            format_chat_projection(7, &items, false, 2),
+            "chat_projection thread 7 items 3 rows 2 of 2\n\
              [tool_card] complete Agent Audit: Report line 1 line 2\n\
              \x20 [command_card] complete Bash rg x: hit\n\
              [command_card] complete Bash ls\n"
         );
         assert_eq!(
-            format_chat_projection(7, &[items[0].clone(), items[2].clone()], true),
-            "chat_projection thread 7 items 2\n\
+            // A window: two rows came back out of nine the thread has.
+            format_chat_projection(7, &[items[0].clone(), items[2].clone()], true, 9),
+            "chat_projection thread 7 items 2 rows 1 of 9\n\
              [tool_card] complete Agent Audit\n\
              \x20   Report line 1\n\
              \x20   line 2\n\

@@ -22,6 +22,7 @@ export function chatGenerating(threadId: number): boolean {
     phase: slice.phase,
     blockedOnUser: interactionsStore.pending(threadId) != null,
     projection: slice.projection,
+    activeSubagents: slice.projectionActiveSubagents,
   });
 }
 
@@ -117,4 +118,3 @@ export function observeChatGeneration(threadId: number, opts: ObserveOptions = {
     playTurnSound();
   })();
 }
-

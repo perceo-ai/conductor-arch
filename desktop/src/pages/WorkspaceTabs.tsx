@@ -469,7 +469,9 @@ async function activeWorkspaceChatThread(workspace: string): Promise<ArchcarChat
     title: "PR review",
   });
   if (created.type !== "chat_thread_created") throw new Error("Unable to create chat thread.");
-  await threadsStore.refresh(workspace);
+  // The answer carries the thread, so the strip can take it directly instead
+  // of waiting out a re-list of the workspace.
+  threadsStore.addThread(workspace, created.thread);
   return created.thread;
 }
 

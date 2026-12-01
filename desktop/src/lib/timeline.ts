@@ -59,9 +59,10 @@ export function showsNewChatIntro(itemCount: number, hasPendingPlan: boolean): b
 export function forkableTurnEndIds(
   items: ArchcarProjectionItem[],
   currentTurnComplete: boolean,
+  projectionLeadingUserTurn = false,
 ): Set<string> {
   const ids = new Set<string>();
-  let inUserTurn = false;
+  let inUserTurn = projectionLeadingUserTurn;
   let candidate: ArchcarProjectionItem | undefined;
 
   for (const item of items) {

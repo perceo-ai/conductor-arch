@@ -9,6 +9,7 @@ vi.mock("@/lib/turnSoundPlayer", () => ({ playTurnSound: vi.fn() }));
 
 interface FakeChat {
   live_session?: { session_id: number; status: string; runtime_state: string; ready: boolean };
+  active_subagent_count?: number;
   items: {
     id: string;
     render_class: string;
@@ -62,6 +63,7 @@ beforeEach(() => {
         return {
           type: "chat_projection",
           thread_id: req.thread_id,
+          active_subagent_count: chat.active_subagent_count,
           items: chat.items.map((item, i) => ({
             sequence: i,
             role_label: "",
@@ -133,6 +135,15 @@ describe("turn-finished sound", () => {
     await daemonSays(1, { live_session: READY, items: [subagent("running")] });
     expect(play).not.toHaveBeenCalled();
     await daemonSays(1, { live_session: READY, items: [subagent("complete")] });
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for a running subagent outside the projection window", async () => {
+    const { daemonSays, play } = await setup();
+    await daemonSays(1, { live_session: STREAMING, items: [], active_subagent_count: 1 });
+    await daemonSays(1, { live_session: READY, items: [], active_subagent_count: 1 });
+    expect(play).not.toHaveBeenCalled();
+    await daemonSays(1, { live_session: READY, items: [], active_subagent_count: 0 });
     expect(play).toHaveBeenCalledTimes(1);
   });
 

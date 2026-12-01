@@ -54,7 +54,15 @@ export type ArchcarResponse =
   | { type: "sync_plan"; plan: SyncPlan }
   | { type: "sync_applied"; applied: SyncAction[] }
   | { type: "chat_threads"; workspace: string; threads: ArchcarChatThread[] }
-  | { type: "chat_projection"; thread_id: number; items: ArchcarProjectionItem[] }
+  | {
+      type: "chat_projection";
+      thread_id: number;
+      items: ArchcarProjectionItem[];
+      /** Top-level rows the whole timeline has; a windowed pull returns fewer. */
+      total_top_level?: number;
+      active_subagent_count?: number;
+      leading_user_turn?: boolean;
+    }
   | {
       type: "chat_image";
       thread_id: number;

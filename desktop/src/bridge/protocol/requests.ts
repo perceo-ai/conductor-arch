@@ -77,7 +77,7 @@ export type ArchcarRequest =
   | { type: "list_chat_threads"; workspace: string }
   // Closed chats offered for restore; answered with `chat_threads`.
   | { type: "list_closed_chat_threads"; workspace: string }
-  | { type: "get_chat_projection"; thread_id: number }
+  | { type: "get_chat_projection"; thread_id: number; limit?: number }
   | { type: "get_chat_image"; thread_id: number; item_id: string; index: number }
   | { type: "list_chat_transcripts"; workspace: string; limit?: number }
   | { type: "get_chat_transcript"; thread_id: number }

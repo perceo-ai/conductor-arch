@@ -55,6 +55,7 @@ export function activeSubagentCount(projection: readonly BusyItem[]): number {
 
 export interface ChatBusyInput extends ChatGenerationInput {
   projection: readonly BusyItem[];
+  activeSubagents?: number;
 }
 
 /** The main agent is streaming, tool-calling or starting, or any subagent is active. */
@@ -64,7 +65,7 @@ export function isChatGenerating(input: ChatBusyInput): boolean {
   // never closed would otherwise keep a dead chat "busy" forever, and the
   // operator would never hear it finish.
   if (input.session == null) return false;
-  return activeSubagentCount(input.projection) > 0;
+  return (input.activeSubagents ?? activeSubagentCount(input.projection)) > 0;
 }
 
 /**

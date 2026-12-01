@@ -10773,7 +10773,29 @@ mutation($threadId: ID!) {{
         Ok(())
     }
 
+    /// Give a `timeline_seq` to messages written before the shared counter
+    /// existed.
+    ///
+    /// Asked first, with a read, whether there is anything to do. Every store
+    /// opens a connection per operation — `ProviderEventStore` opens one per
+    /// streamed provider event — and this used to open a write transaction on
+    /// each of them, so a repair for rows nobody has written in months put
+    /// SQLite's write lock in the path of every read and queued them behind
+    /// whatever agent was mid-turn. The probe is served by a partial index over
+    /// the un-numbered rows alone, so on a database with none it touches an
+    /// empty index rather than scanning the table.
     fn backfill_chat_message_timeline_seq(&self) -> Result<()> {
+        let owed: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM chat_messages WHERE timeline_seq IS NULL LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if owed.is_none() {
+            return Ok(());
+        }
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
         let result = (|| -> Result<()> {
             let mut stmt = self.conn.prepare(

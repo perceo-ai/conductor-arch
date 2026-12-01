@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
+  forkableTurnEndIds,
   isDisplayableTimelineItem,
   nestTimelineItems,
   showsNewChatIntro,
@@ -27,6 +28,35 @@ function item(overrides: Partial<ArchcarProjectionItem>): ArchcarProjectionItem 
     ...overrides,
   };
 }
+
+describe("forkableTurnEndIds", () => {
+  const firstAnswer = item({ id: "a1", stream_state: "complete", timeline_seq: 1 });
+  const lastAnswer = item({ id: "a2", stream_state: "complete", timeline_seq: 2 });
+  const nextUser = item({ id: "u2", render_class: "user_chat", timeline_seq: 3 });
+  const nextAnswer = item({ id: "a3", stream_state: "complete", timeline_seq: 4 });
+
+  it("keeps an omitted user turn forkable when a later user proves it ended", () => {
+    expect([...forkableTurnEndIds([firstAnswer, lastAnswer, nextUser, nextAnswer], false, true)])
+      .toEqual(["a2"]);
+  });
+
+  it("forks the leading turn only when it is complete", () => {
+    expect([...forkableTurnEndIds([firstAnswer, lastAnswer], true, true)]).toEqual(["a2"]);
+    expect([...forkableTurnEndIds([firstAnswer, lastAnswer], false, true)]).toEqual([]);
+  });
+
+  it("does not infer an omitted user turn without the flag", () => {
+    expect([...forkableTurnEndIds([firstAnswer, nextUser, nextAnswer], true)]).toEqual(["a3"]);
+    expect([...forkableTurnEndIds([firstAnswer], true, false)]).toEqual([]);
+  });
+
+  it("requires a completed answer with a timeline sequence in the leading turn", () => {
+    expect([...forkableTurnEndIds([
+      item({ id: "streaming", stream_state: "streaming", timeline_seq: 1 }),
+      item({ id: "unsequenced", stream_state: "complete" }),
+    ], true, true)]).toEqual([]);
+  });
+});
 
 describe("isDisplayableTimelineItem", () => {
   it("hides streaming assistant text", () => {
