@@ -273,7 +273,7 @@ export default function TerminalDock(props: { workspace: string }) {
       // whole tree is down, so a failure is reported rather than dropped.
       void send({ type: "kill_session", session_id: sid })
         .then((res) => {
-          const problem = sessionKillProblem(res);
+          const problem = sessionKillProblem(res, sid);
           if (problem) toastsStore.push(problem, "error");
         })
         .catch((err) => toastsStore.push(err instanceof Error ? err.message : "Unable to stop the terminal.", "error"));

@@ -736,6 +736,38 @@ impl WindowsTreeProcess {
     }
 }
 
+/// Whether an already-captured process should be dropped from the tree
+/// because it has genuinely exited, or an error if it changed identity.
+///
+/// `process` holds an open handle from when it was first captured, so
+/// `WAIT_OBJECT_0` on that handle is authoritative proof *that specific*
+/// process exited: the pid cannot have been recycled underneath it. A tool
+/// finishing normally between discovery passes must read as "gone", not as
+/// the identity change the remaining checks exist to catch — mirrors the
+/// `NotFound` -> `Ok(None)` treatment `linux_tree_start_time` gives an
+/// `ESRCH`-confirmed exit.
+#[cfg(windows)]
+fn windows_tree_process_gone(
+    process: &WindowsTreeProcess,
+    root: u32,
+    pids: &[u32],
+    table: &[(u32, u32)],
+) -> Result<bool, String> {
+    if !process.alive()? {
+        return Ok(true);
+    }
+    if !pids.contains(&process.pid) {
+        return Err(format!("process {} changed during discovery", process.pid));
+    }
+    if process.pid != root && !table.contains(&(process.pid, process.ppid)) {
+        return Err(format!(
+            "process {} parent changed during discovery",
+            process.pid
+        ));
+    }
+    Ok(false)
+}
+
 #[cfg(windows)]
 fn windows_capture_tree(root: u32) -> Result<Vec<WindowsTreeProcess>, String> {
     if root <= 1 || root == std::process::id() {
@@ -752,17 +784,13 @@ fn windows_capture_tree(root: u32) -> Result<Vec<WindowsTreeProcess>, String> {
         if pids.contains(&std::process::id()) {
             return Err("process tree contains this process".into());
         }
+        let mut gone = Vec::new();
         for process in &processes {
-            if !pids.contains(&process.pid) || !process.alive()? {
-                return Err(format!("process {} changed during discovery", process.pid));
-            }
-            if process.pid != root && !table.contains(&(process.pid, process.ppid)) {
-                return Err(format!(
-                    "process {} parent changed during discovery",
-                    process.pid
-                ));
+            if windows_tree_process_gone(process, root, &pids, &table)? {
+                gone.push(process.pid);
             }
         }
+        processes.retain(|process| !gone.contains(&process.pid));
         let mut added = false;
         for pid in pids {
             if !processes.iter().any(|process| process.pid == pid) {
@@ -1015,6 +1043,77 @@ mod tests {
         child.wait().unwrap();
         assert!(!process.alive().unwrap());
         assert!(!process.terminate().unwrap());
+    }
+
+    // Greptile 10:47Z P1 / qa B1: a captured tool that exits normally during
+    // discovery must be dropped from the tree, not read as an identity
+    // change that aborts the whole stop before anything is terminated. This
+    // is the Windows half of the Linux fix in `daa6027d`
+    // (`linux_tree_start_time` maps `NotFound` -> `Ok(None)` after an ESRCH
+    // confirmation).
+    #[cfg(windows)]
+    #[test]
+    fn windows_capture_tree_drops_a_tool_that_exited_during_discovery() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::tests::windows_tree_fixture",
+                "--ignored",
+            ])
+            .env("ARCHDUCTOR_WINDOWS_TREE_ROLE", "child")
+            .env("ARCHDUCTOR_WINDOWS_TREE_DIR", directory.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let process = WindowsTreeProcess::open(child.id(), std::process::id()).unwrap();
+        // The tool finishes normally, same as a short-lived Bash command
+        // completing mid-discovery.
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let root = std::process::id();
+        // Confirmed exited via its own held handle: must read as "gone", not
+        // as a membership/identity change, regardless of whether a fresh
+        // discovery pass's pids/table even mention it any more.
+        assert_eq!(
+            windows_tree_process_gone(&process, root, &[], &[]),
+            Ok(true),
+            "a normally-exited tool must be dropped, not treated as an error"
+        );
+    }
+
+    // The flip side of the fix above: a captured process that is still
+    // alive but has genuinely left the discovered tree (reparented out, or
+    // some other membership change) must still fail closed.
+    #[cfg(windows)]
+    #[test]
+    fn windows_capture_tree_still_fails_closed_on_a_real_identity_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::tests::windows_tree_fixture",
+                "--ignored",
+            ])
+            .env("ARCHDUCTOR_WINDOWS_TREE_ROLE", "child")
+            .env("ARCHDUCTOR_WINDOWS_TREE_DIR", directory.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let process = WindowsTreeProcess::open(child.id(), std::process::id()).unwrap();
+        let root = std::process::id();
+        // Still alive (handle confirms it), but missing from this pass's
+        // discovered pids: a genuine membership change, not a normal exit.
+        let result = windows_tree_process_gone(&process, root, &[], &[]);
+        drop(child.stdin.take());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            result.is_err(),
+            "a still-alive process missing from the discovered tree must fail closed"
+        );
     }
 
     #[cfg(unix)]

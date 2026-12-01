@@ -499,7 +499,7 @@ export function Composer(props: {
     setStoppingSession(true);
     try {
       const res = await send({ type: "kill_session", session_id: sid });
-      const problem = sessionKillProblem(res);
+      const problem = sessionKillProblem(res, sid);
       if (problem) {
         toastsStore.push(problem, "error", 0);
       } else if (res.type === "session_killed") {
