@@ -27,6 +27,14 @@ Archductor has a usable but rough GUI-first loop for one local repository:
 The app is not MVP-complete. Treat it as a working prototype with real product
 paths and known rough edges.
 
+## Desktop chat performance (2026-12-01)
+
+Store opens no longer repeatedly take a write lock for an already-complete
+timeline backfill. Desktop projections fetch the newest rows, expand on demand,
+and refresh open chats after focus or event-stream reconnect. The CLI supports
+the same projection window with `--limit`. Windowing reduces response size, but
+the daemon still processes the full cached projection before truncating it.
+
 ## One ranked list of what needs you, across every project (2026-11-19)
 
 You can now see which workspace wants you without opening each one. The
