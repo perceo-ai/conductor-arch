@@ -768,13 +768,89 @@ fn windows_tree_process_gone(
     Ok(false)
 }
 
+#[cfg(all(windows, test))]
+thread_local! {
+    /// Test-only seam: lets a test deterministically land a process exit
+    /// inside the exact window `windows_capture_tree` cannot otherwise be
+    /// made to race on purpose (a handle-confirmed exit landing between
+    /// this pass's table snapshot and the liveness check a few lines
+    /// later). Invoked once per discovery pass, after `pids` is built for
+    /// that pass, with the zero-based pass index and a snapshot of
+    /// `pids`. No-op in every non-test build; absent entirely from the
+    /// compiled artifact outside `cfg(test)`.
+    static WINDOWS_CAPTURE_TREE_PASS_HOOK: std::cell::RefCell<Option<Box<dyn FnMut(usize, &[u32])>>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(all(windows, test))]
+fn set_windows_capture_tree_pass_hook(hook: impl FnMut(usize, &[u32]) + 'static) {
+    WINDOWS_CAPTURE_TREE_PASS_HOOK.with(|cell| *cell.borrow_mut() = Some(Box::new(hook)));
+}
+
+#[cfg(all(windows, test))]
+fn clear_windows_capture_tree_pass_hook() {
+    WINDOWS_CAPTURE_TREE_PASS_HOOK.with(|cell| *cell.borrow_mut() = None);
+}
+
+#[cfg(all(windows, test))]
+fn invoke_windows_capture_tree_pass_hook(pass: usize, pids: &[u32]) {
+    WINDOWS_CAPTURE_TREE_PASS_HOOK.with(|cell| {
+        if let Some(hook) = cell.borrow_mut().as_mut() {
+            hook(pass, pids);
+        }
+    });
+}
+
+#[cfg(all(windows, not(test)))]
+#[inline(always)]
+fn invoke_windows_capture_tree_pass_hook(_pass: usize, _pids: &[u32]) {}
+
+#[cfg(all(windows, test))]
+thread_local! {
+    /// Test-only seam: records every pid `windows_capture_tree`'s re-add
+    /// loop actually hands to `WindowsTreeProcess::open`. This is the
+    /// direct, OS-independent signal for criterion 1 ("a pid confirmed
+    /// exited during the pass is never re-opened in the re-add loop") --
+    /// whether the real `OpenProcess` call on an exited-but-not-yet-
+    /// recycled pid succeeds or fails is an OS scheduling detail outside
+    /// anyone's control from a test; whether the pid is attempted at all
+    /// is exactly what the one-line fix in this pass changes. No-op in
+    /// every non-test build; absent entirely from the compiled artifact
+    /// outside `cfg(test)`.
+    static WINDOWS_CAPTURE_TREE_REOPEN_HOOK: std::cell::RefCell<Option<Box<dyn FnMut(u32)>>> =
+        std::cell::RefCell::new(None);
+}
+
+#[cfg(all(windows, test))]
+fn set_windows_capture_tree_reopen_hook(hook: impl FnMut(u32) + 'static) {
+    WINDOWS_CAPTURE_TREE_REOPEN_HOOK.with(|cell| *cell.borrow_mut() = Some(Box::new(hook)));
+}
+
+#[cfg(all(windows, test))]
+fn clear_windows_capture_tree_reopen_hook() {
+    WINDOWS_CAPTURE_TREE_REOPEN_HOOK.with(|cell| *cell.borrow_mut() = None);
+}
+
+#[cfg(all(windows, test))]
+fn invoke_windows_capture_tree_reopen_hook(pid: u32) {
+    WINDOWS_CAPTURE_TREE_REOPEN_HOOK.with(|cell| {
+        if let Some(hook) = cell.borrow_mut().as_mut() {
+            hook(pid);
+        }
+    });
+}
+
+#[cfg(all(windows, not(test)))]
+#[inline(always)]
+fn invoke_windows_capture_tree_reopen_hook(_pid: u32) {}
+
 #[cfg(windows)]
 fn windows_capture_tree(root: u32) -> Result<Vec<WindowsTreeProcess>, String> {
     if root <= 1 || root == std::process::id() {
         return Err(format!("refusing to signal process tree {root}"));
     }
     let mut processes: Vec<WindowsTreeProcess> = Vec::new();
-    for _ in 0..4 {
+    for pass in 0..4 {
         let table = windows_process_table()?;
         if !table.iter().any(|(pid, _)| *pid == root) {
             return Err(format!("process {root} not found during discovery"));
@@ -784,6 +860,7 @@ fn windows_capture_tree(root: u32) -> Result<Vec<WindowsTreeProcess>, String> {
         if pids.contains(&std::process::id()) {
             return Err("process tree contains this process".into());
         }
+        invoke_windows_capture_tree_pass_hook(pass, &pids);
         let mut gone = Vec::new();
         for process in &processes {
             if windows_tree_process_gone(process, root, &pids, &table)? {
@@ -793,12 +870,28 @@ fn windows_capture_tree(root: u32) -> Result<Vec<WindowsTreeProcess>, String> {
         processes.retain(|process| !gone.contains(&process.pid));
         let mut added = false;
         for pid in pids {
+            // A pid confirmed exited via its own held handle earlier in
+            // THIS pass was just dropped out of `processes` above (and
+            // its only handle closed with it). It is still present in
+            // `pids` because that snapshot was taken before the exit was
+            // observed. Re-opening it here would be reviving a process we
+            // just concluded had exited — on a released pid this fails
+            // and aborts discovery via `?` before any `terminate()` runs,
+            // which is exactly the forbidden outcome this function exists
+            // to avoid. Skip it: the pass still converges (nothing to add
+            // for this pid), and a *live* descendant of the exited
+            // process remains in `pids` independently and is still
+            // re-added normally, so it is not silently abandoned.
+            if gone.contains(&pid) {
+                continue;
+            }
             if !processes.iter().any(|process| process.pid == pid) {
                 let ppid = table
                     .iter()
                     .find(|(candidate, _)| *candidate == pid)
                     .map(|(_, ppid)| *ppid)
                     .ok_or_else(|| format!("process {pid} not found during discovery"))?;
+                invoke_windows_capture_tree_reopen_hook(pid);
                 processes.push(WindowsTreeProcess::open(pid, ppid)?);
                 added = true;
             }
@@ -1114,6 +1207,185 @@ mod tests {
             result.is_err(),
             "a still-alive process missing from the discovered tree must fail closed"
         );
+    }
+
+    // Post-merge finding A1 (t_9d5fb53d), composition-level regression test
+    // for criterion 1: round 2's `windows_tree_process_gone` fix dropped a
+    // handle-confirmed-exited pid into `gone` and retained it out of
+    // `processes`, but did not exclude it from the re-add loop a few lines
+    // later, which still iterates the pass's original `pids` snapshot. A
+    // pid present in that snapshot, confirmed exited, and just retained out
+    // (closing its only handle) would be re-opened from the stale list --
+    // on a released pid `WindowsTreeProcess::open` fails and the `?`
+    // propagates out of `windows_capture_tree` before any `terminate()`
+    // runs, which is the exact outcome this whole function exists to avoid.
+    //
+    // There is no Windows runtime on the box this was written on, and the
+    // crate cannot be cross-compiled there (`libsqlite3-sys` wants
+    // `x86_64-w64-mingw32-gcc`), so this could not be run locally; the
+    // "Windows core CLI build and smoke" CI job is the only execution
+    // proof. The underlying defect is a narrow OS-scheduling race (the
+    // child must exit between this pass's process-table snapshot and the
+    // liveness check a few lines later) that cannot be landed on purpose
+    // from a test by timing alone. `windows_capture_tree`'s per-pass test
+    // hook closes that gap deterministically: it fires once `pids` for a
+    // pass is built (the same data the production race needs), and kills
+    // the fixture child synchronously at that exact point, so the pid is
+    // guaranteed present in this pass's `pids` *and* confirmed exited by
+    // the time the gone/retain/re-add sequence that follows actually runs
+    // -- landing the same sequence finding A1 describes without depending
+    // on real-world timing. The hook is `#[cfg(test)]`-only and absent
+    // from every non-test build.
+    //
+    // Pass 0 is skipped on purpose: `processes` starts empty, so pass 0
+    // only ever freshly opens pids for the first time (nothing has been
+    // retained yet to resurrect). The re-add-after-retain path this finding
+    // is about only exists from pass 1 onward, once the child is already a
+    // captured `WindowsTreeProcess` holding its own handle.
+    //
+    // The assertion itself does not rely on `OpenProcess` actually failing
+    // on the resurrected pid: Windows does not forbid opening a fresh
+    // handle to an already-exited-but-not-yet-recycled process (that is
+    // the whole reason the pid can't be reused yet), so whether the real
+    // syscall succeeds or fails here is an OS allocator detail no test
+    // can control, and a successful-but-wasted reopen converges to the
+    // same `TreeKillReport` as the fix. The deterministic, OS-independent
+    // signal for criterion 1 is whether the re-add loop *attempts* to
+    // open the gone pid at all -- a second `#[cfg(test)]`-only hook
+    // records every pid passed to `WindowsTreeProcess::open` from that
+    // loop, and the test asserts the gone pid is opened exactly once
+    // (its original pass-0 capture) for the whole run.
+    #[cfg(windows)]
+    #[test]
+    fn windows_tree_kill_does_not_resurrect_a_pid_confirmed_gone_mid_pass() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut root = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "platform::tests::windows_tree_fixture",
+                "--ignored",
+            ])
+            .env("ARCHDUCTOR_WINDOWS_TREE_ROLE", "root")
+            .env("ARCHDUCTOR_WINDOWS_TREE_DIR", directory.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let child_pid = loop {
+            if directory.path().join("ready").exists() {
+                if let Ok(pid) = std::fs::read_to_string(directory.path().join("child")) {
+                    if let Ok(pid) = pid.parse::<u32>() {
+                        break pid;
+                    }
+                }
+            }
+            assert!(Instant::now() < deadline, "fixture did not become ready");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let root_pid = root.id();
+
+        // Reopen-count signal (the RED/GREEN discriminator for criterion
+        // 1): whether the real `OpenProcess` call on an exited-but-not-
+        // yet-recycled pid happens to succeed or fail is an OS pid-
+        // allocator detail no test can control -- Windows does not
+        // forbid opening a fresh handle to an already-exited process, so
+        // asserting on `report` alone cannot reliably distinguish the bug
+        // from the fix. Counting how many times the re-add loop *attempts*
+        // to open `child_pid` is the direct, deterministic signal: without
+        // the fix it is opened once in pass 0 and resurrected a second
+        // time in the pass where it is confirmed gone; with the fix it is
+        // opened exactly once, ever.
+        let child_reopens = Arc::new(AtomicUsize::new(0));
+        let child_reopens_hook = child_reopens.clone();
+        set_windows_capture_tree_reopen_hook(move |pid| {
+            if pid == child_pid {
+                child_reopens_hook.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        let killed = Arc::new(AtomicBool::new(false));
+        let killed_hook = killed.clone();
+        set_windows_capture_tree_pass_hook(move |pass, pids| {
+            if pass >= 1 && pids.contains(&child_pid) && !killed_hook.swap(true, Ordering::SeqCst) {
+                let status = Command::new("taskkill")
+                    .args(["/F", "/PID", &child_pid.to_string()])
+                    .status();
+                assert!(
+                    matches!(status, Ok(s) if s.success()),
+                    "failed to kill fixture child {child_pid}: {status:?}"
+                );
+                // `taskkill` returning success only means the termination
+                // request was accepted, not that the OS has finished
+                // tearing the process down. The production code's own
+                // liveness check (on the handle it already holds from an
+                // earlier pass) runs a few lines after this hook returns;
+                // for the race this test exists to land, that check must
+                // see the process as dead on THIS pass, not a later one.
+                // Opening a second, independent handle here and polling it
+                // confirms the OS-level exit before we hand control back --
+                // the production handle stays valid throughout (it is not
+                // dropped until `retain` runs, after this hook returns), so
+                // this probe cannot race the pid being recycled underneath
+                // it; it is only waiting out `taskkill`'s own asynchrony.
+                let confirm_deadline = Instant::now() + Duration::from_secs(5);
+                loop {
+                    let dead = match WindowsTreeProcess::open(child_pid, 0) {
+                        Ok(probe) => !probe.alive().unwrap_or(true),
+                        Err(_) => true,
+                    };
+                    if dead {
+                        break;
+                    }
+                    assert!(
+                        Instant::now() < confirm_deadline,
+                        "fixture child {child_pid} did not die after taskkill"
+                    );
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        });
+
+        let report = kill_process_tree(root_pid, Duration::from_secs(2));
+        clear_windows_capture_tree_pass_hook();
+        clear_windows_capture_tree_reopen_hook();
+
+        drop(root.stdin.take());
+        let wait_deadline = Instant::now() + Duration::from_secs(2);
+        while root.try_wait().unwrap().is_none() && Instant::now() < wait_deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if root.try_wait().unwrap().is_none() {
+            let _ = root.kill();
+        }
+        let _ = root.wait();
+
+        assert!(
+            killed.load(Ordering::SeqCst),
+            "hook never fired; test did not exercise the retain+re-add pass"
+        );
+        // Criterion 1, direct signal: the pid confirmed gone mid-pass must
+        // never be handed to `WindowsTreeProcess::open` a second time. It
+        // is opened exactly once -- the original pass-0 capture -- for the
+        // whole run.
+        assert_eq!(
+            child_reopens.load(Ordering::SeqCst),
+            1,
+            "child pid {child_pid} was re-opened in the re-add loop after being \
+             confirmed gone; it must be skipped, not resurrected"
+        );
+        // Sanity check on the externally observable outcome: root is still
+        // signalled and nothing survives, exactly as before the fix (the
+        // report shape does not by itself distinguish RED from GREEN here,
+        // since a successful-but-wasted reopen of an already-exited pid
+        // still converges to the same report -- see the reopen-count
+        // assertion above for that).
+        assert!(report.signalled.contains(&root_pid), "{report:?}");
+        assert!(report.survivors.is_empty(), "{report:?}");
     }
 
     #[cfg(unix)]
