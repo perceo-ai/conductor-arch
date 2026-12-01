@@ -171,6 +171,42 @@ const ARCHCAR_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 const ARCHCAR_STARTUP_ATTEMPTS: usize = 20;
 const ARCHCAR_STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const ARCHCAR_VALIDATION_CACHE_TTL: Duration = Duration::from_secs(2);
+/// How long a client waits for an installed service to come back (say, from
+/// `launchctl kickstart -k` or an app update) before giving up. launchd
+/// throttles restarts to one every couple of seconds, so this covers several.
+const ARCHCAR_SERVICE_WAIT_TIMEOUT: Duration = Duration::from_secs(20);
+const ARCHCAR_SERVICE_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Call `attempt` every `interval` until it yields a value or `timeout` has
+/// passed. Always tries at least once.
+fn poll_until<T>(
+    timeout: Duration,
+    interval: Duration,
+    mut attempt: impl FnMut() -> Option<T>,
+) -> Option<T> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(value) = attempt() {
+            return Some(value);
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return None;
+        }
+        thread::sleep(interval.min(deadline - now));
+    }
+}
+
+fn service_not_ready_message(unit: &Path, endpoint: &Path, waited: Duration) -> String {
+    format!(
+        "the archcar background service ({}) is installed but did not accept connections at {} \
+         within {}s. Not starting a separate daemon, because it would take the socket away from \
+         the service. Check it with `archductor service status`.",
+        unit.display(),
+        endpoint.display(),
+        waited.as_secs()
+    )
+}
 
 #[derive(Clone)]
 pub struct ArchcarClient {
@@ -387,6 +423,11 @@ impl ArchcarClient {
             Err(ConnectFailure::Unresponsive(err)) => return Err(err),
             Err(ConnectFailure::Dead(err)) => err,
         };
+        // A service manager owns this endpoint: wait for it instead of racing
+        // it with a daemon of our own (see `installed_service_for_endpoint`).
+        if let Some(unit) = crate::service::installed_service_for_endpoint(&self.endpoint_path) {
+            return self.wait_for_service(&unit, first_err);
+        }
         warn!(
             endpoint = %self.endpoint_path.display(),
             error = %first_err,
@@ -408,6 +449,36 @@ impl ArchcarClient {
             }
         }
         Err(first_err).with_context(|| format!("connect archcar {}", self.endpoint_path.display()))
+    }
+
+    /// Wait for the service-managed daemon to accept connections, without ever
+    /// starting one of our own.
+    fn wait_for_service(&self, unit: &Path, first_err: anyhow::Error) -> Result<ArchcarStream> {
+        warn!(
+            endpoint = %self.endpoint_path.display(),
+            unit = %unit.display(),
+            error = %first_err,
+            "archcar endpoint has no listener; waiting for the archcar service instead of spawning a sidecar"
+        );
+        let mut last_err = first_err;
+        let connected = poll_until(
+            ARCHCAR_SERVICE_WAIT_TIMEOUT,
+            ARCHCAR_SERVICE_POLL_INTERVAL,
+            || match self.connect_validated() {
+                Ok(stream) => Some(stream),
+                Err(err) => {
+                    last_err = err;
+                    None
+                }
+            },
+        );
+        connected.ok_or_else(|| {
+            last_err.context(service_not_ready_message(
+                unit,
+                &self.endpoint_path,
+                ARCHCAR_SERVICE_WAIT_TIMEOUT,
+            ))
+        })
     }
 
     /// Open the transport for a non-local endpoint.
@@ -780,6 +851,53 @@ mod tests {
         mpsc, Arc, Mutex,
     };
     use std::time::Duration;
+
+    #[test]
+    fn poll_until_returns_as_soon_as_an_attempt_succeeds() {
+        let mut calls = 0;
+        let found = super::poll_until(Duration::from_secs(5), Duration::from_millis(1), || {
+            calls += 1;
+            (calls == 3).then_some(calls)
+        });
+        assert_eq!(found, Some(3));
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn poll_until_gives_up_at_the_deadline_after_trying_at_least_once() {
+        let mut calls = 0;
+        let started = std::time::Instant::now();
+        let found: Option<()> =
+            super::poll_until(Duration::from_millis(60), Duration::from_millis(10), || {
+                calls += 1;
+                None
+            });
+        assert_eq!(found, None);
+        assert!(calls >= 2, "polled only {calls} times");
+        assert!(started.elapsed() >= Duration::from_millis(60));
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        let mut once = 0;
+        let found: Option<()> = super::poll_until(Duration::ZERO, Duration::from_secs(1), || {
+            once += 1;
+            None
+        });
+        assert_eq!((found, once), (None, 1));
+    }
+
+    #[test]
+    fn service_not_ready_message_points_at_service_status() {
+        let message = super::service_not_ready_message(
+            std::path::Path::new(
+                "/Users/u/Library/LaunchAgents/ai.perceo.archductor.archcar.plist",
+            ),
+            std::path::Path::new("/Users/u/.local/state/archductor/archcar.sock"),
+            Duration::from_secs(20),
+        );
+        assert!(message.contains("archductor service status"), "{message}");
+        assert!(message.contains("within 20s"), "{message}");
+        assert!(message.contains("archcar.sock"), "{message}");
+    }
 
     #[test]
     fn client_rpc_log_payload_redacts_sensitive_values_when_payload_logging_is_enabled() {

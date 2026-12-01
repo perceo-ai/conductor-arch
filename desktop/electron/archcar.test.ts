@@ -7,6 +7,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ArchcarBridge,
   endpointPath,
+  serviceEndpointPath,
+  serviceNotReadyError,
+  serviceOwnsEndpoint,
+  serviceUnitPath,
   remoteHandlerBlock,
   parseClients,
   upsertClient,
@@ -214,6 +218,40 @@ describe("endpointPath", () => {
     expect(endpointPath()).toMatch(
       new RegExp(`^${escapeRegExp(path.join(os.tmpdir(), "archductor"))}/archcar-[0-9a-f]{16}\\.sock$`),
     );
+  });
+});
+
+describe("installed background service", () => {
+  it("names the unit archductor installs on each platform", () => {
+    expect(serviceUnitPath("darwin", "/Users/u")).toBe(
+      "/Users/u/Library/LaunchAgents/ai.perceo.archductor.archcar.plist",
+    );
+    expect(serviceUnitPath("linux", "/home/u")).toBe(
+      "/home/u/.config/systemd/user/archductor-archcar.service",
+    );
+    expect(serviceUnitPath("win32", "C:\\Users\\u")).toBeNull();
+  });
+
+  it("serves the HOME-derived endpoint whatever XDG_STATE_HOME says", () => {
+    expect(serviceEndpointPath("/Users/u")).toBe("/Users/u/.local/state/archductor/archcar.sock");
+  });
+
+  it("waits for the service only when it is installed and owns this endpoint", () => {
+    const unit = "/Users/u/Library/LaunchAgents/ai.perceo.archductor.archcar.plist";
+    const own = "/Users/u/.local/state/archductor/archcar.sock";
+    expect(serviceOwnsEndpoint(own, unit, true, own)).toBe(true);
+    // No service installed: keep spawning.
+    expect(serviceOwnsEndpoint(own, unit, false, own)).toBe(false);
+    // A dev instance on its own state dir.
+    expect(serviceOwnsEndpoint("/tmp/dev/archcar.sock", unit, true, own)).toBe(false);
+    // No supported service manager.
+    expect(serviceOwnsEndpoint(own, null, true, own)).toBe(false);
+  });
+
+  it("tells the user to check the service rather than spawning", () => {
+    const err = serviceNotReadyError("/u/unit.plist", "/u/archcar.sock", 20_000);
+    expect(err.message).toContain("archductor service status");
+    expect(err.message).toContain("within 20s");
   });
 });
 
