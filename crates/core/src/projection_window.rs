@@ -7,10 +7,16 @@
 //! and extends it when the reader scrolls back, so shipping every row made the
 //! transfer the length of the history.
 //!
-//! Measured on a real 19,260-item thread: one `GetChatProjection` was 38MB and
-//! 39 seconds, and the desktop fires it on every refresh tick of a streaming
-//! turn. Windowing is what makes a long chat's cost its window rather than its
-//! length.
+//! An early uncontrolled run on a real 19,260-item thread measured one
+//! `GetChatProjection` at 38MB and 39 seconds; a later controlled run on a
+//! 3,253-row projection measured 1,781 ms for the same unwindowed request
+//! (see PR #284's Validation). The two runs differ in row count and
+//! environment, so neither figure bounds any given thread's cost — and the
+//! desktop still fires this request on every refresh tick of a streaming
+//! turn. Windowing aims to make a long chat's transfer cost track its window
+//! rather than its full length, but the server still processes the whole
+//! projection before selecting the tail, so the measured gain here is on
+//! transfer size more than server latency.
 //!
 //! The window counts *top-level* rows, the same unit the client windows by, and
 //! always carries a kept row's nested rows with it. A subagent's rows name the
