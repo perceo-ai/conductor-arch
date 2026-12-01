@@ -334,16 +334,37 @@ pub struct ProviderProjectionItemSignature {
 }
 
 pub fn provider_projection_from_records(records: &[ProviderEventRecord]) -> ProviderProjection {
-    let turn_durations = provider_turn_durations(records);
-    render_provider_event_projection(
+    let items = provider_projection_items_from_records(records.iter(), true);
+    let signature = projection_signature(&items);
+    ProviderProjection { items, signature }
+}
+
+pub(crate) fn provider_chat_projection_from_records(
+    records: &[ProviderEventRecord],
+) -> Vec<ProviderProjectionItem> {
+    provider_projection_items_from_records(records.iter(), false)
+}
+
+pub(crate) fn provider_chat_projection_from_iter<'a>(
+    records: impl Iterator<Item = &'a ProviderEventRecord> + Clone,
+) -> Vec<ProviderProjectionItem> {
+    provider_projection_items_from_records(records, false)
+}
+
+fn provider_projection_items_from_records<'a>(
+    records: impl Iterator<Item = &'a ProviderEventRecord> + Clone,
+    include_raw_payload: bool,
+) -> Vec<ProviderProjectionItem> {
+    let turn_durations = provider_turn_durations(records.clone());
+    render_provider_event_projection_items(
         records
-            .iter()
             .map(|record| {
                 provider_projection_event_from_record(
                     record,
                     turn_durations
                         .get(&provider_projection_canonical_id(record))
                         .copied(),
+                    include_raw_payload,
                 )
             })
             .collect(),
@@ -353,6 +374,14 @@ pub fn provider_projection_from_records(records: &[ProviderEventRecord]) -> Prov
 pub fn render_provider_event_projection(
     events: Vec<ProviderProjectionEvent>,
 ) -> ProviderProjection {
+    let items = render_provider_event_projection_items(events);
+    let signature = projection_signature(&items);
+    ProviderProjection { items, signature }
+}
+
+fn render_provider_event_projection_items(
+    events: Vec<ProviderProjectionEvent>,
+) -> Vec<ProviderProjectionItem> {
     let mut events = events;
     events.sort_by(|left, right| {
         left.sequence
@@ -407,9 +436,7 @@ pub fn render_provider_event_projection(
             .cmp(&right.sequence)
             .then_with(|| left.id.cmp(&right.id))
     });
-    let signature = projection_signature(&items);
-
-    ProviderProjection { items, signature }
+    items
 }
 
 /// Fold a background subagent's task card into the `Agent` card that started it.
@@ -575,10 +602,12 @@ pub fn provider_projection_item_text(item: &ProviderProjectionItem) -> String {
 fn provider_projection_event_from_record(
     record: &ProviderEventRecord,
     turn_duration_ms: Option<u64>,
+    include_raw_payload: bool,
 ) -> ProviderProjectionEvent {
     let category = provider_projection_category(record.kind, record.provider_subtype.as_deref());
-    let raw_payload =
-        provider_projection_category_uses_raw_payload(category).then(|| record.raw_json.clone());
+    let raw_payload = (include_raw_payload
+        && provider_projection_category_uses_raw_payload(category))
+    .then(|| record.raw_json.clone());
     let body = provider_projection_record_body(record, turn_duration_ms);
     let background_agent =
         record.provider_subtype.as_deref() == Some(BACKGROUND_AGENT_TASK_SUBTYPE);
@@ -661,11 +690,12 @@ fn provider_projection_record_body(
         .to_owned()
 }
 
-fn provider_turn_durations(records: &[ProviderEventRecord]) -> HashMap<String, u64> {
+fn provider_turn_durations<'a>(
+    records: impl Iterator<Item = &'a ProviderEventRecord>,
+) -> HashMap<String, u64> {
     let mut starts = HashMap::<String, u64>::new();
     let mut durations = HashMap::<String, u64>::new();
     let mut turn_records = records
-        .iter()
         .filter(|record| record.kind == ProviderEventKind::Turn)
         .collect::<Vec<_>>();
     turn_records.sort_by(|left, right| provider_projection_record_order(left, right));
@@ -2118,6 +2148,39 @@ mod tests {
     }
 
     #[test]
+    fn server_chat_projection_omits_raw_payload_but_preserves_rendered_fields() {
+        let mut tool = record(
+            ProviderEventKind::Tool,
+            ProviderEventPhase::Started,
+            "tool_call",
+        );
+        tool.raw_json = json!({
+            "api-key": "secret-value",
+            "content": [{"type": "image", "source": {
+                "media_type": "image/png", "data": "YWJjZA=="
+            }}]
+        });
+        let mut complete = tool.clone();
+        complete.phase = ProviderEventPhase::Completed;
+        complete.received_sequence = 2;
+        complete.normalized_payload = json!({"title": "Tool", "body": ""});
+        complete.raw_json = json!({"token": "another-secret"});
+        let records = vec![complete, tool];
+
+        let full = provider_projection_from_records(&records);
+        assert!(full.items[0].raw_payload.is_some());
+        let mut expected = full.items;
+        for item in &mut expected {
+            item.raw_payload = None;
+        }
+        let chat = provider_chat_projection_from_records(&records);
+        assert_eq!(chat, expected);
+        assert_eq!(chat[0].images[0].bytes, 4);
+        assert!(!format!("{chat:?}").contains("secret-value"));
+        assert!(!format!("{chat:?}").contains("another-secret"));
+    }
+
+    #[test]
     fn projection_canonicalizes_parent_item_ids() {
         let mut child = record(
             ProviderEventKind::Tool,
@@ -2223,6 +2286,46 @@ mod tests {
 
     const BACKGROUND_SUBAGENT: &str =
         include_str!("../tests/fixtures/claude_stream/background_subagent.jsonl");
+
+    #[test]
+    fn server_chat_projection_matches_full_projection_for_claude_fixtures() {
+        for native in [
+            BACKGROUND_SUBAGENT,
+            SUBAGENTS_AND_BACKGROUND_TASKS,
+            include_str!("../tests/fixtures/claude_stream/image_read.jsonl"),
+            include_str!("../tests/fixtures/claude_stream/tools_hooks_limits.jsonl"),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let store =
+                crate::provider_events::ProviderEventStore::new(temp.path().join("state.db"));
+            let mut records = Vec::new();
+            for (sequence, event) in parse_claude_stream_json_lines(native)
+                .unwrap()
+                .into_iter()
+                .enumerate()
+            {
+                let mut draft =
+                    event.into_provider_event_draft(crate::provider_events::ProviderEventContext {
+                        workspace_id: None,
+                        chat_thread_id: None,
+                        process_id: None,
+                        occurred_at_ms: sequence as u64,
+                        schema_version: 1,
+                        adapter_version: "claude-projection-test".to_owned(),
+                    });
+                draft.provider_sequence = Some(sequence as i64);
+                records.push(store.upsert_event(&draft).unwrap());
+            }
+            let mut full = provider_projection_from_records(&records).items;
+            let mut chat = provider_chat_projection_from_records(&records);
+            assert!(chat.iter().all(|item| item.raw_payload.is_none()));
+            for item in full.iter_mut().chain(chat.iter_mut()) {
+                item.raw_payload = None;
+                item.inspectable = false;
+            }
+            assert_eq!(chat, full);
+        }
+    }
 
     const BACKGROUND_AGENT_AND_COMMAND: &str = concat!(
         r#"{"type":"system","subtype":"init","session_id":"sess_bg","uuid":"init_1","cwd":"/w","model":"claude-fixture","tools":["Bash","Agent"],"mcp_servers":[],"plugins":[]}"#,

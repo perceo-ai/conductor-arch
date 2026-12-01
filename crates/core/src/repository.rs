@@ -34,6 +34,22 @@ pub struct RepositoryStore {
     conn: Connection,
 }
 
+pub(crate) fn repository_remote_urls(remotes: &[(&Path, &str)]) -> Vec<Option<String>> {
+    let mut urls = Vec::with_capacity(remotes.len());
+    for batch in remotes.chunks(8) {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = batch
+                .iter()
+                .map(|&(path, name)| {
+                    scope.spawn(move || crate::workspace::repository_remote_url(path, name))
+                })
+                .collect();
+            urls.extend(handles.into_iter().map(|handle| handle.join().unwrap()));
+        });
+    }
+    urls
+}
+
 impl RepositoryStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         if let Some(parent) = path.as_ref().parent() {
@@ -349,6 +365,52 @@ fn timestamp() -> String {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn remote_urls_preserve_order_and_track_changes_across_batches() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo_path = temp.path().join("demo");
+        assert!(Command::new("git")
+            .args(["init", "-q"])
+            .arg(&repo_path)
+            .status()
+            .unwrap()
+            .success());
+        assert!(Command::new("git")
+            .arg("-C")
+            .arg(&repo_path)
+            .args(["remote", "add", "origin", "https://example.invalid/one.git"])
+            .status()
+            .unwrap()
+            .success());
+        let mut inputs = vec![(repo_path.as_path(), "origin"); 9];
+        inputs[4] = (repo_path.as_path(), "missing");
+        let urls = repository_remote_urls(&inputs);
+        assert_eq!(urls.len(), inputs.len());
+        assert_eq!(urls[4], None);
+        assert!(urls
+            .iter()
+            .enumerate()
+            .all(|(index, url)| index == 4
+                || url.as_deref() == Some("https://example.invalid/one.git")));
+
+        assert!(Command::new("git")
+            .arg("-C")
+            .arg(&repo_path)
+            .args([
+                "remote",
+                "set-url",
+                "origin",
+                "https://example.invalid/two.git"
+            ])
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            repository_remote_urls(&inputs)[0].as_deref(),
+            Some("https://example.invalid/two.git")
+        );
+    }
 
     #[test]
     fn add_repository_persists_metadata_and_lists_by_name() {
