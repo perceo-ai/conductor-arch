@@ -2783,14 +2783,7 @@ fn cli_session_direct_send_the_loop_cannot_take_is_queued_and_delivered_by_a_fre
             .contains("Then the second task"),
         "{delivered}"
     );
-    let sessions = WorkspaceStore::open(app_database_path(temp.path()))
-        .unwrap()
-        .list_sessions("berlin")
-        .unwrap();
-    assert!(
-        sessions.iter().any(|session| session.id != failed_session),
-        "a fresh session took over"
-    );
+    wait_for_fresh_session(temp.path(), "berlin", failed_session);
     kill_berlin_session(&app, temp.path());
 }
 
@@ -4523,6 +4516,27 @@ fn create_berlin_workspace(
         format!("{settings_key} = {:?}\n", provider.to_string_lossy()),
     )
     .unwrap();
+}
+
+/// Waits until `workspace` has a session whose id differs from
+/// `failed_session` -- the replacement session row has been inserted --
+/// polling the store directly so the probe adds no daemon round trip. The
+/// insert happens asynchronously on the daemon's session-replacement path, so
+/// this must be a bounded poll rather than a single read taken right after
+/// the provider confirms delivery.
+fn wait_for_fresh_session(root: &Path, workspace: &str, failed_session: i64) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let sessions = WorkspaceStore::open(app_database_path(root))
+            .unwrap()
+            .list_sessions(workspace)
+            .unwrap();
+        if sessions.iter().any(|session| session.id != failed_session) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "a fresh session took over");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Kills `berlin`'s session through the daemon and waits for it to exit.

@@ -1062,26 +1062,49 @@ pub(crate) fn rebuild_thread(db_path: &Path, thread_id: i64) -> Result<Rebuild> 
 
 /// Forget half-finished builds a previous process left behind, so their change
 /// logs stop growing. Writes only when there is something to clear.
+///
+/// `tracking = 1 AND indexed_version IS NULL` also matches a build that is
+/// live right now in this process -- scheduled or running on the worker
+/// below. Clearing one of those mid-flight makes `rebuild_thread` see
+/// `tracking = false` and discard its own work as `Rebuild::Abandoned`, so
+/// the chat stays on the slow fallback until some other build happens to
+/// finish. [`in_flight_thread_ids`] is this process's own record of which
+/// threads are mid-build (queued or running on the worker); only threads
+/// outside that set -- necessarily left behind by an earlier process -- are
+/// cleared here.
 pub(crate) fn clear_abandoned_builds(db_path: &Path) -> Result<()> {
+    let live = in_flight_thread_ids(db_path);
     let mut conn = open(db_path)?;
-    let stale: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM chat_projection_state
-                        WHERE tracking = 1 AND indexed_version IS NULL)",
-        [],
-        |row| row.get(0),
-    )?;
-    if !stale {
+    let stale_ids: Vec<i64> = {
+        let mut stmt = conn.prepare(
+            "SELECT thread_id FROM chat_projection_state
+             WHERE tracking = 1 AND indexed_version IS NULL",
+        )?;
+        let rows = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        rows
+    };
+    let stale_ids: Vec<i64> = stale_ids
+        .into_iter()
+        .filter(|thread_id| !live.contains(thread_id))
+        .collect();
+    if stale_ids.is_empty() {
         return Ok(());
     }
     let tx = crate::storage::begin_write_transaction(&mut conn)?;
-    tx.execute_batch(
-        "DELETE FROM chat_projection_changes WHERE thread_id IN (
-            SELECT thread_id FROM chat_projection_state
-            WHERE tracking = 1 AND indexed_version IS NULL
-         );
-         UPDATE chat_projection_state SET tracking = 0
-         WHERE tracking = 1 AND indexed_version IS NULL;",
-    )?;
+    {
+        let mut delete_changes =
+            tx.prepare_cached("DELETE FROM chat_projection_changes WHERE thread_id = ?1")?;
+        let mut clear_tracking = tx.prepare_cached(
+            "UPDATE chat_projection_state SET tracking = 0
+             WHERE thread_id = ?1 AND tracking = 1 AND indexed_version IS NULL",
+        )?;
+        for thread_id in &stale_ids {
+            delete_changes.execute(params![thread_id])?;
+            clear_tracking.execute(params![thread_id])?;
+        }
+    }
     tx.commit()?;
     Ok(())
 }
@@ -1100,6 +1123,26 @@ struct Queue {
 fn queue() -> &'static (Mutex<Queue>, Condvar) {
     static QUEUE: OnceLock<(Mutex<Queue>, Condvar)> = OnceLock::new();
     QUEUE.get_or_init(|| (Mutex::new(Queue::default()), Condvar::new()))
+}
+
+/// Threads of `db_path` that this process has mid-build right now: queued
+/// for the worker or popped off the queue and currently running
+/// [`rebuild_thread`]. An entry stays in `Queue::queued` for exactly that
+/// whole span -- [`schedule_rebuild`] inserts it before the worker ever sees
+/// it, and the worker only removes it after `rebuild_thread` returns -- so
+/// this is a precise, cheap (no SQLite) answer to "is this thread's build
+/// mine right now".
+fn in_flight_thread_ids(db_path: &Path) -> HashSet<i64> {
+    let (lock, _ready) = queue();
+    let Ok(queue) = lock.lock() else {
+        return HashSet::new();
+    };
+    queue
+        .queued
+        .iter()
+        .filter(|(path, _)| path == db_path)
+        .map(|(_, thread_id)| *thread_id)
+        .collect()
 }
 
 /// Queue a thread for the background worker. Never blocks on SQLite.

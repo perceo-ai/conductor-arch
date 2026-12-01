@@ -6835,9 +6835,15 @@ fn ensure_default_session(
             ),
         };
     }
-    stop_failed_sessions(state, |snapshot| {
+    if let Err(message) = stop_failed_sessions(state, |snapshot| {
         snapshot.workspace == workspace && snapshot.kind == kind
-    });
+    }) {
+        return ArchcarResponse::Error {
+            message: format!(
+                "could not replace a failed session before ensuring a default session: {message}"
+            ),
+        };
+    }
     let mut guard = state.lock().unwrap();
     if let Some((session_id, thread_id, pid, ready)) = guard
         .sessions
@@ -6972,11 +6978,27 @@ fn default_queue_key(workspace: &str, kind: SessionKind) -> String {
 /// goes on to spawn a working one -- so neither the caller nor a client
 /// waiting for "the running session" can pick the failed one up again.
 ///
+/// Returns `Err` if a stop could not be confirmed -- `kill_session` itself
+/// errored (timeout, an unconfirmed kill after the loop accepted it,
+/// unreadable state) or it reports processes that survived the signal.
+/// Either way the old agent or its tools may still be running, so the caller
+/// must not spawn a replacement into the same chat: two agents editing the
+/// same files is worse than answering "still busy".
+///
+/// The one `kill_session` error this does *not* treat as unconfirmed is "no
+/// live session loop": that means the loop had already exited -- and with
+/// it, whatever was driving the old process -- before this ever tried to
+/// signal it, so there is nothing left here to race a replacement against.
+/// `kill_session` still reports that case as an error for its other caller,
+/// an explicit user-driven `archcar kill`, where "nothing was signalled"
+/// deserves to be surfaced; replacing a failed session has no such request
+/// to fail.
+///
 /// Takes the state lock itself; call it without holding the lock.
 fn stop_failed_sessions(
     state: &Arc<Mutex<ServerState>>,
     matches: impl Fn(&crate::archcar::session::SessionSnapshot) -> bool,
-) {
+) -> Result<(), String> {
     let failed = {
         let guard = state.lock().unwrap();
         guard
@@ -6993,10 +7015,32 @@ fn stop_failed_sessions(
     };
     for session_id in failed {
         warn!(session_id, "archcar is replacing a failed session");
-        if let ArchcarResponse::Error { message } = kill_session(state, session_id) {
-            warn!(session_id, %message, "archcar could not stop a failed session");
+        match kill_session(state, session_id) {
+            ArchcarResponse::Error { message } if message.contains("no live session loop") => {
+                warn!(
+                    session_id,
+                    %message,
+                    "failed session's loop had already exited; treating its stop as confirmed"
+                );
+            }
+            ArchcarResponse::Error { message } => {
+                warn!(session_id, %message, "archcar could not stop a failed session");
+                return Err(format!(
+                    "could not stop failed session {session_id} before replacing it: {message}"
+                ));
+            }
+            ArchcarResponse::SessionKilled { survivors, .. } if !survivors.is_empty() => {
+                let message = format!(
+                    "session {session_id} left {} process(es) running after the stop signal: {survivors:?}",
+                    survivors.len()
+                );
+                warn!(session_id, %message, "archcar could not confirm a failed session fully stopped");
+                return Err(message);
+            }
+            _ => {}
         }
     }
+    Ok(())
 }
 
 fn ensure_chat_thread_session(
@@ -7014,9 +7058,15 @@ fn ensure_chat_thread_session(
             ),
         };
     }
-    stop_failed_sessions(state, |snapshot| {
+    if let Err(message) = stop_failed_sessions(state, |snapshot| {
         snapshot.workspace == workspace && snapshot.kind == kind && snapshot.thread_id == thread_id
-    });
+    }) {
+        return ArchcarResponse::Error {
+            message: format!(
+                "could not replace a failed session before ensuring a chat thread session: {message}"
+            ),
+        };
+    }
     let mut guard = state.lock().unwrap();
     let db_path = guard.db_path.clone();
     let logs_dir = guard.logs_dir.clone();
@@ -11729,8 +11779,13 @@ exit 1
         );
     }
 
+    /// A replacement must not start while the old session's stop is
+    /// unconfirmed: if `kill_session` itself errors (as it does here,
+    /// standing in for a timeout or an unreadable process-tree state), the
+    /// old agent or its tools may still be running, so a second one must not
+    /// be let loose on the same chat.
     #[test]
-    fn ensure_chat_thread_session_replaces_a_failed_session() {
+    fn ensure_chat_thread_session_refuses_to_replace_a_session_whose_stop_failed() {
         let temp = tempfile::tempdir().unwrap();
         let repo_path = init_repo(temp.path().join("demo"));
         let db_path = temp.path().join("state.db");
@@ -11771,7 +11826,7 @@ exit 1
             turns: Default::default(),
         };
         let (command_tx, command_rx) = mpsc::channel();
-        // Stands in for the session loop: answers the stop.
+        // Stands in for the session loop: answers the stop with a failure.
         let killed = std::thread::spawn(move || match command_rx.recv() {
             Ok(crate::archcar::session::SessionCommand::Kill(Some(reply))) => {
                 let _ = reply.send(Err("stopped by the test".to_owned()));
@@ -11813,14 +11868,136 @@ exit 1
             crate::workspace::SessionHarnessOptions::default(),
         );
 
-        assert_eq!(
-            response,
-            ArchcarResponse::SessionSpawnQueued {
-                workspace: "berlin".to_owned(),
-                kind: SessionKind::CODEX,
+        match response {
+            ArchcarResponse::Error { message } => {
+                assert!(
+                    message.contains("stopped by the test"),
+                    "expected the stop failure to surface in the error: {message}"
+                );
             }
+            other => {
+                panic!("expected the unconfirmed stop to block the replacement, got {other:?}")
+            }
+        }
+        // The failed session was not handed a replacement: the state still
+        // shows exactly the one (still-failed) session, nothing spawned.
+        assert_eq!(state.lock().unwrap().sessions.len(), 1);
+        // The mock loop did receive the kill request before answering it
+        // with a failure -- confirming this is the "stop failed" path, not
+        // some unrelated error.
+        assert!(killed.join().unwrap());
+    }
+
+    /// A stop that signals the agent but cannot confirm every process in its
+    /// tree exited is reported by `kill_session` as `SessionKilled` with a
+    /// non-empty `survivors` list -- it is not an `Error`. `stop_failed_sessions`
+    /// must treat that the same as an outright kill failure: the old agent or
+    /// its tools may still be running, so `ensure_default_session` must not
+    /// spawn a second one into the same workspace.
+    #[test]
+    fn ensure_default_session_refuses_to_replace_a_session_with_surviving_processes() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo_path = init_repo(temp.path().join("demo"));
+        let db_path = temp.path().join("state.db");
+        let workspace_parent = temp.path().join("workspaces/demo");
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo_path,
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(workspace_parent),
+            })
+            .unwrap();
+        let store = WorkspaceStore::open(&db_path).unwrap();
+        store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        let thread = store
+            .create_chat_thread("berlin", "codex", "Codex Chat", None)
+            .unwrap();
+        let snapshot = crate::archcar::session::SessionSnapshot {
+            session_id: 9,
+            thread_id: thread.id,
+            workspace: "berlin".to_owned(),
+            kind: SessionKind::CODEX,
+            pid: 12345,
+            status: crate::workspace::ProcessStatus::Running,
+            runtime_state: crate::session_state::AgentSessionState::Failed,
+            ready: true,
+            capabilities: None,
+            screen: String::new(),
+            turns: Default::default(),
+        };
+        let (command_tx, command_rx) = mpsc::channel();
+        // Stands in for the session loop: the signal went out, but one child
+        // process never confirmed its exit.
+        let killed = std::thread::spawn(move || match command_rx.recv() {
+            Ok(crate::archcar::session::SessionCommand::Kill(Some(reply))) => {
+                let _ = reply.send(Ok(crate::archcar::session::SessionKillOutcome {
+                    pid: 12345,
+                    exit_code: None,
+                    tree: crate::platform::TreeKillReport {
+                        signalled: vec![12345],
+                        survivors: vec![12346],
+                        forced: true,
+                    },
+                }));
+                true
+            }
+            _ => false,
+        });
+        let mut sessions = HashMap::new();
+        sessions.insert(
+            snapshot.session_id,
+            crate::archcar::session::SessionHandle {
+                snapshot: Arc::new(Mutex::new(snapshot)),
+                command_tx,
+            },
         );
-        // The failed session is stopped rather than handed back.
+        let state = Arc::new(Mutex::new(ServerState {
+            db_path,
+            logs_dir: temp.path().join("logs"),
+            shutting_down: false,
+            spawning_pids: HashSet::new(),
+            queued_defaults: HashSet::new(),
+            queued_threads: HashSet::new(),
+            draining_threads: HashSet::new(),
+            drain_reruns: HashSet::new(),
+            sessions,
+            subscribers: Vec::new(),
+            remote_listen: None,
+            git_facts: Arc::new(GitFactCache::default()),
+            attention_cache: None,
+            attention_generation: 0,
+            attention_sweep: None,
+        }));
+
+        let response = ensure_default_session(
+            &state,
+            "berlin".to_owned(),
+            SessionKind::CODEX,
+            crate::workspace::SessionHarnessOptions::default(),
+        );
+
+        match response {
+            ArchcarResponse::Error { message } => {
+                assert!(
+                    message.contains("12346"),
+                    "expected the surviving pid to surface in the error: {message}"
+                );
+            }
+            other => {
+                panic!("expected the unconfirmed survivors to block the replacement, got {other:?}")
+            }
+        }
+        assert_eq!(state.lock().unwrap().sessions.len(), 1);
         assert!(killed.join().unwrap());
     }
 

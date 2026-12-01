@@ -3249,9 +3249,19 @@ fn run_codex_app_server_session_loop(
                                     &started,
                                     queued_handoff.as_ref(),
                                     &kind,
-                                    visible_input.as_deref().unwrap_or(&input),
+                                    &input,
+                                    visible_input.as_deref(),
                                 );
                                 requeue_failed_queued_handoff(&db_path, &event_tx, queued_handoff);
+                                // Flip the in-memory state before acking the
+                                // client: the ack is this direct send's only
+                                // signal to the caller, and a caller that
+                                // acts on it immediately (the next send,
+                                // replacing this session) must already see
+                                // `Failed` -- not race this loop's own mark
+                                // of it. The durable bookkeeping below can
+                                // still follow the ack.
+                                mark_snapshot_failed_now(&snapshot);
                                 answer_input_write(
                                     &ack,
                                     if requeued {
@@ -3326,9 +3336,11 @@ fn run_codex_app_server_session_loop(
                             &started,
                             queued_handoff.as_ref(),
                             &kind,
-                            &persisted_input,
+                            &input,
+                            visible_input.as_deref(),
                         );
                         requeue_failed_queued_handoff(&db_path, &event_tx, queued_handoff);
+                        mark_snapshot_failed_now(&snapshot);
                         answer_input_write(
                             &ack,
                             if requeued {
@@ -3398,9 +3410,11 @@ fn run_codex_app_server_session_loop(
                             &started,
                             queued_handoff.as_ref(),
                             &kind,
-                            &persisted_input,
+                            &input,
+                            visible_input.as_deref(),
                         );
                         requeue_failed_queued_handoff(&db_path, &event_tx, queued_handoff);
+                        mark_snapshot_failed_now(&snapshot);
                         answer_input_write(
                             &ack,
                             if requeued {
@@ -3768,9 +3782,11 @@ fn run_claude_stream_session_loop(
                             &started,
                             queued_handoff.as_ref(),
                             &kind,
-                            &persisted_input,
+                            &input,
+                            visible_input.as_deref(),
                         );
                         requeue_failed_queued_handoff(&db_path, &event_tx, queued_handoff);
+                        mark_snapshot_failed_now(&snapshot);
                         answer_input_write(
                             &ack,
                             if requeued {
@@ -4351,9 +4367,11 @@ fn run_acp_session_loop(
                             &started,
                             queued_handoff.as_ref(),
                             &kind,
-                            &persisted_input,
+                            &input,
+                            visible_input.as_deref(),
                         );
                         requeue_failed_queued_handoff(&db_path, &event_tx, queued_handoff);
+                        mark_snapshot_failed_now(&snapshot);
                         answer_input_write(
                             &ack,
                             if requeued {
@@ -5069,15 +5087,33 @@ fn save_interaction_plan(
 
 /// The provider asked the human something and is holding its turn until it is
 /// answered. Distinct from "busy": the agent is not working, it is waiting.
+///
+/// A no-op once the session is `Failed`: a harness effect reporting the
+/// provider's own turn state races a direct send's own failure handling
+/// (preparing or persisting the input, never reaching the provider), and
+/// without this guard it clobbers `mark_provider_session_failed`'s mark
+/// moments after it lands -- the provider has no idea the daemon-side send
+/// never reached it, so it keeps right on reporting states as if nothing
+/// happened. `Failed` is terminal until a replacement session is spawned;
+/// nothing the old provider connection reports can walk it back.
 fn mark_snapshot_awaiting_input(snapshot: &Arc<Mutex<SessionSnapshot>>) {
     if let Ok(mut state) = snapshot.lock() {
+        if state.runtime_state == AgentSessionState::Failed {
+            return;
+        }
         state.ready = false;
         state.runtime_state = AgentSessionState::WaitingForInput;
     }
 }
 
+/// Same guard as [`mark_snapshot_awaiting_input`], and for the same reason:
+/// a stray "ready" from the provider must not revive a session this loop has
+/// already given up on.
 fn mark_snapshot_ready(snapshot: &Arc<Mutex<SessionSnapshot>>) {
     if let Ok(mut state) = snapshot.lock() {
+        if state.runtime_state == AgentSessionState::Failed {
+            return;
+        }
         state.ready = true;
         state.runtime_state = AgentSessionState::WaitingForInput;
     }
@@ -5641,7 +5677,8 @@ fn requeue_failed_direct_input(
     started: &SessionSnapshot,
     claimed: Option<&QueuedChatInputRecord>,
     kind: &ArchcarInputKind,
-    text: &str,
+    input: &str,
+    visible_input: Option<&str>,
 ) -> bool {
     // A claimed input is restored by its own claim; replaying both would
     // deliver the message twice.
@@ -5651,8 +5688,8 @@ fn requeue_failed_direct_input(
     let requeued = WorkspaceStore::open_app(db_path).and_then(|store| {
         store.enqueue_chat_input_front(
             started.thread_id,
-            text,
-            Some(text),
+            input,
+            visible_input,
             ArchcarInputKind::User,
             started.kind,
         )
@@ -5704,6 +5741,25 @@ fn requeue_failed_queued_handoff(
             error = %format!("{err:#}"),
             "archcar could not requeue a queued chat input after a failed handoff"
         ),
+    }
+}
+
+/// Flips the in-memory snapshot to `Failed` immediately, ahead of the
+/// durable bookkeeping [`mark_provider_session_failed`] also does.
+///
+/// A direct send's ack (`answer_input_write`) is a caller's only signal that
+/// this session just failed to take its input; a caller that acts on it
+/// right away (the next send, replacing this session) reads this same
+/// in-memory snapshot to decide whether a replacement is needed. Call this
+/// *before* the ack goes out, so that decision never races this loop's own
+/// state update. `mark_provider_session_failed` still runs afterward for the
+/// durable event log and the broadcast -- this only pulls its one most
+/// time-sensitive side effect earlier; setting the same fields twice is
+/// harmless.
+fn mark_snapshot_failed_now(snapshot: &Arc<Mutex<SessionSnapshot>>) {
+    if let Ok(mut state) = snapshot.lock() {
+        state.ready = false;
+        state.runtime_state = AgentSessionState::Failed;
     }
 }
 
@@ -7910,6 +7966,42 @@ mod tests {
             "the exit sweep puts the message back, once"
         );
         assert_eq!(outcome, Ok(InputWriteOutcome::QueuedForNextSession));
+    }
+
+    /// A failed direct send (Codex history prep, Codex persistence/turn
+    /// write, Claude stream write, or ACP prompt write) must requeue the
+    /// original `input` -- Composer's file chips and picked context -- not
+    /// `visible_input`'s shortened display text. Before the fix,
+    /// `requeue_failed_direct_input` only accepted one text and saved it as
+    /// both queue columns, so the replacement session received a message
+    /// stripped of its file references.
+    #[test]
+    fn a_failed_direct_send_requeues_the_original_input_not_the_display_text() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, thread, runtime_store, started) = claude_recovery_fixture(temp.path(), 43992);
+        let (event_tx, _event_rx) = mpsc::channel();
+
+        let requeued = requeue_failed_direct_input(
+            runtime_store.db_path(),
+            &event_tx,
+            &started,
+            None,
+            &ArchcarInputKind::User,
+            "<file:src/main.rs> please fix the parser bug",
+            Some("please fix the parser bug"),
+        );
+
+        assert!(requeued);
+        let queued = store.list_queued_chat_inputs(thread.id).unwrap();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(
+            queued[0].input,
+            "<file:src/main.rs> please fix the parser bug"
+        );
+        assert_eq!(
+            queued[0].visible_input.as_deref(),
+            Some("please fix the parser bug")
+        );
     }
 
     /// Codex refuses a steer in the read that follows its exit. There is no
