@@ -19,10 +19,10 @@ function thread(id: number, updatedAt: string): ArchcarChatThread {
 }
 
 /** What the daemon sends for a workspace: creation order, `id` ascending. See
- * `chat_threads_for_workspace` (crates/core/src/archcar/server.rs:6553),
+ * `chat_threads_for_workspace` (crates/core/src/archcar/server.rs),
  * which re-sorts the store's `ORDER BY updated_at DESC` query to `id`
- * ascending for every client (`ListChatThreads` at server.rs:1579 and the
- * inventory snapshot at server.rs:6605). This is the only order a client
+ * ascending for every client (the `ArchcarRequest::ListChatThreads` arm and
+ * `inventory_snapshot`). This is the only order a client
  * ever receives; the store's own SQL order never reaches the desktop. */
 function asDaemonSends(threads: ArchcarChatThread[]): ArchcarChatThread[] {
   return [...threads].sort((left, right) => left.id - right.id);
@@ -35,7 +35,7 @@ describe("threadsStore.addThread ordering", () => {
     // Two existing tabs, as the daemon sends them: id-ascending, regardless of
     // which was touched more recently (thread 2 here was touched after thread
     // 3, which is exactly the case the server-side re-sort exists to
-    // neutralise — see server.rs:6546-6552's own doc comment on why tabs must
+    // neutralise — see `chat_threads_for_workspace`'s own doc comment on why tabs must
     // not move under the pointer as an agent writes to them).
     const existing = [thread(3, "2026-11-30T00:00:00Z"), thread(2, "2026-11-30T00:05:00Z")];
     threadsStore.setThreads("demo", asDaemonSends(existing));

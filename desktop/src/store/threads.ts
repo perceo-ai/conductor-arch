@@ -54,10 +54,10 @@ export const threadsStore = {
     workspaceByThread.set(thread.id, workspace);
     // Append: the client-visible contract is `id` ascending (creation order),
     // not the store's own `ORDER BY updated_at DESC` SQL. The daemon's
-    // `chat_threads_for_workspace` (crates/core/src/archcar/server.rs:6553)
+    // `chat_threads_for_workspace` (crates/core/src/archcar/server.rs)
     // re-sorts that query to `id` ascending before it reaches any client —
-    // both `ListChatThreads` (server.rs:1579) and the inventory snapshot
-    // (server.rs:6605) go through it, and the desktop applies the result
+    // both the `ArchcarRequest::ListChatThreads` arm and `inventory_snapshot`
+    // go through it, and the desktop applies the result
     // verbatim with no client-side re-sort. A just-created thread has the
     // highest id, so it belongs at the far end; prepending disagreed with
     // that order until the next refresh silently reconciled it, which read
