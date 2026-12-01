@@ -1,0 +1,8 @@
+    // Append: the client-facing list is creation order, not recency. The store
+    // query `list_chat_threads` is `ORDER BY updated_at DESC, id DESC`, but
+    // `chat_threads_for_workspace` (crates/core/src/archcar/server.rs) re-sorts
+    // it by `id` ascending before answering a client, so tabs hold still while
+    // an agent streams (PR #252). A just-created thread carries the highest id,
+    // so the server will list it last — appending is what puts it where the
+    // next refresh will keep it.
+    setState("byWorkspace", workspace, [...existing, thread]);
