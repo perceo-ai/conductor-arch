@@ -384,6 +384,25 @@ fn writes_during_a_build_are_replayed_before_it_is_served() {
 }
 
 #[test]
+fn a_request_can_wait_for_a_scheduled_rebuild() {
+    let fixture = fixture();
+    let mut rng = Rng(17);
+    let (mut pool, mut agents) = (Vec::new(), Vec::new());
+    for step in 0..80 {
+        let e = random_event(&mut rng, step, &mut pool, &mut agents);
+        fixture.store.upsert_event(&draft(1, &e)).unwrap();
+    }
+
+    assert!(indexed(&fixture.db, 1, 10).is_none());
+    assert!(schedule_rebuild_and_wait(
+        &fixture.db,
+        1,
+        Duration::from_secs(5)
+    ));
+    assert_matches(&fixture, 1, "waited rebuild");
+}
+
+#[test]
 fn a_fold_chain_falls_back_to_a_full_rebuild() {
     use ProviderEventKind as K;
     use ProviderEventPhase as P;
