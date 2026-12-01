@@ -912,17 +912,18 @@ fn windows_capture_tree(root: u32) -> Result<Vec<WindowsTreeProcess>, String> {
             // to avoid. Skip it: `dropped` (above) keeps this pass from
             // converging on it. A *live* descendant of the exited process
             // is not silently abandoned either — but not because it is
-            // re-added. It stays in `processes` with its captured `ppid`
-            // still pointing at the dropped parent, so once a later pass
-            // finally has nothing added and nothing dropped, the
-            // `!added && !dropped` parent-identity block below cannot
-            // resolve that parent and returns
-            // Err("cannot verify parent of process {pid}"), which
-            // `kill_process_tree`'s error arm turns into
-            // survivors = [root]. Base reached the same fail-closed
-            // outcome by a different route (the descendant falls out of
-            // the next pass's `pids` and trips the membership check), so
-            // nothing observable regresses here.
+            // re-added. It stays in `processes` with its captured `ppid` still
+            // pointing at the dropped parent, but the Err does not come
+            // from the `!added && !dropped` walk below: `dropped` is true
+            // on this pass, so the pass cannot converge, and the NEXT
+            // pass's fresh table no longer lists the dropped parent, so
+            // the descendant is no longer in that pass's `pids` and
+            // `windows_tree_process_gone`'s membership check returns
+            // Err("process {pid} changed during discovery") (or
+            // "... parent changed ..." if the OS re-parented it).
+            // `kill_process_tree`'s error arm turns either into
+            // survivors = [root]. That is the same route and the same
+            // error base took, so nothing observable regresses here.
             if gone.contains(&pid) {
                 continue;
             }
