@@ -1072,8 +1072,18 @@ pub(crate) fn rebuild_thread(db_path: &Path, thread_id: i64) -> Result<Rebuild> 
 /// threads are mid-build (queued or running on the worker); only threads
 /// outside that set -- necessarily left behind by an earlier process -- are
 /// cleared here.
+///
+/// [`in_flight_thread_ids`] is read *after* the `SELECT` below, not before.
+/// Queued-membership brackets the `tracking = 1` write: `schedule_rebuild`
+/// adds a thread to the queue before anything sets its row to `tracking = 1`,
+/// and the worker only removes it once `rebuild_thread` returns. So any row
+/// this `SELECT` can see as stale was already either queued or fully built by
+/// the time the `SELECT` ran -- reading `in_flight_thread_ids` afterward is
+/// guaranteed to still find it queued if it's a build racing this cleanup.
+/// Reading it first left a gap: a build that got queued and wrote its
+/// `tracking = 1` row in between the stale snapshot and the `SELECT` looked
+/// abandoned and was cleared out from under it.
 pub(crate) fn clear_abandoned_builds(db_path: &Path) -> Result<()> {
-    let live = in_flight_thread_ids(db_path);
     let mut conn = open(db_path)?;
     let stale_ids: Vec<i64> = {
         let mut stmt = conn.prepare(
@@ -1085,6 +1095,7 @@ pub(crate) fn clear_abandoned_builds(db_path: &Path) -> Result<()> {
             .collect::<rusqlite::Result<Vec<i64>>>()?;
         rows
     };
+    let live = in_flight_thread_ids(db_path);
     let stale_ids: Vec<i64> = stale_ids
         .into_iter()
         .filter(|thread_id| !live.contains(thread_id))
