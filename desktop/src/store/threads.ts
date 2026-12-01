@@ -52,12 +52,17 @@ export const threadsStore = {
     const existing = state.byWorkspace[workspace] ?? [];
     if (existing.some((candidate) => candidate.id === thread.id)) return;
     workspaceByThread.set(thread.id, workspace);
-    // Prepend: the backend's `list_chat_threads` is `ORDER BY updated_at DESC`,
-    // so the newest thread belongs at the front of the strip. A just-created
-    // thread is the most recently updated one there is — appending put it at
-    // the far end until the next refresh reconciled the list and moved it,
-    // which read as the new tab jumping across the strip on its own.
-    setState("byWorkspace", workspace, [thread, ...existing]);
+    // Append: the client-visible contract is `id` ascending (creation order),
+    // not the store's own `ORDER BY updated_at DESC` SQL. The daemon's
+    // `chat_threads_for_workspace` (crates/core/src/archcar/server.rs:6553)
+    // re-sorts that query to `id` ascending before it reaches any client —
+    // both `ListChatThreads` (server.rs:1579) and the inventory snapshot
+    // (server.rs:6605) go through it, and the desktop applies the result
+    // verbatim with no client-side re-sort. A just-created thread has the
+    // highest id, so it belongs at the far end; prepending disagreed with
+    // that order until the next refresh silently reconciled it, which read
+    // as the new tab jumping across the strip on its own.
+    setState("byWorkspace", workspace, [...existing, thread]);
     recordUpdate(`threads.${workspace}`);
   },
 
