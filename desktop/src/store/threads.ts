@@ -52,7 +52,12 @@ export const threadsStore = {
     const existing = state.byWorkspace[workspace] ?? [];
     if (existing.some((candidate) => candidate.id === thread.id)) return;
     workspaceByThread.set(thread.id, workspace);
-    setState("byWorkspace", workspace, [...existing, thread]);
+    // Prepend: the backend's `list_chat_threads` is `ORDER BY updated_at DESC`,
+    // so the newest thread belongs at the front of the strip. A just-created
+    // thread is the most recently updated one there is — appending put it at
+    // the far end until the next refresh reconciled the list and moved it,
+    // which read as the new tab jumping across the strip on its own.
+    setState("byWorkspace", workspace, [thread, ...existing]);
     recordUpdate(`threads.${workspace}`);
   },
 
