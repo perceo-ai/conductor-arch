@@ -258,9 +258,9 @@ describe("installed background service", () => {
     // XDG_STATE_HOME now agrees with the service, so it waits.
     const unitPath = "/home/u/.config/systemd/user/archductor-archcar.service";
     const client = "/custom/xdg-state/archductor/archcar.sock";
-    expect(serviceOwnsEndpoint(client, unitPath, true, serviceEndpointPath(unit, "/home/u"))).toBe(
-      true,
-    );
+    const serviceEndpoint = serviceEndpointPath(unit, "/home/u");
+    expect(serviceEndpoint).not.toBeNull();
+    expect(serviceOwnsEndpoint(client, unitPath, true, serviceEndpoint!)).toBe(true);
   });
 
   it("serves the XDG_STATE_HOME a launchd plist pins", () => {
@@ -275,6 +275,13 @@ describe("installed background service", () => {
     expect(serviceEndpointPath(plist, "/Users/u")).toBe(
       "/Users/u/state & more <x>/archductor/archcar.sock",
     );
+  });
+
+  it("does not claim a pinned state dir too deep for a direct socket", () => {
+    const deep = `/tmp/${"very-long-path-component".repeat(8)}`;
+    const unit = `Environment=XDG_STATE_HOME="${deep}"\n`;
+    expect(envFromUnit(unit, "XDG_STATE_HOME")).toBe(deep);
+    expect(serviceEndpointPath(unit, "/home/u")).toBeNull();
   });
 
   it("unquotes systemd escapes the way the Rust writer quotes them", () => {

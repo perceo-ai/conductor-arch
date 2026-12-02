@@ -96,6 +96,24 @@ pub fn archcar_endpoint_for_state_dir(state_dir: &Path) -> PathBuf {
     }
 }
 
+/// The endpoint for `state_dir` when every process resolves it the same way.
+///
+/// A state dir too deep for a direct socket gets the hashed fallback under
+/// `XDG_RUNTIME_DIR` or the temp dir, and those differ between a client and a
+/// daemon a service manager started. Only the direct path is a promise about
+/// where *another* process listens.
+pub fn archcar_env_independent_endpoint(state_dir: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        Some(state_dir.join("archcar.endpoint"))
+    }
+    #[cfg(unix)]
+    {
+        let direct = state_dir.join("archcar.sock");
+        (unix_socket_path_len(&direct) < UNIX_SOCKET_PATH_LIMIT).then_some(direct)
+    }
+}
+
 #[cfg(unix)]
 const UNIX_SOCKET_PATH_LIMIT: usize = 100;
 
@@ -185,9 +203,16 @@ mod tests {
             PathBuf::from("/tmp/custom-state/archductor/archcar.sock")
         );
 
+        assert_eq!(
+            archcar_env_independent_endpoint(&short),
+            Some(archcar_endpoint_for_state_dir(&short))
+        );
+
         let long = PathBuf::from("/tmp")
             .join("very-long-path-component".repeat(8))
             .join("archductor");
+        // The hashed fallback depends on XDG_RUNTIME_DIR / the temp dir.
+        assert_eq!(archcar_env_independent_endpoint(&long), None);
         let endpoint = archcar_endpoint_for_state_dir(&long);
         assert!(unix_socket_path_len(&endpoint) < UNIX_SOCKET_PATH_LIMIT);
         assert!(endpoint.ends_with(format!("archcar-{:016x}.sock", stable_path_hash(&long))));

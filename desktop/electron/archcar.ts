@@ -90,14 +90,19 @@ export function serviceUnitPath(
  * environment (`environment.d`, `systemctl --user import-environment`) would
  * hand the daemon, so the recorded value is the truth. A unit written before
  * that pinning carries no such key and falls back to the HOME-derived state
- * dir. Mirrors `service_endpoint_from_unit` in crates/core/src/service.rs.
+ * dir. Null when the pinned state dir is too deep for a direct socket: the
+ * hashed fallback lands under XDG_RUNTIME_DIR or the temp dir, which the
+ * daemon may resolve differently, so the app would wait on a socket nobody
+ * serves. Mirrors `service_endpoint_from_unit` in crates/core/src/service.rs.
  */
 export function serviceEndpointPath(
   unitContents: string | null,
   home: string = os.homedir(),
-): string {
+): string | null {
   const pinned = unitContents === null ? null : envFromUnit(unitContents, "XDG_STATE_HOME");
-  return unixEndpointFor(path.join(pinned ?? path.join(home, ".local/state"), "archductor"));
+  if (pinned === null) return unixEndpointFor(path.join(home, ".local/state", "archductor"));
+  const direct = path.join(pinned, "archductor", "archcar.sock");
+  return Buffer.byteLength(direct) < UNIX_SOCKET_PATH_LIMIT ? direct : null;
 }
 
 /**
@@ -174,9 +179,9 @@ function installedServiceUnit(endpoint: string): string | null {
   if (isWindows) return null;
   const unit = serviceUnitPath();
   const contents = unit === null ? null : readServiceUnit(unit);
-  return serviceOwnsEndpoint(endpoint, unit, contents !== null, serviceEndpointPath(contents))
-    ? unit
-    : null;
+  const serviceEndpoint = serviceEndpointPath(contents);
+  if (serviceEndpoint === null) return null;
+  return serviceOwnsEndpoint(endpoint, unit, contents !== null, serviceEndpoint) ? unit : null;
 }
 
 export function serviceNotReadyError(unit: string, endpoint: string, waitedMs: number): Error {

@@ -481,13 +481,8 @@ pub fn installed_service_for_endpoint(endpoint: &Path) -> Option<PathBuf> {
     let manager = ServiceManager::detect();
     let unit = unit_path(&AppPaths::service_default(), manager)?;
     let contents = std::fs::read_to_string(&unit).ok();
-    service_owns_endpoint(
-        manager,
-        contents.is_some(),
-        endpoint,
-        &service_endpoint_from_unit(contents.as_deref()),
-    )
-    .then_some(unit)
+    let service_endpoint = service_endpoint_from_unit(contents.as_deref())?;
+    service_owns_endpoint(manager, contents.is_some(), endpoint, &service_endpoint).then_some(unit)
 }
 
 /// The endpoint the daemon an installed unit starts actually serves.
@@ -497,12 +492,17 @@ pub fn installed_service_for_endpoint(endpoint: &Path) -> Option<PathBuf> {
 /// import-environment`) would hand the daemon, so the recorded value is the
 /// truth. A unit written before that pinning existed carries no such key and
 /// falls back to the `HOME`-derived [`AppPaths::service_default`].
-fn service_endpoint_from_unit(contents: Option<&str>) -> PathBuf {
+///
+/// `None` when the recorded state dir is deep enough for the hashed socket
+/// fallback: where that lands depends on `XDG_RUNTIME_DIR` and the temp dir,
+/// which the daemon may resolve differently from this process, so claiming the
+/// endpoint could leave a client waiting on a socket nobody serves.
+fn service_endpoint_from_unit(contents: Option<&str>) -> Option<PathBuf> {
     match contents.and_then(|contents| env_from_unit(contents, "XDG_STATE_HOME")) {
-        Some(state_home) => crate::paths::archcar_endpoint_for_state_dir(
+        Some(state_home) => crate::paths::archcar_env_independent_endpoint(
             &PathBuf::from(state_home).join("archductor"),
         ),
-        None => AppPaths::service_default().archcar_endpoint_path(),
+        None => Some(AppPaths::service_default().archcar_endpoint_path()),
     }
 }
 
@@ -1763,7 +1763,10 @@ mod tests {
                 "{contents}"
             );
             // Part B: ownership resolves the endpoint from that record.
-            assert_eq!(service_endpoint_from_unit(Some(contents)), pinned_endpoint);
+            assert_eq!(
+                service_endpoint_from_unit(Some(contents)),
+                Some(pinned_endpoint.clone())
+            );
         }
         // Every base directory is pinned, unset ones at their HOME default.
         let home = crate::platform::home_dir().unwrap();
@@ -1791,7 +1794,7 @@ mod tests {
             NO_PATH,
             &pinned_xdg_env_for(&paths_with_state_home(state_home)),
         );
-        let service_endpoint = service_endpoint_from_unit(Some(&unit));
+        let service_endpoint = service_endpoint_from_unit(Some(&unit)).unwrap();
         let client_endpoint = paths_with_state_home(state_home).archcar_endpoint_path();
 
         assert!(service_owns_endpoint(
@@ -1813,8 +1816,31 @@ mod tests {
     fn a_unit_without_a_pinned_state_home_falls_back_to_the_home_default() {
         let guessed = AppPaths::service_default().archcar_endpoint_path();
         let old_unit = systemd_unit(Path::new("/usr/bin/archcar"), None, NO_PATH, &[]);
-        assert_eq!(service_endpoint_from_unit(Some(&old_unit)), guessed);
-        assert_eq!(service_endpoint_from_unit(None), guessed);
+        assert_eq!(
+            service_endpoint_from_unit(Some(&old_unit)),
+            Some(guessed.clone())
+        );
+        assert_eq!(service_endpoint_from_unit(None), Some(guessed));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pinned_state_home_too_deep_for_a_direct_socket_is_not_claimed() {
+        // The hashed fallback lands under XDG_RUNTIME_DIR or the temp dir, and
+        // the daemon may resolve those differently from the client: waiting on
+        // the client's guess could mean waiting on a socket nobody serves.
+        let state_home = format!("/tmp/{}", "very-long-path-component".repeat(8));
+        let unit = systemd_unit(
+            Path::new("/usr/bin/archcar"),
+            None,
+            NO_PATH,
+            &pinned_xdg_env_for(&paths_with_state_home(&state_home)),
+        );
+        assert_eq!(
+            env_from_unit(&unit, "XDG_STATE_HOME").as_deref(),
+            Some(state_home.as_str())
+        );
+        assert_eq!(service_endpoint_from_unit(Some(&unit)), None);
     }
 
     #[test]
