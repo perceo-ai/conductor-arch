@@ -297,6 +297,24 @@ describe("installed background service", () => {
     expect(serviceEndpointPath(`Environment=XDG_STATE_HOME="${deep}"\n`, "/home/u")).toBeNull();
   });
 
+  it("never resolves a deep HOME fallback from this process's runtime dir", () => {
+    // No unit, or one without XDG_STATE_HOME, falls back to the HOME-derived
+    // state dir. Too deep for a direct socket, its hashed socket would depend
+    // on whichever XDG_RUNTIME_DIR resolves it, so nothing is claimed.
+    const deepHome = `/home/${"very-long-path-component".repeat(8)}`;
+    const oldUnit = "[Service]\nExecStart=/usr/bin/archcar\n";
+    const resolveUnder = (runtime: string | undefined) => {
+      vi.stubEnv("XDG_RUNTIME_DIR", runtime);
+      return [serviceEndpointPath(null, deepHome), serviceEndpointPath(oldUnit, deepHome)];
+    };
+    expect(resolveUnder("/run/user/1000")).toEqual([null, null]);
+    expect(resolveUnder(undefined)).toEqual([null, null]);
+    // A shallow HOME keeps the direct socket, unchanged.
+    expect(serviceEndpointPath(oldUnit, "/home/u")).toBe(
+      "/home/u/.local/state/archductor/archcar.sock",
+    );
+  });
+
   it("unquotes systemd escapes the way the Rust writer quotes them", () => {
     const unit = 'Environment=XDG_STATE_HOME="/a\\\\b/\\"q\\"/c\\td\\ne"\n';
     expect(envFromUnit(unit, "XDG_STATE_HOME")).toBe('/a\\b/"q"/c\td\ne');
