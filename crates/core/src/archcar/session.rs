@@ -3733,11 +3733,21 @@ fn run_claude_stream_session_loop(
                     let next_input_sequence = user_input_sequence + 1;
                     let local_input_id =
                         provider_input_local_id(started.session_id, next_input_sequence);
+                    // The durable rows provider_input column holds `input` --
+                    // the composers raw text, file chips included, with no
+                    // general-prompt preamble -- not the `provider_input` local
+                    // variable just composed above for the wire write. Codex
+                    // already persists its pre-preamble text this way; doing the
+                    // same here means a recovery that falls through to the exit
+                    // sweep (reclaim_unsettled_session_inputs) can safely requeue
+                    // this column verbatim without a replacement session
+                    // re-running compose_first_turn_input on redelivery and
+                    // doubling the prompt.
                     if let Err(err) = enqueue_provider_input(
                         &runtime_store,
                         &started,
                         &local_input_id,
-                        &provider_input,
+                        &input,
                         Some(&persisted_input),
                         &kind,
                         delivery,
@@ -4319,11 +4329,21 @@ fn run_acp_session_loop(
                     let next_input_sequence = user_input_sequence + 1;
                     let local_input_id =
                         provider_input_local_id(started.session_id, next_input_sequence);
+                    // The durable rows provider_input column holds `input` --
+                    // the composers raw text, file chips included, with no
+                    // general-prompt preamble -- not the `provider_input` local
+                    // variable just composed above for the wire write. Codex
+                    // already persists its pre-preamble text this way; doing the
+                    // same here means a recovery that falls through to the exit
+                    // sweep (reclaim_unsettled_session_inputs) can safely requeue
+                    // this column verbatim without a replacement session
+                    // re-running compose_first_turn_input on redelivery and
+                    // doubling the prompt.
                     if let Err(err) = enqueue_provider_input(
                         &runtime_store,
                         &started,
                         &local_input_id,
-                        &provider_input,
+                        &input,
                         Some(&persisted_input),
                         &kind,
                         delivery,
@@ -6765,6 +6785,149 @@ mod tests {
         loop_thread.join().unwrap();
     }
 
+    /// A real Claude first turn, with a general prompt configured, must
+    /// persist its raw composer text in the durable row -- not the
+    /// first-turn-composed text (general prompt prepended) that goes out
+    /// over the wire. Otherwise a later recovery that falls through to the
+    /// exit sweep (reclaim_unsettled_session_inputs, which replays whatever
+    /// this row holds) hands a replacement session text that will have
+    /// compose_first_turn_input applied to it again, doubling the prompt.
+    /// (Greptile P2 on PR #293, session.rs:5635 -- this drives the real send
+    /// path end to end rather than constructing the row by hand, so a
+    /// future regression at either call site is caught here.)
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn claude_first_turn_persists_raw_input_not_the_general_prompt_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        // Configured after `seeded_workspace_store` creates the repo at
+        // `<root>/demo`, before the session starts -- `resolved_general_prompt`
+        // reads this file fresh on every send.
+        let repo_path = temp.path().join("demo");
+        std::fs::create_dir_all(repo_path.join(".archductor")).unwrap();
+        std::fs::write(
+            repo_path.join(".archductor/settings.local.toml"),
+            "[prompts]\ngeneral = \"Keep changes focused.\"\n",
+        )
+        .unwrap();
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        // A transport that actually accepts writes, unlike the write-failure
+        // fixture above: `cat` just echoes whatever it is given back out.
+        let mut child = ProcessCommand::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let process = record_thread_session_with_port_and_pid(&store, &thread, 43997, pid);
+        let connection = ProviderProcessConnection {
+            child,
+            stdin,
+            stdout_rx: spawn_stdout_line_reader(stdout),
+            next_read_line: 0,
+            native_thread_id: None,
+            program: PathBuf::from("cat"),
+            env: Vec::new(),
+            cwd: PathBuf::from("/tmp/workspace"),
+            model: Some("claude-sonnet-fixture".to_owned()),
+            approval_policy: None,
+            reasoning_mode: None,
+            effort_mode: None,
+            personality: None,
+            fast_mode: false,
+            pending_recovery_context: None,
+        };
+        let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            pid,
+            false,
+        )));
+        let snapshot_for_loop = Arc::clone(&snapshot);
+        let (command_tx, command_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
+        let db_path = temp.path().join("state.db");
+        let runtime_store = RuntimeSessionStore::new(db_path.clone());
+        let loop_event_tx = event_tx.clone();
+        let loop_thread = thread::spawn(move || {
+            run_claude_stream_session_loop(
+                db_path,
+                snapshot_for_loop,
+                connection,
+                command_rx,
+                loop_event_tx,
+            )
+        });
+        recv_archcar_event_until(
+            &event_rx,
+            |event| matches!(event, ArchcarEvent::SessionReady { session_id, .. } if *session_id == process.id),
+        );
+
+        command_tx
+            .send(SessionCommand::SendInput {
+                input: "Fix auth".to_owned(),
+                visible_input: None,
+                kind: ArchcarInputKind::User,
+                delivery: ArchcarInputDelivery::Immediate,
+                ack: None,
+            })
+            .unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let row = loop {
+            let unsettled = runtime_store.unsettled_provider_inputs(process.id).unwrap();
+            if let Some(row) = unsettled.into_iter().next() {
+                break row;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for the first turn to persist a provider input row"
+            );
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(
+            compose_first_turn_input(Some("Keep changes focused."), "Fix auth", true),
+            "Keep changes focused.\n\nFix auth",
+            "fixture sanity: the prefix this general prompt adds is non-empty"
+        );
+        assert_eq!(
+            row.provider_input, "Fix auth",
+            "the durable row must hold the composer's raw text, not \
+             compose_first_turn_input's general-prompt-prefixed text"
+        );
+
+        // The session dies before the agent answers; the exit sweep must
+        // replay this row's raw text once, not the composed text that would
+        // double the prompt on redelivery.
+        let started = running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            pid,
+            false,
+        );
+        reclaim_unsettled_session_inputs(
+            &runtime_store,
+            &event_tx,
+            &started,
+            "the agent's transport exited before this input was answered",
+            &[],
+            None,
+        );
+        assert_eq!(queued_texts(&store, thread.id), ["Fix auth"]);
+
+        let _ = command_tx.send(SessionCommand::Kill(None));
+        drop(command_tx);
+        loop_thread.join().unwrap();
+    }
+
     /// A kill has to take the agent's tool shells with it and say so. Claude
     /// starts each Bash tool in a process group of its own, so the old leader
     /// SIGKILL left them running, answered before anything died, and recorded
@@ -7911,7 +8074,10 @@ mod tests {
 
     /// A real, killable child standing in for a provider process, so
     /// `force_kill_connection` inside `end_failed_codex_startup` has an
-    /// actual process tree to signal rather than a mock.
+    /// actual process tree to signal rather than a mock. Unix-only: relies
+    /// on the `sleep` binary, same as the other process-tree tests in this
+    /// file.
+    #[cfg(unix)]
     fn spawn_test_provider_connection() -> ProviderProcessConnection {
         let mut child = ProcessCommand::new("sleep")
             .arg("30")
@@ -7948,6 +8114,7 @@ mod tests {
     /// failure. What changes here is that a kill failure is no longer
     /// silently dropped: it is folded into the recorded error so the two
     /// cases read differently in the log.
+    #[cfg(unix)]
     #[test]
     fn end_failed_codex_startup_keeps_running_and_surfaces_a_kill_failure() {
         let temp = tempfile::tempdir().unwrap();
