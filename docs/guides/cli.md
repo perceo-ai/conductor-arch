@@ -45,7 +45,9 @@ off; builds from source never print it, having no release version to compare.
 There is no "start the daemon" command, because you never need one: when no
 daemon is running and no background service is installed, the client spawns
 `archcar` itself. Any `archcar` subcommand therefore doubles as a liveness
-check — `archductor archcar inventory-snapshot` is a cheap one.
+check — `archductor archcar inventory-snapshot` is a cheap one. `archductor
+archcar status` and `archductor archcar ensure` are **session** commands, not
+daemon ones; they take a session id and a workspace respectively.
 
 The exception is an installed background service (`archductor service
 install`). When that service owns the endpoint and the client cannot connect,
@@ -56,9 +58,7 @@ the race for the socket. It would then outlive app updates as an orphan while
 the service failed to start. If the service still has not answered after 20
 seconds, the client names the installed unit file and tells you to run
 `archductor service status`. See [Service and remote](#service-and-remote) for
-`service status` and `service doctor`. `archductor archcar status` and
-`archductor archcar ensure` are **session** commands, not daemon ones; they take
-a session id and a workspace respectively.
+`service status` and `service doctor`.
 
 ## Watching the board from a script
 
