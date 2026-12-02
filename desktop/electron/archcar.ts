@@ -85,12 +85,83 @@ export function serviceUnitPath(
 }
 
 /**
- * The endpoint the installed service serves. Its unit sets no XDG variables,
- * so it resolves its state dir from HOME alone. Mirrors
- * `AppPaths::service_default` in crates/core/src/paths.rs.
+ * The endpoint the installed service serves. `archductor service install` pins
+ * XDG_STATE_HOME into the unit, overriding whatever the service manager's own
+ * environment (`environment.d`, `systemctl --user import-environment`) would
+ * hand the daemon, so the recorded value is the truth. A unit written before
+ * that pinning carries no such key and falls back to the HOME-derived state
+ * dir. Either way, a state dir too deep for a direct socket is resolved against the
+ * unit's pinned XDG_RUNTIME_DIR, never this process's, so the app does not
+ * wait on a socket the daemon never serves; null when the unit pins none.
+ * Mirrors `service_endpoint_from_unit` in crates/core/src/service.rs.
  */
-export function serviceEndpointPath(home: string = os.homedir()): string {
-  return unixEndpointFor(path.join(home, ".local/state", "archductor"));
+export function serviceEndpointPath(
+  unitContents: string | null,
+  home: string = os.homedir(),
+): string | null {
+  const pinned = unitContents === null ? null : envFromUnit(unitContents, "XDG_STATE_HOME");
+  const state = path.join(pinned ?? path.join(home, ".local/state"), "archductor");
+  const direct = path.join(state, "archcar.sock");
+  if (Buffer.byteLength(direct) < UNIX_SOCKET_PATH_LIMIT) return direct;
+  // Never this process's XDG_RUNTIME_DIR: only what the unit recorded.
+  const runtime = unitContents === null ? null : envFromUnit(unitContents, "XDG_RUNTIME_DIR");
+  if (runtime === null) return null;
+  const hashed = path.join(runtime, `archcar-${stablePathHash(state)}.sock`);
+  return Buffer.byteLength(hashed) < UNIX_SOCKET_PATH_LIMIT ? hashed : null;
+}
+
+/**
+ * A value `archductor service install` wrote into a systemd unit
+ * (`Environment=KEY=value`) or a launchd plist (`<key>KEY</key>` followed by
+ * `<string>value</string>`). Mirrors `env_from_unit` in
+ * crates/core/src/service.rs, minus the Windows launcher form.
+ */
+export function envFromUnit(contents: string, key: string): string | null {
+  const lines = contents.split("\n");
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index].trim();
+    const systemdPrefix = `Environment=${key}=`;
+    if (line.startsWith(systemdPrefix)) {
+      return unquoteSystemdEnvValue(line.slice(systemdPrefix.length).trim());
+    }
+    if (line.includes(`<key>${key}</key>`)) {
+      const next = lines[index + 1]?.trim();
+      if (next === undefined || !next.startsWith("<string>") || !next.endsWith("</string>")) {
+        return null;
+      }
+      return unescapeXml(next.slice("<string>".length, -"</string>".length));
+    }
+  }
+  return null;
+}
+
+function unescapeXml(value: string): string {
+  return value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+}
+
+function unquoteSystemdEnvValue(value: string): string {
+  if (value.length < 2 || !value.startsWith('"') || !value.endsWith('"')) return value;
+  const escapes: Record<string, string> = { n: "\n", r: "\r", t: "\t" };
+  let output = "";
+  const quoted = value.slice(1, -1);
+  for (let index = 0; index < quoted.length; index += 1) {
+    const ch = quoted[index];
+    if (ch !== "\\" || index + 1 >= quoted.length) {
+      output += ch;
+      continue;
+    }
+    index += 1;
+    output += escapes[quoted[index]] ?? quoted[index];
+  }
+  return output;
+}
+
+function readServiceUnit(unit: string): string | null {
+  try {
+    return fs.readFileSync(unit, "utf8");
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -112,8 +183,10 @@ export function serviceOwnsEndpoint(
 function installedServiceUnit(endpoint: string): string | null {
   if (isWindows) return null;
   const unit = serviceUnitPath();
-  const installed = unit !== null && fs.existsSync(unit);
-  return serviceOwnsEndpoint(endpoint, unit, installed, serviceEndpointPath()) ? unit : null;
+  const contents = unit === null ? null : readServiceUnit(unit);
+  const serviceEndpoint = serviceEndpointPath(contents);
+  if (serviceEndpoint === null) return null;
+  return serviceOwnsEndpoint(endpoint, unit, contents !== null, serviceEndpoint) ? unit : null;
 }
 
 export function serviceNotReadyError(unit: string, endpoint: string, waitedMs: number): Error {

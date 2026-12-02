@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ArchcarBridge,
   endpointPath,
+  envFromUnit,
   serviceEndpointPath,
   serviceNotReadyError,
   serviceOwnsEndpoint,
@@ -222,6 +223,10 @@ describe("endpointPath", () => {
 });
 
 describe("installed background service", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("names the unit archductor installs on each platform", () => {
     expect(serviceUnitPath("darwin", "/Users/u")).toBe(
       "/Users/u/Library/LaunchAgents/ai.perceo.archductor.archcar.plist",
@@ -232,8 +237,90 @@ describe("installed background service", () => {
     expect(serviceUnitPath("win32", "C:\\Users\\u")).toBeNull();
   });
 
-  it("serves the HOME-derived endpoint whatever XDG_STATE_HOME says", () => {
-    expect(serviceEndpointPath("/Users/u")).toBe("/Users/u/.local/state/archductor/archcar.sock");
+  it("falls back to the HOME-derived endpoint for a missing unit or one without a pinned state dir", () => {
+    expect(serviceEndpointPath(null, "/Users/u")).toBe(
+      "/Users/u/.local/state/archductor/archcar.sock",
+    );
+    // A unit written before `service install` pinned the XDG base dirs.
+    const oldUnit = "[Service]\nExecStart=/usr/bin/archcar\nEnvironment=PATH=/usr/bin\n";
+    expect(serviceEndpointPath(oldUnit, "/home/u")).toBe(
+      "/home/u/.local/state/archductor/archcar.sock",
+    );
+  });
+
+  // The unit text below is what `systemd_unit`/`launchd_plist` in
+  // crates/core/src/service.rs write for a pinned XDG_STATE_HOME.
+  it("serves the XDG_STATE_HOME a systemd unit pins, not the HOME default", () => {
+    const unit =
+      "[Service]\nType=simple\nExecStart=/usr/bin/archcar\n" +
+      'Environment=XDG_CONFIG_HOME="/home/u/.config"\n' +
+      'Environment=XDG_STATE_HOME="/custom/xdg-state"\n' +
+      "Restart=always\n";
+    expect(envFromUnit(unit, "XDG_STATE_HOME")).toBe("/custom/xdg-state");
+    expect(serviceEndpointPath(unit, "/home/u")).toBe("/custom/xdg-state/archductor/archcar.sock");
+    // A client resolving its own endpoint under the same inherited
+    // XDG_STATE_HOME now agrees with the service, so it waits.
+    const unitPath = "/home/u/.config/systemd/user/archductor-archcar.service";
+    const client = "/custom/xdg-state/archductor/archcar.sock";
+    const serviceEndpoint = serviceEndpointPath(unit, "/home/u");
+    expect(serviceEndpoint).not.toBeNull();
+    expect(serviceOwnsEndpoint(client, unitPath, true, serviceEndpoint!)).toBe(true);
+  });
+
+  it("serves the XDG_STATE_HOME a launchd plist pins", () => {
+    const plist = [
+      "    <key>EnvironmentVariables</key>",
+      "    <dict>",
+      "        <key>XDG_STATE_HOME</key>",
+      "        <string>/Users/u/state &amp; more &lt;x&gt;</string>",
+      "    </dict>",
+    ].join("\n");
+    expect(envFromUnit(plist, "XDG_STATE_HOME")).toBe("/Users/u/state & more <x>");
+    expect(serviceEndpointPath(plist, "/Users/u")).toBe(
+      "/Users/u/state & more <x>/archductor/archcar.sock",
+    );
+  });
+
+  it("resolves a deep pinned state dir's socket from the pinned runtime dir", () => {
+    const deep = `/tmp/${"very-long-path-component".repeat(8)}`;
+    const pinnedRuntime =
+      `Environment=XDG_STATE_HOME="${deep}"\n` + 'Environment=XDG_RUNTIME_DIR="/run/user/1000"\n';
+    expect(serviceEndpointPath(pinnedRuntime, "/home/u")).toMatch(
+      /^\/run\/user\/1000\/archcar-[0-9a-f]{16}\.sock$/,
+    );
+    // Same socket as a client under that runtime dir computes for itself.
+    vi.stubEnv("ARCHDUCTOR_ARCHCAR_ENDPOINT", undefined);
+    vi.stubEnv("XDG_STATE_HOME", deep);
+    vi.stubEnv("XDG_RUNTIME_DIR", "/run/user/1000");
+    expect(serviceEndpointPath(pinnedRuntime, "/home/u")).toBe(endpointPath());
+    // No runtime dir recorded: the daemon's socket depends on its temp dir.
+    expect(serviceEndpointPath(`Environment=XDG_STATE_HOME="${deep}"\n`, "/home/u")).toBeNull();
+  });
+
+  it("never resolves a deep HOME fallback from this process's runtime dir", () => {
+    // No unit, or one without XDG_STATE_HOME, falls back to the HOME-derived
+    // state dir. Too deep for a direct socket, its hashed socket would depend
+    // on whichever XDG_RUNTIME_DIR resolves it, so nothing is claimed.
+    const deepHome = `/home/${"very-long-path-component".repeat(8)}`;
+    const oldUnit = "[Service]\nExecStart=/usr/bin/archcar\n";
+    const resolveUnder = (runtime: string | undefined) => {
+      vi.stubEnv("XDG_RUNTIME_DIR", runtime);
+      return [serviceEndpointPath(null, deepHome), serviceEndpointPath(oldUnit, deepHome)];
+    };
+    expect(resolveUnder("/run/user/1000")).toEqual([null, null]);
+    expect(resolveUnder(undefined)).toEqual([null, null]);
+    // A shallow HOME keeps the direct socket, unchanged.
+    expect(serviceEndpointPath(oldUnit, "/home/u")).toBe(
+      "/home/u/.local/state/archductor/archcar.sock",
+    );
+  });
+
+  it("unquotes systemd escapes the way the Rust writer quotes them", () => {
+    const unit = 'Environment=XDG_STATE_HOME="/a\\\\b/\\"q\\"/c\\td\\ne"\n';
+    expect(envFromUnit(unit, "XDG_STATE_HOME")).toBe('/a\\b/"q"/c\td\ne');
+    // Unquoted values pass through; absent keys are null.
+    expect(envFromUnit("Environment=XDG_STATE_HOME=/plain\n", "XDG_STATE_HOME")).toBe("/plain");
+    expect(envFromUnit("Environment=PATH=/bin\n", "XDG_STATE_HOME")).toBeNull();
   });
 
   it("waits for the service only when it is installed and owns this endpoint", () => {

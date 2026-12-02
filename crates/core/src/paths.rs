@@ -1,7 +1,7 @@
 use std::env;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppPaths {
@@ -18,16 +18,20 @@ impl AppPaths {
         Self::from_lookup(|name| env::var_os(name))
     }
 
-    /// The directories a daemon started by the per-user service manager uses.
+    /// The directories a daemon started by the per-user service manager uses
+    /// when its unit pins no XDG variables, i.e. every directory derived from
+    /// `HOME` alone.
     ///
-    /// The service units archductor writes set no XDG variables, so the daemon
-    /// they start resolves every directory from `HOME` alone, whatever this
-    /// process's own environment overrides.
+    /// Only a fallback for units written before `service install` pinned the
+    /// XDG base directories: such a unit still inherits whatever the service
+    /// manager's own environment carries (`environment.d`, `systemctl --user
+    /// import-environment`), so this is a guess. Prefer the value recorded in
+    /// the installed unit (see `service::installed_service_for_endpoint`).
     pub fn service_default() -> Self {
         Self::from_lookup(|_| None)
     }
 
-    fn from_lookup(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
+    pub(crate) fn from_lookup(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
         let env_path = |name: &str, fallback: PathBuf| -> PathBuf {
             lookup(name).map(PathBuf::from).unwrap_or(fallback)
         };
@@ -66,18 +70,7 @@ impl AppPaths {
     }
 
     pub fn archcar_endpoint_path(&self) -> PathBuf {
-        #[cfg(windows)]
-        {
-            self.state_dir.join("archcar.endpoint")
-        }
-        #[cfg(unix)]
-        {
-            let direct = self.state_dir.join("archcar.sock");
-            if unix_socket_path_len(&direct) < UNIX_SOCKET_PATH_LIMIT {
-                return direct;
-            }
-            archcar_short_unix_endpoint(&self.state_dir)
-        }
+        archcar_endpoint_for_state_dir(&self.state_dir)
     }
 
     pub fn shared_settings_path(&self) -> PathBuf {
@@ -85,17 +78,80 @@ impl AppPaths {
     }
 }
 
+/// The archcar endpoint a daemon with `state_dir` serves. Shared by
+/// [`AppPaths::archcar_endpoint_path`] and the service-ownership check, which
+/// has to compute the endpoint of a state dir recorded in an installed unit.
+pub fn archcar_endpoint_for_state_dir(state_dir: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        state_dir.join("archcar.endpoint")
+    }
+    #[cfg(unix)]
+    {
+        let direct = state_dir.join("archcar.sock");
+        if unix_socket_path_len(&direct) < UNIX_SOCKET_PATH_LIMIT {
+            return direct;
+        }
+        archcar_short_unix_endpoint(state_dir)
+    }
+}
+
+/// Whether `state_dir` is too deep for a direct socket, so its endpoint is the
+/// hashed fallback whose location depends on `XDG_RUNTIME_DIR` and the temp
+/// dir of the process that resolves it.
+pub fn archcar_endpoint_needs_runtime_dir(state_dir: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let _ = state_dir;
+        false
+    }
+    #[cfg(unix)]
+    {
+        unix_socket_path_len(&state_dir.join("archcar.sock")) >= UNIX_SOCKET_PATH_LIMIT
+    }
+}
+
+/// The endpoint a daemon with `state_dir` and `XDG_RUNTIME_DIR` set to
+/// `runtime_dir` serves, resolved without this process's own environment.
+///
+/// `None` when that still depends on the daemon's temp dir: a deep state dir
+/// with no runtime dir, or a runtime dir too long for the hashed socket.
+pub fn archcar_endpoint_with_runtime_dir(
+    state_dir: &Path,
+    runtime_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let _ = runtime_dir;
+        Some(state_dir.join("archcar.endpoint"))
+    }
+    #[cfg(unix)]
+    {
+        if !archcar_endpoint_needs_runtime_dir(state_dir) {
+            return Some(state_dir.join("archcar.sock"));
+        }
+        runtime_dir
+            .map(|base| base.join(archcar_short_unix_name(state_dir)))
+            .filter(|path| unix_socket_path_len(path) < UNIX_SOCKET_PATH_LIMIT)
+    }
+}
+
 #[cfg(unix)]
 const UNIX_SOCKET_PATH_LIMIT: usize = 100;
 
 #[cfg(unix)]
-fn unix_socket_path_len(path: &std::path::Path) -> usize {
+fn unix_socket_path_len(path: &Path) -> usize {
     path.as_os_str().as_bytes().len()
 }
 
 #[cfg(unix)]
-fn archcar_short_unix_endpoint(state_dir: &std::path::Path) -> PathBuf {
-    let name = format!("archcar-{:016x}.sock", stable_path_hash(state_dir));
+fn archcar_short_unix_name(state_dir: &Path) -> String {
+    format!("archcar-{:016x}.sock", stable_path_hash(state_dir))
+}
+
+#[cfg(unix)]
+fn archcar_short_unix_endpoint(state_dir: &Path) -> PathBuf {
+    let name = archcar_short_unix_name(state_dir);
     let bases = [
         env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
         Some(env::temp_dir().join("archductor")),
@@ -110,7 +166,7 @@ fn archcar_short_unix_endpoint(state_dir: &std::path::Path) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn stable_path_hash(path: &std::path::Path) -> u64 {
+fn stable_path_hash(path: &Path) -> u64 {
     path.as_os_str()
         .as_bytes()
         .iter()
@@ -163,5 +219,53 @@ mod tests {
             stable_path_hash(&state_dir)
         )));
         assert_eq!(endpoint, paths.archcar_endpoint_path());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn archcar_endpoint_for_state_dir_matches_app_paths_for_short_and_long_dirs() {
+        let short = PathBuf::from("/tmp/custom-state/archductor");
+        assert_eq!(
+            archcar_endpoint_for_state_dir(&short),
+            PathBuf::from("/tmp/custom-state/archductor/archcar.sock")
+        );
+
+        assert!(!archcar_endpoint_needs_runtime_dir(&short));
+        assert_eq!(
+            archcar_endpoint_with_runtime_dir(&short, None),
+            Some(archcar_endpoint_for_state_dir(&short))
+        );
+
+        let long = PathBuf::from("/tmp")
+            .join("very-long-path-component".repeat(8))
+            .join("archductor");
+        // The hashed fallback depends on XDG_RUNTIME_DIR / the temp dir, so it
+        // resolves only against a given runtime dir.
+        assert!(archcar_endpoint_needs_runtime_dir(&long));
+        assert_eq!(archcar_endpoint_with_runtime_dir(&long, None), None);
+        let runtime = Path::new("/run/user/1000");
+        assert_eq!(
+            archcar_endpoint_with_runtime_dir(&long, Some(runtime)),
+            Some(runtime.join(format!("archcar-{:016x}.sock", stable_path_hash(&long))))
+        );
+        let deep_runtime = PathBuf::from("/run").join("x".repeat(100));
+        assert_eq!(
+            archcar_endpoint_with_runtime_dir(&long, Some(&deep_runtime)),
+            None
+        );
+        let endpoint = archcar_endpoint_for_state_dir(&long);
+        assert!(unix_socket_path_len(&endpoint) < UNIX_SOCKET_PATH_LIMIT);
+        assert!(endpoint.ends_with(format!("archcar-{:016x}.sock", stable_path_hash(&long))));
+
+        for state_dir in [short, long] {
+            let paths = AppPaths::from_lookup(|name| {
+                (name == "XDG_STATE_HOME").then(|| state_dir.parent().unwrap().into())
+            });
+            assert_eq!(paths.state_dir, state_dir);
+            assert_eq!(
+                paths.archcar_endpoint_path(),
+                archcar_endpoint_for_state_dir(&state_dir)
+            );
+        }
     }
 }
