@@ -493,17 +493,22 @@ pub fn installed_service_for_endpoint(endpoint: &Path) -> Option<PathBuf> {
 /// truth. A unit written before that pinning existed carries no such key and
 /// falls back to the `HOME`-derived [`AppPaths::service_default`].
 ///
-/// `None` when the recorded state dir is deep enough for the hashed socket
-/// fallback: where that lands depends on `XDG_RUNTIME_DIR` and the temp dir,
-/// which the daemon may resolve differently from this process, so claiming the
-/// endpoint could leave a client waiting on a socket nobody serves.
+/// A state dir deep enough for the hashed socket fallback is resolved against
+/// the unit's pinned `XDG_RUNTIME_DIR`, never this process's: a client with a
+/// different runtime dir must not wait on a socket the daemon never serves.
+/// `None` when the unit pins no runtime dir for such a state dir, since the
+/// daemon's socket then depends on its temp dir, which nothing records.
 fn service_endpoint_from_unit(contents: Option<&str>) -> Option<PathBuf> {
-    match contents.and_then(|contents| env_from_unit(contents, "XDG_STATE_HOME")) {
-        Some(state_home) => crate::paths::archcar_env_independent_endpoint(
-            &PathBuf::from(state_home).join("archductor"),
-        ),
-        None => Some(AppPaths::service_default().archcar_endpoint_path()),
-    }
+    let Some((contents, state_home)) =
+        contents.and_then(|contents| Some((contents, env_from_unit(contents, "XDG_STATE_HOME")?)))
+    else {
+        return Some(AppPaths::service_default().archcar_endpoint_path());
+    };
+    let runtime_dir = env_from_unit(contents, "XDG_RUNTIME_DIR").map(PathBuf::from);
+    crate::paths::archcar_endpoint_with_runtime_dir(
+        &PathBuf::from(state_home).join("archductor"),
+        runtime_dir.as_deref(),
+    )
 }
 
 /// The decision behind [`installed_service_for_endpoint`], free of the
@@ -775,30 +780,36 @@ fn service_extra_env() -> Vec<(String, String)> {
 /// own environment injects. Leaving them out of the unit does not clear an
 /// inherited value.
 fn pinned_xdg_env() -> Vec<(String, String)> {
-    pinned_xdg_env_for(&AppPaths::from_env())
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    pinned_xdg_env_for(&AppPaths::from_env(), runtime_dir.as_deref())
 }
 
 /// Each base directory is the parent of the `archductor` directory `paths`
 /// resolved under it, so a variable that is unset pins its `HOME` default.
+///
+/// A state dir too deep for a direct socket puts the socket under
+/// `XDG_RUNTIME_DIR`, so that is pinned too (when this process has one), and
+/// clients can find the daemon's socket from the unit alone.
 #[cfg(not(windows))]
-fn pinned_xdg_env_for(paths: &AppPaths) -> Vec<(String, String)> {
+fn pinned_xdg_env_for(paths: &AppPaths, runtime_dir: Option<&Path>) -> Vec<(String, String)> {
+    let runtime_dir = runtime_dir
+        .filter(|_| crate::paths::archcar_endpoint_needs_runtime_dir(&paths.state_dir))
+        .filter(|dir| !dir.as_os_str().is_empty());
     [
-        ("XDG_CONFIG_HOME", &paths.config_dir),
-        ("XDG_DATA_HOME", &paths.data_dir),
-        ("XDG_STATE_HOME", &paths.state_dir),
-        ("XDG_CACHE_HOME", &paths.cache_dir),
+        ("XDG_CONFIG_HOME", paths.config_dir.parent()),
+        ("XDG_DATA_HOME", paths.data_dir.parent()),
+        ("XDG_STATE_HOME", paths.state_dir.parent()),
+        ("XDG_CACHE_HOME", paths.cache_dir.parent()),
+        ("XDG_RUNTIME_DIR", runtime_dir),
     ]
     .into_iter()
-    .filter_map(|(key, dir)| {
-        let base = dir.parent()?.to_str()?;
-        Some((key.to_owned(), base.to_owned()))
-    })
+    .filter_map(|(key, dir)| Some((key.to_owned(), dir?.to_str()?.to_owned())))
     .collect()
 }
 
 /// Windows resolves its directories from `APPDATA`/`LOCALAPPDATA`, not XDG.
 #[cfg(windows)]
-fn pinned_xdg_env_for(_paths: &AppPaths) -> Vec<(String, String)> {
+fn pinned_xdg_env_for(_paths: &AppPaths, _runtime_dir: Option<&Path>) -> Vec<(String, String)> {
     Vec::new()
 }
 
@@ -1746,7 +1757,7 @@ mod tests {
         let guessed_endpoint = AppPaths::service_default().archcar_endpoint_path();
         assert_ne!(pinned_endpoint, guessed_endpoint);
 
-        let extra_env = pinned_xdg_env_for(&installing);
+        let extra_env = pinned_xdg_env_for(&installing, Some(Path::new("/run/user/1000")));
         let unit = systemd_unit(Path::new("/usr/bin/archcar"), None, NO_PATH, &extra_env);
         let plist = launchd_plist(
             Path::new("/usr/bin/archcar"),
@@ -1792,7 +1803,7 @@ mod tests {
             Path::new("/usr/bin/archcar"),
             None,
             NO_PATH,
-            &pinned_xdg_env_for(&paths_with_state_home(state_home)),
+            &pinned_xdg_env_for(&paths_with_state_home(state_home), None),
         );
         let service_endpoint = service_endpoint_from_unit(Some(&unit)).unwrap();
         let client_endpoint = paths_with_state_home(state_home).archcar_endpoint_path();
@@ -1825,22 +1836,78 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_pinned_state_home_too_deep_for_a_direct_socket_is_not_claimed() {
-        // The hashed fallback lands under XDG_RUNTIME_DIR or the temp dir, and
-        // the daemon may resolve those differently from the client: waiting on
-        // the client's guess could mean waiting on a socket nobody serves.
+    fn a_deep_pinned_state_home_resolves_its_socket_from_the_pinned_runtime_dir() {
+        // Too deep for a direct socket: the daemon listens on the hashed
+        // fallback under its XDG_RUNTIME_DIR, so install pins that too.
         let state_home = format!("/tmp/{}", "very-long-path-component".repeat(8));
+        let runtime = Path::new("/run/user/1000");
+        let installing = paths_with_state_home(&state_home);
         let unit = systemd_unit(
             Path::new("/usr/bin/archcar"),
             None,
             NO_PATH,
-            &pinned_xdg_env_for(&paths_with_state_home(&state_home)),
+            &pinned_xdg_env_for(&installing, Some(runtime)),
         );
         assert_eq!(
-            env_from_unit(&unit, "XDG_STATE_HOME").as_deref(),
-            Some(state_home.as_str())
+            env_from_unit(&unit, "XDG_RUNTIME_DIR").as_deref(),
+            Some("/run/user/1000")
         );
-        assert_eq!(service_endpoint_from_unit(Some(&unit)), None);
+        let service_endpoint = service_endpoint_from_unit(Some(&unit)).unwrap();
+        assert!(
+            service_endpoint.starts_with(runtime),
+            "{service_endpoint:?}"
+        );
+
+        // A client sharing that runtime dir resolves the same socket and
+        // waits, rather than taking it from a restarting service.
+        let client_endpoint =
+            crate::paths::archcar_endpoint_with_runtime_dir(&installing.state_dir, Some(runtime))
+                .unwrap();
+        assert!(service_owns_endpoint(
+            ServiceManager::Systemd,
+            true,
+            &client_endpoint,
+            &service_endpoint
+        ));
+        // A client without one resolves a temp-dir socket the daemon never
+        // serves: not the service's, so it does not wait on it.
+        let elsewhere = crate::paths::archcar_endpoint_with_runtime_dir(
+            &installing.state_dir,
+            Some(Path::new("/tmp/archductor")),
+        )
+        .unwrap();
+        assert!(!service_owns_endpoint(
+            ServiceManager::Systemd,
+            true,
+            &elsewhere,
+            &service_endpoint
+        ));
+
+        // Installed without a runtime dir, the daemon's socket depends on its
+        // temp dir, which nothing records: claim nothing.
+        let unpinned = systemd_unit(
+            Path::new("/usr/bin/archcar"),
+            None,
+            NO_PATH,
+            &pinned_xdg_env_for(&installing, None),
+        );
+        assert_eq!(env_from_unit(&unpinned, "XDG_RUNTIME_DIR"), None);
+        assert_eq!(service_endpoint_from_unit(Some(&unpinned)), None);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_shallow_state_home_does_not_pin_the_runtime_dir() {
+        let unit = systemd_unit(
+            Path::new("/usr/bin/archcar"),
+            None,
+            NO_PATH,
+            &pinned_xdg_env_for(
+                &paths_with_state_home("/custom/xdg-state"),
+                Some(Path::new("/run/user/1000")),
+            ),
+        );
+        assert_eq!(env_from_unit(&unit, "XDG_RUNTIME_DIR"), None);
     }
 
     #[test]

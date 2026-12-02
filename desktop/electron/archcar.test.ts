@@ -223,6 +223,10 @@ describe("endpointPath", () => {
 });
 
 describe("installed background service", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("names the unit archductor installs on each platform", () => {
     expect(serviceUnitPath("darwin", "/Users/u")).toBe(
       "/Users/u/Library/LaunchAgents/ai.perceo.archductor.archcar.plist",
@@ -277,11 +281,20 @@ describe("installed background service", () => {
     );
   });
 
-  it("does not claim a pinned state dir too deep for a direct socket", () => {
+  it("resolves a deep pinned state dir's socket from the pinned runtime dir", () => {
     const deep = `/tmp/${"very-long-path-component".repeat(8)}`;
-    const unit = `Environment=XDG_STATE_HOME="${deep}"\n`;
-    expect(envFromUnit(unit, "XDG_STATE_HOME")).toBe(deep);
-    expect(serviceEndpointPath(unit, "/home/u")).toBeNull();
+    const pinnedRuntime =
+      `Environment=XDG_STATE_HOME="${deep}"\n` + 'Environment=XDG_RUNTIME_DIR="/run/user/1000"\n';
+    expect(serviceEndpointPath(pinnedRuntime, "/home/u")).toMatch(
+      /^\/run\/user\/1000\/archcar-[0-9a-f]{16}\.sock$/,
+    );
+    // Same socket as a client under that runtime dir computes for itself.
+    vi.stubEnv("ARCHDUCTOR_ARCHCAR_ENDPOINT", undefined);
+    vi.stubEnv("XDG_STATE_HOME", deep);
+    vi.stubEnv("XDG_RUNTIME_DIR", "/run/user/1000");
+    expect(serviceEndpointPath(pinnedRuntime, "/home/u")).toBe(endpointPath());
+    // No runtime dir recorded: the daemon's socket depends on its temp dir.
+    expect(serviceEndpointPath(`Environment=XDG_STATE_HOME="${deep}"\n`, "/home/u")).toBeNull();
   });
 
   it("unquotes systemd escapes the way the Rust writer quotes them", () => {

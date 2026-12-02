@@ -96,21 +96,43 @@ pub fn archcar_endpoint_for_state_dir(state_dir: &Path) -> PathBuf {
     }
 }
 
-/// The endpoint for `state_dir` when every process resolves it the same way.
-///
-/// A state dir too deep for a direct socket gets the hashed fallback under
-/// `XDG_RUNTIME_DIR` or the temp dir, and those differ between a client and a
-/// daemon a service manager started. Only the direct path is a promise about
-/// where *another* process listens.
-pub fn archcar_env_independent_endpoint(state_dir: &Path) -> Option<PathBuf> {
+/// Whether `state_dir` is too deep for a direct socket, so its endpoint is the
+/// hashed fallback whose location depends on `XDG_RUNTIME_DIR` and the temp
+/// dir of the process that resolves it.
+pub fn archcar_endpoint_needs_runtime_dir(state_dir: &Path) -> bool {
     #[cfg(windows)]
     {
+        let _ = state_dir;
+        false
+    }
+    #[cfg(unix)]
+    {
+        unix_socket_path_len(&state_dir.join("archcar.sock")) >= UNIX_SOCKET_PATH_LIMIT
+    }
+}
+
+/// The endpoint a daemon with `state_dir` and `XDG_RUNTIME_DIR` set to
+/// `runtime_dir` serves, resolved without this process's own environment.
+///
+/// `None` when that still depends on the daemon's temp dir: a deep state dir
+/// with no runtime dir, or a runtime dir too long for the hashed socket.
+pub fn archcar_endpoint_with_runtime_dir(
+    state_dir: &Path,
+    runtime_dir: Option<&Path>,
+) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        let _ = runtime_dir;
         Some(state_dir.join("archcar.endpoint"))
     }
     #[cfg(unix)]
     {
-        let direct = state_dir.join("archcar.sock");
-        (unix_socket_path_len(&direct) < UNIX_SOCKET_PATH_LIMIT).then_some(direct)
+        if !archcar_endpoint_needs_runtime_dir(state_dir) {
+            return Some(state_dir.join("archcar.sock"));
+        }
+        runtime_dir
+            .map(|base| base.join(archcar_short_unix_name(state_dir)))
+            .filter(|path| unix_socket_path_len(path) < UNIX_SOCKET_PATH_LIMIT)
     }
 }
 
@@ -123,8 +145,13 @@ fn unix_socket_path_len(path: &Path) -> usize {
 }
 
 #[cfg(unix)]
+fn archcar_short_unix_name(state_dir: &Path) -> String {
+    format!("archcar-{:016x}.sock", stable_path_hash(state_dir))
+}
+
+#[cfg(unix)]
 fn archcar_short_unix_endpoint(state_dir: &Path) -> PathBuf {
-    let name = format!("archcar-{:016x}.sock", stable_path_hash(state_dir));
+    let name = archcar_short_unix_name(state_dir);
     let bases = [
         env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from),
         Some(env::temp_dir().join("archductor")),
@@ -203,16 +230,29 @@ mod tests {
             PathBuf::from("/tmp/custom-state/archductor/archcar.sock")
         );
 
+        assert!(!archcar_endpoint_needs_runtime_dir(&short));
         assert_eq!(
-            archcar_env_independent_endpoint(&short),
+            archcar_endpoint_with_runtime_dir(&short, None),
             Some(archcar_endpoint_for_state_dir(&short))
         );
 
         let long = PathBuf::from("/tmp")
             .join("very-long-path-component".repeat(8))
             .join("archductor");
-        // The hashed fallback depends on XDG_RUNTIME_DIR / the temp dir.
-        assert_eq!(archcar_env_independent_endpoint(&long), None);
+        // The hashed fallback depends on XDG_RUNTIME_DIR / the temp dir, so it
+        // resolves only against a given runtime dir.
+        assert!(archcar_endpoint_needs_runtime_dir(&long));
+        assert_eq!(archcar_endpoint_with_runtime_dir(&long, None), None);
+        let runtime = Path::new("/run/user/1000");
+        assert_eq!(
+            archcar_endpoint_with_runtime_dir(&long, Some(runtime)),
+            Some(runtime.join(format!("archcar-{:016x}.sock", stable_path_hash(&long))))
+        );
+        let deep_runtime = PathBuf::from("/run").join("x".repeat(100));
+        assert_eq!(
+            archcar_endpoint_with_runtime_dir(&long, Some(&deep_runtime)),
+            None
+        );
         let endpoint = archcar_endpoint_for_state_dir(&long);
         assert!(unix_socket_path_len(&endpoint) < UNIX_SOCKET_PATH_LIMIT);
         assert!(endpoint.ends_with(format!("archcar-{:016x}.sock", stable_path_hash(&long))));

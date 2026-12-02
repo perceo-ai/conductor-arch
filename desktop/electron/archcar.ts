@@ -90,19 +90,26 @@ export function serviceUnitPath(
  * environment (`environment.d`, `systemctl --user import-environment`) would
  * hand the daemon, so the recorded value is the truth. A unit written before
  * that pinning carries no such key and falls back to the HOME-derived state
- * dir. Null when the pinned state dir is too deep for a direct socket: the
- * hashed fallback lands under XDG_RUNTIME_DIR or the temp dir, which the
- * daemon may resolve differently, so the app would wait on a socket nobody
- * serves. Mirrors `service_endpoint_from_unit` in crates/core/src/service.rs.
+ * dir. A state dir too deep for a direct socket is resolved against the
+ * unit's pinned XDG_RUNTIME_DIR, never this process's, so the app does not
+ * wait on a socket the daemon never serves; null when the unit pins none.
+ * Mirrors `service_endpoint_from_unit` in crates/core/src/service.rs.
  */
 export function serviceEndpointPath(
   unitContents: string | null,
   home: string = os.homedir(),
 ): string | null {
   const pinned = unitContents === null ? null : envFromUnit(unitContents, "XDG_STATE_HOME");
-  if (pinned === null) return unixEndpointFor(path.join(home, ".local/state", "archductor"));
-  const direct = path.join(pinned, "archductor", "archcar.sock");
-  return Buffer.byteLength(direct) < UNIX_SOCKET_PATH_LIMIT ? direct : null;
+  if (unitContents === null || pinned === null) {
+    return unixEndpointFor(path.join(home, ".local/state", "archductor"));
+  }
+  const state = path.join(pinned, "archductor");
+  const direct = path.join(state, "archcar.sock");
+  if (Buffer.byteLength(direct) < UNIX_SOCKET_PATH_LIMIT) return direct;
+  const runtime = envFromUnit(unitContents, "XDG_RUNTIME_DIR");
+  if (runtime === null) return null;
+  const hashed = path.join(runtime, `archcar-${stablePathHash(state)}.sock`);
+  return Buffer.byteLength(hashed) < UNIX_SOCKET_PATH_LIMIT ? hashed : null;
 }
 
 /**
