@@ -2900,12 +2900,12 @@ fn run_codex_app_server_session_loop(
                         && codex_response_id(&message) == Some(1)
                     {
                         if let Some(error) = codex_response_error(&message) {
-                            let _ = force_kill_connection(&mut connection);
-                            mark_provider_session_failed(
+                            end_failed_codex_startup(
                                 &runtime_store,
                                 &snapshot,
                                 &event_tx,
                                 &started,
+                                &mut connection,
                                 error,
                             );
                             return;
@@ -2913,13 +2913,13 @@ fn run_codex_app_server_session_loop(
                         if let Err(err) =
                             continue_codex_app_server_startup_after_initialize(&mut connection)
                         {
-                            let _ = force_kill_connection(&mut connection);
-                            mark_provider_session_failed(
+                            end_failed_codex_startup(
                                 &runtime_store,
                                 &snapshot,
                                 &event_tx,
                                 &started,
-                                err,
+                                &mut connection,
+                                err.to_string(),
                             );
                             return;
                         }
@@ -2934,12 +2934,12 @@ fn run_codex_app_server_session_loop(
                         && codex_response_id(&message) == Some(startup_request_id)
                     {
                         if let Some(error) = codex_response_error(&message) {
-                            let _ = force_kill_connection(&mut connection);
-                            mark_provider_session_failed(
+                            end_failed_codex_startup(
                                 &runtime_store,
                                 &snapshot,
                                 &event_tx,
                                 &started,
+                                &mut connection,
                                 error,
                             );
                             return;
@@ -3065,15 +3065,25 @@ fn run_codex_app_server_session_loop(
                                         fallback_request_id,
                                         &params,
                                     ) {
-                                        let _ = force_kill_connection(&mut connection);
+                                        let kill_result = force_kill_connection(&mut connection);
+                                        let message = match kill_result {
+                                            Ok(()) => {
+                                                format!(
+                                                    "Codex immediate turn fallback failed: {err:#}"
+                                                )
+                                            }
+                                            Err(kill_err) => format!(
+                                                "Codex immediate turn fallback failed: {err:#}; \
+                                                 additionally, stopping the agent process could \
+                                                 not be confirmed: {kill_err:#}"
+                                            ),
+                                        };
                                         mark_provider_session_failed(
                                             &runtime_store,
                                             &snapshot,
                                             &event_tx,
                                             &started,
-                                            format!(
-                                                "Codex immediate turn fallback failed: {err:#}"
-                                            ),
+                                            message,
                                         );
                                         // Not `return`: the loop goes on to its
                                         // exit, whose sweep puts the refused
@@ -3441,9 +3451,14 @@ fn run_codex_app_server_session_loop(
                             &local_input_id,
                             queued_handoff,
                             &kind,
-                            &persisted_input,
+                            &input,
+                            visible_input.as_deref(),
                             format!("Codex input written-state persistence failed: {err:#}"),
                         );
+                        // Before the ack: a client reading the ack sees
+                        // `Failed` on the session already, not a window
+                        // where the loop's own state still says otherwise.
+                        mark_snapshot_failed_now(&snapshot);
                         answer_input_write(&ack, outcome);
                         mark_provider_session_failed(
                             &runtime_store,
@@ -3718,11 +3733,21 @@ fn run_claude_stream_session_loop(
                     let next_input_sequence = user_input_sequence + 1;
                     let local_input_id =
                         provider_input_local_id(started.session_id, next_input_sequence);
+                    // The durable rows provider_input column holds `input` --
+                    // the composers raw text, file chips included, with no
+                    // general-prompt preamble -- not the `provider_input` local
+                    // variable just composed above for the wire write. Codex
+                    // already persists its pre-preamble text this way; doing the
+                    // same here means a recovery that falls through to the exit
+                    // sweep (reclaim_unsettled_session_inputs) can safely requeue
+                    // this column verbatim without a replacement session
+                    // re-running compose_first_turn_input on redelivery and
+                    // doubling the prompt.
                     if let Err(err) = enqueue_provider_input(
                         &runtime_store,
                         &started,
                         &local_input_id,
-                        &provider_input,
+                        &input,
                         Some(&persisted_input),
                         &kind,
                         delivery,
@@ -3814,9 +3839,11 @@ fn run_claude_stream_session_loop(
                             &local_input_id,
                             queued_handoff,
                             &kind,
-                            &persisted_input,
+                            &input,
+                            visible_input.as_deref(),
                             format!("Claude input written-state persistence failed: {err:#}"),
                         );
+                        mark_snapshot_failed_now(&snapshot);
                         answer_input_write(&ack, outcome);
                         mark_provider_session_failed(
                             &runtime_store,
@@ -4302,11 +4329,21 @@ fn run_acp_session_loop(
                     let next_input_sequence = user_input_sequence + 1;
                     let local_input_id =
                         provider_input_local_id(started.session_id, next_input_sequence);
+                    // The durable rows provider_input column holds `input` --
+                    // the composers raw text, file chips included, with no
+                    // general-prompt preamble -- not the `provider_input` local
+                    // variable just composed above for the wire write. Codex
+                    // already persists its pre-preamble text this way; doing the
+                    // same here means a recovery that falls through to the exit
+                    // sweep (reclaim_unsettled_session_inputs) can safely requeue
+                    // this column verbatim without a replacement session
+                    // re-running compose_first_turn_input on redelivery and
+                    // doubling the prompt.
                     if let Err(err) = enqueue_provider_input(
                         &runtime_store,
                         &started,
                         &local_input_id,
-                        &provider_input,
+                        &input,
                         Some(&persisted_input),
                         &kind,
                         delivery,
@@ -4398,9 +4435,11 @@ fn run_acp_session_loop(
                             &local_input_id,
                             queued_handoff,
                             &kind,
-                            &persisted_input,
+                            &input,
+                            visible_input.as_deref(),
                             format!("ACP input written-state persistence failed: {err:#}"),
                         );
+                        mark_snapshot_failed_now(&snapshot);
                         answer_input_write(&ack, outcome);
                         mark_provider_session_failed(
                             &runtime_store,
@@ -4672,6 +4711,63 @@ fn end_failed_acp_session(
         session_id: started.session_id,
         exit_code: code,
     });
+}
+
+/// A codex session loop that is about to exit on a startup failure (the
+/// app-server rejected `initialize` or `thread/start`, say) before any input
+/// is in flight. Unlike [`end_failed_acp_session`], this does *not* move
+/// `status` off `Running` on a confirmed kill: `status == Running` +
+/// `runtime_state == Failed` is the exact, pinned signal
+/// `stop_failed_sessions` watches for and re-confirms before a replacement
+/// is allowed to spawn
+/// (`cli_session_send_to_a_provider_that_fails_its_handshake_reports_one_state`
+/// asserts a handshake failure leaves `status=running`); moving it here
+/// would take the session out of that check instead of through it.
+///
+/// What this *does* fix: the kill's own result was silently discarded
+/// (`let _ = force_kill_connection(...)`), so a kill that failed to stop the
+/// process read in the log exactly like one that succeeded. The result is
+/// folded into the recorded failure now, so the two are distinguishable.
+fn end_failed_codex_startup(
+    runtime_store: &RuntimeSessionStore,
+    snapshot: &Arc<Mutex<SessionSnapshot>>,
+    event_tx: &Sender<ArchcarEvent>,
+    started: &SessionSnapshot,
+    connection: &mut ProviderProcessConnection,
+    error: String,
+) {
+    end_failed_codex_startup_with(
+        runtime_store,
+        snapshot,
+        event_tx,
+        started,
+        connection,
+        error,
+        crate::platform::kill_process_tree,
+    )
+}
+
+/// `end_failed_codex_startup` with `force_kill_connection`'s termination
+/// seam exposed, so a test can inject a failed stop without a process that
+/// resists SIGKILL (nothing reliably does in a unit test).
+#[allow(clippy::too_many_arguments)]
+fn end_failed_codex_startup_with(
+    runtime_store: &RuntimeSessionStore,
+    snapshot: &Arc<Mutex<SessionSnapshot>>,
+    event_tx: &Sender<ArchcarEvent>,
+    started: &SessionSnapshot,
+    connection: &mut ProviderProcessConnection,
+    error: String,
+    terminate: impl FnOnce(u32, Duration) -> crate::platform::TreeKillReport,
+) {
+    let message = match force_kill_connection_with(connection, terminate) {
+        Ok(()) => error,
+        Err(kill_err) => format!(
+            "{error}; additionally, stopping the agent process could not be \
+             confirmed: {kill_err:#}"
+        ),
+    };
+    mark_provider_session_failed(runtime_store, snapshot, event_tx, started, message);
 }
 
 fn write_acp_request(connection: &mut ProviderProcessConnection, payload: &[u8]) -> Result<()> {
@@ -5547,13 +5643,16 @@ fn reclaim_unsettled_session_inputs(
     // said ends up first in the queue again.
     let mut requeued = 0usize;
     for input in replayable.iter().rev() {
-        // The provider-bound text carries a first-turn preamble and hidden
-        // context the next session composes for itself. `visible_input` is what
-        // the user actually typed, so that is what goes back.
-        let text = input
-            .visible_input
-            .as_deref()
-            .unwrap_or(input.provider_input.as_str());
+        // `provider_input` is the exact text `enqueue_provider_input` was
+        // given for this turn -- Composer's file chips and picked context
+        // included. It is NOT the wire text a provider connection sends
+        // (that is composed separately, with any first-turn/recovery
+        // preamble layered on afterward, and never persisted here). Falling
+        // back to `visible_input`'s shortened display text -- as this once
+        // did -- hands the replacement session a message stripped of that
+        // context, the same bug `recover_unrecorded_input_write` and
+        // `requeue_failed_direct_input` fix at their own sites.
+        let text = input.provider_input.as_str();
         match store.enqueue_chat_input_front(
             started.thread_id,
             text,
@@ -5605,7 +5704,8 @@ fn recover_unrecorded_input_write(
     local_input_id: &str,
     queued_handoff: Option<QueuedChatInputRecord>,
     kind: &ArchcarInputKind,
-    persisted_input: &str,
+    input: &str,
+    visible_input: Option<&str>,
     error: String,
 ) -> Result<InputWriteOutcome, String> {
     let recovered = WorkspaceStore::open_app(db_path).and_then(|store| {
@@ -5614,10 +5714,15 @@ fn recover_unrecorded_input_write(
                 store.requeue_claimed_chat_input_front(claimed)?;
                 true
             } else if *kind == ArchcarInputKind::User {
+                // `input` keeps the composer's file chips and picked context;
+                // `visible_input` is the shortened display text. Queuing
+                // `visible_input` into both columns (as this once did) hands
+                // the replacement session a message stripped of that context
+                // -- the same bug `requeue_failed_direct_input` fixes below.
                 store.enqueue_chat_input_front(
                     started.thread_id,
-                    persisted_input,
-                    Some(persisted_input),
+                    input,
+                    visible_input,
                     ArchcarInputKind::User,
                     started.kind,
                 )?;
@@ -6680,6 +6785,149 @@ mod tests {
         loop_thread.join().unwrap();
     }
 
+    /// A real Claude first turn, with a general prompt configured, must
+    /// persist its raw composer text in the durable row -- not the
+    /// first-turn-composed text (general prompt prepended) that goes out
+    /// over the wire. Otherwise a later recovery that falls through to the
+    /// exit sweep (reclaim_unsettled_session_inputs, which replays whatever
+    /// this row holds) hands a replacement session text that will have
+    /// compose_first_turn_input applied to it again, doubling the prompt.
+    /// (Greptile P2 on PR #293, session.rs:5635 -- this drives the real send
+    /// path end to end rather than constructing the row by hand, so a
+    /// future regression at either call site is caught here.)
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn claude_first_turn_persists_raw_input_not_the_general_prompt_prefix() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        // Configured after `seeded_workspace_store` creates the repo at
+        // `<root>/demo`, before the session starts -- `resolved_general_prompt`
+        // reads this file fresh on every send.
+        let repo_path = temp.path().join("demo");
+        std::fs::create_dir_all(repo_path.join(".archductor")).unwrap();
+        std::fs::write(
+            repo_path.join(".archductor/settings.local.toml"),
+            "[prompts]\ngeneral = \"Keep changes focused.\"\n",
+        )
+        .unwrap();
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        // A transport that actually accepts writes, unlike the write-failure
+        // fixture above: `cat` just echoes whatever it is given back out.
+        let mut child = ProcessCommand::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let process = record_thread_session_with_port_and_pid(&store, &thread, 43997, pid);
+        let connection = ProviderProcessConnection {
+            child,
+            stdin,
+            stdout_rx: spawn_stdout_line_reader(stdout),
+            next_read_line: 0,
+            native_thread_id: None,
+            program: PathBuf::from("cat"),
+            env: Vec::new(),
+            cwd: PathBuf::from("/tmp/workspace"),
+            model: Some("claude-sonnet-fixture".to_owned()),
+            approval_policy: None,
+            reasoning_mode: None,
+            effort_mode: None,
+            personality: None,
+            fast_mode: false,
+            pending_recovery_context: None,
+        };
+        let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            pid,
+            false,
+        )));
+        let snapshot_for_loop = Arc::clone(&snapshot);
+        let (command_tx, command_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
+        let db_path = temp.path().join("state.db");
+        let runtime_store = RuntimeSessionStore::new(db_path.clone());
+        let loop_event_tx = event_tx.clone();
+        let loop_thread = thread::spawn(move || {
+            run_claude_stream_session_loop(
+                db_path,
+                snapshot_for_loop,
+                connection,
+                command_rx,
+                loop_event_tx,
+            )
+        });
+        recv_archcar_event_until(
+            &event_rx,
+            |event| matches!(event, ArchcarEvent::SessionReady { session_id, .. } if *session_id == process.id),
+        );
+
+        command_tx
+            .send(SessionCommand::SendInput {
+                input: "Fix auth".to_owned(),
+                visible_input: None,
+                kind: ArchcarInputKind::User,
+                delivery: ArchcarInputDelivery::Immediate,
+                ack: None,
+            })
+            .unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let row = loop {
+            let unsettled = runtime_store.unsettled_provider_inputs(process.id).unwrap();
+            if let Some(row) = unsettled.into_iter().next() {
+                break row;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for the first turn to persist a provider input row"
+            );
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(
+            compose_first_turn_input(Some("Keep changes focused."), "Fix auth", true),
+            "Keep changes focused.\n\nFix auth",
+            "fixture sanity: the prefix this general prompt adds is non-empty"
+        );
+        assert_eq!(
+            row.provider_input, "Fix auth",
+            "the durable row must hold the composer's raw text, not \
+             compose_first_turn_input's general-prompt-prefixed text"
+        );
+
+        // The session dies before the agent answers; the exit sweep must
+        // replay this row's raw text once, not the composed text that would
+        // double the prompt on redelivery.
+        let started = running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            pid,
+            false,
+        );
+        reclaim_unsettled_session_inputs(
+            &runtime_store,
+            &event_tx,
+            &started,
+            "the agent's transport exited before this input was answered",
+            &[],
+            None,
+        );
+        assert_eq!(queued_texts(&store, thread.id), ["Fix auth"]);
+
+        let _ = command_tx.send(SessionCommand::Kill(None));
+        drop(command_tx);
+        loop_thread.join().unwrap();
+    }
+
     /// A kill has to take the agent's tool shells with it and say so. Claude
     /// starts each Bash tool in a process group of its own, so the old leader
     /// SIGKILL left them running, answered before anything died, and recorded
@@ -7570,8 +7818,13 @@ mod tests {
     }
 
     /// The steer-drop case, end to end at this layer: two messages written to a
-    /// transport that then died. Both must come back on the queue, in the order
-    /// the user said them, carrying the user's own words.
+    /// transport that then died. Both must come back on the queue, in the
+    /// order the user said them, carrying the full composer input Composer
+    /// built -- file chips and picked context included -- not the shortened
+    /// display text. (This test used to assert the opposite: that the sweep
+    /// strips back to `visible_input`. That stripped file chips the same way
+    /// the exit sweep's P1 did elsewhere; see
+    /// `a_failed_recovery_requeue_leaves_the_input_to_the_exit_sweep`.)
     #[test]
     fn inputs_a_dead_session_was_holding_come_back_on_the_queue() {
         let temp = tempfile::tempdir().unwrap();
@@ -7642,8 +7895,25 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             queued,
-            ["stop, wrong file", "wrong branch too"],
-            "the user's own words come back, in order, without the composed preamble"
+            [
+                "<composed preamble> stop, wrong file",
+                "<composed preamble> wrong branch too",
+            ],
+            "the full composer input comes back, in order, chips and context intact"
+        );
+        let visible = store
+            .list_queued_chat_inputs(thread.id)
+            .unwrap()
+            .into_iter()
+            .map(|input| input.visible_input)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible,
+            [
+                Some("stop, wrong file".to_owned()),
+                Some("wrong branch too".to_owned())
+            ],
+            "the display text is still kept separately, not lost"
         );
         recv_archcar_event_until(
             &event_rx,
@@ -7802,6 +8072,100 @@ mod tests {
         (store, thread, runtime_store, started)
     }
 
+    /// A real, killable child standing in for a provider process, so
+    /// `force_kill_connection` inside `end_failed_codex_startup` has an
+    /// actual process tree to signal rather than a mock. Unix-only: relies
+    /// on the `sleep` binary, same as the other process-tree tests in this
+    /// file.
+    #[cfg(unix)]
+    fn spawn_test_provider_connection() -> ProviderProcessConnection {
+        let mut child = ProcessCommand::new("sleep")
+            .arg("30")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let (_stdout_tx, stdout_rx) = mpsc::channel();
+        ProviderProcessConnection {
+            child,
+            stdin,
+            stdout_rx,
+            next_read_line: 0,
+            native_thread_id: None,
+            program: PathBuf::from("sleep"),
+            env: Vec::new(),
+            cwd: PathBuf::from("."),
+            model: None,
+            approval_policy: None,
+            reasoning_mode: None,
+            effort_mode: None,
+            personality: None,
+            fast_mode: false,
+            pending_recovery_context: None,
+        }
+    }
+
+    /// A confirmed kill at a codex startup exit must leave `status`
+    /// untouched (still `Running`) -- `stop_failed_sessions` is the one
+    /// place that reconciles `status == Running` + `state == Failed`, and
+    /// `cli_session_send_to_a_provider_that_fails_its_handshake_reports_one_state`
+    /// pins exactly that combination as the daemon's answer to a handshake
+    /// failure. What changes here is that a kill failure is no longer
+    /// silently dropped: it is folded into the recorded error so the two
+    /// cases read differently in the log.
+    #[cfg(unix)]
+    #[test]
+    fn end_failed_codex_startup_keeps_running_and_surfaces_a_kill_failure() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_store, _thread, runtime_store, started) = claude_recovery_fixture(temp.path(), 43994);
+        let snapshot = Arc::new(Mutex::new(started.clone()));
+        let (event_tx, event_rx) = mpsc::channel();
+        let mut connection = spawn_test_provider_connection();
+        // Same injected-survivors seam `kill_provider_connection_with`'s own
+        // test above uses: a real, un-killable process is not reliably
+        // reachable from a unit test, so the termination step itself is
+        // substituted instead of the process it signals.
+        let fail_discovery = |pid, _| crate::platform::TreeKillReport {
+            signalled: Vec::new(),
+            survivors: vec![pid],
+            forced: false,
+        };
+
+        end_failed_codex_startup_with(
+            &runtime_store,
+            &snapshot,
+            &event_tx,
+            &started,
+            &mut connection,
+            "the codex app-server rejected initialize".to_owned(),
+            fail_discovery,
+        );
+
+        let state = snapshot.lock().unwrap();
+        assert_eq!(
+            state.status,
+            ProcessStatus::Running,
+            "status must stay running: stop_failed_sessions, not this exit, reconciles it"
+        );
+        assert_eq!(state.runtime_state, AgentSessionState::Failed);
+        drop(state);
+        let events: Vec<_> = event_rx.try_iter().collect();
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                ArchcarEvent::SessionError { message, .. }
+                    if message.contains("the codex app-server rejected initialize")
+                        && message.contains("stopping the agent process could not be confirmed")
+            )),
+            "both the original failure and the kill failure must be recorded together: {events:?}"
+        );
+        // The process is never actually asked to die here (discovery is
+        // faked), so it is still running; clean it up so the test does not
+        // leak a `sleep 30`.
+        let _ = connection.child.kill();
+    }
+
     fn queued_texts(store: &WorkspaceStore, thread_id: i64) -> Vec<String> {
         store
             .list_queued_chat_inputs(thread_id)
@@ -7815,6 +8179,11 @@ mod tests {
     /// the session is killed and the message put back. The exit sweep that
     /// follows the kill must not find the same row unsettled and put it back
     /// again.
+    ///
+    /// The requeued row must carry the original `input` (the composer's file
+    /// chips and picked context), not the shortened `visible_input` used for
+    /// display -- queuing the display text into both columns hands the
+    /// replacement session a message stripped of that context.
     #[test]
     fn mark_provider_input_written_failure_settles_input_exactly_once() {
         let temp = tempfile::tempdir().unwrap();
@@ -7839,7 +8208,8 @@ mod tests {
             "steer-1",
             None,
             &ArchcarInputKind::User,
-            "wrong file",
+            "<composed preamble> wrong file",
+            Some("wrong file"),
             "Claude input written-state persistence failed: database is locked".to_owned(),
         );
         reclaim_unsettled_session_inputs(
@@ -7852,7 +8222,17 @@ mod tests {
         );
 
         assert_eq!(outcome, Ok(InputWriteOutcome::QueuedForNextSession));
-        assert_eq!(queued_texts(&store, thread.id), ["wrong file"]);
+        assert_eq!(
+            queued_texts(&store, thread.id),
+            ["<composed preamble> wrong file"],
+            "the requeued row must keep the original input, not the display text"
+        );
+        let queued = store.list_queued_chat_inputs(thread.id).unwrap();
+        assert_eq!(
+            queued[0].visible_input.as_deref(),
+            Some("wrong file"),
+            "the display text is kept separately, not lost"
+        );
         assert_eq!(
             runtime_store_input_state(runtime_store.db_path(), "steer-1"),
             "failed"
@@ -7896,6 +8276,7 @@ mod tests {
             Some(claim),
             &ArchcarInputKind::User,
             "write the changelog",
+            Some("write the changelog"),
             "Claude input written-state persistence failed: database is locked".to_owned(),
         )
         .ok();
@@ -7947,7 +8328,8 @@ mod tests {
             "steer-1",
             None,
             &ArchcarInputKind::User,
-            "wrong file",
+            "<composed preamble> wrong file",
+            Some("wrong file"),
             "Claude input written-state persistence failed: database is locked".to_owned(),
         );
         blocker.execute_batch("DROP TRIGGER refuse_queue;").unwrap();
@@ -7962,8 +8344,15 @@ mod tests {
 
         assert_eq!(
             queued_texts(&store, thread.id),
-            ["wrong file"],
-            "the exit sweep puts the message back, once"
+            ["<composed preamble> wrong file"],
+            "the exit sweep must keep the file chips and picked context, not \
+             fall back to the shortened display text"
+        );
+        let queued = store.list_queued_chat_inputs(thread.id).unwrap();
+        assert_eq!(
+            queued[0].visible_input.as_deref(),
+            Some("wrong file"),
+            "the display text is still kept separately, not lost"
         );
         assert_eq!(outcome, Ok(InputWriteOutcome::QueuedForNextSession));
     }

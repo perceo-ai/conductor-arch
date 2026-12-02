@@ -383,6 +383,130 @@ fn writes_during_a_build_are_replayed_before_it_is_served() {
     assert_matches(&fixture, 1, "after build");
 }
 
+/// `clear_abandoned_builds` must never clear a build this process has
+/// mid-flight -- `in_flight_thread_ids` is how it tells a build left behind
+/// by an earlier process from one it is still running itself.
+#[test]
+fn clear_abandoned_builds_does_not_clear_a_build_this_process_has_queued() {
+    let fixture = fixture();
+    let mut rng = Rng(5);
+    let (mut pool, mut agents) = (Vec::new(), Vec::new());
+    for step in 0..10 {
+        let e = random_event(&mut rng, step, &mut pool, &mut agents);
+        fixture.store.upsert_event(&draft(1, &e)).unwrap();
+    }
+    // Tracking on, no indexed version yet: looks abandoned unless this
+    // process's own queue says otherwise.
+    Connection::open(&fixture.db)
+        .unwrap()
+        .execute(
+            "UPDATE chat_projection_state SET tracking = 1, indexed_version = NULL \
+             WHERE thread_id = 1",
+            [],
+        )
+        .unwrap();
+    {
+        let (lock, _ready) = queue();
+        lock.lock().unwrap().queued.insert((fixture.db.clone(), 1));
+    }
+    let cleared = clear_abandoned_builds(&fixture.db);
+    {
+        let (lock, _ready) = queue();
+        lock.lock().unwrap().queued.remove(&(fixture.db.clone(), 1));
+    }
+    cleared.unwrap();
+    let tracking: i64 = Connection::open(&fixture.db)
+        .unwrap()
+        .query_row(
+            "SELECT tracking FROM chat_projection_state WHERE thread_id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        tracking, 1,
+        "a build this process has queued must survive the sweep"
+    );
+}
+
+/// Queuing the build before `clear_abandoned_builds` is even called (as
+/// `clear_abandoned_builds_does_not_clear_a_build_this_process_has_queued`
+/// does) cannot tell the stale-id `SELECT` and the `in_flight_thread_ids`
+/// read apart -- the entry is in the queue for both, whichever runs first.
+/// This test lands the queue entry *inside* that gap instead, so it only
+/// survives the sweep if `in_flight_thread_ids` is read after the `SELECT`.
+#[test]
+fn clear_abandoned_builds_does_not_clear_a_build_queued_in_the_gap() {
+    let fixture = fixture();
+    let mut rng = Rng(9);
+    let (mut pool, mut agents) = (Vec::new(), Vec::new());
+    for step in 0..10 {
+        let e = random_event(&mut rng, step, &mut pool, &mut agents);
+        fixture.store.upsert_event(&draft(1, &e)).unwrap();
+    }
+    Connection::open(&fixture.db)
+        .unwrap()
+        .execute(
+            "UPDATE chat_projection_state SET tracking = 1, indexed_version = NULL \
+             WHERE thread_id = 1",
+            [],
+        )
+        .unwrap();
+    let db = fixture.db.clone();
+    clear_abandoned_builds_with(&fixture.db, || {
+        let (lock, _ready) = queue();
+        lock.lock().unwrap().queued.insert((db.clone(), 1));
+    })
+    .unwrap();
+    {
+        let (lock, _ready) = queue();
+        lock.lock().unwrap().queued.remove(&(fixture.db.clone(), 1));
+    }
+    let tracking: i64 = Connection::open(&fixture.db)
+        .unwrap()
+        .query_row(
+            "SELECT tracking FROM chat_projection_state WHERE thread_id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        tracking, 1,
+        "a build queued between the SELECT and the live read must survive the sweep"
+    );
+}
+
+/// A thread with no corresponding queue entry -- left behind by a process
+/// that is simply gone -- is exactly what the sweep exists to clear.
+#[test]
+fn clear_abandoned_builds_clears_a_thread_with_no_queue_entry() {
+    let fixture = fixture();
+    let mut rng = Rng(6);
+    let (mut pool, mut agents) = (Vec::new(), Vec::new());
+    for step in 0..10 {
+        let e = random_event(&mut rng, step, &mut pool, &mut agents);
+        fixture.store.upsert_event(&draft(1, &e)).unwrap();
+    }
+    Connection::open(&fixture.db)
+        .unwrap()
+        .execute(
+            "UPDATE chat_projection_state SET tracking = 1, indexed_version = NULL \
+             WHERE thread_id = 1",
+            [],
+        )
+        .unwrap();
+    clear_abandoned_builds(&fixture.db).unwrap();
+    let tracking: i64 = Connection::open(&fixture.db)
+        .unwrap()
+        .query_row(
+            "SELECT tracking FROM chat_projection_state WHERE thread_id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tracking, 0, "a build nobody owns must be swept");
+}
+
 #[test]
 fn a_request_can_wait_for_a_scheduled_rebuild() {
     let fixture = fixture();
