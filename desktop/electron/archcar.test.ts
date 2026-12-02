@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ArchcarBridge,
   endpointPath,
+  envFromUnit,
   serviceEndpointPath,
   serviceNotReadyError,
   serviceOwnsEndpoint,
@@ -232,8 +233,56 @@ describe("installed background service", () => {
     expect(serviceUnitPath("win32", "C:\\Users\\u")).toBeNull();
   });
 
-  it("serves the HOME-derived endpoint whatever XDG_STATE_HOME says", () => {
-    expect(serviceEndpointPath("/Users/u")).toBe("/Users/u/.local/state/archductor/archcar.sock");
+  it("falls back to the HOME-derived endpoint for a missing unit or one without a pinned state dir", () => {
+    expect(serviceEndpointPath(null, "/Users/u")).toBe(
+      "/Users/u/.local/state/archductor/archcar.sock",
+    );
+    // A unit written before `service install` pinned the XDG base dirs.
+    const oldUnit = "[Service]\nExecStart=/usr/bin/archcar\nEnvironment=PATH=/usr/bin\n";
+    expect(serviceEndpointPath(oldUnit, "/home/u")).toBe(
+      "/home/u/.local/state/archductor/archcar.sock",
+    );
+  });
+
+  // The unit text below is what `systemd_unit`/`launchd_plist` in
+  // crates/core/src/service.rs write for a pinned XDG_STATE_HOME.
+  it("serves the XDG_STATE_HOME a systemd unit pins, not the HOME default", () => {
+    const unit =
+      "[Service]\nType=simple\nExecStart=/usr/bin/archcar\n" +
+      'Environment=XDG_CONFIG_HOME="/home/u/.config"\n' +
+      'Environment=XDG_STATE_HOME="/custom/xdg-state"\n' +
+      "Restart=always\n";
+    expect(envFromUnit(unit, "XDG_STATE_HOME")).toBe("/custom/xdg-state");
+    expect(serviceEndpointPath(unit, "/home/u")).toBe("/custom/xdg-state/archductor/archcar.sock");
+    // A client resolving its own endpoint under the same inherited
+    // XDG_STATE_HOME now agrees with the service, so it waits.
+    const unitPath = "/home/u/.config/systemd/user/archductor-archcar.service";
+    const client = "/custom/xdg-state/archductor/archcar.sock";
+    expect(serviceOwnsEndpoint(client, unitPath, true, serviceEndpointPath(unit, "/home/u"))).toBe(
+      true,
+    );
+  });
+
+  it("serves the XDG_STATE_HOME a launchd plist pins", () => {
+    const plist = [
+      "    <key>EnvironmentVariables</key>",
+      "    <dict>",
+      "        <key>XDG_STATE_HOME</key>",
+      "        <string>/Users/u/state &amp; more &lt;x&gt;</string>",
+      "    </dict>",
+    ].join("\n");
+    expect(envFromUnit(plist, "XDG_STATE_HOME")).toBe("/Users/u/state & more <x>");
+    expect(serviceEndpointPath(plist, "/Users/u")).toBe(
+      "/Users/u/state & more <x>/archductor/archcar.sock",
+    );
+  });
+
+  it("unquotes systemd escapes the way the Rust writer quotes them", () => {
+    const unit = 'Environment=XDG_STATE_HOME="/a\\\\b/\\"q\\"/c\\td\\ne"\n';
+    expect(envFromUnit(unit, "XDG_STATE_HOME")).toBe('/a\\b/"q"/c\td\ne');
+    // Unquoted values pass through; absent keys are null.
+    expect(envFromUnit("Environment=XDG_STATE_HOME=/plain\n", "XDG_STATE_HOME")).toBe("/plain");
+    expect(envFromUnit("Environment=PATH=/bin\n", "XDG_STATE_HOME")).toBeNull();
   });
 
   it("waits for the service only when it is installed and owns this endpoint", () => {

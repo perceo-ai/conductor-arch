@@ -284,7 +284,8 @@ pub fn install(
     };
     let listen = listen_addr.map(|addr| addr.to_string());
     let path_env = service_path_env();
-    let extra_env = service_extra_env();
+    let mut extra_env = service_extra_env();
+    extra_env.extend(pinned_xdg_env());
 
     if let Some(parent) = unit_path.parent() {
         std::fs::create_dir_all(parent)
@@ -473,21 +474,36 @@ pub fn status(paths: &AppPaths) -> Result<ServiceStatus> {
 /// serving whatever binary it was started from across app updates.
 ///
 /// Only launchd and systemd units count: they are the managers that restart
-/// archcar on their own. The unit serves the endpoint of
-/// [`AppPaths::service_default`], so a client pointed at another state dir (a
-/// dev instance, a test) still spawns its own daemon.
+/// archcar on their own. The unit serves the endpoint of the state dir it
+/// records (see [`service_endpoint_from_unit`]), so a client pointed at another
+/// state dir (a dev instance, a test) still spawns its own daemon.
 pub fn installed_service_for_endpoint(endpoint: &Path) -> Option<PathBuf> {
     let manager = ServiceManager::detect();
-    let service_paths = AppPaths::service_default();
-    let unit = unit_path(&service_paths, manager)?;
-    let installed = unit.exists();
+    let unit = unit_path(&AppPaths::service_default(), manager)?;
+    let contents = std::fs::read_to_string(&unit).ok();
     service_owns_endpoint(
         manager,
-        installed,
+        contents.is_some(),
         endpoint,
-        &service_paths.archcar_endpoint_path(),
+        &service_endpoint_from_unit(contents.as_deref()),
     )
     .then_some(unit)
+}
+
+/// The endpoint the daemon an installed unit starts actually serves.
+///
+/// `install` pins `XDG_STATE_HOME` into the unit, overriding whatever the
+/// service manager's own environment (`environment.d`, `systemctl --user
+/// import-environment`) would hand the daemon, so the recorded value is the
+/// truth. A unit written before that pinning existed carries no such key and
+/// falls back to the `HOME`-derived [`AppPaths::service_default`].
+fn service_endpoint_from_unit(contents: Option<&str>) -> PathBuf {
+    match contents.and_then(|contents| env_from_unit(contents, "XDG_STATE_HOME")) {
+        Some(state_home) => crate::paths::archcar_endpoint_for_state_dir(
+            &PathBuf::from(state_home).join("archductor"),
+        ),
+        None => AppPaths::service_default().archcar_endpoint_path(),
+    }
 }
 
 /// The decision behind [`installed_service_for_endpoint`], free of the
@@ -752,6 +768,38 @@ fn service_extra_env() -> Vec<(String, String)> {
         })
         .filter(|(_, value)| !value.is_empty())
         .collect()
+}
+
+/// The XDG base directories this process resolves, pinned into the unit so the
+/// daemon the service manager starts uses exactly these, whatever the manager's
+/// own environment injects. Leaving them out of the unit does not clear an
+/// inherited value.
+fn pinned_xdg_env() -> Vec<(String, String)> {
+    pinned_xdg_env_for(&AppPaths::from_env())
+}
+
+/// Each base directory is the parent of the `archductor` directory `paths`
+/// resolved under it, so a variable that is unset pins its `HOME` default.
+#[cfg(not(windows))]
+fn pinned_xdg_env_for(paths: &AppPaths) -> Vec<(String, String)> {
+    [
+        ("XDG_CONFIG_HOME", &paths.config_dir),
+        ("XDG_DATA_HOME", &paths.data_dir),
+        ("XDG_STATE_HOME", &paths.state_dir),
+        ("XDG_CACHE_HOME", &paths.cache_dir),
+    ]
+    .into_iter()
+    .filter_map(|(key, dir)| {
+        let base = dir.parent()?.to_str()?;
+        Some((key.to_owned(), base.to_owned()))
+    })
+    .collect()
+}
+
+/// Windows resolves its directories from `APPDATA`/`LOCALAPPDATA`, not XDG.
+#[cfg(windows)]
+fn pinned_xdg_env_for(_paths: &AppPaths) -> Vec<(String, String)> {
+    Vec::new()
 }
 
 /// First-seen order wins, so the login shell's own precedence is preserved and
@@ -1679,6 +1727,94 @@ mod tests {
             default,
             default
         ));
+    }
+
+    /// Stands in for a process whose only XDG override is an inherited
+    /// `XDG_STATE_HOME`, the way a systemd user manager hands one to every
+    /// unit after `environment.d` or `systemctl --user import-environment`.
+    #[cfg(not(windows))]
+    fn paths_with_state_home(state_home: &str) -> AppPaths {
+        AppPaths::from_lookup(|name| (name == "XDG_STATE_HOME").then(|| state_home.into()))
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn install_pins_the_inherited_state_home_and_ownership_reads_it_back() {
+        let state_home = "/custom/xdg-state";
+        let installing = paths_with_state_home(state_home);
+        let pinned_endpoint = installing.archcar_endpoint_path();
+        let guessed_endpoint = AppPaths::service_default().archcar_endpoint_path();
+        assert_ne!(pinned_endpoint, guessed_endpoint);
+
+        let extra_env = pinned_xdg_env_for(&installing);
+        let unit = systemd_unit(Path::new("/usr/bin/archcar"), None, NO_PATH, &extra_env);
+        let plist = launchd_plist(
+            Path::new("/usr/bin/archcar"),
+            None,
+            Path::new("/tmp/logs"),
+            NO_PATH,
+            &extra_env,
+        );
+        for contents in [&unit, &plist] {
+            // Part A: the unit records the real value, not the HOME default.
+            assert_eq!(
+                env_from_unit(contents, "XDG_STATE_HOME").as_deref(),
+                Some(state_home),
+                "{contents}"
+            );
+            // Part B: ownership resolves the endpoint from that record.
+            assert_eq!(service_endpoint_from_unit(Some(contents)), pinned_endpoint);
+        }
+        // Every base directory is pinned, unset ones at their HOME default.
+        let home = crate::platform::home_dir().unwrap();
+        assert_eq!(
+            env_from_unit(&unit, "XDG_CONFIG_HOME").map(PathBuf::from),
+            Some(home.join(".config"))
+        );
+        assert_eq!(
+            env_from_unit(&unit, "XDG_DATA_HOME").map(PathBuf::from),
+            Some(home.join(".local/share"))
+        );
+        assert_eq!(
+            env_from_unit(&unit, "XDG_CACHE_HOME").map(PathBuf::from),
+            Some(home.join(".cache"))
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_client_under_the_same_inherited_state_home_waits_for_the_service() {
+        let state_home = "/custom/xdg-state";
+        let unit = systemd_unit(
+            Path::new("/usr/bin/archcar"),
+            None,
+            NO_PATH,
+            &pinned_xdg_env_for(&paths_with_state_home(state_home)),
+        );
+        let service_endpoint = service_endpoint_from_unit(Some(&unit));
+        let client_endpoint = paths_with_state_home(state_home).archcar_endpoint_path();
+
+        assert!(service_owns_endpoint(
+            ServiceManager::Systemd,
+            true,
+            &client_endpoint,
+            &service_endpoint
+        ));
+        // A client on the HOME default is a different daemon's business.
+        assert!(!service_owns_endpoint(
+            ServiceManager::Systemd,
+            true,
+            &AppPaths::service_default().archcar_endpoint_path(),
+            &service_endpoint
+        ));
+    }
+
+    #[test]
+    fn a_unit_without_a_pinned_state_home_falls_back_to_the_home_default() {
+        let guessed = AppPaths::service_default().archcar_endpoint_path();
+        let old_unit = systemd_unit(Path::new("/usr/bin/archcar"), None, NO_PATH, &[]);
+        assert_eq!(service_endpoint_from_unit(Some(&old_unit)), guessed);
+        assert_eq!(service_endpoint_from_unit(None), guessed);
     }
 
     #[test]
