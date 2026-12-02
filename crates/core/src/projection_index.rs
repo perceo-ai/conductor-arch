@@ -1084,6 +1084,17 @@ pub(crate) fn rebuild_thread(db_path: &Path, thread_id: i64) -> Result<Rebuild> 
 /// `tracking = 1` row in between the stale snapshot and the `SELECT` looked
 /// abandoned and was cleared out from under it.
 pub(crate) fn clear_abandoned_builds(db_path: &Path) -> Result<()> {
+    clear_abandoned_builds_with(db_path, || {})
+}
+
+/// `clear_abandoned_builds` with a hook a test can use to land a build's
+/// queue entry in the gap between the stale-id `SELECT` and the
+/// `in_flight_thread_ids` read -- the exact window the ordering above is
+/// there to close. Production always passes a no-op.
+fn clear_abandoned_builds_with(
+    db_path: &Path,
+    between_select_and_live_read: impl FnOnce(),
+) -> Result<()> {
     let mut conn = open(db_path)?;
     let stale_ids: Vec<i64> = {
         let mut stmt = conn.prepare(
@@ -1095,6 +1106,7 @@ pub(crate) fn clear_abandoned_builds(db_path: &Path) -> Result<()> {
             .collect::<rusqlite::Result<Vec<i64>>>()?;
         rows
     };
+    between_select_and_live_read();
     let live = in_flight_thread_ids(db_path);
     let stale_ids: Vec<i64> = stale_ids
         .into_iter()

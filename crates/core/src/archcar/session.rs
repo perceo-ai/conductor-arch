@@ -4716,7 +4716,31 @@ fn end_failed_codex_startup(
     connection: &mut ProviderProcessConnection,
     error: String,
 ) {
-    let message = match force_kill_connection(connection) {
+    end_failed_codex_startup_with(
+        runtime_store,
+        snapshot,
+        event_tx,
+        started,
+        connection,
+        error,
+        crate::platform::kill_process_tree,
+    )
+}
+
+/// `end_failed_codex_startup` with `force_kill_connection`'s termination
+/// seam exposed, so a test can inject a failed stop without a process that
+/// resists SIGKILL (nothing reliably does in a unit test).
+#[allow(clippy::too_many_arguments)]
+fn end_failed_codex_startup_with(
+    runtime_store: &RuntimeSessionStore,
+    snapshot: &Arc<Mutex<SessionSnapshot>>,
+    event_tx: &Sender<ArchcarEvent>,
+    started: &SessionSnapshot,
+    connection: &mut ProviderProcessConnection,
+    error: String,
+    terminate: impl FnOnce(u32, Duration) -> crate::platform::TreeKillReport,
+) {
+    let message = match force_kill_connection_with(connection, terminate) {
         Ok(()) => error,
         Err(kill_err) => format!(
             "{error}; additionally, stopping the agent process could not be \
@@ -5599,13 +5623,16 @@ fn reclaim_unsettled_session_inputs(
     // said ends up first in the queue again.
     let mut requeued = 0usize;
     for input in replayable.iter().rev() {
-        // The provider-bound text carries a first-turn preamble and hidden
-        // context the next session composes for itself. `visible_input` is what
-        // the user actually typed, so that is what goes back.
-        let text = input
-            .visible_input
-            .as_deref()
-            .unwrap_or(input.provider_input.as_str());
+        // `provider_input` is the exact text `enqueue_provider_input` was
+        // given for this turn -- Composer's file chips and picked context
+        // included. It is NOT the wire text a provider connection sends
+        // (that is composed separately, with any first-turn/recovery
+        // preamble layered on afterward, and never persisted here). Falling
+        // back to `visible_input`'s shortened display text -- as this once
+        // did -- hands the replacement session a message stripped of that
+        // context, the same bug `recover_unrecorded_input_write` and
+        // `requeue_failed_direct_input` fix at their own sites.
+        let text = input.provider_input.as_str();
         match store.enqueue_chat_input_front(
             started.thread_id,
             text,
@@ -7628,8 +7655,13 @@ mod tests {
     }
 
     /// The steer-drop case, end to end at this layer: two messages written to a
-    /// transport that then died. Both must come back on the queue, in the order
-    /// the user said them, carrying the user's own words.
+    /// transport that then died. Both must come back on the queue, in the
+    /// order the user said them, carrying the full composer input Composer
+    /// built -- file chips and picked context included -- not the shortened
+    /// display text. (This test used to assert the opposite: that the sweep
+    /// strips back to `visible_input`. That stripped file chips the same way
+    /// the exit sweep's P1 did elsewhere; see
+    /// `a_failed_recovery_requeue_leaves_the_input_to_the_exit_sweep`.)
     #[test]
     fn inputs_a_dead_session_was_holding_come_back_on_the_queue() {
         let temp = tempfile::tempdir().unwrap();
@@ -7700,8 +7732,25 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             queued,
-            ["stop, wrong file", "wrong branch too"],
-            "the user's own words come back, in order, without the composed preamble"
+            [
+                "<composed preamble> stop, wrong file",
+                "<composed preamble> wrong branch too",
+            ],
+            "the full composer input comes back, in order, chips and context intact"
+        );
+        let visible = store
+            .list_queued_chat_inputs(thread.id)
+            .unwrap()
+            .into_iter()
+            .map(|input| input.visible_input)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible,
+            [
+                Some("stop, wrong file".to_owned()),
+                Some("wrong branch too".to_owned())
+            ],
+            "the display text is still kept separately, not lost"
         );
         recv_archcar_event_until(
             &event_rx,
@@ -7906,14 +7955,24 @@ mod tests {
         let snapshot = Arc::new(Mutex::new(started.clone()));
         let (event_tx, event_rx) = mpsc::channel();
         let mut connection = spawn_test_provider_connection();
+        // Same injected-survivors seam `kill_provider_connection_with`'s own
+        // test above uses: a real, un-killable process is not reliably
+        // reachable from a unit test, so the termination step itself is
+        // substituted instead of the process it signals.
+        let fail_discovery = |pid, _| crate::platform::TreeKillReport {
+            signalled: Vec::new(),
+            survivors: vec![pid],
+            forced: false,
+        };
 
-        end_failed_codex_startup(
+        end_failed_codex_startup_with(
             &runtime_store,
             &snapshot,
             &event_tx,
             &started,
             &mut connection,
             "the codex app-server rejected initialize".to_owned(),
+            fail_discovery,
         );
 
         let state = snapshot.lock().unwrap();
@@ -7930,14 +7989,14 @@ mod tests {
                 event,
                 ArchcarEvent::SessionError { message, .. }
                     if message.contains("the codex app-server rejected initialize")
+                        && message.contains("stopping the agent process could not be confirmed")
             )),
-            "the original failure must still be recorded: {events:?}"
+            "both the original failure and the kill failure must be recorded together: {events:?}"
         );
-        // The real kill here succeeds (a freshly spawned `sleep`), so the
-        // message carries only the original error, not a kill-confirmation
-        // failure -- exercised by production code at the 4th exit site via
-        // the `fake-failing-codex` CLI test instead, which cannot be
-        // reached from a unit test without a process that resists SIGKILL.
+        // The process is never actually asked to die here (discovery is
+        // faked), so it is still running; clean it up so the test does not
+        // leak a `sleep 30`.
+        let _ = connection.child.kill();
     }
 
     fn queued_texts(store: &WorkspaceStore, thread_id: i64) -> Vec<String> {
@@ -8118,8 +8177,15 @@ mod tests {
 
         assert_eq!(
             queued_texts(&store, thread.id),
-            ["wrong file"],
-            "the exit sweep puts the message back, once"
+            ["<composed preamble> wrong file"],
+            "the exit sweep must keep the file chips and picked context, not \
+             fall back to the shortened display text"
+        );
+        let queued = store.list_queued_chat_inputs(thread.id).unwrap();
+        assert_eq!(
+            queued[0].visible_input.as_deref(),
+            Some("wrong file"),
+            "the display text is still kept separately, not lost"
         );
         assert_eq!(outcome, Ok(InputWriteOutcome::QueuedForNextSession));
     }

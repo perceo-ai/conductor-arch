@@ -429,6 +429,53 @@ fn clear_abandoned_builds_does_not_clear_a_build_this_process_has_queued() {
     );
 }
 
+/// Queuing the build before `clear_abandoned_builds` is even called (as
+/// `clear_abandoned_builds_does_not_clear_a_build_this_process_has_queued`
+/// does) cannot tell the stale-id `SELECT` and the `in_flight_thread_ids`
+/// read apart -- the entry is in the queue for both, whichever runs first.
+/// This test lands the queue entry *inside* that gap instead, so it only
+/// survives the sweep if `in_flight_thread_ids` is read after the `SELECT`.
+#[test]
+fn clear_abandoned_builds_does_not_clear_a_build_queued_in_the_gap() {
+    let fixture = fixture();
+    let mut rng = Rng(9);
+    let (mut pool, mut agents) = (Vec::new(), Vec::new());
+    for step in 0..10 {
+        let e = random_event(&mut rng, step, &mut pool, &mut agents);
+        fixture.store.upsert_event(&draft(1, &e)).unwrap();
+    }
+    Connection::open(&fixture.db)
+        .unwrap()
+        .execute(
+            "UPDATE chat_projection_state SET tracking = 1, indexed_version = NULL \
+             WHERE thread_id = 1",
+            [],
+        )
+        .unwrap();
+    let db = fixture.db.clone();
+    clear_abandoned_builds_with(&fixture.db, || {
+        let (lock, _ready) = queue();
+        lock.lock().unwrap().queued.insert((db.clone(), 1));
+    })
+    .unwrap();
+    {
+        let (lock, _ready) = queue();
+        lock.lock().unwrap().queued.remove(&(fixture.db.clone(), 1));
+    }
+    let tracking: i64 = Connection::open(&fixture.db)
+        .unwrap()
+        .query_row(
+            "SELECT tracking FROM chat_projection_state WHERE thread_id = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        tracking, 1,
+        "a build queued between the SELECT and the live read must survive the sweep"
+    );
+}
+
 /// A thread with no corresponding queue entry -- left behind by a process
 /// that is simply gone -- is exactly what the sweep exists to clear.
 #[test]
