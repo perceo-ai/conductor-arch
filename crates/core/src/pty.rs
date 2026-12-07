@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::ffi::OsString;
 use std::io::{Read, Write};
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -23,6 +24,15 @@ pub struct PtySession {
 /// speaks the xterm sequence set and supports 256 colours, so this is an
 /// accurate claim rather than an optimistic one.
 const DEFAULT_TERM: &str = "xterm-256color";
+
+/// The vt100 screen cannot have a zero dimension (it used to panic on one), so
+/// reject it before it reaches either the PTY or the parser.
+fn screen_size(rows: u16, cols: u16) -> Result<(NonZeroU16, NonZeroU16)> {
+    match (NonZeroU16::new(rows), NonZeroU16::new(cols)) {
+        (Some(rows), Some(cols)) => Ok((rows, cols)),
+        _ => anyhow::bail!("terminal size must be non-zero, got {rows}x{cols}"),
+    }
+}
 
 impl PtySession {
     pub fn spawn_shell(cwd: &Path, env: Vec<(String, OsString)>) -> Result<Self> {
@@ -47,6 +57,7 @@ impl PtySession {
             cols,
             "spawning pty session"
         );
+        let (screen_rows, screen_cols) = screen_size(rows, cols)?;
         let pty_system = native_pty_system();
         let pair = pty_system
             .openpty(PtySize {
@@ -83,7 +94,7 @@ impl PtySession {
         let mut reader = pair.master.try_clone_reader().context("clone pty reader")?;
         let writer = pair.master.take_writer().context("take pty writer")?;
         let output = Arc::new(Mutex::new(Vec::new()));
-        let screen = Arc::new(Mutex::new(Parser::new(rows, cols, 0)));
+        let screen = Arc::new(Mutex::new(Parser::new(screen_rows, screen_cols, 0)));
         let output_for_reader = Arc::clone(&output);
         let screen_for_reader = Arc::clone(&screen);
         thread::spawn(move || {
@@ -150,6 +161,7 @@ impl PtySession {
 
     pub fn resize(&self, rows: u16, cols: u16) -> Result<()> {
         trace!(rows, cols, "resizing pty");
+        let (screen_rows, screen_cols) = screen_size(rows, cols)?;
         self.master
             .resize(PtySize {
                 rows,
@@ -159,7 +171,7 @@ impl PtySession {
             })
             .context("resize pty")?;
         if let Ok(mut screen) = self.screen.lock() {
-            screen.screen_mut().set_size(rows, cols);
+            screen.screen_mut().set_size(screen_rows, screen_cols);
         }
         Ok(())
     }
@@ -337,6 +349,47 @@ mod tests {
             out.contains("T=xterm-256color"),
             "expected TERM to default to xterm-256color, got {out:?}"
         );
+    }
+
+    /// vt100 panics on a zero dimension (and 0.18 refuses one at the type
+    /// level), so a 0xN resize from a client must be refused rather than
+    /// poison the screen, and the session must keep its last good size.
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_zero_sized_resize_and_keeps_working() {
+        let mut session = PtySession::spawn(
+            PathBuf::from("/bin/sh"),
+            Vec::new(),
+            Path::new("/tmp"),
+            Vec::new(),
+            24,
+            80,
+        )
+        .expect("spawn pty");
+
+        assert!(session.resize(0, 80).is_err());
+        assert!(session.resize(24, 0).is_err());
+
+        session.write("stty size; exit\n").unwrap();
+        let out = session
+            .read_until("24 80", Duration::from_secs(5))
+            .expect("pty kept its size");
+        assert!(out.contains("24 80"), "got {out:?}");
+    }
+
+    #[test]
+    fn refuses_to_spawn_a_zero_sized_pty() {
+        let err = PtySession::spawn(
+            PathBuf::from("/bin/sh"),
+            Vec::new(),
+            Path::new("."),
+            Vec::new(),
+            0,
+            80,
+        )
+        .err()
+        .expect("zero rows must be refused");
+        assert!(err.to_string().contains("non-zero"), "got {err:#}");
     }
 
     /// An explicit TERM from the caller must win over the default.
