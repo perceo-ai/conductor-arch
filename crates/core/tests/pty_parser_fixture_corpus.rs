@@ -1,4 +1,5 @@
 use std::fs;
+use std::num::NonZeroU16;
 use std::path::Path;
 
 use archductor_core::codex_tui::{
@@ -170,7 +171,9 @@ fn read_expected_events(path: &str) -> Vec<ExpectedParsedEvent> {
 }
 
 fn replay_raw_log(raw: &RawPtyLog) -> String {
-    let mut parser = Parser::new(raw.rows, raw.cols, 0);
+    let rows = NonZeroU16::new(raw.rows).expect("fixture rows must be non-zero");
+    let cols = NonZeroU16::new(raw.cols).expect("fixture cols must be non-zero");
+    let mut parser = Parser::new(rows, cols, 0);
     for chunk in &raw.chunks {
         parser.process(chunk.data.as_bytes());
     }
