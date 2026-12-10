@@ -1,0 +1,28 @@
+################ LABEL=BEFORE-main  BIN=/home/kitts/qa-review/pr298red/target/debug/archductor
+### git sha of the tree this binary was built from
+40f4e65cf88e8680f8652e1ceeb95d467791be19
+### repo add
+Added e2erepo at /home/kitts/qa-review/e2e-BEFORE-main/repo (default branch: main, workspace parent: /home/kitts/qa-review/e2e-BEFORE-main/worktrees)
+### workspace create
+Created staleship at /home/kitts/qa-review/e2e-BEFORE-main/worktrees/staleship (branch: qa/stale-pid-e2e, base: main)
+### session start --kind shell
+Started session for staleship as pid 3712126 (log: /home/kitts/qa-review/e2e-BEFORE-main/state/archductor/logs/staleship/session-1796927547.log)
+### processes rows
+1|session|3712126|running|
+### session pid = 3712126 ; live process BEFORE the kill:
+3712126       1 S    /bin/sleep 900
+### OUT-OF-BAND kill -9 3712126  (simulates OOM / external kill / reboot)
+### pid rows left in 'ps -axo pid=,stat=' (0 = fully absent, the bug's precondition):
+  count = 0
+### row STILL says running (the reaper has not flipped it yet):
+1|session|3712126|running|
+### >>> archductor workspace archive staleship
+Error: stop session process #1 (pid 3712126) in workspace staleship
+
+Caused by:
+    process tree 3712126 has surviving or unverified processes: [3712126]
+### EXIT CODE = 1   elapsed = 0.020s
+### workspaces + processes rows AFTER archive
+staleship|
+1|session|3712126|running||
+################ END LABEL=BEFORE-main

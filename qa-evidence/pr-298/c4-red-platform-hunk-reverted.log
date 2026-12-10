@@ -1,0 +1,104 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.24
+   Compiling libc v0.2.186
+   Compiling cfg-if v1.0.4
+   Compiling memchr v2.8.2
+   Compiling serde_core v1.0.229
+   Compiling bitflags v2.13.0
+   Compiling find-msvc-tools v0.1.9
+   Compiling shlex v2.0.1
+   Compiling getrandom v0.4.2
+   Compiling cc v1.2.64
+   Compiling cfg_aliases v0.1.1
+   Compiling cfg_aliases v0.2.1
+   Compiling thiserror v1.0.69
+   Compiling pkg-config v0.3.33
+   Compiling vcpkg v0.2.15
+   Compiling nix v0.28.0
+   Compiling nix v0.31.3
+   Compiling anyhow v1.0.105
+   Compiling rustix v1.1.6
+   Compiling once_cell v1.21.4
+   Compiling zmij v1.0.21
+   Compiling foldhash v0.2.0
+   Compiling hashbrown v0.17.1
+   Compiling syn v2.0.117
+   Compiling syn v3.0.10
+   Compiling aho-corasick v1.1.4
+   Compiling itoa v1.0.18
+   Compiling regex-syntax v0.8.11
+   Compiling libsqlite3-sys v0.40.0
+   Compiling linux-raw-sys v0.12.1
+   Compiling log v0.4.32
+   Compiling serde_json v1.0.157
+   Compiling winnow v1.0.3
+   Compiling arrayvec v0.7.7
+   Compiling serde v1.0.229
+   Compiling thiserror v2.0.21
+   Compiling regex-automata v0.4.18
+   Compiling vte v0.15.0
+   Compiling toml_parser v1.1.7+spec-1.1.0
+   Compiling thiserror-impl v2.0.21
+   Compiling serde_derive v1.0.229
+   Compiling toml_datetime v1.1.3+spec-1.1.0
+   Compiling serde_spanned v1.1.3
+   Compiling hashlink v0.12.0
+   Compiling serial2 v0.2.37
+   Compiling tracing-core v0.1.36
+   Compiling bstr v1.12.1
+   Compiling fallible-iterator v0.3.0
+   Compiling shell-words v1.1.1
+   Compiling pin-project-lite v0.2.19
+   Compiling downcast-rs v1.2.1
+   Compiling toml_writer v1.2.0+spec-1.1.0
+   Compiling fastrand v2.4.1
+   Compiling same-file v1.0.6
+   Compiling thiserror-impl v1.0.69
+   Compiling tracing-attributes v0.1.31
+   Compiling unicode-width v0.2.2
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling smallvec v1.15.2
+   Compiling walkdir v2.5.1
+   Compiling vt100 v0.18.1
+   Compiling tempfile v3.27.0
+   Compiling toml v1.2.3+spec-1.1.0
+   Compiling globset v0.4.22
+   Compiling ctrlc v3.5.3
+   Compiling uuid v1.29.3
+   Compiling filedescriptor v0.8.3
+   Compiling base64 v0.23.1
+   Compiling tracing v0.1.44
+   Compiling portable-pty v0.9.0
+   Compiling rusqlite v0.43.0
+   Compiling archductor-core v0.1.0 (/home/kitts/qa-review/pr298red/crates/core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 50.50s
+     Running unittests src/lib.rs (target/debug/deps/archductor_core-a470eabcc12f778e)
+
+running 2 tests
+Initialized empty Git repository in /tmp/.tmpHGbMuU/demo/.git/
+
+thread 'platform::tests::tree_kill_of_an_already_exited_root_succeeds_without_signalling' (3704696) panicked at crates/core/src/platform.rs:1465:9:
+TreeKillReport { signalled: [], survivors: [3704698], forced: false }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test platform::tests::tree_kill_of_an_already_exited_root_succeeds_without_signalling ... FAILED
+[main (root-commit) 5e18f39] initial
+ 1 file changed, 1 insertion(+)
+ create mode 100644 README.md
+
+thread 'workspace::tests::archive_succeeds_when_a_running_session_row_points_at_a_dead_pid' (3704697) panicked at crates/core/src/workspace.rs:19109:48:
+called `Result::unwrap()` on an `Err` value: stop session process #1 (pid 3705115) in workspace berlin
+
+Caused by:
+    process tree 3705115 has surviving or unverified processes: [3705115]
+test workspace::tests::archive_succeeds_when_a_running_session_row_points_at_a_dead_pid ... FAILED
+
+failures:
+
+failures:
+    platform::tests::tree_kill_of_an_already_exited_root_succeeds_without_signalling
+    workspace::tests::archive_succeeds_when_a_running_session_row_points_at_a_dead_pid
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 1514 filtered out; finished in 11.77s
+
+error: test failed, to rerun pass `-p archductor-core --lib`

@@ -1,0 +1,28 @@
+cargo test -p archductor-core --lib   @ 40f4e65cf88e8680f8652e1ceeb95d467791be19
+host: perceo-control   (full 229KB log attached to kanban task t_b3f917c6)
+==============================================================================
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1515 filtered out; finished in 8.90s
+test platform::tests::kill_process_tree_reaches_children_in_their_own_process_groups ... ok
+test platform::tests::linux_does_not_signal_a_pid_reappearing_after_capture ... ok
+test platform::tests::missing_stat_is_only_ignored_when_the_process_has_exited ... ok
+test platform::tests::tree_kill_escalates_only_after_verifying_a_survivor ... ok
+test platform::tests::tree_kill_fails_closed_when_verification_fails ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1515 filtered out; finished in 0.01s
+test platform::tests::tree_kill_fails_closed_when_verification_fails ... ok
+test platform::tests::tree_kill_fails_closed_without_ps ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1515 filtered out; finished in 0.00s
+test platform::tests::tree_kill_fails_closed_without_ps ... ok
+test platform::tests::tree_kill_of_an_already_exited_root_succeeds_without_signalling ... ok
+test platform::tests::tree_kill_refuses_a_changed_process_identity ... ok
+test platform::tests::tree_kill_refuses_an_ancestor_of_itself ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1515 filtered out; finished in 0.01s
+test platform::tests::tree_kill_refuses_an_ancestor_of_itself ... ok
+test platform::tests::tree_kill_refuses_escalation_when_identity_changes ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1515 filtered out; finished in 0.06s
+test platform::tests::tree_kill_refuses_escalation_when_identity_changes ... ok
+test platform::tests::tree_kill_refuses_to_signal_itself ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1515 filtered out; finished in 0.00s
+test platform::tests::tree_kill_refuses_to_signal_itself ... ok
+test workspace::tests::archive_succeeds_when_a_running_session_row_points_at_a_dead_pid ... ok
+test workspace::tests::stop_process_rejects_any_surviving_process ... ok
+test result: ok. 1510 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 901.77s

@@ -1,0 +1,24 @@
+################ LABEL=AFTER-pr298  BIN=/home/kitts/qa-review/headbin-target/debug/archductor
+### git sha of the tree this binary was built from
+### repo add
+Added e2erepo at /home/kitts/qa-review/e2e-AFTER-pr298/repo (default branch: main, workspace parent: /home/kitts/qa-review/e2e-AFTER-pr298/worktrees)
+### workspace create
+Created staleship at /home/kitts/qa-review/e2e-AFTER-pr298/worktrees/staleship (branch: qa/stale-pid-e2e, base: main)
+### session start --kind shell
+Started session for staleship as pid 3715893 (log: /home/kitts/qa-review/e2e-AFTER-pr298/state/archductor/logs/staleship/session-1796927631.log)
+### processes rows
+1|session|3715893|running|
+### session pid = 3715893 ; live process BEFORE the kill:
+3715893       1 S    /bin/sleep 900
+### OUT-OF-BAND kill -9 3715893  (simulates OOM / external kill / reboot)
+### pid rows left in 'ps -axo pid=,stat=' (0 = fully absent, the bug's precondition):
+  count = 0
+### row STILL says running (the reaper has not flipped it yet):
+1|session|3715893|running|
+### >>> archductor workspace archive staleship
+Archived staleship (hidden; worktree kept at /home/kitts/qa-review/e2e-AFTER-pr298/worktrees/staleship). Restore with `archductor workspace restore staleship`.
+### EXIT CODE = 0   elapsed = 0.458s
+### workspaces + processes rows AFTER archive
+staleship|1796927632
+1|session|3715893|stopped|143|1796927632
+################ END LABEL=AFTER-pr298

@@ -1,0 +1,3 @@
+base lib tests=1488 head lib tests=1490
+base-minus-head (dropped tests) = []
+head-minus-base (new tests) = ['platform::tests::tree_kill_of_an_already_exited_root_succeeds_without_signalling', 'workspace::tests::archive_succeeds_when_a_running_session_row_points_at_a_dead_pid']
