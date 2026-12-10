@@ -1,0 +1,25 @@
+qa probe (NOT part of PR #298) - does treating an absent root as "already gone"
+leak a live orphan that the old code would have killed?
+
+Harness: /bin/sh -c '/bin/sleep 300 & echo $!' then the shell exits, so the sleep
+is reparented to init (ppid 1) and the root pid is reaped and absent from the table.
+Same worktree, same probe, run once with the production hunk removed and once with
+it restored.
+
+WITHOUT the fix (production code byte-identical to main 8bcf2280):
+  QAPROBE root=3723743 root_present_before=false
+  QAPROBE orphan=3723744 row_before=Some(TreeProcess { pid: 3723744, ppid: 1, started: "Thu Dec 10 18:36:11 2026", state: "S", start_ticks: None })
+  QAPROBE report=TreeKillReport { signalled: [], survivors: [3723743], forced: false }
+  QAPROBE orphan_alive_after=true orphan_ppid_after=Some(1)
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1516 filtered out
+
+WITH the fix:
+  QAPROBE root=3725235 root_present_before=false
+  QAPROBE orphan=3725236 row_before=Some(TreeProcess { pid: 3725236, ppid: 1, started: "Thu Dec 10 18:36:34 2026", state: "S", start_ticks: None })
+  QAPROBE report=TreeKillReport { signalled: [], survivors: [], forced: false }
+  QAPROBE orphan_alive_after=true orphan_ppid_after=Some(1)
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1516 filtered out
+
+CONCLUSION: the orphan survives identically both ways; only the report changes.
+The fix does not newly leak a process that the old code would have killed, which is
+what the PR body claims and what this verifies.
