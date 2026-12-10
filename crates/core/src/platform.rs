@@ -524,6 +524,13 @@ pub fn kill_process_tree(root: u32, grace: std::time::Duration) -> TreeKillRepor
             return Err(format!("refusing to signal process tree {root}"));
         }
         let table = tree_process_table()?;
+        // A root that is already gone was never signalled here, so there is
+        // no identity to have mistaken: the tree has nothing left to stop.
+        // Its orphans were reparented on exit and are unreachable from `root`
+        // either way.
+        if !table.iter().any(|process| process.pid == root) {
+            return Ok(());
+        }
         let links: Vec<_> = table
             .iter()
             .map(|process| (process.pid, process.ppid))
@@ -1450,6 +1457,20 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success(), "disposable test process failed: {status}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tree_kill_of_an_already_exited_root_succeeds_without_signalling() {
+        let mut child = Command::new("/bin/true").spawn().unwrap();
+        let root = child.id();
+        assert!(child.wait().unwrap().success());
+
+        let report = kill_process_tree(root, std::time::Duration::ZERO);
+
+        assert!(report.signalled.is_empty(), "{report:?}");
+        assert!(report.survivors.is_empty(), "{report:?}");
+        assert!(!report.forced, "{report:?}");
     }
 
     #[cfg(unix)]

@@ -19084,6 +19084,44 @@ CUSTOM_VALUE = "from-settings"
 
     #[cfg(unix)]
     #[test]
+    fn archive_succeeds_when_a_running_session_row_points_at_a_dead_pid() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, workspace, _repo_path) = demo_store_with_workspace(temp.path());
+        let mut child = std::process::Command::new("/bin/true").spawn().unwrap();
+        let pid = child.id();
+        assert!(child.wait().unwrap().success());
+        let process = store
+            .record_process(RecordProcessInput {
+                kind: ProcessKind::Session,
+                workspace: &workspace,
+                chat_thread_id: None,
+                command: "true",
+                pid,
+                file_prefix: "session",
+                session: ProcessSessionMetadata {
+                    harness_metadata: None,
+                    resume_id: None,
+                },
+            })
+            .unwrap();
+        assert_eq!(process.status, ProcessStatus::Running);
+
+        let archived = store.archive("berlin").unwrap();
+
+        assert_eq!(archived.status, "archived");
+        let status: String = store
+            .conn
+            .query_row(
+                "SELECT status FROM processes WHERE id = ?1",
+                [process.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_ne!(status, ProcessStatus::Running.as_str());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn delete_escalates_to_sigkill_for_a_session_that_ignores_sigterm_within_a_bound() {
         use std::os::unix::process::CommandExt;
         let temp = tempfile::tempdir().unwrap();
