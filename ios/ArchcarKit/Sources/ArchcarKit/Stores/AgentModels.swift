@@ -10,8 +10,11 @@ public enum AgentModels {
     // generated from model-corpus.json by scripts/generate-model-corpus.mjs (models)
     public static let models: [String: [String]] = [
         "codex": [
+            "gpt-6.2-sol",
+            "gpt-6.3-astra",
             "gpt-6.1-sol",
             "gpt-6.1-terra",
+            "gpt-6.2-astra",
             "gpt-6-astra",
             "gpt-6-luna",
         ],

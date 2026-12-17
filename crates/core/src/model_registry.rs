@@ -2,11 +2,14 @@ pub const CODEX_PROVIDER: &str = "codex";
 pub const CLAUDE_PROVIDER: &str = "claude";
 
 // generated from model-corpus.json by scripts/generate-model-corpus.mjs (models)
-pub const CODEX_DEFAULT_MODEL: &str = "gpt-6.1-sol";
+pub const CODEX_DEFAULT_MODEL: &str = "gpt-6.2-sol";
 #[rustfmt::skip]
 pub const CODEX_MODEL_CHOICES: &[&str] = &[
+    "gpt-6.2-sol",
+    "gpt-6.3-astra",
     "gpt-6.1-sol",
     "gpt-6.1-terra",
+    "gpt-6.2-astra",
     "gpt-6-astra",
     "gpt-6-luna",
 ];

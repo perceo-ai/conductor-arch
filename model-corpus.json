@@ -7,10 +7,13 @@
   },
   "providers": {
     "codex": {
-      "default": "gpt-6.1-sol",
+      "default": "gpt-6.2-sol",
       "models": [
+        { "id": "gpt-6.2-sol", "label": "GPT 6.2 Sol" },
+        { "id": "gpt-6.3-astra", "label": "GPT 6.3 Astra" },
         { "id": "gpt-6.1-sol", "label": "GPT 6.1 Sol" },
         { "id": "gpt-6.1-terra", "label": "GPT 6.1 Terra" },
+        { "id": "gpt-6.2-astra", "label": "GPT 6.2 Astra" },
         { "id": "gpt-6-astra", "label": "GPT 6 Astra" },
         { "id": "gpt-6-luna", "label": "GPT 6 Luna" }
       ]
@@ -38,6 +41,11 @@
     }
   },
   "retired": [
+    {
+      "id": "gpt-6-sol",
+      "retired_on": "2026-12-17",
+      "note": "Not offered: no model card on the Codex models page, which names it only in the GPT-5.4 retirement note as a replacement \"when available\". Observed on the date above, not announced."
+    },
     {
       "id": "gpt-5.6-sol",
       "retired_on": "2026-11-14",
