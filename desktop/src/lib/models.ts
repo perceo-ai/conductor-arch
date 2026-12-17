@@ -6,8 +6,11 @@
 // generated from model-corpus.json by scripts/generate-model-corpus.mjs (models)
 export const MODELS: Record<string, string[]> = {
   codex: [
+    "gpt-6.2-sol",
+    "gpt-6.3-astra",
     "gpt-6.1-sol",
     "gpt-6.1-terra",
+    "gpt-6.2-astra",
     "gpt-6-astra",
     "gpt-6-luna",
   ],
