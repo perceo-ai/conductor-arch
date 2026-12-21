@@ -222,7 +222,7 @@ block_on_failed_checks = true
 Archiving hides the workspace from the sidebar and keeps everything: record,
 transcripts, branch, and worktree. `archductor workspace restore` brings it
 back. To reclaim the disk, `archductor workspace delete fix-auth` removes the
-worktree (add `--delete-branch` to drop the local branch too).
+worktree and the local branch (add `--keep-branch` to keep the branch).
 
 ## When it goes wrong
 
