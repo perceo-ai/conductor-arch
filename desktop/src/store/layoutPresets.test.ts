@@ -396,4 +396,22 @@ describe("layoutPresetsStore", () => {
     expect(layoutPresetsStore.projectDefaultId()).toBe("custom-default");
     expect(layoutPresetsStore.activeId()).toBe("custom-default");
   });
+
+  it("opens on a layout picked before startup learned the daemon's realm", async () => {
+    // Every other test here stays on the placeholder realm, so none of them
+    // sees the correction. A choice recorded under the placeholder has to
+    // follow it to the real realm, or it is never read again.
+    responses([record("custom-alpha", "Alpha", await codeLayout())]);
+    const { nav, UNASSIGNED_REALM } = await import("./nav");
+    const { prefsStore } = await import("./prefs");
+    const { layoutPresetsStore } = await import("./layoutPresets");
+    prefsStore.setWorkspacePreset(UNASSIGNED_REALM, "alpha", "custom-alpha");
+
+    nav.setTabRealm("local");
+
+    expect(prefsStore.workspacePreset("local", "alpha")).toBe("custom-alpha");
+    expect(prefsStore.workspacePreset(UNASSIGNED_REALM, "alpha")).toBeUndefined();
+    await layoutPresetsStore.load("demo", "alpha");
+    expect(layoutPresetsStore.activeId()).toBe("custom-alpha");
+  });
 });

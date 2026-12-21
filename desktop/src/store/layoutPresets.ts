@@ -235,6 +235,9 @@ async function flushPendingSave(): Promise<boolean> {
 }
 
 layoutStore.onEdited(scheduleSave);
+// A layout picked before startup learned which daemon this is was recorded
+// under the unassigned placeholder realm; follow the correction to the real one.
+nav.onRealmCorrection((from, to) => prefsStore.migratePresetRealm(from, to));
 
 export const layoutPresetsStore = {
   presets,

@@ -213,6 +213,37 @@ export const prefsStore = {
     persist();
   },
 
+  /**
+   * Re-home every entry recorded under realm `from` to realm `to`: the
+   * presetByWorkspace counterpart of composerDrafts/editorDraftStash
+   * migrateRealm, for a layout picked before startup learned the daemon's
+   * identity. Not called from nav.ts directly (that would import prefs into
+   * nav — see nav.onRealmCorrection); layoutPresets.ts, which imports both,
+   * wires it up.
+   */
+  migratePresetRealm(from: string, to: string) {
+    if (from === to) return;
+    const prefix = `${from}:`;
+    let moved = false;
+    const next: Record<string, string> = {};
+    for (const [key, presetId] of Object.entries(state.presetByWorkspace)) {
+      if (!key.startsWith(prefix)) {
+        // Kept unless a moved entry already claimed its key below.
+        if (!(key in next)) next[key] = presetId;
+        continue;
+      }
+      // The placeholder's entry wins over one already under `to`: it is the
+      // choice made this session, the same as the draft migrations.
+      next[`${to}:${key.slice(prefix.length)}`] = presetId;
+      moved = true;
+    }
+    if (!moved) return;
+    // `reconcile` for the same reason as renameWorkspacePreset: a plain object
+    // would be merged, leaving the placeholder keys behind.
+    setState("presetByWorkspace", reconcile(next));
+    persist();
+  },
+
   setTurnSound(turnSound: boolean) {
     setState("turnSound", turnSound);
     persist();

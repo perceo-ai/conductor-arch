@@ -131,6 +131,23 @@ describe("prefsStore", () => {
     });
   });
 
+  it("moves layouts picked under the provisional realm to the real one", async () => {
+    const { prefsStore } = await import("./prefs");
+    prefsStore.setWorkspacePreset("__unassigned__", "alpha", "review");
+    prefsStore.setWorkspacePreset("local", "beta", "wide");
+
+    prefsStore.migratePresetRealm("__unassigned__", "local");
+
+    expect(prefsStore.workspacePreset("local", "alpha")).toBe("review");
+    expect(prefsStore.workspacePreset("__unassigned__", "alpha")).toBeUndefined();
+    expect(prefsStore.state.presetByWorkspace).not.toHaveProperty("__unassigned__:alpha");
+    expect(prefsStore.workspacePreset("local", "beta")).toBe("wide");
+
+    const before = { ...prefsStore.state.presetByWorkspace };
+    prefsStore.migratePresetRealm("local", "local");
+    expect({ ...prefsStore.state.presetByWorkspace }).toEqual(before);
+  });
+
   it("drops the retired region prefs", async () => {
     const { prefsStore } = await import("./prefs");
     expect("regionSizes" in prefsStore.state).toBe(false);
