@@ -242,15 +242,37 @@ body.lc-theme-light .dialog-scrim {
     background: rgba(40, 40, 48, 0.28);
 }
 
-/* The accent is a mid-tone amber; on white its foreground has to be dark to
-   stay legible, and the accent itself darkens slightly so a filled button is
-   not brighter than the page around it. */
+/* Accent-filled controls, light.
+ *
+ * Both values here were left over from the amber accent: the fill was mixed
+ * 12% into #4a3308 (a dark brown, which turned the blue accent muddy) and the
+ * label was #fffaf0 (a warm off-white). Light's accent is already darkened for
+ * contrast in the token block above, so it needs no further mixing, and the
+ * label is the accent-fg token like everywhere else.
+ *
+ * Light keeps --lc-accent-fg: #ffffff rather than the dark #0b1020 the dark
+ * theme uses. Light's accents are the darkened variants (#2a66c4, #16754a,
+ * #8a5d0a, #c0392f) so a filled button is not brighter than the white page;
+ * #0b1020 on those measures 3.29-3.49:1, under the 4.5 floor, where white
+ * measures 5.43-5.75:1.
+ *
+ * `.suggested-action` used to be in this list, which disagreed with dark: there
+ * it is the raised neutral on purpose, because several suggested actions can
+ * share a panel and filling them all leaves no way to tell the primary one
+ * apart (see 05-panels.css). It also lost its label here anyway — the control
+ * labels block below restates `.suggested-action` at equal specificity and
+ * later, so the accent-fg was overridden back to --lc-text-strong for 3.2:1.
+ * Dropping it from this list makes both themes agree.
+ *
+ * `.onboarding-cta` is matched the way 03-dashboard.css matches it. The old
+ * `.onboarding-cta button` selector never matched anything: the class sits on
+ * the button itself, not on a parent. The extra class and element beat the
+ * control labels block below. */
 body.lc-theme-light .ui-button-primary,
-body.lc-theme-light .suggested-action,
 body.lc-theme-light .chat-send-btn:not(:disabled),
-body.lc-theme-light .onboarding-cta button {
-    background: color-mix(in srgb, var(--lc-accent) 88%, #4a3308);
-    color: #fffaf0;
+body.lc-theme-light .dashboard-onboarding button.onboarding-cta {
+    background: var(--lc-accent);
+    color: var(--lc-accent-fg);
 }
 
 /* ── Surfaces that were still dark after the sweep above ──

@@ -134,7 +134,7 @@
    05-panels, which comes later, so matching its specificity would lose. */
 .dashboard-onboarding button.onboarding-cta {
     background: var(--lc-accent);
-    color: var(--fg-label);
+    color: var(--lc-accent-fg);
     border: 1px solid transparent;
     border-radius: var(--r-sm);
     font-weight: 600;

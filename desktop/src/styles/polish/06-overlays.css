@@ -156,7 +156,7 @@
     border-radius: var(--r-sm);
     min-height: 30px;
     background: var(--lc-accent);
-    color: var(--fg-label);
+    color: var(--lc-accent-fg);
     border: 1px solid transparent;
     font-weight: 600;
 }

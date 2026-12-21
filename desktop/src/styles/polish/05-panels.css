@@ -119,7 +119,7 @@
 button.ui-button-primary,
 .ui-button-primary {
     background: var(--lc-accent);
-    color: var(--fg-label);
+    color: var(--lc-accent-fg);
     border: 1px solid transparent;
     font-weight: 600;
 }

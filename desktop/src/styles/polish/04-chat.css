@@ -157,7 +157,7 @@
 
 .chat-send-btn:not(:disabled) {
     background: var(--lc-accent);
-    color: var(--fg-label);
+    color: var(--lc-accent-fg);
     border-color: transparent;
 }
 
