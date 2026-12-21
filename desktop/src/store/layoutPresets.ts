@@ -25,9 +25,30 @@ let pendingPreset: LayoutPreset | undefined;
 /** Which daemon the queued edit was made against. See `scheduleSave`. */
 let pendingEpoch = 0;
 let lastRepository: string | undefined;
+/**
+ * The workspace the layout on screen belongs to, so an edit or a preset pick
+ * can be recorded against it. Set by `load` and `applyForWorkspace`, which are
+ * the only two ways a workspace becomes the one being viewed. Held here rather
+ * than read from `nav` so this store stays free of navigation state.
+ */
+let currentWorkspace: string | undefined;
 
 function clone<T>(value: T): T {
   return structuredClone(value);
+}
+
+/**
+ * Record `id` as the preset the workspace on screen is now on. Every path that
+ * changes the selection goes through here: picking a preset, editing the layout
+ * (which forks a built-in into a new preset), and the fallback applied after
+ * deleting the active one. Without the last two, a fork or a delete would leave
+ * the workspace pointing at a preset it is no longer showing.
+ *
+ * This replaces the single device-wide "last active preset": with one record
+ * per workspace there is nothing left for a global one to say.
+ */
+function rememberActive(id: string) {
+  if (currentWorkspace) prefsStore.setWorkspacePreset(currentWorkspace, id);
 }
 
 /**
@@ -105,6 +126,24 @@ function defaultPresetFromToml(toml: string): string | undefined {
   return undefined;
 }
 
+/**
+ * The preset a workspace should open on: the one it was last seen on, else the
+ * project default, else Code. A remembered id that is no longer in `available`
+ * (the preset was deleted, or belongs to another daemon) falls through to the
+ * default rather than pinning the workspace to nothing.
+ */
+function presetFor(
+  available: LayoutPreset[],
+  workspace: string | undefined,
+  projectDefault: string | undefined,
+): LayoutPreset {
+  const remembered = workspace
+    ? available.find((preset) => preset.id === prefsStore.workspacePreset(workspace))
+    : undefined;
+  const project = available.find((preset) => preset.id === projectDefault);
+  return remembered ?? project ?? available.find((preset) => preset.id === "code")!;
+}
+
 function replaceUserPreset(preset: LayoutPreset) {
   const users = presets().filter((candidate) => !candidate.builtin && candidate.id !== preset.id);
   setPresets(mergePresets([...users, clone(preset)]));
@@ -163,7 +202,7 @@ async function persist(preset: LayoutPreset, epoch: number = daemonEpoch()): Pro
 function scheduleSave(preset: LayoutPreset) {
   cancelPendingSave();
   replaceUserPreset(preset);
-  prefsStore.setActivePresetId(preset.id);
+  rememberActive(preset.id);
   pendingPreset = clone(preset);
   // The epoch of the daemon this edit was made against, captured now rather
   // than when the timer fires. Switching within the debounce window would
@@ -199,9 +238,10 @@ export const layoutPresetsStore = {
   activePreset: () => presets().find((preset) => preset.id === layoutStore.activePreset().id),
   lastRepository: () => lastRepository,
 
-  async load(repository?: string): Promise<void> {
+  async load(repository?: string, workspace?: string): Promise<void> {
     cancelPendingSave();
     lastRepository = repository;
+    currentWorkspace = workspace;
     // Presets belong to a daemon. If the user switches while this is in
     // flight, applying the answer would show the old daemon's layouts under
     // the new one — and persist one of their ids as the new daemon's
@@ -234,12 +274,34 @@ export const layoutPresetsStore = {
         ? defaultPresetFromToml(settingsResponse.toml)
         : undefined;
     setProjectDefaultId(projectDefault);
-    const local = next.find((preset) => preset.id === prefsStore.state.activePresetId);
-    const project = next.find((preset) => preset.id === projectDefault);
-    const selected = local ?? project ?? next.find((preset) => preset.id === "code")!;
+    // A workspace opens on the layout it was last seen on, and a workspace
+    // with no record opens on the default — the project default, else Code.
+    // The global "last active preset" is deliberately not a fallback here: it
+    // would hand a brand-new workspace whatever layout the previous one was
+    // on, which is exactly what per-workspace memory is meant to stop.
+    const selected = presetFor(next, workspace, projectDefault);
     layoutStore.applyLayout(selected);
-    prefsStore.setActivePresetId(selected.id);
+    rememberActive(selected.id);
     setLoaded(true);
+  },
+
+  /**
+   * Point the layout at `workspace`: its remembered preset, or the default if
+   * it has none. A no-op until presets are loaded — `load` applies the right
+   * one for the workspace it is given, so the first workspace of a session is
+   * already covered by the time this can do anything.
+   */
+  applyForWorkspace(workspace: string): void {
+    if (currentWorkspace === workspace) return;
+    // Edits to the layout we are leaving are still queued against the preset
+    // they belong to; flush rather than cancel so switching workspace does not
+    // silently discard them.
+    void flushPendingSave();
+    currentWorkspace = workspace;
+    if (!loaded()) return;
+    const selected = presetFor(presets(), workspace, projectDefaultId());
+    if (selected.id !== layoutStore.activePreset().id) layoutStore.applyLayout(selected);
+    rememberActive(selected.id);
   },
 
   select(id: string): boolean {
@@ -247,7 +309,7 @@ export const layoutPresetsStore = {
     if (!preset) return false;
     cancelPendingSave();
     layoutStore.applyLayout(preset);
-    prefsStore.setActivePresetId(preset.id);
+    rememberActive(preset.id);
     return true;
   },
 
@@ -262,7 +324,7 @@ export const layoutPresetsStore = {
     };
     replaceUserPreset(copy);
     layoutStore.applyLayout(copy);
-    prefsStore.setActivePresetId(copy.id);
+    rememberActive(copy.id);
     return persist(copy);
   },
 
@@ -292,7 +354,7 @@ export const layoutPresetsStore = {
           presets().find((preset) => preset.id === projectDefaultId()) ??
           presets().find((preset) => preset.id === "code")!;
         layoutStore.applyLayout(fallback);
-        prefsStore.setActivePresetId(fallback.id);
+        rememberActive(fallback.id);
       }
       return true;
     } catch (error) {

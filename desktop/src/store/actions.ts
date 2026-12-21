@@ -1199,6 +1199,9 @@ export const actions = {
     // tab pruning would close the tab as missing and there would be nothing
     // left to rename.
     nav.renameWorkspace(workspace, newName);
+    // Carry the remembered layout across with the tab. The daemon's rename
+    // event does this too, for a rename made from another client.
+    prefsStore.renameWorkspacePreset(workspace, newName);
     await refreshInventory();
   },
 

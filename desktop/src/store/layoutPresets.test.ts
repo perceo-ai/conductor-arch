@@ -67,16 +67,16 @@ describe("layoutPresetsStore", () => {
     vi.restoreAllMocks();
   });
 
-  it("loads built-ins first, sanitizes remote users, and restores the local active id", async () => {
+  it("loads built-ins first, sanitizes remote users, and restores the workspace's preset", async () => {
     const unknown = vi.spyOn(console, "warn").mockImplementation(() => {});
     const layout = await codeLayout();
     leafHolding(layout, "summary").panels.push("future-panel");
     responses([record("custom-two", "Zeta", layout), record("code", "Server Code", layout)]);
     const { prefsStore } = await import("./prefs");
-    prefsStore.setActivePresetId("custom-two");
+    prefsStore.setWorkspacePreset("alpha", "custom-two");
     const { layoutPresetsStore } = await import("./layoutPresets");
 
-    await layoutPresetsStore.load("demo");
+    await layoutPresetsStore.load("demo", "alpha");
 
     expect(layoutPresetsStore.presets().map((preset) => preset.name)).toEqual([
       "Code",
@@ -93,22 +93,77 @@ describe("layoutPresetsStore", () => {
   it("falls back once for invalid JSON and chooses project default before Code", async () => {
     responses([record("broken", "Broken", "{"), record("custom-default", "Default", await codeLayout())], "custom-default");
     const { prefsStore } = await import("./prefs");
-    prefsStore.setActivePresetId("missing-on-daemon");
+    prefsStore.setWorkspacePreset("alpha", "missing-on-daemon");
     const { toastsStore } = await import("./toasts");
     const error = vi.spyOn(toastsStore, "error");
     const { layoutPresetsStore } = await import("./layoutPresets");
 
-    await layoutPresetsStore.load("demo");
+    await layoutPresetsStore.load("demo", "alpha");
 
     expect(layoutPresetsStore.activeId()).toBe("custom-default");
     expect(error).toHaveBeenCalledOnce();
     expect(layoutPresetsStore.presets().find((preset) => preset.id === "broken")?.layout)
       .toEqual((await import("@/lib/layoutPresets")).builtinPreset("code")!.layout);
 
-    prefsStore.setActivePresetId("still-missing");
+    prefsStore.setWorkspacePreset("beta", "still-missing");
     responses([], "also-missing");
-    await layoutPresetsStore.load("demo");
+    await layoutPresetsStore.load("demo", "beta");
     expect(layoutPresetsStore.activeId()).toBe("code");
+  });
+
+  it("opens an unseen workspace on the default layout, not the last one used", async () => {
+    // The whole point of per-workspace memory: a workspace nobody has opened
+    // gets the project default, even though another workspace was just left on
+    // something else. Before this, the single global active id leaked across.
+    responses([record("custom-default", "Default", await codeLayout())], "custom-default");
+    const { prefsStore } = await import("./prefs");
+    const { layoutPresetsStore } = await import("./layoutPresets");
+
+    await layoutPresetsStore.load("demo", "alpha");
+    expect(layoutPresetsStore.activeId()).toBe("custom-default");
+
+    // alpha moves to Review and is remembered there; beta has no record.
+    expect(layoutPresetsStore.select("review")).toBe(true);
+    expect(prefsStore.workspacePreset("alpha")).toBe("review");
+
+    layoutPresetsStore.applyForWorkspace("beta");
+    expect(layoutPresetsStore.activeId()).toBe("custom-default");
+    expect(prefsStore.workspacePreset("beta")).toBe("custom-default");
+
+    // …and going back to alpha restores Review.
+    layoutPresetsStore.applyForWorkspace("alpha");
+    expect(layoutPresetsStore.activeId()).toBe("review");
+  });
+
+  it("falls back to the default when a workspace's remembered preset is gone", async () => {
+    responses([record("custom-default", "Default", await codeLayout())], "custom-default");
+    const { prefsStore } = await import("./prefs");
+    prefsStore.setWorkspacePreset("alpha", "deleted-on-daemon");
+    const { layoutPresetsStore } = await import("./layoutPresets");
+
+    await layoutPresetsStore.load("demo", "alpha");
+
+    expect(layoutPresetsStore.activeId()).toBe("custom-default");
+    expect(prefsStore.workspacePreset("alpha")).toBe("custom-default");
+  });
+
+  it("records the fork a layout edit creates against the workspace on screen", async () => {
+    // Editing a built-in forks it into a new preset. Without recording that
+    // fork, reopening the workspace would restore the built-in it came from
+    // and the edit would look lost.
+    vi.useFakeTimers();
+    responses([]);
+    const { prefsStore } = await import("./prefs");
+    const { layoutStore } = await import("./layout");
+    const { layoutPresetsStore } = await import("./layoutPresets");
+    await layoutPresetsStore.load("demo", "alpha");
+    expect(layoutPresetsStore.activeId()).toBe("code");
+
+    layoutStore.removePanel("summary");
+    const forked = layoutStore.activePreset().id;
+
+    expect(forked).not.toBe("code");
+    expect(prefsStore.workspacePreset("alpha")).toBe(forked);
   });
 
   it("warns when a stored layout was silently replaced, not just when its JSON is unparseable", async () => {

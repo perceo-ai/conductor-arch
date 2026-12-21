@@ -80,18 +80,21 @@ describe("prefsStore", () => {
     expect(prefsStore.state.sidebarCollapsed).toBe(true);
   });
 
-  it("defaults device-local layout preferences", async () => {
+  it("remembers a layout per workspace and follows a rename", async () => {
     const { prefsStore } = await import("./prefs");
-    expect(prefsStore.state.activePresetId).toBe("code");
-    prefsStore.setActivePresetId("wide");
-    expect(prefsStore.state.activePresetId).toBe("wide");
+    expect(prefsStore.workspacePreset("alpha")).toBeUndefined();
+    prefsStore.setWorkspacePreset("alpha", "review");
+    expect(prefsStore.workspacePreset("alpha")).toBe("review");
+    prefsStore.renameWorkspacePreset("alpha", "alpha-2");
+    expect(prefsStore.workspacePreset("alpha")).toBeUndefined();
+    expect(prefsStore.workspacePreset("alpha-2")).toBe("review");
   });
 
   it("drops the retired region prefs", async () => {
     const { prefsStore } = await import("./prefs");
     expect("regionSizes" in prefsStore.state).toBe(false);
     expect("collapsedRegions" in prefsStore.state).toBe(false);
-    expect(typeof prefsStore.state.activePresetId).toBe("string");
+    expect(typeof prefsStore.state.presetByWorkspace).toBe("object");
   });
 
   it("tracks custom keyboard bindings", async () => {

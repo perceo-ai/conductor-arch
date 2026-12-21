@@ -1,4 +1,4 @@
-import { createStore } from "solid-js/store";
+import { createStore, reconcile } from "solid-js/store";
 import { CHAT_PROVIDERS, MODELS, firstModel, providerForModel } from "@/lib/models";
 
 // Renderer-local user preferences, persisted to localStorage. Kept out of the
@@ -31,7 +31,6 @@ export interface Prefs {
   density: Density;
   // Persisted layout state so the app restores where you left off.
   sidebarCollapsed: boolean;
-  activePresetId: string;
   // Machine-local keyboard overrides, e.g. "palette=ctrl+p; focus=ctrl+j".
   keybindings: string;
   /**
@@ -40,6 +39,14 @@ export interface Prefs {
    * two people pointed at the same daemon should be able to pin differently.
    */
   pinnedWorkspaces: string[];
+  /**
+   * The layout preset each workspace was last seen on, keyed by workspace
+   * name. Opening a workspace restores its entry; a workspace with no entry
+   * opens on the default layout (the project default, else Code). Machine-local
+   * like the rest of this file: layouts themselves are shared through the
+   * daemon, but which one you happen to be looking at is per client.
+   */
+  presetByWorkspace: Record<string, string>;
   /** Play a sound when a chat (main agent and every subagent) stops generating. */
   turnSound: boolean;
   /** …except for the chat on screen while the window is focused. */
@@ -53,9 +60,9 @@ const DEFAULTS: Prefs = {
   accent: "amber",
   density: "cozy",
   sidebarCollapsed: false,
-  activePresetId: "code",
   keybindings: "",
   pinnedWorkspaces: [],
+  presetByWorkspace: {},
   turnSound: true,
   turnSoundSuppressWhenViewing: false,
 };
@@ -65,9 +72,9 @@ function persistedPrefs(prefs: Prefs) {
     defaultProvider: prefs.defaultProvider,
     defaultModel: prefs.defaultModel,
     sidebarCollapsed: prefs.sidebarCollapsed,
-    activePresetId: prefs.activePresetId,
     keybindings: prefs.keybindings,
     pinnedWorkspaces: prefs.pinnedWorkspaces,
+    presetByWorkspace: prefs.presetByWorkspace,
     turnSound: prefs.turnSound,
     turnSoundSuppressWhenViewing: prefs.turnSoundSuppressWhenViewing,
   };
@@ -152,8 +159,29 @@ export const prefsStore = {
     persist();
   },
 
-  setActivePresetId(activePresetId: string) {
-    setState("activePresetId", activePresetId);
+  /** The layout preset `workspace` was last seen on, if it has been seen. */
+  workspacePreset(workspace: string): string | undefined {
+    return state.presetByWorkspace[workspace];
+  },
+
+  setWorkspacePreset(workspace: string, presetId: string) {
+    if (state.presetByWorkspace[workspace] === presetId) return;
+    setState("presetByWorkspace", { ...state.presetByWorkspace, [workspace]: presetId });
+    persist();
+  },
+
+  /**
+   * Follow a workspace rename. The map is keyed by name, so without this the
+   * renamed workspace would open on the default layout and the old key would
+   * linger for a workspace that no longer exists.
+   */
+  renameWorkspacePreset(from: string, to: string) {
+    if (!(from in state.presetByWorkspace)) return;
+    const { [from]: presetId, ...rest } = state.presetByWorkspace;
+    // `reconcile`, not a plain object: passing an object to a store setter
+    // *merges* its keys, so the old workspace's entry would survive the rename
+    // and linger for a workspace that no longer exists.
+    setState("presetByWorkspace", reconcile({ ...rest, [to]: presetId }));
     persist();
   },
 

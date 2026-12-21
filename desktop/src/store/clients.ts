@@ -136,7 +136,7 @@ async function resync(): Promise<void> {
   restoreWorkspaceForClient(state.activeId, inventoryOk);
   const selected = nav.selectedWorkspace();
   const repository = selected ? workspacesStore.row(selected)?.repository : undefined;
-  await layoutPresetsStore.load(repository).catch(() => undefined);
+  await layoutPresetsStore.load(repository, selected ?? undefined).catch(() => undefined);
 }
 
 async function run(
