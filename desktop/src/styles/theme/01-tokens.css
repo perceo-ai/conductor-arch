@@ -15,11 +15,14 @@
     --lc-text: #d8d8d8;
     --lc-text-strong: #f0f0f0;
     --lc-text-muted: #8a8a8a;
-    --lc-accent: #d4a94f;
-    --lc-accent-fg: #f5f5f5;
-    --lc-success: #d0d0d0;
-    --lc-warning: #f59e0b;
-    --lc-danger: #ff8a8a;
+    /* Keep in sync with DEFAULT_APPEARANCE.colors in src/store/appearance.ts —
+       these two disagreed (gold here, blue there), and since applyAppearance
+       pins the token inline the gold never rendered. */
+    --lc-accent: #7aa2f7;
+    --lc-accent-fg: #0b1020;
+    --lc-success: #5fb98a;
+    --lc-warning: #d9a441;
+    --lc-danger: #e5676b;
 
     --lc-surface-base: #111111;
     --lc-surface-selected: #232323;
@@ -27,9 +30,9 @@
     --lc-border-active: #3a3a3a;
     --lc-text-primary: #d8d8d8;
     --lc-text-secondary: #8a8a8a;
-    --lc-status-success: #d0d0d0;
-    --lc-status-warning: #f59e0b;
-    --lc-status-danger: #ff8a8a;
+    --lc-status-success: #5fb98a;
+    --lc-status-warning: #d9a441;
+    --lc-status-danger: #e5676b;
 
     --ui-font-sans: "Mona Sans", "Inter", "SF Pro Text", "Segoe UI", sans-serif;
     --ui-font-mono: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;

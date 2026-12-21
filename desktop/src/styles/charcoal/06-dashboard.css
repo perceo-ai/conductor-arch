@@ -2,7 +2,7 @@
 .dashboard-header {
   gap: 8px;
   padding: 14px 20px 10px;
-  background: #151515;
+  background: var(--el-1);
   border-bottom-color: var(--ui-border);
 }
 
@@ -31,7 +31,7 @@
 
 .kanban-board {
   gap: 18px;
-  background: #111111;
+  background: var(--el-0);
 }
 
 .kanban-column {
@@ -53,11 +53,11 @@
 .column-title {
   font-size: 13px;
   font-weight: 620;
-  color: #dcdcdc;
+  color: var(--fg-heading);
 }
 
 .column-count {
-  color: #858585;
+  color: var(--fg-label);
   font-size: 12px;
 }
 
@@ -65,16 +65,16 @@
 .workspace-card-action .workspace-card {
   min-height: 92px;
   padding: 12px;
-  border: 1px solid #303030;
+  border: 1px solid var(--edge-hairline);
   border-left-width: 3px;
-  border-radius: 7px;
-  background: #1d1d1d;
+  border-radius: var(--r-sm);
+  background: var(--el-3);
 }
 
 .kanban-column .workspace-card:hover,
 .workspace-card-action:hover .workspace-card {
-  background: #242424;
-  border-color: #3a3a3a;
+  background: var(--el-4);
+  border-color: var(--edge-hairline-strong);
 }
 
 .card-title {

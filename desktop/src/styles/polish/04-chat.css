@@ -157,12 +157,12 @@
 
 .chat-send-btn:not(:disabled) {
     background: var(--lc-accent);
-    color: #1a1204;
+    color: var(--fg-label);
     border-color: transparent;
 }
 
 .chat-send-btn:not(:disabled):hover {
-    background: color-mix(in srgb, var(--lc-accent) 88%, #ffffff);
+    background: color-mix(in srgb, var(--lc-accent) 88%, var(--el-4));
 }
 
 .chat-context-usage {

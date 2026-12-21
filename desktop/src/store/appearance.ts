@@ -61,25 +61,29 @@ const DEFAULT_MONO = "Commit Mono, JetBrains Mono, SF Mono, Cascadia Mono, Menlo
 
 export const DEFAULT_APPEARANCE: Appearance = {
   theme: "system",
-  accentColor: "#5b9dff",
+  accentColor: "#7aa2f7",
   density: "compact",
+  // Mirrors the token values in styles/polish/01-foundation.css and
+  // styles/theme/01-tokens.css. These are only applied for keys the user has
+  // explicitly set; they exist so the settings UI has something to show as the
+  // current value, so they must not drift from the stylesheet.
   colors: {
-    background: "#191919",
-    surface: "#1e1e1e",
-    surface_raised: "#202020",
-    surface_muted: "#181818",
-    hover: "#2a2a2a",
-    hover_soft: "#242424",
-    border: "#2a2a2a",
-    border_strong: "#3a3a3a",
-    text: "#e4e4e4",
-    text_strong: "#f8fafc",
-    text_muted: "#8a8a8a",
-    accent: "#5b9dff",
-    accent_fg: "#071a33",
-    success: "#d0d0d0",
-    warning: "#f59e0b",
-    danger: "#ff8a8a",
+    background: "#0f0f11",
+    surface: "#161618",
+    surface_raised: "#232327",
+    surface_muted: "#161618",
+    hover: "rgba(255, 255, 255, 0.05)",
+    hover_soft: "rgba(255, 255, 255, 0.05)",
+    border: "rgba(255, 255, 255, 0.08)",
+    border_strong: "rgba(255, 255, 255, 0.14)",
+    text: "#c9c9ce",
+    text_strong: "#ededef",
+    text_muted: "#9d9da6",
+    accent: "#7aa2f7",
+    accent_fg: "#0b1020",
+    success: "#5fb98a",
+    warning: "#d9a441",
+    danger: "#e5676b",
   },
   uiFont: "Mona Sans, Inter, SF Pro Text, Segoe UI, sans-serif",
   uiFontSize: 13,
@@ -112,7 +116,12 @@ const CSS_COLOR_TOKENS: Record<AppearanceColorKey, string> = {
 const CSS_COLOR_ALIASES: Partial<Record<AppearanceColorKey, readonly string[]>> = {
   surface: ["--ui-panel"],
   surface_raised: ["--ui-panel-3"],
-  surface_muted: ["--ui-panel-2"],
+  // `--ui-panel-2` used to be aliased from `surface_muted`. It is now the main
+  // content surface, which is *lighter* than both the panel and the muted
+  // surface, so driving it from `surface_muted` inverted the ladder for anyone
+  // with custom colours. There is no settings key for the content surface; it
+  // follows the stylesheet.
+  surface_muted: [],
   hover: ["--ui-panel-hover"],
   border: ["--ui-border"],
   border_strong: ["--ui-border-strong"],
@@ -258,7 +267,7 @@ export function applyAppearance(
   appearance: Appearance,
   target: Document = document,
   colorScheme?: Pick<MediaQueryList, "matches">,
-  explicitColors: readonly AppearanceColorKey[] = COLOR_KEYS,
+  explicitColors: readonly AppearanceColorKey[] = [],
 ): void {
   colorScheme ??= typeof window.matchMedia === "function"
     ? window.matchMedia("(prefers-color-scheme: dark)")
@@ -273,17 +282,21 @@ export function applyAppearance(
   const style = target.documentElement.style;
   const themeStyle = target.body.style;
   const explicit = new Set(explicitColors);
+  // Only colours the user actually set in settings.toml are pinned inline.
+  // Writing every key unconditionally (what this did before) meant the
+  // stylesheet's own palette never rendered: the elevation ladder, the
+  // translucent hairlines and the accent were all overridden by
+  // DEFAULT_APPEARANCE on every boot, whether or not anyone had customised
+  // anything. Keys left alone are removed so the cascade decides.
   for (const key of COLOR_KEYS) {
-    style.setProperty(CSS_COLOR_TOKENS[key], appearance.colors[key]);
-    themeStyle.removeProperty(CSS_COLOR_TOKENS[key]);
-    for (const alias of CSS_COLOR_ALIASES[key] ?? []) {
-      style.setProperty(alias, appearance.colors[key]);
-      themeStyle.removeProperty(alias);
-    }
-    if (explicit.has(key)) {
-      themeStyle.setProperty(CSS_COLOR_TOKENS[key], appearance.colors[key]);
-      for (const alias of CSS_COLOR_ALIASES[key] ?? []) {
-        themeStyle.setProperty(alias, appearance.colors[key]);
+    const names = [CSS_COLOR_TOKENS[key], ...(CSS_COLOR_ALIASES[key] ?? [])];
+    for (const name of names) {
+      if (explicit.has(key)) {
+        style.setProperty(name, appearance.colors[key]);
+        themeStyle.setProperty(name, appearance.colors[key]);
+      } else {
+        style.removeProperty(name);
+        themeStyle.removeProperty(name);
       }
     }
   }

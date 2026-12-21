@@ -8,7 +8,7 @@
 .ws-tab-panel,
 .command-panel,
 .ws-file-summary-panel {
-    background: var(--el-0);
+    background: var(--surface-content);
 }
 
 /* Counts beside a tab label were bare digits at the same weight as the label,
@@ -119,14 +119,14 @@
 button.ui-button-primary,
 .ui-button-primary {
     background: var(--lc-accent);
-    color: #1a1204;
+    color: var(--fg-label);
     border: 1px solid transparent;
     font-weight: 600;
 }
 
 button.ui-button-primary:hover,
 .ui-button-primary:hover {
-    background: color-mix(in srgb, var(--lc-accent) 88%, #ffffff);
+    background: color-mix(in srgb, var(--lc-accent) 88%, var(--el-4));
 }
 
 button.suggested-action,

@@ -7,7 +7,7 @@
   height: 30px;
   min-height: 30px;
   padding-right: 6px;
-  background: #111111;
+  background: var(--el-0);
 }
 
 .ws-chat-tabs-scroll {
@@ -45,7 +45,7 @@
 }
 
 .ws-chat-tabs .ws-tab-shell:hover {
-  background: #171717;
+  background: var(--el-2);
 }
 
 .ws-chat-tabs .ws-tab-close-button {
@@ -69,20 +69,20 @@
 /* Conductor-density composer and selectors. */
 .chat-composer {
   padding: 0 12px 12px;
-  background: #151515;
+  background: var(--el-1);
 }
 
 .chat-composer-box {
   gap: 7px;
   padding: 10px 12px 8px;
-  border-color: #242424;
-  border-radius: 12px;
-  background: #161616;
+  border-color: var(--edge-hairline);
+  border-radius: var(--r-lg);
+  background: var(--el-1);
   box-shadow: none;
 }
 
 .chat-composer-box:focus-within {
-  border-color: #303030;
+  border-color: var(--edge-hairline);
 }
 
 .chat-input-view {
@@ -108,30 +108,30 @@
   max-width: 154px;
   gap: 5px;
   padding: 0 7px;
-  border-color: #2b2b2b;
-  border-radius: 6px;
-  background: #171717;
-  color: #cfcfcf;
+  border-color: var(--edge-hairline);
+  border-radius: var(--r-sm);
+  background: var(--el-2);
+  color: var(--fg-body);
   font-size: 10px;
 }
 
 .compact-select-trigger:hover,
 .compact-select-trigger[aria-expanded="true"] {
-  background: #1d1d1d;
-  border-color: #3a3a3a;
-  color: #eeeeee;
+  background: var(--el-3);
+  border-color: var(--edge-hairline-strong);
+  color: var(--fg-heading);
 }
 
 .compact-select-icon {
   width: 13px;
   height: 13px;
-  color: #8f8f8f;
+  color: var(--fg-label);
 }
 
 .compact-select-caret {
   width: 11px;
   height: 11px;
-  color: #737373;
+  color: var(--fg-label);
 }
 
 /* Composer controls read as labelled icons, not boxed dropdowns: no border, no
@@ -144,9 +144,9 @@
   gap: 6px;
   padding: 0 8px;
   border-color: transparent;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: transparent;
-  color: #8d8d8d;
+  color: var(--fg-label);
   font-size: var(--ui-text-xs, 11px);
   font-weight: 550;
 }
@@ -154,8 +154,8 @@
 .chat-toolbar .compact-select-trigger:hover,
 .chat-toolbar .compact-select-trigger[aria-expanded="true"] {
   border-color: transparent;
-  background: #202020;
-  color: #ededed;
+  background: var(--el-3);
+  color: var(--fg-heading);
 }
 
 .chat-toolbar .compact-select-caret {
@@ -176,8 +176,8 @@
 
 .chat-toolbar .chat-context-usage {
   height: 26px;
-  border-radius: 7px;
-  color: #7d7d7d;
+  border-radius: var(--r-sm);
+  color: var(--fg-label);
 }
 
 .chat-toolbar .chat-plan-toggle {
@@ -202,25 +202,25 @@
   height: 28px;
   margin-left: 6px;
   border-color: transparent;
-  border-radius: 8px;
-  background: #242424;
-  color: #9d9d9d;
+  border-radius: var(--r-md);
+  background: var(--el-4);
+  color: var(--fg-label);
 }
 
 .chat-send-btn-active {
   border-color: transparent;
-  background: #f2f2f2;
-  color: #141414;
+  background: var(--el-4);
+  color: var(--fg-label);
 }
 
 .chat-send-btn:hover {
-  background: #2c2c2c;
-  color: #efefef;
+  background: var(--el-4);
+  color: var(--fg-heading);
 }
 
 .chat-send-btn-active:hover {
-  background: #ffffff;
-  color: #111111;
+  background: var(--el-4);
+  color: var(--fg-label);
 }
 
 .chat-send-btn .ui-icon {

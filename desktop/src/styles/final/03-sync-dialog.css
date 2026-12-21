@@ -17,7 +17,7 @@
   padding: 8px 0;
 }
 .sync-providers-label {
-  color: var(--lc-text-muted, #9a9a9a);
+  color: var(--lc-text-muted, var(--fg-label));
   font-size: 12px;
 }
 .sync-provider-toggle {
@@ -32,8 +32,8 @@
   gap: 2px;
   max-height: 220px;
   overflow-y: auto;
-  border: 1px solid #2f2f2f;
-  border-radius: 8px;
+  border: 1px solid var(--edge-hairline);
+  border-radius: var(--r-md);
   padding: 6px;
 }
 .sync-row {
@@ -42,17 +42,17 @@
   align-items: center;
   gap: 8px;
   padding: 4px 6px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   font-size: 12px;
 }
 .sync-row:hover {
-  background: #232323;
+  background: var(--el-4);
 }
 .sync-row-excluded {
   opacity: 0.45;
 }
 .sync-row-kind {
-  color: var(--lc-text-muted, #9a9a9a);
+  color: var(--lc-text-muted, var(--fg-label));
   font-size: 11px;
 }
 .sync-row-name {
@@ -61,7 +61,7 @@
   white-space: nowrap;
 }
 .sync-row-state {
-  color: var(--lc-text-muted, #9a9a9a);
+  color: var(--lc-text-muted, var(--fg-label));
   font-size: 11px;
 }
 .sync-row-ok {
@@ -69,7 +69,7 @@
 }
 .sync-preview {
   margin-top: 10px;
-  border-top: 1px solid #2f2f2f;
+  border-top: 1px solid var(--edge-hairline);
   padding-top: 8px;
   max-height: 140px;
   overflow-y: auto;
@@ -86,10 +86,10 @@
   width: 12px;
   height: 12px;
   flex: 0 0 12px;
-  color: #7a7a7a;
+  color: var(--fg-label);
 }
 .sync-preview-target {
-  color: var(--lc-text-muted, #9a9a9a);
+  color: var(--lc-text-muted, var(--fg-label));
   font-family: var(--font-mono, ui-monospace, monospace);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -118,18 +118,18 @@
   padding: 0 8px;
   height: 26px;
   border: 1px solid transparent;
-  border-radius: 7px;
-  background: #191919;
+  border-radius: var(--r-sm);
+  background: var(--el-2);
   transition:
     background-color var(--mo-fast) var(--mo-in-out),
     border-color var(--mo-fast) var(--mo-in-out);
 }
 .workspace-search:hover {
-  background: #1d1d1d;
+  background: var(--el-3);
 }
 .workspace-search:focus-within {
-  background: #1d1d1d;
-  border-color: #333333;
+  background: var(--el-3);
+  border-color: var(--edge-hairline);
 }
 .workspace-search input {
   flex: 1;
@@ -153,7 +153,7 @@
   width: 12px;
   height: 12px;
   flex: 0 0 12px;
-  color: #6d6d6d;
+  color: var(--fg-label);
 }
 /* The clear button is an affordance, not a control worth its own footprint. */
 .workspace-search .ui-button-icon {
@@ -164,7 +164,7 @@
   padding: 0;
   border: none;
   background: transparent;
-  color: #7a7a7a;
+  color: var(--fg-label);
 }
 .workspace-search .ui-button-icon:hover {
   color: var(--lc-text-strong);

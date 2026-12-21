@@ -2,8 +2,8 @@
 /* ── Diff view ── */
 .ws-diff-view,
 .ws-diff-view text {
-    background-color: #131313;
-    color: #c0c0c0;
+    background-color: var(--el-1);
+    color: var(--fg-body);
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 12px;
     line-height: 1.5;
@@ -12,8 +12,8 @@
 /* ── Center panel file code view ── */
 .ws-file-code-view,
 .ws-file-code-view text {
-    background-color: #161616;
-    color: #c8c8c8;
+    background-color: var(--el-1);
+    color: var(--fg-body);
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 13px;
     line-height: 1.6;
@@ -23,15 +23,15 @@
 .ws-tab-add-btn {
     background: transparent;
     border: none;
-    border-radius: 2px;
-    color: #555555;
+    border-radius: var(--r-xs);
+    color: var(--fg-label);
     margin-left: 4px;
     margin-right: 4px;
     box-shadow: none;
     text-shadow: none;
 }
 .ws-tab-add-btn:hover {
-    color: #aaaaaa;
+    color: var(--fg-label);
     background: rgba(255,255,255,0.05);
 }
 
@@ -52,10 +52,10 @@
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
 }
 .ws-check-icon-muted {
-    color: #5a5a5a;
+    color: var(--fg-label);
 }
 .ws-check-icon-active {
-    color: #aaaaaa;
+    color: var(--fg-label);
 }
 .ws-check-icon-fail {
     color: #bf6060;
@@ -63,18 +63,18 @@
 .ws-check-key {
     font-size: 12px;
     font-weight: 600;
-    color: #888888;
+    color: var(--fg-label);
     min-width: 140px;
 }
 .ws-check-val {
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 12px;
-    color: #c0c0c0;
+    color: var(--fg-body);
     padding-left: 8px;
 }
 .ws-check-sub {
     font-size: 11px;
-    color: #666666;
+    color: var(--fg-label);
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     padding-top: 1px;
     padding-bottom: 1px;

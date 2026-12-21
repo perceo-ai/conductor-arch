@@ -23,6 +23,47 @@ body.lc-theme-light {
     --el-2: #ffffff;
     --el-3: #eeeef1;
     --el-4: #ffffff;
+    --el-code: #f6f6f8;
+
+    /* Overlays invert too: white-on-light is invisible, so light uses a dark
+       wash at the same two strengths. */
+    --overlay-hover: rgba(15, 15, 20, 0.05);
+    --overlay-selected: rgba(15, 15, 20, 0.09);
+
+    /* ── Text ramp ──
+       The dark theme's four --fg-* values are what shared rules now ask for,
+       so light has to restate all four or every tokenised rule renders
+       #c9c9ce prose on white. Measured on --el-2 (#ffffff): heading 17.9:1,
+       body 10.8:1, label 5.6:1, faint 2.8:1 — faint stays restricted to line
+       numbers and timestamps, as in dark. */
+    --fg-heading: #17171c;
+    --fg-body: #3d3d45;
+    --fg-label: #67676f;
+    --fg-faint: #9a9aa4;
+
+    /* ── Accent ──
+       #7aa2f7 is 2.5:1 on white — fine as a fill in dark, unreadable as text
+       or a focus ring in light. Same hue (217 vs 221), darkened until it
+       carries: 5.5:1 on white, 5.0:1 on the page. */
+    --lc-accent: #2a66c4;
+    --lc-accent-fg: #ffffff;
+
+    /* ── Status ──
+       The dark values are too pale to carry on white, so each is darkened to
+       the same meaning at readable contrast: success 5.7:1, warning 5.8:1,
+       error 5.4:1 on --el-2. */
+    --status-success: #16754a;
+    --status-warning: #8a5d0a;
+    --status-error: #c0392f;
+
+    /* Syntax, darkened for a light code surface. Measured on --el-code
+       (#f6f6f8): keyword 6.8:1, string 5.9:1, number 5.8:1, function 6.0:1,
+       type 5.8:1, punctuation 4.7:1. Comments are --fg-faint at 2.6:1. */
+    --syntax-keyword: #6b3fa0;
+    --syntax-string: #2f6b3a;
+    --syntax-number: #8a5320;
+    --syntax-function: #1f5fa8;
+    --syntax-type: #176b6b;
 
     --edge-lit: inset 0 1px 0 rgba(255, 255, 255, 0.9);
     --edge-hairline: rgba(15, 15, 20, 0.1);
@@ -45,12 +86,14 @@ body.lc-theme-light {
     --tint-warn-fg: #96660c;
 
     /* The existing light files already set text colours per surface; these are
-       the values the *untouched* surfaces fall back to. */
-    --lc-text: #3d3d45;
-    --lc-text-strong: #17171c;
-    --lc-text-muted: #6e6e78;
-    --lc-text-primary: #3d3d45;
-    --lc-text-secondary: #6e6e78;
+       the values the *untouched* surfaces fall back to. Pointed at the ramp
+       above rather than restating it, so the two cannot drift — they already
+       had, leaving muted text at 4.35:1 on --el-3 after the ramp was tuned. */
+    --lc-text: var(--fg-body);
+    --lc-text-strong: var(--fg-heading);
+    --lc-text-muted: var(--fg-label);
+    --lc-text-primary: var(--fg-body);
+    --lc-text-secondary: var(--fg-label);
     --lc-border: rgba(15, 15, 20, 0.1);
     --lc-border-strong: rgba(15, 15, 20, 0.16);
     --lc-bg: #f3f3f5;
@@ -353,4 +396,33 @@ body.lc-theme-light .ws-changes-scope,
 body.lc-theme-light .chat-toolbar button,
 body.lc-theme-light .ws-topbar button {
     color: var(--lc-text);
+}
+
+/* ── Accent variants, light ──
+ *
+ * theme/15-accent-density sets --lc-accent per variant for dark. Those values
+ * are pale fills that fall to 2.5-3.5:1 as text on white, so light restates
+ * each at the same hue and readable contrast. The extra class raises
+ * specificity above both the variant rule and the block above, so picking
+ * "green" in light mode gives green rather than the light default blue.
+ * Measured on --el-2 (#ffffff): blue 5.5:1, green 5.7:1, amber 5.8:1,
+ * rose 5.4:1. */
+body.lc-theme-light.lc-accent-blue {
+    --lc-accent: #2a66c4;
+    --lc-accent-fg: #ffffff;
+}
+
+body.lc-theme-light.lc-accent-green {
+    --lc-accent: #16754a;
+    --lc-accent-fg: #ffffff;
+}
+
+body.lc-theme-light.lc-accent-amber {
+    --lc-accent: #8a5d0a;
+    --lc-accent-fg: #ffffff;
+}
+
+body.lc-theme-light.lc-accent-rose {
+    --lc-accent: #c0392f;
+    --lc-accent-fg: #ffffff;
 }

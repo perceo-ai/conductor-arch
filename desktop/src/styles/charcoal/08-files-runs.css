@@ -1,7 +1,7 @@
 
 .ws-file-name,
 .ws-folder-name {
-  color: #d0d0d0;
+  color: var(--fg-body);
 }
 
 .ws-file-summary-counts {
@@ -21,14 +21,14 @@
 }
 
 .ws-run-section {
-  background: #111111;
-  border-top-color: #252525;
+  background: var(--el-0);
+  border-top-color: var(--edge-hairline);
 }
 
 .ws-run-tab-bar {
   min-height: 34px;
   padding: 2px 10px;
-  background: #111111;
+  background: var(--el-0);
   border-bottom: 0;
 }
 
@@ -44,12 +44,12 @@
   min-width: 28px;
   min-height: 28px;
   padding: 0;
-  color: #858585;
+  color: var(--fg-label);
 }
 
 .ws-run-tab-active,
 .ws-run-tab-btn:hover,
 .ws-run-collapse-btn:hover {
-  background: #1f1f1f;
-  color: #dedede;
+  background: var(--el-3);
+  color: var(--fg-heading);
 }

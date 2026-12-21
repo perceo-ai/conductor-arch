@@ -4,7 +4,7 @@
 .dialog-provider-chip-badge {
     margin-left: 6px;
     padding: 1px 5px;
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     background: #3a3320;
     color: #d8c48a;
     font-size: 10px;
@@ -18,7 +18,7 @@
 }
 
 .chat-context-usage-danger {
-    background-color: #2c1f1f;
+    background-color: var(--el-4);
     border-color: #753838;
     color: #efb0b0;
 }
@@ -28,16 +28,16 @@
     height: 25px;
     min-height: 25px;
     padding: 0 7px;
-    border-color: #2b2b2b;
-    border-radius: 6px;
-    background-color: #171717;
-    color: #a8a8a8;
+    border-color: var(--edge-hairline);
+    border-radius: var(--r-sm);
+    background-color: var(--el-2);
+    color: var(--fg-label);
 }
 .chat-context-usage-icon {
     width: 13px;
     height: 13px;
     flex: 0 0 auto;
-    color: #858585;
+    color: var(--fg-label);
 }
 .chat-context-details {
     min-width: 420px;
@@ -48,10 +48,10 @@
     height: 25px;
     min-width: 0;
     min-height: 0;
-    border-radius: 6px;
-    background-color: #171717;
-    color: #9a9a9a;
-    border: 1px solid #2d2d2d;
+    border-radius: var(--r-sm);
+    background-color: var(--el-2);
+    color: var(--fg-label);
+    border: 1px solid var(--edge-hairline);
     box-shadow: none;
     text-shadow: none;
     font-size: 13px;
@@ -66,20 +66,20 @@
     border-color: #4d3030;
 }
 .chat-send-btn-active {
-    background-color: #e8e8e8;
-    border-color: #e8e8e8;
-    color: #151515;
+    background-color: var(--el-4);
+    border-color: var(--edge-hairline-strong);
+    color: var(--fg-label);
 }
 .chat-send-btn:hover {
-    background-color: #262626;
-    color: #e4e4e4;
+    background-color: var(--el-4);
+    color: var(--fg-heading);
 }
 .chat-send-btn-active:hover {
-    background-color: #ffffff;
-    border-color: #ffffff;
-    color: #111111;
+    background-color: var(--el-4);
+    border-color: var(--edge-hairline-strong);
+    color: var(--fg-label);
 }
 .chat-stop-btn:hover {
-    background-color: #2b1f1f;
+    background-color: var(--el-4);
     color: #f2c2c2;
 }

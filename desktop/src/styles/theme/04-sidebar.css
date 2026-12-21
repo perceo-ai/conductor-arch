@@ -7,8 +7,8 @@
 
 .sidebar-chrome {
     padding: 10px;
-    background-color: #181818;
-    border-bottom: 1px solid #232323;
+    background-color: var(--el-2);
+    border-bottom: 1px solid var(--edge-hairline);
 }
 
 .integrated-window-controls {
@@ -26,15 +26,15 @@
     padding: 0;
     min-width: 28px;
     min-height: 28px;
-    border-radius: 7px;
-    color: #8a8a8a;
+    border-radius: var(--r-sm);
+    color: var(--fg-label);
 }
 
 .sidebar-icon-button:hover,
 .sidebar-reopen-button:hover,
 .sidebar-arrow-button:hover {
-    background-color: #2c2c2c;
-    color: #e4e4e4;
+    background-color: var(--el-4);
+    color: var(--fg-heading);
 }
 
 /* Which machine you are working on. Sits above the nav because it scopes

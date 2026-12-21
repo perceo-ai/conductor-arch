@@ -1,7 +1,7 @@
 .ws-tab-bar {
     min-height: 30px;
     padding: 0 8px 0 0;
-    background-color: #191919;
+    background-color: var(--el-2);
 }
 .ws-chat-tabs-scroll {
     background-color: transparent;
@@ -25,7 +25,7 @@
 }
 .ws-tab-sep {
     min-height: 1px;
-    background-color: #282828;
+    background-color: var(--el-4);
 }
 button.ws-tab-shell {
     background-image: none;
@@ -56,7 +56,7 @@ button.ws-tab-shell {
     min-width: 0;
     font-size: 14px;
     font-weight: 400;
-    color: #8a8a8a;
+    color: var(--fg-label);
     overflow: hidden;
     text-align: left;
     text-overflow: ellipsis;
@@ -68,7 +68,7 @@ button.ws-tab-shell {
     border: none;
     box-shadow: none;
     text-shadow: none;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     padding: 0;
     min-width: 24px;
     min-height: 24px;
@@ -77,7 +77,7 @@ button.ws-tab-shell {
     background-color: rgba(255, 255, 255, 0.06);
 }
 .ws-tab-close-icon {
-    color: #747474;
+    color: var(--fg-label);
     min-width: 14px;
     min-height: 14px;
 }
@@ -99,7 +99,7 @@ button.ws-tab-shell {
     font-weight: 700;
 }
 .ws-chat-tab-meta {
-    color: #777777;
+    color: var(--fg-label);
 }
 .ws-chat-tab-meta-active {
     color: #b6c7e8;
@@ -116,7 +116,7 @@ button.ws-tab-shell {
     flex: 0 0 16px;
     width: 16px;
     height: 16px;
-    color: #8a8a8a;
+    color: var(--fg-label);
 }
 .ws-chat-new {
     align-self: center;
@@ -126,7 +126,7 @@ button.ws-tab-shell {
     min-height: 28px;
     height: 28px;
     padding: 0;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     margin: 0;
 }
 .ws-chat-new .ui-icon {
@@ -148,7 +148,7 @@ button.ws-tab-shell {
     min-height: 28px;
     height: 28px;
     padding: 0;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     margin: 0;
 }
 .ws-chat-restore .ui-icon {
@@ -164,9 +164,9 @@ button.ws-tab-shell {
     max-height: 320px;
     overflow-y: auto;
     padding: 4px;
-    border: 1px solid var(--border, #2a2a2a);
-    border-radius: 7px;
-    background: var(--surface-raised, #1b1b1b);
+    border: 1px solid var(--border, var(--edge-hairline));
+    border-radius: var(--r-sm);
+    background: var(--surface-raised, var(--el-2));
     box-shadow: 0 10px 28px rgb(0 0 0 / 45%);
 }
 .ws-closed-chat-item {
@@ -176,7 +176,7 @@ button.ws-tab-shell {
     width: 100%;
     padding: 6px 8px;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     background: transparent;
     color: inherit;
     font: inherit;
@@ -185,22 +185,22 @@ button.ws-tab-shell {
 }
 .ws-closed-chat-item:hover,
 .ws-closed-chat-item:focus-visible {
-    background: var(--surface-hover, #262626);
+    background: var(--surface-hover, var(--el-4));
 }
 .ws-closed-chat-title {
     overflow: hidden;
-    color: #e4e4e4;
+    color: var(--fg-heading);
     font-size: 12px;
     white-space: nowrap;
     text-overflow: ellipsis;
 }
 .ws-closed-chat-meta {
-    color: #8a8a8a;
+    color: var(--fg-label);
     font-size: 11px;
 }
 .ws-closed-chats-empty {
     padding: 8px;
-    color: #8a8a8a;
+    color: var(--fg-label);
     font-size: 12px;
 }
 .ws-closed-chats-error {
@@ -214,16 +214,16 @@ button.ws-tab-shell {
 .ws-closed-chats-retry {
     align-self: flex-start;
     padding: 2px 8px;
-    border: 1px solid #5a5a5a;
-    border-radius: 4px;
+    border: 1px solid var(--edge-hairline-strong);
+    border-radius: var(--r-xs);
     background: transparent;
-    color: #e4e4e4;
+    color: var(--fg-heading);
     font-size: 12px;
     cursor: pointer;
 }
 .ws-tab-shell:hover .ws-tab-label,
 .ws-tab-shell:hover .ws-tab-close-icon {
-    color: #c6c6c6;
+    color: var(--fg-body);
 }
 .ws-tab-shell.ws-tab-running {
     border-bottom-color: transparent;
@@ -234,11 +234,11 @@ button.ws-tab-shell {
     font-weight: 500;
 }
 .ws-tab-shell.ws-tab-unread {
-    border-bottom-color: #5a5a5a;
+    border-bottom-color: var(--edge-hairline-strong);
 }
 .ws-tab-shell.ws-tab-unread .ws-tab-label,
 .ws-tab-shell.ws-tab-unread .ws-tab-close-icon {
-    color: #d7d7d7;
+    color: var(--fg-body);
     font-weight: 500;
 }
 /* Underline comes from the `::after` bar in `motion/04-surfaces.css`. */
@@ -247,11 +247,11 @@ button.ws-tab-shell {
 }
 .ws-tab-shell.ws-tab-active .ws-tab-label,
 .ws-tab-shell.ws-tab-active .ws-tab-close-icon {
-    color: #e8e8e8;
+    color: var(--fg-heading);
     font-weight: 600;
 }
 .ws-tab-shell.ws-tab-editing {
-    background-color: #222a24;
+    background-color: var(--el-4);
     border-bottom-color: #62c073;
 }
 .ws-tab-shell.ws-tab-editing .ws-tab-label,
@@ -263,5 +263,5 @@ button.ws-tab-shell {
     font-family: "Mona Sans", "Adwaita Sans", "SF Pro Text", "Segoe UI", Cantarell, "Noto Sans", sans-serif;
     font-size: 12px;
     padding: 3px 10px;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
 }

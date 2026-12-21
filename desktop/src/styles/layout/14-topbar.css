@@ -8,7 +8,7 @@
   align-items: center;
   gap: 8px;
   padding: 0 14px;
-  border-bottom: 1px solid var(--lc-border, #2a2a2a);
+  border-bottom: 1px solid var(--lc-border, var(--edge-hairline));
   -webkit-app-region: drag;
 }
 .ws-topbar-breadcrumb {
@@ -24,7 +24,7 @@
   flex: 0 0 auto;
   width: 8px;
   height: 8px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
 }
 .ws-topbar-repo {
   display: inline-flex;
@@ -33,7 +33,7 @@
   font-size: 13px;
   line-height: 1;
   font-weight: 600;
-  color: var(--lc-text, #e4e4e4);
+  color: var(--lc-text, var(--fg-heading));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -44,7 +44,7 @@
   align-items: center;
   height: 100%;
   line-height: 1;
-  color: var(--lc-text-muted, #7a7a7a);
+  color: var(--lc-text-muted, var(--fg-label));
 }
 .ws-topbar-branch {
   display: inline-flex;
@@ -52,7 +52,7 @@
   height: 100%;
   font-size: 12px;
   line-height: 1;
-  color: var(--lc-text-muted, #9a9a9a);
+  color: var(--lc-text-muted, var(--fg-label));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -81,17 +81,17 @@
   align-items: center;
   gap: 4px;
   padding: 0 7px;
-  border: 1px solid #2f2f2f;
-  border-radius: 6px;
-  background: #191919;
-  color: #cfcfcf;
+  border: 1px solid var(--edge-hairline);
+  border-radius: var(--r-sm);
+  background: var(--el-2);
+  color: var(--fg-body);
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
 .ws-open-menu-button:hover {
-  background: #222222;
-  border-color: #3a3a3a;
-  color: #f0f0f0;
+  background: var(--el-4);
+  border-color: var(--edge-hairline-strong);
+  color: var(--fg-heading);
 }
 .ws-open-menu-button svg {
   width: 14px;
@@ -100,7 +100,7 @@
 .ws-open-menu-chevron {
   width: 11px !important;
   height: 11px !important;
-  color: #8f8f8f;
+  color: var(--fg-label);
 }
 
 .ws-briefing {
@@ -109,7 +109,7 @@
   grid-template-columns: minmax(180px, 1fr) minmax(320px, 1.35fr);
   gap: 10px;
   padding: 10px 12px;
-  border-bottom: 1px solid var(--lc-border, #2a2a2a);
+  border-bottom: 1px solid var(--lc-border, var(--edge-hairline));
 }
 .ws-briefing-main {
   min-width: 0;
@@ -147,7 +147,7 @@
   justify-content: center;
   gap: 3px;
   padding: 7px 8px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -172,7 +172,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   padding: 0 6px;
   font-size: 10px;
   font-weight: 750;

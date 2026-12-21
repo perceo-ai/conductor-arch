@@ -29,7 +29,6 @@ import {
   appearanceStore,
 } from "./store";
 import { openExternal } from "./bridge/client";
-import { ACCENT_HEX } from "./store/prefs";
 import { installExternalLinkHandler, workspaceFilePath } from "./lib/externalLinks";
 import { openFileInCenter } from "./pages/openFileBridge";
 import { sidebarWorkspaceOrder } from "./lib/sidebarWorkspaces";
@@ -112,6 +111,10 @@ export default function App() {
   // Apply appearance prefs (theme/accent/density) to the document body — the
   // theme.css class hooks (lc-theme-*, lc-accent-*, lc-density-*) are already
   // defined; this restores the GTK runtime controls that toggle them.
+  //
+  // The accent is set by the lc-accent-* class alone. This used to also write
+  // ACCENT_HEX inline on <html>, which was a third source of truth for the
+  // token and forced one flat value on both themes.
   createEffect(() => {
     if (appearanceStore.state.loaded) return;
     const body = document.body;
@@ -123,7 +126,6 @@ export default function App() {
     for (const d of ["compact", "comfortable"]) {
       body.classList.toggle(`lc-density-${d}`, prefsStore.state.density === d);
     }
-    document.documentElement.style.setProperty("--lc-accent", ACCENT_HEX[prefsStore.state.accent]);
   });
 
   // Offer an app update only once every agent has stopped, so a download that

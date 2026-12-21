@@ -1,35 +1,36 @@
-
-.lc-accent-blue .section-title,
-.lc-accent-blue .project-tab-active,
-.lc-accent-blue .card-activity,
-.lc-accent-blue .workspace-title {
-    color: #f5f5f5;
-    border-color: #5a5a5a;
+/* ── Accent variants ──
+ *
+ * These four classes are toggled on <body> by App.tsx from prefsStore.accent.
+ * They used to restyle four selectors each and never touch --lc-accent, so
+ * "blue" and "green" were byte-identical rules containing neither blue nor
+ * green, while everything actually derived from the accent stayed gold. Each
+ * variant now sets the token itself, which is what every accent-derived
+ * surface (focus rings, ::selection, --accent-wash, the send button) reads.
+ *
+ * --lc-accent-fg is the text colour that sits *on* the accent, so each value
+ * is a very dark tint of its own hue rather than one shared near-black.
+ * Measured on the accent fill: blue 7.5:1, green 7.8:1, amber 8.2:1,
+ * rose 5.9:1. */
+body.lc-accent-blue {
+    --lc-accent: #7aa2f7;
+    --lc-accent-fg: #0b1020;
 }
 
-.lc-accent-green .section-title,
-.lc-accent-green .project-tab-active,
-.lc-accent-green .card-activity,
-.lc-accent-green .workspace-title {
-    color: #f5f5f5;
-    border-color: #5a5a5a;
+body.lc-accent-green {
+    --lc-accent: #5fb98a;
+    --lc-accent-fg: #06160f;
 }
 
-.lc-accent-amber .section-title,
-.lc-accent-amber .project-tab-active,
-.lc-accent-amber .card-activity,
-.lc-accent-amber .workspace-title {
-    color: #fff7ed;
-    border-color: #b35c00;
+body.lc-accent-amber {
+    --lc-accent: #d9a441;
+    --lc-accent-fg: #1b1203;
 }
 
-.lc-accent-rose .section-title,
-.lc-accent-rose .project-tab-active,
-.lc-accent-rose .card-activity,
-.lc-accent-rose .workspace-title {
-    color: #fff1f2;
-    border-color: #be123c;
+body.lc-accent-rose {
+    --lc-accent: #e5676b;
+    --lc-accent-fg: #1f0709;
 }
+
 
 .lc-density-compact .project-row,
 .lc-density-compact .history-row,

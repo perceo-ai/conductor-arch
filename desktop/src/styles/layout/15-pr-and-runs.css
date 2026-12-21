@@ -31,22 +31,22 @@
   font-size: 11px;
   font-weight: 600;
   padding: 0 7px;
-  border-radius: 6px;
-  border: 1px solid #2b2b2b;
-  background: #1c1c1c;
-  color: #bdbdbd;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--edge-hairline);
+  background: var(--el-2);
+  color: var(--fg-body);
   cursor: pointer;
 }
 .ws-pr-chip-empty {
   cursor: default;
-  color: var(--lc-text-muted, #7a7a7a);
+  color: var(--lc-text-muted, var(--fg-label));
 }
 .ws-pr-status-title {
   flex: 1 1 auto;
   min-width: 0;
   max-width: 132px;
   font-size: 12px;
-  color: #9b9b9b;
+  color: var(--fg-label);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -59,7 +59,7 @@
   flex: 1 1 auto;
   min-width: 0;
   font-size: 11px;
-  color: var(--lc-text-muted, #7a7a7a);
+  color: var(--lc-text-muted, var(--fg-label));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -68,7 +68,7 @@
   flex: 0 0 auto;
   background: transparent;
   border: none;
-  color: var(--lc-text-muted, #9a9a9a);
+  color: var(--lc-text-muted, var(--fg-label));
   cursor: pointer;
   font-size: 13px;
 }
@@ -82,15 +82,15 @@
   font-size: 12px;
   font-weight: 600;
   padding: 0 10px;
-  border-radius: 6px;
-  border: 1px solid #3a3a3a;
-  background: #242424;
-  color: #eeeeee;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--edge-hairline-strong);
+  background: var(--el-4);
+  color: var(--fg-heading);
   cursor: pointer;
 }
 .ws-pr-action-button:hover:not(:disabled) {
-  background: #2c2c2c;
-  border-color: #4a4a4a;
+  background: var(--el-4);
+  border-color: var(--edge-hairline-strong);
 }
 .ws-pr-action-button:disabled {
   opacity: 0.5;
@@ -99,11 +99,11 @@
 /* status color accents apply to the action button */
 .ws-pr-status-pending .ws-pr-action-button {
   border-color: #4a4430;
-  background: #29261d;
+  background: var(--el-4);
 }
 .ws-pr-status-failed .ws-pr-action-button {
   border-color: #553333;
-  background: #2a1e1e;
+  background: var(--el-4);
 }
 .ws-pr-status-merged .ws-pr-status-title,
 .ws-pr-status-ready .ws-pr-status-title {
@@ -111,7 +111,7 @@
 }
 .ws-pr-status-ready .ws-pr-action-button {
   border-color: #31553a;
-  background: #1f2b22;
+  background: var(--el-4);
 }
 .ws-pr-status-failed .ws-pr-status-title {
   color: #d98a8a;
@@ -128,7 +128,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-top: 1px solid var(--lc-border, #2a2a2a);
+  border-top: 1px solid var(--lc-border, var(--edge-hairline));
 }
 /* Height comes from the leaf the dock sits in — `.workbench-leaf
    .ws-run-section` grows to fill it — so this is only the floor. */
@@ -145,8 +145,8 @@
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  background: #181818;
-  border-bottom: 1px solid var(--lc-border, #232323);
+  background: var(--el-2);
+  border-bottom: 1px solid var(--lc-border, var(--edge-hairline));
 }
 .ws-run-tabs-row {
   flex: 1 1 auto;
@@ -167,21 +167,21 @@
   min-height: 26px;
   padding: 4px 7px;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   background: transparent;
-  color: #8e8e8e;
+  color: var(--fg-label);
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
 }
 .ws-run-tab-btn:hover {
-  background: #242424;
-  color: #e4e4e4;
+  background: var(--el-4);
+  color: var(--fg-heading);
 }
 .ws-run-tab-active {
-  background: #232323;
-  color: #e8e8e8;
+  background: var(--el-4);
+  color: var(--fg-heading);
 }
 .ws-run-terminal-tab-label {
   overflow: hidden;
@@ -203,17 +203,17 @@
   min-width: 30px;
   min-height: 26px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
-  color: #8e8e8e;
+  color: var(--fg-label);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 .ws-run-collapse-btn:hover {
-  background: #242424;
-  color: #e4e4e4;
+  background: var(--el-4);
+  color: var(--fg-heading);
 }
 .ws-run-body {
   flex: 1 1 auto;
@@ -237,10 +237,12 @@
   min-height: 0;
   margin: 0;
   padding: 10px 12px;
-  border: 1px solid var(--lc-border, #2a2a2a);
-  border-radius: 8px;
-  background: #131313;
-  color: #c0c0c0;
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  border-radius: var(--r-md);
+  /* A terminal wants to be recessed below the content area holding it so ANSI
+     colours keep their contrast — same surface as a code block. */
+  background: var(--surface-code);
+  color: var(--fg-body);
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12px;
   line-height: 1.45;
@@ -256,10 +258,10 @@
   min-height: 0;
   margin: 0;
   padding: 10px 12px;
-  border: 1px solid var(--lc-border, #2a2a2a);
-  border-radius: 8px;
-  background: #131313;
-  color: #c8c8c8;
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  border-radius: var(--r-md);
+  background: var(--el-1);
+  color: var(--fg-body);
   font-family: var(--ui-font-mono, ui-monospace, monospace);
   font-size: 12px;
   line-height: 1.45;
@@ -274,7 +276,7 @@
 /* Waiting on a script that has not run yet: this is the generated prompt, not
    output, so it reads back a step. */
 .ws-run-console-idle {
-  color: #9a9a9a;
+  color: var(--fg-label);
 }
 
 .ws-run-console-head {
@@ -304,7 +306,7 @@
 /* Occupies the space the start/stop button vacates while a request is in
    flight, so the action row does not reflow under the pointer. */
 .ws-run-pending {
-  color: var(--lc-text-muted, #8a8a8a);
+  color: var(--lc-text-muted, var(--fg-label));
   font-size: 12px;
 }
 
@@ -317,7 +319,7 @@
 }
 .ws-run-modal-title {
   flex: 1 1 auto;
-  color: var(--lc-text-muted, #8a8a8a);
+  color: var(--lc-text-muted, var(--fg-label));
   font-size: 12px;
   font-weight: 600;
 }

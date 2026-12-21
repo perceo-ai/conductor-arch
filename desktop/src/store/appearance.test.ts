@@ -63,9 +63,18 @@ describe("appearance projection", () => {
   });
 
   it("projects every supported color and font role into stable CSS tokens", async () => {
-    const { applyAppearance, parseAppearance } = await import("./appearance");
+    const { applyAppearance, parseAppearance, COLOR_KEYS } = await import("./appearance");
     const appearance = parseAppearance(COMPLETE_TOML);
-    applyAppearance(appearance, document, { matches: true } as MediaQueryList);
+    // COMPLETE_TOML sets every colour explicitly, so every key is passed as
+    // explicit here: this test covers the key -> token projection, while
+    // "leaves colours the user has not set to the stylesheet" below covers
+    // which keys get pinned at all.
+    applyAppearance(
+      appearance,
+      document,
+      { matches: true } as MediaQueryList,
+      COLOR_KEYS,
+    );
 
     const root = document.documentElement.style;
     expect(root.getPropertyValue("--lc-bg")).toBe("#010101");
@@ -85,7 +94,10 @@ describe("appearance projection", () => {
     expect(root.getPropertyValue("--lc-warning")).toBe("#151515");
     expect(root.getPropertyValue("--lc-danger")).toBe("#161616");
     expect(root.getPropertyValue("--ui-panel")).toBe("#020202");
-    expect(root.getPropertyValue("--ui-panel-2")).toBe("#040404");
+    // `--ui-panel-2` is the main content surface, which is lighter than both
+    // the panel and the muted surface, so it is no longer driven from
+    // `surface_muted` — that inverted the ladder for custom colours.
+    expect(root.getPropertyValue("--ui-panel-2")).toBe("");
     expect(root.getPropertyValue("--ui-panel-3")).toBe("#030303");
     expect(root.getPropertyValue("--ui-panel-hover")).toBe("#050505");
     expect(root.getPropertyValue("--ui-border")).toBe("#070707");
@@ -100,6 +112,43 @@ describe("appearance projection", () => {
     expect(document.body.classList.contains("lc-custom-colors")).toBe(true);
     expect(document.body.classList.contains("lc-theme-dark")).toBe(true);
     expect(document.body.classList.contains("lc-density-comfortable")).toBe(true);
+  });
+
+  it("leaves colours the user has not set to the stylesheet", async () => {
+    const { applyAppearance, parseAppearance } = await import("./appearance");
+    // Only `danger` is named, so only `danger` may be pinned. Writing every
+    // key inline (what this did before) meant DEFAULT_APPEARANCE overrode the
+    // stylesheet's whole palette on every boot, whether or not anyone had
+    // customised anything — the elevation ladder, the translucent hairlines
+    // and the accent never rendered.
+    const appearance = parseAppearance(
+      '[customization.view.colors]\ndanger = "#161616"\n',
+    );
+    applyAppearance(appearance, document, { matches: true } as MediaQueryList, [
+      "danger",
+    ]);
+
+    const root = document.documentElement.style;
+    expect(root.getPropertyValue("--lc-danger")).toBe("#161616");
+    expect(root.getPropertyValue("--lc-status-danger")).toBe("#161616");
+    for (const token of ["--lc-bg", "--lc-surface", "--lc-text", "--lc-accent", "--ui-panel"]) {
+      expect(root.getPropertyValue(token)).toBe("");
+    }
+  });
+
+  it("stops pinning a colour once the user removes it from settings", async () => {
+    const { applyAppearance, parseAppearance } = await import("./appearance");
+    const toml = '[customization.view.colors]\naccent = "#121212"\n';
+    applyAppearance(parseAppearance(toml), document, { matches: true } as MediaQueryList, [
+      "accent",
+    ]);
+    expect(document.documentElement.style.getPropertyValue("--lc-accent")).toBe("#121212");
+
+    // Re-applying with the key no longer explicit must clear it, not leave the
+    // previous inline value stranded on the element.
+    applyAppearance(parseAppearance("[scripts]\n"), document, { matches: true } as MediaQueryList, []);
+    expect(document.documentElement.style.getPropertyValue("--lc-accent")).toBe("");
+    expect(document.body.style.getPropertyValue("--lc-accent")).toBe("");
   });
 
   it("uses safe defaults when effective TOML omits appearance", async () => {
@@ -147,13 +196,20 @@ surface = "#fedcba"
   });
 
   it("refreshes from global effective settings and applies them", async () => {
-    send.mockResolvedValue({ type: "settings", scope: "global", toml: COMPLETE_TOML });
+    send.mockImplementation((req: { type: string }) =>
+      Promise.resolve(
+        req.type === "get_settings_source"
+          ? { type: "settings_source", scope: "global", toml: COMPLETE_TOML }
+          : { type: "settings", scope: "global", toml: COMPLETE_TOML },
+      )
+    );
     const { appearanceStore } = await import("./appearance");
 
     await appearanceStore.refresh();
 
     expect(send).toHaveBeenCalledWith({ type: "get_settings" });
     expect(appearanceStore.state.uiFont).toBe("Inter, sans-serif");
+    // COMPLETE_TOML names danger explicitly, so it is pinned inline.
     expect(document.documentElement.style.getPropertyValue("--lc-danger")).toBe("#161616");
   });
 

@@ -35,10 +35,10 @@ describe("prefsStore", () => {
     expect(prefsStore.seedModelFor("codex")).toBe(firstModel("codex"));
   });
 
-  it("defaults appearance to dark / amber / cozy", async () => {
+  it("defaults appearance to dark / blue / cozy", async () => {
     const { prefsStore } = await import("./prefs");
     expect(prefsStore.state.theme).toBe("dark");
-    expect(prefsStore.state.accent).toBe("amber");
+    expect(prefsStore.state.accent).toBe("blue");
     expect(prefsStore.state.density).toBe("cozy");
   });
 
@@ -103,6 +103,7 @@ describe("prefsStore", () => {
 
   it("exposes a hex for every accent", async () => {
     const { ACCENT_HEX } = await import("./prefs");
+    expect(ACCENT_HEX.blue).toBe("#7aa2f7");
     expect(ACCENT_HEX.amber).toMatch(/^#[0-9a-f]{6}$/i);
     expect(Object.keys(ACCENT_HEX)).toEqual(["amber", "blue", "green", "rose"]);
   });

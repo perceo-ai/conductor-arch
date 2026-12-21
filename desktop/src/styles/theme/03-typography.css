@@ -14,7 +14,7 @@ body,
 }
 
 .dev-instance-banner-label {
-    color: #ffffff;
+    color: var(--fg-heading);
     font-size: 13px;
     font-weight: 700;
     letter-spacing: 0;
@@ -38,8 +38,8 @@ body,
 .page-header,
 .dashboard-header {
     padding: 24px 30px 12px 30px;
-    border-bottom: 1px solid #2a2a2a;
-    background-color: #1e1e1e;
+    border-bottom: 1px solid var(--edge-hairline);
+    background-color: var(--el-3);
 }
 
 .page-body,
@@ -50,20 +50,20 @@ body,
 }
 
 .dashboard-title {
-    color: #e4e4e4;
+    color: var(--fg-heading);
     font-size: 22px;
     font-weight: 600;
 }
 
 .dashboard-subtitle {
-    color: #8a8a8a;
+    color: var(--fg-label);
     font-size: 13px;
 }
 
 .section-title,
 .sidebar-header,
 .repo-section-header {
-    color: #8a8a8a;
+    color: var(--fg-label);
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.08em;
@@ -86,7 +86,7 @@ body,
 .project-tab,
 .column-count,
 .workspace-path-label {
-    color: #8a8a8a;
+    color: var(--fg-label);
 }
 
 .detail-value,
@@ -94,36 +94,36 @@ body,
 .column-title,
 .card-title,
 .workspace-name {
-    color: #e4e4e4;
+    color: var(--fg-heading);
 }
 
 .text-page-title {
-    color: #e4e4e4;
+    color: var(--fg-heading);
     font-size: 22px;
     font-weight: 600;
 }
 
 .text-section-title {
-    color: #8a8a8a;
+    color: var(--fg-label);
     font-size: 11px;
     font-weight: 700;
     letter-spacing: 0.08em;
 }
 
 .text-body {
-    color: #e4e4e4;
+    color: var(--fg-heading);
     font-size: 13px;
 }
 
 .text-meta,
 .text-empty,
 .text-status {
-    color: #8a8a8a;
+    color: var(--fg-label);
     font-size: 13px;
 }
 
 .text-mono {
-    color: #b4b4b4;
+    color: var(--fg-body);
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 12px;
 }

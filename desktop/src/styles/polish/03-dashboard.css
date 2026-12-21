@@ -134,12 +134,12 @@
    05-panels, which comes later, so matching its specificity would lose. */
 .dashboard-onboarding button.onboarding-cta {
     background: var(--lc-accent);
-    color: #1a1204;
+    color: var(--fg-label);
     border: 1px solid transparent;
     border-radius: var(--r-sm);
     font-weight: 600;
 }
 
 .dashboard-onboarding button.onboarding-cta:hover {
-    background: color-mix(in srgb, var(--lc-accent) 88%, #ffffff);
+    background: color-mix(in srgb, var(--lc-accent) 88%, var(--el-4));
 }

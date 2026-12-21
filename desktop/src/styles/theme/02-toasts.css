@@ -1,9 +1,9 @@
 
 .toast {
-    background-color: #202020;
+    background-color: var(--el-3);
     color: var(--lc-text-strong);
-    border: 1px solid #3a3a3a;
-    border-radius: 10px;
+    border: 1px solid var(--edge-hairline-strong);
+    border-radius: var(--r-md);
     box-shadow: none;
     margin: 6px;
     padding: 6px;
@@ -15,14 +15,14 @@
 }
 
 .toast > button.circular.flat {
-    color: #8f8f8f;
+    color: var(--fg-label);
     min-width: 28px;
     min-height: 28px;
     padding: 0;
 }
 
 .toast > button.circular.flat:hover {
-    background-color: #303030;
+    background-color: var(--el-4);
     color: var(--lc-text-strong);
 }
 
@@ -34,7 +34,7 @@
 .toast-icon-shell {
     min-width: 28px;
     min-height: 28px;
-    border-radius: 8px;
+    border-radius: var(--r-md);
 }
 
 .toast-icon {

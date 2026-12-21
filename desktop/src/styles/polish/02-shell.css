@@ -6,9 +6,29 @@
  * derived treatment so the four accent options in Settings each produce a
  * coherent app rather than only amber doing so. */
 
-.app-root,
-.content-area {
-    background: var(--el-0);
+.app-root {
+    background: var(--surface-window);
+}
+
+/* ── The content area is a step forward of the chrome ──
+ *
+ * The window, the sidebar and the page body used to be three near-blacks
+ * within 2.3 L* of one another, which read as uneven panels rather than as
+ * depth. The work now sits on --surface-content, a step *above* the sidebar
+ * and header framing it, so the boundary is a change in elevation instead of a
+ * hairline doing all the work.
+ *
+ * Several rules in the passes below paint these same regions with the window
+ * colour (theme/09, theme/34, charcoal/06, neutral/02). The compound selectors
+ * match their specificity so this is the last word rather than a fight. */
+.content-area,
+.page-shell,
+.dashboard.page-shell,
+.history-view,
+.kanban-board,
+.dashboard .page-board,
+.page-board {
+    background: var(--surface-content);
 }
 
 .sidebar {

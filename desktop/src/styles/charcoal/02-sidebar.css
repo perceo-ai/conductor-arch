@@ -8,7 +8,7 @@
 }
 
 .sidebar {
-  background: #141414;
+  background: var(--el-1);
   border-right-color: var(--ui-border);
 }
 
@@ -28,19 +28,19 @@
   gap: 10px;
   padding: 0 10px;
   border-radius: var(--ui-radius);
-  color: #a4a4a4;
+  color: var(--fg-label);
   font-size: var(--ui-text);
   font-weight: 500;
 }
 
 .sidebar-nav-button:hover {
-  background: #1d1d1d;
-  color: #dcdcdc;
+  background: var(--el-3);
+  color: var(--fg-heading);
 }
 
 .sidebar-nav-button.active {
-  background: #202020;
-  color: #f0f0f0;
+  background: var(--el-3);
+  color: var(--fg-heading);
   box-shadow: inset 2px 0 0 var(--lc-accent);
 }
 
@@ -48,7 +48,7 @@
   width: 15px;
   height: 15px;
   flex: 0 0 auto;
-  color: #8d8d8d;
+  color: var(--fg-label);
 }
 
 .sidebar-nav-button.active .sidebar-nav-icon {
@@ -80,7 +80,7 @@
 .project-avatar {
   width: 18px;
   height: 18px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
 }
 
 .workspace-row-shell {
@@ -93,11 +93,11 @@
 }
 
 .workspace-row-shell:hover {
-  background: #1d1d1d;
+  background: var(--el-3);
 }
 
 .workspace-row-shell.selected {
-  background: #1d1d1d;
+  background: var(--el-3);
   box-shadow: none;
 }
 

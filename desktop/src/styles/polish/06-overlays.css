@@ -156,13 +156,13 @@
     border-radius: var(--r-sm);
     min-height: 30px;
     background: var(--lc-accent);
-    color: #1a1204;
+    color: var(--fg-label);
     border: 1px solid transparent;
     font-weight: 600;
 }
 
 .setup-actions button:hover {
-    background: color-mix(in srgb, var(--lc-accent) 88%, #ffffff);
+    background: color-mix(in srgb, var(--lc-accent) 88%, var(--el-4));
 }
 
 /* ── Menus and popovers ── */

@@ -1,7 +1,7 @@
 .chat-markdown-inline-view,
 .chat-markdown-inline-view text {
     background-color: transparent;
-    color: #c6c6c6;
+    color: var(--fg-body);
     font-family: "Mona Sans", "Adwaita Sans", "SF Pro Text", "Segoe UI", Cantarell, "Noto Sans", sans-serif;
     font-size: 13px;
     line-height: 1.55;
@@ -9,22 +9,22 @@
     padding: 0;
 }
 .chat-markdown-chip {
-    background-color: #191919;
-    border: 1px solid #343434;
-    border-radius: 3px;
+    background-color: var(--el-2);
+    border: 1px solid var(--edge-hairline-strong);
+    border-radius: var(--r-xs);
     box-shadow: none;
-    color: #bdbdbd;
+    color: var(--fg-body);
     min-height: 0;
     min-width: 0;
     padding: 0 5px;
 }
 .chat-markdown-chip:hover {
-    background-color: #232323;
-    border-color: #4a4a4a;
+    background-color: var(--el-4);
+    border-color: var(--edge-hairline-strong);
     box-shadow: none;
 }
 .chat-markdown-chip-label {
-    color: #bdbdbd;
+    color: var(--fg-body);
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 11px;
     margin: 0;
@@ -48,9 +48,9 @@
 .workspace-file-link {
     background-color: transparent;
     border: none;
-    border-radius: 4px;
+    border-radius: var(--r-xs);
     box-shadow: none;
-    color: #e7e7e7;
+    color: var(--fg-heading);
     font-family: "Mona Sans", Inter, "Segoe UI", system-ui, sans-serif;
     font-size: 13px;
     font-weight: 600;
@@ -69,15 +69,15 @@
     padding: 0;
 }
 .chat-inline-event-meta {
-    color: #8f8f8f;
+    color: var(--fg-label);
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 11px;
 }
 .chat-inline-event-body {
-    background-color: #181818;
-    border: 1px solid #2a2a2a;
-    border-radius: 5px;
-    color: #c9c9c9;
+    background-color: var(--el-2);
+    border: 1px solid var(--edge-hairline);
+    border-radius: var(--r-sm);
+    color: var(--fg-body);
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 10px;
     line-height: 1.25;
@@ -88,7 +88,7 @@
 .chat-inline-event-terminal {
     background-color: var(--code-surface);
     border: 1px solid var(--code-border);
-    border-radius: 5px;
+    border-radius: var(--r-sm);
 }
 .chat-inline-event-terminal .viewport {
     background-color: var(--code-surface);

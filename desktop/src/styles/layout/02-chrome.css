@@ -29,7 +29,7 @@
 }
 .window-controls .chrome-button.close:hover {
   background: #b91c1c;
-  color: #fff;
+  color: var(--fg-heading);
 }
 .drag-region {
   -webkit-app-region: drag;

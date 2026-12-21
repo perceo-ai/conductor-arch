@@ -13,23 +13,23 @@
 .project-tab-active,
 .card-activity,
 .workspace-title {
-    color: #aaaaaa;
+    color: var(--fg-label);
 }
 
 .project-tab-active {
-    border-bottom: 2px solid #aaaaaa;
+    border-bottom: 2px solid var(--edge-hairline-strong);
 }
 
 .kanban-column {
     min-width: 250px;
     padding: 12px;
-    border-radius: 12px;
-    background-color: #181818;
-    border: 1px solid #2b2b2b;
+    border-radius: var(--r-lg);
+    background-color: var(--el-2);
+    border: 1px solid var(--edge-hairline);
 }
 
 .kanban-board {
-    background-color: #101010;
+    background-color: var(--el-0);
 }
 
 .dashboard .page-board {
@@ -38,7 +38,7 @@
 
 .dashboard .kanban-column {
     padding: 8px;
-    border: 1px solid #2b2b2b;
+    border: 1px solid var(--edge-hairline);
 }
 
 .workspace-card-action {
@@ -49,7 +49,7 @@
 }
 
 .workspace-card-action .workspace-card {
-    border: 1px solid #303030;
+    border: 1px solid var(--edge-hairline);
     box-shadow: none;
 }
 
@@ -58,7 +58,7 @@
 }
 
 .kanban-column-header {
-    border-bottom: 1px solid #2b2b2b;
+    border-bottom: 1px solid var(--edge-hairline);
     padding-bottom: 8px;
     margin-bottom: 2px;
 }
@@ -69,9 +69,9 @@
 .metric-card,
 .detail-row,
 .settings-panel {
-    background-color: #202020;
-    border: 1px solid #2a2a2a;
-    border-radius: 14px;
+    background-color: var(--el-3);
+    border: 1px solid var(--edge-hairline);
+    border-radius: var(--r-lg);
 }
 
 .workspace-card,
@@ -86,16 +86,16 @@
 }
 
 .kanban-column .workspace-card {
-    background-color: #151515;
-    border-color: #303030;
-    border-radius: 10px;
+    background-color: var(--el-1);
+    border-color: var(--edge-hairline);
+    border-radius: var(--r-md);
     padding: 10px;
     box-shadow: none;
 }
 
 .kanban-column .workspace-card:hover {
-    background-color: #1d1d1d;
-    border-color: #454545;
+    background-color: var(--el-3);
+    border-color: var(--edge-hairline-strong);
 }
 
 .dashboard-card-top,
@@ -110,14 +110,14 @@
 .empty-label,
 .status-detail,
 .info-text {
-    color: #8a8a8a;
+    color: var(--fg-label);
 }
 .card-state,
 .triage-badge {
-    border-radius: 6px;
-    border: 1px solid #343434;
-    background-color: #202020;
-    color: #b8b8b8;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--edge-hairline-strong);
+    background-color: var(--el-3);
+    color: var(--fg-body);
     font-size: 11px;
     font-weight: 650;
     line-height: 16px;
@@ -128,12 +128,12 @@
 }
 .triage-badge-agent {
     border-color: #36513f;
-    background-color: #17251d;
+    background-color: var(--el-3);
     color: #8fd2a6;
 }
 .triage-badge-run {
     border-color: #345445;
-    background-color: #14271f;
+    background-color: var(--el-3);
     color: #9adfbd;
 }
 .triage-badge-pr {
@@ -143,12 +143,12 @@
 }
 .triage-badge-changes {
     border-color: #5a4a2e;
-    background-color: #2a2214;
+    background-color: var(--el-3);
     color: #e2c071;
 }
 .triage-badge-todo {
     border-color: #57445f;
-    background-color: #241a2a;
+    background-color: var(--el-4);
     color: #d7a6ea;
 }
 
@@ -157,10 +157,10 @@
     font-weight: 700;
 }
 .card-meta.ws-pr-status-ready {
-    color: #cfcfcf;
+    color: var(--fg-body);
 }
 .card-meta.ws-pr-status-pending {
-    color: #a8a8a8;
+    color: var(--fg-label);
 }
 .card-meta.ws-pr-status-failed {
     color: #ff8a8a;

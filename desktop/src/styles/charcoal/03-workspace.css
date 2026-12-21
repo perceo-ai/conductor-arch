@@ -1,6 +1,6 @@
 
 .ws-center {
-  background: #111111;
+  background: var(--el-0);
 }
 
 .ws-topbar {
@@ -8,7 +8,7 @@
   padding: 0 16px;
   gap: 10px;
   border-bottom-color: var(--ui-border);
-  background: #151515;
+  background: var(--el-1);
 }
 
 .ws-topbar-breadcrumb {
@@ -23,13 +23,13 @@
 .ws-topbar-repo {
   font-size: 14px;
   font-weight: 650;
-  color: #eeeeee;
+  color: var(--fg-heading);
 }
 
 .ws-topbar-branch,
 .ws-topbar-summary {
   font-size: var(--ui-text-sm);
-  color: #8d8d8d;
+  color: var(--fg-label);
 }
 
 .ui-button-icon,
@@ -47,8 +47,8 @@ button.ui-button-icon {
 
 .ws-chat-tabs-scroll {
   min-height: 44px;
-  background: #121212;
-  border-bottom: 1px solid #202020;
+  background: var(--el-1);
+  border-bottom: 1px solid var(--edge-hairline);
 }
 
 .ws-chat-tabs {
@@ -66,7 +66,7 @@ button.ws-tab-shell {
 }
 
 .ws-tab-shell:hover {
-  background: #191919;
+  background: var(--el-2);
 }
 .ws-chat-tab-shell:focus-visible,
 .ws-file-tab:focus-visible {
@@ -76,20 +76,20 @@ button.ws-tab-shell {
 
 /* Underline comes from the `::after` bar in `motion/04-surfaces.css`. */
 .ws-tab-shell.ws-tab-active {
-  background: #1d1d1d;
+  background: var(--el-3);
 }
 
 .ws-tab-label {
   min-width: 0;
   font-size: var(--ui-text);
   font-weight: 560;
-  color: #cfcfcf;
+  color: var(--fg-body);
 }
 
 .ws-chat-tab-meta {
   font-size: var(--ui-text-xs);
   font-weight: 520;
-  color: #777777;
+  color: var(--fg-label);
 }
 .ws-chat-tab-count {
   min-width: 16px;
@@ -98,9 +98,9 @@ button.ws-tab-shell {
   align-items: center;
   justify-content: center;
   padding: 0 4px;
-  border-radius: 999px;
-  background: #303030;
-  color: #d6d6d6;
+  border-radius: var(--r-pill);
+  background: var(--el-4);
+  color: var(--fg-body);
   font-size: 10px;
   font-weight: 650;
 }
@@ -108,15 +108,15 @@ button.ws-tab-shell {
 .ws-tab-close-button {
   min-width: 24px;
   min-height: 24px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
 }
 
 /* Conductor parity: chat tabs are a slim rail, not two-line cards. */
 .ws-chat-tabs-scroll {
   min-height: 36px;
   height: 36px;
-  background: #111111;
-  border-bottom: 1px solid #252525;
+  background: var(--el-0);
+  border-bottom: 1px solid var(--edge-hairline);
 }
 
 .ws-chat-tabs {
@@ -143,7 +143,7 @@ button.ws-tab-shell.ws-chat-new {
 .ws-chat-tab-shell.ws-tab-shell:hover,
 .ws-file-tab.ws-tab-shell:hover,
 button.ws-tab-shell.ws-chat-new:hover {
-  background: #171717;
+  background: var(--el-2);
 }
 
 .ws-chat-tab-shell.ws-tab-active,
@@ -170,7 +170,7 @@ button.ws-tab-shell.ws-chat-new:hover {
   align-items: center;
   justify-content: center;
   padding: 0;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
 }
 
 .ws-tab-close-button .ui-icon {
@@ -196,6 +196,6 @@ button.ws-tab-shell.ws-chat-new:hover {
 }
 
 .empty-state {
-  color: #858585;
+  color: var(--fg-label);
   font-size: var(--ui-text);
 }

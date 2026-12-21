@@ -73,7 +73,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #5a5a5a;
+  background: var(--el-4);
   flex: 0 0 auto;
 }
 .ws-chat-tab-spinner {
@@ -115,15 +115,15 @@
   align-self: center;
   margin: 4px 0 10px;
   padding: 4px 12px;
-  border: 1px solid var(--border, #2a2a2a);
-  border-radius: 999px;
+  border: 1px solid var(--border, var(--edge-hairline));
+  border-radius: var(--r-pill);
   background: transparent;
-  color: var(--text-muted, #8a8a8a);
+  color: var(--text-muted, var(--fg-label));
   font-size: 12px;
   cursor: pointer;
 }
 .chat-timeline-reveal-older:hover {
-  color: var(--text, #d8d8d8);
+  color: var(--text, var(--fg-body));
 }
 .chat-user-row {
   display: flex;
@@ -158,16 +158,16 @@
   margin-top: 2px;
   padding: 0 6px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: transparent;
-  color: var(--text-muted, #9aa0a6);
+  color: var(--text-muted, var(--fg-label));
   font-size: 12px;
   cursor: pointer;
 }
 .chat-turn-fork:hover,
 .chat-turn-fork:focus-visible {
-  background: var(--surface-hover, #2e2e2e);
-  color: var(--text-primary, #f4f7ff);
+  background: var(--surface-hover, var(--el-4));
+  color: var(--text-primary, var(--fg-heading));
 }
 
 /* ---- New-chat screen (empty chat): branch header + context chips ---- */
@@ -181,7 +181,7 @@
   font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: #ededed;
+  color: var(--fg-heading);
 }
 .new-chat-branch {
   color: var(--lc-accent, #c39b50);
@@ -192,12 +192,12 @@
   gap: 8px;
 }
 .new-chat-section-label {
-  color: #7d7d7d;
+  color: var(--fg-label);
   font-size: var(--ui-text-xs, 11px);
   font-weight: 550;
 }
 .new-chat-hint {
-  color: #6c6c6c;
+  color: var(--fg-label);
   font-size: var(--ui-text-sm, 12px);
 }
 .new-chat-chips {
@@ -214,16 +214,16 @@
   max-width: 320px;
   padding: 6px 11px;
   border: 1px solid transparent;
-  border-radius: 9px;
-  background: #1a1a1a;
-  color: #c9c9c9;
+  border-radius: var(--r-md);
+  background: var(--el-2);
+  color: var(--fg-body);
   font-size: var(--ui-text-sm, 12px);
   font-weight: 500;
   cursor: pointer;
 }
 .new-chat-chip:hover {
-  background: #212121;
-  color: #ededed;
+  background: var(--el-3);
+  color: var(--fg-heading);
 }
 .new-chat-chip-on,
 .new-chat-chip-on:hover {
@@ -242,7 +242,7 @@
   white-space: nowrap;
 }
 .new-chat-chip-detail {
-  color: #6f6f6f;
+  color: var(--fg-label);
   flex: 0 0 auto;
 }
 .new-chat-chip-on .new-chat-chip-detail {
@@ -274,11 +274,11 @@
   min-height: 48px;
   max-height: 160px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: none;
-  background: #151515;
-  color: var(--lc-text, #e4e4e4);
-  caret-color: var(--lc-text, #e4e4e4);
+  background: var(--el-1);
+  color: var(--lc-text, var(--fg-heading));
+  caret-color: var(--lc-text, var(--fg-heading));
   font-family: inherit;
   font-size: 14px;
   line-height: 1.4;
@@ -296,7 +296,7 @@
    empty — no stray text node, no <br>. */
 .chat-input-view:empty::before {
   content: attr(data-placeholder);
-  color: var(--lc-text-muted, #767676);
+  color: var(--lc-text-muted, var(--fg-label));
   pointer-events: none;
 }
 /* Chips are `contenteditable="false"`, which is what makes them atomic; this
@@ -314,7 +314,7 @@
   padding: 0 5px;
   overflow: hidden;
   border: 1px solid var(--lc-accent, #c39b50);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: rgba(195, 155, 80, 0.12);
   color: var(--lc-accent, #c39b50);
   font-family: var(--font-mono, ui-monospace, monospace);
@@ -357,9 +357,9 @@
   max-height: 220px;
   padding: 4px;
   overflow-y: auto;
-  border: 1px solid var(--lc-border, #303030);
-  border-radius: 6px;
-  background: #181818;
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  border-radius: var(--r-sm);
+  background: var(--el-2);
   box-shadow: 0 14px 30px rgba(0, 0, 0, 0.38);
 }
 .chat-file-mention-item {
@@ -370,9 +370,9 @@
   width: 100%;
   padding: 5px 7px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: transparent;
-  color: var(--lc-text, #e4e4e4);
+  color: var(--lc-text, var(--fg-heading));
   font: inherit;
   text-align: left;
 }
@@ -391,7 +391,7 @@
   font-weight: 600;
 }
 .chat-file-mention-path {
-  color: var(--lc-text-muted, #9a9a9a);
+  color: var(--lc-text-muted, var(--fg-label));
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 11px;
 }
@@ -440,16 +440,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  color: var(--lc-text-muted, #8a8a8a);
+  color: var(--lc-text-muted, var(--fg-label));
 }
 .chat-send-btn {
   width: 30px;
   min-width: 30px;
   height: 30px;
-  border-radius: 8px;
-  border: 1px solid var(--lc-border, #2f2f2f);
-  background: #242424;
-  color: #cfcfcf;
+  border-radius: var(--r-md);
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  background: var(--el-4);
+  color: var(--fg-body);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -463,7 +463,7 @@
 .chat-send-btn-active {
   background: #3a5a86;
   border-color: #4f6a92;
-  color: #fff;
+  color: var(--fg-heading);
 }
 .chat-queue-overlay {
   display: flex;

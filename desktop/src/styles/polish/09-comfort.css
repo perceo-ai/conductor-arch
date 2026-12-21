@@ -222,7 +222,7 @@ body.lc-density-comfortable .kanban-board {
  * sidebar reads as two surfaces at different depths, which is the whole point
  * of having an elevation ladder. */
 .content-area {
-    border-top-left-radius: 12px;
+    border-top-left-radius: var(--r-lg);
     border-left: 1px solid var(--edge-hairline);
     overflow: hidden;
 }

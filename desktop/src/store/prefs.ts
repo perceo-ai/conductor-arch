@@ -12,13 +12,16 @@ export type ThemeMode = "dark" | "light";
 export type Accent = "amber" | "blue" | "green" | "rose";
 export type Density = "cozy" | "compact" | "comfortable";
 
-// Real hex for each accent so we can drive the global --lc-accent token, not
-// just the scoped .lc-accent-* class rules already in theme.css.
+// Swatch colours for the accent picker in Settings. These mirror the dark
+// values in styles/theme/15-accent-density.css, which is what actually sets
+// --lc-accent; this map only paints the preview dots. It must not be written
+// to --lc-accent directly — that token is theme-aware (light mode needs a
+// darker accent to stay readable) and a flat inline value defeats that.
 export const ACCENT_HEX: Record<Accent, string> = {
-  amber: "#c39b50",
-  blue: "#5b8def",
-  green: "#3fb27f",
-  rose: "#e0567b",
+  amber: "#d9a441",
+  blue: "#7aa2f7",
+  green: "#5fb98a",
+  rose: "#e5676b",
 };
 
 export interface Prefs {
@@ -50,7 +53,7 @@ const DEFAULTS: Prefs = {
   defaultProvider: "codex",
   defaultModel: firstModel("codex"),
   theme: "dark",
-  accent: "amber",
+  accent: "blue",
   density: "cozy",
   sidebarCollapsed: false,
   activePresetId: "code",

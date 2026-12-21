@@ -13,9 +13,9 @@
   font-size: 12px;
   line-height: 1.45;
   padding: 8px;
-  border: 1px solid var(--lc-border, #2a2a2a);
-  border-radius: 4px;
-  background: var(--lc-surface-muted, #141414);
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  border-radius: var(--r-xs);
+  background: var(--lc-surface-muted, var(--el-1));
   color: inherit;
 }
 .ws-pr-draft-toggle {
@@ -57,9 +57,9 @@
   align-items: center;
   gap: 10px;
   padding: 6px 10px;
-  border: 1px solid var(--lc-border, #2a2a2a);
-  border-radius: 6px;
-  background: var(--lc-surface-muted, #141414);
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  border-radius: var(--r-sm);
+  background: var(--lc-surface-muted, var(--el-1));
 }
 .background-task-main {
   display: flex;
@@ -74,7 +74,7 @@
 }
 .background-task-detail {
   font-size: 11px;
-  color: var(--lc-text-muted, #9a9a9a);
+  color: var(--lc-text-muted, var(--fg-label));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -90,7 +90,7 @@
   border-left: 3px solid #5b8def;
 }
 .background-task-tone-cancelled {
-  border-left: 3px solid #4a4a4a;
+  border-left: 3px solid var(--edge-hairline-strong);
 }
 
 .settings-listen-input {
@@ -100,8 +100,8 @@
   font-family: var(--lc-mono, monospace);
   font-size: 11px;
   padding: 2px 6px;
-  border: 1px solid var(--lc-border, #2a2a2a);
-  border-radius: 4px;
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  border-radius: var(--r-xs);
   word-break: break-all;
 }
 .settings-hint {

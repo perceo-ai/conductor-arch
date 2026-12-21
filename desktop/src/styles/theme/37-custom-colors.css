@@ -61,14 +61,21 @@
     color: var(--lc-text);
 }
 
-.lc-custom-colors .nav-button-active,
-.lc-custom-colors .nav-row-active,
+/* Selected and hover were one rule sharing --lc-hover, so an active tab was
+   indistinguishable from a hovered one. They are now the two overlay values:
+   selected sits one notch above hover on every surface. */
 .lc-custom-colors .nav-button:hover,
 .lc-custom-colors .nav-row:hover,
-.lc-custom-colors .workspace-list .row.selected,
 .lc-custom-colors .workspace-list .row:hover {
-    background-color: var(--lc-hover);
+    background-color: var(--overlay-hover);
     color: var(--lc-text);
+}
+
+.lc-custom-colors .nav-button-active,
+.lc-custom-colors .nav-row-active,
+.lc-custom-colors .workspace-list .row.selected {
+    background-color: var(--overlay-selected);
+    color: var(--lc-text-strong);
 }
 
 .lc-custom-colors .section-title,

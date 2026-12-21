@@ -87,7 +87,7 @@
     top: 2px;
     bottom: 2px;
     width: 2px;
-    border-radius: 1px;
+    border-radius: var(--r-xs);
     background: var(--lc-accent);
     animation: mo-breathe var(--mo-loop) var(--mo-in-out) infinite;
 }

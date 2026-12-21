@@ -22,17 +22,17 @@
   width: 18px;
   height: 18px;
   padding: 0;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   border: 1px solid transparent;
   background: transparent;
-  color: #8f8f8f;
+  color: var(--fg-label);
   font-family: var(--font-mono, ui-monospace, monospace);
   line-height: 1;
   cursor: pointer;
 }
 .chat-inline-event-expander:hover:not(:disabled) {
-  background: #202020;
-  color: #e7e7e7;
+  background: var(--el-3);
+  color: var(--fg-heading);
 }
 .chat-inline-event-expander:disabled {
   opacity: 0.5;
@@ -56,11 +56,11 @@
 .chat-inline-event-dot {
   width: 4px;
   height: 4px;
-  border-radius: 999px;
-  background: #5e5e5e;
+  border-radius: var(--r-pill);
+  background: var(--el-4);
 }
 .chat-inline-event-icon {
-  color: #777777;
+  color: var(--fg-label);
 }
 /* The running spinner. Smaller than the kind icon so the row keeps one focal
    point, and `currentColor` picks up the running tint already on the card. */
@@ -73,7 +73,7 @@
 /* Verb (Ran / Read / Edited …). */
 .chat-inline-event-action {
   flex: 0 0 auto;
-  color: #8f8f8f;
+  color: var(--fg-label);
   font-size: 11px;
   font-weight: 600;
 }
@@ -81,9 +81,9 @@
 .chat-inline-event-chip {
   flex: 0 1 auto;
   min-width: 0;
-  border: 1px solid #343434;
-  border-radius: 3px;
-  background: #191919;
+  border: 1px solid var(--edge-hairline-strong);
+  border-radius: var(--r-xs);
+  background: var(--el-2);
   padding: 0 5px;
   overflow: hidden;
 }
@@ -92,7 +92,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #bdbdbd;
+  color: var(--fg-body);
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 11px;
 }
@@ -100,10 +100,10 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin-left: 18px;
-  border: 1px solid #2a2a2a;
-  border-radius: 5px;
-  background: #181818;
-  color: #c9c9c9;
+  border: 1px solid var(--edge-hairline);
+  border-radius: var(--r-sm);
+  background: var(--el-2);
+  color: var(--fg-body);
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12px;
   padding: 6px 8px;
@@ -124,9 +124,9 @@
   max-height: 260px;
   width: auto;
   height: auto;
-  border: 1px solid #2a2a2a;
-  border-radius: 5px;
-  background: #181818;
+  border: 1px solid var(--edge-hairline);
+  border-radius: var(--r-sm);
+  background: var(--el-2);
   cursor: zoom-in;
 }
 /* Enlarged: as wide as the card allows, still scaled to its own ratio. */
@@ -136,10 +136,10 @@
   cursor: zoom-out;
 }
 .chat-image-deferred {
-  border: 1px solid #343434;
-  border-radius: 3px;
-  background: #191919;
-  color: #bdbdbd;
+  border: 1px solid var(--edge-hairline-strong);
+  border-radius: var(--r-xs);
+  background: var(--el-2);
+  color: var(--fg-body);
   font-size: 11px;
   padding: 3px 7px;
   cursor: pointer;

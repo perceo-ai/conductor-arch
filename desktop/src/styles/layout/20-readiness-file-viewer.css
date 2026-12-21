@@ -2,7 +2,7 @@
 .ws-readiness {
   margin: 6px 0;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   font-size: 12.5px;
   border: 1px solid #2f6b46;
   background: rgba(63, 178, 127, 0.12);
@@ -16,10 +16,10 @@
 .ws-pr-readiness {
   margin: 4px 0 8px;
   padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--lc-border, #2a2a2a);
-  background: var(--lc-surface-raised, #161616);
-  color: var(--lc-text, #ddd);
+  border-radius: var(--r-md);
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  background: var(--lc-surface-raised, var(--el-1));
+  color: var(--lc-text, var(--fg-heading));
   font-size: 12px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -29,7 +29,7 @@
 
 .ws-file-comments {
   flex: 0 0 auto;
-  border-top: 1px solid var(--lc-border, #2a2a2a);
+  border-top: 1px solid var(--lc-border, var(--edge-hairline));
   padding: 8px 12px;
   max-height: 200px;
   overflow-y: auto;
@@ -49,11 +49,11 @@
 }
 .ws-file-comment-body {
   flex: 1 1 auto;
-  color: var(--lc-text, #e6e6e6);
+  color: var(--lc-text, var(--fg-heading));
 }
 .ws-file-comment-status {
   flex: 0 0 auto;
-  color: var(--lc-text-muted, #8a8a8a);
+  color: var(--lc-text-muted, var(--fg-label));
   font-size: 11px;
 }
 
@@ -130,7 +130,7 @@ pre.ws-file-editor-highlight.hljs {
   outline: none;
   background: transparent;
   color: transparent;
-  caret-color: var(--lc-text, #e6e6e6);
+  caret-color: var(--lc-text, var(--fg-heading));
   overflow: auto;
 }
 .ws-file-editor-area::selection {
@@ -155,7 +155,7 @@ pre.ws-file-editor-highlight.hljs {
   justify-content: flex-end;
   gap: 10px;
   padding: 6px 14px;
-  border-top: 1px solid var(--lc-border, #2a2a2a);
+  border-top: 1px solid var(--lc-border, var(--edge-hairline));
 }
 .ws-file-editor-footer .card-meta {
   margin-right: auto;
