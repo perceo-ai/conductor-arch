@@ -1700,6 +1700,27 @@ fn print_update_notice(paths: &AppPaths) {
     }
 }
 
+/// What `workspace delete` says about uncommitted changes it threw away.
+/// Commits are only promised to survive when the branch holding them does.
+fn discarded_changes_message(
+    discarded: Option<usize>,
+    branch: &str,
+    delete_branch: bool,
+) -> Option<String> {
+    let kept = if delete_branch {
+        String::new()
+    } else {
+        format!("; commits on {branch} are kept")
+    };
+    match discarded {
+        Some(0) => None,
+        Some(count) => Some(format!("Discarded {count} uncommitted change(s){kept}")),
+        None => Some(format!(
+            "Could not count uncommitted changes before removing it; any there were discarded{kept}"
+        )),
+    }
+}
+
 fn run_cli() -> Result<()> {
     if handle_archcar_claude_hook()? {
         return Ok(());
@@ -3155,16 +3176,12 @@ fn run_cli() -> Result<()> {
                             workspace.name,
                             workspace.path.display()
                         );
-                        match result.discarded_changes {
-                            Some(0) => {}
-                            Some(count) => println!(
-                                "Discarded {count} uncommitted change(s); commits on {} are kept",
-                                workspace.branch
-                            ),
-                            None => println!(
-                                "Could not count uncommitted changes before removing it; any there were discarded. Commits on {} are kept",
-                                workspace.branch
-                            ),
+                        if let Some(message) = discarded_changes_message(
+                            result.discarded_changes,
+                            &workspace.branch,
+                            delete_branch,
+                        ) {
+                            println!("{message}");
                         }
                     }
                     if delete_branch {
@@ -10859,6 +10876,25 @@ text = "#f0f0f0"
                 assert!(!keep_branch);
             }
             other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn workspace_delete_promises_kept_commits_only_when_the_branch_stays() {
+        assert_eq!(discarded_changes_message(Some(0), "lc/berlin", true), None);
+        assert_eq!(
+            discarded_changes_message(Some(2), "lc/berlin", false).as_deref(),
+            Some("Discarded 2 uncommitted change(s); commits on lc/berlin are kept")
+        );
+        // The default delete takes the branch with it: no promise about it.
+        for message in [
+            discarded_changes_message(Some(2), "lc/berlin", true),
+            discarded_changes_message(None, "lc/berlin", true),
+        ] {
+            let message = message.unwrap();
+            assert!(message.contains("discarded") || message.starts_with("Discarded"));
+            assert!(!message.contains("kept"), "{message}");
+            assert!(!message.contains("lc/berlin"), "{message}");
         }
     }
 

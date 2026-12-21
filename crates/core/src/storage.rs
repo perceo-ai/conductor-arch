@@ -751,6 +751,15 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         "checks_counts_json",
         "ALTER TABLE pull_requests ADD COLUMN checks_counts_json TEXT",
     )?;
+    // Which process is running a lifecycle job right now. The CLI and the
+    // daemon both recover jobs on open; this is what stops them running the
+    // same one twice.
+    ensure_column(
+        conn,
+        "workspace_lifecycle_jobs",
+        "claimed_by",
+        "ALTER TABLE workspace_lifecycle_jobs ADD COLUMN claimed_by TEXT",
+    )?;
     // Providers ask in batches of questions with labelled options; the original
     // flat `choices_json` cannot hold that shape.
     ensure_column(

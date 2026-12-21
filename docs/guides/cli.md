@@ -215,10 +215,13 @@ Archive and delete are different things:
   keeping an archived record in History. It overlaps `delete`, which keeps no
   record.
 
-Delete answers as soon as the workspace has left the listings; stopping its
-sessions and removing the worktree then run in the background, since a large
-worktree takes a while to remove. The desktop app shows the workspace gone
-immediately; if the disk work fails, the row comes back where it was.
+`archductor workspace delete` waits for the whole delete — stopping sessions,
+removing the worktree, deleting the branch — and only then reports, so on a
+large worktree (a `target/` or `node_modules/` tree) it can take a while. The
+desktop app's delete is different: the daemon answers as soon as the workspace
+has left the listings and does the disk work in the background, so the
+workspace disappears immediately; if that background work fails before
+anything is removed, the workspace comes back where it was.
 
 ## Sessions
 

@@ -8003,25 +8003,26 @@ fn delete_workspace_response(
         }
     };
     let name = pending.workspace.name.clone();
+    // Shared with the worker so a worker that never starts does not take the
+    // pending job (and its claim) down with it.
+    let slot = Arc::new(Mutex::new(Some(pending)));
+    let worker_slot = Arc::clone(&slot);
     let worker_state = Arc::clone(state);
     let worker_name = name.clone();
     if let Err(err) = std::thread::Builder::new()
         .name(format!("workspace-delete-{worker_name}"))
-        .spawn(move || finish_workspace_delete(&worker_state, &worker_name, pending))
+        .spawn(move || {
+            if let Some(pending) = worker_slot.lock().unwrap().take() {
+                finish_workspace_delete(&worker_state, &worker_name, pending);
+            }
+        })
     {
         // No worker: finish it here rather than leave the row marked
         // `deleting` with nobody working on it.
         warn!(error = %err, workspace = %name, "could not start the workspace delete worker; deleting inline");
-        return match open_lifecycle_workspace_store(state) {
-            Ok(store) => delete_outcome_response(store.delete_lifecycle_job(
-                &name,
-                remove_worktree,
-                delete_branch,
-            )),
-            Err(err) => ArchcarResponse::Error {
-                message: format!("{err:#}"),
-            },
-        };
+        if let Some(pending) = slot.lock().unwrap().take() {
+            return finish_workspace_delete(state, &name, pending);
+        }
     }
     ArchcarResponse::WorkspaceRemoved { name }
 }
@@ -8053,19 +8054,43 @@ fn delete_outcome_response(
 /// The slow half of a delete, off the response path.
 ///
 /// The client has already been told the workspace is gone, so a failure here
-/// can only be reported by putting the row back (`delete_fast` restores its
-/// status when nothing was removed) and re-publishing the inventory.
+/// can only be reported by putting the row back (the store restores its status
+/// when nothing was removed) and re-publishing the inventory.
 fn finish_workspace_delete(
     state: &Arc<Mutex<ServerState>>,
     workspace: &str,
     pending: crate::workspace::PendingWorkspaceDelete,
-) {
-    let job_id = pending.job_id;
-    let outcome = stop_workspace_managed_sessions(state, workspace)
-        .and_then(|()| open_lifecycle_workspace_store(state))
-        .and_then(|store| store.finish_delete_lifecycle_job(job_id));
+) -> ArchcarResponse {
+    finish_workspace_delete_with(state, workspace, pending, || {
+        stop_workspace_managed_sessions(state, workspace)
+    })
+}
+
+fn finish_workspace_delete_with(
+    state: &Arc<Mutex<ServerState>>,
+    workspace: &str,
+    pending: crate::workspace::PendingWorkspaceDelete,
+    stop_sessions: impl FnOnce() -> Result<()>,
+) -> ArchcarResponse {
+    let outcome = match stop_sessions() {
+        Ok(()) => open_lifecycle_workspace_store(state)
+            .and_then(|store| store.finish_delete_lifecycle_job(&pending)),
+        Err(err) => {
+            // Nothing has been removed: put the row back where it was and fail
+            // the job, rather than leave the workspace hidden as `deleting`
+            // with recovery free to delete it later behind the user's back.
+            let message = format!("{err:#}");
+            if let Err(abort_err) = open_lifecycle_workspace_store(state)
+                .and_then(|store| store.abort_delete_lifecycle_job(&pending, &message))
+            {
+                warn!(workspace = %workspace, error = %format!("{abort_err:#}"), "could not undo a workspace delete whose sessions would not stop");
+            }
+            Err(err.context(format!("stop sessions in workspace {workspace}")))
+        }
+    };
     drop(pending);
-    match delete_outcome_response(outcome) {
+    let response = delete_outcome_response(outcome);
+    match &response {
         ArchcarResponse::Error { message } => {
             warn!(workspace = %workspace, "{message}")
         }
@@ -8082,6 +8107,7 @@ fn finish_workspace_delete(
             repository: None,
         },
     );
+    response
 }
 
 fn shutdown_managed_sessions(state: &Arc<Mutex<ServerState>>, reason: &str) -> Result<()> {
@@ -13704,6 +13730,78 @@ default = true
             matches!(deleted, ArchcarResponse::TaskDeleted { .. }),
             "delete_task got {deleted:?}"
         );
+    }
+
+    #[test]
+    fn a_delete_whose_sessions_will_not_stop_shows_the_workspace_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("state.db");
+        let repo_path = init_repo(temp.path().join("demo"));
+        crate::repository::RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(crate::repository::AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo_path,
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join("workspaces/demo")),
+            })
+            .unwrap();
+        let store = WorkspaceStore::open(&db_path).unwrap();
+        let workspace = store
+            .create(crate::workspace::CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        let state = Arc::new(Mutex::new(ServerState {
+            db_path: db_path.clone(),
+            logs_dir: temp.path().join("logs"),
+            shutting_down: false,
+            spawning_pids: HashSet::new(),
+            queued_defaults: HashSet::new(),
+            queued_threads: HashSet::new(),
+            draining_threads: HashSet::new(),
+            drain_reruns: HashSet::new(),
+            sessions: HashMap::new(),
+            subscribers: Vec::new(),
+            remote_listen: None,
+            git_facts: Arc::new(GitFactCache::default()),
+            attention_cache: None,
+            attention_generation: 0,
+            attention_sweep: None,
+        }));
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        let job_id = pending.job_id;
+
+        let response = finish_workspace_delete_with(&state, "berlin", pending, || {
+            Err(anyhow!("session 7 still has surviving processes"))
+        });
+
+        assert!(
+            matches!(response, ArchcarResponse::Error { ref message } if message.contains("surviving")),
+            "finish got {response:?}"
+        );
+        // Nothing was removed, so the workspace is listed again and the job is
+        // over: no later recovery deletes it behind the user's back.
+        let store = WorkspaceStore::open(&db_path).unwrap();
+        assert_eq!(store.get_by_name("berlin").unwrap().status, "active");
+        assert_eq!(store.list().unwrap().len(), 1);
+        assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 0);
+        assert!(workspace.path.exists());
+        let status: String = rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .query_row(
+                "SELECT status FROM workspace_lifecycle_jobs WHERE id = ?1",
+                [job_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "failed");
     }
 
     #[test]

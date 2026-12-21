@@ -335,8 +335,9 @@ pub struct WorkspaceDeleteResult {
 pub struct PendingWorkspaceDelete {
     pub job_id: i64,
     pub workspace: Workspace,
-    /// Held until the worker is done, so lifecycle recovery does not pick the
-    /// job up while it is still on its way to [`WorkspaceStore::finish_delete_lifecycle_job`].
+    /// Held until the worker is done, so lifecycle recovery — in this process
+    /// or any other sharing the database — does not pick the job up while it
+    /// is still on its way to [`WorkspaceStore::finish_delete_lifecycle_job`].
     /// Held for its `Drop`, never read.
     #[allow(dead_code)]
     claim: JobClaim,
@@ -1628,7 +1629,7 @@ impl WorkspaceStore {
             input,
             branch_generated: Some(branch_generated),
         };
-        let job_id = self.insert_workspace_lifecycle_job(
+        let (job_id, _claim) = self.insert_workspace_lifecycle_job(
             "workspace.create",
             None,
             &serde_json::to_string(&payload)?,
@@ -2044,6 +2045,10 @@ impl WorkspaceStore {
     pub fn rename(&self, name: &str, new_name: &str) -> Result<Workspace> {
         validate_workspace_name(new_name)?;
         let workspace = self.get_by_name(name)?;
+        anyhow::ensure!(
+            workspace.status != WORKSPACE_STATUS_DELETING,
+            "workspace {name} is being deleted"
+        );
         let repository = self.load_repository_by_id(workspace.repository_id)?;
         anyhow::ensure!(
             self.workspace_name_available_for_rename(&repository, workspace.id, new_name)?,
@@ -2153,7 +2158,8 @@ impl WorkspaceStore {
         remove_worktree: bool,
         delete_branch: bool,
     ) -> Result<WorkspaceDeleteResult> {
-        let job_id = self.queue_delete_lifecycle_job(name, remove_worktree, delete_branch, None)?;
+        let (job_id, _claim) =
+            self.queue_delete_lifecycle_job(name, remove_worktree, delete_branch, None)?;
         self.execute_delete_lifecycle_job(job_id)
     }
 
@@ -2163,7 +2169,7 @@ impl WorkspaceStore {
         remove_worktree: bool,
         delete_branch: bool,
         original_status: Option<String>,
-    ) -> Result<i64> {
+    ) -> Result<(i64, JobClaim)> {
         let payload = WorkspaceDeleteJobPayload {
             name: name.to_owned(),
             remove_worktree,
@@ -2198,14 +2204,15 @@ impl WorkspaceStore {
             let repository = self.load_repository_by_id(workspace.repository_id)?;
             validate_workspace_artifact_cleanup_target(&repository, &workspace)?;
         }
-        let job_id = self.queue_delete_lifecycle_job(
+        let (job_id, claim) = self.queue_delete_lifecycle_job(
             name,
             remove_worktree,
             delete_branch,
             Some(workspace.status.clone()),
         )?;
+        // The job finds its workspace by this id, not by name: a name can
+        // change before the worker gets to it.
         self.update_workspace_lifecycle_job_workspace_id(job_id, workspace.id)?;
-        let claim = JobClaim::take(&self.db_path, job_id);
         self.set_workspace_status(workspace.id, WORKSPACE_STATUS_DELETING)?;
         Ok(PendingWorkspaceDelete {
             job_id,
@@ -2218,8 +2225,38 @@ impl WorkspaceStore {
     /// record, and delete the branch. Safe to run on another thread; a job left
     /// behind by a crash is picked up by
     /// [`Self::recover_workspace_lifecycle_jobs`].
-    pub fn finish_delete_lifecycle_job(&self, job_id: i64) -> Result<WorkspaceDeleteResult> {
-        self.execute_delete_lifecycle_job(job_id)
+    pub fn finish_delete_lifecycle_job(
+        &self,
+        pending: &PendingWorkspaceDelete,
+    ) -> Result<WorkspaceDeleteResult> {
+        self.execute_delete_lifecycle_job(pending.job_id)
+    }
+
+    /// Give up on a begun delete before any of its disk work ran — the caller
+    /// could not stop the workspace's sessions, say. The row goes back to the
+    /// status it had and the job is marked failed with `error`, so nothing is
+    /// left hidden as `deleting` and recovery does not retry it later behind
+    /// the user's back.
+    pub fn abort_delete_lifecycle_job(
+        &self,
+        pending: &PendingWorkspaceDelete,
+        error: &str,
+    ) -> Result<()> {
+        let restore = match pending.workspace.status.as_str() {
+            WORKSPACE_STATUS_DELETING => "active",
+            status => status,
+        };
+        self.conn.execute(
+            "UPDATE workspaces SET status = ?1, updated_at = ?2
+             WHERE id = ?3 AND status = ?4",
+            params![
+                restore,
+                timestamp(),
+                pending.workspace.id,
+                WORKSPACE_STATUS_DELETING
+            ],
+        )?;
+        self.mark_workspace_lifecycle_job_failed(pending.job_id, error)
     }
 
     pub fn delete_fast(
@@ -2242,6 +2279,16 @@ impl WorkspaceStore {
         original_status: Option<&str>,
     ) -> Result<WorkspaceDeleteResult> {
         let workspace = self.get_by_name(name)?;
+        self.delete_workspace_restoring(workspace, remove_worktree, delete_branch, original_status)
+    }
+
+    fn delete_workspace_restoring(
+        &self,
+        workspace: Workspace,
+        remove_worktree: bool,
+        delete_branch: bool,
+        original_status: Option<&str>,
+    ) -> Result<WorkspaceDeleteResult> {
         let restore_status = match original_status.unwrap_or(workspace.status.as_str()) {
             // Never leave a row stuck in the status that hides it.
             WORKSPACE_STATUS_DELETING => "active",
@@ -2250,11 +2297,23 @@ impl WorkspaceStore {
         .to_owned();
         let repository = self.load_repository_by_id(workspace.repository_id)?;
 
-        if remove_worktree {
-            validate_workspace_artifact_cleanup_target(&repository, &workspace)?;
+        // Nothing has been removed yet, so a failure here must not leave a
+        // two-phase delete's row hidden as `deleting`: put it back. A row whose
+        // worktree is already gone is a half-finished delete being retried,
+        // and stays `deleting` so recovery can finish it.
+        let prepared = (|| -> Result<()> {
+            if remove_worktree {
+                validate_workspace_artifact_cleanup_target(&repository, &workspace)?;
+            }
+            self.stop_workspace_processes(&workspace)
+        })();
+        if let Err(err) = prepared {
+            let files_gone = remove_worktree && !workspace.path.exists();
+            if workspace.status == WORKSPACE_STATUS_DELETING && !files_gone {
+                self.set_workspace_status(workspace.id, &restore_status)?;
+            }
+            return Err(err);
         }
-
-        self.stop_workspace_processes(&workspace)?;
 
         // Disk first, record second, and the record never claims a worktree
         // that is gone: it is marked `deleting` before the files go. If the
@@ -2346,12 +2405,13 @@ impl WorkspaceStore {
         let jobs = self.pending_workspace_lifecycle_jobs()?;
         let mut recovered = 0;
         for job in jobs {
-            // A job this process is already running is not stranded. Recovery
-            // runs on every lifecycle-store open, so without this a request
-            // arriving mid-delete would start a second worker on the same job.
-            if job_is_running_here(&self.db_path, job.id) {
+            // A job some live process holds is not stranded. Recovery runs on
+            // every lifecycle-store open, in the daemon and in every CLI
+            // command, so without a shared claim a `workspace list` arriving
+            // mid-delete would run the daemon's delete a second time.
+            let Some(_claim) = self.try_claim_workspace_lifecycle_job(job.id)? else {
                 continue;
-            }
+            };
             match job.kind.as_str() {
                 "workspace.create" => {
                     self.execute_create_lifecycle_job(job.id, |_| {})?;
@@ -2391,16 +2451,45 @@ impl WorkspaceStore {
         kind: &str,
         workspace_id: Option<i64>,
         payload_json: &str,
-    ) -> Result<i64> {
+    ) -> Result<(i64, JobClaim)> {
         let now = timestamp();
+        // Born claimed, so no other process's recovery can pick the job up
+        // between its insert and its run.
+        let token = JobClaim::new_token();
         self.conn.execute(
             "INSERT INTO workspace_lifecycle_jobs (
                 kind, status, workspace_id, payload_json, error,
-                attempts, created_at, updated_at, started_at, finished_at
-             ) VALUES (?1, 'queued', ?2, ?3, NULL, 0, ?4, ?4, NULL, NULL)",
-            params![kind, workspace_id, payload_json, now],
+                attempts, created_at, updated_at, started_at, finished_at, claimed_by
+             ) VALUES (?1, 'queued', ?2, ?3, NULL, 0, ?4, ?4, NULL, NULL, ?5)",
+            params![kind, workspace_id, payload_json, now, token],
         )?;
-        Ok(self.conn.last_insert_rowid())
+        let job_id = self.conn.last_insert_rowid();
+        Ok((job_id, JobClaim::held(&self.db_path, job_id, token)))
+    }
+
+    /// Claim an unfinished job for this process, or `None` when a live process
+    /// (this one included) already holds it. The claim is a compare-and-swap on
+    /// the value just read, so of two processes racing for a free or stale
+    /// claim exactly one wins.
+    fn try_claim_workspace_lifecycle_job(&self, job_id: i64) -> Result<Option<JobClaim>> {
+        let current: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT claimed_by FROM workspace_lifecycle_jobs WHERE id = ?1",
+                [job_id],
+                |row| row.get(0),
+            )
+            .with_context(|| format!("load workspace lifecycle job {job_id}"))?;
+        if current.as_deref().is_some_and(job_claim_holder_alive) {
+            return Ok(None);
+        }
+        let token = JobClaim::new_token();
+        let changed = self.conn.execute(
+            "UPDATE workspace_lifecycle_jobs SET claimed_by = ?1
+             WHERE id = ?2 AND claimed_by IS ?3 AND status IN ('queued', 'running')",
+            params![token, job_id, current],
+        )?;
+        Ok((changed == 1).then(|| JobClaim::held(&self.db_path, job_id, token)))
     }
 
     fn mark_workspace_lifecycle_job_running(&self, job_id: i64) -> Result<()> {
@@ -2618,22 +2707,29 @@ impl WorkspaceStore {
     }
 
     fn execute_delete_lifecycle_job(&self, job_id: i64) -> Result<WorkspaceDeleteResult> {
-        let _claim = JobClaim::take(&self.db_path, job_id);
         self.mark_workspace_lifecycle_job_running(job_id)?;
         let job = self.load_workspace_lifecycle_job(job_id)?;
         let mut payload: WorkspaceDeleteJobPayload = serde_json::from_str(&job.payload_json)
             .with_context(|| format!("parse workspace delete job {}", job.id))?;
 
-        let result = match self.get_by_name(&payload.name) {
+        // The recorded id is the stable handle; the name can change between
+        // queueing and running. Jobs written before the id was recorded at
+        // queue time fall back to the name.
+        let current = match job.workspace_id {
+            Some(id) => self.get_by_id(id),
+            None => self.get_by_name(&payload.name),
+        };
+        let result = match current {
             Ok(workspace) => {
+                payload.name = workspace.name.clone();
                 payload.workspace = Some(workspace.clone());
                 self.update_workspace_lifecycle_job_workspace_id(job_id, workspace.id)?;
                 self.update_workspace_lifecycle_job_payload(
                     job_id,
                     &serde_json::to_string(&payload)?,
                 )?;
-                match self.delete_fast_restoring(
-                    &payload.name,
+                match self.delete_workspace_restoring(
+                    workspace.clone(),
                     payload.remove_worktree,
                     payload.delete_branch,
                     payload.original_status.as_deref(),
@@ -2642,7 +2738,7 @@ impl WorkspaceStore {
                     Err(err) => {
                         let message = format!("{err:#}");
                         let half_done = self
-                            .get_by_name(&payload.name)
+                            .get_by_id(workspace.id)
                             .is_ok_and(|workspace| workspace.status == WORKSPACE_STATUS_DELETING);
                         if half_done {
                             // The files are gone but the record is not:
@@ -11237,6 +11333,81 @@ fn read_codex_rollout_session_meta(path: &Path) -> Result<Option<CodexRolloutMet
     }))
 }
 
+/// A lifecycle job's claim, recorded in the job's `claimed_by` column so every
+/// process sharing the database sees it: the daemon and any CLI command both
+/// recover jobs whenever they open a store, and only the claimant may run one.
+///
+/// The claim names its holder by pid and that pid's start time, so a claim left
+/// behind by a process that has since died (or whose pid has been reused) is
+/// stale and can be taken over; that is how a crashed delete still recovers.
+/// Dropping the claim releases it.
+#[derive(Debug)]
+pub struct JobClaim {
+    db_path: PathBuf,
+    job_id: i64,
+    token: String,
+}
+
+impl JobClaim {
+    fn new_token() -> String {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let pid = std::process::id();
+        let start = crate::platform::process_start_time(pid)
+            .map(|start| start.to_string())
+            .unwrap_or_else(|| "-".to_owned());
+        let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
+        format!("{pid}:{start}:{nonce}")
+    }
+
+    fn held(db_path: &Path, job_id: i64, token: String) -> Self {
+        Self {
+            db_path: db_path.to_path_buf(),
+            job_id,
+            token,
+        }
+    }
+}
+
+/// Whether the process named by a claim token is still the one that took it.
+fn job_claim_holder_alive(token: &str) -> bool {
+    let mut parts = token.splitn(3, ':');
+    let (Some(pid), Some(start)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let Ok(pid) = pid.parse::<u32>() else {
+        return false;
+    };
+    if pid == std::process::id() {
+        return true;
+    }
+    if !crate::platform::process_alive(pid) {
+        return false;
+    }
+    match start.parse::<u64>() {
+        Ok(start) => crate::platform::process_start_time(pid).is_none_or(|now| now == start),
+        // Recorded where start times are unavailable: a live pid is all there is.
+        Err(_) => true,
+    }
+}
+
+impl Drop for JobClaim {
+    fn drop(&mut self) {
+        let released = Connection::open(&self.db_path).and_then(|conn| {
+            conn.busy_timeout(Duration::from_secs(5))?;
+            conn.execute(
+                "UPDATE workspace_lifecycle_jobs SET claimed_by = NULL
+                 WHERE id = ?1 AND claimed_by = ?2",
+                params![self.job_id, self.token],
+            )
+        });
+        if let Err(err) = released {
+            // The claim outlives this process at worst; it goes stale when the
+            // process exits.
+            warn!(job_id = self.job_id, error = %err, "could not release a workspace lifecycle job claim");
+        }
+    }
+}
+
 /// Remove a workspace's worktree from disk and prove it is gone. Returns how
 /// many uncommitted changes were in it.
 ///
@@ -11246,59 +11417,6 @@ fn read_codex_rollout_session_meta(path: &Path) -> Result<Option<CodexRolloutMet
 /// that process would recreate it on its next write, which is how a "removed"
 /// worktree used to reappear — and it names those processes so they can be
 /// stopped.
-/// Workspace lifecycle jobs this process is running right now.
-///
-/// Recovery runs on every lifecycle-store open and would otherwise start a
-/// second worker on a job a background delete is still working through.
-/// Claims are counted, not a set: a two-phase delete holds one from the moment
-/// the job is queued, and the worker takes a second one while it executes.
-static RUNNING_LIFECYCLE_JOBS: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<(PathBuf, i64), usize>>,
-> = std::sync::OnceLock::new();
-
-type RunningLifecycleJobs = std::sync::Mutex<std::collections::HashMap<(PathBuf, i64), usize>>;
-
-fn running_lifecycle_jobs() -> &'static RunningLifecycleJobs {
-    RUNNING_LIFECYCLE_JOBS.get_or_init(Default::default)
-}
-
-fn job_is_running_here(db_path: &Path, job_id: i64) -> bool {
-    running_lifecycle_jobs()
-        .lock()
-        .map(|jobs| jobs.contains_key(&(db_path.to_path_buf(), job_id)))
-        .unwrap_or(false)
-}
-
-/// Marks a job as this process's own for as long as it is held, so recovery
-/// leaves it alone.
-#[derive(Debug)]
-pub struct JobClaim {
-    key: (PathBuf, i64),
-}
-
-impl JobClaim {
-    fn take(db_path: &Path, job_id: i64) -> Self {
-        let key = (db_path.to_path_buf(), job_id);
-        if let Ok(mut jobs) = running_lifecycle_jobs().lock() {
-            *jobs.entry(key.clone()).or_insert(0) += 1;
-        }
-        Self { key }
-    }
-}
-
-impl Drop for JobClaim {
-    fn drop(&mut self) {
-        if let Ok(mut jobs) = running_lifecycle_jobs().lock() {
-            if let Some(count) = jobs.get_mut(&self.key) {
-                *count -= 1;
-                if *count == 0 {
-                    jobs.remove(&self.key);
-                }
-            }
-        }
-    }
-}
-
 fn remove_workspace_worktree(
     repository_root: &Path,
     workspace_path: &Path,
@@ -18755,7 +18873,7 @@ CUSTOM_VALUE = "from-settings"
         assert!(store.list().unwrap().is_empty());
         assert!(worktree.exists());
 
-        let result = store.finish_delete_lifecycle_job(pending.job_id).unwrap();
+        let result = store.finish_delete_lifecycle_job(&pending).unwrap();
 
         assert_eq!(result.cleanup_error, None);
         assert!(store.get_by_name("berlin").is_err());
@@ -18800,9 +18918,7 @@ CUSTOM_VALUE = "from-settings"
         let pending = store
             .begin_delete_lifecycle_job("berlin", true, true)
             .unwrap();
-        let err = store
-            .finish_delete_lifecycle_job(pending.job_id)
-            .unwrap_err();
+        let err = store.finish_delete_lifecycle_job(&pending).unwrap_err();
 
         assert!(format!("{err:#}")
             .to_ascii_lowercase()
@@ -18818,6 +18934,176 @@ CUSTOM_VALUE = "from-settings"
                 .collect::<Vec<_>>(),
             vec!["berlin".to_owned()]
         );
+    }
+
+    fn delete_job_status(store: &WorkspaceStore, job_id: i64) -> String {
+        store
+            .conn
+            .query_row(
+                "SELECT status FROM workspace_lifecycle_jobs WHERE id = ?1",
+                [job_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_begun_delete_that_fails_before_removing_anything_shows_the_row_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo_path, _db_path, store) = store_with_one_workspace(&temp);
+        let workspace = store.get_by_name("berlin").unwrap();
+        store.mark_archived("berlin").unwrap();
+
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        // Something the worker checks before touching the disk now fails (here
+        // the cleanup-target check; stopping the workspace's processes is the
+        // other step in that window). The files are all still there.
+        let elsewhere = temp.path().join("elsewhere");
+        fs::create_dir_all(&elsewhere).unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE workspaces SET path = ?1 WHERE id = ?2",
+                params![elsewhere.to_string_lossy(), workspace.id],
+            )
+            .unwrap();
+        store.finish_delete_lifecycle_job(&pending).unwrap_err();
+        drop(pending);
+
+        // Not stuck hidden as `deleting`: back where it was, the job over, and
+        // recovery does not quietly delete it later.
+        assert_eq!(store.get_by_name("berlin").unwrap().status, "archived");
+        assert_eq!(store.list().unwrap().len(), 1);
+        let job_id: i64 = store
+            .conn
+            .query_row(
+                "SELECT id FROM workspace_lifecycle_jobs WHERE kind = 'workspace.delete'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(delete_job_status(&store, job_id), "failed");
+        assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 0);
+        assert!(workspace.path.exists());
+    }
+
+    #[test]
+    fn an_aborted_delete_puts_the_row_back_and_fails_its_job() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo_path, _db_path, store) = store_with_one_workspace(&temp);
+        let worktree = store.get_by_name("berlin").unwrap().path;
+
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        store
+            .abort_delete_lifecycle_job(&pending, "sessions would not stop")
+            .unwrap();
+        let job_id = pending.job_id;
+        drop(pending);
+
+        assert_eq!(store.get_by_name("berlin").unwrap().status, "active");
+        assert_eq!(delete_job_status(&store, job_id), "failed");
+        assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 0);
+        assert!(worktree.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_delete_claimed_by_another_live_process_is_not_run_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo_path, db_path, store) = store_with_one_workspace(&temp);
+        let worktree = store.get_by_name("berlin").unwrap().path;
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        let job_id = pending.job_id;
+        // Hand the claim to another process, the way a daemon holds a delete
+        // while a CLI command opens the same database: only the shared column
+        // says the job is taken.
+        drop(pending);
+        let mut daemon = Command::new("sleep").arg("30").spawn().unwrap();
+        let start = crate::platform::process_start_time(daemon.id()).unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE workspace_lifecycle_jobs SET claimed_by = ?1 WHERE id = ?2",
+                params![format!("{}:{start}:0", daemon.id()), job_id],
+            )
+            .unwrap();
+
+        let cli = WorkspaceStore::open(&db_path).unwrap();
+        assert_eq!(cli.recover_workspace_lifecycle_jobs().unwrap(), 0);
+        assert!(worktree.exists(), "the CLI ran a delete the daemon owns");
+        assert!(cli
+            .try_claim_workspace_lifecycle_job(job_id)
+            .unwrap()
+            .is_none());
+
+        // The owner dies mid-delete: its claim is stale and recovery finishes.
+        daemon.kill().unwrap();
+        daemon.wait().unwrap();
+        assert_eq!(cli.recover_workspace_lifecycle_jobs().unwrap(), 1);
+        assert!(!worktree.exists());
+        assert_eq!(delete_job_status(&cli, job_id), "succeeded");
+    }
+
+    #[test]
+    fn only_one_of_two_stores_wins_a_free_lifecycle_job() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo_path, db_path, store) = store_with_one_workspace(&temp);
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        let job_id = pending.job_id;
+        drop(pending);
+
+        let first = WorkspaceStore::open(&db_path).unwrap();
+        let second = WorkspaceStore::open(&db_path).unwrap();
+        let claim = first.try_claim_workspace_lifecycle_job(job_id).unwrap();
+        assert!(claim.is_some());
+        assert!(second
+            .try_claim_workspace_lifecycle_job(job_id)
+            .unwrap()
+            .is_none());
+        // Released on drop, so the job is free again.
+        drop(claim);
+        assert!(second
+            .try_claim_workspace_lifecycle_job(job_id)
+            .unwrap()
+            .is_some());
+    }
+
+    #[test]
+    fn a_rename_before_the_worker_starts_does_not_strand_the_delete() {
+        let temp = tempfile::tempdir().unwrap();
+        let (repo_path, _db_path, store) = store_with_one_workspace(&temp);
+        let workspace = store.get_by_name("berlin").unwrap();
+
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        // Renaming a workspace that is being deleted is refused...
+        assert!(store.rename("berlin", "paris").is_err());
+        // ...but a rename that lands anyway (an older client, say) must not
+        // lose the delete, which finds its workspace by id.
+        store
+            .conn
+            .execute(
+                "UPDATE workspaces SET name = 'paris' WHERE id = ?1",
+                [workspace.id],
+            )
+            .unwrap();
+        let result = store.finish_delete_lifecycle_job(&pending).unwrap();
+
+        assert_eq!(result.workspace.id, workspace.id);
+        assert_eq!(result.cleanup_error, None);
+        assert!(store.get_by_id(workspace.id).is_err(), "row left behind");
+        assert!(!workspace.path.exists(), "worktree left behind");
+        let branches = git_output(&repo_path, ["branch", "--list", "lc/berlin"]);
+        assert!(branches.trim().is_empty(), "branch left behind: {branches}");
     }
 
     #[test]
