@@ -156,11 +156,11 @@ describe("actions.createWorkspace", () => {
 });
 
 describe("actions.deleteWorkspace", () => {
-  it("removes the worktree and deletes the branch only when asked", async () => {
+  it("removes the worktree and the local branch, keeping the branch only when asked", async () => {
     routeByType({ delete_workspace: { type: "workspace_removed", name: "berlin" } });
     const { actions } = await import("./actions");
     await actions.deleteWorkspace("berlin");
-    await actions.deleteWorkspace("berlin", true);
+    await actions.deleteWorkspace("berlin", false);
 
     const calls = api.request.mock.calls
       .map((c) => c[0] as Record<string, unknown>)
@@ -168,9 +168,9 @@ describe("actions.deleteWorkspace", () => {
     expect(calls[0]).toMatchObject({
       workspace: "berlin",
       remove_worktree: true,
-      delete_branch: false,
+      delete_branch: true,
     });
-    expect(calls[1]).toMatchObject({ remove_worktree: true, delete_branch: true });
+    expect(calls[1]).toMatchObject({ remove_worktree: true, delete_branch: false });
   });
 });
 

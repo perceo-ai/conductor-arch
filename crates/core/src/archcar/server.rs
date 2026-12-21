@@ -7987,12 +7987,52 @@ fn delete_workspace_response(
     // would then outlive the row and be inherited by whatever workspace next
     // takes the name.
     forget_workspace_git_facts(state, workspace);
-    let outcome = match stop_workspace_managed_sessions(state, workspace)
-        .and_then(|()| open_lifecycle_workspace_store(state))
-        .and_then(|s| s.delete_lifecycle_job(workspace, remove_worktree, delete_branch))
+    // Only the cheap half runs here: the record is marked `deleting` (which
+    // takes it out of every listing) and the job is queued. Stopping sessions
+    // waits out a kill grace period and removing a worktree is bulk disk work
+    // — minutes for a `target/` or `node_modules/` tree — so both run on a
+    // worker and the user gets their answer now.
+    let pending = match open_lifecycle_workspace_store(state).and_then(|store| {
+        store.begin_delete_lifecycle_job(workspace, remove_worktree, delete_branch)
+    }) {
+        Ok(pending) => pending,
+        Err(err) => {
+            return ArchcarResponse::Error {
+                message: format!("{err:#}"),
+            }
+        }
+    };
+    let name = pending.workspace.name.clone();
+    let worker_state = Arc::clone(state);
+    let worker_name = name.clone();
+    if let Err(err) = std::thread::Builder::new()
+        .name(format!("workspace-delete-{worker_name}"))
+        .spawn(move || finish_workspace_delete(&worker_state, &worker_name, pending))
     {
-        // The worktree is gone and the record with it; only the branch
-        // step can still fail. Say so rather than reporting a clean delete.
+        // No worker: finish it here rather than leave the row marked
+        // `deleting` with nobody working on it.
+        warn!(error = %err, workspace = %name, "could not start the workspace delete worker; deleting inline");
+        return match open_lifecycle_workspace_store(state) {
+            Ok(store) => delete_outcome_response(store.delete_lifecycle_job(
+                &name,
+                remove_worktree,
+                delete_branch,
+            )),
+            Err(err) => ArchcarResponse::Error {
+                message: format!("{err:#}"),
+            },
+        };
+    }
+    ArchcarResponse::WorkspaceRemoved { name }
+}
+
+/// Turn a finished delete into the response (or log line) that describes it.
+/// The worktree is gone and the record with it; only the branch step can still
+/// fail, so say so rather than reporting a clean delete.
+fn delete_outcome_response(
+    result: Result<crate::workspace::WorkspaceDeleteResult>,
+) -> ArchcarResponse {
+    match result {
         Ok(result) => match result.cleanup_error {
             Some(err) => ArchcarResponse::Error {
                 message: format!(
@@ -8007,9 +8047,41 @@ fn delete_workspace_response(
         Err(err) => ArchcarResponse::Error {
             message: format!("{err:#}"),
         },
-    };
+    }
+}
+
+/// The slow half of a delete, off the response path.
+///
+/// The client has already been told the workspace is gone, so a failure here
+/// can only be reported by putting the row back (`delete_fast` restores its
+/// status when nothing was removed) and re-publishing the inventory.
+fn finish_workspace_delete(
+    state: &Arc<Mutex<ServerState>>,
+    workspace: &str,
+    pending: crate::workspace::PendingWorkspaceDelete,
+) {
+    let job_id = pending.job_id;
+    let outcome = stop_workspace_managed_sessions(state, workspace)
+        .and_then(|()| open_lifecycle_workspace_store(state))
+        .and_then(|store| store.finish_delete_lifecycle_job(job_id));
+    drop(pending);
+    match delete_outcome_response(outcome) {
+        ArchcarResponse::Error { message } => {
+            warn!(workspace = %workspace, "{message}")
+        }
+        _ => debug!(workspace = %workspace, "workspace delete finished"),
+    }
     forget_workspace_git_facts(state, workspace);
-    outcome
+    // Whatever happened, the lists are now out of date: the row is either gone
+    // for good or back where it was.
+    broadcast(
+        &mut state.lock().unwrap(),
+        ArchcarEvent::InventoryChanged {
+            scope: "workspaces".to_owned(),
+            workspace: None,
+            repository: None,
+        },
+    );
 }
 
 fn shutdown_managed_sessions(state: &Arc<Mutex<ServerState>>, reason: &str) -> Result<()> {
@@ -13762,13 +13834,18 @@ default = true
             matches!(deleted, ArchcarResponse::WorkspaceRemoved { ref name } if name == "berlin2"),
             "delete_workspace got {deleted:?}"
         );
-        assert!(!worktree.exists(), "delete must remove the worktree");
-
+        // The reply comes back before the disk work: the workspace is already
+        // out of the listing, and the worktree goes on the delete worker.
         let listed = dispatch_request(ArchcarRequest::ListWorkspaces, &state);
         assert!(
             matches!(listed, ArchcarResponse::Workspaces { ref workspaces } if workspaces.is_empty()),
             "list_workspaces got {listed:?}"
         );
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while worktree.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!worktree.exists(), "delete must remove the worktree");
     }
 
     #[test]

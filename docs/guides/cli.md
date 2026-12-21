@@ -178,8 +178,8 @@ archductor workspace rename fix-auth auth-expiry
 archductor workspace duplicate fix-auth fix-auth-alt --branch fix/auth-alt
 archductor workspace archive fix-auth                       # hide from the sidebar; disk untouched
 archductor workspace restore fix-auth                       # back into the sidebar
-archductor workspace delete fix-auth                        # remove the worktree from disk
-archductor workspace delete fix-auth --delete-branch        # ...and the local branch
+archductor workspace delete fix-auth                        # remove the worktree and the local branch
+archductor workspace delete fix-auth --keep-branch          # ...but keep the branch
 archductor workspace discard fix-auth                       # archive + remove worktree + delete branch
 archductor workspace timeline fix-auth --kind pr
 
@@ -204,14 +204,21 @@ Archive and delete are different things:
 - **Delete** removes the worktree from disk and drops the record, archived or
   not. Uncommitted changes go with it — a dirty or locked worktree is
   force-removed, and the command prints how many changes it discarded (or that
-  it could not count them). Commits
-  stay on the branch unless you add `--delete-branch`. It stops the
+  it could not count them). The local branch goes too, so a deleted workspace
+  leaves nothing behind in the repository; `--keep-branch` keeps it, and
+  anything pushed to the remote is untouched either way. It stops the
   workspace's sessions first and refuses, naming the pid and command, if any
   other process is still working inside the worktree, since that process
   would recreate the directory. It checks the directory is gone before it
   reports success. `--keep-worktree` drops the record and leaves the files.
 - **Discard** is archive plus removing the worktree plus deleting the branch,
-  keeping an archived record in History. It overlaps `delete --delete-branch`.
+  keeping an archived record in History. It overlaps `delete`, which keeps no
+  record.
+
+Delete answers as soon as the workspace has left the listings; stopping its
+sessions and removing the worktree then run in the background, since a large
+worktree takes a while to remove. The desktop app shows the workspace gone
+immediately; if the disk work fails, the row comes back where it was.
 
 ## Sessions
 

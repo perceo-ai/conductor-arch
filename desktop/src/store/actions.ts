@@ -1211,10 +1211,12 @@ export const actions = {
   },
 
   /**
-   * Remove the workspace's worktree from disk and drop its record. The branch
-   * survives unless `deleteBranch` — a different blast radius, so opt-in.
+   * Remove the workspace's worktree from disk, drop its record, and delete its
+   * local branch. A workspace is one task on one branch, so deleting the
+   * workspace and leaving the branch behind only litters the repository; pass
+   * `deleteBranch: false` to keep it.
    */
-  async deleteWorkspace(workspace: string, deleteBranch = false): Promise<void> {
+  async deleteWorkspace(workspace: string, deleteBranch = true): Promise<void> {
     logAction("delete_workspace", { workspace, deleteBranch });
     try {
       ensureOk(
