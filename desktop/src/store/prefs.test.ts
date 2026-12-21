@@ -82,12 +82,53 @@ describe("prefsStore", () => {
 
   it("remembers a layout per workspace and follows a rename", async () => {
     const { prefsStore } = await import("./prefs");
-    expect(prefsStore.workspacePreset("alpha")).toBeUndefined();
-    prefsStore.setWorkspacePreset("alpha", "review");
-    expect(prefsStore.workspacePreset("alpha")).toBe("review");
-    prefsStore.renameWorkspacePreset("alpha", "alpha-2");
-    expect(prefsStore.workspacePreset("alpha")).toBeUndefined();
-    expect(prefsStore.workspacePreset("alpha-2")).toBe("review");
+    expect(prefsStore.workspacePreset("local", "alpha")).toBeUndefined();
+    prefsStore.setWorkspacePreset("local", "alpha", "review");
+    expect(prefsStore.workspacePreset("local", "alpha")).toBe("review");
+    prefsStore.renameWorkspacePreset("local", "alpha", "alpha-2");
+    expect(prefsStore.workspacePreset("local", "alpha")).toBeUndefined();
+    expect(prefsStore.workspacePreset("local", "alpha-2")).toBe("review");
+  });
+
+  it("keeps each daemon's layout for a same-named workspace apart", async () => {
+    // Workspace names are only unique within one daemon; keyed by name alone,
+    // two daemons' `alpha` shared — and overwrote — one entry.
+    const { prefsStore } = await import("./prefs");
+    prefsStore.setWorkspacePreset("local", "alpha", "review");
+    prefsStore.setWorkspacePreset("client:other-daemon", "alpha", "wide");
+    expect(prefsStore.workspacePreset("local", "alpha")).toBe("review");
+    expect(prefsStore.workspacePreset("client:other-daemon", "alpha")).toBe("wide");
+
+    prefsStore.renameWorkspacePreset("local", "alpha", "alpha-2");
+    expect(prefsStore.workspacePreset("local", "alpha-2")).toBe("review");
+    expect(prefsStore.workspacePreset("local", "alpha")).toBeUndefined();
+    expect(prefsStore.workspacePreset("client:other-daemon", "alpha")).toBe("wide");
+    expect(prefsStore.workspacePreset("client:other-daemon", "alpha-2")).toBeUndefined();
+  });
+
+  it("migrates a pre-scoping layout entry to the local daemon instead of dropping it", async () => {
+    const storage = new Map<string, string>([
+      [
+        "archductor.prefs.v1",
+        JSON.stringify({ presetByWorkspace: { alpha: "review", "client:x:beta": "wide" } }),
+      ],
+    ]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => void storage.set(key, value),
+    });
+
+    const { prefsStore } = await import("./prefs");
+
+    expect(prefsStore.workspacePreset("local", "alpha")).toBe("review");
+    // Already-scoped keys are left as they are.
+    expect(prefsStore.workspacePreset("client:x", "beta")).toBe("wide");
+    expect(prefsStore.state.presetByWorkspace).not.toHaveProperty("alpha");
+    // …and the migrated shape is what gets written back.
+    expect(JSON.parse(storage.get("archductor.prefs.v1")!).presetByWorkspace).toEqual({
+      "local:alpha": "review",
+      "client:x:beta": "wide",
+    });
   });
 
   it("drops the retired region prefs", async () => {

@@ -11,6 +11,7 @@ import {
 } from "@/lib/layoutPresets";
 import { daemonChangedSince, daemonEpoch } from "./daemonEpoch";
 import { layoutStore } from "./layout";
+import { nav } from "./nav";
 import { prefsStore } from "./prefs";
 import { toastsStore } from "./toasts";
 
@@ -32,6 +33,11 @@ let lastRepository: string | undefined;
  * than read from `nav` so this store stays free of navigation state.
  */
 let currentWorkspace: string | undefined;
+/**
+ * Bumped by every `load`, so a reply can tell whether a newer load has been
+ * issued since. Only the newest one gets to apply what it fetched.
+ */
+let loadSeq = 0;
 
 function clone<T>(value: T): T {
   return structuredClone(value);
@@ -48,7 +54,7 @@ function clone<T>(value: T): T {
  * per workspace there is nothing left for a global one to say.
  */
 function rememberActive(id: string) {
-  if (currentWorkspace) prefsStore.setWorkspacePreset(currentWorkspace, id);
+  if (currentWorkspace) prefsStore.setWorkspacePreset(nav.tabRealm(), currentWorkspace, id);
 }
 
 /**
@@ -138,7 +144,7 @@ function presetFor(
   projectDefault: string | undefined,
 ): LayoutPreset {
   const remembered = workspace
-    ? available.find((preset) => preset.id === prefsStore.workspacePreset(workspace))
+    ? available.find((preset) => preset.id === prefsStore.workspacePreset(nav.tabRealm(), workspace))
     : undefined;
   const project = available.find((preset) => preset.id === projectDefault);
   return remembered ?? project ?? available.find((preset) => preset.id === "code")!;
@@ -240,6 +246,7 @@ export const layoutPresetsStore = {
 
   async load(repository?: string, workspace?: string): Promise<void> {
     cancelPendingSave();
+    const seq = ++loadSeq;
     lastRepository = repository;
     currentWorkspace = workspace;
     // Presets belong to a daemon. If the user switches while this is in
@@ -252,6 +259,11 @@ export const layoutPresetsStore = {
       repository ? send({ type: "get_settings", repository }) : Promise.resolve(undefined),
     ]);
     if (daemonChangedSince(epoch)) return;
+    // A newer load (another repository, or the same one again) was issued
+    // while this was in flight and owns the result now. Bail before touching
+    // anything: landing after it, this reply would otherwise put back the
+    // older repository's project default and preset list.
+    if (seq !== loadSeq) return;
     if (listResponse.type !== "layout_presets") responseError(listResponse, "layout_presets");
 
     let invalid = false;
@@ -279,7 +291,13 @@ export const layoutPresetsStore = {
     // The global "last active preset" is deliberately not a fallback here: it
     // would hand a brand-new workspace whatever layout the previous one was
     // on, which is exactly what per-workspace memory is meant to stop.
-    const selected = presetFor(next, workspace, projectDefault);
+    //
+    // Resolve against the workspace actually on screen now, not the one this
+    // call was issued for: applyForWorkspace() may have moved the view on
+    // while this was in flight (e.g. opening `beta` before `alpha` finishes
+    // loading). Using the stale `workspace` parameter here would show alpha's
+    // layout over beta's and save it as beta's remembered choice.
+    const selected = presetFor(next, currentWorkspace, projectDefault);
     layoutStore.applyLayout(selected);
     rememberActive(selected.id);
     setLoaded(true);
