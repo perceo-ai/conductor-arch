@@ -384,6 +384,11 @@ struct WorkspaceDeleteJobPayload {
     /// build, and on jobs whose row was never pre-marked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     original_status: Option<String>,
+    /// Set once the job has dropped the workspace row. From then on a retry
+    /// only cleans up what the row left behind and never resolves a row
+    /// again: its id and name may already belong to a new workspace.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    record_deleted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2159,7 +2164,7 @@ impl WorkspaceStore {
         delete_branch: bool,
     ) -> Result<WorkspaceDeleteResult> {
         let (job_id, _claim) =
-            self.queue_delete_lifecycle_job(name, remove_worktree, delete_branch, None)?;
+            self.queue_delete_lifecycle_job(name, remove_worktree, delete_branch, None, None)?;
         self.execute_delete_lifecycle_job(job_id)
     }
 
@@ -2169,13 +2174,15 @@ impl WorkspaceStore {
         remove_worktree: bool,
         delete_branch: bool,
         original_status: Option<String>,
+        workspace: Option<Workspace>,
     ) -> Result<(i64, JobClaim)> {
         let payload = WorkspaceDeleteJobPayload {
             name: name.to_owned(),
             remove_worktree,
             delete_branch,
-            workspace: None,
+            workspace,
             original_status,
+            record_deleted: false,
         };
         self.insert_workspace_lifecycle_job(
             "workspace.delete",
@@ -2209,6 +2216,7 @@ impl WorkspaceStore {
             remove_worktree,
             delete_branch,
             Some(workspace.status.clone()),
+            Some(workspace.clone()),
         )?;
         // The job finds its workspace by this id, not by name: a name can
         // change before the worker gets to it.
@@ -2715,12 +2723,28 @@ impl WorkspaceStore {
         // The recorded id is the stable handle; the name can change between
         // queueing and running. Jobs written before the id was recorded at
         // queue time fall back to the name.
-        let current = match job.workspace_id {
-            Some(id) => self.get_by_id(id),
-            None => self.get_by_name(&payload.name),
+        //
+        // Neither is unique over time, though: once this job has dropped the
+        // row, its id (SQLite reuses the highest freed rowid) and its name can
+        // go to a new workspace, and a job left queued to retry its branch
+        // cleanup must not delete that one. The snapshot taken when the job
+        // first resolved its workspace says which incarnation it means.
+        let snapshot = payload.workspace.clone();
+        let current = if payload.record_deleted {
+            None
+        } else {
+            match job.workspace_id {
+                Some(id) => self.get_by_id(id).ok(),
+                None => self.get_by_name(&payload.name).ok(),
+            }
+            .filter(|found| {
+                snapshot
+                    .as_ref()
+                    .is_none_or(|meant| same_workspace_incarnation(meant, found))
+            })
         };
         let result = match current {
-            Ok(workspace) => {
+            Some(workspace) => {
                 payload.name = workspace.name.clone();
                 payload.workspace = Some(workspace.clone());
                 self.update_workspace_lifecycle_job_workspace_id(job_id, workspace.id)?;
@@ -2734,7 +2758,19 @@ impl WorkspaceStore {
                     payload.delete_branch,
                     payload.original_status.as_deref(),
                 ) {
-                    Ok(result) => result,
+                    Ok(result) => {
+                        if result.cleanup_error.is_some() {
+                            // The row is gone and the job stays queued for
+                            // the branch: say so before anything else can
+                            // take the row's id.
+                            payload.record_deleted = true;
+                            self.update_workspace_lifecycle_job_payload(
+                                job_id,
+                                &serde_json::to_string(&payload)?,
+                            )?;
+                        }
+                        result
+                    }
                     Err(err) => {
                         let message = format!("{err:#}");
                         let half_done = self
@@ -2755,8 +2791,8 @@ impl WorkspaceStore {
                     }
                 }
             }
-            Err(_) => {
-                let Some(workspace) = payload.workspace.clone() else {
+            None => {
+                let Some(workspace) = snapshot else {
                     self.mark_workspace_lifecycle_job_succeeded(job_id, None)?;
                     return Ok(WorkspaceDeleteResult {
                         workspace: Workspace {
@@ -2776,10 +2812,14 @@ impl WorkspaceStore {
                         discarded_changes: Some(0),
                     });
                 };
+                // The record is gone; only its leftovers remain to clean up,
+                // and never ones a live workspace has since taken over.
+                let (path_taken, branch_taken) =
+                    self.workspace_artifacts_in_use_elsewhere(&workspace)?;
                 match self.cleanup_deleted_workspace_artifacts(
                     &workspace,
-                    payload.remove_worktree,
-                    payload.delete_branch,
+                    payload.remove_worktree && !path_taken,
+                    payload.delete_branch && !branch_taken,
                 ) {
                     Ok(()) => WorkspaceDeleteResult {
                         workspace,
@@ -2801,6 +2841,30 @@ impl WorkspaceStore {
             self.mark_workspace_lifecycle_job_succeeded(job_id, Some(result.workspace.id))?;
         }
         Ok(result)
+    }
+
+    /// Whether a live workspace row now holds `deleted`'s worktree path, and
+    /// whether one in the same repository now has its branch checked out.
+    fn workspace_artifacts_in_use_elsewhere(&self, deleted: &Workspace) -> Result<(bool, bool)> {
+        let path_taken = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM workspaces WHERE path = ?1 LIMIT 1",
+                [deleted.path.to_string_lossy()],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        let branch_taken = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM workspaces WHERE repository_id = ?1 AND branch = ?2 LIMIT 1",
+                params![deleted.repository_id, deleted.branch],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        Ok((path_taken, branch_taken))
     }
 
     /// Hide a workspace: stop its processes, run the archive script, and mark
@@ -11516,6 +11580,16 @@ fn delete_workspace_branch(repository_root: &Path, branch: &str) -> Result<()> {
         .with_context(|| format!("delete branch {branch}"))
 }
 
+/// Whether `found` is the same workspace a job recorded as `meant`, not a newer
+/// one that has since been given its id or name. A row's repository, path and
+/// creation time are fixed for its whole life; a rename changes only its name.
+fn same_workspace_incarnation(meant: &Workspace, found: &Workspace) -> bool {
+    found.id == meant.id
+        && found.repository_id == meant.repository_id
+        && found.path == meant.path
+        && found.created_at == meant.created_at
+}
+
 fn validate_workspace_artifact_cleanup_target(
     repository: &RepositoryRecord,
     workspace: &Workspace,
@@ -18959,14 +19033,14 @@ CUSTOM_VALUE = "from-settings"
             .unwrap();
         // Something the worker checks before touching the disk now fails (here
         // the cleanup-target check; stopping the workspace's processes is the
-        // other step in that window). The files are all still there.
+        // other step in that window). The workspace row and its files are
+        // untouched; the repository's workspace parent no longer contains it.
         let elsewhere = temp.path().join("elsewhere");
-        fs::create_dir_all(&elsewhere).unwrap();
         store
             .conn
             .execute(
-                "UPDATE workspaces SET path = ?1 WHERE id = ?2",
-                params![elsewhere.to_string_lossy(), workspace.id],
+                "UPDATE repositories SET workspace_parent_path = ?1 WHERE id = ?2",
+                params![elsewhere.to_string_lossy(), workspace.repository_id],
             )
             .unwrap();
         store.finish_delete_lifecycle_job(&pending).unwrap_err();
@@ -19074,6 +19148,100 @@ CUSTOM_VALUE = "from-settings"
             .try_claim_workspace_lifecycle_job(job_id)
             .unwrap()
             .is_some());
+    }
+
+    #[test]
+    fn a_retried_delete_does_not_touch_a_new_workspace_that_reused_the_id() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo_path, _db_path, store) = store_with_one_workspace(&temp);
+        let old = store.get_by_name("berlin").unwrap();
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        store.finish_delete_lifecycle_job(&pending).unwrap();
+        let job_id = pending.job_id;
+        drop(pending);
+
+        // SQLite hands the freed rowid to the next workspace.
+        let new = store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "oslo".to_owned(),
+                branch: "lc/oslo".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        assert_eq!(new.id, old.id, "test needs the id to be reused");
+        // The old job is back in the queue, as it would be if it had stopped
+        // between dropping the row and recording that it had.
+        store
+            .conn
+            .execute(
+                "UPDATE workspace_lifecycle_jobs SET status = 'queued' WHERE id = ?1",
+                [job_id],
+            )
+            .unwrap();
+
+        store.recover_workspace_lifecycle_jobs().unwrap();
+
+        let kept = store.get_by_name("oslo").unwrap();
+        assert_eq!(kept.id, new.id);
+        assert_eq!(kept.status, "active");
+        assert!(
+            new.path.exists(),
+            "the new workspace's worktree was removed"
+        );
+    }
+
+    #[test]
+    fn a_delete_retrying_its_branch_leaves_a_same_named_successor_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let (repo_path, _db_path, store) = store_with_one_workspace(&temp);
+        let old = store.get_by_name("berlin").unwrap();
+        // The branch cannot be deleted while its ref is locked.
+        let lock = repo_path.join(".git/refs/heads/lc/berlin.lock");
+        fs::write(&lock, "").unwrap();
+
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        let result = store.finish_delete_lifecycle_job(&pending).unwrap();
+        let job_id = pending.job_id;
+        drop(pending);
+        assert!(result.cleanup_error.is_some(), "branch delete should fail");
+        assert_eq!(delete_job_status(&store, job_id), "queued");
+        fs::remove_file(&lock).unwrap();
+
+        // A new workspace takes the name, the path and (being the newest row)
+        // the id before recovery retries the old job's branch cleanup.
+        let new = store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin-again".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        assert_eq!(new.id, old.id, "test needs the id to be reused");
+        assert_eq!(new.path, old.path);
+
+        assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 1);
+
+        // The old job finished its own branch and nothing else.
+        assert_eq!(delete_job_status(&store, job_id), "succeeded");
+        let gone = git_output(&repo_path, ["branch", "--list", "lc/berlin"]);
+        assert!(gone.trim().is_empty(), "old branch left behind: {gone}");
+        let kept = store.get_by_name("berlin").unwrap();
+        assert_eq!(kept.branch, "lc/berlin-again");
+        assert!(
+            new.path.exists(),
+            "the new workspace's worktree was removed"
+        );
+        let still = git_output(&repo_path, ["branch", "--list", "lc/berlin-again"]);
+        assert!(
+            !still.trim().is_empty(),
+            "the new workspace's branch was deleted"
+        );
     }
 
     #[test]
