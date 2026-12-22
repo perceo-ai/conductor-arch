@@ -1,11 +1,13 @@
 //! The handle screens use to reach the daemon without blocking the window.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use rune::{AppHandle, Tx};
 
-use super::transport::{DaemonError, Transport};
+use super::error::DaemonError;
+use super::identity::{DaemonId, Epoch, Selection};
+use super::transport::Transport;
 use crate::state::AppState;
 
 /// Where the blocking half of a daemon call runs.
@@ -18,12 +20,21 @@ pub enum Execution {
     Inline,
 }
 
-/// Cheap to clone. Every clone talks to the same daemon.
+/// The selection as the UI knows it, with the name to show for it.
+#[derive(Debug, Clone, Default)]
+struct Current {
+    selection: Selection,
+    label: String,
+}
+
+/// Cheap to clone. Every clone talks to the same daemon and shares one
+/// record of which daemon that is.
 #[derive(Clone)]
 pub struct Daemon {
     transport: Arc<dyn Transport>,
     ui: AppHandle<AppState>,
     execution: Execution,
+    current: Arc<Mutex<Current>>,
 }
 
 impl Daemon {
@@ -33,17 +44,48 @@ impl Daemon {
         ui: AppHandle<AppState>,
         execution: Execution,
     ) -> Self {
+        let current = Current {
+            selection: Selection::new(transport.identity()),
+            label: transport.label(),
+        };
         Self {
             transport,
             ui,
             execution,
+            current: Arc::new(Mutex::new(current)),
         }
     }
 
-    /// What to call this daemon in the UI.
+    fn current(&self) -> MutexGuard<'_, Current> {
+        self.current.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Which daemon the app is showing. Key anything that belongs to one
+    /// machine (a cache, saved view state) by this.
+    #[must_use]
+    pub fn identity(&self) -> DaemonId {
+        self.current().selection.daemon.clone()
+    }
+
+    /// What to call that daemon in the UI.
     #[must_use]
     pub fn label(&self) -> String {
-        self.transport.label()
+        self.current().label.clone()
+    }
+
+    /// Moves every time the app switches daemon.
+    #[must_use]
+    pub fn epoch(&self) -> Epoch {
+        self.current().selection.epoch
+    }
+
+    /// Record that the app now shows `daemon`. Returns whether that is a
+    /// switch; a switch starts a new epoch, which drops every answer still
+    /// in flight. Only `update` calls this.
+    pub(crate) fn adopt(&self, daemon: DaemonId, label: String) -> bool {
+        let mut current = self.current();
+        current.label = label;
+        current.selection.adopt(daemon)
     }
 
     pub(super) fn transport(&self) -> Arc<dyn Transport> {
@@ -60,8 +102,9 @@ impl Daemon {
     /// Send one request and hand the answer to `apply` on the UI thread.
     ///
     /// `apply` always runs, exactly once, after this call returns: with the
-    /// response, or with the reason there is none. Unwrap the variant you
-    /// expect with [`expect_response!`](crate::expect_response).
+    /// response, or with the reason there is none. A refusal is already an
+    /// `Err`. Unwrap the variant you expect with
+    /// [`expect_response!`](crate::expect_response).
     pub fn request(
         &self,
         request: ArchcarRequest,
@@ -73,16 +116,31 @@ impl Daemon {
     /// Do several round trips as one job: `work` runs off the UI thread and
     /// `apply` gets what it returned. Use this when a screen needs more than
     /// one answer before it can draw.
+    ///
+    /// If the app switched daemon while `work` ran, its result describes the
+    /// machine the app left: it is dropped and `apply` gets
+    /// [`DaemonError::Superseded`] instead. Treat that as "nothing happened".
     pub fn run<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&dyn Transport) -> T + Send + 'static,
-        apply: impl FnOnce(&mut AppState, T) + Send + 'static,
+        work: impl FnOnce(&dyn Transport) -> Result<T, DaemonError> + Send + 'static,
+        apply: impl FnOnce(&mut AppState, Result<T, DaemonError>) + Send + 'static,
     ) {
         let transport = self.transport();
         let ui = self.clone();
+        let started = self.epoch();
         let job = move || {
             let outcome = work(transport.as_ref());
-            ui.apply(move |state| apply(state, outcome));
+            ui.apply(move |state| {
+                let current = state.daemon.epoch() == started;
+                apply(
+                    state,
+                    if current {
+                        outcome
+                    } else {
+                        Err(DaemonError::Superseded)
+                    },
+                );
+            });
         };
         match self.execution {
             Execution::Inline => job(),

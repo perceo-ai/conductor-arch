@@ -38,6 +38,11 @@ pub trait Screen {
     /// The daemon announced something. Called for every event, whether or
     /// not this screen is showing, so its state stays current.
     fn on_daemon_event(_app: &mut AppState, _event: &ArchcarEvent) {}
+
+    /// Announcements were missed: the event stream had a gap and has no
+    /// replay. Re-read whatever this screen keeps current from events.
+    /// Called for every screen, showing or not.
+    fn on_resync(_app: &mut AppState) {}
 }
 
 registry! {

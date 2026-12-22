@@ -41,6 +41,17 @@ pub struct WatchedIds {
     pub threads: std::collections::HashSet<i64>,
 }
 
+/// Read-only caches and scope [`collect_status_with_facts`] may consult
+/// instead of deriving inline. `StatusFacts::default()` is the plain board:
+/// no caches, nothing watched.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct StatusFacts<'a> {
+    pub git_facts: Option<&'a crate::git_facts::GitFactCache>,
+    pub transcripts: Option<&'a TranscriptFactsMemo>,
+    /// `None` is the same as an empty set.
+    pub watched: Option<&'a WatchedIds>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentActivity {
@@ -264,13 +275,11 @@ pub fn collect_status(
         only_workspace,
         now_ms,
         probe,
-        None,
-        None,
-        &WatchedIds::default(),
+        StatusFacts::default(),
     )
 }
 
-/// As [`collect_status`], reading the git-derived fields from `git_facts`
+/// As [`collect_status`], reading the git-derived fields from `facts.git_facts`
 /// rather than deriving them, when a cache is supplied.
 ///
 /// Deriving costs about six git subprocesses per active workspace. A one-shot
@@ -279,22 +288,27 @@ pub fn collect_status(
 /// cache — so it is the caller that most needs to not pay it. Passing `None`
 /// keeps the old inline behaviour.
 ///
-/// `transcripts` does the same for the per-session half: with it, a thread
+/// `facts.transcripts` does the same for the per-session half: with it, a thread
 /// whose events have not changed since the last sweep is not re-read or
 /// re-parsed. Only the daemon may pass one — see [`TranscriptFactsMemo`].
 ///
-/// Sessions in `watched` are always reported, even past the stopped-session
-/// cap; pass an empty set for the plain board.
+/// Sessions in `facts.watched` are always reported, even past the
+/// stopped-session cap; leave it `None` for the plain board.
 pub fn collect_status_with_facts(
     store: &WorkspaceStore,
     db_path: &Path,
     only_workspace: Option<&str>,
     now_ms: u64,
     probe: &mut dyn FnMut(&ProcessRecord) -> Option<LiveProbe>,
-    git_facts: Option<&crate::git_facts::GitFactCache>,
-    transcripts: Option<&TranscriptFactsMemo>,
-    watched: &WatchedIds,
+    facts: StatusFacts<'_>,
 ) -> Result<StatusReport> {
+    let StatusFacts {
+        git_facts,
+        transcripts,
+        watched,
+    } = facts;
+    let unwatched = WatchedIds::default();
+    let watched = watched.unwrap_or(&unwatched);
     let events = ProviderEventStore::new(db_path);
     // Every pending ask on the board in one read, rather than a connection
     // and a query per session. A failed read counts as none, as it always has.
@@ -914,9 +928,10 @@ mod tests {
             None,
             last_ms,
             &mut |_| None,
-            Some(&cache),
-            None,
-            &WatchedIds::default(),
+            StatusFacts {
+                git_facts: Some(&cache),
+                ..StatusFacts::default()
+            },
         )
         .unwrap();
 
@@ -1382,9 +1397,10 @@ mod tests {
                     runtime_state: None,
                 })
             },
-            None,
-            None,
-            &watched,
+            StatusFacts {
+                watched: Some(&watched),
+                ..StatusFacts::default()
+            },
         )
         .unwrap();
         let mut reported = report.workspaces[0]
@@ -1503,9 +1519,10 @@ mod tests {
             None,
             now_ms,
             &mut |_| None,
-            None,
-            memo,
-            &WatchedIds::default(),
+            StatusFacts {
+                transcripts: memo,
+                ..StatusFacts::default()
+            },
         )
         .unwrap()
     }
@@ -1600,9 +1617,10 @@ mod tests {
                     runtime_state: Some(AgentSessionState::WaitingForInput),
                 })
             },
-            None,
-            Some(&memo),
-            &WatchedIds::default(),
+            StatusFacts {
+                transcripts: Some(&memo),
+                ..StatusFacts::default()
+            },
         )
         .unwrap();
 

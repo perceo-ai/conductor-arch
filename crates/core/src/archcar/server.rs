@@ -5032,9 +5032,11 @@ fn sweep_archductor_targets(
         None,
         now_ms,
         &mut probe,
-        Some(&git_facts),
-        Some(&transcript_facts),
-        &watched,
+        crate::agent_status::StatusFacts {
+            git_facts: Some(&git_facts),
+            transcripts: Some(&transcript_facts),
+            watched: Some(&watched),
+        },
     )?;
     drop(store);
     for delivery in watch.observe(&archductors, &target_ids, &report, now_ms / 1000) {
@@ -5088,9 +5090,11 @@ fn list_attention(state: &Arc<Mutex<ServerState>>) -> ArchcarResponse {
                 None,
                 swept_at,
                 &mut probe,
-                Some(&git_facts),
-                Some(&transcript_facts),
-                &crate::agent_status::WatchedIds::default(),
+                crate::agent_status::StatusFacts {
+                    git_facts: Some(&git_facts),
+                    transcripts: Some(&transcript_facts),
+                    watched: None,
+                },
             )?;
             let tasks = store.list_background_tasks(false)?;
             Ok(crate::attention::derive_attention(

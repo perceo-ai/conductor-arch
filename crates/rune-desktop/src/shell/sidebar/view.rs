@@ -186,7 +186,10 @@ const fn workspaces_note(reason: Empty) -> &'static str {
 /// The one line at the foot of the sidebar when something needs saying.
 fn notice(app: &AppState) -> Option<String> {
     match &app.connection {
-        Connection::Lost(_) => Some(strings::connection::LOST.to_owned()),
+        Connection::Lost(_) if app.daemon.identity().is_local() => {
+            Some(strings::connection::LOST.to_owned())
+        }
+        Connection::Lost(_) => Some(strings::connection::reconnecting_to(&app.daemon.label())),
         Connection::Connecting | Connection::Connected => app.shell.notice.clone(),
     }
 }

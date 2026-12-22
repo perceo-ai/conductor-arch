@@ -22,7 +22,7 @@ odd format in exactly one adapter module with tests.
 
 | File | Format | Problem | Proposed fix | Owner |
 |---|---|---|---|---|
-| `<state>/clients.json` | `{ active_id?, clients: [{ id, label, address, token }] }` | Access tokens in plain text (file mode 0600 only). No schema version. Parsed with casts and no validation. A malformed file is treated as empty and then overwritten on the next save, losing every saved machine. Written non-atomically. Read and written by both TypeScript and `crates/core/src/archcar/remote.rs`, two implementations of one format. A1 §1.15, §7b | One implementation in core, used by the CLI and the Rune app. Add `version`. Write to a temporary file and rename. Keep a malformed file aside and report it. Store tokens in the OS keychain (Rune has a credentials API) with the file holding a reference; migrate on first read. | Core |
+| `<state>/clients.json` | `{ active_id?, clients: [{ id, label, address, token }] }` | Access tokens in plain text (file mode 0600 only). No schema version. Parsed with casts and no validation. A malformed file is treated as empty and then overwritten on the next save, losing every saved machine. Written non-atomically. Read and written by both TypeScript and `crates/core/src/archcar/remote.rs`, two implementations of one format. A1 §1.15, §7b | One implementation in core, used by the CLI and the Rune app. Add `version`. Write to a temporary file and rename. Keep a malformed file aside and report it. Moving tokens into the OS keychain is gated on the existing readers; see "Moving saved tokens to the keychain" below. | Core |
 | `<state>/remote.json` | `{ address, token }` | A second copy of the active entry of `clients.json`, kept for the CLI and MCP. Two separate non-atomic writes can leave the two files disagreeing. Also read as a legacy import source. | Core owns both behind one function; the app never writes either directly. Longer term the CLI reads `clients.json` and this file goes away. | Core |
 | `<state>/archcar.token` | Bare token text | Untyped text file, trimmed and trusted. | A core accessor returning a secret type that cannot be logged. | Core |
 | `<state>/archcar.endpoint` (Windows) | Two lines: `host:port`, then token | Positional lines. Host and port split on the last colon with no check that a colon was found. | Core's endpoint type, `{ addr: SocketAddr, token }`, with a real parser. JSON or TOML if the file format is ever changed. | Core |
@@ -30,6 +30,43 @@ odd format in exactly one adapter module with tests.
 | launchd plist, systemd unit | XML, INI | The desktop app scrapes `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` out of the unit file line by line (a `<key>` on one line, its `<string>` on the next). Third copy of this parser. A1 §1.13 | Call core's `service_endpoint_from_unit`. Better: the service writes its endpoint to a known file so nothing scrapes units. | Rune app (WP-01); daemon for the better fix |
 | `<state>/desktop.log` | `<ISO time> [category] message JSON?` | Grows without bound. Category is a free string. The renderer sends a timestamp that is discarded. A1 §1.19 | Structured logging with rotation and a category enum (WP-28). | Rune app |
 | Pairing QR payload | `{"v":1,"label","token","address"}` | Built with an inline `JSON.stringify` in the desktop app and parsed by the iOS app, with no shared definition. It is the only versioned blob here, which is good. A1 §1.17 | One serde struct in core, used to build it; document it for the iOS app. Keep `v`. | Core |
+
+### Moving saved tokens to the keychain
+
+Storing tokens in the OS keychain (Rune has a credentials API) with the
+file holding only a reference is the goal, but it must not land while
+anything still expects a plain `token` string in these shared files.
+Today these readers do:
+
+- CLI and MCP, through `archductor-core`:
+  `crates/core/src/archcar/remote.rs`. `ClientProfile.token: String` is
+  read by `load_clients`, and `RemoteProfile.token: String` (the
+  `remote.json` copy) by `load_profile`. A CLI binary built before the
+  change keeps reading the file this way however new the app is.
+- Electron: `desktop/electron/archcar.ts`. `parseClients` / `loadClients`
+  read `clients.json`, and `clientIsUsable` drops any TCP entry without a
+  token, so an old Electron app would drop a reference-only entry and
+  write the shortened list back on its next save. `resolveRemoteConfig`
+  reads `token` from `remote.json`, and `saveClients` writes the plain
+  token back into it.
+
+The format change may land only once every one of these readers either
+reads the new format or has been retired. Until then the token stays a
+plain string in both files and the other fixes in this row go ahead.
+When and how that condition is met is an open product decision. The
+options:
+
+1. **Gate on retirement.** Keep plain tokens until the Electron app is
+   decommissioned at the switch-over (WP-30) and a CLI release that reads
+   references has shipped; then migrate on first read.
+2. **Read both formats, then switch.** Ship core and Rune readers that
+   accept either a plain `token` or a keychain reference first, while
+   still writing plain tokens. Switch the writer after the Electron app is
+   retired and the dual-reading CLI has been out for a stated period.
+3. **Opt in behind a flag.** Write references only when the user turns on
+   a setting, off by default, with a warning that older Electron and CLI
+   builds on the same machine will stop seeing those machines. Make it
+   the default once options 1 or 2's condition holds.
 
 ## 2. Browser storage in the Electron renderer
 
@@ -240,13 +277,39 @@ the Electron or daemon side is still to do. Add what you find while porting.
 | 13 | Section headings are upper-cased in CSS, buttons mix Title Case and sentence case, and "repo", "repository" and "project" name the same thing. | throughout `desktop/src` | Sentence case, one word per thing. | Rune: `strings.rs`, checked by `tests/quality/copy_style.rs`. |
 | 14 | Daemon error text reaches people as written for logs. | `ArchcarResponse::Error { message }` | A typed error code beside the message, so clients can phrase it. | Open. Rune shows the message as sent, under a heading it controls. |
 
+## Connection (found in WP-01)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 15 | Core's client starts a missing daemon by running *the current executable* with `--archcar-serve`, which assumes every client is the CLI. A GUI client that ignores the flag opens a second window, which does the same again. | `spawn_sidecar` in `crates/core/src/archcar/client.rs` | Let the caller name the candidates, or try only `archcar` binaries. | Rune: `daemon::sidecar` answers the flag by becoming the real `archcar`. Core still open. |
+| 16 | The daemon a client starts inherits the client's `PATH`. A GUI launch has a minimal one, so agents cannot find their tools; Electron worked around it with two copies of a login-shell lookup. | `spawn_sidecar`; `desktop/electron/archcar.ts`, `main.ts` | Core spawns the sidecar with `service_path_env()`. | Rune: `daemon::sidecar` passes `service_path_env()`. Core still open. |
+| 17 | Client failures are `anyhow` chains written for logs. Callers cannot tell a timeout from a refused connection from a wrong token without reading text; the wrong-token line is a private constant. | `crates/core/src/archcar/client.rs`, `remote.rs` | A typed client error in core, and an error `code` in the `error` reply. | Rune: `daemon::error::classify`, the one place text is read (ssh's stderr, and the wrong-token line matched whole). |
+| 18 | `ArchcarClient::subscribe` cannot be closed: its reader thread and socket live until the daemon ends the stream, even after the receiver is dropped. Each switch of machine leaves one behind. It also drops event types it does not know inside core, so a client cannot count or show them. | `crates/core/src/archcar/client.rs` | Return a handle that closes the stream; add an unknown-event arm to `ArchcarEvent`. | Open. Rune drops the receiver and moves on. |
+| 19 | `ArchcarClient::send` retries some requests after a read timeout, so "30 seconds" can be 60, and a TCP connect to a silent host or an `ssh` child has no bound at all. | `crates/core/src/archcar/client.rs` | One deadline per request in core. | Rune: `daemon::Bounded` gives up at `Limits::request_timeout` whatever the transport does. |
+| 20 | `ARCHDUCTOR_ARCHCAR_ENDPOINT` is honoured by the Electron app only. Core and the CLI do not read it, so it points the two at different daemons. | `desktop/electron/archcar.ts:208` | Drop it. | Decided (owner, 2026-12-22): dropped. The Rune app follows core and does not read it; the variable goes away with the Electron app. Do not add it to core. |
+| 21 | The saved-machines file is written in two non-atomic steps (the list, then the `remote.json` mirror) and holds tokens in plain text. See §1. | `save_clients` in `crates/core/src/archcar/remote.rs` | As §1: temporary file and rename, tokens in the OS keychain. | Open (core). Rune writes only through `save_clients`, verifies a machine *before* writing, and reports a damaged file instead of overwriting it. |
+| 22 | Pinned workspaces are remembered by bare name, so a pin on one machine shows on every machine with a workspace of that name. | `DevicePrefs::pinned_workspaces` | Key per-machine preferences by `DaemonId` (it has serde). | Open: WP-03. |
+
+## Appearance (found while building WP-05)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 23 | Nothing announces a settings change. A look saved from the CLI or another window is only seen at the next inventory refresh. | `ArchcarEvent` in `protocol.rs` | A `SettingsChanged { scope }` event. | Open. Rune re-reads the look on every inventory refresh, and Settings must send `Msg::Refresh` after it saves. |
+| 24 | Appearance follows the machine the app is connected to, not the computer it runs on, so switching machine can change the theme and fonts. | `store/appearance.ts`; the daemon's app-shared settings | Owner decision 8 in PARITY.md: read it from this computer's daemon always. | Done in Rune. `daemon::inventory::read_view` always asks this computer's daemon, through a pinned wire when another machine is selected, and the look is remembered on this device. One constant, `LOOK_OWNER`, holds the decision. Electron unchanged. |
+| 25 | Core's default colours (`default_view_colors`) are a third palette that no surface draws (`#191919`, `#5b9dff`, a grey "success"). Reading effective settings would pin them over the real theme. | `crates/core/src/settings.rs` | Remove the defaults from core, or make them the real dark palette. | Open. Rune reads the settings source, where only what a person set appears. |
+| 26 | A colour a person sets is used as written in dark and in light. A light background chosen in dark mode stays when the system goes light, usually with unreadable text. | `[customization.view.colors]` | Store overrides per mode: `colors.dark`, `colors.light`. | Open. Rune keeps the behaviour (parity) and picks readable text on a custom accent by contrast. |
+| 27 | Several default tokens missed WCAG AA: muted text on a selected row (4.0 to 4.1:1), error text on a popover (4.4:1), chip text on its tint in both modes (3.7 to 4.4:1), every branch-state hue in light mode (about 2:1, never restated for light). | `polish/01-foundation.css`, `polish/08-light.css`, `motion/03-pr-state.css` | Hold every text-on-surface pair to AA in a test. | Rune: `theme::tests`. Dark `text.label` is `#a6a6af` (was `#9d9da6`), light is `#5c5c64` (was `#67676f`), dark `status.error` is `#ea767a` (was `#e5676b`); chips and light branch hues were restated. Electron is unchanged. |
+| 28 | The terminal read its colours once, from the dark defaults, so it stayed dark in the light theme and ignored later changes. ANSI output used the parser's fixed RGB values. | `store/appearance.ts:343-353`, `pages/TerminalPanel.tsx` | Tokens that follow the theme. | Rune: `theme.terminal`, `theme.ansi`. |
+| 29 | Workspace status colours are hex strings in TypeScript applied as inline styles; tier and branch-state colours are literals in feature stylesheets. None follows the theme or accent. | `lib/workspaceStatus.ts`, `theme/40-achievements.css`, `motion/03-pr-state.css` | Named tokens. | Rune: `theme.workspace`, `theme.tier`, `theme.git`. |
+| 30 | The font size setting moved only the rules that read the variable; about 420 `font-size` literals ignored it. `--code-size` was defined as 12.5 and always overridden to 13. | `desktop/src/styles/` | One scale from one base. | Rune: `theme::typography`, scaled when a style is drawn. Code is 13. |
+
 ## Diffs and changes (found while porting WP-15)
 
 | # | Problem | Where | Proposed fix | Status |
 | --- | --- | --- | --- | --- |
-| 15 | A diff cut short at 200,000 bytes ends in a prose line, `[Diff truncated after N bytes. Open the file for full context.]`. Electron finds it as "prose after the last file" and prints it as a note. | `truncate_diff_for_render` in `crates/core/src/archcar/server.rs` | `WorkspaceDiff { diff, truncated, limit_bytes }`, as `CheckpointDiff` already has. | Rune: read in `domain::patch` only, by the exact wording, with tests. Protocol still open. |
-| 16 | A commit's diff is `git show` text: the author, date and message are prose above the patch, followed by a `--stat` table. | `CommitDiff { diff }` in `protocol.rs` | `CommitDiff { commit: { sha, author, date, subject, body }, diff }`, the date in the protocol's one timestamp format. | Rune: `domain::patch::CommitHeader`. The date is shown as git wrote it. Protocol still open. |
-| 17 | Recent commits are `git log --oneline --decorate` text. Whether `(name) rest` is a ref or the start of a subject cannot be told from the text alone. | `RecentCommits { log }` | `[{ sha, short_sha, refs, subject }]`. | Rune: `domain::commits`. A leading group is read as refs only when git must have written it (`HEAD`, `tag:`, a `/`, or the workspace's own branch). Protocol still open. |
-| 18 | A changed file's place in the index is three booleans (`staged`, `unstaged`, `untracked`), which allow combinations that mean nothing. Electron asks for them and shows none. | `DiffFileSummary` in `crates/core/src/workspace.rs` | One enum. | Rune: `domain::changes::Staging`, shown on the row. Core still open. |
-| 19 | Reading a workspace's changes or diff marks it "viewed" in the daemon, so a client cannot keep a background workspace fresh without also clearing its unread state. | `note_workspace_viewed` in `server.rs` | A separate "mark viewed" request. | Rune: panels re-read only for the workspace on screen. Daemon still open. |
-| 20 | The lines folded between two hunks can only be opened where the working tree is the diff's new side (all changes, uncommitted). There is no request for a file as it was at a commit. | `ReadWorkspaceFile` | `ReadWorkspaceFile { revision }`. | Rune: a commit's folds stay closed. Daemon still open. |
+| 31 | A diff cut short at 200,000 bytes ends in a prose line, `[Diff truncated after N bytes. Open the file for full context.]`. Electron finds it as "prose after the last file" and prints it as a note. | `truncate_diff_for_render` in `crates/core/src/archcar/server.rs` | `WorkspaceDiff { diff, truncated, limit_bytes }`, as `CheckpointDiff` already has. | Rune: read in `domain::patch` only, by the exact wording, with tests. Protocol still open. |
+| 32 | A commit's diff is `git show` text: the author, date and message are prose above the patch, followed by a `--stat` table. | `CommitDiff { diff }` in `protocol.rs` | `CommitDiff { commit: { sha, author, date, subject, body }, diff }`, the date in the protocol's one timestamp format. | Rune: `domain::patch::CommitHeader`. The date is shown as git wrote it. Protocol still open. |
+| 33 | Recent commits are `git log --oneline --decorate` text. Whether `(name) rest` is a ref or the start of a subject cannot be told from the text alone. | `RecentCommits { log }` | `[{ sha, short_sha, refs, subject }]`. | Rune: `domain::commits`. A leading group is read as refs only when git must have written it (`HEAD`, `tag:`, a `/`, or the workspace's own branch). Protocol still open. |
+| 34 | A changed file's place in the index is three booleans (`staged`, `unstaged`, `untracked`), which allow combinations that mean nothing. Electron asks for them and shows none. | `DiffFileSummary` in `crates/core/src/workspace.rs` | One enum. | Rune: `domain::changes::Staging`, shown on the row. Core still open. |
+| 35 | Reading a workspace's changes or diff marks it "viewed" in the daemon, so a client cannot keep a background workspace fresh without also clearing its unread state. | `note_workspace_viewed` in `server.rs` | A separate "mark viewed" request. | Rune: panels re-read only for the workspace on screen. Daemon still open. |
+| 36 | The lines folded between two hunks can only be opened where the working tree is the diff's new side (all changes, uncommitted). There is no request for a file as it was at a commit. | `ReadWorkspaceFile` | `ReadWorkspaceFile { revision }`. | Rune: a commit's folds stay closed. Daemon still open. |
