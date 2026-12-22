@@ -39,6 +39,21 @@ Archductor has a usable but rough GUI-first loop for one local repository:
 The app is not MVP-complete. Treat it as a working prototype with real product
 paths and known rough edges.
 
+## Changes count equals the Changes list (2026-12-22)
+
+The Changes tab badge could read "1" over a panel reading "No changes". The
+badge came from `git status --short`, while the panel listed the diff against
+base plus untracked files. Those disagree three ways: `git status` leaves out
+changes already committed on the branch, folds an untracked directory into
+one entry, and counts Archductor's own `.context/`. Now there is one
+definition, `WorkspaceStore::listed_change_count`: the length of the panel's
+default "All changes" list. The git facts behind the sidebar, the Changes tab
+badge and `checks` all use it. While the panel is open, the badge shows the
+length of the list the panel is actually showing, so in "Uncommitted" or a
+commit view it follows that list. "All changes" now diffs from the merge-base
+rather than the base's tip, so an advancing base no longer lists upstream's
+commits as this branch's changes. Screenshots: `docs/evidence/changes-count/`.
+
 ## Git status stays fresh on its own (2026-12-21)
 
 The Changes panel, an open diff and the PR strip used to refresh only when

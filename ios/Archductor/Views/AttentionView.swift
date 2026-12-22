@@ -31,7 +31,7 @@ struct AttentionView: View {
             }
             .archductorScreen()
             .navigationTitle("Attention")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .navigationDestination(for: Route.self) { route in
                 if let threadID = route.threadID {
                     WorkspaceChatEntry(workspace: route.workspace, threadID: threadID)
@@ -85,31 +85,35 @@ struct AttentionView: View {
     @ViewBuilder
     private var content: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 6) {
+            LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 if let queue {
+                    ForEach(Array(AttentionTier.sections(of: queue.items).enumerated()), id: \.offset) { _, section in
+                        VStack(alignment: .leading, spacing: 8) {
+                            SectionHeading(text: section.tier.title)
+                            VStack(spacing: 0) {
+                                ForEach(Array(section.items.enumerated()), id: \.offset) { index, item in
+                                    if index > 0 { RowDivider(leading: Self.textInset) }
+                                    row(item)
+                                }
+                            }
+                            .rowGroup()
+                        }
+                    }
                     if let date = queue.generatedDate {
                         Text("As of \(Self.asOf(date))")
                             .font(Typeface.micro)
-                            .foregroundStyle(palette.textMuted)
-                    }
-                    ForEach(Array(AttentionTier.sections(of: queue.items).enumerated()), id: \.offset) { _, section in
-                        Text(section.tier.title)
-                            .font(Typeface.micro)
-                            .foregroundStyle(palette.textMuted)
-                            .padding(.top, 8)
-                        ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
-                            row(item)
-                        }
+                            .foregroundStyle(palette.textFaint)
+                            .frame(maxWidth: .infinity)
                     }
                 }
                 if let loadError {
                     Text(loadError)
                         .font(Typeface.secondary)
-                        .foregroundStyle(WorkspaceStatusKind.blocked.swiftUIColor)
+                        .foregroundStyle(palette.danger)
                 }
             }
             .padding(.horizontal, Metrics.pageInset)
-            .padding(.vertical, 14)
+            .padding(.vertical, 8)
         }
         .refreshable { await load() }
         .overlay {
@@ -144,35 +148,41 @@ struct AttentionView: View {
             guard let target else { return }
             path.append(Route(workspace: target, threadID: item.threadID))
         } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Image(systemName: Self.icon(item.kind))
-                        .imageScale(.small)
-                        .foregroundStyle(
-                            AttentionTier.of(rank: item.rank) == .needsYouNow
-                                ? WorkspaceStatusKind.blocked.swiftUIColor : palette.textMuted)
+            HStack(alignment: .firstTextBaseline, spacing: Self.iconSpacing) {
+                Image(systemName: Self.icon(item.kind))
+                    .font(Typeface.body)
+                    .foregroundStyle(
+                        AttentionTier.of(rank: item.rank) == .needsYouNow
+                            ? palette.warning : palette.textMuted)
+                    .frame(width: Self.iconWidth)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.headline)
+                        .font(Typeface.bodyStrong)
+                        .foregroundStyle(palette.textStrong)
+                    if let detail = item.detail {
+                        Text(detail)
+                            .font(Typeface.secondary)
+                            .foregroundStyle(palette.textMuted)
+                    }
                     Text(item.workspace)
                         .font(Typeface.monoSmall)
                         .foregroundStyle(palette.textMuted)
                         .lineLimit(1)
                 }
-                Text(item.headline)
-                    .font(Typeface.bodyStrong)
-                    .foregroundStyle(palette.textStrong)
-                    .multilineTextAlignment(.leading)
-                if let detail = item.detail {
-                    Text(detail)
-                        .font(Typeface.secondary)
-                        .foregroundStyle(palette.textMuted)
-                        .multilineTextAlignment(.leading)
-                }
+                .multilineTextAlignment(.leading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Metrics.rowInset)
+            .padding(.horizontal, Metrics.rowInset)
+            .padding(.vertical, Metrics.rowPadding)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RowButtonStyle())
         .disabled(target == nil)
     }
+
+    private static let iconWidth: CGFloat = 20
+    private static let iconSpacing: CGFloat = 12
+    private static let textInset = Metrics.rowInset + iconWidth + iconSpacing
 
     private static func icon(_ kind: AttentionKind) -> String {
         switch kind {

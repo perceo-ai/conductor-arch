@@ -13,18 +13,18 @@ struct DaemonsView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                     daemons
                     tailnetSection
                     appearanceSection
                     securityNote
                 }
                 .padding(.horizontal, Metrics.pageInset)
-                .padding(.vertical, 14)
+                .padding(.vertical, 8)
             }
             .archductorScreen()
             .navigationTitle("More")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .sheet(isPresented: $pairing) { PairDaemonView() }
             .sheet(item: $pairingSuggestion) { PairDaemonView(suggestion: $0) }
             // Re-asked whenever the active daemon or the saved list changes:
@@ -39,16 +39,16 @@ struct DaemonsView: View {
     }
 
     private var daemons: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             SectionHeading(text: "Daemons")
-            VStack(spacing: 6) {
+            VStack(spacing: 0) {
                 ForEach(model.saved) { daemon in
                     Button {
                         Task { await model.activate(daemon) }
                     } label: {
                         daemonRow(daemon)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowButtonStyle())
                     .contextMenu {
                         Button("Forget", role: .destructive) {
                             Task {
@@ -57,24 +57,16 @@ struct DaemonsView: View {
                             }
                         }
                     }
+                    RowDivider()
                 }
                 Button {
                     pairing = true
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "qrcode.viewfinder").imageScale(.small)
-                        Text("Pair a daemon…")
-                        Spacer()
-                    }
-                    .font(Typeface.secondary)
-                    .foregroundStyle(palette.accent)
-                    .padding(.horizontal, Metrics.rowInset)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
+                    ActionRowLabel(title: "Pair a daemon…", systemImage: "qrcode.viewfinder")
                 }
-                .buttonStyle(.plain)
-                .panel(fill: \.surface)
+                .buttonStyle(RowButtonStyle())
             }
+            .rowGroup()
         }
     }
 
@@ -82,42 +74,31 @@ struct DaemonsView: View {
     @ViewBuilder
     private var tailnetSection: some View {
         if !suggestions.isEmpty || discoveryNote != nil {
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 8) {
                 SectionHeading(text: "On your tailnet")
-                VStack(spacing: 6) {
-                    ForEach(suggestions) { peer in
-                        Button {
-                            pairingSuggestion = peer
-                        } label: {
-                            HStack(spacing: 9) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(peer.hostName)
-                                        .font(Typeface.bodyStrong)
-                                        .foregroundStyle(palette.textStrong)
-                                        .lineLimit(1)
-                                    Text(peer.address.description)
-                                        .font(Typeface.monoSmall)
-                                        .foregroundStyle(palette.textMuted)
-                                        .lineLimit(1)
+                if !suggestions.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(suggestions) { peer in
+                            Button {
+                                pairingSuggestion = peer
+                            } label: {
+                                machineRow(name: peer.hostName, address: peer.address.description) {
+                                    Text("Pair")
+                                        .font(Typeface.secondary.weight(.medium))
+                                        .foregroundStyle(palette.accent)
                                 }
-                                Spacer(minLength: 6)
-                                Text("Pair")
-                                    .font(Typeface.secondary)
-                                    .foregroundStyle(palette.accent)
                             }
-                            .padding(.horizontal, Metrics.rowInset)
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .panel(fill: \.surfaceRaised, border: \.border)
+                            .buttonStyle(RowButtonStyle())
+                            if peer.id != suggestions.last?.id { RowDivider() }
                         }
-                        .buttonStyle(.plain)
                     }
-                    if let discoveryNote {
-                        Text(discoveryNote)
-                            .font(Typeface.secondary)
-                            .foregroundStyle(palette.textMuted)
-                    }
+                    .rowGroup()
+                }
+                if let discoveryNote {
+                    Text(discoveryNote)
+                        .font(Typeface.secondary)
+                        .foregroundStyle(palette.textMuted)
+                        .padding(.horizontal, Metrics.rowInset)
                 }
             }
         }
@@ -140,79 +121,65 @@ struct DaemonsView: View {
 
     private func daemonRow(_ daemon: SavedDaemon) -> some View {
         let active = daemon.id == model.activeDaemon?.id
-        return HStack(spacing: 9) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(daemon.label)
-                    .font(Typeface.bodyStrong)
-                    .foregroundStyle(palette.textStrong)
-                    .lineLimit(1)
-                // The address is shown, not hidden behind the label: pairing
-                // with the wrong machine should be visible now, not discovered
-                // later.
-                Text(daemon.address.description)
-                    .font(Typeface.monoSmall)
-                    .foregroundStyle(palette.textMuted)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 6)
+        return machineRow(name: daemon.label, address: daemon.address.description) {
             if active {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(Typeface.secondary.weight(.semibold))
                     .foregroundStyle(palette.accent)
+                    .accessibilityLabel("Active")
             }
         }
+    }
+
+    /// The address is shown, not hidden behind the label: pairing with the
+    /// wrong machine should be visible now, not discovered later.
+    private func machineRow(
+        name: String, address: String, @ViewBuilder trailing: () -> some View
+    ) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name)
+                    .font(Typeface.bodyStrong)
+                    .foregroundStyle(palette.textStrong)
+                Text(address)
+                    .font(Typeface.monoSmall)
+                    .foregroundStyle(palette.textMuted)
+            }
+            .lineLimit(1)
+            Spacer(minLength: 6)
+            trailing()
+        }
         .padding(.horizontal, Metrics.rowInset)
-        .padding(.vertical, 10)
+        .padding(.vertical, Metrics.rowPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .panel(
-            fill: active ? \.surfaceSelected : \.surfaceRaised,
-            border: active ? \.accentEdge : \.border)
     }
 
     private var appearanceSection: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             SectionHeading(text: "Appearance")
-            HStack(spacing: 5) {
-                ForEach(AppearancePreference.allCases) { option in
-                    let selected = appearance == option
-                    Button {
-                        appearance = option
-                    } label: {
-                        Text(option.label)
-                            .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? palette.accent : palette.textMuted)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .background(
-                                selected ? palette.accentWash : palette.surface,
-                                in: RoundedRectangle(cornerRadius: Metrics.radiusSmall, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: Metrics.radiusSmall, style: .continuous)
-                                    .strokeBorder(
-                                        selected ? palette.accentEdge : palette.border,
-                                        lineWidth: Metrics.hairline))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            SegmentedControl(
+                options: AppearancePreference.allCases.map { ($0, $0.label) },
+                selection: appearance,
+                select: { appearance = $0 })
         }
     }
 
     private var securityNote: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: "lock.open.trianglebadge.exclamationmark")
-                .imageScale(.small)
+                .foregroundStyle(palette.warning)
             Text(
                 "The pairing token travels unencrypted and gives full control of that machine. Only connect over Tailscale, WireGuard, or a network you trust."
             )
+            .lineSpacing(2)
+            .foregroundStyle(palette.text)
         }
         .font(Typeface.secondary)
-        .foregroundStyle(palette.tint(.warning).ink)
         .padding(Metrics.rowInset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             palette.tint(.warning).fill,
-            in: RoundedRectangle(cornerRadius: Metrics.radiusSmall, style: .continuous))
+            in: RoundedRectangle(cornerRadius: Metrics.radiusLarge, style: .continuous))
     }
 }

@@ -33,7 +33,7 @@ struct PairDaemonView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section {
                     Button {
                         scanning = true
@@ -82,7 +82,6 @@ struct PairDaemonView: View {
                     }
                 }
             }
-            .archductorForm()
             .navigationTitle("Pair daemon")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

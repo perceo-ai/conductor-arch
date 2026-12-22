@@ -11,6 +11,7 @@ import { usePanelDnd } from "./PanelDnd";
 import { useWorkbenchCompact } from "./workbenchCompact";
 import { configuredShortcut } from "@/lib/configuredShortcut";
 import type { ShortcutAction } from "@/lib/shortcuts";
+import { changesBadge, changesCountStore } from "@/store/changesCount";
 
 const PANEL_SHORTCUTS: Partial<Record<PanelId, ShortcutAction>> = {
   changes: "show-changes",
@@ -51,7 +52,10 @@ export default function PanelLeaf(props: { leaf: LayoutLeaf; workspace: string }
     if (id === "summary" && (workspace.openTasks > 0 || workspace.blockedTasks > 0)) {
       return String(workspace.blockedTasks > 0 ? workspace.blockedTasks : workspace.openTasks);
     }
-    if (id === "changes" && workspace.changedFiles > 0) return String(workspace.changedFiles);
+    if (id === "changes") {
+      // Exactly what the Changes panel lists; see store/changesCount.ts.
+      return changesBadge(changesCountStore.listed(props.workspace), workspace.changedFiles);
+    }
     if (id === "checks" && (workspace.activeSessions > 0 || workspace.runRunning)) {
       return workspace.runRunning ? "run" : String(workspace.activeSessions);
     }

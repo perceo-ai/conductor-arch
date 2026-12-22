@@ -13,6 +13,9 @@ final class VisualTourUITests: XCTestCase {
     private var address = ""
     private var token = ""
     private var workspace = ""
+    /// `dark` (the app's default) or `light`. Passed as a launch argument, which
+    /// `UserDefaults` reads ahead of anything the app has saved.
+    private var appearance = "dark"
 
     override func setUpWithError() throws {
         let environment = ProcessInfo.processInfo.environment
@@ -25,6 +28,7 @@ final class VisualTourUITests: XCTestCase {
         self.address = address
         self.token = token
         self.workspace = workspace
+        appearance = environment["ARCHDUCTOR_UITEST_APPEARANCE"] ?? "dark"
         continueAfterFailure = true
     }
 
@@ -37,7 +41,7 @@ final class VisualTourUITests: XCTestCase {
 
     func testTourEveryScreen() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--uitest-reset"]
+        app.launchArguments = ["--uitest-reset", "-archductor.appearance", appearance]
         app.launch()
 
         capture(app, "01-unpaired-workspaces")
@@ -74,6 +78,10 @@ final class VisualTourUITests: XCTestCase {
         _ = app.navigationBars["Chats"].waitForExistence(timeout: 5)
         capture(app, "05-chats")
 
+        app.tabBars.buttons["Attention"].tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        capture(app, "05-attention")
+
         app.tabBars.buttons["More"].tap()
         capture(app, "06-more-paired")
 
@@ -96,11 +104,24 @@ final class VisualTourUITests: XCTestCase {
         // Back to Chat and into the first transcript, which is the screen the
         // app is mostly looked at through.
         app.buttons["Chat"].tap()
-        let thread = app.scrollViews.buttons.firstMatch
+        // The first scroll view is the panel strip; the threads are in the next.
+        let thread = app.scrollViews.element(boundBy: 1).buttons.firstMatch
         if thread.waitForExistence(timeout: 5) {
             thread.tap()
             Thread.sleep(forTimeInterval: 3)
             capture(app, "08-transcript")
+
+            // Typed but never sent, so the tour still changes nothing.
+            let composer = app.descendants(matching: .any)["chat-composer"].firstMatch
+            if composer.waitForExistence(timeout: 5) {
+                composer.tap()
+                composer.typeText("Add a test for refunds with a discount code")
+                XCTAssertTrue(
+                    app.buttons["chat-send"].isEnabled,
+                    "the chat stopped responding while the keyboard was up")
+                Thread.sleep(forTimeInterval: 1.5)
+                capture(app, "09-composer-keyboard")
+            }
         }
     }
 }

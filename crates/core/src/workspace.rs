@@ -37,6 +37,9 @@ use crate::terminal_logs::{
     terminal_log_preview,
 };
 use crate::todos::parse_context_todos;
+use crate::workspace_base::{
+    base_fetch_timeout, resolve_create_base, ResolvedBase, BASE_FALLBACK_EVENT,
+};
 use anyhow::{anyhow, Context, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -367,6 +370,15 @@ struct WorkspaceCreateJobPayload {
     /// recorded.
     #[serde(default)]
     branch_generated: Option<bool>,
+    /// Whether `input.base_ref` was already resolved (and fetched) before the
+    /// job was queued, so running the job does not fetch a second time. False
+    /// on jobs queued before this was recorded; those resolve when they run.
+    #[serde(default)]
+    base_resolved: bool,
+    /// The fallback warning from that resolution, recorded on the workspace
+    /// once it exists.
+    #[serde(default)]
+    base_warning: Option<String>,
 }
 
 /// A workspace whose worktree is being (or has been) removed and whose record
@@ -1629,10 +1641,12 @@ impl WorkspaceStore {
         branch_generated: bool,
         after_insert: impl FnOnce(&Workspace),
     ) -> Result<Workspace> {
-        let input = self.resolve_lifecycle_create_input(input)?;
+        let (input, resolved_base) = self.resolve_lifecycle_create_input(input)?;
         let payload = WorkspaceCreateJobPayload {
             input,
             branch_generated: Some(branch_generated),
+            base_resolved: true,
+            base_warning: resolved_base.warning,
         };
         let (job_id, _claim) = self.insert_workspace_lifecycle_job(
             "workspace.create",
@@ -1642,7 +1656,12 @@ impl WorkspaceStore {
         self.execute_create_lifecycle_job(job_id, after_insert)
     }
 
-    fn resolve_lifecycle_create_input(&self, input: CreateWorkspace) -> Result<CreateWorkspace> {
+    /// Resolve a queued create's identity and base up front, so the job
+    /// payload is the canonical input (and resuming it matches the row).
+    fn resolve_lifecycle_create_input(
+        &self,
+        input: CreateWorkspace,
+    ) -> Result<(CreateWorkspace, ResolvedBase)> {
         let repository = self.load_repository(&input.repository_name)?;
         ensure_repository_config(&repository.root_path)?;
         let settings = self.repository_settings(&repository.root_path)?;
@@ -1650,24 +1669,34 @@ impl WorkspaceStore {
         validate_workspace_name(&name)?;
         let branch = self.resolve_workspace_branch(&input.branch, &name);
         let (name, branch) = self.resolve_create_identity(&repository, &name, &branch)?;
-        let base_ref = if let Some(base_ref) = input.base_ref.as_deref() {
-            let remote_available = remote_exists(&repository.root_path, &repository.remote_name);
-            Some(resolve_source_base_ref(
-                &repository.root_path,
-                &repository.remote_name,
-                base_ref,
-                remote_available,
-            )?)
-        } else {
-            None
-        };
+        let resolved_base =
+            resolve_workspace_create_base(&repository, &settings, input.base_ref.as_deref());
 
-        Ok(CreateWorkspace {
-            repository_name: input.repository_name,
-            name,
-            branch,
-            base_ref,
-        })
+        Ok((
+            CreateWorkspace {
+                repository_name: input.repository_name,
+                name,
+                branch,
+                base_ref: Some(resolved_base.base_ref.clone()),
+            },
+            resolved_base,
+        ))
+    }
+
+    /// The warning recorded when a workspace was created from a base that
+    /// could not be refreshed from its remote, if there was one. Surfaces
+    /// show it right after a create.
+    pub fn creation_base_warning(&self, workspace_id: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT summary FROM workspace_timeline
+                 WHERE workspace_id = ?1 AND kind = ?2
+                 ORDER BY id DESC LIMIT 1",
+                params![workspace_id, BASE_FALLBACK_EVENT],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?)
     }
 
     pub fn create_with_progress(
@@ -1676,13 +1705,16 @@ impl WorkspaceStore {
         after_insert: impl FnOnce(&Workspace),
     ) -> Result<Workspace> {
         let branch_generated = input.branch.trim().is_empty();
-        self.create_recording_branch_origin(input, Some(branch_generated), after_insert)
+        self.create_recording_branch_origin(input, Some(branch_generated), None, after_insert)
     }
 
+    /// `resolved_base` is `Some` when the caller already resolved (and
+    /// fetched) `input.base_ref`; otherwise the base is resolved here.
     fn create_recording_branch_origin(
         &self,
         input: CreateWorkspace,
         branch_generated: Option<bool>,
+        resolved_base: Option<ResolvedBase>,
         after_insert: impl FnOnce(&Workspace),
     ) -> Result<Workspace> {
         let repository = self.load_repository(&input.repository_name)?;
@@ -1692,36 +1724,14 @@ impl WorkspaceStore {
         validate_workspace_name(&name)?;
         let branch = self.resolve_workspace_branch(&input.branch, &name);
         let (name, branch) = self.resolve_create_identity(&repository, &name, &branch)?;
-        let configured_base_branch = settings
-            .customization
-            .workspace_defaults
-            .base_branch
-            .as_deref();
-        let base_ref = if let Some(base_ref) = input.base_ref {
-            let remote_available = remote_exists(&repository.root_path, &repository.remote_name);
-            resolve_source_base_ref(
-                &repository.root_path,
-                &repository.remote_name,
-                &base_ref,
-                remote_available,
-            )?
-        } else {
-            let base_ref = configured_base_branch.unwrap_or(&repository.default_branch);
-            let remote_available = remote_exists(&repository.root_path, &repository.remote_name);
-            let remote_prefix = format!("{}/", repository.remote_name);
-            let remote_branch = base_ref.strip_prefix(&remote_prefix).unwrap_or(base_ref);
-            let base_ref = if remote_available
-                && !base_ref.starts_with("refs/")
-                && fetch_remote_source_branch(
-                    &repository.root_path,
-                    &repository.remote_name,
-                    remote_branch,
-                )? {
-                format!("{}{}", remote_prefix, remote_branch)
-            } else {
-                remote_branch.to_owned()
-            };
-            base_ref
+        let ResolvedBase {
+            base_ref,
+            warning: base_warning,
+        } = match resolved_base {
+            Some(resolved) => resolved,
+            None => {
+                resolve_workspace_create_base(&repository, &settings, input.base_ref.as_deref())
+            }
         };
 
         let path = repository.workspace_parent_path.join(&name);
@@ -1762,6 +1772,14 @@ impl WorkspaceStore {
             "workspace.creating",
             &format!("Creating workspace on branch {}", workspace.branch),
         )?;
+        if let Some(warning) = base_warning.as_deref() {
+            self.record_workspace_event(
+                workspace.id,
+                &workspace.name,
+                BASE_FALLBACK_EVENT,
+                warning,
+            )?;
+        }
         after_insert(&workspace);
 
         let create_result =
@@ -1797,11 +1815,17 @@ impl WorkspaceStore {
         run_auto_setup: bool,
     ) -> Result<()> {
         if !workspace_worktree_ready(&workspace.path, &workspace.branch) {
+            // `--no-track`: a base of `origin/main` would otherwise make the
+            // new branch track `origin/main` (git's autoSetupMerge), so it
+            // would look published, and `git pull`/`git push` in the
+            // workspace would aim at the base branch. Publishing sets the
+            // real upstream.
             git_dynamic(
                 &repository.root_path,
                 &[
                     "worktree",
                     "add",
+                    "--no-track",
                     "-b",
                     workspace.branch.as_str(),
                     workspace.path.to_string_lossy().as_ref(),
@@ -2629,9 +2653,14 @@ impl WorkspaceStore {
             self.update_workspace_lifecycle_job_workspace_id(job_id, workspace_id)?;
             self.resume_workspace_creation_by_id(workspace_id)
         } else {
+            let resolved_base = payload.base_resolved.then(|| ResolvedBase {
+                base_ref: payload.input.base_ref.clone().unwrap_or_default(),
+                warning: payload.base_warning.clone(),
+            });
             self.create_recording_branch_origin(
                 payload.input,
                 payload.branch_generated,
+                resolved_base,
                 |workspace| {
                     let _ = self.update_workspace_lifecycle_job_workspace_id(job_id, workspace.id);
                     if let Some(callback) = after_insert.take() {
@@ -4398,10 +4427,7 @@ impl WorkspaceStore {
         let push = self.branch_push_state(name).ok();
         let (diff_additions, diff_deletions) =
             self.diff_stats_against_base(name).unwrap_or_default();
-        let changed_files = self
-            .changed_files(name)
-            .map(|files| files.len())
-            .unwrap_or(0);
+        let changed_files = self.listed_change_count(name).unwrap_or(0);
         Ok(WorkspaceGitFacts {
             changed_files,
             diff_additions,
@@ -4881,12 +4907,32 @@ impl WorkspaceStore {
         )
     }
 
+    /// How many files a workspace has changed, counted as the Changes panel
+    /// lists them in its default "All changes" view.
+    ///
+    /// This is the number every surface shows as the workspace's changed
+    /// files: the Changes tab badge, the sidebar, `checks`. It is the length
+    /// of [`Self::all_file_change_summaries`] rather than `git status`
+    /// because the two disagree three ways: `git status` leaves out changes
+    /// already committed on the branch, folds an untracked directory into one
+    /// entry, and counts Archductor's own `.context/` scaffolding. A badge
+    /// reading "1" over a panel reading "No changes" was the result.
+    pub fn listed_change_count(&self, name: &str) -> Result<usize> {
+        Ok(self.all_file_change_summaries(name)?.len())
+    }
+
     /// Summarizes all current branch, staged, unstaged, and untracked file changes.
     pub fn all_file_change_summaries(&self, name: &str) -> Result<Vec<DiffFileSummary>> {
         let workspace = self.get_by_name(name)?;
         let base_ref = workspace_base_ref(&workspace);
+        // From where the branch forked, not the base's current tip: once the
+        // base moves on, diffing against its tip lists upstream's own commits
+        // as this branch's changes. Same base `branch_changed_files` and the
+        // +/- stats use, so the list, its count and the PR agree.
+        let base_commit =
+            workspace_merge_base_ref(&workspace, base_ref).unwrap_or_else(|| base_ref.to_owned());
         let diff =
-            git_worktree_diff_output(&workspace.path, &["diff", "--numstat", base_ref, "--"])?;
+            git_worktree_diff_output(&workspace.path, &["diff", "--numstat", &base_commit, "--"])?;
         file_change_summaries_from_numstat(&workspace.path, parse_diff_numstat(&diff))
     }
 
@@ -6996,7 +7042,9 @@ mutation($threadId: ID!) {{
         let workspace = self.get_by_name(name)?;
         let path_exists = workspace.path.exists();
         let changed_files = if path_exists {
-            self.changed_files(name)?.len()
+            // An unreadable base lists nothing in the panel, so it counts
+            // nothing here either.
+            self.listed_change_count(name).unwrap_or(0)
         } else {
             0
         };
@@ -13551,6 +13599,32 @@ fn remote_exists(root_path: &Path, remote_name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// The start point for a new workspace: the requested base, or the
+/// configured workspace base branch, or the repository default — fetched from
+/// the remote and resolved per `workspace_base::resolve_create_base`.
+fn resolve_workspace_create_base(
+    repository: &RepositoryRecord,
+    settings: &RepositorySettings,
+    requested: Option<&str>,
+) -> ResolvedBase {
+    let default_branch = settings
+        .customization
+        .workspace_defaults
+        .base_branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|branch| !branch.is_empty())
+        .unwrap_or(&repository.default_branch);
+    resolve_create_base(
+        &repository.root_path,
+        &repository.remote_name,
+        requested,
+        default_branch,
+        remote_exists(&repository.root_path, &repository.remote_name),
+        base_fetch_timeout(),
+    )
+}
+
 fn resolve_source_base_ref(
     root_path: &Path,
     remote_name: &str,
@@ -16175,6 +16249,293 @@ pub(crate) mod tests {
 
         assert_eq!(workspace.status, "active");
         assert_eq!(workspace.base_ref, "main");
+        let store = WorkspaceStore::open(&db_path).unwrap();
+        let warning = store.creation_base_warning(workspace.id).unwrap().unwrap();
+        assert!(
+            warning.contains("Could not fetch main from origin")
+                && warning.contains("created from local main, which may be stale"),
+            "{warning}"
+        );
+    }
+
+    /// A long-lived clone nobody has fetched: local `main` and `origin/main`
+    /// both sit one commit behind the remote's `main`.
+    struct StaleMainClone {
+        temp: tempfile::TempDir,
+        seed: PathBuf,
+        repo: PathBuf,
+        db_path: PathBuf,
+        stale_head: String,
+        fresh_head: String,
+    }
+
+    fn commit_all(path: &Path, message: &str) {
+        git_output(path, ["add", "-A"]);
+        git_output(
+            path,
+            [
+                "-c",
+                "user.name=Archductor",
+                "-c",
+                "user.email=archductor@example.test",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                message,
+            ],
+        );
+    }
+
+    fn stale_main_clone() -> StaleMainClone {
+        let temp = tempfile::tempdir().unwrap();
+        let seed = init_repo(temp.path().join("seed"));
+        let remote = temp.path().join("origin.git");
+        git_output(
+            temp.path(),
+            ["init", "--bare", "--initial-branch", "main", "origin.git"],
+        );
+        git_output(&seed, ["remote", "add", "origin", remote.to_str().unwrap()]);
+        git_output(&seed, ["push", "-q", "-u", "origin", "main"]);
+        let repo = temp.path().join("demo");
+        git_output(
+            temp.path(),
+            ["clone", "-q", remote.to_str().unwrap(), "demo"],
+        );
+        let stale_head = git_output(&repo, ["rev-parse", "main"]).trim().to_owned();
+
+        fs::write(seed.join("FRESH.md"), "landed on main after the clone\n").unwrap();
+        commit_all(&seed, "advance main");
+        git_output(&seed, ["push", "-q", "origin", "main"]);
+        let fresh_head = git_output(&seed, ["rev-parse", "main"]).trim().to_owned();
+        assert_ne!(stale_head, fresh_head);
+
+        let db_path = temp.path().join("state.db");
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo.clone(),
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join("workspaces/demo")),
+            })
+            .unwrap();
+        StaleMainClone {
+            temp,
+            seed,
+            repo,
+            db_path,
+            stale_head,
+            fresh_head,
+        }
+    }
+
+    fn head_of(path: &Path) -> String {
+        git_output(path, ["rev-parse", "HEAD"]).trim().to_owned()
+    }
+
+    #[test]
+    fn create_workspace_with_bare_main_base_branches_from_fetched_origin_main() {
+        let fixture = stale_main_clone();
+        let store = WorkspaceStore::open(&fixture.db_path).unwrap();
+
+        let workspace = store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+
+        assert_eq!(workspace.base_ref, "origin/main");
+        assert_eq!(head_of(&workspace.path), fixture.fresh_head);
+        assert!(workspace.path.join("FRESH.md").exists());
+        assert_eq!(store.creation_base_warning(workspace.id).unwrap(), None);
+        // Starting from origin/main does not make the new branch track it.
+        assert!(!store.branch_push_state("berlin").unwrap().has_upstream);
+        // The user's local main is not moved.
+        assert_eq!(
+            git_output(&fixture.repo, ["rev-parse", "refs/heads/main"]).trim(),
+            fixture.stale_head
+        );
+    }
+
+    #[test]
+    fn lifecycle_create_without_base_fetches_origin_default_before_branching() {
+        // The path the CLI (`workspace create`) and the daemon RPC take.
+        let fixture = stale_main_clone();
+        let store = WorkspaceStore::open(&fixture.db_path).unwrap();
+
+        let workspace = store
+            .create_lifecycle_job(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: None,
+            })
+            .unwrap();
+
+        assert_eq!(workspace.base_ref, "origin/main");
+        assert_eq!(head_of(&workspace.path), fixture.fresh_head);
+        assert_eq!(store.creation_base_warning(workspace.id).unwrap(), None);
+        assert_eq!(
+            git_output(&fixture.repo, ["rev-parse", "refs/heads/main"]).trim(),
+            fixture.stale_head
+        );
+    }
+
+    #[test]
+    fn lifecycle_create_with_bare_main_base_branches_from_fetched_origin_main() {
+        let fixture = stale_main_clone();
+        let store = WorkspaceStore::open(&fixture.db_path).unwrap();
+
+        let workspace = store
+            .create_lifecycle_job(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+
+        assert_eq!(workspace.base_ref, "origin/main");
+        assert_eq!(head_of(&workspace.path), fixture.fresh_head);
+    }
+
+    #[test]
+    fn create_workspace_offline_falls_back_to_last_fetched_origin_and_warns() {
+        let fixture = stale_main_clone();
+        // The remote is unreachable; origin/main still has the clone's copy.
+        git_output(
+            &fixture.repo,
+            [
+                "remote",
+                "set-url",
+                "origin",
+                fixture.temp.path().join("gone.git").to_str().unwrap(),
+            ],
+        );
+        let store = WorkspaceStore::open(&fixture.db_path).unwrap();
+
+        let workspace = store
+            .create_lifecycle_job(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+
+        assert_eq!(workspace.status, "active");
+        assert_eq!(workspace.base_ref, "origin/main");
+        assert_eq!(head_of(&workspace.path), fixture.stale_head);
+        let warning = store.creation_base_warning(workspace.id).unwrap().unwrap();
+        let short = &fixture.stale_head[..7];
+        assert!(
+            warning.starts_with("Could not fetch main from origin (")
+                && warning.contains(&format!(
+                    "created from the last-fetched origin/main at {short}, which may be behind"
+                )),
+            "{warning}"
+        );
+        // The warning is on the timeline both surfaces show.
+        let timeline = store.workspace_timeline("berlin", None).unwrap();
+        assert!(timeline
+            .iter()
+            .any(|event| event.kind == "workspace.base_fallback" && event.summary == warning));
+    }
+
+    #[test]
+    fn create_workspace_with_explicit_non_default_base() {
+        let fixture = stale_main_clone();
+        // `release` moved on the remote after this clone last saw it.
+        git_output(&fixture.seed, ["checkout", "-q", "-b", "release"]);
+        git_output(&fixture.seed, ["push", "-q", "origin", "release"]);
+        git_output(&fixture.repo, ["fetch", "-q", "origin"]);
+        git_output(&fixture.repo, ["branch", "release", "origin/release"]);
+        fs::write(fixture.seed.join("RELEASE.md"), "release fix\n").unwrap();
+        commit_all(&fixture.seed, "release fix");
+        git_output(&fixture.seed, ["push", "-q", "origin", "release"]);
+        let release_head = git_output(&fixture.seed, ["rev-parse", "release"])
+            .trim()
+            .to_owned();
+        // `feature` is pushed, but the local branch has work the remote lacks.
+        git_output(&fixture.repo, ["checkout", "-q", "-b", "feature"]);
+        git_output(&fixture.repo, ["push", "-q", "origin", "feature"]);
+        fs::write(fixture.repo.join("LOCAL.md"), "unpushed\n").unwrap();
+        commit_all(&fixture.repo, "unpushed work");
+        // `scratch` never left this machine.
+        git_output(&fixture.repo, ["checkout", "-q", "-b", "scratch"]);
+        git_output(&fixture.repo, ["checkout", "-q", "main"]);
+        let store = WorkspaceStore::open(&fixture.db_path).unwrap();
+        let create = |name: &str, base: &str| {
+            store
+                .create_lifecycle_job(CreateWorkspace {
+                    repository_name: "demo".to_owned(),
+                    name: name.to_owned(),
+                    branch: format!("lc/{name}"),
+                    base_ref: Some(base.to_owned()),
+                })
+                .unwrap()
+        };
+
+        let stale_local = create("berlin", "release");
+        assert_eq!(stale_local.base_ref, "origin/release");
+        assert_eq!(head_of(&stale_local.path), release_head);
+
+        let ahead_local = create("paris", "feature");
+        assert_eq!(ahead_local.base_ref, "feature");
+        assert!(ahead_local.path.join("LOCAL.md").exists());
+
+        let local_only = create("rome", "scratch");
+        assert_eq!(local_only.base_ref, "scratch");
+        for workspace in [&stale_local, &ahead_local, &local_only] {
+            assert_eq!(store.creation_base_warning(workspace.id).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn create_from_pull_request_starts_at_pr_head_with_a_stale_local_main() {
+        let mut env = EnvGuard::lock();
+        let fixture = stale_main_clone();
+        git_output(
+            &fixture.seed,
+            ["checkout", "-q", "-b", "contributor/pr-head"],
+        );
+        fs::write(fixture.seed.join("pr.txt"), "from pr\n").unwrap();
+        commit_all(&fixture.seed, "pr head");
+        git_output(
+            &fixture.seed,
+            ["push", "-q", "origin", "HEAD:refs/pull/42/head"],
+        );
+        let pr_head = head_of(&fixture.seed);
+        install_fake_gh(
+            &mut env,
+            fixture.temp.path(),
+            r#"#!/bin/sh
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  printf '{"title":"PR","url":"https://github.com/example/demo/pull/42","state":"open","number":42}\n'
+  exit 0
+fi
+exit 1
+"#,
+        );
+        let store = WorkspaceStore::open(&fixture.db_path).unwrap();
+
+        let workspace = store
+            .create_from_pull_request("demo", 42, None, None)
+            .unwrap();
+
+        assert_eq!(workspace.base_ref, "refs/archductor/pull-requests/42");
+        assert_eq!(head_of(&workspace.path), pr_head);
+        assert!(workspace.path.join("FRESH.md").exists());
+        assert_eq!(store.creation_base_warning(workspace.id).unwrap(), None);
+        assert_eq!(
+            git_output(&fixture.repo, ["rev-parse", "refs/heads/main"]).trim(),
+            fixture.stale_head
+        );
     }
 
     #[test]
@@ -16271,7 +16632,10 @@ pub(crate) mod tests {
 
         assert_eq!(payload.input.name, workspace.name);
         assert_eq!(payload.input.branch, workspace.branch);
-        assert_eq!(payload.input.base_ref, None);
+        // The base is resolved once, before queueing, so running the job
+        // does not fetch again.
+        assert_eq!(payload.input.base_ref.as_deref(), Some("main"));
+        assert!(payload.base_resolved);
     }
 
     #[test]
@@ -19423,7 +19787,9 @@ CUSTOM_VALUE = "from-settings"
     }
 
     #[test]
-    fn create_with_explicit_local_base_ref_preserves_local_branch() {
+    /// The default branch asked for by name is the remote's, even when local
+    /// `main` has commits the remote lacks; local `main` is left alone.
+    fn create_with_explicit_default_base_uses_origin_even_when_local_is_ahead() {
         let temp = tempfile::tempdir().unwrap();
         let remote_path = temp.path().join("origin.git");
         Command::new("git")
@@ -19492,10 +19858,11 @@ CUSTOM_VALUE = "from-settings"
             })
             .unwrap();
 
-        assert_eq!(workspace.base_ref, "main");
+        assert_eq!(workspace.base_ref, "origin/main");
+        assert!(!workspace.path.join("local-only.txt").exists());
         assert_eq!(
-            fs::read_to_string(workspace.path.join("local-only.txt")).unwrap(),
-            "local\n"
+            git_output(&workspace.path, ["rev-parse", "HEAD"]),
+            git_output(&repo_path, ["rev-parse", "origin/main"])
         );
         assert_eq!(git_output(&repo_path, ["rev-parse", "main"]), local_head);
     }
@@ -19538,6 +19905,81 @@ CUSTOM_VALUE = "from-settings"
             .output()
             .unwrap();
         assert!(String::from_utf8_lossy(&branches.stdout).trim().is_empty());
+    }
+
+    #[test]
+    fn changed_file_count_is_the_length_of_the_changes_list() {
+        // The Changes tab badge read "1" over a panel reading "No changes":
+        // the count came from `git status --short`, the list from the diff
+        // against base. Every way the two disagreed, at once.
+        let temp = tempfile::tempdir().unwrap();
+        let (store, workspace, _repo) = demo_store_with_workspace(temp.path());
+        let root = &workspace.path;
+        // Committed on the branch: absent from `git status`, listed.
+        fs::write(root.join("committed.txt"), "on the branch\n").unwrap();
+        git_output(root, ["add", "committed.txt"]);
+        git_output(
+            root,
+            [
+                "-c",
+                "user.name=Archductor",
+                "-c",
+                "user.email=archductor@example.test",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "branch work",
+            ],
+        );
+        // Archductor's own scaffolding: in `git status`, never listed.
+        fs::create_dir_all(root.join(".context")).unwrap();
+        fs::write(root.join(".context/notes.md"), "agent notes\n").unwrap();
+        // An untracked directory: one `git status` entry, two listed files.
+        fs::create_dir_all(root.join("newdir")).unwrap();
+        fs::write(root.join("newdir/a.txt"), "a\n").unwrap();
+        fs::write(root.join("newdir/b.txt"), "b\n").unwrap();
+
+        let listed: Vec<String> = store
+            .all_file_change_summaries("berlin")
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        assert_eq!(
+            listed,
+            vec!["committed.txt", "newdir/a.txt", "newdir/b.txt"]
+        );
+
+        assert_eq!(store.listed_change_count("berlin").unwrap(), listed.len());
+        assert_eq!(
+            store.derive_git_facts("berlin", 1).unwrap().changed_files,
+            listed.len()
+        );
+        assert_eq!(
+            store.checks_summary("berlin").unwrap().changed_files,
+            listed.len()
+        );
+    }
+
+    #[test]
+    fn a_workspace_holding_only_context_scaffolding_counts_no_changes() {
+        // Exactly the reported case: `.context/` written, nothing else.
+        let temp = tempfile::tempdir().unwrap();
+        let (store, workspace, _repo) = demo_store_with_workspace(temp.path());
+        fs::create_dir_all(workspace.path.join(".context")).unwrap();
+        fs::write(workspace.path.join(".context/brief.md"), "brief\n").unwrap();
+
+        assert!(store
+            .all_file_change_summaries("berlin")
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            store.derive_git_facts("berlin", 1).unwrap().changed_files,
+            0
+        );
+        assert_eq!(store.checks_summary("berlin").unwrap().changed_files, 0);
     }
 
     fn demo_store_with_workspace(temp: &Path) -> (WorkspaceStore, Workspace, PathBuf) {

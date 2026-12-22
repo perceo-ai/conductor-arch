@@ -3131,7 +3131,7 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
                 base_ref,
             })
         }) {
-            Ok(w) => ArchcarResponse::WorkspaceCreated { name: w.name },
+            Ok(w) => workspace_created_response(state, w),
             Err(err) => ArchcarResponse::Error {
                 message: err.to_string(),
             },
@@ -3151,7 +3151,7 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
                 base_ref.as_deref(),
             )
         }) {
-            Ok(w) => ArchcarResponse::WorkspaceCreated { name: w.name },
+            Ok(w) => workspace_created_response(state, w),
             Err(err) => ArchcarResponse::Error {
                 message: err.to_string(),
             },
@@ -3163,7 +3163,7 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
         } => match open_lifecycle_workspace_store(state)
             .and_then(|s| s.create_from_issue(&repository, issue_number, branch_prefix.as_deref()))
         {
-            Ok(w) => ArchcarResponse::WorkspaceCreated { name: w.name },
+            Ok(w) => workspace_created_response(state, w),
             Err(err) => ArchcarResponse::Error {
                 message: err.to_string(),
             },
@@ -3176,7 +3176,7 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
         } => match open_lifecycle_workspace_store(state).and_then(|s| {
             s.create_from_pull_request(&repository, pr_number, name.as_deref(), branch.as_deref())
         }) {
-            Ok(w) => ArchcarResponse::WorkspaceCreated { name: w.name },
+            Ok(w) => workspace_created_response(state, w),
             Err(err) => ArchcarResponse::Error {
                 message: err.to_string(),
             },
@@ -3196,7 +3196,7 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
                 base_ref.as_deref(),
             )
         }) {
-            Ok(w) => ArchcarResponse::WorkspaceCreated { name: w.name },
+            Ok(w) => workspace_created_response(state, w),
             Err(err) => ArchcarResponse::Error {
                 message: err.to_string(),
             },
@@ -3269,7 +3269,7 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
         } => match open_lifecycle_workspace_store(state)
             .and_then(|s| s.duplicate(&workspace, &new_name, branch.as_deref()))
         {
-            Ok(w) => ArchcarResponse::WorkspaceCreated { name: w.name },
+            Ok(w) => workspace_created_response(state, w),
             Err(err) => ArchcarResponse::Error {
                 message: err.to_string(),
             },
@@ -4026,7 +4026,7 @@ fn broadcast_inventory_change_for_response(
                 repository: Some(name.clone()),
             })
         }
-        ArchcarResponse::WorkspaceCreated { name }
+        ArchcarResponse::WorkspaceCreated { name, .. }
         | ArchcarResponse::WorkspaceUpdated { name }
         | ArchcarResponse::WorkspaceRemoved { name } => Some(ArchcarEvent::InventoryChanged {
             scope: "workspaces".to_owned(),
@@ -6193,6 +6193,25 @@ fn fork_chat_thread(
         created_workspace,
         copied_messages: forked.copied_messages,
     })
+}
+
+/// A create's reply, carrying the warning recorded when the workspace had to
+/// start from a base that could not be refreshed from its remote.
+fn workspace_created_response(
+    state: &Arc<Mutex<ServerState>>,
+    workspace: crate::workspace::Workspace,
+) -> ArchcarResponse {
+    let (db_path, logs_dir) = {
+        let guard = state.lock().unwrap();
+        (guard.db_path.clone(), guard.logs_dir.clone())
+    };
+    let warning = WorkspaceStore::open_app_with_logs(db_path, logs_dir)
+        .ok()
+        .and_then(|store| store.creation_base_warning(workspace.id).ok().flatten());
+    ArchcarResponse::WorkspaceCreated {
+        name: workspace.name,
+        warning,
+    }
 }
 
 fn open_lifecycle_workspace_store(state: &Arc<Mutex<ServerState>>) -> Result<WorkspaceStore> {
@@ -13448,7 +13467,7 @@ icon = "cloud"
             &state,
         );
         assert!(
-            matches!(created, ArchcarResponse::WorkspaceCreated { ref name } if name == "berlin"),
+            matches!(created, ArchcarResponse::WorkspaceCreated { ref name, .. } if name == "berlin"),
             "create_workspace got {created:?}"
         );
 
@@ -13540,7 +13559,7 @@ default = true
             &state,
         );
         assert!(
-            matches!(created, ArchcarResponse::WorkspaceCreated { ref name } if name == "berlin"),
+            matches!(created, ArchcarResponse::WorkspaceCreated { ref name, .. } if name == "berlin"),
             "create_workspace got {created:?}"
         );
         let workspace = WorkspaceStore::open_app(&db_path)
@@ -14077,7 +14096,7 @@ default = true
             &state,
         );
         assert!(
-            matches!(created, ArchcarResponse::WorkspaceCreated { ref name } if name == "berlin"),
+            matches!(created, ArchcarResponse::WorkspaceCreated { ref name, .. } if name == "berlin"),
             "create_workspace got {created:?}"
         );
 
@@ -15838,7 +15857,11 @@ default = true
         let temp = tempfile::tempdir().unwrap();
         let logs = temp.path().join("logs");
         let db_path = temp.path().join("state.db");
-        let _store = seeded_workspace_store(&db_path, &logs, temp.path());
+        let store = seeded_workspace_store(&db_path, &logs, temp.path());
+        let workspace = store.get_by_name("berlin").unwrap();
+        // Something real to find: the refresher only names workspaces whose
+        // facts moved.
+        std::fs::write(workspace.path.join("notes.txt"), "new\n").unwrap();
         let cache = GitFactCache::default();
         cache.publish("berlin", git_facts(0, 10_000));
         cache.mark_dirty("berlin");

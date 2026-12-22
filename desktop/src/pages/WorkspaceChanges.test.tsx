@@ -33,6 +33,7 @@ vi.mock("@/store/actions", () => ({ actions: { revealPanel: vi.fn() } }));
 
 const { default: ChangesTab } = await import("./WorkspaceChanges");
 const { registerOpenFile } = await import("./openFileBridge");
+const { changesCountStore } = await import("@/store/changesCount");
 
 let dispose: (() => void) | undefined;
 
@@ -51,6 +52,25 @@ afterEach(() => {
 });
 
 describe("ChangesTab", () => {
+  it("reports the length of the list it shows for the tab badge, and withdraws it on unmount", async () => {
+    const host = mount();
+
+    await vi.waitFor(() => expect(host.querySelectorAll(".ws-change-row").length).toBe(1));
+    expect(changesCountStore.listed("demo")).toBe(1);
+
+    dispose?.();
+    dispose = undefined;
+    expect(changesCountStore.listed("demo")).toBeUndefined();
+  });
+
+  it("reports zero when the list is empty, so the badge cannot read 1 over \"No changes\"", async () => {
+    send.mockImplementationOnce(async () => ({ type: "workspace_changes", workspace: "demo", files: [] }) as never);
+    const host = mount();
+
+    await vi.waitFor(() => expect(host.textContent).toContain("No changes"));
+    expect(changesCountStore.listed("demo")).toBe(0);
+  });
+
   it("keeps the panel list-only", async () => {
     const host = mount();
 

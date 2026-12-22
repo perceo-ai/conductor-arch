@@ -9,28 +9,34 @@ struct ChangesPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SegmentedScope(
-                scope: store.scope,
+            SegmentedControl(
+                options: [(WorkspaceChangeScope.all, "All"), (.uncommitted, "Uncommitted")],
+                selection: store.scope,
                 select: { scope in Task { await store.setScope(scope) } })
                 .padding(.horizontal, Metrics.pageInset)
-                .padding(.vertical, 9)
+                .padding(.vertical, 10)
                 .background(palette.bg)
 
             ScrollView {
-                LazyVStack(spacing: 6) {
+                VStack(spacing: 14) {
                     if store.changesStale { StaleBanner(isDisconnected: store.isDisconnected, cause: store.changesError) }
-                    ForEach(store.files) { file in
-                        NavigationLink {
-                            DiffView(store: store, path: file.path)
-                        } label: {
-                            ChangedFileRow(file: file)
-                        }
-                        .buttonStyle(.plain)
-                    }
                     if !store.files.isEmpty {
+                        LazyVStack(spacing: 0) {
+                            ForEach(store.files) { file in
+                                NavigationLink {
+                                    DiffView(store: store, path: file.path)
+                                } label: {
+                                    ChangedFileRow(file: file)
+                                }
+                                .buttonStyle(RowButtonStyle())
+                                if file.id != store.files.last?.id {
+                                    RowDivider(leading: ChangedFileRow.textInset)
+                                }
+                            }
+                        }
+                        .rowGroup()
                         Button("Commit these changes") { committing = true }
-                            .buttonStyle(AccentButtonStyle())
-                            .padding(.top, 6)
+                            .buttonStyle(AccentButtonStyle(fillsWidth: true))
                     }
                 }
                 .padding(.horizontal, Metrics.pageInset)
@@ -63,52 +69,19 @@ struct ChangesPanel: View {
     }
 }
 
-/// The scope picker, in the app's own colours.
-///
-/// `.pickerStyle(.segmented)` cannot be tinted past its selected-capsule fill,
-/// and that capsule is the one thing on the screen that would still read as
-/// system grey.
-struct SegmentedScope: View {
-    @Environment(\.palette) private var palette
-    let scope: WorkspaceChangeScope
-    let select: (WorkspaceChangeScope) -> Void
-
-    var body: some View {
-        HStack(spacing: 5) {
-            ForEach([WorkspaceChangeScope.all, .uncommitted], id: \.self) { option in
-                let selected = scope == option
-                Button {
-                    select(option)
-                } label: {
-                    Text(option == .all ? "All" : "Uncommitted")
-                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? palette.accent : palette.textMuted)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(
-                            selected ? palette.accentWash : palette.surface,
-                            in: RoundedRectangle(cornerRadius: Metrics.radiusSmall, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Metrics.radiusSmall, style: .continuous)
-                                .strokeBorder(
-                                    selected ? palette.accentEdge : palette.border,
-                                    lineWidth: Metrics.hairline))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-}
-
 struct ChangedFileRow: View {
     @Environment(\.palette) private var palette
     let file: DiffFileSummary
 
+    private static let badgeWidth: CGFloat = 20
+    private static let badgeSpacing: CGFloat = 10
+    static let textInset = Metrics.rowInset + badgeWidth + badgeSpacing
+
     var body: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: Self.badgeSpacing) {
             Text(file.stateLabel)
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .frame(width: 20)
+                .font(Typeface.monoSmall.weight(.semibold))
+                .frame(width: Self.badgeWidth)
                 .foregroundStyle(file.untracked ? palette.diffAdd : palette.warning)
             VStack(alignment: .leading, spacing: 2) {
                 Text(file.fileName)
@@ -133,10 +106,9 @@ struct ChangedFileRow: View {
             }
         }
         .padding(.horizontal, Metrics.rowInset)
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .panel()
     }
 }
 
@@ -200,7 +172,7 @@ struct DiffView: View {
         switch kind {
         case .addition: palette.diffAdd
         case .deletion: palette.diffDelete
-        case .hunkHeader: palette.accent
+        case .hunkHeader: palette.textMuted
         case .fileHeader: palette.textMuted
         case .context: palette.codeText
         }
@@ -222,7 +194,7 @@ struct ChecksPanel: View {
     @State private var creatingPR = false
 
     var body: some View {
-        List {
+        ThemedList {
             if store.checksStale {
                 Section { StaleBanner(isDisconnected: store.isDisconnected, cause: store.checksError) }
             }
@@ -250,11 +222,11 @@ struct ChecksPanel: View {
                     if let unavailable = runs.unavailable {
                         // The reason is always on the daemon's machine — no gh,
                         // no auth, no remote — so show it rather than an empty list.
-                        Label(unavailable, systemImage: "exclamationmark.triangle")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                        Label(unavailable.trimmingCharacters(in: .whitespacesAndNewlines), systemImage: "exclamationmark.triangle")
+                            .font(Typeface.secondary)
+                            .foregroundStyle(palette.textMuted)
                     } else if runs.runs.isEmpty {
-                        Text("No runs for this branch").font(.footnote).foregroundStyle(.secondary)
+                        Text("No runs for this branch").font(Typeface.secondary).foregroundStyle(palette.textMuted)
                     } else {
                         ForEach(runs.runs) { run in
                             WorkflowRunRow(run: run)
@@ -292,7 +264,7 @@ struct ChecksPanel: View {
 
             if let output = store.actionOutput {
                 Section("Last action") {
-                    Text(output).font(.caption.monospaced()).textSelection(.enabled)
+                    Text(output).font(Typeface.monoSmall).textSelection(.enabled)
                 }
             }
             if let error = store.lastError {
@@ -347,7 +319,7 @@ struct TodosPanel: View {
     @State private var draft = ""
 
     var body: some View {
-        List {
+        ThemedList {
             if store.todosStale { StaleBanner(isDisconnected: store.isDisconnected, cause: store.todosError) }
             ForEach(store.todos) { todo in
                 HStack(alignment: .top, spacing: 8) {
@@ -380,9 +352,11 @@ struct TodosPanel: View {
         .refreshable { await store.refreshTodos() }
         .overlay {
             if store.todos.isEmpty {
+                // Clear: the "Add a todo" field is behind it.
                 EmptyStateView(
                     title: "No todos", systemImage: "checklist",
-                    detail: "Nothing is tracked against this workspace yet.")
+                    detail: "Nothing is tracked against this workspace yet.", fill: \.clear)
+                    .allowsHitTesting(false)
             }
         }
     }
@@ -396,14 +370,13 @@ struct CommitSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section {
                     TextField("Message", text: $message, axis: .vertical).lineLimit(2...6)
                 } footer: {
                     Text("Stages everything in the worktree, the same as the desktop's commit.")
                 }
             }
-            .archductorForm()
             .navigationTitle("Commit")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -435,7 +408,7 @@ struct CreatePullRequestSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 if loading {
                     HStack { ProgressView(); Text("Drafting from the workspace…") }
                 } else {
@@ -446,7 +419,6 @@ struct CreatePullRequestSheet: View {
                     Toggle("Draft pull request", isOn: $draft)
                 }
             }
-            .archductorForm()
             .navigationTitle("New pull request")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

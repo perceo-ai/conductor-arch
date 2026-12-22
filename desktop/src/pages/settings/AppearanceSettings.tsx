@@ -7,6 +7,7 @@ import {
   DEFAULT_APPEARANCE,
   hasInlineColorsTable,
   HEX_COLOR,
+  parseAppearance,
   type AppearanceColorKey,
 } from "@/store/appearance";
 import Icon from "@/components/Icon";
@@ -107,8 +108,11 @@ export default function AppearanceSettings() {
     write("customization.view.colors", "accent", "");
     write("customization.view", "accent_color", label);
   };
+  // The same rule the store applies, so the highlighted swatch is the accent
+  // that renders: the draft is the saved source, and the effective view's
+  // accent_color on an untouched profile is the daemon's built-in, not a pick.
   const pickedAccent = () =>
-    value("customization.view", "accent_color", DEFAULT_APPEARANCE.accentColor).trim().toLowerCase();
+    parseAppearance(settings()?.effective ?? "", draft()).accentColor.trim().toLowerCase();
   const colorValue = (key: AppearanceColorKey) =>
     value("customization.view.colors", key, DEFAULT_APPEARANCE.colors[key]);
   const setColor = (key: AppearanceColorKey, next: string) => {
