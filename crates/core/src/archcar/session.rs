@@ -1492,7 +1492,41 @@ fn bind_session_to_archductor(
         crate::archductors::ARCHDUCTOR_ENV.to_owned(),
         OsString::from(archductor.id.to_string()),
     ));
+    // The `archductor` CLI is an Archductor's fallback to its MCP tools, so it
+    // must resolve in the agent's shell even when the app was installed
+    // without putting it on the user's PATH.
+    match crate::mcp::resolve_archductor_cli() {
+        Ok(cli) => {
+            if let Some(dir) = cli.parent() {
+                prepend_to_path(launch, dir);
+            }
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "an Archductor session starts without the archductor CLI on PATH")
+        }
+    }
     Ok(())
+}
+
+/// Put `dir` first on the launch's `PATH`, starting from the `PATH` the launch
+/// already sets, else the daemon's own. A directory already present moves to
+/// the front rather than appearing twice.
+fn prepend_to_path(launch: &mut SessionLaunch, dir: &std::path::Path) {
+    let current = launch
+        .env
+        .iter()
+        .rev()
+        .find(|(key, _)| key == "PATH")
+        .map(|(_, value)| value.clone())
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    let mut entries = vec![dir.to_path_buf()];
+    entries.extend(std::env::split_paths(&current).filter(|entry| entry != dir));
+    let Ok(joined) = std::env::join_paths(entries) else {
+        return;
+    };
+    launch.env.retain(|(key, _)| key != "PATH");
+    launch.env.push(("PATH".to_owned(), joined));
 }
 
 /// Tell everything downstream of this process — including an MCP server the
@@ -6043,6 +6077,38 @@ mod tests {
         bind_session_to_archductor(&store, &mut plain, archductor.thread_id + 1000).unwrap_or(());
         assert_eq!(plain.cwd, PathBuf::from("/elsewhere"));
         assert!(plain.env.is_empty());
+    }
+
+    #[test]
+    fn the_cli_directory_goes_first_on_an_archductor_path() {
+        let mut launch = SessionLaunch {
+            kind: SessionKind::CODEX,
+            program: PathBuf::from("codex"),
+            args: Vec::new(),
+            cwd: PathBuf::from("/tmp"),
+            env: vec![(
+                "PATH".to_owned(),
+                std::env::join_paths(["/usr/bin", "/opt/archductor/bin", "/bin"]).unwrap(),
+            )],
+            harness_metadata: None,
+            session_resume_id: None,
+        };
+        prepend_to_path(&mut launch, std::path::Path::new("/opt/archductor/bin"));
+        let paths: Vec<_> = launch.env.iter().filter(|(key, _)| key == "PATH").collect();
+        assert_eq!(paths.len(), 1, "one PATH, not two");
+        let entries: Vec<PathBuf> = std::env::split_paths(&paths[0].1).collect();
+        assert_eq!(
+            entries,
+            ["/opt/archductor/bin", "/usr/bin", "/bin"]
+                .map(PathBuf::from)
+                .to_vec()
+        );
+
+        // With no PATH of its own, the launch starts from the daemon's.
+        launch.env.clear();
+        prepend_to_path(&mut launch, std::path::Path::new("/opt/archductor/bin"));
+        let path = launch.env_value("PATH").unwrap().to_owned();
+        assert!(path.starts_with("/opt/archductor/bin"), "{path}");
     }
 
     /// A completion must be able to say how long its own turn ran, including

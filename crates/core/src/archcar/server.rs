@@ -1404,8 +1404,60 @@ fn spawn_chat_projection_backfill(state: &Arc<Mutex<ServerState>>) {
         });
 }
 
+/// The hidden Archductor home is not a workspace anyone manages: renaming,
+/// archiving, deleting or adding chats to it would strand every Archductor,
+/// and closing, reopening or renaming one of its chats by thread id would
+/// break that Archductor behind its own back (they have their own
+/// rename/delete requests). Archductors are full managers of real workspaces,
+/// so this is the one place their reach is fenced, whichever client sends the
+/// request. Prompts to an Archductor's chat stay allowed: that is how people
+/// talk to it.
+fn refuse_archductor_home(
+    request: &ArchcarRequest,
+    state: &Arc<Mutex<ServerState>>,
+) -> Option<String> {
+    let refusal = |what: String| {
+        Some(format!(
+            "{what} holds an Archductor and cannot be changed this way; use the archductor \
+             commands instead"
+        ))
+    };
+    let thread_id = match request {
+        ArchcarRequest::ArchiveWorkspace { workspace, .. }
+        | ArchcarRequest::RestoreWorkspace { workspace }
+        | ArchcarRequest::RenameWorkspace { workspace, .. }
+        | ArchcarRequest::DeleteWorkspace { workspace, .. }
+        | ArchcarRequest::DuplicateWorkspace { workspace, .. }
+        | ArchcarRequest::CreateChatThread { workspace, .. }
+        | ArchcarRequest::ApplyAgentContext { workspace, .. }
+            if crate::archductors::is_home_workspace(workspace) =>
+        {
+            return refusal(format!("`{workspace}`"));
+        }
+        ArchcarRequest::CloseChatThread { thread_id }
+        | ArchcarRequest::ReopenChatThread { thread_id }
+        | ArchcarRequest::ApplyAgentContext {
+            thread_id: Some(thread_id),
+            ..
+        } => *thread_id,
+        _ => return None,
+    };
+    let db_path = state.lock().unwrap().db_path.clone();
+    let in_home = WorkspaceStore::open_app(&db_path)
+        .and_then(|store| store.thread_in_archductor_home(thread_id))
+        .unwrap_or(false);
+    if in_home {
+        refusal(format!("chat {thread_id}"))
+    } else {
+        None
+    }
+}
+
 fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) -> ArchcarResponse {
     let _in_flight = InFlight::enter();
+    if let Some(message) = refuse_archductor_home(&request, state) {
+        return ArchcarResponse::Error { message };
+    }
     let mutating = archcar_request_is_mutating(&request);
     if mutating && state.lock().unwrap().shutting_down {
         return ArchcarResponse::Error {
@@ -4567,6 +4619,14 @@ fn apply_agent_context(
         // Resolve the id first: applying the metadata can rename the workspace
         // out from under the name the caller used.
         let workspace_id = store.get_by_name(workspace)?.id;
+        // The chat must be one of this workspace's: otherwise a caller naming
+        // one workspace could rename a chat (or an Archductor) in another.
+        if let Some(thread_id) = thread_id {
+            anyhow::ensure!(
+                store.get_chat_thread_record(thread_id)?.workspace_id == workspace_id,
+                "chat {thread_id} is not in workspace `{workspace}`"
+            );
+        }
         store.apply_agent_context_metadata(workspace, thread_id, directive)?;
         store.workspace_name_by_id(workspace_id)
     });
@@ -14106,6 +14166,122 @@ default = true
         assert!(repositories.iter().all(|r| r.name == "demo"));
         assert!(workspaces.iter().all(|w| w.name == "berlin"));
         assert!(!chat_threads.contains_key(crate::archductors::HOME_WORKSPACE));
+
+        // Archductors manage real workspaces; the hidden home is off limits
+        // to every client, so nothing can strand them.
+        let home = crate::archductors::HOME_WORKSPACE.to_owned();
+        for request in [
+            ArchcarRequest::RenameWorkspace {
+                workspace: home.clone(),
+                new_name: "mine".to_owned(),
+            },
+            ArchcarRequest::ArchiveWorkspace {
+                workspace: home.clone(),
+                remove_worktree: false,
+            },
+            ArchcarRequest::DeleteWorkspace {
+                workspace: home.clone(),
+                remove_worktree: true,
+                delete_branch: true,
+            },
+            ArchcarRequest::CreateChatThread {
+                workspace: home.clone(),
+                provider: "claude".to_owned(),
+                title: "New chat".to_owned(),
+            },
+        ] {
+            let response = dispatch_request(request.clone(), &state);
+            assert!(
+                matches!(&response, ArchcarResponse::Error { message } if message.contains("archductor commands")),
+                "{request:?} got {response:?}"
+            );
+        }
+        // Nor can an Archductor's own chat be closed or renamed by thread id,
+        // not even by naming some other workspace.
+        for request in [
+            ArchcarRequest::CloseChatThread {
+                thread_id: archductor.thread_id,
+            },
+            ArchcarRequest::ApplyAgentContext {
+                workspace: "berlin".to_owned(),
+                thread_id: Some(archductor.thread_id),
+                workspace_name: None,
+                branch_name: None,
+                chat_title: Some("Hijacked".to_owned()),
+                summary: None,
+                chat_summary: None,
+            },
+        ] {
+            let response = dispatch_request(request.clone(), &state);
+            assert!(
+                matches!(&response, ArchcarResponse::Error { message } if message.contains("archductor commands")),
+                "{request:?} got {response:?}"
+            );
+        }
+        // A chat is renamed only through the workspace it belongs to.
+        let ArchcarResponse::ChatThreadCreated { thread } = dispatch_request(
+            ArchcarRequest::CreateChatThread {
+                workspace: "berlin".to_owned(),
+                provider: "codex".to_owned(),
+                title: "New chat".to_owned(),
+            },
+            &state,
+        ) else {
+            panic!("could not open a chat in berlin");
+        };
+        dispatch_request(
+            ArchcarRequest::CreateWorkspace {
+                repository: "demo".to_owned(),
+                name: "tokyo".to_owned(),
+                branch: "tokyo".to_owned(),
+                base_ref: None,
+            },
+            &state,
+        );
+        let rename_in = |workspace: &str| {
+            dispatch_request(
+                ArchcarRequest::ApplyAgentContext {
+                    workspace: workspace.to_owned(),
+                    thread_id: Some(thread.id),
+                    workspace_name: None,
+                    branch_name: None,
+                    chat_title: Some("Fix Login".to_owned()),
+                    summary: None,
+                    chat_summary: None,
+                },
+                &state,
+            )
+        };
+        assert!(
+            matches!(rename_in("tokyo"), ArchcarResponse::Error { message } if message.contains("not in workspace")),
+        );
+        assert!(matches!(
+            rename_in("berlin"),
+            ArchcarResponse::WorkspaceUpdated { .. }
+        ));
+
+        // Real workspaces are still the manager's to change.
+        assert!(matches!(
+            dispatch_request(
+                ArchcarRequest::RenameWorkspace {
+                    workspace: "berlin".to_owned(),
+                    new_name: "berlin-2".to_owned(),
+                },
+                &state,
+            ),
+            ArchcarResponse::WorkspaceUpdated { .. }
+        ));
+        dispatch_request(
+            ArchcarRequest::RenameWorkspace {
+                workspace: "berlin-2".to_owned(),
+                new_name: "berlin".to_owned(),
+            },
+            &state,
+        );
+        assert!(WorkspaceStore::open_app(&db_path)
+            .unwrap()
+            .get_workspace_record_by_name(crate::archductors::HOME_WORKSPACE)
+            .is_ok());
 
         let paused = dispatch_request(
             ArchcarRequest::SetArchductorWatchPaused {

@@ -71,19 +71,28 @@ It runs in its own folder under the data directory
 folder holds `AGENTS.md` and `CLAUDE.md` with its role and current targets,
 rewritten whenever they change, so every provider reads them.
 
-Its tools are the `archductor` CLI in its shell (`status`, `archcar
-attention`, `chat <workspace> --thread <id> --tail 3`, `session send …`) and,
-when the `archductor` MCP server is registered, a dedicated **archductor
-profile**: `list_workspaces`, `list_sessions`, `list_attention`, `read_chat`,
-`send_prompt`, `get_summary`, `get_context_briefing`, `list_tasks`,
-`my_targets`. That profile has no tool that creates or archives workspaces,
-pushes, or opens or merges pull requests.
+An Archductor is a full manager. Its main tools come from the `archductor` MCP
+server, which serves a dedicated **archductor profile** in its session. The
+tools call the same daemon requests the CLI and desktop app use:
 
-**Hands-off rules are instructions, not enforcement.** Its role tells it to
-drive existing work to completion and not to start new work, create
-workspaces, open or merge PRs, push, or archive unless you ask in its chat. Its
-shell can still run any `archductor` command, so these rules hold only as well
-as the agent follows them.
+| Area | Tools |
+|---|---|
+| Read | `list_workspaces`, `list_repositories`, `list_sessions`, `list_attention`, `read_chat`, `get_summary`, `get_context_briefing`, `list_tasks`, `my_targets` |
+| Workspaces | `create_workspace`, `rename_workspace`, `archive_workspace`, `restore_workspace`, `delete_workspace` (removes the worktree and branch unless `keep_worktree`/`keep_branch`) |
+| Chats | `create_chat`, `rename_chat`, `archive_chat`, `reopen_chat` |
+| Sessions | `start_session`, `stop_session`, `interrupt_turn` (by `thread_id` or `session_id`), `send_prompt` |
+
+Archductor has no permanent chat delete, so `archive_chat` is the way to remove
+a chat; it can be reopened. As a fallback, the `archductor` CLI is on the
+agent's `PATH` (the daemon puts the CLI's directory first), so `archductor
+status`, `archductor workspace …`, `archductor archcar create-chat|close-chat|kill
+…` and `archductor session send …` work from its shell too.
+
+Its role prompt asks only one thing beyond doing the job: don't push branches
+or open or merge pull requests unless you ask. That is an instruction, not
+enforcement. The one hard limit is the hidden home workspace that holds the
+Archductors' own chats: the daemon refuses to rename, archive, delete or add
+chats to it, whichever client asks.
 
 ## Talk to it
 

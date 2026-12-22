@@ -42,9 +42,9 @@ pub enum McpProfile {
     /// current. Deliberately small — every tool costs budget on every turn of
     /// every session, and this server is registered device-wide.
     Session,
-    /// An Archductor's session: read state across workspaces, read chats, and
-    /// message the chats it watches. Nothing that creates, archives, opens a
-    /// pull request or merges. Chosen automatically for a session that carries
+    /// An Archductor's session: a full manager of workspaces, chats and their
+    /// sessions (see [`ARCHDUCTOR_PROFILE_TOOLS`]). Chosen automatically for a
+    /// session that carries
     /// [`crate::archductors::ARCHDUCTOR_ENV`], whatever profile is registered.
     Archductor,
 }
@@ -70,19 +70,35 @@ impl McpProfile {
     }
 }
 
-/// What an Archductor's agent can call: look across workspaces, read a chat,
-/// and send a monitored chat a message. Deliberately no tool that creates,
-/// archives, pushes, opens or merges anything.
-pub const ARCHDUCTOR_PROFILE_TOOLS: [&str; 9] = [
+/// What an Archductor's agent can call: it is a full manager. It reads state
+/// across workspaces and chats, creates, renames, archives, restores and
+/// deletes workspaces, opens, renames, archives and reopens chats, starts and
+/// stops their sessions, and sends prompts. These are the same daemon RPCs
+/// the CLI and the desktop app use. Pull-request and push tools stay out; the
+/// role prompt says to leave those to the person unless asked.
+pub const ARCHDUCTOR_PROFILE_TOOLS: [&str; 22] = [
     "list_workspaces",
+    "list_repositories",
     "list_sessions",
     "list_attention",
     "read_chat",
-    "send_prompt",
     "get_summary",
     "get_context_briefing",
     "list_tasks",
     "my_targets",
+    "create_workspace",
+    "rename_workspace",
+    "archive_workspace",
+    "restore_workspace",
+    "delete_workspace",
+    "create_chat",
+    "rename_chat",
+    "archive_chat",
+    "reopen_chat",
+    "start_session",
+    "stop_session",
+    "interrupt_turn",
+    "send_prompt",
 ];
 
 /// The session profile's tool set: name things, keep the handoff summary
@@ -267,6 +283,198 @@ pub fn tools() -> Vec<ToolSpec> {
                 Ok(ArchcarRequest::ArchiveWorkspace {
                     workspace: string_arg(args, "workspace")?,
                     remove_worktree: false,
+                })
+            },
+        },
+        ToolSpec {
+            name: "restore_workspace",
+            description: "Bring an archived workspace back into the active list.",
+            schema: workspace_schema,
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::RestoreWorkspace {
+                    workspace: string_arg(args, "workspace")?,
+                })
+            },
+        },
+        ToolSpec {
+            name: "rename_workspace",
+            description: "Rename a workspace (its display name; the branch keeps its name).",
+            schema: || {
+                object(
+                    json!({
+                        "workspace": {"type": "string"},
+                        "new_name": {"type": "string"},
+                    }),
+                    &["workspace", "new_name"],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::RenameWorkspace {
+                    workspace: string_arg(args, "workspace")?,
+                    new_name: string_arg(args, "new_name")?,
+                })
+            },
+        },
+        ToolSpec {
+            name: "delete_workspace",
+            description: "Delete a workspace record. Like `archductor workspace delete`, it \
+                          removes the worktree (uncommitted changes included) and deletes the \
+                          local branch unless `keep_worktree` / `keep_branch` is set.",
+            schema: || {
+                object(
+                    json!({
+                        "workspace": {"type": "string"},
+                        "keep_worktree": {"type": "boolean"},
+                        "keep_branch": {"type": "boolean"},
+                    }),
+                    &["workspace"],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::DeleteWorkspace {
+                    workspace: string_arg(args, "workspace")?,
+                    remove_worktree: !bool_arg(args, "keep_worktree", false),
+                    delete_branch: !bool_arg(args, "keep_branch", false),
+                })
+            },
+        },
+        ToolSpec {
+            name: "create_chat",
+            description: "Open a new chat in a workspace under a provider (claude, codex, or \
+                          any managed provider). It starts its agent on the first prompt.",
+            schema: || {
+                object(
+                    json!({
+                        "workspace": {"type": "string"},
+                        "provider": {"type": "string"},
+                        "title": {"type": "string"},
+                    }),
+                    &["workspace", "provider"],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::CreateChatThread {
+                    workspace: string_arg(args, "workspace")?,
+                    provider: string_arg(args, "provider")?,
+                    title: optional_string(args, "title").unwrap_or_else(|| "New chat".to_owned()),
+                })
+            },
+        },
+        ToolSpec {
+            name: "rename_chat",
+            description: "Rename a chat in a workspace.",
+            schema: || {
+                object(
+                    json!({
+                        "workspace": {"type": "string"},
+                        "thread_id": {"type": "integer"},
+                        "title": {"type": "string"},
+                    }),
+                    &["workspace", "thread_id", "title"],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::ApplyAgentContext {
+                    workspace: string_arg(args, "workspace")?,
+                    thread_id: Some(i64_arg(args, "thread_id")?),
+                    workspace_name: None,
+                    branch_name: None,
+                    chat_title: Some(string_arg(args, "title")?),
+                    summary: None,
+                    chat_summary: None,
+                })
+            },
+        },
+        ToolSpec {
+            name: "archive_chat",
+            description: "Close (archive) a chat: it leaves the workspace's chat strip and can \
+                          be reopened. Archductor has no permanent chat delete; this is it. \
+                          Stop its session first if one is running.",
+            schema: || object(json!({"thread_id": {"type": "integer"}}), &["thread_id"]),
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::CloseChatThread {
+                    thread_id: i64_arg(args, "thread_id")?,
+                })
+            },
+        },
+        ToolSpec {
+            name: "reopen_chat",
+            description: "Reopen an archived chat.",
+            schema: || object(json!({"thread_id": {"type": "integer"}}), &["thread_id"]),
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::ReopenChatThread {
+                    thread_id: i64_arg(args, "thread_id")?,
+                })
+            },
+        },
+        ToolSpec {
+            name: "start_session",
+            description: "Start (or reuse) the agent session for a chat. `provider` must be \
+                          the chat's provider.",
+            schema: || {
+                object(
+                    json!({
+                        "workspace": {"type": "string"},
+                        "thread_id": {"type": "integer"},
+                        "provider": {"type": "string"},
+                    }),
+                    &["workspace", "thread_id", "provider"],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::EnsureChatThreadSession {
+                    workspace: string_arg(args, "workspace")?,
+                    thread_id: i64_arg(args, "thread_id")?,
+                    kind: crate::workspace::SessionKind::new(&string_arg(args, "provider")?),
+                    harness: None,
+                })
+            },
+        },
+        ToolSpec {
+            name: "stop_session",
+            description: "Stop an agent session and its process tree. Pass the chat's \
+                          `thread_id` (its live session is looked up) or a `session_id`.",
+            schema: || {
+                object(
+                    json!({
+                        "thread_id": {"type": "integer"},
+                        "session_id": {"type": "integer"},
+                    }),
+                    &[],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::KillSession {
+                    session_id: i64_arg(args, "session_id")?,
+                })
+            },
+        },
+        ToolSpec {
+            name: "interrupt_turn",
+            description: "Cancel the turn a chat's session is running without ending the \
+                          session. Pass the chat's `thread_id` or a `session_id`.",
+            schema: || {
+                object(
+                    json!({
+                        "thread_id": {"type": "integer"},
+                        "session_id": {"type": "integer"},
+                    }),
+                    &[],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::InterruptTurn {
+                    session_id: i64_arg(args, "session_id")?,
                 })
             },
         },
@@ -463,7 +671,7 @@ pub fn tools() -> Vec<ToolSpec> {
                     json!({
                         "thread_id": {"type": "integer"},
                         "prompt": {"type": "string"},
-                        "session_kind": {"type": "string", "enum": ["codex", "claude", "shell"]},
+                        "session_kind": {"type": "string", "description": "The chat's provider: codex, claude, or any managed provider key."},
                     }),
                     &["thread_id", "prompt"],
                 )
@@ -476,9 +684,10 @@ pub fn tools() -> Vec<ToolSpec> {
                     input: prompt.clone(),
                     visible_input: Some(prompt),
                     kind: crate::archcar::protocol::ArchcarInputKind::User,
-                    session_kind: match optional_string(args, "session_kind").as_deref() {
-                        Some("claude") => crate::workspace::SessionKind::CLAUDE,
-                        Some("shell") => crate::workspace::SessionKind::SHELL,
+                    session_kind: match optional_string(args, "session_kind") {
+                        Some(kind) if !kind.trim().is_empty() => {
+                            crate::workspace::SessionKind::new(kind.trim())
+                        }
                         _ => crate::workspace::SessionKind::CODEX,
                     },
                     verbatim: false,
@@ -1066,6 +1275,25 @@ fn default_thread_id() -> Option<i64> {
 /// The full profile keeps caller-supplied identities: it is the surface an
 /// external client (or another machine) drives across every workspace. Both
 /// profiles fill in what the caller omitted.
+/// The live session running a chat, the way the CLI finds it: the chat
+/// snapshot is the one request that maps a thread to its session.
+fn live_session_for_thread(client: &ArchcarClient, thread_id: i64) -> Result<i64> {
+    match client.send(ArchcarRequest::GetChatSnapshot {
+        thread_id,
+        include_provider_events: Some(false),
+    })? {
+        ArchcarResponse::ChatSnapshot { snapshot } => snapshot
+            .live_session
+            .map(|live| live.session_id)
+            .with_context(|| format!("chat {thread_id} has no running session")),
+        ArchcarResponse::Error { message } => anyhow::bail!("{message}"),
+        other => anyhow::bail!(
+            "unexpected response reading chat {thread_id}: {}",
+            crate::archcar::protocol::archcar_response_summary(&other)
+        ),
+    }
+}
+
 fn bind_session_arguments(
     client: &ArchcarClient,
     tool: &ToolSpec,
@@ -1083,6 +1311,16 @@ fn bind_session_arguments(
     let Some(object) = args.as_object_mut() else {
         return Ok(args);
     };
+
+    // Session tools take a chat's thread id as well as a session id: chats
+    // are what every listing names, and only the daemon knows which session
+    // runs one right now.
+    if accepts("session_id") && accepts("thread_id") && object.get("session_id").is_none() {
+        if let Some(thread_id) = object.get("thread_id").and_then(Value::as_i64) {
+            let session_id = live_session_for_thread(client, thread_id)?;
+            object.insert("session_id".to_owned(), Value::from(session_id));
+        }
+    }
 
     // An Archductor acts on other chats and workspaces, so its own (the
     // hidden home and its own thread) are never filled in for it. Only its
@@ -1299,7 +1537,7 @@ mod tests {
     }
 
     #[test]
-    fn the_archductor_profile_watches_and_messages_but_never_creates_or_ships() {
+    fn the_archductor_profile_is_a_full_manager_but_does_not_ship() {
         let tools = tools();
         let names: Vec<&str> = tools
             .iter()
@@ -1308,18 +1546,257 @@ mod tests {
             .collect();
         // Every name in the list is a real tool.
         assert_eq!(names.len(), ARCHDUCTOR_PROFILE_TOOLS.len(), "{names:?}");
-        for wanted in ["list_attention", "read_chat", "send_prompt", "my_targets"] {
+        for wanted in [
+            "list_attention",
+            "read_chat",
+            "send_prompt",
+            "my_targets",
+            "create_workspace",
+            "rename_workspace",
+            "archive_workspace",
+            "restore_workspace",
+            "delete_workspace",
+            "create_chat",
+            "rename_chat",
+            "archive_chat",
+            "reopen_chat",
+            "start_session",
+            "stop_session",
+            "interrupt_turn",
+        ] {
             assert!(names.contains(&wanted), "{wanted} missing from {names:?}");
         }
         for refused in [
-            "create_workspace",
-            "archive_workspace",
             "create_pull_request",
+            "draft_pull_request",
             "start_background_task",
             "set_workspace_context",
+            "save_summary",
         ] {
             assert!(!names.contains(&refused), "{refused} must not be offered");
         }
+        // The full surface carries every manager tool too.
+        for name in &names {
+            assert!(
+                McpProfile::Full.includes(tools.iter().find(|tool| tool.name == *name).unwrap()),
+                "{name}"
+            );
+        }
+    }
+
+    /// Each manager tool sends the same daemon request the CLI sends for the
+    /// same action.
+    #[test]
+    fn the_manager_tools_send_the_cli_requests() {
+        let tools = tools();
+        let build = |name: &str, args: Value| {
+            let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+            (tool.build)(&args).unwrap()
+        };
+        assert_eq!(
+            build(
+                "rename_workspace",
+                json!({"workspace": "berlin", "new_name": "paris"})
+            ),
+            ArchcarRequest::RenameWorkspace {
+                workspace: "berlin".into(),
+                new_name: "paris".into(),
+            }
+        );
+        assert_eq!(
+            build("restore_workspace", json!({"workspace": "berlin"})),
+            ArchcarRequest::RestoreWorkspace {
+                workspace: "berlin".into()
+            }
+        );
+        // `archductor workspace delete` removes the worktree and the branch
+        // unless told to keep them; the tool defaults the same way.
+        assert_eq!(
+            build("delete_workspace", json!({"workspace": "berlin"})),
+            ArchcarRequest::DeleteWorkspace {
+                workspace: "berlin".into(),
+                remove_worktree: true,
+                delete_branch: true,
+            }
+        );
+        assert_eq!(
+            build(
+                "delete_workspace",
+                json!({"workspace": "berlin", "keep_worktree": true, "keep_branch": true})
+            ),
+            ArchcarRequest::DeleteWorkspace {
+                workspace: "berlin".into(),
+                remove_worktree: false,
+                delete_branch: false,
+            }
+        );
+        assert_eq!(
+            build(
+                "create_chat",
+                json!({"workspace": "berlin", "provider": "gemini"})
+            ),
+            ArchcarRequest::CreateChatThread {
+                workspace: "berlin".into(),
+                provider: "gemini".into(),
+                title: "New chat".into(),
+            }
+        );
+        assert_eq!(
+            build(
+                "rename_chat",
+                json!({"workspace": "berlin", "thread_id": 7, "title": "Fix login"})
+            ),
+            ArchcarRequest::ApplyAgentContext {
+                workspace: "berlin".into(),
+                thread_id: Some(7),
+                workspace_name: None,
+                branch_name: None,
+                chat_title: Some("Fix login".into()),
+                summary: None,
+                chat_summary: None,
+            }
+        );
+        assert_eq!(
+            build("archive_chat", json!({"thread_id": 7})),
+            ArchcarRequest::CloseChatThread { thread_id: 7 }
+        );
+        assert_eq!(
+            build("reopen_chat", json!({"thread_id": 7})),
+            ArchcarRequest::ReopenChatThread { thread_id: 7 }
+        );
+        assert_eq!(
+            build(
+                "start_session",
+                json!({"workspace": "berlin", "thread_id": 7, "provider": "claude"})
+            ),
+            ArchcarRequest::EnsureChatThreadSession {
+                workspace: "berlin".into(),
+                thread_id: 7,
+                kind: crate::workspace::SessionKind::CLAUDE,
+                harness: None,
+            }
+        );
+        assert_eq!(
+            build("stop_session", json!({"session_id": 31})),
+            ArchcarRequest::KillSession { session_id: 31 }
+        );
+        assert_eq!(
+            build("interrupt_turn", json!({"session_id": 31})),
+            ArchcarRequest::InterruptTurn { session_id: 31 }
+        );
+        // send_prompt reaches any managed provider, not only codex and claude.
+        match build(
+            "send_prompt",
+            json!({"thread_id": 7, "prompt": "go on", "session_kind": "gemini"}),
+        ) {
+            ArchcarRequest::QueueChatInput { session_kind, .. } => {
+                assert_eq!(session_kind, crate::workspace::SessionKind::new("gemini"))
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    /// A daemon that answers exactly one request over the remote transport.
+    fn one_shot_daemon(reply: Value) -> (String, std::thread::JoinHandle<ArchcarRequest>) {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let handle = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut token = String::new();
+            reader.read_line(&mut token).unwrap();
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let request: crate::archcar::protocol::RpcEnvelope<ArchcarRequest> =
+                serde_json::from_str(&line).unwrap();
+            let mut writer = stream;
+            let envelope = json!({"id": request.id, "payload": reply});
+            writer
+                .write_all(format!("{envelope}\n").as_bytes())
+                .unwrap();
+            request.payload
+        });
+        (address, handle)
+    }
+
+    fn snapshot_reply(live_session: Option<Value>) -> Value {
+        let mut snapshot = json!({
+            "thread_id": 7,
+            "messages": [],
+            "events": [],
+            "provider_events": [],
+            "queued_inputs": [],
+        });
+        if let Some(live) = live_session {
+            snapshot["live_session"] = live;
+        }
+        json!({"type": "chat_snapshot", "snapshot": snapshot})
+    }
+
+    #[test]
+    fn stopping_a_chat_finds_the_session_running_it() {
+        let (address, daemon) = one_shot_daemon(snapshot_reply(Some(json!({
+            "session_id": 31,
+            "status": "running",
+            "runtime_state": "running",
+            "ready": true,
+        }))));
+        let client = ArchcarClient::remote(address, "token");
+        let tools = tools();
+        let stop = tools
+            .iter()
+            .find(|tool| tool.name == "stop_session")
+            .unwrap();
+        let bound = bind_session_arguments(
+            &client,
+            stop,
+            &json!({"thread_id": 7}),
+            McpProfile::Archductor,
+        )
+        .unwrap();
+        assert_eq!(bound["session_id"], 31);
+        assert_eq!(
+            (stop.build)(&bound).unwrap(),
+            ArchcarRequest::KillSession { session_id: 31 }
+        );
+        assert_eq!(
+            daemon.join().unwrap(),
+            ArchcarRequest::GetChatSnapshot {
+                thread_id: 7,
+                include_provider_events: Some(false),
+            }
+        );
+    }
+
+    #[test]
+    fn stopping_a_chat_with_no_session_says_so() {
+        let (address, daemon) = one_shot_daemon(snapshot_reply(None));
+        let client = ArchcarClient::remote(address, "token");
+        let tools = tools();
+        let interrupt = tools
+            .iter()
+            .find(|tool| tool.name == "interrupt_turn")
+            .unwrap();
+        let err = bind_session_arguments(
+            &client,
+            interrupt,
+            &json!({"thread_id": 7}),
+            McpProfile::Archductor,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("no running session"), "{err}");
+        daemon.join().unwrap();
+        // An explicit session id needs no lookup at all.
+        let offline = ArchcarClient::remote("127.0.0.1:1", "unused");
+        let bound = bind_session_arguments(
+            &offline,
+            interrupt,
+            &json!({"session_id": 31, "thread_id": 7}),
+            McpProfile::Archductor,
+        )
+        .unwrap();
+        assert_eq!(bound["session_id"], 31);
     }
 
     #[test]

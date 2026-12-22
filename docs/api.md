@@ -208,9 +208,14 @@ daemon. `--read-only` hides every mutating tool. Tool names and schemas live
 in `crates/core/src/mcp_server.rs`.
 
 Profiles: `full` (everything), `session` (what an in-workspace agent needs to
-keep its own context current), and `archductor` (read state across
-workspaces, `read_chat`, `list_attention`, `send_prompt`, `my_targets`; nothing
-that creates, archives, pushes, opens or merges). A server started as
+keep its own context current), and `archductor` (a full manager: read state
+across workspaces and chats; create, rename, archive, restore and delete
+workspaces; create, rename, archive and reopen chats; start and stop sessions,
+interrupt turns, send prompts; `my_targets`. No pull-request or push tools).
+`stop_session` and `interrupt_turn` take a chat's `thread_id` and look up its
+live session, or an explicit `session_id`. The daemon refuses workspace
+lifecycle requests and new chats aimed at the hidden `@archductors` home,
+whoever sends them. A server started as
 `session` inside an Archductor's agent (its environment carries
 `ARCHDUCTOR_ARCHDUCTOR_ID`) serves the `archductor` profile instead.
 

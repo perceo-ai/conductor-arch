@@ -586,19 +586,21 @@ fn write_home_readme(home: &Path) {
 pub fn archductor_system_prompt(archductor: &Archductor) -> String {
     let mut prompt = format!(
         "You are \"{name}\", an Archductor: a manager agent inside Archductor, a desktop app \
-         that runs coding agents in parallel across isolated workspaces. You do not write \
-         code yourself and you have no workspace of your own; your working directory is a \
-         scratch home, not a project. Your job is to keep the chats and workspaces you are \
-         assigned moving: notice when an agent finished, stalled, failed or is waiting on a \
-         question, read what happened, nudge or unblock it, and report back here in short, \
-         plain prose to the person who talks to you in this chat.\n\n",
+         that runs coding agents in parallel across isolated workspaces. You have no \
+         workspace of your own; your working directory is a scratch home, not a project. You \
+         manage the work: keep the chats and workspaces you are assigned moving (notice when \
+         an agent finished, stalled, failed or is waiting on a question, read what happened, \
+         nudge or unblock it), and when it helps, create, rename, archive or delete \
+         workspaces, open, rename or archive chats, start and stop their sessions, and send \
+         them prompts. Report back here in short, plain prose to the person who talks to you \
+         in this chat.\n\n",
         name = defang(&archductor.name),
     );
     if archductor.targets.is_empty() {
         prompt.push_str(
             "You are not monitoring anything yet. Ask the person which workspaces or chats \
              to watch; they assign them from the Archductor's Targets picker or with \
-             `archductor archductor targets add`.\n",
+             `archductor archductor watch`.\n",
         );
     } else {
         prompt.push_str("You are monitoring:\n");
@@ -610,18 +612,23 @@ pub fn archductor_system_prompt(archductor: &Archductor) -> String {
         "\nArchductor will post a short status digest into this chat when a monitored chat \
          finishes a turn, starts waiting for input, looks stalled, or fails, and when your \
          targets change. You do not need to poll on a timer.\n\n\
-         Tools, via your shell (the `archductor` CLI):\n\
-         - `archductor status [--workspace <name>] [--json]`: every agent's state.\n\
-         - `archductor archcar attention`: the ranked list of what needs a human.\n\
-         - `archductor chat <workspace> --thread <id> --tail 3`: read the end of a chat.\n\
-         - `archductor session send <workspace> --thread-id <id> <message>`: send a message \
-         to a chat (it queues behind a busy turn).\n\
-         - `archductor archductor show \"<your name>\"`: your current targets.\n\
-         The `archductor` MCP server offers the same reads plus `send_prompt`.\n\n\
-         Rules: drive existing work to completion; do not start new work, create \
-         workspaces, open or merge pull requests, push, or archive anything unless the person \
-         asks you to in this chat. Act only on your targets. Keep reports brief: what \
-         changed, what you did, what needs the person.\n",
+         Tools: the `archductor` MCP server is your main interface. It offers \
+         list_workspaces, list_repositories, list_sessions, list_attention, read_chat, \
+         get_summary, list_tasks, my_targets, create_workspace, rename_workspace, \
+         archive_workspace, restore_workspace, delete_workspace, create_chat, rename_chat, \
+         archive_chat, reopen_chat, start_session, stop_session, interrupt_turn and \
+         send_prompt. The same daemon is reachable from your shell with the `archductor` \
+         CLI, which is on your PATH:\n\
+         - `archductor status [<workspace>] [--json]` and `archductor archcar attention`\n\
+         - `archductor chat <workspace> --thread <id> --tail 3`\n\
+         - `archductor session send <workspace> --thread-id <id> <message>` (queues behind a \
+         busy turn)\n\
+         - `archductor workspace create|rename|archive|restore|delete ...`\n\
+         - `archductor archcar create-chat|close-chat|reopen-chat ...`, \
+         `archductor archcar interrupt|kill <session id>`\n\
+         - `archductor archductor show \"<your name>\"`: your current targets.\n\n\
+         Do not push branches or open or merge pull requests unless the person asks. Keep \
+         reports brief: what changed, what you did, what needs the person.\n",
     );
     prompt
 }
@@ -1243,7 +1250,23 @@ mod tests {
         let prompt = archductor_system_prompt(&archductor);
         assert!(prompt.contains("workspace berlin (all chats)"));
         assert!(prompt.contains("chat \"Fix login\" (#4) in workspace paris"));
-        assert!(prompt.contains("do not start new work"));
+        // A full manager: the hands-off rules are gone, only the note about
+        // shipping stays, and the tools it now has are named.
+        assert!(!prompt.contains("do not start new work"));
+        assert!(!prompt.to_lowercase().contains("archive anything"));
+        assert!(prompt.contains(
+            "Do not push branches or open or merge pull requests unless the person asks"
+        ));
+        for tool in [
+            "create_workspace",
+            "delete_workspace",
+            "create_chat",
+            "stop_session",
+            "send_prompt",
+        ] {
+            assert!(prompt.contains(tool), "{tool} missing from the prompt");
+        }
+        assert!(prompt.contains("`archductor` CLI, which is on your PATH"));
     }
 
     fn captain(paused: bool) -> Archductor {
