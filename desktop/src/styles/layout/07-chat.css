@@ -99,10 +99,73 @@
 /* The scroller plus the message rail beside it. Takes the scroller's old place
    in the chat column, so the rail can sit over the scroller without scrolling. */
 .chat-timeline {
+  position: relative;
   display: flex;
   flex-direction: row;
   flex: 1 1 0;
   min-height: 0;
+}
+/* Find in chat floats over the top of the column rather than taking a row of
+   its own: opening it must not reflow the transcript under the reader. */
+.chat-find {
+  position: absolute;
+  top: 8px;
+  right: 28px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: 8px;
+  background: var(--lc-surface-raised);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.chat-find-input {
+  width: 190px;
+  min-height: 0;
+  padding: 3px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--lc-text);
+  font-size: 12px;
+  outline: none;
+}
+.chat-find-input::-webkit-search-cancel-button {
+  display: none;
+}
+.chat-find-count {
+  color: var(--lc-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.chat-find-step,
+.chat-find-close {
+  min-height: 0;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--lc-text-muted);
+  font-size: 12px;
+  line-height: 1;
+}
+.chat-find-step:hover:not(:disabled),
+.chat-find-close:hover {
+  background: var(--lc-surface-hover, rgba(255, 255, 255, 0.08));
+  color: var(--lc-text);
+}
+.chat-find-step:disabled {
+  opacity: 0.4;
+}
+/* The row holding the current match. Marks the whole row rather than the
+   matched words: the text is rendered markdown, and rewriting it to wrap a
+   span would re-render the row on every step. */
+.chat-row-find-active {
+  border-radius: 8px;
+  outline: 2px solid var(--lc-accent, #c39b50);
+  outline-offset: 4px;
 }
 .chat-timeline-scroll {
   flex: 1 1 0;

@@ -35,6 +35,13 @@ import {
   type RowRange,
 } from "@/lib/virtualRows";
 import { userMarks } from "@/lib/messageRail";
+import {
+  matchNearestPosition,
+  searchChatItems,
+  stepMatch,
+  type ChatMatch,
+} from "@/lib/chatSearch";
+import { chatFindStore } from "@/store/chatFind";
 import DotGridLoader from "@/components/DotGridLoader";
 import {
   chatGenerationState,
@@ -45,11 +52,19 @@ import {
 import { NewChatIntro } from "./NewChatIntro";
 import { TimelineItem, isInlineRowClass } from "./TimelineItem";
 import { MessageRail } from "./MessageRail";
+import { FindInChat } from "./FindInChat";
 import { loadWorkspaceFiles } from "@/lib/workspaceFiles";
 import { PlanCard } from "./Interactions";
 
 /** Rows mounted beyond each edge of the viewport, in pixels. */
 const OVERSCAN_PX = 1200;
+
+/**
+ * How far below the top of the viewport a find match lands. The find bar
+ * floats over the top of the column, so a match placed flush with the top
+ * would sit behind it.
+ */
+const FIND_MATCH_TOP_GAP_PX = 64;
 
 /** Where a chat was left: pinned to the newest row, or a row and an offset into it. */
 type ScrollAnchor = { kind: "bottom" } | { kind: "row"; id: string; offset: number };
@@ -97,9 +112,10 @@ export function Timeline(props: { threadId: number; workspace: string }) {
   // Subagent rows live inside the Agent card that spawned them, so everything
   // below — turn boundaries, the virtual window, the new-chat intro — counts
   // top-level rows only.
-  const nested = createMemo(() =>
-    nestTimelineItems(timelineItemsForSlice(slice()).filter(isDisplayableTimelineItem)),
+  const displayableItems = createMemo(() =>
+    timelineItemsForSlice(slice()).filter(isDisplayableTimelineItem),
   );
+  const nested = createMemo(() => nestTimelineItems(displayableItems()));
   const items = createMemo<ArchcarProjectionItem[]>(() =>
     // The plan card renders the plan, so the assistant message it was lifted
     // from must not render it a second time.
@@ -475,8 +491,128 @@ export function Timeline(props: { threadId: number; workspace: string }) {
     applyAnchor();
   }
 
+  // ── Find in chat ───────────────────────────────────────────────────────────
+  // The column is virtualized, so the browser's own find would see a viewport
+  // of rows out of thousands. This searches the thread's projection instead —
+  // every fetched row, mounted or not, including rows nested inside an Agent
+  // card — and scrolls the match into view through the same anchor path a
+  // rail jump uses. History the daemon still holds is pulled in a page at a
+  // time while the search runs, so a term that only appears in the first turn
+  // of a long chat is still found.
+  const [findQuery, setFindQuery] = createSignal("");
+  const [matchIndex, setMatchIndex] = createSignal(-1);
+  const [activeMatchRow, setActiveMatchRow] = createSignal<string | null>(null);
+  const findOpen = () => chatFindStore.open();
+  const matches = createMemo<ChatMatch[]>(() =>
+    findOpen() ? searchChatItems(displayableItems(), findQuery()) : [],
+  );
+  // Older history is only worth pulling while a search is actually running.
+  const moreHistoryToSearch = () =>
+    findOpen() && findQuery().trim().length > 0 && withheldOlder() > 0 && !expansionStalled;
+  let expansionStalled = false;
+  let lastFetchedCount = -1;
+
+  createEffect(
+    on([() => findQuery(), () => findOpen()], () => {
+      expansionStalled = false;
+      lastFetchedCount = -1;
+    }),
+  );
+
+  // One page per projection arrival: each `expandThreadProjection` widens the
+  // window and flushes a refetch, and the new rows land as a change to
+  // `items`. If a page brings nothing new the daemon has no more to give.
+  createEffect(
+    on([() => fetchedTopLevelCount(), () => moreHistoryToSearch()], ([fetched, wanted]) => {
+      if (!wanted) return;
+      if (fetched === lastFetchedCount) {
+        expansionStalled = true;
+        return;
+      }
+      lastFetchedCount = fetched;
+      expandThreadProjection(props.threadId);
+    }),
+  );
+
+  function showMatch(index: number) {
+    const match = matches()[index];
+    setMatchIndex(index);
+    if (!match) {
+      setActiveMatchRow(null);
+      return;
+    }
+    setActiveMatchRow(match.anchorId);
+    // `waitForRow`: the match may be in a page that is still being fetched, in
+    // which case the jump lands when the row arrives.
+    pendingAnchor = {
+      kind: "row",
+      id: match.anchorId,
+      offset: -FIND_MATCH_TOP_GAP_PX,
+      waitForRow: true,
+    };
+    followBottom = false;
+    applyAnchor();
+  }
+
+  function stepToMatch(delta: number) {
+    const list = matches();
+    if (list.length === 0) return;
+    showMatch(stepMatch(matchIndex(), list.length, delta));
+  }
+
+  // Typing re-searches: keep the reader near where they are rather than
+  // throwing them to the top of the thread on every keystroke.
+  createEffect(
+    on(matches, (list, previous) => {
+      if (list.length === 0) {
+        setMatchIndex(-1);
+        setActiveMatchRow(null);
+        return;
+      }
+      const held = matchIndex() >= 0 ? previous?.[matchIndex()] : undefined;
+      const stillThere = held ? list.findIndex((m) => m.id === held.id) : -1;
+      showMatch(stillThere >= 0 ? stillThere : matchNearestPosition(list, Math.max(0, activeRowIndex())));
+    }),
+  );
+
+  // The highlight is put on the row element rather than passed down, so a row
+  // scrolling out of the window and back keeps nothing stale.
+  createEffect(() => {
+    const id = activeMatchRow();
+    mountedRows();
+    heightsVersion();
+    const col = messagesRef;
+    if (!col) return;
+    queueMicrotask(() => {
+      for (const el of col.querySelectorAll(".chat-row-find-active")) {
+        el.classList.remove("chat-row-find-active");
+      }
+      if (id == null) return;
+      col.querySelector(`[data-row-id="${CSS.escape(id)}"]`)?.classList.add("chat-row-find-active");
+    });
+  });
+
+  function closeFind() {
+    chatFindStore.close();
+    setFindQuery("");
+    setMatchIndex(-1);
+    setActiveMatchRow(null);
+  }
+
   return (
     <div class="chat-timeline">
+      <Show when={findOpen()}>
+        <FindInChat
+          query={findQuery()}
+          current={matchIndex()}
+          total={matches().length}
+          searching={moreHistoryToSearch()}
+          focusRequest={chatFindStore.focusRequest()}
+          onQuery={setFindQuery}
+          onStep={stepToMatch}
+          onClose={closeFind}
+        />
+      </Show>
       <div class="chat-timeline-scroll" ref={scrollRef} onScroll={onScroll}>
         <div class="chat-messages" ref={messagesRef}>
           <Show

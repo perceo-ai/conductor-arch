@@ -80,7 +80,11 @@
       });
     };
     for (let t = 0; t < turns; t++) {
-      push("user_chat", "", `Turn ${t}: ${words(r, 12 + Math.floor(r() * 20))}?`);
+      // One marker near the start of the thread, far outside the newest rows
+      // the renderer fetches: find-in-chat only reaches it by pulling older
+      // history in (scripts/perf/find-in-chat-smoke.mjs).
+      const early = t === 1 ? `EARLY-ONLY-NEEDLE-${label} ` : "";
+      push("user_chat", "", `Turn ${t}: ${early}${words(r, 12 + Math.floor(r() * 20))}?`);
       push("reasoning_card", "Thinking", words(r, 30 + Math.floor(r() * 40)));
       push("command_card", "Ran `pnpm vitest run src/lib`", terminal(r));
       push("file_card", `Read src/lib/file${t}.ts`, words(r, 80));

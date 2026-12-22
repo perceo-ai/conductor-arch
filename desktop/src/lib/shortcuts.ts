@@ -31,6 +31,7 @@ export type ShortcutAction =
   | "focus-composer"
   | "focus-workspace"
   | "focus-search"
+  | "find-in-chat"
   | "next-panel"
   | "prev-panel"
   | "next-workspace"
@@ -91,7 +92,10 @@ export const DEFAULT_SHORTCUTS: ShortcutBinding[] = [
   { action: "edit-layout", keys: "mod+shift+l", label: "Edit layout", aliases: ["edit-layout", "layout-edit"] },
   { action: "focus-composer", keys: "mod+l", label: "Focus chat input", aliases: ["focus"] },
   { action: "focus-workspace", keys: "mod+alt+l", label: "Focus workspace", aliases: ["workspace"] },
-  { action: "focus-search", keys: "mod+f", label: "Focus sidebar", aliases: ["search", "focus-sidebar"] },
+  // mod+f is find-in-chat, where every other app puts it; focusing the sidebar
+  // filter keeps the same letter with shift.
+  { action: "find-in-chat", keys: "mod+f", label: "Find in chat", aliases: ["find", "find-in-chat"] },
+  { action: "focus-search", keys: "mod+shift+f", label: "Focus sidebar", aliases: ["search", "focus-sidebar"] },
   { action: "next-panel", keys: "mod+shift+]", label: "Next tab", aliases: ["next"] },
   { action: "next-panel", keys: "mod+alt+arrowright", label: "Next tab", aliases: ["next-panel"] },
   { action: "prev-panel", keys: "mod+shift+[", label: "Previous tab", aliases: ["previous", "prev"] },
