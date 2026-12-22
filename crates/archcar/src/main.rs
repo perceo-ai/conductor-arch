@@ -36,7 +36,7 @@ fn main() -> Result<()> {
     }
     // First, before anything opens a file: launchd hands user agents a soft
     // limit of 256 open files, which a daemon running many agents exhausts.
-    let fd_limit = archductor_core::fd_limit::raise_nofile_limit();
+    let fd_limit = archductor_core::fd_limit::raise_for_daemon();
     let paths = AppPaths::from_env();
     let _log_guard = init_logger(&paths)?;
     log_fd_limit(fd_limit);
@@ -97,13 +97,9 @@ fn log_fd_limit(outcome: archductor_core::fd_limit::FdLimitOutcome) {
         FdLimitOutcome::Unchanged { soft } => {
             tracing::info!(soft = ?soft, "archcar open-file soft limit already sufficient");
         }
+        // `raise_for_daemon` already told stderr; this is the tracing log.
         FdLimitOutcome::Failed { soft } => {
-            let message = format!(
-                "archcar could not raise its open-file soft limit (still {soft:?}); \
-                 agent spawns may fail with \"Too many open files\""
-            );
-            eprintln!("{message}");
-            tracing::warn!("{message}");
+            tracing::warn!("{}", archductor_core::fd_limit::failed_message(soft));
         }
     }
 }
