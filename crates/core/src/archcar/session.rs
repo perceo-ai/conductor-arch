@@ -2913,7 +2913,17 @@ fn run_codex_app_server_session_loop(
     );
 
     if let Err(err) = start_codex_app_server_lifecycle(&mut connection, &started) {
-        mark_provider_session_failed(&runtime_store, &snapshot, &event_tx, &started, err);
+        // Kill the app-server like every other startup failure below: only
+        // marking the session failed left the child running, its stdout and
+        // stderr reader threads (and their pipe fds) alive with it.
+        end_failed_codex_startup(
+            &runtime_store,
+            &snapshot,
+            &event_tx,
+            &started,
+            &mut connection,
+            format!("{err:#}"),
+        );
         return;
     }
     let mut startup_phase = CodexStartupPhase::InitializePending;

@@ -456,7 +456,7 @@ impl ArchcarServer {
                 Ok((stream, _)) => {
                     let state = self.state.clone();
                     handlers.push(std::thread::spawn(move || {
-                        let _ = handle_connection(stream, state);
+                        let _ = handle_connection(stream, state, None);
                     }));
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -610,7 +610,7 @@ fn spawn_remote_listener(
                     }
                     let state = Arc::clone(&state);
                     std::thread::spawn(move || {
-                        let _ = handle_connection(stream, state);
+                        let _ = handle_connection(stream, state, Some(REMOTE_REQUEST_READ_TIMEOUT));
                     });
                 }
                 Ok(None) => {}
@@ -1167,11 +1167,34 @@ fn drain_every_queued_chat_thread(state: &Arc<Mutex<ServerState>>) {
     }
 }
 
-fn handle_connection<S: DuplexStream>(stream: S, state: Arc<Mutex<ServerState>>) -> Result<()> {
+/// How long a connected remote client has to send its request line.
+///
+/// A remote peer can vanish without the kernel ever delivering a FIN — a phone
+/// that sleeps or changes network authenticates and then says nothing. Without
+/// a deadline the handler thread blocks in `read_line` forever, holding the
+/// stream and its clone, so every such peer costs two descriptors for the life
+/// of the daemon. Clients send their request immediately after the handshake,
+/// so this only has to outlast a slow link. Local Unix peers always deliver
+/// EOF, so they keep the unbounded wait.
+const REMOTE_REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn handle_connection<S: DuplexStream>(
+    stream: S,
+    state: Arc<Mutex<ServerState>>,
+    request_read_timeout: Option<Duration>,
+) -> Result<()> {
     let mut writer = stream.try_clone_stream()?;
+    if let Some(timeout) = request_read_timeout {
+        stream.set_stream_read_timeout(Some(timeout))?;
+    }
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line)?;
+    // Past the request line the connection is either answered at once or kept
+    // for events, and a subscriber reads nothing again.
+    if request_read_timeout.is_some() {
+        reader.get_ref().set_stream_read_timeout(None)?;
+    }
     if line.trim().is_empty() {
         return Ok(());
     }
@@ -9168,13 +9191,85 @@ mod tests {
     use std::os::unix::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
-    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     use crate::paths::AppPaths;
     use crate::repository::{AddRepository, RepositoryStore};
     use crate::workspace::{CreateWorkspace, ProcessStatus};
     use serde_json::json;
+
+    fn empty_state(temp: &Path) -> Arc<Mutex<ServerState>> {
+        Arc::new(Mutex::new(ServerState {
+            db_path: temp.join("state.db"),
+            logs_dir: temp.join("logs"),
+            shutting_down: false,
+            spawning_pids: HashSet::new(),
+            queued_defaults: HashSet::new(),
+            queued_threads: HashSet::new(),
+            draining_threads: HashSet::new(),
+            drain_reruns: HashSet::new(),
+            sessions: HashMap::new(),
+            subscribers: Vec::new(),
+            remote_listen: None,
+            git_facts: Arc::new(GitFactCache::default()),
+            attention_cache: None,
+            attention_generation: 0,
+            attention_sweep: None,
+        }))
+    }
+
+    /// A remote client that authenticates and then goes silent — a phone that
+    /// sleeps mid-request, which never delivers a FIN — used to park a handler
+    /// thread in `read_line` for the life of the daemon, holding the stream and
+    /// its clone. The read deadline gives those two descriptors back.
+    #[test]
+    fn a_silent_remote_client_does_not_hold_its_connection_forever() {
+        let temp = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        // Held open for the whole test: dropping it would deliver EOF and the
+        // handler would return for a reason other than the deadline.
+        let _client = std::net::TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+
+        let started = Instant::now();
+        let result = handle_connection(
+            accepted,
+            empty_state(temp.path()),
+            Some(Duration::from_millis(250)),
+        );
+
+        let err = result.expect_err("a silent client should not read as a served request");
+        assert!(
+            err.downcast_ref::<std::io::Error>()
+                .is_some_and(|err| matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                )),
+            "expected a read timeout, got {err:#}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the handler waited {:?}, so the deadline did not apply",
+            started.elapsed()
+        );
+    }
+
+    /// The local socket keeps the unbounded wait: a Unix peer always delivers
+    /// EOF when it goes away, and the desktop opens a connection per RPC.
+    #[test]
+    fn a_local_client_that_closes_is_served_without_a_deadline() {
+        let temp = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::net::TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        drop(client);
+
+        // An empty line (EOF) is a connection the client gave up on, not an
+        // error: the handler returns cleanly and drops both descriptors.
+        handle_connection(accepted, empty_state(temp.path()), None).unwrap();
+    }
 
     #[test]
     fn only_a_real_opt_in_is_stored_as_the_threads_approval_mode() {
