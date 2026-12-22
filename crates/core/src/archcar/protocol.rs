@@ -3395,6 +3395,9 @@ pub fn archcar_event_summary(event: &ArchcarEvent) -> String {
         ArchcarEvent::ChatThreadRenamed { thread_id, title } => {
             format!("chat_thread_renamed thread_id={thread_id} title={title}")
         }
+        ArchcarEvent::WorkspaceGitChanged { workspace } => {
+            format!("workspace_git_changed workspace={workspace}")
+        }
         ArchcarEvent::InventoryChanged {
             scope,
             workspace,
@@ -3532,6 +3535,15 @@ pub enum ArchcarEvent {
     ChatThreadRenamed {
         thread_id: i64,
         title: String,
+    },
+    /// Something in a workspace's worktree or git state changed on disk: a
+    /// file written by an agent, an editor or a build, a commit, a checkout, a
+    /// fetch. Sent once per settled burst, after `.gitignore` filtering, so a
+    /// client showing that workspace's changes or diff knows to re-read them.
+    /// The sidebar's counts follow separately as `InventoryChanged`, and only
+    /// when they moved.
+    WorkspaceGitChanged {
+        workspace: String,
     },
     /// Coarse invalidation for clients that keep workspace/repository lists.
     /// Payload stays small so local clients refresh narrowly and remote web/mobile
@@ -3935,6 +3947,23 @@ mod tests {
         assert!(resolve_summary.contains("resolution=deny"));
         assert!(resolve_summary.contains("denial_reason_chars="));
         assert!(!resolve_summary.contains("secret"));
+    }
+
+    #[test]
+    fn workspace_git_changed_round_trips_and_summarizes() {
+        let event = ArchcarEvent::WorkspaceGitChanged {
+            workspace: "berlin".to_owned(),
+        };
+        let json = serde_json::to_string(&event).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"workspace_git_changed","workspace":"berlin"}"#
+        );
+        assert_eq!(serde_json::from_str::<ArchcarEvent>(&json).unwrap(), event);
+        assert_eq!(
+            archcar_event_summary(&event),
+            "workspace_git_changed workspace=berlin"
+        );
     }
 
     #[test]
