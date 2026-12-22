@@ -339,8 +339,10 @@ Sentence case; Title Case only for product names; one word per thing
 ## Settings
 
 - **Appearance** (mode, accent, density, colours, fonts, terminal scrollback)
-  is saved by the daemon, in `[customization.view]`, and shared with every
-  surface. `settings::Appearance` is the typed form: `ModePreference`,
+  is saved by this computer's daemon, in `[customization.view]`, and shared
+  with every surface. Another machine never brings its own look: when one is
+  selected, `daemon::inventory::read_view` still asks the local daemon
+  (`LOOK_OWNER`), and settings that write the look must do the same. `settings::Appearance` is the typed form: `ModePreference`,
   `AccentChoice`, `Density`, `ColorOverrides` keyed by `ColorKey`, `Fonts`.
   Read `app.appearance`; change it by saving settings through the daemon and
   sending `Msg::Refresh`, which reads it back (the daemon has no
