@@ -251,37 +251,55 @@ goes.
 
 ```
 Day 0   F   Foundation (another agent, in progress)
-Wave 1  WP-01* WP-02* WP-03 WP-04 WP-05 WP-28      start when F lands
+Wave 1  WP-01* WP-02* WP-03 WP-05 WP-28          start when F lands
+        WP-04*                                     start when WP-02 lands
 Wave 2  WP-06 WP-07 WP-08* WP-09* WP-12..WP-27     start as their needs land
         WP-10* WP-11*                              start when WP-09 fixes the row model
+        WP-23* WP-25*                              start when WP-10 / WP-24 land
 Wave 3  WP-29* WP-30*
 ```
 
-`*` marks the critical path:
+`*` marks the critical path: two hard chains of six packages each, which
+tie for longest.
 
-**F → WP-01 and WP-02 → WP-09 → WP-10 and WP-11 → WP-30**, with
+- **Chat:** **F → WP-01 → WP-09 → WP-10 → WP-23 → WP-30** (WP-02 and
+  WP-11 run beside WP-01 and WP-10 and finish in time).
+- **Settings:** **F → WP-02 → WP-04 → WP-24 → WP-25 → WP-30**. Every link
+  is a hard need: WP-04 needs WP-02, WP-24 needs WP-04, WP-25 needs WP-24,
+  and WP-30 needs everything.
+
 **WP-08** (the panel host every panel plugs into) and **WP-29** (updater and
-packaging, unproven in Rune) as the two side chains that can delay the switch.
+packaging, unproven in Rune) are the two side chains that can delay the
+switch.
 
 Why these:
 
 - WP-01 and WP-02 are needed by almost everything. Until they land, other
   packages can only work against fixtures and local stand-ins.
-- WP-09 → WP-10 and WP-11 is the longest chain of real dependencies and holds
-  the highest-risk Rune work: a long virtualized markdown timeline fed by
-  streaming updates on a UI-thread-only frame model.
+- WP-09 → WP-10 and WP-11 holds the highest-risk Rune work: a long
+  virtualized markdown timeline fed by streaming updates on a
+  UI-thread-only frame model. WP-23 (Archductors) reuses WP-10's rows, so
+  it cannot start until WP-10 lands.
+- WP-04 → WP-24 → WP-25 is low-risk work but strictly sequential: the
+  settings shell needs the command and keymap model, and Appearance plugs
+  into the settings shell. Start WP-04 the day WP-02 lands.
 - WP-08 is not long, but twelve panels integrate through it.
 - WP-29 depends on little, but Rune's updater has never performed a real
   install in its own repository. Start its spike in wave 1 even though the
   package finishes in wave 3.
 
-Everything else is parallel. Panels (WP-15 to WP-19), pages (WP-21 to WP-23)
-and settings (WP-24 to WP-27) are developed as standalone screens in the
-headless harness and register with the screen or panel registry, so they do
-not wait for each other.
+Everything else is parallel. Panels (WP-15 to WP-19), pages (WP-21 and
+WP-22) and the remaining settings sections (WP-26 and WP-27, whose need on
+WP-24 is soft) are developed as standalone screens in the headless harness
+and register with the screen or panel registry, so they do not wait for
+each other. The exceptions are the hard needs in the table: WP-16 waits for
+WP-15, WP-23 for WP-10, and WP-25 for WP-24.
 
-With enough agents the shortest schedule is five working days: F, wave 1,
-two days of wave 2 (the chat chain needs both), wave 3.
+With enough agents and the one-day-per-package estimate, the shortest
+schedule is six working days, set by the two six-package chains above:
+F (day 1), WP-01 or WP-02 (day 2), WP-09 or WP-04 (day 3), WP-10 or WP-24
+(day 4), WP-23 or WP-25 (day 5), WP-30 (day 6). Any slip on either chain
+moves the switch-over day for day.
 
 | Id | Title | Wave | Needs |
 |---|---|---|---|
@@ -289,7 +307,7 @@ two days of wave 2 (the chat chain needs both), wave 3.
 | WP-01* | Daemon client, transports and connection identity | 1 | F |
 | WP-02* | Shared UI kit: overlays and controls | 1 | F |
 | WP-03 | Client settings model and persistence | 1 | F |
-| WP-04 | Commands, keymap, command palette, shortcut help, app menu | 1 | F, WP-02, WP-03 (soft) |
+| WP-04* | Commands, keymap, command palette, shortcut help, app menu | 1 | F, WP-02, WP-03 (soft) |
 | WP-05 | Appearance engine: themes, accents, density, color overrides | 1 | F, WP-01 (soft) |
 | WP-06 | Sidebar | 2 | WP-01, WP-02, WP-03 |
 | WP-07 | Workspace panes, navigation history and restore | 2 | WP-01, WP-03 |
@@ -308,9 +326,9 @@ two days of wave 2 (the chat chain needs both), wave 3.
 | WP-20 | Repository and workspace dialogs | 2 | WP-02 |
 | WP-21 | Dashboard and History | 2 | WP-02, WP-20 (soft) |
 | WP-22 | Attention and Achievements | 2 | WP-02 |
-| WP-23 | Archductors | 2 | WP-02, WP-09, WP-10, WP-11 |
-| WP-24 | Settings shell, General, Repository behavior, Advanced | 2 | WP-02, WP-03, WP-04 |
-| WP-25 | Appearance settings | 2 | WP-05, WP-24 |
+| WP-23* | Archductors | 2 | WP-02, WP-09, WP-10, WP-11 |
+| WP-24* | Settings shell, General, Repository behavior, Advanced | 2 | WP-02, WP-03, WP-04 |
+| WP-25* | Appearance settings | 2 | WP-05, WP-24 |
 | WP-26 | Machines: saved connections, Tailscale, copy and transfer | 2 | WP-01, WP-02, WP-24 (soft) |
 | WP-27 | Host setup: service, agents, pairing, skills, usage, setup gate | 2 | WP-01, WP-02, WP-24 (soft) |
 | WP-28 | Window chrome and OS integration | 1 | F, WP-02 (soft) |
@@ -366,9 +384,11 @@ here into one enum with an unknown arm.
 **Needs** F.
 
 **Done when**
-- Tests against a fake daemon cover: request and reply, `error` reply mapped
-  to `Err`, timeout, stream drop and resubscribe, refresh after reconnect,
-  switch daemon mid-request (the stale reply is dropped).
+- Tests against a fake daemon cover: request and reply on a fresh
+  connection each time (the fake closes after one reply, like the real
+  daemon), `error` reply mapped to `Err`, timeout, stream drop and
+  resubscribe, refresh after reconnect, switch daemon mid-request (the
+  stale reply is dropped).
 - A test proves the socket path, endpoint file and service-unit parsing come
   from `archductor-core`, not from a local copy.
 - An unknown event type and an unknown reply type are tolerated and logged.
@@ -379,8 +399,14 @@ here into one enum with an unknown arm.
 - Rune has no socket client and no async runtime. Use a background thread
   that owns the stream and reports with `AppHandle::update_if`; batch events
   per frame.
-- The Electron bridge opens one connection per request. Decide whether to
-  keep that or multiplex; either way keep the 30-second bound.
+- One connection per request is the daemon's contract, not a client
+  choice. `handle_connection` in `crates/core/src/archcar/server.rs` reads
+  one request line, writes one reply and returns; a second request on the
+  same connection is never read. `subscribe` is the only request that keeps
+  its connection, and only to stream events. Open a new connection for
+  every request, as the Electron bridge does, and keep the 30-second bound.
+  Reusing connections needs a daemon change first and is not part of this
+  package.
 - ssh failures are only distinguishable by stderr text. Keep the substring
   matching at this one boundary and convert to a typed error there.
 - Reconnect in Electron is a fixed 500 ms retry forever. Use bounded
@@ -518,7 +544,7 @@ and keyboard behavior built in:
 - Keybindings stored as a free-text mini-language. Store a typed map.
 - "v1" was never bumped although the shape changed.
 
-### WP-04. Commands, keymap, command palette, shortcut help, app menu
+### WP-04*. Commands, keymap, command palette, shortcut help, app menu
 
 **Scope**
 - A typed command registry: id, label, default chords, when-enabled,
@@ -953,7 +979,11 @@ ones use `archive_workspace`, `merge_pull_request`, `push_branch`,
 - Scripted against the fake daemon: new rows keep the view pinned when at
   the bottom and leave it alone when scrolled up; "Show earlier messages"
   keeps the visible row in place; switching chats restores each one's
-  position; a burst of 50 update events causes one pull.
+  position; a burst of 50 update events for one chat inside the 250 ms
+  window causes exactly two pulls: one at once for the first event and one
+  trailing pull when the window closes (A3 §2 "Refresh coalescing";
+  `src/lib/refreshCoalescer.test.ts` sends 50 requests and expects these
+  two runs).
 - A benchmark fixture of 10,000 rows scrolls without layout of unmounted
   rows; record frame times in the PR.
 - Element tree: the list is a log or feed with a label; rows say who
@@ -1380,9 +1410,14 @@ landed; otherwise builds the shared diff component and WP-15 reuses it.
 ### WP-16. Files panel, file viewer and editor
 
 **Scope**
-- File tree: lazy directories, file icons, filter, context menu (open,
-  open with, reveal, copy path, mention in chat), 400-entry cap notice.
-  A4 §1.
+- File tree as it is today: one flat list from `list_workspace_files`
+  built into a tree, all directories collapsed at first, file icons, and a
+  context menu with "Open in default app" (or the OS file manager for a
+  folder), "Open in Cursor" and "Open in VS Code". A4 §1.
+- Not parity, so not in this package: a filter box, lazily loaded
+  directories, copy path, mention in chat and a 400-entry cap notice.
+  A4 §1 says the Electron tree has none of them. They are new features; file them as follow-ups after
+  the switch-over.
 - File tab with three modes: Diff, Edit, Preview. A4 §2.
 - Editor: line numbers, syntax colors, indent and outdent, save with
   mod+S, dirty mark, unsaved draft kept when switching tabs, conflict
@@ -1447,10 +1482,15 @@ landed; otherwise builds the shared diff component and WP-15 reuses it.
 - PR strip: state glyph and label, number, check summary, one primary
   action that depends on state (create, push, fix checks, resolve
   conflicts, update, merge, view), open in browser. A4 §6.
+- PR strip polling: `get_checks_summary` on a 10 s tick while the window
+  is focused, refetching only when a check or run is running or the last
+  result is 60 s old; and `refresh_pull_request` every 60 s while the PR
+  is open, followed by a checks-summary refetch. A4 §6 "Polling / refresh".
 - The strip's actions queue a prompt to the agent in a "Git control"
   chat; they do not call git themselves. A4 §6.
 - Checks panel: readiness chips, local checks, GitHub Actions runs (8),
-  open links, polling (10 s busy, 60 s idle). A4 §5.
+  open links. No polling: readiness, workflow runs and local checks load
+  on mount, and only the summary is re-read on git change. A4 §5.
 - Review button: queues a review prompt in a "PR review" chat. A4 §7.1.
 
 **Read** `src/pages/WorkspacePrBar.tsx`, `src/lib/workspacePrAction.ts`,
@@ -1533,7 +1573,25 @@ used by shortcuts only: `merge_pull_request`, `push_branch`; events
 - Scripted: open a terminal, type a command, see the fake daemon's
   screen drawn; resize the dock and see a `resize_session`; close a tab
   and see `kill_session`.
-- Key encoding tests for the keys in `lib/terminalInput.ts`.
+- Key encoding tests for the contract below. Today xterm encodes keys
+  (`term.onData` in `TerminalPanel.tsx`) and `lib/terminalInput.ts` only
+  queues the resulting strings, so the contract is xterm's default
+  encoding. The daemon never reports terminal modes to the client
+  (A4 §8d), so cursor keys are always in normal mode and paste is never
+  bracketed. Each key sends one `send_input` with `kind: "raw_terminal"`:
+  - Enter `\r`; Backspace `\x7f`; Tab `\t`; Shift+Tab `\x1b[Z`;
+    Escape `\x1b`.
+  - Up, Down, Right, Left `\x1b[A`, `\x1b[B`, `\x1b[C`, `\x1b[D`;
+    Home `\x1b[H`; End `\x1b[F`; Delete `\x1b[3~`; Page Up `\x1b[5~`;
+    Page Down `\x1b[6~`.
+  - Ctrl+A to Ctrl+Z send bytes 0x01 to 0x1a (Ctrl+C is `\x03`, Ctrl+D
+    is `\x04`); Alt+key sends `\x1b` then the key (on macOS Option types
+    the composed character instead, because the app leaves xterm's
+    `macOptionIsMeta` off).
+  - Paste sends the text as is, with each line break turned into `\r`
+    and no bracketed-paste markers.
+  - Keys typed faster than the round trip arrive in order, joined into
+    the next request (`lib/terminalInput.ts`).
 - Element tree: real tab list; each terminal has a label; a documented
   key moves focus out of the terminal.
 
@@ -1644,20 +1702,23 @@ used by shortcuts only: `merge_pull_request`, `push_branch`; events
   with a searchable repository list. A2 §8.2.
 - New workspace: from a branch, a prompt, a GitHub issue, a pull request
   or a Linear issue; branch name, base branch, agent. A2 §8.4.
-- Workspace actions: rename, rename branch, duplicate, link and unlink
-  directories, default agent, archive, delete. A2 §8.5.
+- Workspace actions: rename, duplicate, link and unlink directories,
+  default agent, archive, delete. A2 §8.5.
+- Branch actions in the Workspace actions dialog: one "Branch" field with
+  Create, Checkout, Rename branch and Delete branch. A2 §8.5.
 - New background task. A2 §8.6, A5 §1.6.
 
 **Read** `src/components/dialogs/AddProjectForm.tsx`,
 `CreateWorkspaceForm.tsx`, `WorkspaceActionsForm.tsx`,
 `BackgroundTaskForm.tsx`, `DialogShared.tsx`, `src/store/actions.ts`
-(create, clone, rename, link), `src/lib/backgroundTasks.ts`.
+(create, clone, rename, link, branch), `src/lib/backgroundTasks.ts`.
 
 **Daemon** `add_repository`, `clone_repository`,
 `list_repository_branches`, `create_workspace`,
 `create_workspace_from_issue`, `create_workspace_from_pull_request`,
 `create_workspace_from_linear`, `rename_workspace`,
-`rename_workspace_branch`, `duplicate_workspace`,
+`rename_workspace_branch`, `create_branch`, `checkout_branch`,
+`delete_branch`, `duplicate_workspace`,
 `link_workspace_directory`, `unlink_workspace_directory`,
 `list_linked_directories`, `set_default_agent_provider`,
 `archive_workspace`, `delete_workspace`, `start_background_task`,
@@ -1671,6 +1732,12 @@ call `gh` through WP-28.
   busy.
 - Scripted: each form submits the expected request; Enter submits and
   Escape cancels; a daemon error shows inline and keeps the input.
+- Scripted against the fake daemon: with a name in the Branch field,
+  Create sends `create_branch { workspace, branch }`, Checkout sends
+  `checkout_branch { workspace, branch }` and Delete branch sends
+  `delete_branch { workspace, branch }`; each success is followed by an
+  inventory refresh, as `actions.ts` does today; a daemon error shows
+  inline and keeps the field.
 - Element tree: source cards are a radio group; errors are tied to their
   fields; search inputs have labels.
 
@@ -1799,7 +1866,7 @@ invalidates attention (see `store/reducer.ts`).
 - Achievements has an `h3` with no parent headings and a "What counts"
   toggle with no expanded state.
 
-### WP-23. Archductors
+### WP-23*. Archductors
 
 **Scope**
 - Archductor page: header, target chips with state, pause and resume
@@ -1854,7 +1921,7 @@ invalidates attention (see `store/reducer.ts`).
 
 ## 2.8 Wave 2: settings
 
-### WP-24. Settings shell, General, Repository behavior, Advanced
+### WP-24*. Settings shell, General, Repository behavior, Advanced
 
 **Scope**
 - Shell: section list (General, Appearance, Machines, Agents, Usage,
@@ -1917,12 +1984,16 @@ invalidates attention (see `store/reducer.ts`).
   calls the section "Machines"; confirm the name with the owner.
 - Save results and progress text are not announced.
 
-### WP-25. Appearance settings
+### WP-25*. Appearance settings
 
 **Scope**
 - Theme (system, dark, light), accent (five presets or custom), density
   (compact, cozy, comfortable). A5 §6.3.
-- Sixteen color tokens, each with a dark and a light value and reset.
+- Sixteen color tokens, each with one hex value and reset, applied the
+  same in dark and light, as today. A5 §6.3. Separate dark and light
+  values are a new feature, not parity: they need a settings format the
+  Electron app and the CLI can still read, so they are a follow-up after
+  the switch-over.
 - UI font and size, code font and size, terminal font size and
   scrollback.
 - Save to the daemon's shared settings; load error state.
