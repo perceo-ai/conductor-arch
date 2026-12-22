@@ -67,6 +67,20 @@ pub mod size {
     pub const CONTENT_MIN: f32 = 360.0;
     pub const WINDOW_DEFAULT: (f32, f32) = (1280.0, 820.0);
     pub const WINDOW_MIN: (f32, f32) = (900.0, 560.0);
+    /// A dialog that asks one thing: a confirmation or a short form.
+    pub const DIALOG: f32 = 420.0;
+    /// A dialog holding a list or two columns.
+    pub const DIALOG_WIDE: f32 = 640.0;
+    /// The gap between a peek card and what it describes.
+    pub const PEEK_GAP: f32 = 10.0;
+    pub const PEEK_WIDTH: f32 = 300.0;
+    /// The tallest a list of choices grows before it scrolls.
+    pub const POPUP_MAX_HEIGHT: f32 = 320.0;
+    /// How far an arrow key moves a resize handle, and with Shift held.
+    pub const RESIZE_STEP: f32 = 10.0;
+    pub const RESIZE_STEP_COARSE: f32 = 40.0;
+    /// One file icon in the gallery grid.
+    pub const SWATCH: f32 = 148.0;
 }
 
 /// Durations, in seconds, and the easing they pair with.
@@ -87,6 +101,14 @@ pub mod motion {
     pub const LOOP_SLOW: f32 = 2.6;
     /// Overshoot for the spring used on things that arrive, `0.0` for none.
     pub const BOUNCE: f32 = 0.18;
+    /// How long a toast stays: one line, an error, and a longer message.
+    pub const TOAST: f32 = 6.0;
+    pub const TOAST_ERROR: f32 = 8.0;
+    pub const TOAST_LONG: f32 = 15.0;
+    /// How long the pointer rests on something before its peek card opens.
+    pub const PEEK_DELAY: f32 = 0.3;
+    /// How long a peek card waits for the pointer to reach it before closing.
+    pub const PEEK_GRACE: f32 = 0.12;
 }
 
 /// How much room rows and controls take. Compact is the default.

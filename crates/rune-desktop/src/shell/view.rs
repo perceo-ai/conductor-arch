@@ -29,6 +29,7 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .main_min_width(size::CONTENT_MIN)
         .reduced_motion(cx.is_reduced_motion())
         .build(&ui.kit);
+    ui::overlay::host(app, &mut ui);
     rune_kit::root(frame, ui.overlays)
 }
 

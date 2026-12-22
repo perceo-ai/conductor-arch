@@ -18,6 +18,8 @@ pub enum Route {
     Archductor {
         id: i64,
     },
+    /// The component gallery: a developer page, not in the sidebar.
+    Gallery,
 }
 
 /// Where history starts, and where a route that stops existing falls back to.

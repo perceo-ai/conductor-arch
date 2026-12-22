@@ -16,7 +16,7 @@ use crate::state::{AppState, Route};
 use crate::testing::fixtures;
 use crate::theme::{self, size};
 use crate::update::{Msg, save_prefs, update};
-use crate::{shell, strings};
+use crate::{shell, strings, ui};
 
 /// What the app runs against.
 pub struct Launch {
@@ -63,6 +63,9 @@ const SCENES: &[Scene] = &[
     ("settings", |state| {
         update(state, Msg::Navigate(Route::Settings));
     }),
+    ("gallery", |state| {
+        update(state, Msg::Navigate(Route::Gallery));
+    }),
     ("filtered", |state| {
         state.shell.filter = rune::TextEdit::new("pay");
     }),
@@ -77,6 +80,7 @@ pub fn build(launch: Launch) -> App<AppState> {
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         on_key: Some(shell::on_key),
+        poll: Some(ui::overlay::poll),
         ..AppSpec::without_init(strings::APP_NAME, size::WINDOW_DEFAULT, shell::view)
     };
     let app = App::new(spec)
