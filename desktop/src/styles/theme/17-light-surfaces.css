@@ -198,9 +198,3 @@
 .lc-theme-light pre.ws-file-editor-highlight.hljs {
     color: #1f2328;
 }
-/* highlight.js ships github-DARK globally (bright tokens, unreadable on white).
-   Remap the tokens to the github-LIGHT palette under the light theme so the
-   editor, diff viewer, and markdown code blocks all read correctly. */
-.lc-theme-light .hljs {
-    color: #1f2328;
-}

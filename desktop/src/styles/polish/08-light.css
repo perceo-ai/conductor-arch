@@ -279,6 +279,34 @@ body.lc-theme-light .dashboard-onboarding button.onboarding-cta {
     color: var(--lc-accent-fg);
 }
 
+/* Session failure banner, light.
+ *
+ * Its background and buttons read --el-2 / --el-4, which are white here, but
+ * the text, labels, border and hover kept dark-theme literals: pale pink on
+ * white, 1.6:1 for the message and 1.4:1 for "Restart agent". Dark pairs those
+ * surfaces with a red-tinted near-heading at 10.2-10.6:1; this is the same
+ * pairing inverted — #7a2626 is 9.9:1 on white and 8.4:1 on the hover tint. */
+body.lc-theme-light .chat-error-banner {
+    border-color: rgba(190, 48, 48, 0.28);
+}
+
+body.lc-theme-light .chat-error-banner-icon {
+    color: var(--status-error);
+}
+
+body.lc-theme-light .chat-error-banner-text,
+body.lc-theme-light .chat-error-banner-btn {
+    color: #7a2626;
+}
+
+body.lc-theme-light .chat-error-banner-btn {
+    border-color: rgba(190, 48, 48, 0.28);
+}
+
+body.lc-theme-light .chat-error-banner-btn:hover {
+    background: var(--tint-neg);
+}
+
 /* ── Surfaces that were still dark after the sweep above ──
  *
  * Found by diffing computed styles in a light-theme render rather than by

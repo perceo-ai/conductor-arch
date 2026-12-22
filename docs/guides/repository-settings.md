@@ -354,6 +354,18 @@ the keys shown above are supported. Font values are CSS font-family lists.
 `ui_font_size`, `code_font_size`, and `terminal_font_size` accept whole pixels
 from 9 through 32. `terminal_scrollback` accepts 100 through 100,000 lines.
 
+`accent_color` holds either a preset name or a hex color. The presets are
+`Champagne` (the default), `Ivory`, `Sage`, `Steel`, and `Mauve`; names match
+case-insensitively. Picking a preset under Settings > Appearance > Accent
+presets stores its name, such as `accent_color = "Sage"`, and clears
+`colors.accent`. A preset adapts to the theme: light mode uses a darkened form
+of the same hue so it stays readable on white. A hex in `colors.accent` is
+applied as written in both themes and wins over `accent_color`, which is why
+picking a preset removes it. Setting a custom accent hex writes the hex to both
+`colors.accent` and `accent_color`, and resetting the accent clears both. The
+`#5b9dff` shown above is the daemon's built-in value. When neither field is
+saved, the app renders and selects `Champagne`.
+
 Settings > Appearance edits colors only in the `[customization.view.colors]`
 section form shown above. If `[customization.view]` defines `colors` as an
 inline table instead, such as `colors = { accent = "#abcdef" }` (quoted or
