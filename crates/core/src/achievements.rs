@@ -835,6 +835,36 @@ mod tests {
         }
     }
 
+    /// `provider_events` carries every payload blob the agents ever streamed
+    /// (gigabytes on a long-lived database), so a metric that scans it costs
+    /// most of a second, and a dozen of them made the page take ~20 s. Every
+    /// metric over it has to be answerable from an index alone.
+    #[test]
+    fn no_metric_query_reads_provider_event_rows() {
+        let (_temp, store) = store();
+        for (name, sql) in METRIC_QUERIES
+            .iter()
+            .filter(|(_, sql)| sql.contains("provider_events"))
+        {
+            let mut stmt = store
+                .conn
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            let plan = stmt
+                .query_map([], |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            assert!(
+                plan.iter()
+                    .filter(|step| step.contains("provider_events"))
+                    .all(|step| step.contains("COVERING INDEX")),
+                "metric {name} reads provider_events rows:\n{}",
+                plan.join("\n")
+            );
+        }
+    }
+
     #[test]
     fn an_empty_database_reads_as_all_zeroes_rather_than_failing() {
         let (_temp, store) = store();

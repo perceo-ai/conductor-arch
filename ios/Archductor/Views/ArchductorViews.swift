@@ -249,6 +249,15 @@ struct ArchductorWatchingStrip: View {
 
 // MARK: - Chat screen
 
+/// What an Archductor's chat store is bound to. The daemon is part of it: a
+/// thread id alone says nothing about which daemon it belongs to, and another
+/// daemon can reuse the same number.
+private struct ArchductorChatIdentity: Equatable {
+    let daemonID: String?
+    let archductorID: Int64
+    let threadID: Int64?
+}
+
 /// An Archductor's chat: the ordinary chat view with its name in the title,
 /// the WATCHING strip above the transcript, and its actions in the menu.
 struct ArchductorChatScreen: View {
@@ -256,6 +265,8 @@ struct ArchductorChatScreen: View {
     @Environment(\.dismiss) private var dismiss
     let archductorID: Int64
     @State private var chatStore: ChatStore?
+    /// The identity `chatStore` was built for.
+    @State private var chatIdentity: ArchductorChatIdentity?
     @State private var action: ArchductorAction?
     @State private var providers: [AgentProvider] = []
 
@@ -277,18 +288,36 @@ struct ArchductorChatScreen: View {
             }
         }
         .archductorActions($action, store: store, onDeleted: { dismiss() })
-        .task(id: store?.archductor(id: archductorID)?.threadID) {
-            guard chatStore == nil, let session = model.session,
+        .task(id: identity(store)) {
+            let key = identity(store)
+            // Coming back to the screen keeps the store it already has.
+            if chatStore != nil, chatIdentity == key { return }
+            // A new identity always rebuilds: the old store is bound to the
+            // old daemon's session, and showing it while the new one loads
+            // would send into a disconnected session.
+            chatStore = nil
+            chatIdentity = nil
+            guard let session = model.session,
                   let archductor = store?.archductor(id: archductorID) else { return }
             let chat = ChatStore(session: session, workspace: archductor.workspace)
             await chat.refreshThreads()
             await chat.select(threadID: archductor.threadID)
+            // Superseded while loading: the task for the newer identity builds its own.
+            guard !Task.isCancelled else { return }
             chatStore = chat
+            chatIdentity = key
         }
         .task {
             guard providers.isEmpty, let session = model.session else { return }
             providers = await AgentProviderCatalog.launchable(session: session)
         }
+    }
+
+    private func identity(_ store: ArchductorsStore?) -> ArchductorChatIdentity {
+        ArchductorChatIdentity(
+            daemonID: model.activeDaemon?.id,
+            archductorID: archductorID,
+            threadID: store?.archductor(id: archductorID)?.threadID)
     }
 
     private func chrome(_ archductor: Archductor, store: ArchductorsStore) -> ChatChrome {

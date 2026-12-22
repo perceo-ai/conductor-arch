@@ -361,6 +361,13 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         -- whole table (~140 ms warm on a real database).
         CREATE INDEX IF NOT EXISTS idx_provider_events_workspace_timeline
           ON provider_events(workspace_id, timeline_seq);
+        -- The achievements page counts events by kind, a dozen times, and the
+        -- busiest of those also groups by thread. Without this each count
+        -- scanned the whole table, payload blobs included: ~0.7 s apiece, ~20 s
+        -- for the page, on a 3 GB database. Covering, so a count never reads
+        -- a row. Building it on an existing database is a one-time scan.
+        CREATE INDEX IF NOT EXISTS idx_provider_events_kind_thread
+          ON provider_events(kind, chat_thread_id);
 
         CREATE TABLE IF NOT EXISTS provider_inputs (
           id TEXT PRIMARY KEY,

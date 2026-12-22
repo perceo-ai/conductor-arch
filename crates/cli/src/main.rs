@@ -1734,6 +1734,9 @@ fn run_cli() -> Result<()> {
         return Ok(());
     }
     if should_run_archcar_server_mode(std::env::args()) {
+        // The daemon clients launch by default (see `archcar::client`), so it
+        // needs the same raised open-file limit as the `archcar` binary.
+        archductor_core::fd_limit::raise_for_daemon();
         let paths = AppPaths::from_env();
         reconcile_managed_sessions_on_startup(&paths)?;
         return ArchcarServer::bind(paths)?.serve();
