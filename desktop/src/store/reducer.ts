@@ -16,6 +16,7 @@ import { workspacesStore } from "./workspaces";
 import { threadsStore } from "./threads";
 import { intelStore } from "./intel";
 import { attentionStore } from "./attention";
+import { gitRevisionStore } from "./gitRevision";
 import { daemonChangedSince, daemonEpoch } from "./daemonEpoch";
 import { noteTurnCompleted, observeChatGeneration } from "./turnSound";
 
@@ -485,11 +486,21 @@ export function applyEvent(event: ArchcarEvent) {
       break;
     }
 
+    case "workspace_git_changed": {
+      // Only surfaces mounted for this workspace re-read; the sidebar's
+      // counts arrive as `inventory_changed`, and only when they moved.
+      gitRevisionStore.bump((event as { workspace: string }).workspace);
+      break;
+    }
+
     case "inventory_changed": {
       const e = event as { scope: string; workspace?: string };
       if (e.scope === "repositories") {
         requestInventoryRefresh();
       } else if (e.workspace) {
+        // A commit, a run script, a renamed branch: anything the daemon did to
+        // a workspace can move what its Changes panel shows.
+        gitRevisionStore.bump(e.workspace);
         requestWorkspaceRefresh(e.workspace);
       } else {
         requestInventoryRefresh();

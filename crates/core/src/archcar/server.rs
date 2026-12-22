@@ -752,70 +752,177 @@ fn prime_git_facts(state: &Arc<Mutex<ServerState>>) {
     });
 }
 
-/// Recompute the owed git facts and tell every client which workspaces moved.
+/// Recompute the owed git facts and tell every client what moved.
 ///
-/// The broadcast is the whole point: the desktop deliberately no longer
-/// re-reads the inventory for each streamed token, so without an event the
-/// sidebar's diff badge would not move until something else happened to pull.
+/// Two events, for two kinds of client. `WorkspaceGitChanged` goes out for
+/// every workspace something said had moved (the watcher, a turn ending),
+/// once its facts are fresh, so a client showing that workspace's changes or
+/// diff re-reads them. `InventoryChanged` goes out only when the sidebar's
+/// numbers actually moved: an idle daemon used to send one per workspace per
+/// interval, and each one made every client re-read the whole inventory.
+///
+/// Returns how long until a deferred workspace is next due, if one was.
 fn refresh_git_facts_and_broadcast(
     state: &Arc<Mutex<ServerState>>,
     max_age_ms: u64,
     failure_message: &str,
-) {
+) -> Option<Duration> {
     let (db_path, git_facts) = {
-        let Ok(guard) = state.lock() else { return };
+        let Ok(guard) = state.lock() else { return None };
         (guard.db_path.clone(), guard.git_facts.clone())
     };
-    match refresh_git_facts_once(
-        &db_path,
-        &git_facts,
-        crate::agent_status::now_ms(),
+    let policy = GitRefreshPolicy {
         max_age_ms,
-    ) {
-        Ok(refreshed) => {
-            if refreshed.is_empty() {
-                return;
-            }
-            let Ok(mut guard) = state.lock() else { return };
+        ..GitRefreshPolicy::default()
+    };
+    let mut on_derived = |workspace: &str, owed_by_event: bool, changed: bool| {
+        if !owed_by_event && !changed {
+            return;
+        }
+        let Ok(mut guard) = state.lock() else { return };
+        if changed {
             // The attention sweep reads these facts, so the memoized queue
             // was derived from the old ones. `InventoryChanged` does not clear
             // it — workspace add/remove sends that too — so clear it here,
             // where the facts are known to have moved.
             invalidate_attention_cache(&mut guard);
-            for workspace in refreshed {
-                broadcast(
-                    &mut guard,
-                    ArchcarEvent::InventoryChanged {
-                        scope: "workspace".to_owned(),
-                        workspace: Some(workspace),
-                        repository: None,
-                    },
-                );
-            }
         }
-        Err(err) => debug!(error = %err, "{failure_message}"),
+        broadcast(
+            &mut guard,
+            ArchcarEvent::WorkspaceGitChanged {
+                workspace: workspace.to_owned(),
+            },
+        );
+        if changed {
+            broadcast(
+                &mut guard,
+                ArchcarEvent::InventoryChanged {
+                    scope: "workspace".to_owned(),
+                    workspace: Some(workspace.to_owned()),
+                    repository: None,
+                },
+            );
+        }
+    };
+    match refresh_git_facts_pass(
+        &db_path,
+        &git_facts,
+        crate::agent_status::now_ms(),
+        policy,
+        &mut on_derived,
+    ) {
+        Ok(pass) => pass.retry_in_ms.map(Duration::from_millis),
+        Err(err) => {
+            debug!(error = %err, "{failure_message}");
+            None
+        }
     }
+}
+
+/// Note that a client is reading this workspace's changes, diff or checks,
+/// and so has it on screen. Its refreshes jump the queue and run on a
+/// shorter floor. Returns the database path, which every caller wants next.
+fn note_workspace_viewed(state: &Arc<Mutex<ServerState>>, workspace: &str) -> PathBuf {
+    let guard = state.lock().unwrap();
+    guard
+        .git_facts
+        .activity
+        .note_viewed(workspace, Instant::now());
+    guard.db_path.clone()
+}
+
+/// Point the filesystem watcher at exactly the active workspaces.
+fn reconcile_git_watcher(db_path: &Path, watcher: &mut crate::git_watch::GitWorkspaceWatcher) {
+    let Ok(store) = WorkspaceStore::open_app(db_path) else {
+        return;
+    };
+    let targets: Vec<_> = store
+        .list()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|workspace| workspace.status == "active")
+        .map(|workspace| crate::git_watch::WatchTarget {
+            workspace: workspace.name,
+            worktree: workspace.path,
+            branch: workspace.branch,
+            base_ref: workspace.base_ref,
+        })
+        .collect();
+    watcher.reconcile(&targets);
 }
 
 /// Keep the workspace git facts warm.
 ///
-/// Recomputes whatever an event marked dirty, plus anything older than
-/// `GIT_FACT_MAX_AGE_MS`, so an agent writing files with no event per write
-/// still moves the sidebar's diff badge. Runs on its own thread and holds no
-/// request-path lock while git is running.
+/// A filesystem watcher (see `git_watch`) reports writes to each active
+/// worktree, minus `.gitignore`d paths, and the burst is re-derived once it
+/// settles. An idle workspace therefore costs no git at all. A workspace the
+/// watcher could not cover falls back to being re-derived every
+/// `GIT_FACT_MAX_AGE_MS`, and a watched one is still re-derived every
+/// `GIT_FACT_WATCHED_MAX_AGE_MS` in case an event was lost.
+///
+/// One thread does every derivation, so two `git status` runs never overlap
+/// for one worktree, and it holds no request-path lock while git runs.
+/// `ARCHDUCTOR_DISABLE_GIT_WATCH=1` turns the watcher off.
 fn spawn_git_fact_refresher(state: &Arc<Mutex<ServerState>>, shutdown: Arc<AtomicBool>) {
     let state = Arc::clone(state);
     std::thread::spawn(move || {
+        let (db_path, activity) = {
+            let guard = state.lock().unwrap();
+            (guard.db_path.clone(), Arc::clone(&guard.git_facts.activity))
+        };
+        let mut watcher = if crate::env_flags::enabled("ARCHDUCTOR_DISABLE_GIT_WATCH") {
+            None
+        } else {
+            match crate::git_watch::GitWorkspaceWatcher::start(Arc::clone(&activity)) {
+                Ok(watcher) => Some(watcher),
+                Err(err) => {
+                    warn!(error = %err, "git watcher unavailable; git facts refresh on a timer");
+                    None
+                }
+            }
+        };
+        // Sleep first: `prime_git_facts` hydrates every workspace at startup,
+        // and a first pass at the same moment raced it.
+        let mut next_tick = Instant::now() + GIT_FACT_TICK;
+        let mut retry_at: Option<Instant> = None;
         while !shutdown.load(Ordering::SeqCst) {
-            // Sleep first: `prime_git_facts` derives every workspace at
-            // startup, and a first tick at the same moment ran every git
-            // command for every workspace a second time, concurrently.
-            std::thread::sleep(GIT_FACT_TICK);
+            let mut deadline = next_tick;
+            if let Some(retry) = retry_at {
+                deadline = deadline.min(retry);
+            }
+            if let Some(settle) = activity.next_settle() {
+                deadline = deadline.min(settle);
+            }
+            activity.wait(deadline.saturating_duration_since(Instant::now()));
             if shutdown.load(Ordering::SeqCst) || state.lock().unwrap().shutting_down {
                 break;
             }
+            let now = Instant::now();
+            let settled = activity.take_settled(now);
+            let tick_due = now >= next_tick;
+            let retry_due = retry_at.is_some_and(|retry| now >= retry);
+            if settled.is_empty() && !tick_due && !retry_due {
+                continue;
+            }
             let _in_flight = InFlight::enter();
-            refresh_git_facts_and_broadcast(&state, GIT_FACT_MAX_AGE_MS, "git fact refresh failed");
+            {
+                let guard = state.lock().unwrap();
+                for workspace in &settled {
+                    guard.git_facts.mark_dirty(workspace);
+                }
+            }
+            if tick_due {
+                if let Some(watcher) = watcher.as_mut() {
+                    reconcile_git_watcher(&db_path, watcher);
+                }
+                next_tick = now + GIT_FACT_TICK;
+            }
+            retry_at = refresh_git_facts_and_broadcast(
+                &state,
+                GIT_FACT_MAX_AGE_MS,
+                "git fact refresh failed",
+            )
+            .map(|delay| Instant::now() + delay);
             drop(_in_flight);
         }
     });
@@ -1964,7 +2071,7 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
             }
         }
         ArchcarRequest::GetWorkspaceChanges { workspace, scope } => {
-            let db_path = state.lock().unwrap().db_path.clone();
+            let db_path = note_workspace_viewed(state, &workspace);
             match WorkspaceStore::open_app(&db_path).and_then(|store| match &scope {
                 WorkspaceChangeScope::All => store.all_file_change_summaries(&workspace),
                 WorkspaceChangeScope::Uncommitted => store.diff_file_summaries(&workspace),
@@ -1987,7 +2094,7 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
             path,
             scope,
         } => {
-            let db_path = state.lock().unwrap().db_path.clone();
+            let db_path = note_workspace_viewed(state, &workspace);
             match WorkspaceStore::open_app(&db_path).and_then(|store| {
                 scoped_workspace_diff(&store, &workspace, path.as_deref(), &scope)
             }) {
@@ -2527,7 +2634,7 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
             }
         }
         ArchcarRequest::GetChecksSummary { workspace } => {
-            let db_path = state.lock().unwrap().db_path.clone();
+            let db_path = note_workspace_viewed(state, &workspace);
             match WorkspaceStore::open_app(&db_path).and_then(|s| s.checks_summary(&workspace)) {
                 Ok(summary) => ArchcarResponse::ChecksSummary {
                     workspace: workspace.clone(),
@@ -6589,25 +6696,62 @@ fn workspace_summaries(
     })
 }
 
-/// The least time between two recomputes of the same workspace, however often
-/// events say its git state moved. An agent mid-turn marks its workspace dirty
-/// continuously, and six subprocesses per workspace per tick is how a cache
+/// The least time between two recomputes of a workspace nobody is looking
+/// at, however often events say its git state moved. An agent mid-turn writes
+/// continuously, and six subprocesses per workspace per burst is how a cache
 /// that made requests free could still keep the machine busy.
 const GIT_FACT_MIN_AGE_MS: u64 = 5_000;
 
-/// How often a workspace's git facts are re-derived even with no event to
-/// suggest they moved. An agent editing files emits nothing per write, so this
-/// is what makes the diff badge move during a turn.
+/// The same floor for a workspace a client is showing (see
+/// `note_workspace_viewed`): what the user is looking at should keep up.
+const GIT_FACT_VIEWED_MIN_AGE_MS: u64 = 1_000;
+
+/// How often a workspace the watcher does not cover is re-derived with no
+/// event to suggest it moved. The watcher can be off, or refused (a worktree
+/// too big for inotify, an unsupported filesystem); this keeps those working.
 const GIT_FACT_MAX_AGE_MS: u64 = 15_000;
 
-/// How often the git-fact refresher wakes.
+/// The same for a watched workspace: only a safety net for a lost event.
+const GIT_FACT_WATCHED_MAX_AGE_MS: u64 = 300_000;
+
+/// How often the refresher wakes with nothing to prompt it, to reconcile the
+/// watch set and catch workspaces that aged out.
 const GIT_FACT_TICK: Duration = Duration::from_secs(2);
 
-/// Recompute the git facts that are owed, and return the workspaces touched.
+#[derive(Debug, Clone, Copy)]
+struct GitRefreshPolicy {
+    max_age_ms: u64,
+    watched_max_age_ms: u64,
+    min_age_ms: u64,
+    viewed_min_age_ms: u64,
+}
+
+impl Default for GitRefreshPolicy {
+    fn default() -> Self {
+        Self {
+            max_age_ms: GIT_FACT_MAX_AGE_MS,
+            watched_max_age_ms: GIT_FACT_WATCHED_MAX_AGE_MS,
+            min_age_ms: GIT_FACT_MIN_AGE_MS,
+            viewed_min_age_ms: GIT_FACT_VIEWED_MIN_AGE_MS,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct GitRefreshPass {
+    /// Workspaces whose facts moved.
+    changed: Vec<String>,
+    /// When the earliest workspace held back by its floor becomes due.
+    retry_in_ms: Option<u64>,
+}
+
+/// Recompute the git facts that are owed, and return the workspaces whose
+/// facts moved.
 ///
 /// Owed means either marked dirty by an event, or older than `max_age_ms`.
 /// Runs off every lock a request might want, so a slow `git status` delays
 /// nothing but itself.
+#[cfg(test)]
 fn refresh_git_facts_once(
     db_path: &Path,
     git_facts: &GitFactCache,
@@ -6619,6 +6763,7 @@ fn refresh_git_facts_once(
 
 /// As [`refresh_git_facts_once`], with the per-workspace floor given explicitly
 /// so tests can exercise it without waiting.
+#[cfg(test)]
 fn refresh_git_facts_once_with_floor(
     db_path: &Path,
     git_facts: &GitFactCache,
@@ -6626,12 +6771,38 @@ fn refresh_git_facts_once_with_floor(
     max_age_ms: u64,
     min_age_ms: u64,
 ) -> Result<Vec<String>> {
+    let policy = GitRefreshPolicy {
+        max_age_ms,
+        watched_max_age_ms: max_age_ms,
+        min_age_ms,
+        viewed_min_age_ms: min_age_ms,
+    };
+    refresh_git_facts_pass(db_path, git_facts, now_ms, policy, &mut |_, _, _| {})
+        .map(|pass| pass.changed)
+}
+
+/// One refresher pass. `on_derived(workspace, owed_by_event, changed)` runs
+/// as each workspace finishes, so the one on screen — derived first — is
+/// announced without waiting for the rest.
+fn refresh_git_facts_pass(
+    db_path: &Path,
+    git_facts: &GitFactCache,
+    now_ms: u64,
+    policy: GitRefreshPolicy,
+    on_derived: &mut dyn FnMut(&str, bool, bool),
+) -> Result<GitRefreshPass> {
     let store = WorkspaceStore::open_app(db_path)?;
-    let mut owed: BTreeSet<String> = git_facts.dirty_workspaces().into_iter().collect();
+    let dirty: BTreeSet<String> = git_facts.dirty_workspaces().into_iter().collect();
+    let mut owed = dirty.clone();
     for workspace in store.list().unwrap_or_default() {
         if workspace.status != "active" {
             continue;
         }
+        let max_age_ms = if git_facts.activity.is_watched(&workspace.name) {
+            policy.watched_max_age_ms
+        } else {
+            policy.max_age_ms
+        };
         let stale = match git_facts.get(&workspace.name) {
             Some(facts) => now_ms.saturating_sub(facts.computed_at_ms) > max_age_ms,
             None => true,
@@ -6641,14 +6812,32 @@ fn refresh_git_facts_once_with_floor(
         }
     }
 
-    let mut refreshed = Vec::new();
-    for name in owed {
-        // The floor is what stops a streaming agent's constant dirty marks
-        // turning into six git subprocesses per workspace on every tick. The
-        // mark is kept, so the work is deferred rather than dropped.
-        if let Some(facts) = git_facts.get(&name) {
-            if now_ms.saturating_sub(facts.computed_at_ms) < min_age_ms {
+    // What a client is showing goes first: one large hidden repository should
+    // not hold up the badge the user is watching.
+    let now = Instant::now();
+    let mut ordered: Vec<(bool, String)> = owed
+        .into_iter()
+        .map(|name| (!git_facts.activity.is_viewed(&name, now), name))
+        .collect();
+    ordered.sort();
+
+    let mut pass = GitRefreshPass::default();
+    for (hidden, name) in ordered {
+        let floor = if hidden {
+            policy.min_age_ms
+        } else {
+            policy.viewed_min_age_ms
+        };
+        let previous = git_facts.get(&name);
+        // The floor is what stops a streaming agent's constant writes turning
+        // into six git subprocesses per workspace per burst. The mark is
+        // kept, so the work is deferred rather than dropped.
+        if let Some(facts) = &previous {
+            let age = now_ms.saturating_sub(facts.computed_at_ms);
+            if age < floor {
                 git_facts.mark_dirty(&name);
+                let wait = floor - age;
+                pass.retry_in_ms = Some(pass.retry_in_ms.map_or(wait, |w| w.min(wait)));
                 continue;
             }
         }
@@ -6656,11 +6845,29 @@ fn refresh_git_facts_once_with_floor(
             // The workspace went away between listing and deriving.
             continue;
         };
+        let changed = previous
+            .as_ref()
+            .is_none_or(|old| !same_git_facts(old, &facts));
         git_facts.publish(&name, facts.clone());
-        let _ = store.store_git_facts(&name, &facts);
-        refreshed.push(name);
+        if changed {
+            // Only a real change is worth a write; the age lives in memory.
+            let _ = store.store_git_facts(&name, &facts);
+            pass.changed.push(name.clone());
+        }
+        on_derived(&name, dirty.contains(&name), changed);
     }
-    Ok(refreshed)
+    Ok(pass)
+}
+
+/// Equal apart from when they were measured.
+fn same_git_facts(
+    a: &crate::workspace::WorkspaceGitFacts,
+    b: &crate::workspace::WorkspaceGitFacts,
+) -> bool {
+    a.changed_files == b.changed_files
+        && a.diff_additions == b.diff_additions
+        && a.diff_deletions == b.diff_deletions
+        && a.push == b.push
 }
 
 fn repository_summaries(db_path: &Path) -> Result<Vec<ArchcarRepositorySummary>> {
@@ -15644,6 +15851,172 @@ default = true
 
         assert!(refreshed.is_empty());
         assert_eq!(cache.get("berlin").map(|f| f.changed_files), Some(0));
+    }
+
+    /// Every event a refresh broadcast, in order.
+    fn drain_events(rx: &std::sync::mpsc::Receiver<ArchcarEvent>) -> Vec<ArchcarEvent> {
+        rx.try_iter().collect()
+    }
+
+    #[test]
+    fn an_unchanged_re_derive_sends_no_inventory_event() {
+        // The old refresher broadcast `InventoryChanged` for every workspace it
+        // re-derived, changed or not, so an idle daemon made every client
+        // re-read the whole inventory once per workspace per interval.
+        let temp = tempfile::tempdir().unwrap();
+        let logs = temp.path().join("logs");
+        let db_path = temp.path().join("state.db");
+        let store = seeded_workspace_store(&db_path, &logs, temp.path());
+        let state = bare_state(temp.path());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let facts = store.derive_git_facts("berlin", 1).unwrap();
+        {
+            let mut guard = state.lock().unwrap();
+            guard.subscribers.push(tx);
+            guard.git_facts.publish("berlin", facts);
+        }
+
+        // Aged out, nothing marked it: re-derived, found the same, silent.
+        refresh_git_facts_and_broadcast(&state, 0, "test refresh failed");
+        assert!(drain_events(&rx).is_empty());
+
+        // Marked by an event (the watcher, a turn ending) but unchanged:
+        // clients showing its changes still hear, the inventory does not.
+        {
+            let guard = state.lock().unwrap();
+            let mut facts = guard.git_facts.get("berlin").unwrap();
+            facts.computed_at_ms = 0;
+            guard.git_facts.publish("berlin", facts);
+            guard.git_facts.mark_dirty("berlin");
+        }
+        refresh_git_facts_and_broadcast(&state, 60_000, "test refresh failed");
+        assert_eq!(
+            drain_events(&rx),
+            vec![ArchcarEvent::WorkspaceGitChanged {
+                workspace: "berlin".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn a_changed_worktree_sends_both_events() {
+        let temp = tempfile::tempdir().unwrap();
+        let logs = temp.path().join("logs");
+        let db_path = temp.path().join("state.db");
+        let store = seeded_workspace_store(&db_path, &logs, temp.path());
+        let state = bare_state(temp.path());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let facts = store.derive_git_facts("berlin", 1).unwrap();
+        {
+            let mut guard = state.lock().unwrap();
+            guard.subscribers.push(tx);
+            guard.git_facts.publish("berlin", facts);
+            guard.git_facts.mark_dirty("berlin");
+        }
+        let workspace = store.get_by_name("berlin").unwrap();
+        std::fs::write(workspace.path.join("notes.txt"), "new\n").unwrap();
+
+        refresh_git_facts_and_broadcast(&state, 60_000, "test refresh failed");
+
+        assert_eq!(
+            drain_events(&rx),
+            vec![
+                ArchcarEvent::WorkspaceGitChanged {
+                    workspace: "berlin".to_owned()
+                },
+                ArchcarEvent::InventoryChanged {
+                    scope: "workspace".to_owned(),
+                    workspace: Some("berlin".to_owned()),
+                    repository: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_watched_workspace_is_not_re_derived_on_the_short_interval() {
+        // With a live watch, an idle workspace should cost no git: the short
+        // interval is only for workspaces the watcher could not cover.
+        let temp = tempfile::tempdir().unwrap();
+        let logs = temp.path().join("logs");
+        let db_path = temp.path().join("state.db");
+        let store = seeded_workspace_store(&db_path, &logs, temp.path());
+        let workspace = store.get_by_name("berlin").unwrap();
+        let cache = GitFactCache::default();
+        cache.publish("berlin", git_facts(0, 1_000));
+        let mut watcher =
+            crate::git_watch::GitWorkspaceWatcher::start(Arc::clone(&cache.activity)).unwrap();
+        watcher.reconcile(&[crate::git_watch::WatchTarget {
+            workspace: "berlin".to_owned(),
+            worktree: workspace.path.clone(),
+            branch: workspace.branch.clone(),
+            base_ref: workspace.base_ref.clone(),
+        }]);
+        assert!(cache.activity.is_watched("berlin"));
+        let policy = GitRefreshPolicy {
+            max_age_ms: 15_000,
+            watched_max_age_ms: 300_000,
+            ..GitRefreshPolicy::default()
+        };
+        let mut derived = Vec::new();
+
+        refresh_git_facts_pass(
+            &db_path,
+            &cache,
+            1_000 + 60_000,
+            policy,
+            &mut |name, _, _| derived.push(name.to_owned()),
+        )
+        .unwrap();
+        assert!(derived.is_empty(), "an idle watched workspace ran git");
+
+        refresh_git_facts_pass(
+            &db_path,
+            &cache,
+            1_000 + 300_001,
+            policy,
+            &mut |name, _, _| derived.push(name.to_owned()),
+        )
+        .unwrap();
+        assert_eq!(
+            derived,
+            vec!["berlin".to_owned()],
+            "the safety net never fired"
+        );
+    }
+
+    #[test]
+    fn a_workspace_on_screen_gets_the_short_floor_and_goes_first() {
+        let temp = tempfile::tempdir().unwrap();
+        let logs = temp.path().join("logs");
+        let db_path = temp.path().join("state.db");
+        let _store = seeded_workspace_store(&db_path, &logs, temp.path());
+        let cache = GitFactCache::default();
+        cache.publish("berlin", git_facts(7, 10_000));
+        cache.mark_dirty("berlin");
+        let policy = GitRefreshPolicy {
+            max_age_ms: 60_000,
+            watched_max_age_ms: 60_000,
+            min_age_ms: 5_000,
+            viewed_min_age_ms: 1_000,
+        };
+
+        // Hidden: 2s after the last derive is inside the 5s floor.
+        let pass =
+            refresh_git_facts_pass(&db_path, &cache, 12_000, policy, &mut |_, _, _| {}).unwrap();
+        assert!(pass.changed.is_empty());
+        assert_eq!(pass.retry_in_ms, Some(3_000));
+
+        // On screen: the same 2s clears the 1s floor.
+        cache
+            .activity
+            .note_viewed("berlin", std::time::Instant::now());
+        let mut derived = Vec::new();
+        refresh_git_facts_pass(&db_path, &cache, 12_000, policy, &mut |name, owed, _| {
+            derived.push((name.to_owned(), owed))
+        })
+        .unwrap();
+        assert_eq!(derived, vec![("berlin".to_owned(), true)]);
     }
 
     fn seeded_workspace_store(db_path: &Path, logs_dir: &Path, root: &Path) -> WorkspaceStore {
