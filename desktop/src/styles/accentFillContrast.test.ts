@@ -127,22 +127,27 @@ const PAIRS = {
   dark: {
     el4: "#242424",
     variants: {
-      blue: ["#7aa2f7", "#0b1020"],
-      green: ["#5fb98a", "#06160f"],
-      amber: ["#d9a441", "#1b1203"],
-      rose: ["#e5676b", "#1f0709"],
+      champagne: ["#cdb88f", "#0b1020"],
+      ivory: ["#e8e4da", "#0b1020"],
+      sage: ["#a3bba8", "#0b1020"],
+      steel: ["#97a9c6", "#0b1020"],
+      mauve: ["#bba3c6", "#0b1020"],
     },
   },
   light: {
     el4: null,
     variants: {
-      blue: ["#2a66c4", "#ffffff"],
-      green: ["#16754a", "#ffffff"],
-      amber: ["#8a5d0a", "#ffffff"],
-      rose: ["#c0392f", "#ffffff"],
+      champagne: ["#7d6638", "#ffffff"],
+      ivory: ["#746748", "#ffffff"],
+      sage: ["#527058", "#ffffff"],
+      steel: ["#506a92", "#ffffff"],
+      mauve: ["#805a91", "#ffffff"],
     },
   },
 } as const;
+
+/** The default accent, which three separate places have to agree on. */
+const DEFAULT_ACCENT = "champagne";
 
 describe("accent foreground contrast", () => {
   for (const [theme, { el4, variants }] of Object.entries(PAIRS)) {
@@ -155,12 +160,29 @@ describe("accent foreground contrast", () => {
   }
 
   it("keeps the tokens the themes actually ship in step with the table above", () => {
+    const [darkHex, darkFg] = PAIRS.dark.variants[DEFAULT_ACCENT];
+    const [lightHex, lightFg] = PAIRS.light.variants[DEFAULT_ACCENT];
+
     const tokens = readFileSync(join(STYLES, "theme", "01-tokens.css"), "utf8");
-    expect(tokens).toContain(`--lc-accent: ${PAIRS.dark.variants.blue[0]}`);
-    expect(tokens).toContain(`--lc-accent-fg: ${PAIRS.dark.variants.blue[1]}`);
+    expect(tokens).toContain(`--lc-accent: ${darkHex}`);
+    expect(tokens).toContain(`--lc-accent-fg: ${darkFg}`);
 
     const light = readFileSync(join(STYLES, "polish", "08-light.css"), "utf8");
-    expect(light).toContain(`--lc-accent: ${PAIRS.light.variants.blue[0]}`);
-    expect(light).toContain(`--lc-accent-fg: ${PAIRS.light.variants.blue[1]}`);
+    expect(light).toContain(`--lc-accent: ${lightHex}`);
+    expect(light).toContain(`--lc-accent-fg: ${lightFg}`);
+  });
+
+  it("declares a variant block per accent in both themes", () => {
+    const dark = readFileSync(join(STYLES, "theme", "15-accent-density.css"), "utf8");
+    const light = readFileSync(join(STYLES, "polish", "08-light.css"), "utf8");
+    for (const name of Object.keys(PAIRS.dark.variants)) {
+      expect(dark).toContain(`body.lc-accent-${name} {`);
+      expect(light).toContain(`body.lc-theme-light.lc-accent-${name} {`);
+    }
+    // No stragglers from the retired set.
+    for (const retired of ["blue", "green", "amber", "rose"]) {
+      expect(dark).not.toContain(`lc-accent-${retired}`);
+      expect(light).not.toContain(`lc-accent-${retired}`);
+    }
   });
 });

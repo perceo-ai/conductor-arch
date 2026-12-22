@@ -18,7 +18,7 @@
     /* Keep in sync with DEFAULT_APPEARANCE.colors in src/store/appearance.ts —
        these two disagreed (gold here, blue there), and since applyAppearance
        pins the token inline the gold never rendered. */
-    --lc-accent: #7aa2f7;
+    --lc-accent: #cdb88f;
     --lc-accent-fg: #0b1020;
     --lc-success: #5fb98a;
     --lc-warning: #d9a441;

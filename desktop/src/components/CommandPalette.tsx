@@ -10,7 +10,7 @@ import {
 } from "solid-js";
 import { sidebarWorkspaceOrder } from "@/lib/sidebarWorkspaces";
 import { nav, workspacesStore, repositoriesStore, dialogs, prefsStore, uiStore, actions, appearanceStore, toastsStore } from "@/store";
-import { updateGlobalAppearance } from "@/store/appearance";
+import { updateGlobalAppearance, ACCENT_PRESETS } from "@/store/appearance";
 import { workspacePanels } from "@/lib/panelRegistry";
 import { titleCaseWorkspace } from "@/lib/text";
 import { fuzzyScore } from "@/lib/fuzzy";
@@ -219,22 +219,24 @@ export default function CommandPalette() {
         value: appearanceStore.resolvedTheme() === "dark" ? "light" : "dark",
       }]),
     });
-    const accents = [
-      ["amber", "#c39b50"],
-      ["blue", "#5b8def"],
-      ["green", "#3fb27f"],
-      ["rose", "#e0567b"],
-    ] as const;
-    const currentAccent = accents.findIndex(([, color]) => color === appearanceStore.state.colors.accent.toLowerCase());
-    const [nextAccent, nextAccentColor] = accents[(currentAccent + 1) % accents.length];
+    // Cycles by preset *name*, which is what selects the theme-aware variant
+    // class. This used to match on hex against colors.accent, with a list of
+    // hexes that no longer existed anywhere — findIndex always returned -1, so
+    // "cycle" only ever jumped to the first entry.
+    const accents = ACCENT_PRESETS;
+    const picked = appearanceStore.state.accentColor.trim().toLowerCase();
+    const currentAccent = accents.findIndex(([label]) => label.toLowerCase() === picked);
+    const [nextAccent] = accents[(currentAccent + 1) % accents.length];
     list.push({
       id: "appearance:accent",
       label: `Cycle accent → ${nextAccent}`,
       hint: "Appearance",
       group: "Appearance",
+      // Write the name and clear any custom hex, matching the Settings
+      // swatches — a pinned hex would defeat the light theme's variant.
       run: () => updateAppearance([
-        { section: "customization.view", key: "accent_color", value: nextAccentColor },
-        { section: "customization.view.colors", key: "accent", value: nextAccentColor },
+        { section: "customization.view", key: "accent_color", value: nextAccent },
+        { section: "customization.view.colors", key: "accent", value: "" },
       ]),
     });
     list.push({

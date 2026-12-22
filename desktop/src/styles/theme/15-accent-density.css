@@ -1,34 +1,39 @@
-/* ── Accent variants ──
+/* ── Accent variants, dark ──
  *
- * These four classes are toggled on <body> by App.tsx from prefsStore.accent.
- * They used to restyle four selectors each and never touch --lc-accent, so
- * "blue" and "green" were byte-identical rules containing neither blue nor
- * green, while everything actually derived from the accent stayed gold. Each
- * variant now sets the token itself, which is what every accent-derived
- * surface (focus rings, ::selection, --accent-wash, the send button) reads.
+ * Toggled on <body> from the saved accent — by App.tsx out of prefsStore, and
+ * by applyAppearance out of `customization.view.accent_color`. The class is the
+ * only accent source of truth that can be theme-aware: a flat hex pinned inline
+ * would carry a dark-theme accent into light, where these five measure
+ * 1.3-2.4:1 on white. Each variant sets the token every accent-derived surface
+ * reads — focus rings, ::selection, --accent-wash, the filled buttons.
  *
- * --lc-accent-fg is the text colour that sits *on* the accent, so each value
- * is a very dark tint of its own hue rather than one shared near-black.
- * Measured on the accent fill: blue 7.5:1, green 7.8:1, amber 8.2:1,
- * rose 5.9:1. */
-body.lc-accent-blue {
-    --lc-accent: #7aa2f7;
+ * --lc-accent-fg is the text that sits *on* the accent. One near-black serves
+ * all five here: measured on the fill, champagne 9.78:1, ivory 14.91:1,
+ * sage 9.22:1, steel 7.94:1, mauve 8.26:1. Light restates each variant in
+ * polish/08-light.css, darkened to carry on white. */
+body.lc-accent-champagne {
+    --lc-accent: #cdb88f;
     --lc-accent-fg: #0b1020;
 }
 
-body.lc-accent-green {
-    --lc-accent: #5fb98a;
-    --lc-accent-fg: #06160f;
+body.lc-accent-ivory {
+    --lc-accent: #e8e4da;
+    --lc-accent-fg: #0b1020;
 }
 
-body.lc-accent-amber {
-    --lc-accent: #d9a441;
-    --lc-accent-fg: #1b1203;
+body.lc-accent-sage {
+    --lc-accent: #a3bba8;
+    --lc-accent-fg: #0b1020;
 }
 
-body.lc-accent-rose {
-    --lc-accent: #e5676b;
-    --lc-accent-fg: #1f0709;
+body.lc-accent-steel {
+    --lc-accent: #97a9c6;
+    --lc-accent-fg: #0b1020;
+}
+
+body.lc-accent-mauve {
+    --lc-accent: #bba3c6;
+    --lc-accent-fg: #0b1020;
 }
 
 

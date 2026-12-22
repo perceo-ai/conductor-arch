@@ -18,6 +18,7 @@ import {
   startStore,
   setupStore,
   prefsStore,
+  ACCENT_NAMES,
   nav,
   uiStore,
   dialogs,
@@ -120,7 +121,7 @@ export default function App() {
     const body = document.body;
     body.classList.toggle("lc-theme-dark", prefsStore.state.theme === "dark");
     body.classList.toggle("lc-theme-light", prefsStore.state.theme === "light");
-    for (const a of ["amber", "blue", "green", "rose"]) {
+    for (const a of ACCENT_NAMES) {
       body.classList.toggle(`lc-accent-${a}`, prefsStore.state.accent === a);
     }
     for (const d of ["compact", "comfortable"]) {

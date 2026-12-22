@@ -9,7 +9,7 @@ import { CHAT_PROVIDERS, MODELS, firstModel, providerForModel } from "@/lib/mode
 const KEY = "archductor.prefs.v1";
 
 export type ThemeMode = "dark" | "light";
-export type Accent = "amber" | "blue" | "green" | "rose";
+export type Accent = "champagne" | "ivory" | "sage" | "steel" | "mauve";
 export type Density = "cozy" | "compact" | "comfortable";
 
 // Swatch colours for the accent picker in Settings. These mirror the dark
@@ -17,12 +17,21 @@ export type Density = "cozy" | "compact" | "comfortable";
 // --lc-accent; this map only paints the preview dots. It must not be written
 // to --lc-accent directly — that token is theme-aware (light mode needs a
 // darker accent to stay readable) and a flat inline value defeats that.
+//
+// Declaration order is the order the swatches appear in Settings.
 export const ACCENT_HEX: Record<Accent, string> = {
-  amber: "#d9a441",
-  blue: "#7aa2f7",
-  green: "#5fb98a",
-  rose: "#e5676b",
+  champagne: "#cdb88f",
+  ivory: "#e8e4da",
+  sage: "#a3bba8",
+  steel: "#97a9c6",
+  mauve: "#bba3c6",
 };
+
+export const ACCENT_NAMES = Object.keys(ACCENT_HEX) as Accent[];
+
+export function isAccent(value: unknown): value is Accent {
+  return typeof value === "string" && value in ACCENT_HEX;
+}
 
 export interface Prefs {
   // Provider + model a newly created chat is seeded with.
@@ -53,7 +62,7 @@ const DEFAULTS: Prefs = {
   defaultProvider: "codex",
   defaultModel: firstModel("codex"),
   theme: "dark",
-  accent: "blue",
+  accent: "champagne",
   density: "cozy",
   sidebarCollapsed: false,
   activePresetId: "code",
@@ -90,6 +99,12 @@ function load(): Prefs {
       merged.defaultProvider = DEFAULTS.defaultProvider;
       merged.defaultModel = DEFAULTS.defaultModel;
     }
+    // The accent set was replaced wholesale. A profile saved by an earlier
+    // build still names one of blue/green/amber/rose, which no longer resolves
+    // to a variant class — left alone it would leave <body> with no
+    // lc-accent-* class at all and silently fall back to the stylesheet
+    // default. Land those on the new default instead.
+    if (!isAccent(merged.accent)) merged.accent = DEFAULTS.accent;
     if (typeof localStorage !== "undefined") {
       localStorage.setItem(KEY, JSON.stringify(persistedPrefs(merged)));
     }

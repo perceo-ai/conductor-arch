@@ -27,9 +27,29 @@ export const COLOR_KEYS = [
   "danger",
 ] as const;
 
+/**
+ * The accent options Settings offers, in the order the swatches appear.
+ *
+ * The hex is the *dark* value, used to paint the swatch and nothing else. The
+ * accent that actually renders comes from the `lc-accent-<name>` class, which
+ * `applyAppearance` toggles from `accent_color` — that is the only form that
+ * can differ between themes, and these five are 1.3-2.4:1 on white, so a flat
+ * hex pinned inline would make light mode unreadable.
+ *
+ * Keep in sync with ACCENT_HEX in store/prefs.ts and the variant blocks in
+ * styles/theme/15-accent-density.css (dark) and styles/polish/08-light.css
+ * (light).
+ */
 export const ACCENT_PRESETS = [
-  ["Amber", "#c39b50"], ["Blue", "#5b8def"], ["Green", "#3fb27f"], ["Rose", "#e0567b"],
+  ["Champagne", "#cdb88f"],
+  ["Ivory", "#e8e4da"],
+  ["Sage", "#a3bba8"],
+  ["Steel", "#97a9c6"],
+  ["Mauve", "#bba3c6"],
 ] as const;
+
+/** `accent_color` values that name a preset, lowercased. */
+export const ACCENT_PRESET_NAMES = ACCENT_PRESETS.map(([label]) => label.toLowerCase());
 
 export const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
@@ -61,7 +81,7 @@ const DEFAULT_MONO = "Commit Mono, JetBrains Mono, SF Mono, Cascadia Mono, Menlo
 
 export const DEFAULT_APPEARANCE: Appearance = {
   theme: "system",
-  accentColor: "#7aa2f7",
+  accentColor: "Champagne",
   density: "compact",
   // Mirrors the token values in styles/polish/01-foundation.css and
   // styles/theme/01-tokens.css. These are only applied for keys the user has
@@ -79,7 +99,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
     text: "#c9c9ce",
     text_strong: "#ededef",
     text_muted: "#9d9da6",
-    accent: "#7aa2f7",
+    accent: "#cdb88f",
     accent_fg: "#0b1020",
     success: "#5fb98a",
     warning: "#d9a441",
@@ -236,11 +256,14 @@ export function parseAppearance(toml: string, source: string = toml): Appearance
   }
   return {
     theme,
+    // Falls back to the default *preset name*, not to a hex: the name is what
+    // selects the theme-aware variant class, so an untouched profile gets the
+    // same accent in light mode that a deliberately picked one does.
     accentColor: stringValue(
       toml,
       "customization.view",
       "accent_color",
-      colors.accent,
+      hasSavedAccent(source) ? colors.accent : DEFAULT_APPEARANCE.accentColor,
     ),
     density,
     colors,
@@ -278,6 +301,15 @@ export function applyAppearance(
   target.body.classList.toggle("lc-custom-colors", true);
   for (const density of ["compact", "cozy", "comfortable"]) {
     target.body.classList.toggle(`lc-density-${density}`, appearance.density === density);
+  }
+  // The accent rides on a class, not an inline hex, so that light mode can
+  // substitute its own darkened value. `accent_color` holding a preset name is
+  // what selects the variant; a raw hex there is a deliberate override and
+  // leaves every variant class off, so the stylesheet default applies and the
+  // pinned `colors.accent` (if the user set one) does the work.
+  const picked = appearance.accentColor.trim().toLowerCase();
+  for (const name of ACCENT_PRESET_NAMES) {
+    target.body.classList.toggle(`lc-accent-${name}`, picked === name);
   }
   const style = target.documentElement.style;
   const themeStyle = target.body.style;

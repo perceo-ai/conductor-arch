@@ -216,8 +216,8 @@ surface = "#fedcba"
   it("resolves a saved accent_color when no explicit colors.accent exists", async () => {
     const { ACCENT_PRESETS, parseAppearance } = await import("./appearance");
     expect(parseAppearance('[customization.view]\naccent_color = "#abcdef"\n').colors.accent).toBe("#abcdef");
-    const blue = ACCENT_PRESETS.find(([label]) => label === "Blue")![1];
-    expect(parseAppearance('[customization.view]\naccent_color = "blue"\n').colors.accent).toBe(blue);
+    const champagne = ACCENT_PRESETS.find(([label]) => label === "Champagne")![1];
+    expect(parseAppearance('[customization.view]\naccent_color = "champagne"\n').colors.accent).toBe(champagne);
     expect(parseAppearance(`[customization.view]
 accent_color = "#abcdef"
 
@@ -265,12 +265,12 @@ accent = "#111111"
     send.mockImplementation(async (request: { type: string }) => {
       if (request.type === "get_settings") {
         const effective = COMPLETE_TOML
-          .replace('accent_color = "#123456"', 'accent_color = "green"')
+          .replace('accent_color = "#123456"', 'accent_color = "champagne"')
           .replace('accent = "#121212"', 'accent = "#5b9dff"');
         return { type: "settings", scope: "global", toml: effective };
       }
       if (request.type === "get_settings_source") {
-        return { type: "settings_source", scope: "global", layer: "global", toml: '[customization.view]\naccent_color = "green"\n' };
+        return { type: "settings_source", scope: "global", layer: "global", toml: '[customization.view]\naccent_color = "champagne"\n' };
       }
       return { type: "ack" };
     });
@@ -278,7 +278,7 @@ accent = "#111111"
 
     await appearanceStore.refresh();
 
-    expect(appearanceStore.state.colors.accent).toBe(ACCENT_PRESETS.find(([label]) => label === "Green")![1]);
+    expect(appearanceStore.state.colors.accent).toBe(ACCENT_PRESETS.find(([label]) => label === "Champagne")![1]);
   });
 
   it("waits for the client list before pinning a global appearance save", async () => {
@@ -354,13 +354,13 @@ accent = "#111111"
     });
 
     it.each([
-      ["a commented-out inline table in the colors section", '[customization.view]\naccent_color = "green"\n\n[customization.view.colors]\n# colors = { accent = "#abcdef" }\n'],
-      ["a commented-out inline table in the view section", '[customization.view]\naccent_color = "green"\n# colors = { accent = "#abcdef" }\n'],
-      ["a trailing comment after an inline table", '[customization.view]\naccent_color = "green"\ncolors = { surface = "#222222" } # was { accent = "#abcdef" }\n'],
-      ["a trailing comment after a section-form color", '[customization.view]\naccent_color = "green"\n\n[customization.view.colors]\nsurface = "#222222" # was { accent = "#abcdef" }\n'],
+      ["a commented-out inline table in the colors section", '[customization.view]\naccent_color = "champagne"\n\n[customization.view.colors]\n# colors = { accent = "#abcdef" }\n'],
+      ["a commented-out inline table in the view section", '[customization.view]\naccent_color = "champagne"\n# colors = { accent = "#abcdef" }\n'],
+      ["a trailing comment after an inline table", '[customization.view]\naccent_color = "champagne"\ncolors = { surface = "#222222" } # was { accent = "#abcdef" }\n'],
+      ["a trailing comment after a section-form color", '[customization.view]\naccent_color = "champagne"\n\n[customization.view.colors]\nsurface = "#222222" # was { accent = "#abcdef" }\n'],
     ])("ignores %s and falls back to accent_color", async (_shape, source) => {
       const { ACCENT_PRESETS } = await import("./appearance");
-      expect(await refreshWith("green", "#5b9dff", source)).toBe(ACCENT_PRESETS.find(([label]) => label === "Green")![1]);
+      expect(await refreshWith("champagne", "#5b9dff", source)).toBe(ACCENT_PRESETS.find(([label]) => label === "Champagne")![1]);
     });
 
     it.each([
@@ -372,8 +372,8 @@ accent = "#111111"
 
     it("falls back to accent_color when no accent was saved in any form", async () => {
       const { ACCENT_PRESETS } = await import("./appearance");
-      const source = '[customization.view]\naccent_color = "rose"\ncolors = { surface = "#222222" }\n';
-      expect(await refreshWith("rose", "#5b9dff", source)).toBe(ACCENT_PRESETS.find(([label]) => label === "Rose")![1]);
+      const source = '[customization.view]\naccent_color = "champagne"\ncolors = { surface = "#222222" }\n';
+      expect(await refreshWith("champagne", "#5b9dff", source)).toBe(ACCENT_PRESETS.find(([label]) => label === "Champagne")![1]);
     });
   });
 

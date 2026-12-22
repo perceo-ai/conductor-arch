@@ -42,10 +42,11 @@ body.lc-theme-light {
     --fg-faint: #9a9aa4;
 
     /* ── Accent ──
-       #7aa2f7 is 2.5:1 on white — fine as a fill in dark, unreadable as text
-       or a focus ring in light. Same hue (217 vs 221), darkened until it
-       carries: 5.5:1 on white, 5.0:1 on the page. */
-    --lc-accent: #2a66c4;
+       The default accent, champagne #cdb88f, is 1.94:1 on white — fine as a
+       fill in dark, invisible as text or a focus ring in light. Same hue,
+       darkened until it carries: 5.51:1 on white. The accent variants at the
+       foot of this file restate the other four the same way. */
+    --lc-accent: #7d6638;
     --lc-accent-fg: #ffffff;
 
     /* ── Status ──
@@ -423,28 +424,40 @@ body.lc-theme-light .ws-topbar button {
 /* ── Accent variants, light ──
  *
  * theme/15-accent-density sets --lc-accent per variant for dark. Those values
- * are pale fills that fall to 2.5-3.5:1 as text on white, so light restates
- * each at the same hue and readable contrast. The extra class raises
- * specificity above both the variant rule and the block above, so picking
- * "green" in light mode gives green rather than the light default blue.
- * Measured on --el-2 (#ffffff): blue 5.5:1, green 5.7:1, amber 5.8:1,
- * rose 5.4:1. */
-body.lc-theme-light.lc-accent-blue {
-    --lc-accent: #2a66c4;
+ * are pale — 1.3-2.4:1 on white — so they cannot be reused here: as a focus
+ * ring, a link or a filled button they would vanish into the page. Light
+ * restates each at its own hue, darkened until it carries. The extra class
+ * raises specificity above both the variant rule and the light block above, so
+ * picking an accent in light mode gives that accent rather than the default.
+ *
+ * Each is darkened to the same contrast so no accent reads as louder than
+ * another. Measured on --el-2 (#ffffff): champagne 5.51:1, and the rest within
+ * 0.04 of it. The label on a filled control is white at that same ratio —
+ * the dark theme's #0b1020 would measure 3.3-3.5:1 on these, under the floor.
+ *
+ * Ivory has no light form of its own: anything readable on white is a dark
+ * taupe, because the colour is defined by being almost white. */
+body.lc-theme-light.lc-accent-champagne {
+    --lc-accent: #7d6638;
     --lc-accent-fg: #ffffff;
 }
 
-body.lc-theme-light.lc-accent-green {
-    --lc-accent: #16754a;
+body.lc-theme-light.lc-accent-ivory {
+    --lc-accent: #746748;
     --lc-accent-fg: #ffffff;
 }
 
-body.lc-theme-light.lc-accent-amber {
-    --lc-accent: #8a5d0a;
+body.lc-theme-light.lc-accent-sage {
+    --lc-accent: #527058;
     --lc-accent-fg: #ffffff;
 }
 
-body.lc-theme-light.lc-accent-rose {
-    --lc-accent: #c0392f;
+body.lc-theme-light.lc-accent-steel {
+    --lc-accent: #506a92;
+    --lc-accent-fg: #ffffff;
+}
+
+body.lc-theme-light.lc-accent-mauve {
+    --lc-accent: #805a91;
     --lc-accent-fg: #ffffff;
 }

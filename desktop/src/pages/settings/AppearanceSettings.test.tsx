@@ -231,7 +231,7 @@ accent = "#abcdef"
       expect(host.querySelector<HTMLInputElement>('[data-color-key="accent"] input[type="text"]')?.disabled).toBe(true),
     );
     expect(host.querySelector<HTMLInputElement>('[data-color-key="accent"] input[type="color"]')?.disabled).toBe(true);
-    expect(host.querySelector<HTMLButtonElement>('[aria-label="Blue accent"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Champagne accent"]')?.disabled).toBe(true);
     expect(host.textContent).toContain("inline table");
   });
 
