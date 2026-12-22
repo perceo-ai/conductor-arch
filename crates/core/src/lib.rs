@@ -23,6 +23,7 @@ pub mod import;
 pub mod layout_presets;
 pub mod linear;
 pub mod local_chat;
+pub mod log_rotation;
 pub mod mcp;
 pub mod mcp_server;
 pub mod model_registry;
