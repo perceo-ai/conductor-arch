@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createResource, createSignal, onCleanup, untrack } from "solid-js";
+import { Show, createEffect, createMemo, createResource, createSignal, untrack } from "solid-js";
 import {
   chatStore,
   interactionsStore,
@@ -27,18 +27,11 @@ import {
   type ComposerNode,
 } from "@/lib/composerDocument";
 import { composerPrimaryAction } from "@/lib/composerPrimaryAction";
-import { sessionKillProblem } from "@/lib/sessionKill";
 import { parseKeybindingOverrides, resolveShortcut } from "@/lib/shortcuts";
 import {
   contextPreamble,
 } from "@/lib/newChatContext";
-import {
-  chatGenerationState,
-  generationLabel,
-  isGeneratingRuntimeState,
-  showsGenerationLoader,
-  type ChatGenerationState
-} from "@/lib/chatGeneration";
+import { isGeneratingRuntimeState } from "@/lib/chatGeneration";
 import { inlineFileMentionAt } from "@/lib/chatAttachments";
 import { loadWorkspaceFiles } from "@/lib/workspaceFiles";
 import { openFileInCenter } from "@/pages/openFileBridge";
@@ -105,26 +98,7 @@ export function Composer(props: {
   // Any actively-working runtime state, not just `running` — otherwise the
   // interrupt affordance vanishes while the agent streams or runs a tool.
   const running = () => isGeneratingRuntimeState(slice().session?.runtime_state ?? "");
-  // Same derivation the timeline loader uses, so the toolbar chip and the
-  // loader can never disagree about whether the agent is working. Note this
-  // one is NOT blocked-aware: `awaitingUser` is rendered as its own chip just
-  // above, and the two Shows are already mutually exclusive.
-  const generation = createMemo<ChatGenerationState>(() =>
-    chatGenerationState({
-      session: slice().session,
-      phase: slice().phase,
-      blockedOnUser: false
-    }),
-  );
-  const busyStatusLabel = () => generationLabel(generation(), slowStart());
-  const busyStatusTitle = () =>
-    generation() === "generating"
-      ? "Agent is generating"
-      : slowStart()
-        ? "Agent is still starting"
-        : "Agent starting";
   const sessionId = () => slice().session?.session_id ?? null;
-  const [stoppingSession, setStoppingSession] = createSignal(false);
   const modelOptions = agentModelOptions;
   // Shared with the timeline, which needs the same list to resolve the chips in
   // messages that have already been sent.
@@ -158,20 +132,6 @@ export function Composer(props: {
     if (!mention) return [];
     const provider = props.provider || null;
     return rankSkills(skillsForProvider(skills() ?? [], provider), mention.query);
-  });
-
-  // Readiness watchdog: a session that never reports ready (e.g. the agent CLI
-  // hangs on a first-run prompt) shouldn't read as an infinite "starting…" dead
-  // end. After a grace period we say so plainly — sending still works, since a
-  // message typed while starting is queued and delivered once the turn goes idle.
-  const [slowStart, setSlowStart] = createSignal(false);
-  createEffect(() => {
-    if (generation() === "idle") {
-      setSlowStart(false);
-      return;
-    }
-    const timer = setTimeout(() => setSlowStart(true), 15000);
-    onCleanup(() => clearTimeout(timer));
   });
 
   const [model, setModel] = createSignal(props.seedModel || props.currentModel || firstModel(props.provider));
@@ -493,30 +453,6 @@ export function Composer(props: {
     if (sid != null) await send({ type: "interrupt_turn", session_id: sid }).catch(() => {});
   }
 
-  async function stopSession() {
-    const sid = sessionId();
-    if (sid == null || stoppingSession()) return;
-    setStoppingSession(true);
-    try {
-      const res = await send({ type: "kill_session", session_id: sid });
-      const problem = sessionKillProblem(res, sid);
-      if (problem) {
-        toastsStore.push(problem, "error", 0);
-      } else if (res.type === "session_killed") {
-        toastsStore.push(
-          res.already_exited ? `Session ${res.session_id} had already exited.` : `Session ${res.session_id} stopped.`,
-          "info",
-        );
-      } else {
-        toastsStore.push("Could not stop the session: unexpected response.", "error", 0);
-      }
-    } catch (err) {
-      toastsStore.push(`Could not stop the session: ${sendErrorText(err)}`, "error", 0);
-    } finally {
-      setStoppingSession(false);
-    }
-  }
-
   function defaultEnterSend() {
     void queueSend();
   }
@@ -823,24 +759,7 @@ export function Composer(props: {
             </Show>
           </div>
           <div class="chat-toolbar-right">
-            <ComposerStatus
-              contextPercent={contextPercent()}
-              awaitingUser={awaitingUser()}
-              busy={showsGenerationLoader(generation())}
-              busyLabel={busyStatusLabel()}
-              busyTitle={busyStatusTitle()}
-            />
-            <button
-              type="button"
-              class="chat-plan-toggle"
-              aria-label="Stop session"
-              title="Stop the agent session"
-              disabled={sessionId() == null || stoppingSession()}
-              style={{ opacity: sessionId() == null || stoppingSession() ? 0.5 : undefined }}
-              onClick={() => void stopSession()}
-            >
-              {stoppingSession() ? "Stopping…" : "Stop session"}
-            </button>
+            <ComposerStatus contextPercent={contextPercent()} awaitingUser={awaitingUser()} />
             <ComposerSendButton
               interrupting={composerPrimaryAction(running()) === "interrupt"}
               hasText={text().trim().length > 0}

@@ -4921,7 +4921,9 @@ fn send_input_and_await_write(
             message: err.to_string(),
         };
     }
-    match ack_rx.recv_timeout(INPUT_WRITE_CONFIRMATION_WINDOW) {
+    match ack_rx.recv_timeout(crate::archcar::test_hooks::input_write_confirmation_window(
+        INPUT_WRITE_CONFIRMATION_WINDOW,
+    )) {
         Ok(Ok(crate::archcar::session::InputWriteOutcome::Written)) => {
             ArchcarResponse::InputAccepted {
                 written: true,
@@ -5782,6 +5784,7 @@ fn context_maintenance_is_due(thread_id: i64) -> bool {
 }
 
 fn handle_session_event(state: &Arc<Mutex<ServerState>>, event: ArchcarEvent) {
+    let session_ready = matches!(event, ArchcarEvent::SessionReady { .. });
     let drain_thread_id = match &event {
         ArchcarEvent::SessionReady { thread_id, .. }
         | ArchcarEvent::TurnCompleted { thread_id, .. } => Some(*thread_id),
@@ -5839,6 +5842,9 @@ fn handle_session_event(state: &Arc<Mutex<ServerState>>, event: ArchcarEvent) {
     }
     if let Some(thread_id) = drain_thread_id {
         drain_queued_input_for_thread(state, thread_id);
+    }
+    if session_ready {
+        crate::archcar::test_hooks::note_session_ready_handled();
     }
     if let Some(thread_id) = refresh_thread_id {
         apply_agent_metadata_for_thread(state, thread_id);

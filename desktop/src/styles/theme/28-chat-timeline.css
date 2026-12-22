@@ -84,6 +84,15 @@
 .chat-inline-event + .chat-reasoning-block {
     margin-top: 10px;
 }
+/* The virtualized timeline's top spacer stands in for the row above the first
+   mounted one; when that row is a chip, the sibling rules above must still see
+   one, or the first row's spacing changes as the window moves. */
+.chat-virtual-spacer[data-virtual-prev="inline"] + .chat-inline-event {
+    margin-top: 0;
+}
+.chat-virtual-spacer[data-virtual-prev="inline"] + .chat-reasoning-block {
+    margin-top: 10px;
+}
 .chat-reasoning-block {
     margin: 0;
     max-width: var(--chat-measure-secondary);

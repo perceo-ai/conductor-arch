@@ -117,10 +117,11 @@ async function refreshThreadSnapshot(threadId: number) {
  * work; the daemon still processes the full projection before selecting the
  * tail.
  *
- * Matching `TIMELINE_WINDOW_SIZE` is what keeps the two honest: the client
- * never mounts more rows than it fetched, and scrolling back past them asks
- * for more (`expandThreadProjection`) rather than silently showing a short
- * history as the whole one.
+ * `TIMELINE_WINDOW_SIZE` is what the timeline can show: with a virtualized
+ * column every fetched row is reachable by scrolling, so this request is the
+ * only thing that bounds how far back a reader can go. Scrolling back past it
+ * asks for more (`expandThreadProjection`) rather than silently showing a
+ * short history as the whole one.
  */
 let projectionLimits = new Map<number, number>();
 
