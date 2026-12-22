@@ -29,6 +29,7 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+tracing = "0.1"
 
 [dev-dependencies]
 regex = "1"

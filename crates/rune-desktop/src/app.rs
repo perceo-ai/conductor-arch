@@ -10,7 +10,7 @@ use rune::{App, AppSpec, Chrome, Tx, WindowHandle};
 
 use crate::daemon::fake::FakeDaemon;
 use crate::daemon::live::LiveTransport;
-use crate::daemon::{Daemon, Execution, Transport, events};
+use crate::daemon::{Bounded, Daemon, Execution, Limits, Transport, events};
 use crate::settings::PrefsStore;
 use crate::state::{AppState, Route};
 use crate::testing::fixtures;
@@ -30,7 +30,10 @@ impl Launch {
     #[must_use]
     pub fn live() -> Self {
         Self {
-            transport: Arc::new(LiveTransport::from_env()),
+            transport: Arc::new(Bounded::new(
+                Arc::new(LiveTransport::from_env()),
+                Limits::LIVE.request_timeout,
+            )),
             execution: Execution::Threaded,
             prefs: PrefsStore::for_paths(&AppPaths::from_env()),
         }
