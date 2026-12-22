@@ -9,29 +9,30 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var showQueue = false
     @FocusState private var composerFocused: Bool
+    /// Whether the end of the transcript is on screen. Only read when the
+    /// composer takes focus: opening the keyboard should keep the newest
+    /// message in view, but not drag back someone who had scrolled up to read.
+    @State private var isAtTail = false
+    @State private var keepTail = false
 
     var body: some View {
         VStack(spacing: 0) {
             transcript
-            // Below the transcript rather than inside it: the transcript
-            // follows its tail, so a row at its top would be scrolled away.
-            if store.isStale {
-                StaleBanner(isDisconnected: store.isDisconnected, cause: store.composerError)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-            }
-            if store.isBlocked { blockedBanner }
-            if !store.queued.isEmpty { queueStrip }
-            composer
+            // Below the transcript rather than inset over it: `scrollTo` does
+            // not count an inset, so the newest message would land behind the
+            // composer. The dock's fade supplies the overlap.
+            dock
         }
-        .background(palette.bg)
+        .background(palette.content.ignoresSafeArea())
         .navigationTitle(store.selectedThread?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
         // A conversation is a full-screen surface: leaving the tab bar up
         // squeezes the composer against it and wastes the only vertical space
         // a phone has.
         .toolbar(.hidden, for: .tabBar)
+        .toolbarBackground(palette.content, for: .navigationBar)
         .toolbar {
+            ToolbarItem(placement: .principal) { titleView }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Toggle("Plan mode", isOn: Binding(
@@ -83,42 +84,122 @@ struct ChatView: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: "ellipsis")
                 }
+                .tint(palette.textStrong)
+                .accessibilityLabel("Chat options")
             }
         }
         .task { await store.observe() }
     }
 
+    private var titleView: some View {
+        VStack(spacing: 1) {
+            Text(store.selectedThread?.title ?? "Chat")
+                .font(Typeface.bodyStrong.weight(.semibold))
+                .foregroundStyle(palette.textStrong)
+            Text(subtitle)
+                .font(Typeface.micro)
+                .foregroundStyle(palette.textMuted)
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var subtitle: String {
+        guard let thread = store.selectedThread else { return store.workspace }
+        let agent = thread.model.map(AgentModels.label) ?? thread.provider.capitalized
+        return "\(store.workspace) · \(agent)"
+    }
+
+    private static let tailID = "transcript-tail"
+
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(store.items) { item in
-                        TimelineRow(item: item).id(item.id)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    let items = store.items
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        TimelineRow(item: item)
+                            .padding(.top, index == 0 ? 0 : gap(before: item, after: items[index - 1]))
+                            .id(item.id)
                     }
+                    Color.clear
+                        .frame(height: 24)
+                        .id(Self.tailID)
+                        .onAppear { isAtTail = true }
+                        .onDisappear { isAtTail = false }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+                .padding(.horizontal, Metrics.pageInset)
+                .padding(.top, 12)
             }
-            .archductorScreen()
+            .scrollDismissesKeyboard(.interactively)
             .refreshable { await store.refreshAll() }
             .overlay {
                 if store.items.isEmpty {
                     EmptyStateView(
                         title: "No messages yet", systemImage: "bubble.left",
-                        detail: "Send a turn to start this chat.")
+                        detail: "Send a turn to start this chat.", fill: \.content)
                 }
             }
             // Following the tail is the whole point of watching from a phone.
             .onChange(of: store.items.last?.id) { _, last in
-                guard let last else { return }
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(last, anchor: .bottom) }
+                guard last != nil else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.tailID, anchor: .bottom) }
             }
             .onChange(of: store.items.last?.body) { _, _ in
-                guard let last = store.items.last?.id else { return }
-                proxy.scrollTo(last, anchor: .bottom)
+                proxy.scrollTo(Self.tailID, anchor: .bottom)
             }
+            // A chat opened from the Chats tab arrives already loaded, so
+            // neither change above fires for it.
+            .onAppear { proxy.scrollTo(Self.tailID, anchor: .bottom) }
+            .onChange(of: composerFocused) { _, focused in keepTail = focused && isAtTail }
+            .onReceive(NotificationCenter.default.publisher(
+                for: UIResponder.keyboardDidShowNotification)
+            ) { _ in
+                guard keepTail else { return }
+                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.tailID, anchor: .bottom) }
+            }
+        }
+    }
+
+    /// Consecutive tool rows read as one block of work; a new question opens
+    /// the widest gap, so turns are visible at a glance.
+    private func gap(before item: ProjectionItem, after previous: ProjectionItem) -> CGFloat {
+        switch (previous.presentation, item.presentation) {
+        case (.card, .card): 0
+        case (_, .userMessage): 30
+        case (.userMessage, _): 22
+        default: 14
+        }
+    }
+
+    /// Everything pinned to the bottom edge, over a fade so text dissolves
+    /// under it instead of being cut by a rule.
+    private var dock: some View {
+        VStack(spacing: 8) {
+            if store.isStale {
+                StaleBanner(isDisconnected: store.isDisconnected, cause: store.composerError)
+            }
+            if store.isBlocked { blockedBanner }
+            if !store.queued.isEmpty { queueStrip }
+            composer
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+        .background {
+            // Under the keyboard too: its corners are rounded, and whatever is
+            // behind them shows.
+            palette.content.ignoresSafeArea(edges: .bottom)
+        }
+        .overlay(alignment: .top) {
+            LinearGradient(
+                colors: [palette.content.opacity(0), palette.content],
+                startPoint: .top, endPoint: .bottom)
+                .frame(height: 24)
+                .offset(y: -24)
+                .allowsHitTesting(false)
         }
     }
 
@@ -127,27 +208,29 @@ struct ChatView: View {
             NavigationLink {
                 InteractionView(store: store, interaction: interaction)
             } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "person.wave.2.fill")
-                        .foregroundStyle(WorkspaceStatusKind.blocked.swiftUIColor)
+                HStack(spacing: 12) {
+                    Image(systemName: "hand.raised.fill")
+                        .foregroundStyle(palette.warning)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(interaction.title)
                             .font(Typeface.bodyStrong)
                             .foregroundStyle(palette.textStrong)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
                         Text(interaction.kindLabel)
                             .font(Typeface.secondary)
                             .foregroundStyle(palette.textMuted)
                     }
-                    Spacer()
+                    Spacer(minLength: 6)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(palette.textMuted)
+                        .font(Typeface.micro.weight(.semibold))
+                        .foregroundStyle(palette.textFaint)
                 }
                 .padding(Metrics.rowInset)
-                .background(WorkspaceStatusKind.blocked.swiftUIColor.opacity(0.14))
-                .overlay(alignment: .top) {
-                    Rectangle().fill(palette.border).frame(height: Metrics.hairline)
-                }
+                .background(palette.tint(.warning).fill)
+                .contentShape(Rectangle())
+                .clipShape(RoundedRectangle(cornerRadius: Metrics.radiusLarge, style: .continuous))
+                .panel(fill: \.popover, radius: Metrics.radiusLarge)
             }
             .buttonStyle(.plain)
         }
@@ -156,7 +239,7 @@ struct ChatView: View {
     private var queueStrip: some View {
         DisclosureGroup(isExpanded: $showQueue) {
             ForEach(store.queued) { input in
-                HStack {
+                HStack(spacing: 14) {
                     Text(input.displayText)
                         .font(Typeface.secondary)
                         .foregroundStyle(palette.text)
@@ -165,17 +248,19 @@ struct ChatView: View {
                     Button {
                         Task { await store.moveQueued(input, up: true) }
                     } label: {
-                        Image(systemName: "arrow.up")
+                        Image(systemName: "arrow.up").foregroundStyle(palette.textMuted)
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Move up")
                     Button(role: .destructive) {
                         Task { await store.removeQueued(input) }
                     } label: {
-                        Image(systemName: "trash")
+                        Image(systemName: "trash").foregroundStyle(palette.danger)
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Remove")
                 }
-                .padding(.vertical, 2)
+                .padding(.top, 10)
             }
         } label: {
             Label(
@@ -184,70 +269,86 @@ struct ChatView: View {
                 .font(Typeface.secondary)
                 .foregroundStyle(palette.textMuted)
         }
-        .tint(palette.accent)
-        .padding(.horizontal, Metrics.pageInset)
-        .padding(.vertical, 7)
-        .background(palette.surface)
-        .overlay(alignment: .top) {
-            Rectangle().fill(palette.border).frame(height: Metrics.hairline)
-        }
+        .tint(palette.textMuted)
+        .padding(.horizontal, Metrics.rowInset)
+        .padding(.vertical, 10)
+        .panel(fill: \.raised, radius: Metrics.radiusLarge)
+    }
+
+    private var canSend: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.isSending
     }
 
     private var composer: some View {
-        VStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
             if let error = store.composerError {
                 Text(error)
-                    .font(Typeface.micro)
+                    .font(Typeface.secondary)
                     .foregroundStyle(palette.danger)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
             }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Message", text: $draft, axis: .vertical)
-                    .lineLimit(1...5)
+            HStack(alignment: .bottom, spacing: 4) {
+                TextField(
+                    "Message", text: $draft,
+                    prompt: Text("Message").foregroundStyle(palette.textMuted), axis: .vertical)
+                    .lineLimit(1...6)
                     .textFieldStyle(.plain)
                     .font(Typeface.body)
-                    .foregroundStyle(palette.text)
+                    .foregroundStyle(palette.textStrong)
+                    .tint(palette.accent)
                     .focused($composerFocused)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .panel(fill: \.surfaceRaised, radius: Metrics.radiusMedium)
+                    .padding(.leading, 18)
+                    .padding(.vertical, 13)
                     .accessibilityIdentifier("chat-composer")
-
-                if store.isTurnRunning {
-                    // A running turn gets a stop, not a second send: queueing
-                    // behind your own unread reply is rarely what you meant.
-                    Button {
-                        Task { await store.interrupt() }
-                    } label: {
-                        Image(systemName: "stop.circle.fill")
-                            .font(.system(size: 26))
-                            .foregroundStyle(palette.danger)
-                    }
-                    .accessibilityIdentifier("chat-interrupt")
-                } else {
-                    Button {
-                        let text = draft
-                        draft = ""
-                        Task { await store.send(text) }
-                    } label: {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 26))
-                            .foregroundStyle(
-                                draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    ? palette.textMuted : palette.accent)
-                    }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || store.isSending)
-                    .accessibilityIdentifier("chat-send")
-                }
+                composerButton
             }
+            .frame(minHeight: Metrics.composerHeight)
+            .panel(fill: \.popover, radius: Metrics.composerRadius, border: \.borderStrong)
+            .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
         }
-        .padding(.horizontal, Metrics.pageInset)
-        .padding(.vertical, 8)
-        .background(palette.surface)
-        .overlay(alignment: .top) {
-            Rectangle().fill(palette.border).frame(height: Metrics.hairline)
+    }
+
+    @ViewBuilder
+    private var composerButton: some View {
+        if store.isTurnRunning {
+            // A running turn gets a stop, not a second send: queueing
+            // behind your own unread reply is rarely what you meant.
+            Button {
+                Task { await store.interrupt() }
+            } label: {
+                roundGlyph("stop.fill", size: 13, ink: palette.content, fill: palette.textStrong)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Interrupt this turn")
+            .accessibilityIdentifier("chat-interrupt")
+        } else {
+            Button {
+                let text = draft
+                draft = ""
+                Task { await store.send(text) }
+            } label: {
+                roundGlyph(
+                    "arrow.up", size: 16,
+                    ink: canSend ? palette.accentOn : palette.textMuted,
+                    fill: canSend ? palette.accent : palette.selected)
+                    .animation(.easeOut(duration: 0.15), value: canSend)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .accessibilityLabel("Send")
+            .accessibilityIdentifier("chat-send")
         }
+    }
+
+    /// A round button whose touch target is the full height of the composer.
+    private func roundGlyph(_ name: String, size: CGFloat, ink: Color, fill: Color) -> some View {
+        Image(systemName: name)
+            .font(.system(size: size, weight: .bold))
+            .foregroundStyle(ink)
+            .frame(width: Metrics.composerButton, height: Metrics.composerButton)
+            .background(fill, in: Circle())
+            .frame(width: Metrics.composerHeight, height: Metrics.composerHeight)
+            .contentShape(Rectangle())
     }
 }
 
@@ -258,71 +359,95 @@ struct TimelineRow: View {
     var body: some View {
         switch item.presentation {
         case .userMessage:
-            // The desktop tints the user's own turns with the accent wash and
-            // leaves the agent on a plain panel, so the eye can find "what did
-            // I ask" while scrolling.
-            bubble(alignment: .trailing, background: palette.accentWash, edge: palette.accentEdge)
-        case .assistantMessage:
-            bubble(alignment: .leading, background: palette.surfaceRaised, edge: palette.border)
-        case .card:
-            card
-        }
-    }
-
-    private func bubble(alignment: HorizontalAlignment, background: Color, edge: Color) -> some View {
-        HStack {
-            if alignment == .trailing { Spacer(minLength: 36) }
-            VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 0) {
+                Spacer(minLength: 52)
                 Text(item.displayBody)
                     .font(Typeface.body)
-                    .foregroundStyle(palette.text)
+                    .lineSpacing(3)
+                    .foregroundStyle(palette.textStrong)
                     .textSelection(.enabled)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(
+                        palette.selected,
+                        in: RoundedRectangle(cornerRadius: Metrics.radiusLarge, style: .continuous))
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 9)
-            .background(background, in: RoundedRectangle(cornerRadius: Metrics.radiusMedium, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Metrics.radiusMedium, style: .continuous)
-                    .strokeBorder(edge, lineWidth: Metrics.hairline))
-            if alignment == .leading { Spacer(minLength: 36) }
+        case .assistantMessage:
+            MarkdownText(source: item.displayBody)
+        case .card:
+            ActivityRow(item: item)
+        }
+    }
+}
+
+/// Something the agent did, as one quiet line that opens to show its output.
+struct ActivityRow: View {
+    @Environment(\.palette) private var palette
+    let item: ProjectionItem
+    @State private var expanded = false
+
+    private var isReasoning: Bool { item.renderClass == "reasoning_card" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() }
+            } label: {
+                label
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(expanded ? "Hides the output" : "Shows the output")
+
+            if expanded {
+                if isReasoning {
+                    MarkdownText(source: item.displayBody)
+                        .padding(.leading, 26)
+                        .padding(.bottom, 8)
+                } else {
+                    Text(item.displayBody)
+                        .font(Typeface.code)
+                        .foregroundStyle(palette.codeText)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .panel(fill: \.codeSurface, radius: Metrics.radiusMedium)
+                        .padding(.bottom, 8)
+                }
+            }
         }
     }
 
-    private var card: some View {
-        DisclosureGroup {
-            Text(item.displayBody)
-                .font(Typeface.code)
-                .foregroundStyle(palette.codeText)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 6)
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: item.symbolName)
-                    .imageScale(.small)
+    private var label: some View {
+        // Verb plus what it acted on, the same split the desktop makes,
+        // so "Ran cargo test" does not read as "Ran Ran cargo test".
+        let split = ChatFormat.verbChip(renderClass: item.renderClass, title: item.title)
+        let failed = item.renderClass == "error_card"
+        return HStack(spacing: 8) {
+            Image(systemName: item.symbolName)
+                .font(Typeface.micro)
+                .foregroundStyle(failed ? palette.danger : palette.textFaint)
+                .frame(width: 18)
+            Text(isReasoning ? "Thought" : split.verb)
+                .font(Typeface.secondary.weight(.medium))
+                .foregroundStyle(failed ? palette.danger : palette.textMuted)
+            if !split.chip.isEmpty, !isReasoning || split.chip != "Reasoning" {
+                Text(split.chip)
+                    .font(isReasoning ? Typeface.secondary : Typeface.monoSmall)
                     .foregroundStyle(palette.textMuted)
-                // Verb plus what it acted on, the same split the desktop makes,
-                // so "Ran cargo test" does not read as "Ran Ran cargo test".
-                let label = ChatFormat.verbChip(renderClass: item.renderClass, title: item.title)
-                Text(label.verb)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(palette.text)
-                if !label.chip.isEmpty {
-                    Text(label.chip)
-                        .font(Typeface.monoSmall)
-                        .foregroundStyle(palette.textMuted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                if item.isStreaming {
-                    ProgressView().controlSize(.mini).tint(palette.accent)
-                }
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
+            if item.isStreaming {
+                ProgressView().controlSize(.mini).tint(palette.textMuted)
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(palette.textFaint)
+                .rotationEffect(.degrees(expanded ? 90 : 0))
+            Spacer(minLength: 0)
         }
-        .tint(palette.textMuted)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .panel(fill: \.surface)
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
     }
 }
 

@@ -21,7 +21,7 @@ final class LaunchTests: XCTestCase {
 
         XCTAssertTrue(app.tabBars.buttons["Workspaces"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.tabBars.buttons["Chats"].exists)
-        XCTAssertTrue(app.tabBars.buttons["Review"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Attention"].exists)
         XCTAssertTrue(app.tabBars.buttons["More"].exists)
         // A fresh install has nothing paired, and that empty state is the first
         // screen a new user sees.

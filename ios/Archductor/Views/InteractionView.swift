@@ -18,7 +18,7 @@ struct InteractionView: View {
     @State private var resolveError: String?
 
     var body: some View {
-        Form {
+        ThemedForm {
             Section {
                 Text(interaction.title)
                     .font(Typeface.title)
@@ -50,7 +50,6 @@ struct InteractionView: View {
                 approvalSection
             }
         }
-        .archductorForm()
         .navigationTitle("Needs you")
         .navigationBarTitleDisplayMode(.inline)
         .disabled(working)

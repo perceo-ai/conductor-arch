@@ -12,7 +12,7 @@ struct WorkspacesView: View {
             content
                 .archductorScreen()
                 .navigationTitle(model.activeDaemon?.label ?? "Archductor")
-                .navigationBarTitleDisplayMode(.inline)
+                .navigationBarTitleDisplayMode(.large)
                 .toolbar {
                     if model.workspaces != nil {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -21,6 +21,7 @@ struct WorkspacesView: View {
                             } label: {
                                 Image(systemName: "folder.badge.plus")
                             }
+                            .tint(palette.textStrong)
                             .accessibilityLabel("Add repository")
                         }
                     }
@@ -78,7 +79,7 @@ struct WorkspaceList: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 18, pinnedViews: []) {
+            LazyVStack(alignment: .leading, spacing: Metrics.sectionSpacing, pinnedViews: []) {
                 if store.isStale { StaleBanner(isDisconnected: store.isDisconnected, cause: store.lastError) }
 
                 ForEach(store.groups) { group in
@@ -98,7 +99,7 @@ struct WorkspaceList: View {
                 }
             }
             .padding(.horizontal, Metrics.pageInset)
-            .padding(.vertical, 14)
+            .padding(.vertical, 8)
         }
         .archductorScreen()
         .refreshable { await store.refresh() }
@@ -116,16 +117,16 @@ struct WorkspaceList: View {
         title: String, trailing: String?, workspaces: [WorkspaceSummary],
         newWorkspaceIn repository: RepositorySummary?
     ) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 8) {
             SectionHeading(text: title, trailing: trailing)
-            VStack(spacing: 6) {
+            VStack(spacing: 0) {
                 ForEach(workspaces) { workspace in
                     NavigationLink {
                         WorkspaceDetailView(workspace: workspace)
                     } label: {
                         WorkspaceRow(workspace: workspace)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowButtonStyle())
                     .contextMenu {
                         if workspace.status == "archived" {
                             Button("Restore") { Task { await store.restore(workspace) } }
@@ -135,26 +136,22 @@ struct WorkspaceList: View {
                             }
                         }
                     }
+                    if repository != nil || workspace.id != workspaces.last?.id {
+                        RowDivider(leading: WorkspaceRow.textInset)
+                    }
                 }
                 if let repository {
                     Button {
                         creatingIn = repository
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "plus").imageScale(.small)
-                            Text("New workspace")
-                            Spacer()
-                        }
-                        .font(Typeface.secondary)
-                        .foregroundStyle(palette.textMuted)
-                        .padding(.horizontal, Metrics.rowInset)
-                        .padding(.vertical, 9)
-                        .contentShape(Rectangle())
+                        ActionRowLabel(
+                            title: "New workspace", systemImage: "plus",
+                            textInset: WorkspaceRow.textInset)
                     }
-                    .buttonStyle(.plain)
-                    .panel(fill: \.surface)
+                    .buttonStyle(RowButtonStyle())
                 }
             }
+            .rowGroup()
         }
     }
 }
@@ -163,70 +160,86 @@ struct WorkspaceRow: View {
     @Environment(\.palette) private var palette
     let workspace: WorkspaceSummary
 
+    private static let dotSize: CGFloat = 8
+    private static let dotSpacing: CGFloat = 12
+    /// Where the row's text starts, so dividers line up with it.
+    static let textInset = Metrics.rowInset + dotSize + dotSpacing
+
     private var status: WorkspaceStatusKind { WorkspaceStatusKind.kind(for: workspace) }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 9) {
-            // The dot sits on the row's first text baseline, not centred on the
-            // card, so a two-line row still reads as one status per name.
-            StatusDot(status: status)
-                .padding(.top, 5)
+        HStack(alignment: .firstTextBaseline, spacing: Self.dotSpacing) {
+            // On the name's baseline, not centred on the row, so a two-line
+            // row still reads as one status per name.
+            StatusDot(status: status, size: Self.dotSize)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] + 2 }
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(workspace.name)
                         .font(Typeface.bodyStrong)
                         .foregroundStyle(palette.textStrong)
-                        .lineLimit(1)
                     Spacer(minLength: 6)
                     Text(RelativeTime.format(epochSecondsString: workspace.updatedAt))
                         .font(Typeface.micro)
-                        .foregroundStyle(palette.textMuted)
+                        .foregroundStyle(palette.textFaint)
                 }
-                Text(workspace.branch)
-                    .font(Typeface.monoSmall)
-                    .foregroundStyle(palette.textMuted)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                chips
+                HStack(spacing: 10) {
+                    Text(workspace.branch)
+                        .font(Typeface.monoSmall)
+                        .foregroundStyle(palette.textMuted)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    facts.layoutPriority(1)
+                }
             }
+            .lineLimit(1)
         }
         .padding(.horizontal, Metrics.rowInset)
-        .padding(.vertical, 10)
+        .padding(.vertical, Metrics.rowPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .panel()
     }
 
-    @ViewBuilder
-    private var chips: some View {
-        let items = chipItems
-        if !items.isEmpty {
-            HStack(spacing: 5) {
-                ForEach(items, id: \.text) { item in
-                    TintChip(text: item.text, systemImage: item.icon, kind: item.kind)
+    /// Plain text for what is merely true; a chip only for what wants a human.
+    private var facts: some View {
+        HStack(spacing: 8) {
+            if let activity = WorkspaceActivity.activity(for: workspace) {
+                Label("\(activity.count)", systemImage: "bolt.fill")
+                    .labelStyle(CompactLabelStyle())
+                    .foregroundStyle(palette.success)
+                    .accessibilityLabel(activity.title)
+            }
+            if workspace.changedFiles > 0, workspace.diffAdditions + workspace.diffDeletions == 0 {
+                // Untracked and binary files count no lines, and "+0 −0" reads
+                // as no change.
+                Text("\(workspace.changedFiles) changed").foregroundStyle(palette.textMuted)
+            } else if workspace.changedFiles > 0 {
+                HStack(spacing: 4) {
+                    Text("+\(workspace.diffAdditions)").foregroundStyle(palette.diffAdd)
+                    Text("−\(workspace.diffDeletions)").foregroundStyle(palette.diffDelete)
                 }
             }
-            .padding(.top, 1)
+            if let number = workspace.pullRequestNumber {
+                Label("#\(number)", systemImage: "arrow.triangle.pull")
+                    .labelStyle(CompactLabelStyle())
+                    .foregroundStyle(palette.textMuted)
+            }
+            if workspace.blockedTasks > 0 {
+                TintChip(text: "\(workspace.blockedTasks) blocked", kind: .negative)
+            }
+            if workspace.awaitingInput {
+                TintChip(text: "Needs you", kind: .warning)
+            }
         }
+        .font(Typeface.micro.monospacedDigit())
     }
+}
 
-    private var chipItems: [(text: String, icon: String, kind: TintKind)] {
-        var items: [(text: String, icon: String, kind: TintKind)] = []
-        if workspace.awaitingInput {
-            items.append(("needs you", "person.wave.2.fill", .warning))
+private struct CompactLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon.imageScale(.small)
+            configuration.title
         }
-        if let activity = WorkspaceActivity.activity(for: workspace) {
-            items.append(("\(activity.count)", "bolt.fill", .positive))
-        }
-        if workspace.blockedTasks > 0 {
-            items.append(("\(workspace.blockedTasks) blocked", "exclamationmark.triangle", .negative))
-        }
-        if workspace.changedFiles > 0 {
-            items.append(("+\(workspace.diffAdditions) −\(workspace.diffDeletions)", "plusminus", .info))
-        }
-        if let number = workspace.pullRequestNumber {
-            items.append(("#\(number)", "arrow.triangle.pull", .info))
-        }
-        return items
     }
 }
