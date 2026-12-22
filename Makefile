@@ -8,7 +8,7 @@ endif
 
 .PHONY: help dev-env archcar cli build build-release check release tag publish-tag \
 	desktop-install desktop-dev desktop-build desktop-package desktop-package-linux \
-	ios-test ios-theme ios-device
+	ios-test ios-theme ios-device rune-dev rune-check rune-snap
 
 help:
 	@printf '%s\n' \
@@ -25,7 +25,10 @@ help:
 		'make desktop-dev              Run Electron UI in dev mode (restarts branch sidecar)' \
 		'make desktop-build            Build Electron UI bundles' \
 		'make desktop-package          Build sidecars + package all installers' \
-		'make desktop-package-linux    Build sidecars + Linux installers only'
+		'make desktop-package-linux    Build sidecars + Linux installers only' \
+		'make rune-dev                 Run the Rune desktop app against the branch dev daemon' \
+		'make rune-check               Rune desktop: fmt, clippy, tests (what CI runs)' \
+		'make rune-snap                Rune desktop: render fixtures to a PNG, no daemon'
 
 dev-env:
 	@$(DEV_ENV) --print
@@ -58,6 +61,28 @@ tag:
 
 publish-tag:
 	git push origin v$(VERSION)
+
+# ---- Rune desktop UI (crates/rune-desktop; will replace the Electron app) ----
+# Its own Cargo workspace on its own toolchain, so every target runs from its
+# directory. See docs/rune/ARCHITECTURE.md.
+
+RUNE_DIR := crates/rune-desktop
+
+# The app starts the daemon on demand. DEV_ENV points it at this checkout's
+# archcar and at the branch-scoped dev data, never the installed app's.
+rune-dev:
+	$(DEV_ENV) cargo build --bin archcar
+	$(DEV_ENV) bash -c 'cd $(RUNE_DIR) && cargo run'
+
+rune-check:
+	cd $(RUNE_DIR) && cargo fmt -- --check
+	cd $(RUNE_DIR) && cargo clippy --all-targets --locked -- -D warnings
+	cd $(RUNE_DIR) && RUNE_CPU_FIRST=only cargo test --locked
+
+rune-snap:
+	cd $(RUNE_DIR) && RUNE_CPU_FIRST=only cargo run -- --settle \
+		--snap target/rune-snapshots/app.png --tree target/rune-snapshots/app.tree.json
+	@printf '%s\n' '$(RUNE_DIR)/target/rune-snapshots/app.png'
 
 # ---- Electron desktop UI (replaces the GTK app) ----
 
