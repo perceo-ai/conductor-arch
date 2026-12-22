@@ -249,22 +249,22 @@ export function parseAppearance(toml: string, source: string = toml): Appearance
   for (const key of COLOR_KEYS) {
     colors[key] = stringValue(toml, "customization.view.colors", key, colors[key]);
   }
-  // An explicit colors.accent wins; otherwise a saved accent_color drives the token.
+  // Read from the source, not the effective view: the daemon fills its own
+  // built-in `accent_color` into the effective view of an untouched profile,
+  // which would hide the default preset. Falls back to the default *preset
+  // name*, not to a hex: the name is what selects the theme-aware variant
+  // class, so an untouched profile gets the same accent in light mode that a
+  // deliberately picked one does.
+  const accentColor = readTomlValue(source, "customization.view", "accent_color")
+    || (hasSavedAccent(source) ? colors.accent : DEFAULT_APPEARANCE.accentColor);
+  // An explicit colors.accent wins; otherwise accent_color drives the token.
   if (!hasSavedAccent(source)) {
-    const accent = resolveAccentColor(readTomlValue(toml, "customization.view", "accent_color"));
+    const accent = resolveAccentColor(accentColor);
     if (accent) colors.accent = accent;
   }
   return {
     theme,
-    // Falls back to the default *preset name*, not to a hex: the name is what
-    // selects the theme-aware variant class, so an untouched profile gets the
-    // same accent in light mode that a deliberately picked one does.
-    accentColor: stringValue(
-      toml,
-      "customization.view",
-      "accent_color",
-      hasSavedAccent(source) ? colors.accent : DEFAULT_APPEARANCE.accentColor,
-    ),
+    accentColor,
     density,
     colors,
     uiFont: stringValue(toml, "customization.view", "ui_font", DEFAULT_APPEARANCE.uiFont),

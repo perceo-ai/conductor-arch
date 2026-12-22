@@ -375,6 +375,24 @@ accent = "#111111"
       const source = '[customization.view]\naccent_color = "champagne"\ncolors = { surface = "#222222" }\n';
       expect(await refreshWith("champagne", "#5b9dff", source)).toBe(ACCENT_PRESETS.find(([label]) => label === "Champagne")![1]);
     });
+
+    // The daemon fills its own `accent_color = "#5b9dff"` into the effective
+    // view of an untouched profile. That is not a choice, so it must not stop
+    // the default preset from being the one Settings and the palette call
+    // current.
+    it("treats an untouched profile as the default preset, not the daemon's built-in accent_color", async () => {
+      const { ACCENT_PRESETS, appearanceStore } = await import("./appearance");
+      expect(await refreshWith("#5b9dff", "#5b9dff", "")).toBe(ACCENT_PRESETS.find(([label]) => label === "Champagne")![1]);
+      expect(appearanceStore.state.accentColor).toBe("Champagne");
+      expect(document.body.classList.contains("lc-accent-champagne")).toBe(true);
+    });
+
+    it("still honours a saved hex accent_color over the default preset", async () => {
+      const { appearanceStore } = await import("./appearance");
+      const source = '[customization.view]\naccent_color = "#abcdef"\n';
+      expect(await refreshWith("#abcdef", "#5b9dff", source)).toBe("#abcdef");
+      expect(appearanceStore.state.accentColor).toBe("#abcdef");
+    });
   });
 
   it("detects an inline colors table only when it is real TOML, not a comment", async () => {
