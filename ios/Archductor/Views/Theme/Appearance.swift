@@ -20,29 +20,38 @@ enum Appearance {
     }
 
     private static func apply(palette: Palette, for traits: UITraitCollection) {
-        let background = uiColor(palette, "--lc-bg") ?? .black
-        let surface = uiColor(palette, "--lc-surface") ?? background
-        let text = uiColor(palette, "--lc-text") ?? .label
-        let strong = uiColor(palette, "--lc-text-strong") ?? text
-        let muted = uiColor(palette, "--lc-text-muted") ?? .secondaryLabel
+        let background = uiColor(palette, "--el-0") ?? .black
+        let surface = uiColor(palette, "--el-1") ?? background
+        let text = uiColor(palette, "--fg-body") ?? .label
+        let strong = uiColor(palette, "--fg-heading") ?? text
+        let muted = uiColor(palette, "--fg-label") ?? .secondaryLabel
         let accent = uiColor(palette, "--lc-accent") ?? .systemOrange
-        let border = uiColor(palette, "--ui-border") ?? .separator
+        let border = uiColor(palette, "--edge-hairline") ?? .separator
 
         let navigation = UINavigationBarAppearance()
         navigation.configureWithOpaqueBackground()
         navigation.backgroundColor = background
-        navigation.shadowColor = border
+        // No rule under the title: the screens below open with a gap or a tab
+        // strip, and a hairline there only adds a second edge.
+        navigation.shadowColor = .clear
         navigation.titleTextAttributes = [
             .foregroundColor: strong,
-            .font: UIFont.systemFont(ofSize: 16, weight: .semibold),
+            .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
         ]
         navigation.largeTitleTextAttributes = [
             .foregroundColor: strong,
-            .font: UIFont.systemFont(ofSize: 28, weight: .semibold),
+            .font: UIFont.systemFont(ofSize: 30, weight: .bold),
         ]
+        // At rest the large title belongs to the scrolled content, and an
+        // opaque bar paints over it. The screen behind is the same colour.
+        let resting = UINavigationBarAppearance()
+        resting.configureWithTransparentBackground()
+        resting.titleTextAttributes = navigation.titleTextAttributes
+        resting.largeTitleTextAttributes = navigation.largeTitleTextAttributes
+
         let navigationProxy = UINavigationBar.appearance(for: traits)
         navigationProxy.standardAppearance = navigation
-        navigationProxy.scrollEdgeAppearance = navigation
+        navigationProxy.scrollEdgeAppearance = resting
         navigationProxy.compactAppearance = navigation
         navigationProxy.tintColor = accent
 

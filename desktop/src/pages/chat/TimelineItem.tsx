@@ -29,14 +29,24 @@ import { NESTED_WINDOW_SIZE, NESTED_WINDOW_STEP, showsRunning, timelineWindow } 
 
 // One row of the chat timeline. The projection built in core decides which
 // shape a row takes; this module owns how each shape renders.
+/** Called with a row's root element so the virtualized timeline can measure it. */
+type RowRef = (el: HTMLElement) => void;
+
+/** Whether a row renders as an inline tool/command chip rather than as prose. */
+export function isInlineRowClass(renderClass: string): boolean {
+  return renderClass !== "user_chat" && renderClass !== "assistant_chat" && renderClass !== "reasoning_card";
+}
+
 function UserBubble(props: {
+  id: string;
   body: string;
   threadId: number;
   workspace: string;
   files: readonly string[];
+  rowRef?: RowRef;
 }) {
   return (
-    <div class="chat-user-row">
+    <div class="chat-user-row" ref={props.rowRef} data-row-id={props.id}>
       <div
         class="chat-user-bubble markdown-body"
         // A chip in a sent message opens the file it stands for, the same way
@@ -86,6 +96,7 @@ function InlineCard(props: {
   threadId: number;
   nested: ArchcarProjectionItem[];
   renderNested: (item: ArchcarProjectionItem) => JSX.Element;
+  rowRef?: RowRef;
 }) {
   // null until someone clicks: a delegation card opens itself, every other card
   // stays shut. A click pins the choice either way.
@@ -118,6 +129,8 @@ function InlineCard(props: {
   return (
     <div
       class="chat-inline-event"
+      ref={props.rowRef}
+      data-row-id={props.item.id}
       classList={{
         "chat-inline-event-failed": props.item.status === "failed",
         "chat-inline-event-running": props.running,
@@ -202,11 +215,13 @@ function InlineCard(props: {
   );
 }
 
-function ReasoningBlock(props: { item: ArchcarProjectionItem }) {
+function ReasoningBlock(props: { item: ArchcarProjectionItem; rowRef?: RowRef }) {
   const body = () => formatReasoningText(props.item.body);
   return (
     <section
       class="chat-reasoning-block"
+      ref={props.rowRef}
+      data-row-id={props.item.id}
       classList={{ "chat-reasoning-block-streaming": props.item.stream_state === "streaming" }}
       aria-label="Agent reasoning"
     >
@@ -225,11 +240,14 @@ export function TimelineItem(props: {
   forkable: boolean;
   /** Rows nested under each card, keyed by the card's id. */
   childrenOf?: ReadonlyMap<string, ArchcarProjectionItem[]>;
+  /** Set by the virtualized timeline on top-level rows; nested rows pass none,
+   *  since they are measured as part of the card that holds them. */
+  rowRef?: RowRef;
 }) {
   const cls = () => props.item.render_class;
   const nested = () => props.childrenOf?.get(props.item.id) ?? [];
   const renderNested = (child: ArchcarProjectionItem) => (
-    <TimelineItem {...props} item={child} forkable={false} />
+    <TimelineItem {...props} item={child} forkable={false} rowRef={undefined} />
   );
   return (
     <Switch
@@ -240,11 +258,14 @@ export function TimelineItem(props: {
           running={showsRunning(props.item, { idle: props.agentIdle, sessionAlive: props.sessionAlive })}
           nested={nested()}
           renderNested={renderNested}
+          rowRef={props.rowRef}
         />
       }
     >
       <Match when={cls() === "user_chat"}>
         <UserBubble
+          id={props.item.id}
+          rowRef={props.rowRef}
           body={props.item.body}
           threadId={props.threadId}
           workspace={props.workspace}
@@ -255,7 +276,7 @@ export function TimelineItem(props: {
         {/* Reasoning already marked itself as streaming; agent prose did not,
             so a reply still arriving looked identical to a finished one and new
             text simply appeared. */}
-        <div class="chat-agent-turn">
+        <div class="chat-agent-turn" ref={props.rowRef} data-row-id={props.item.id}>
           <div class="chat-agent-row">
             <div
               class="chat-agent-text markdown-body"
@@ -269,12 +290,14 @@ export function TimelineItem(props: {
         </div>
       </Match>
       <Match when={cls() === "reasoning_card"}>
-        <ReasoningBlock item={props.item} />
+        <ReasoningBlock item={props.item} rowRef={props.rowRef} />
       </Match>
       <Match when={cls() === "nested_transcript_card"}>
         {/* What a subagent said, inside its Agent card. */}
         <div
           class="chat-nested-text markdown-body"
+          ref={props.rowRef}
+          data-row-id={props.item.id}
           innerHTML={renderMarkdown(stripArchductorMetadata(props.item.body))}
         />
       </Match>

@@ -99,6 +99,7 @@ vi.mock("./NewChatIntro", () => ({
 if (!Element.prototype.scrollTo) Element.prototype.scrollTo = () => {};
 
 const { Timeline } = await import("./Timeline");
+const { chatFindStore } = await import("@/store/chatFind");
 
 let dispose: (() => void) | undefined;
 let host: HTMLDivElement | undefined;
@@ -123,6 +124,7 @@ afterEach(() => {
   setProjectionTotal(0);
   setProjectionLeadingUserTurn(false);
   expandThreadProjection.mockClear();
+  chatFindStore.close();
   vi.unstubAllGlobals();
 });
 
@@ -340,34 +342,45 @@ describe("Timeline", () => {
     expect(forkable()).toEqual([false, true]);
   });
 
-  it("mounts only the newest rows and reveals the rest on demand", () => {
+  it("mounts a viewport of rows and a spacer for the rest, with nothing withheld", () => {
+    // Every fetched row is reachable by scrolling, so the reveal control is
+    // not what stands between the reader and these rows — only the DOM is
+    // windowed, and the spacer holds the scroll height the rest would occupy.
     items = Array.from({ length: 400 }, (_, i) =>
       projectionItem({ id: `m${i}`, body: `message ${i}` }),
     );
+    setProjectionTotal(400);
 
     const el = mount();
     const rows = () => [...el.querySelectorAll(".chat-agent-text")].map((r) => r.textContent!.trim());
 
-    expect(rows()).toHaveLength(150);
+    expect(rows().length).toBeGreaterThan(0);
+    expect(rows().length).toBeLessThan(150);
     // The window holds the end of the thread, which is what the reader is on.
     expect(rows().at(-1)).toBe("message 399");
-    expect(rows()[0]).toBe("message 250");
 
-    const reveal = el.querySelector<HTMLButtonElement>(".chat-timeline-reveal-older");
-    expect(reveal?.textContent).toContain("250");
-
-    reveal!.click();
-    expect(rows()).toHaveLength(300);
-    expect(rows()[0]).toBe("message 100");
+    const spacer = el.querySelector<HTMLElement>("[data-virtual-top]");
+    expect(spacer).toBeTruthy();
+    expect(parseFloat(spacer!.style.height)).toBeGreaterThan(0);
+    expect(el.querySelector(".chat-timeline-reveal-older")).toBeNull();
   });
 
-  it("drops the reveal control once the whole thread is mounted", () => {
+  it("does not replay the arrival animation for rows that were already there", () => {
+    items = Array.from({ length: 5 }, (_, i) => projectionItem({ id: `m${i}`, body: `message ${i}` }));
+    const el = mount();
+    const turns = [...el.querySelectorAll(".chat-agent-turn")];
+    expect(turns).toHaveLength(5);
+    expect(turns.every((t) => t.hasAttribute("data-row-settled"))).toBe(true);
+  });
+
+  it("mounts a short thread whole, with no reveal control", () => {
     items = Array.from({ length: 20 }, (_, i) =>
       projectionItem({ id: `m${i}`, body: `message ${i}` }),
     );
     const el = mount();
     expect(el.querySelectorAll(".chat-agent-text")).toHaveLength(20);
     expect(el.querySelector(".chat-timeline-reveal-older")).toBeNull();
+    expect(el.querySelector("[data-virtual-top]")).toBeNull();
   });
 
   it("nests a subagent's rows inside its Agent card, open from the start", () => {
@@ -842,16 +855,16 @@ describe("Timeline window against the daemon's", () => {
     expect(expandThreadProjection).toHaveBeenCalledWith(1);
   });
 
-  it("does not ask the daemon while unmounted rows are already here", () => {
-    // 400 fetched, 150 mounted: revealing is a local window change, and a pull
-    // here would re-read the thread for rows the renderer already holds.
+  it("offers no reveal control while every fetched row is scrollable", () => {
+    // 400 fetched of 400: the rows outside the mounted window are reachable by
+    // scrolling, so there is nothing to reveal and nothing to ask the daemon.
     items = Array.from({ length: 400 }, (_, i) =>
       projectionItem({ id: `m${i}`, body: `message ${i}` }),
     );
     setProjectionTotal(400);
 
     const el = mount();
-    el.querySelector<HTMLButtonElement>(".chat-timeline-reveal-older")!.click();
+    expect(el.querySelector(".chat-timeline-reveal-older")).toBeNull();
     expect(expandThreadProjection).not.toHaveBeenCalled();
   });
 
@@ -864,4 +877,133 @@ describe("Timeline window against the daemon's", () => {
     const el = mount();
     expect(el.querySelector(".chat-timeline-reveal-older")).toBeNull();
   });
+
+describe("find in chat", () => {
+  function find(el: HTMLElement) {
+    return el.querySelector<HTMLInputElement>(".chat-find-input")!;
+  }
+  function type(el: HTMLElement, text: string) {
+    const input = find(el);
+    input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  const count = (el: HTMLElement) => el.querySelector(".chat-find-count")?.textContent;
+
+  it("opens on request and closes on Escape", () => {
+    items = [projectionItem({ id: "a", body: "hello" })];
+    const el = mount();
+    expect(el.querySelector(".chat-find")).toBeNull();
+
+    chatFindStore.request();
+    expect(el.querySelector(".chat-find")).toBeTruthy();
+
+    find(el).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(el.querySelector(".chat-find")).toBeNull();
+  });
+
+  it("finds a row that is nowhere near the mounted window and mounts it", () => {
+    // The needle is the third row of four hundred: with the column virtualized
+    // it has no DOM at all until the search places it.
+    items = Array.from({ length: 400 }, (_, i) =>
+      projectionItem({ id: `m${i}`, body: i === 2 ? "the needle is here" : `filler ${i}` }),
+    );
+    setProjectionTotal(400);
+    const el = mount();
+    expect(el.querySelector('[data-row-id="m2"]')).toBeNull();
+
+    chatFindStore.request();
+    type(el, "needle");
+
+    expect(count(el)).toBe("1 of 1");
+    expect(el.querySelector('[data-row-id="m2"]')).toBeTruthy();
+  });
+
+  it("steps through every match and wraps", () => {
+    items = Array.from({ length: 50 }, (_, i) =>
+      projectionItem({ id: `m${i}`, body: i % 10 === 0 ? "needle" : `filler ${i}` }),
+    );
+    setProjectionTotal(50);
+    const el = mount();
+    chatFindStore.request();
+    type(el, "needle");
+    expect(count(el)).toBe("1 of 5");
+
+    const next = el.querySelectorAll<HTMLButtonElement>(".chat-find-step")[1];
+    next.click();
+    expect(count(el)).toBe("2 of 5");
+    for (let i = 0; i < 4; i++) next.click();
+    expect(count(el)).toBe("1 of 5");
+
+    el.querySelectorAll<HTMLButtonElement>(".chat-find-step")[0].click();
+    expect(count(el)).toBe("5 of 5");
+  });
+
+  it("marks the row the current match is in", () => {
+    items = [
+      projectionItem({ id: "a", body: "nothing here" }),
+      projectionItem({ id: "b", body: "the needle" }),
+    ];
+    setProjectionTotal(2);
+    const el = mount();
+    chatFindStore.request();
+    type(el, "needle");
+
+    return Promise.resolve().then(() => {
+      expect(el.querySelector(".chat-row-find-active")?.getAttribute("data-row-id")).toBe("b");
+    });
+  });
+
+  it("pulls older history in while a search runs, and stops when it is all here", () => {
+    items = Array.from({ length: 150 }, (_, i) => projectionItem({ id: `m${i}`, body: `filler ${i}` }));
+    setProjectionTotal(4000);
+    const el = mount();
+    chatFindStore.request();
+    type(el, "needle");
+
+    expect(expandThreadProjection).toHaveBeenCalledWith(1);
+    expandThreadProjection.mockClear();
+
+    // The next page lands: ask again, because the daemon still holds more.
+    setLiveItems(
+      Array.from({ length: 300 }, (_, i) => projectionItem({ id: `m${i}`, body: `filler ${i}` })),
+    );
+    expect(expandThreadProjection).toHaveBeenCalledWith(1);
+    expandThreadProjection.mockClear();
+
+    // Everything the daemon holds is here: nothing more to ask for.
+    setProjectionTotal(300);
+    setLiveItems(
+      Array.from({ length: 300 }, (_, i) => projectionItem({ id: `m${i}`, body: `filler ${i}x` })),
+    );
+    expect(expandThreadProjection).not.toHaveBeenCalled();
+  });
+
+  it("leaves the daemon alone while the field is empty", () => {
+    items = Array.from({ length: 150 }, (_, i) => projectionItem({ id: `m${i}`, body: `filler ${i}` }));
+    setProjectionTotal(4000);
+    const el = mount();
+    chatFindStore.request();
+    type(el, "   ");
+
+    expect(expandThreadProjection).not.toHaveBeenCalled();
+  });
+
+  it("searches rows nested inside an agent card, and places the card", () => {
+    items = [
+      projectionItem({ id: "agent", render_class: "tool_card", title: "Agent", body: "ran a subagent" }),
+      projectionItem({ id: "child", parent_id: "agent", body: "the needle, deep inside" }),
+      projectionItem({ id: "after", body: "later message" }),
+    ];
+    setProjectionTotal(2);
+    const el = mount();
+    chatFindStore.request();
+    type(el, "needle");
+
+    expect(count(el)).toBe("1 of 1");
+    return Promise.resolve().then(() => {
+      expect(el.querySelector(".chat-row-find-active")?.getAttribute("data-row-id")).toBe("agent");
+    });
+  });
+});
+
 });

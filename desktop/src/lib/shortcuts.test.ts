@@ -69,7 +69,7 @@ describe("resolveShortcut", () => {
     expect(resolveShortcut(ev("b", true, false, true))).toBe("toggle-right-panel");
     expect(resolveShortcut(ev("j", true))).toBe("toggle-terminal");
     expect(resolveShortcut(ev("l", true))).toBe("focus-composer");
-    expect(resolveShortcut(ev("f", true))).toBe("focus-search");
+    expect(resolveShortcut(ev("f", true))).toBe("find-in-chat");
     expect(resolveShortcut(ev("]", true, true))).toBe("next-panel");
     expect(resolveShortcut(ev("[", true, true))).toBe("prev-panel");
     expect(resolveShortcut(ev("ArrowDown", true, false, true))).toBe("next-workspace");

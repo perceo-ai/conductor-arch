@@ -143,7 +143,7 @@ export function CreateWorkspaceForm(props: { repository: string; onDone: () => v
         ["Source", "Branch"],
         ["Workspace", wsName().trim() || "Generated automatically"],
         ["Branch", wsBranch().trim() || "Generated automatically"],
-        ["Base", wsBase().trim() || "Repository default branch"],
+        ["Base", wsBase().trim() || "Latest default branch from the remote"],
       ];
     }
     if (source() === "linear") {
@@ -230,13 +230,13 @@ export function CreateWorkspaceForm(props: { repository: string; onDone: () => v
               value={wsBase()}
               onInput={(e) => setWsBase(e.currentTarget.value)}
               list="create-ws-base-branches"
-              placeholder="Optional — defaults to the repo default branch"
+              placeholder="Optional — defaults to the remote's latest default branch"
             />
             <datalist id="create-ws-base-branches">
               <For each={baseBranches() ?? []}>{(b) => <option value={b} />}</For>
             </datalist>
           </label>
-          <span class="dialog-hint">Creates a workspace on a new branch off the base. Leave name/branch blank to auto-generate.</span>
+          <span class="dialog-hint">Creates a workspace on a new branch off the base, fetched from the remote first. Leave name/branch blank to auto-generate.</span>
         </Match>
         <Match when={source() === "linear"}>
           <label class="dialog-field"><span>Linear issue ID</span>

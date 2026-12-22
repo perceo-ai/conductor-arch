@@ -23,6 +23,22 @@ describe("readTomlValue", () => {
     expect(readTomlValue('[p]\nk = "a\\\\b"\n', "p", "k")).toBe("a\\b");
   });
 
+  it("unquotes a single-quoted TOML literal string", () => {
+    expect(readTomlValue("[a]\nname = 'Sage'\n", "a", "name")).toBe("Sage");
+    expect(readTomlValue("[a]\npath = 'C:\\dir' # raw\n", "a", "path")).toBe("C:\\dir");
+  });
+
+  it("strips a trailing comment after a quoted value", () => {
+    expect(readTomlValue('[p]\nk = "Sage" # preferred\n', "p", "k")).toBe("Sage");
+    expect(readTomlValue('[p]\nk = "a\\"b" # c\n', "p", "k")).toBe('a"b');
+    expect(readTomlValue("[net]\nport = 8080 # default\n", "net", "port")).toBe("8080");
+  });
+
+  it("keeps a # inside a quoted value", () => {
+    expect(readTomlValue('[p]\nk = "a#b"\n', "p", "k")).toBe("a#b");
+    expect(readTomlValue('[p]\naccent = "#ff0000" # custom\n', "p", "accent")).toBe("#ff0000");
+  });
+
   it("returns numbers and bools as their raw text", () => {
     expect(readTomlValue("[net]\nport = 8080\n", "net", "port")).toBe("8080");
     expect(readTomlValue("[net]\ntls = true\n", "net", "tls")).toBe("true");

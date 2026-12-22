@@ -4,6 +4,7 @@ import SwiftUI
 /// Creating a workspace, in the four shapes the daemon supports.
 struct NewWorkspaceSheet: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     let repository: RepositorySummary
 
@@ -36,7 +37,7 @@ struct NewWorkspaceSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Picker("From", selection: $kind) {
                     ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -79,10 +80,9 @@ struct NewWorkspaceSheet: View {
                 }
 
                 if let error {
-                    Section { Text(error).font(.footnote).foregroundStyle(.red) }
+                    Section { Text(error).font(Typeface.secondary).foregroundStyle(palette.danger) }
                 }
             }
-            .archductorForm()
             .navigationTitle("New workspace")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -139,6 +139,7 @@ struct NewWorkspaceSheet: View {
 
 struct AddRepositorySheet: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
 
     @State private var mode: Mode = .existing
@@ -157,7 +158,7 @@ struct AddRepositorySheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Picker("Source", selection: $mode) {
                     ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -188,10 +189,9 @@ struct AddRepositorySheet: View {
                 }
 
                 if let error {
-                    Section { Text(error).font(.footnote).foregroundStyle(.red) }
+                    Section { Text(error).font(Typeface.secondary).foregroundStyle(palette.danger) }
                 }
             }
-            .archductorForm()
             .navigationTitle("Add repository")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

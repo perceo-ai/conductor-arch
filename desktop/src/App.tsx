@@ -14,6 +14,7 @@ import { isPanelDragActive } from "./components/PanelDndController";
 import { PageStack } from "./pages";
 import { runShellAction } from "./lib/shellAction";
 import { providersStore } from "./store/providers";
+import { chatFindStore } from "./store/chatFind";
 import {
   startStore,
   setupStore,
@@ -54,6 +55,7 @@ const GLOBAL_SHORTCUT_ACTIONS = new Set<ShortcutAction>([
   "focus-composer",
   "focus-workspace",
   "focus-search",
+  "find-in-chat",
   "next-panel",
   "prev-panel",
   "next-workspace",
@@ -341,6 +343,9 @@ export default function App() {
           break;
         case "focus-workspace":
           focusFirst(["[data-focus-target='workspace-main']", ".page-shell"]);
+          break;
+        case "find-in-chat":
+          chatFindStore.request();
           break;
         case "focus-search":
           setSidebarCollapsed(false);

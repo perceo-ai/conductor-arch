@@ -13,6 +13,7 @@ import Icon from "@/components/Icon";
 import { configuredShortcut } from "@/lib/configuredShortcut";
 import type { ShortcutAction } from "@/lib/shortcuts";
 import { providerToKind } from "./chat/providerKind";
+import { refreshOnGitChange } from "@/store/gitRevision";
 
 // Compact top-nav PR control. This keeps PR management present without making
 // it a peer surface beside chat. Data comes from the workspace summary
@@ -26,6 +27,11 @@ import { providerToKind } from "./chat/providerKind";
 // whole bar until the poll resolves whenever a store update lands mid-fetch.
 // That was the PR strip visibly blinking after agent turns.
 const lastChecksByWorkspace = new Map<string, ArchcarChecksSummary>();
+
+/** How often the summary is re-read while a check or run script is running. */
+const CHECKS_BUSY_POLL_MS = 10_000;
+/** How often otherwise: git changes arrive as events, this is a backstop. */
+const CHECKS_IDLE_POLL_MS = 60_000;
 
 export default function WorkspacePrBar(props: { workspace: string }) {
   const [busy, setBusy] = createSignal(false);
@@ -46,10 +52,25 @@ export default function WorkspacePrBar(props: { workspace: string }) {
   // see `lastChecksByWorkspace`.
   const checksNow = () => (checks.loading ? lastChecksByWorkspace.get(props.workspace) : checks.latest);
 
+  // Git changes arrive as events now (the daemon watches the worktree), so
+  // the summary is re-read when one lands. It used to be re-read every 10s
+  // regardless, and on a large repository one read costs more than a second
+  // of git. What still has no event is a check or run script finishing, so
+  // poll quickly only while one is running, slowly otherwise, and not at all
+  // while the window is in the background.
+  let lastChecksAt = Date.now();
+  createEffect(on(() => checks.latest, () => (lastChecksAt = Date.now()), { defer: true }));
+  refreshOnGitChange(
+    () => props.workspace,
+    () => Promise.resolve(refetchChecks()),
+  );
   onMount(() => {
     const timer = window.setInterval(() => {
-      void refetchChecks();
-    }, 10_000);
+      if (!nav.windowFocused()) return;
+      const now = checksNow();
+      const busy = now?.check_status === "running" || now?.run_status === "running";
+      if (busy || Date.now() - lastChecksAt >= CHECKS_IDLE_POLL_MS) void refetchChecks();
+    }, CHECKS_BUSY_POLL_MS);
     onCleanup(() => window.clearInterval(timer));
   });
 
