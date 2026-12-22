@@ -11,6 +11,7 @@ import { dialogs } from "./dialogs";
 import { logAction, logState } from "@/lib/log";
 import { achievementsStore } from "./achievements";
 import { attentionStore } from "./attention";
+import { archductorsStore } from "./archductors";
 import { actions } from "./actions";
 import { bumpDaemonEpoch } from "./daemonEpoch";
 import { providersStore } from "./providers";
@@ -125,6 +126,7 @@ async function resync(): Promise<void> {
   achievementsStore.daemonChanged();
   if (nav.activePage() === "achievements") void achievementsStore.load();
   attentionStore.daemonChanged();
+  archductorsStore.daemonChanged();
   let inventoryOk = true;
   await actions.refreshInventory().catch(() => {
     inventoryOk = false;

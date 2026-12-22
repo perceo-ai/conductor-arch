@@ -1,5 +1,6 @@
 import {   Show, Switch, Match } from "solid-js";
 import {
+  archductorsStore,
   dialogs,
   type ConfirmSpec
 } from "@/store";
@@ -11,6 +12,7 @@ import { ConfirmForm } from "./dialogs/ConfirmForm";
 import { BackgroundTaskForm } from "./dialogs/BackgroundTaskForm";
 import { AddClientForm } from "./dialogs/AddClientForm";
 import { Modal } from "./dialogs/DialogShared";
+import { ArchductorTargetsForm, CreateArchductorForm } from "./dialogs/ArchductorForms";
 
 // Global modal host. Renders the form for the active dialog spec. Every form
 // calls into `actions.*`, which logs the action, sends the archcar request, and
@@ -58,6 +60,20 @@ export default function Dialogs() {
                 repository={(s() as { repository: string }).repository}
                 onDone={close}
               />
+            </Modal>
+          </Match>
+          <Match when={s().kind === "create-archductor"}>
+            <Modal title="New Archductor" class="arch-wide" onClose={close}>
+              <CreateArchductorForm onDone={close} />
+            </Modal>
+          </Match>
+          <Match when={s().kind === "archductor-targets"}>
+            <Modal
+              title={`What should ${archductorsStore.byId((s() as { id: number }).id)?.name ?? "this Archductor"} watch?`}
+              class="arch-wide"
+              onClose={close}
+            >
+              <ArchductorTargetsForm id={(s() as { id: number }).id} onDone={close} />
             </Modal>
           </Match>
           <Match when={s().kind === "confirm"}>

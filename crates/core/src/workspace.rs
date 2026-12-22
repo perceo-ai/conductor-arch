@@ -1870,7 +1870,7 @@ impl WorkspaceStore {
     pub fn list(&self) -> Result<Vec<Workspace>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, repository_id, name, path, branch, base_ref, port_base, status, archived_at, created_at, updated_at
-             FROM workspaces WHERE status <> 'deleting' ORDER BY name",
+             FROM workspaces WHERE status <> 'deleting' AND kind <> 'archductor_home' ORDER BY name",
         )?;
         let workspaces = stmt
             .query_map([], row_to_workspace)?
@@ -9141,6 +9141,11 @@ mutation($threadId: ID!) {{
         thread_id: Option<i64>,
         directive: ArchductorMetadataDirective,
     ) -> Result<()> {
+        // The Archductors home is not a task: nothing an agent says may
+        // rename it, its branch, or an Archductor's chosen name.
+        if self.workspace_kind(workspace_id)?.as_deref() == Some(crate::archductors::HOME_KIND) {
+            return Ok(());
+        }
         let workspace = self.get_by_id(workspace_id)?;
         let chat_summary = directive
             .chat_summary
@@ -9396,7 +9401,38 @@ mutation($threadId: ID!) {{
     /// Append Archductor's hidden context block to text bound for the provider.
     /// Returns `None` when this send needs nothing, so callers pass the original
     /// text through untouched.
+    /// `workspaces.kind` for one row: `worktree` for every real workspace.
+    pub(crate) fn workspace_kind(&self, workspace_id: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT kind FROM workspaces WHERE id = ?1",
+                [workspace_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Whether this chat is an Archductor's (it lives in the hidden home).
+    pub fn thread_in_archductor_home(&self, thread_id: i64) -> Result<bool> {
+        let kind: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT w.kind FROM chat_threads t JOIN workspaces w ON w.id = t.workspace_id
+                 WHERE t.id = ?1",
+                [thread_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(kind.as_deref() == Some(crate::archductors::HOME_KIND))
+    }
+
     pub fn decorate_chat_input(&self, thread_id: i64, input: &str) -> Result<Option<String>> {
+        // An Archductor's chat has a name the person chose and lives in the
+        // hidden home, which must never be renamed or summarised as a task.
+        if self.thread_in_archductor_home(thread_id)? {
+            return Ok(None);
+        }
         // Naming is not asked for in-band any more. A dedicated provider call
         // names every new chat, and asking the coding agent as well meant two
         // sources racing for the same fields — which is what made the outcome
@@ -9675,7 +9711,7 @@ mutation($threadId: ID!) {{
             || workspace.branch == format!("{prefix}/{}", workspace.name))
     }
 
-    fn workspace_agent_metadata_applied(&self, workspace_id: i64) -> Result<bool> {
+    pub(crate) fn workspace_agent_metadata_applied(&self, workspace_id: i64) -> Result<bool> {
         let applied_at: Option<String> = self.conn.query_row(
             "SELECT agent_metadata_applied_at FROM workspaces WHERE id = ?1",
             [workspace_id],

@@ -16,6 +16,7 @@ import { workspacesStore } from "./workspaces";
 import { threadsStore } from "./threads";
 import { intelStore } from "./intel";
 import { attentionStore } from "./attention";
+import { archductorsStore } from "./archductors";
 import { gitRevisionStore } from "./gitRevision";
 import { daemonChangedSince, daemonEpoch } from "./daemonEpoch";
 import { noteTurnCompleted, observeChatGeneration } from "./turnSound";
@@ -258,6 +259,12 @@ export function loadThread(threadId: number): void {
 function notificationContextForEvent(event: ArchcarEvent): NotificationContext {
   const threadId = notificationThreadId(event);
   if (threadId == null) return {};
+  // An Archductor's chat lives in a hidden home workspace whose name means
+  // nothing to a person; name the Archductor instead.
+  const archductor = archductorsStore.byThread(threadId);
+  if (archductor) {
+    return { workspace: "Archductor", chatTitle: archductor.name, provider: archductor.provider };
+  }
   for (const [workspace, threads] of Object.entries(threadsStore.state.byWorkspace)) {
     const thread = threads.find((candidate) => candidate.id === threadId);
     if (thread) {
@@ -289,7 +296,9 @@ function notificationIsRedundant(event: ArchcarEvent): boolean {
   if (!nav.windowFocused()) return false;
   const threadId = notificationThreadId(event);
   if (threadId == null) return true;
-  return nav.activePage() === "workspace" && nav.chatThreadInView(threadId);
+  const page = nav.activePage();
+  // An Archductor's page shows its one chat the way a workspace pane does.
+  return (page === "workspace" || page === "archductor") && nav.chatThreadInView(threadId);
 }
 
 const ATTENTION_EVENTS: ReadonlySet<string> = new Set([
@@ -506,6 +515,12 @@ export function applyEvent(event: ArchcarEvent) {
       } else {
         requestInventoryRefresh();
       }
+      break;
+    }
+
+    case "archductors_changed": {
+      // Carries no payload: the list is small, so it is simply re-read.
+      void archductorsStore.refresh();
       break;
     }
 

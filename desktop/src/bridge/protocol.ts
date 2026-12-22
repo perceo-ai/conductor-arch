@@ -21,3 +21,4 @@ export * from "./protocol/responses";
 export * from "./protocol/background";
 export * from "./protocol/tasks";
 export * from "./protocol/events";
+export * from "./protocol/archductors";

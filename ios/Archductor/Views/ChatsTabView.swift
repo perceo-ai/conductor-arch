@@ -8,11 +8,20 @@ import SwiftUI
 struct ChatsTabView: View {
     @Environment(AppModel.self) private var model
     @State private var path = NavigationPath()
+    @State private var creatingArchductor = false
+    /// The Archductor just created, opened once its sheet has gone.
+    @State private var openAfterCreate: ArchductorRoute?
+    @State private var archductorAction: ArchductorAction?
 
     /// A chat opened by a tapped notification rather than a row.
     struct NotificationRoute: Hashable {
         let workspace: WorkspaceSummary
         let threadID: Int64
+    }
+
+    /// An Archductor's chat, by id, so it follows renames and target edits.
+    struct ArchductorRoute: Hashable {
+        let id: Int64
     }
 
     var body: some View {
@@ -32,6 +41,35 @@ struct ChatsTabView: View {
             .navigationDestination(for: NotificationRoute.self) { route in
                 WorkspaceChatEntry(workspace: route.workspace, threadID: route.threadID)
             }
+            .navigationDestination(for: ArchductorRoute.self) { route in
+                ArchductorChatScreen(archductorID: route.id)
+            }
+            .toolbar {
+                if let store = model.archductors, store.isSupported {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            creatingArchductor = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("New Archductor")
+                        .accessibilityIdentifier("new-archductor")
+                    }
+                }
+            }
+            .sheet(isPresented: $creatingArchductor, onDismiss: {
+                if let route = openAfterCreate {
+                    openAfterCreate = nil
+                    path.append(route)
+                }
+            }) {
+                if let store = model.archductors {
+                    NewArchductorSheet(store: store) { created in
+                        openAfterCreate = ArchductorRoute(id: created.id)
+                    }
+                }
+            }
+            .archductorActions($archductorAction, store: model.archductors)
         }
         // `initial` covers a request published before this tab was first
         // built, which is the cold-launch-from-a-tap case.
@@ -44,29 +82,82 @@ struct ChatsTabView: View {
         }
     }
 
+    private var archductors: [Archductor] { model.archductors?.archductors ?? [] }
+
+    @ViewBuilder
+    private var archductorSection: some View {
+        let error = model.archductors?.lastError
+        if !archductors.isEmpty || error != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeading(text: "Archductors")
+                if let store = model.archductors, !archductors.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(archductors) { archductor in
+                            NavigationLink(value: ArchductorRoute(id: archductor.id)) {
+                                ArchductorRow(
+                                    archductor: archductor,
+                                    needsYou: ArchductorTargetState.needsInput(archductor) { name in
+                                        model.workspaces?.workspaces.first { $0.name == name }
+                                    })
+                            }
+                            .buttonStyle(RowButtonStyle())
+                            .contextMenu {
+                                ArchductorMenuItems(
+                                    archductor: archductor, store: store, action: $archductorAction)
+                            }
+                            RowDivider()
+                        }
+                        Button {
+                            creatingArchductor = true
+                        } label: {
+                            ActionRowLabel(title: "New Archductor", systemImage: "plus")
+                        }
+                        .buttonStyle(RowButtonStyle())
+                    }
+                    .rowGroup()
+                }
+                if let error {
+                    ArchductorErrorText(message: error)
+                }
+            }
+        }
+    }
+
     private func list(_ store: WorkspacesStore) -> some View {
         ScrollView {
             let rows = rows(store)
-            LazyVStack(spacing: 0) {
-                ForEach(rows, id: \.id) { row in
-                    NavigationLink {
-                        WorkspaceChatEntry(workspace: row.workspace, threadID: row.thread.id)
-                    } label: {
-                        ChatsTabRow(row: row)
+            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                archductorSection
+                VStack(alignment: .leading, spacing: 8) {
+                    if !archductors.isEmpty && !rows.isEmpty {
+                        SectionHeading(text: "Workspace chats")
                     }
-                    .buttonStyle(RowButtonStyle())
-                    if row.id != rows.last?.id { RowDivider() }
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows, id: \.id) { row in
+                            NavigationLink {
+                                WorkspaceChatEntry(workspace: row.workspace, threadID: row.thread.id)
+                            } label: {
+                                ChatsTabRow(row: row)
+                            }
+                            .buttonStyle(RowButtonStyle())
+                            if row.id != rows.last?.id { RowDivider() }
+                        }
+                    }
+                    .rowGroup()
+                    .opacity(rows.isEmpty ? 0 : 1)
                 }
             }
-            .rowGroup()
-            .opacity(rows.isEmpty ? 0 : 1)
             .padding(.horizontal, Metrics.pageInset)
             .padding(.vertical, 8)
         }
         .archductorScreen()
-        .refreshable { await store.refresh() }
+        .refreshable {
+            async let inventory: Void = store.refresh()
+            async let managers: Void? = model.archductors?.refresh()
+            _ = await (inventory, managers)
+        }
         .overlay {
-            if rows(store).isEmpty {
+            if rows(store).isEmpty && archductors.isEmpty {
                 EmptyStateView(
                     title: "No chats yet", systemImage: "bubble.left.and.bubble.right",
                     detail: "Open a workspace to start one.")
@@ -84,7 +175,10 @@ struct ChatsTabView: View {
     private func rows(_ store: WorkspacesStore) -> [Row] {
         let byName = Dictionary(uniqueKeysWithValues: store.workspaces.map { ($0.name, $0) })
         let rows = store.chatThreads.flatMap { workspaceName, threads -> [Row] in
-            guard let workspace = byName[workspaceName] else { return [] }
+            // Archductor chats live in a hidden `@…` workspace and have their
+            // own section; never let them leak in as a workspace chat.
+            guard !Archductor.isHiddenWorkspace(workspaceName),
+                  let workspace = byName[workspaceName] else { return [] }
             return threads
                 .filter { !$0.isArchived }
                 .map { Row(workspace: workspace, thread: $0, needsYou: workspace.awaitingInput) }
@@ -129,13 +223,77 @@ struct ChatsTabRow: View {
     }
 }
 
+struct ArchductorRow: View {
+    @Environment(\.palette) private var palette
+    let archductor: Archductor
+    /// Something it watches is waiting on a person.
+    var needsYou = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "person.badge.shield.checkmark")
+                    .font(Typeface.secondary)
+                    .foregroundStyle(palette.textMuted)
+                Text(archductor.name.isEmpty ? "Untitled Archductor" : archductor.name)
+                    .font(Typeface.bodyStrong)
+                    .foregroundStyle(palette.textStrong)
+                Spacer(minLength: 6)
+                Text(RelativeTime.format(epochSecondsString: archductor.updatedAt))
+                    .font(Typeface.micro)
+                    .foregroundStyle(palette.textFaint)
+            }
+            HStack(spacing: 8) {
+                Text("\(ArchductorAgents.label(archductor.provider)) · \(archductor.watchSummary)")
+                    .font(Typeface.secondary)
+                    .foregroundStyle(palette.textMuted)
+                if needsYou || archductor.watchPaused {
+                    Spacer(minLength: 6)
+                }
+                if needsYou {
+                    TintChip(text: "Needs you", kind: .warning)
+                }
+                if archductor.watchPaused {
+                    TintChip(text: "Paused", kind: .info)
+                }
+            }
+        }
+        .lineLimit(1)
+        .padding(.horizontal, Metrics.rowInset)
+        .padding(.vertical, Metrics.rowPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct ArchductorErrorText: View {
+    @Environment(\.palette) private var palette
+    let message: String
+
+    var body: some View {
+        Text(message)
+            .font(Typeface.secondary)
+            .foregroundStyle(palette.danger)
+    }
+}
+
 /// Opening a chat from the cross-workspace list needs its own store, because a
-/// ChatStore is scoped to one workspace.
+/// ChatStore is scoped to one workspace. An Archductor's chat is opened the
+/// same way, by its hidden workspace's name, which has no `WorkspaceSummary`.
 struct WorkspaceChatEntry: View {
     @Environment(AppModel.self) private var model
-    let workspace: WorkspaceSummary
+    let workspaceName: String
     let threadID: Int64
     @State private var store: ChatStore?
+
+    init(workspace: WorkspaceSummary, threadID: Int64) {
+        self.init(workspaceName: workspace.name, threadID: threadID)
+    }
+
+    init(workspaceName: String, threadID: Int64) {
+        self.workspaceName = workspaceName
+        self.threadID = threadID
+    }
 
     var body: some View {
         Group {
@@ -147,7 +305,7 @@ struct WorkspaceChatEntry: View {
         }
         .task {
             guard store == nil, let session = model.session else { return }
-            let store = ChatStore(session: session, workspace: workspace.name)
+            let store = ChatStore(session: session, workspace: workspaceName)
             await store.refreshThreads()
             await store.select(threadID: threadID)
             self.store = store

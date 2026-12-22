@@ -11,6 +11,7 @@ import type {
   SyncSelection,
   WorkspaceGitAction,
 } from "./common";
+import type { ArchductorTargetSpec } from "./archductors";
 import type { ProviderInteractionResolution } from "./events";
 import type { ContextKind, ContextSource, SummaryRefreshScopeType, SummaryScope, TaskUpdate } from "./tasks";
 
@@ -135,6 +136,21 @@ export type ArchcarRequest =
   | { type: "get_settings"; repository?: string }
   | { type: "get_achievements" }
   | { type: "list_attention" }
+  // Archductors (manager chats outside every workspace).
+  | { type: "list_archductors" }
+  | { type: "get_archductor"; id: number }
+  | {
+      type: "create_archductor";
+      name: string;
+      provider?: string;
+      targets?: ArchductorTargetSpec[];
+      /** First message, queued into its chat; starts the agent. */
+      message?: string;
+    }
+  | { type: "rename_archductor"; id: number; name: string }
+  | { type: "delete_archductor"; id: number }
+  | { type: "set_archductor_targets"; id: number; targets: ArchductorTargetSpec[] }
+  | { type: "set_archductor_watch_paused"; id: number; paused: boolean }
   | { type: "list_layout_presets" }
   | { type: "save_layout_preset"; preset: LayoutPresetRecord }
   | { type: "delete_layout_preset"; id: string }

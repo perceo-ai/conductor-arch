@@ -434,7 +434,10 @@ fn chat_context(db_path: &Path, thread_id: i64) -> Option<ChatContext> {
         let conn =
             Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.query_row(
-            "SELECT w.name, t.title, t.provider, t.model
+            // An Archductor's chat lives in the hidden home workspace; its
+            // push reads "Archductor · <name>", not the home's internal name.
+            "SELECT CASE WHEN w.kind = 'archductor_home' THEN 'Archductor' ELSE w.name END,
+                    t.title, t.provider, t.model
                FROM chat_threads t JOIN workspaces w ON w.id = t.workspace_id
               WHERE t.id = ?1",
             params![thread_id],
@@ -1093,6 +1096,24 @@ mod tests {
         let without_id = notification_payload(&notification, None);
         let parsed_without: serde_json::Value = serde_json::from_str(&without_id).unwrap();
         assert!(parsed_without.get("daemon_self_id").is_none());
+    }
+
+    #[test]
+    fn an_archductor_push_names_it_as_an_archductor() {
+        let (_temp, db_path) = migrated_db();
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO repositories (id, name, root_path, default_branch, workspace_parent_path, created_at, updated_at, kind)
+               VALUES (1, '@archductors', '/home', 'main', '/home', '1', '1', 'archductor_home');
+             INSERT INTO workspaces (id, repository_id, name, path, branch, base_ref, port_base, status, created_at, updated_at, kind)
+               VALUES (5, 1, '@archductors', '/home', '', '', 0, 'active', '1', '1', 'archductor_home');
+             INSERT INTO chat_threads (id, workspace_id, provider, title, status, created_at, updated_at)
+               VALUES (9, 5, 'claude', 'Release Captain', 'idle', '1', '1');",
+        )
+        .unwrap();
+        let chat = chat_context(&db_path, 9).unwrap();
+        assert_eq!(chat.workspace, "Archductor");
+        assert_eq!(chat.title, "Release Captain");
     }
 
     #[test]
