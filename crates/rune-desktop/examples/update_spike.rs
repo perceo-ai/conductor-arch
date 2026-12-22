@@ -44,8 +44,6 @@ const VERSION: &str = match option_env!("UPDATE_SPIKE_VERSION") {
 const APP_NAME: &str = "Archductor Update Spike";
 const APP_SLUG: &str = "archductor-update-spike";
 const BUNDLE_ID: &str = "ai.perceo.archductor.update-spike";
-const FEED_ARTIFACT: &str = "desktop";
-const FEED_CHANNEL: &str = "stable";
 const WINDOW: (f32, f32) = (420.0, 180.0);
 /// The app never stays open: it quits by itself once it has nothing left to do.
 const LINGER: Duration = Duration::from_secs(3);
@@ -146,8 +144,8 @@ fn make_platform(config: UpdaterConfig, feed: &str, log: &Log) -> Option<Arc<dyn
         .clone()
         .unwrap_or_else(|| receipt::default_updates_dir(BUNDLE_ID));
     let store = Arc::new(FileUpdateStore::new(updates.join("updater-store.json")));
-    let feed =
-        StaticJsonFeed::new(feed).with_expected_identity(APP_SLUG, FEED_ARTIFACT, FEED_CHANNEL);
+    // The identity the driver script signs into the feed.
+    let feed = StaticJsonFeed::new(feed).with_expected_identity(APP_SLUG, "desktop", "stable");
     let engine = Arc::new(UpdateEngine::new(
         config.clone(),
         Arc::new(feed),
