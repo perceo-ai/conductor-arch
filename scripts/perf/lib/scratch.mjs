@@ -39,8 +39,11 @@ export class Scratch {
     // Release by default: debug binaries exaggerate every number here, and a
     // benchmark that measures the wrong build teaches the wrong lesson.
     this.profile = profile ?? process.env.PERF_PROFILE ?? "release";
-    this.archcar = join(repoRoot, `target/${this.profile}/archcar`);
-    this.cli = join(repoRoot, `target/${this.profile}/archductor`);
+    // PERF_BIN_DIR points at a saved build, so a baseline binary can be
+    // measured after the tree has moved on.
+    const binDir = process.env.PERF_BIN_DIR ?? join(repoRoot, `target/${this.profile}`);
+    this.archcar = join(binDir, "archcar");
+    this.cli = join(binDir, "archductor");
     this.daemon = null;
   }
 

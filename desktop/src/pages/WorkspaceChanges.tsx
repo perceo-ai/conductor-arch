@@ -8,6 +8,7 @@ import { parseCommitLog, shortSha } from "@/lib/commitLog";
 import { langFromPath } from "@/lib/highlight";
 import { materialFileIcon } from "@/lib/materialFileIcons";
 import { openCommitInCenter, openFileInCenter } from "./openFileBridge";
+import { refreshOnGitChange } from "@/store/gitRevision";
 
 // Changes views. The scope selector picks which set of changes the panel lists
 // — everything since the review base, uncommitted work, or one commit — and the
@@ -66,6 +67,41 @@ function ChangeRow(props: {
   );
 }
 
+/** `null` when the read failed, so a background re-read can keep what is shown. */
+async function readChanges(
+  workspace: string,
+  scope: WorkspaceChangeScope,
+): Promise<DiffFileSummary[] | null> {
+  try {
+    const res = await send({ type: "get_workspace_changes", workspace, scope });
+    return res.type === "workspace_changes" ? res.files : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readCommits(workspace: string) {
+  try {
+    const res = await send({ type: "get_recent_commits", workspace, limit: 15 });
+    return res.type === "recent_commits" ? parseCommitLog(res.log) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readDiff(
+  workspace: string,
+  path: string | undefined,
+  scope: WorkspaceChangeScope,
+): Promise<string | null> {
+  try {
+    const res = await send({ type: "get_workspace_diff", workspace, path, scope });
+    return res.type === "workspace_diff" ? res.diff : null;
+  } catch {
+    return null;
+  }
+}
+
 export function ChangesRows(props: {
   workspace: string;
   defaultScope?: WorkspaceChangeScope;
@@ -73,27 +109,29 @@ export function ChangesRows(props: {
 }) {
   const [scope, setScope] = createSignal<WorkspaceChangeScope>(props.defaultScope ?? "uncommitted");
 
-  const [changes] = createResource(
+  const [changes, { mutate: setChanges }] = createResource(
     () => [props.workspace, scopeToValue(scope())] as const,
-    async ([ws]) => {
-      try {
-        const res = await send({ type: "get_workspace_changes", workspace: ws, scope: scope() });
-        return res.type === "workspace_changes" ? res.files : [];
-      } catch {
-        return [];
-      }
-    },
+    async ([ws]) => (await readChanges(ws, scope())) ?? [],
   );
 
-  const [commits] = createResource(
+  const [commits, { mutate: setCommits }] = createResource(
     () => props.workspace,
-    async (ws) => {
-      try {
-        const res = await send({ type: "get_recent_commits", workspace: ws, limit: 15 });
-        return res.type === "recent_commits" ? parseCommitLog(res.log) : [];
-      } catch {
-        return [];
-      }
+    async (ws) => (await readCommits(ws)) ?? [],
+  );
+
+  // Re-read in place when the daemon says the worktree moved (an agent or
+  // editor wrote a file, a commit landed) or the window regains focus. In
+  // place, so the list does not flash "loading" on every write; and a failed
+  // re-read keeps what is on screen.
+  refreshOnGitChange(
+    () => props.workspace,
+    async () => {
+      const ws = props.workspace;
+      const sc = scope();
+      const [files, log] = await Promise.all([readChanges(ws, sc), readCommits(ws)]);
+      if (ws !== props.workspace) return;
+      if (files && scopeToValue(sc) === scopeToValue(scope())) setChanges(files);
+      if (log) setCommits(log);
     },
   );
 
@@ -160,20 +198,18 @@ export function DiffView(props: {
   path?: string;
   scope?: WorkspaceChangeScope;
 }) {
-  const [diff] = createResource(
-    () => [props.workspace, props.path, scopeToValue(props.scope ?? "all")] as const,
-    async ([ws, path]) => {
-      try {
-        const res = await send({
-          type: "get_workspace_diff",
-          workspace: ws,
-          path,
-          scope: props.scope ?? "all",
-        });
-        return res.type === "workspace_diff" ? res.diff : "";
-      } catch {
-        return "";
-      }
+  const key = () => [props.workspace, props.path, scopeToValue(props.scope ?? "all")] as const;
+  const [diff, { mutate: setDiff }] = createResource(
+    key,
+    async ([ws, path]) => (await readDiff(ws, path, props.scope ?? "all")) ?? "",
+  );
+  refreshOnGitChange(
+    () => props.workspace,
+    async () => {
+      const before = key();
+      const text = await readDiff(before[0], before[1], props.scope ?? "all");
+      const after = key();
+      if (text != null && before.every((part, i) => part === after[i])) setDiff(text);
     },
   );
   return (

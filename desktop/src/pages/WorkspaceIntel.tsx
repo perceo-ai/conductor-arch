@@ -20,6 +20,7 @@ import { renderMarkdown } from "@/lib/markdown";
 import { relativeTime } from "@/lib/relativeTime";
 import { mergeWorkItems, type SummaryWorkItem } from "@/lib/summaryWorkItems";
 import { CheckGlyph } from "./WorkspaceTabs";
+import { refreshOnGitChange } from "@/store/gitRevision";
 
 // The Summary tab: the agent-maintained context surface a human reads to
 // understand a workspace. It is a *reading* surface — the records come from
@@ -570,15 +571,24 @@ export function ContextPanel(props: { workspace: string }) {
 
 export function PrPanel(props: { workspace: string }) {
   const row = () => workspacesStore.row(props.workspace);
-  const [checks, { refetch: refetchChecks }] = createResource(
+  const readChecks = async (ws: string): Promise<ArchcarChecksSummary | null> => {
+    try {
+      const res = await send({ type: "get_checks_summary", workspace: ws });
+      return res.type === "checks_summary" ? res.summary : null;
+    } catch {
+      return null;
+    }
+  };
+  const [checks, { refetch: refetchChecks, mutate: setChecks }] = createResource(
     () => props.workspace,
-    async (ws): Promise<ArchcarChecksSummary | null> => {
-      try {
-        const res = await send({ type: "get_checks_summary", workspace: ws });
-        return res.type === "checks_summary" ? res.summary : null;
-      } catch {
-        return null;
-      }
+    readChecks,
+  );
+  refreshOnGitChange(
+    () => props.workspace,
+    async () => {
+      const ws = props.workspace;
+      const next = await readChecks(ws);
+      if (next && ws === props.workspace) setChecks(next);
     },
   );
   const [title, setTitle] = createSignal<string | null>(null);

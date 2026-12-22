@@ -39,6 +39,31 @@ Archductor has a usable but rough GUI-first loop for one local repository:
 The app is not MVP-complete. Treat it as a working prototype with real product
 paths and known rough edges.
 
+## Git status stays fresh on its own (2026-12-21)
+
+The Changes panel, an open diff and the PR strip used to refresh only when
+remounted (clicking the tab), and the sidebar badge lagged a write by up to
+~15s because the daemon re-derived every active workspace on a 15s timer —
+188 git spawns a minute at 8 idle workspaces, plus an `inventory_changed`
+broadcast per workspace per pass whether or not anything moved.
+
+The daemon now watches each active worktree (`git_watch.rs`, `notify` +
+`ignore`): `.gitignore`d paths are dropped, the private git dir is read
+through an allowlist (`HEAD`, `index`, `*_HEAD`, `rebase-*`) so the daemon's
+own index copies cannot re-trigger it, and shared refs route by branch, base
+and remote. Bursts settle after 250ms quiet (1.5s cap). One refresher thread
+derives, workspaces a client is reading go first on a 1s floor (5s
+otherwise), and watched workspaces only re-derive on activity plus a 5-minute
+safety net; unwatched ones keep the 15s timer. New event
+`workspace_git_changed`; `inventory_changed` now only when facts moved. The
+desktop re-reads mounted Changes/diff/checks surfaces in place on either
+event and on focus; the PR strip polls at 10s only while a check or run is
+running (60s otherwise, never unfocused). `ARCHDUCTOR_DISABLE_GIT_WATCH=1`
+turns the watcher off. Numbers: `docs/evidence/2026-12-21-git-status-refresh.md`.
+
+Not done: iOS ignores `workspace_git_changed` (it still gets
+`inventory_changed`); check completion still has no event, hence the poll.
+
 ## Desktop chat performance (2026-12-01)
 
 Store opens no longer repeatedly take a write lock for an already-complete

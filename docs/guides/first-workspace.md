@@ -193,6 +193,16 @@ review comments, sibling-workspace conflicts, PR checks, and GitHub PR
 comments — and any of them can be pushed straight back into the agent's input
 queue instead of being copy-pasted.
 
+The panel, an open diff, the PR strip and the sidebar's +/- badge keep
+themselves current. The daemon watches each active workspace's files and git
+state, skips anything `.gitignore` excludes (so a build writing to `target/` or
+`node_modules/` costs nothing), and re-reads a workspace within about a second
+of a burst of writes settling — whether the agent, your editor, or a terminal
+made them. An idle workspace runs no git at all. `archductor archcar workspaces`
+reads the same numbers. If a filesystem cannot be watched (or you set
+`ARCHDUCTOR_DISABLE_GIT_WATCH=1` for the daemon), the daemon falls back to
+re-reading every 15 seconds.
+
 Sibling conflicts are the underrated one. If another in-flight workspace has
 touched the same files, you see it here, before the merge.
 

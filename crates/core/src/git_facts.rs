@@ -12,7 +12,9 @@
 //! for its own copy.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+
+use crate::git_watch::GitActivity;
 
 use crate::workspace::{WorkspaceGitFacts, WorkspaceStatusLine};
 
@@ -23,6 +25,9 @@ use crate::workspace::{WorkspaceGitFacts, WorkspaceStatusLine};
 #[derive(Debug, Default)]
 pub struct GitFactCache {
     inner: Mutex<GitFactCacheInner>,
+    /// Debounced worktree activity from the filesystem watcher, and which
+    /// workspaces a client is looking at. The refresher waits on it.
+    pub activity: Arc<GitActivity>,
 }
 
 #[derive(Debug, Default)]
@@ -69,6 +74,7 @@ impl GitFactCache {
             inner.facts.remove(workspace);
             inner.dirty.remove(workspace);
         }
+        self.activity.forget(workspace);
     }
 }
 
