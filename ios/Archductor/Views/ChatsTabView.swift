@@ -82,8 +82,8 @@ struct ChatsTabView: View {
     }
 
     private func rows(_ store: WorkspacesStore) -> [Row] {
-        let byName = Dictionary(uniqueKeysWithValues: store.workspaces.map { ($0.name, $0) })
-        let rows = store.chatThreads.flatMap { workspaceName, threads -> [Row] in
+        let byName = Dictionary(uniqueKeysWithValues: store.activeWorkspaces.map { ($0.name, $0) })
+        let rows = store.activeChatThreads.flatMap { workspaceName, threads -> [Row] in
             guard let workspace = byName[workspaceName] else { return [] }
             return threads
                 .filter { !$0.isArchived }

@@ -78,13 +78,28 @@ public final class WorkspacesStore {
         public var id: Int64 { repository.id }
     }
 
+    /// The workspaces a list should show. The inventory snapshot carries
+    /// archived ones too, and `workspaces` keeps them so a notification for
+    /// an archived workspace's chat still resolves; but archive means "hide
+    /// from the list", the same rule the desktop sidebar applies.
+    public var activeWorkspaces: [WorkspaceSummary] {
+        workspaces.filter { $0.status != "archived" }
+    }
+
+    /// Chats keyed by workspace, limited to workspaces that are not archived.
+    public var activeChatThreads: [String: [ChatThread]] {
+        let active = Set(activeWorkspaces.map(\.name))
+        return chatThreads.filter { active.contains($0.key) }
+    }
+
     public var groups: [RepositoryGroup] {
-        repositories
+        let active = activeWorkspaces
+        return repositories
             .sorted { $0.name < $1.name }
             .map { repository in
                 RepositoryGroup(
                     repository: repository,
-                    workspaces: workspaces.filter { $0.repositoryName == repository.name })
+                    workspaces: active.filter { $0.repositoryName == repository.name })
             }
     }
 
@@ -92,7 +107,7 @@ public final class WorkspacesStore {
     /// otherwise vanish from a grouped list without explanation.
     public var orphanedWorkspaces: [WorkspaceSummary] {
         let known = Set(repositories.map(\.name))
-        return workspaces.filter { !known.contains($0.repositoryName) }
+        return activeWorkspaces.filter { !known.contains($0.repositoryName) }
     }
 
     // --- Lifecycle ---------------------------------------------------------
