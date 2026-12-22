@@ -148,7 +148,7 @@ export function startStore(): Promise<void> {
     await appearanceReady;
     const selected = nav.selectedWorkspace();
     const repository = selected ? workspacesStore.row(selected)?.repository : undefined;
-    await layoutPresetsStore.load(repository).catch(() => {});
+    await layoutPresetsStore.load(repository, selected ?? undefined).catch(() => {});
   })();
   startPromise = attempt.catch((err) => {
     startPromise = null;

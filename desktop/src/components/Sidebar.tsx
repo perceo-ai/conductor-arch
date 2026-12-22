@@ -246,12 +246,10 @@ export function workspaceMenuItems(name: string): ContextMenuItem[] {
         dialogs.open({
           kind: "confirm",
           title: `Delete ${name}`,
-          message: `Delete "${name}"? Removes its worktree from disk, uncommitted changes included. Commits on ${branchLabel(name)} are kept unless you delete the branch too.`,
+          message: `Delete "${name}"? Removes its worktree from disk, uncommitted changes included, and deletes the local branch ${branchLabel(name)}. Anything pushed to the remote is kept.`,
           confirmLabel: "Delete",
           destructive: true,
-          checkbox: { label: `Also delete the local branch ${branchLabel(name)}` },
-          onConfirm: (_value, deleteBranch) =>
-            runAction("Delete", actions.deleteWorkspace(name, deleteBranch === true)),
+          onConfirm: () => runAction("Delete", actions.deleteWorkspace(name)),
         }),
     },
     { label: "More actions…", run: () => dialogs.open({ kind: "workspace-actions", workspace: name }) },

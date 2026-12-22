@@ -42,6 +42,26 @@ afterEach(() => {
   delete (globalThis as { window?: unknown }).window;
 });
 
+/**
+ * Mirror CommandCenter's focused-pane effect: re-point the layout whenever the
+ * selected workspace changes. A real effect rather than a manual call, because
+ * the bug it pins is ordering — the effect runs synchronously inside
+ * nav.renameWorkspace(), before anything after that line.
+ */
+async function showLayoutForSelectedWorkspace() {
+  const { createEffect, createRoot, on } = await import("solid-js");
+  const { nav } = await import("./nav");
+  const { layoutPresetsStore } = await import("./layoutPresets");
+  return createRoot((dispose) => {
+    createEffect(
+      on(nav.selectedWorkspace, (workspace) => {
+        if (workspace) layoutPresetsStore.applyForWorkspace(workspace);
+      }),
+    );
+    return dispose;
+  });
+}
+
 describe("loadThread", () => {
   it("pulls a pending ask and plan state that arrived before this window opened", async () => {
     api.request.mockImplementation(async (req: { type: string; thread_id?: number }) => {
@@ -224,6 +244,28 @@ describe("applyEvent workspace renames", () => {
     applyEvent({ type: "workspace_renamed", old_name: "berlin", new_name: "billing-webhook-fix" });
 
     expect(nav.selectedWorkspace()).toBe("billing-webhook-fix");
+  });
+
+  it("keeps the layout on screen when the open workspace is renamed server-side", async () => {
+    const request = api.request.getMockImplementation()!;
+    api.request.mockImplementation(async (req: { type: string; thread_id?: number }) =>
+      req.type === "list_layout_presets" ? { type: "layout_presets", presets: [] } : request(req),
+    );
+    const { applyEvent } = await import("./reducer");
+    const { nav } = await import("./nav");
+    const { prefsStore } = await import("./prefs");
+    const { layoutPresetsStore } = await import("./layoutPresets");
+    prefsStore.setWorkspacePreset(nav.tabRealm(), "berlin", "review");
+    nav.selectWorkspace("berlin");
+    await layoutPresetsStore.load(undefined, "berlin");
+    const dispose = await showLayoutForSelectedWorkspace();
+    expect(layoutPresetsStore.activeId()).toBe("review");
+
+    applyEvent({ type: "workspace_renamed", old_name: "berlin", new_name: "billing-webhook-fix" });
+
+    expect(layoutPresetsStore.activeId()).toBe("review");
+    expect(prefsStore.workspacePreset(nav.tabRealm(), "billing-webhook-fix")).toBe("review");
+    dispose();
   });
 
   it("leaves selection alone when a different workspace is renamed", async () => {

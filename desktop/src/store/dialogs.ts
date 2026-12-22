@@ -22,9 +22,7 @@ export type DialogSpec =
       confirmLabel: string;
       destructive?: boolean;
       input?: { label: string; initialValue?: string };
-      /** An opt-in extra, e.g. "also delete the branch". Unchecked by default. */
-      checkbox?: { label: string; initialValue?: boolean };
-      onConfirm: (value?: string, checked?: boolean) => void;
+      onConfirm: (value?: string) => void;
     };
 
 export type ConfirmSpec = Extract<DialogSpec, { kind: "confirm" }>;
