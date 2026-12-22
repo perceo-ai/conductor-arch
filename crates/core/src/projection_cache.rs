@@ -238,6 +238,13 @@ impl ProjectionCache {
         }
     }
 
+    /// How many times this thread has been written or invalidated in this
+    /// process. Anything derived from the thread's events is still current
+    /// while this has not moved; `agent_status::TranscriptFactsMemo` keys on it.
+    pub fn write_generation(&self, thread_id: i64) -> u64 {
+        self.generation(thread_id)
+    }
+
     fn generation(&self, thread_id: i64) -> u64 {
         self.inner
             .lock()

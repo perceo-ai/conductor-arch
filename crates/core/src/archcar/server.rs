@@ -92,6 +92,10 @@ struct ServerState {
     /// Behind its own lock inside the Arc: deriving is slow and must not make
     /// requests queue on this mutex.
     git_facts: Arc<GitFactCache>,
+    /// What each chat thread's transcript says, for the status sweeps
+    /// (`list_attention`, the Archductor watch). Without it every sweep
+    /// re-read and re-parsed the whole history of every session on the board.
+    transcript_facts: Arc<crate::agent_status::TranscriptFactsMemo>,
     attention_cache: Option<CachedAttention>,
     /// Bumped by every invalidation of `attention_cache`. A sweep captures it
     /// before it starts and writes its result back only if it has not moved:
@@ -399,6 +403,7 @@ impl ArchcarServer {
         let state = Arc::new(Mutex::new(ServerState {
             remote_listen: remote.as_ref().map(|listener| listener.addr),
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             db_path: paths.database_path,
             logs_dir: paths.logs_dir,
             shutting_down: false,
@@ -428,6 +433,7 @@ impl ArchcarServer {
         spawn_archductor_watcher(&self.state, Arc::clone(&shutdown));
         spawn_git_fact_refresher(&self.state, Arc::clone(&shutdown));
         prime_git_facts(&self.state);
+        spawn_attention_prewarm(&self.state);
         spawn_update_check_refresher(&self.state, Arc::clone(&shutdown));
         spawn_chat_projection_backfill(&self.state);
         // Kept for an in-place restart: the listener thread drops its own
@@ -1129,6 +1135,30 @@ fn auto_update_if_idle(state: &Arc<Mutex<ServerState>>, paths: &AppPaths) {
 /// an event that will never arrive, and the chat shows it stuck in "Queued"
 /// forever. Runs off-thread so binding the socket is not delayed by session
 /// spawns.
+/// Run one attention sweep in the background as the daemon starts, so the
+/// transcript memo is already full when a human first opens Attention.
+///
+/// The first sweep after a start has to read and parse every session's whole
+/// history once (seconds on a long-lived database); every later one only
+/// re-reads threads that changed. Paying the first one here, off the request
+/// path, is what keeps the page fast from the first open. Read-only, like
+/// every attention sweep, and a failure only means the first open pays.
+fn spawn_attention_prewarm(state: &Arc<Mutex<ServerState>>) {
+    let state = Arc::clone(state);
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        match list_attention(&state) {
+            ArchcarResponse::Error { message } => {
+                warn!(error = %message, "archcar could not prewarm the attention queue");
+            }
+            _ => info!(
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                "archcar prewarmed the attention queue"
+            ),
+        }
+    });
+}
+
 fn spawn_queued_input_startup_sweep(state: &Arc<Mutex<ServerState>>) {
     let state = Arc::clone(state);
     std::thread::spawn(move || drain_every_queued_chat_thread(&state));
@@ -4958,13 +4988,43 @@ fn sweep_archductor_targets(
 ) -> Result<()> {
     let db_path = state.lock().unwrap().db_path.clone();
     let store = WorkspaceStore::open_app(&db_path)?;
-    let archductors = store.list_archductors()?;
+    // One snapshot for the resolved targets and their raw ids, so the ids
+    // `observe` compares always belong to the targets it watches.
+    let (archductors, target_ids): (
+        Vec<crate::archductors::Archductor>,
+        std::collections::BTreeMap<i64, Vec<crate::archductors::TargetId>>,
+    ) = store
+        .list_archductors_with_target_ids()?
+        .into_iter()
+        .map(|(archductor, ids)| {
+            let id = archductor.id;
+            (archductor, (id, ids))
+        })
+        .unzip();
     if archductors.is_empty() {
         *watch = crate::archductors::WatchState::default();
         return Ok(());
     }
+    // Watched chats must reach the report even past the stopped-session cap,
+    // or a manager never sees an older watched chat exit.
+    let mut watched = crate::agent_status::WatchedIds::default();
+    for archductor in &archductors {
+        for target in &archductor.targets {
+            match target {
+                crate::archductors::ArchductorTarget::Workspace { workspace } => {
+                    watched.workspaces.insert(workspace.clone());
+                }
+                crate::archductors::ArchductorTarget::Chat { thread_id, .. } => {
+                    watched.threads.insert(*thread_id);
+                }
+            }
+        }
+    }
     let now_ms = crate::agent_status::now_ms();
-    let git_facts = state.lock().unwrap().git_facts.clone();
+    let (git_facts, transcript_facts) = {
+        let guard = state.lock().unwrap();
+        (guard.git_facts.clone(), guard.transcript_facts.clone())
+    };
     let mut probe = |process: &crate::workspace::ProcessRecord| probe_live_session(state, process);
     let report = crate::agent_status::collect_status_with_facts(
         &store,
@@ -4973,9 +5033,11 @@ fn sweep_archductor_targets(
         now_ms,
         &mut probe,
         Some(&git_facts),
+        Some(&transcript_facts),
+        &watched,
     )?;
     drop(store);
-    for delivery in watch.observe(&archductors, &report, now_ms / 1000) {
+    for delivery in watch.observe(&archductors, &target_ids, &report, now_ms / 1000) {
         info!(
             archductor = delivery.archductor_id,
             thread_id = delivery.thread_id,
@@ -5013,7 +5075,13 @@ fn list_attention(state: &Arc<Mutex<ServerState>>) -> ArchcarResponse {
             // deriving them. It runs for every workspace on the board,
             // unattended, so deriving inline cost about six git subprocesses
             // per active workspace on every cache miss.
-            let git_facts = state.lock().unwrap().git_facts.clone();
+            //
+            // The same goes for each session's transcript: unchanged threads
+            // come from the memo instead of a full re-read and re-parse.
+            let (git_facts, transcript_facts) = {
+                let guard = state.lock().unwrap();
+                (guard.git_facts.clone(), guard.transcript_facts.clone())
+            };
             let report = crate::agent_status::collect_status_with_facts(
                 store,
                 &db_path,
@@ -5021,6 +5089,8 @@ fn list_attention(state: &Arc<Mutex<ServerState>>) -> ArchcarResponse {
                 swept_at,
                 &mut probe,
                 Some(&git_facts),
+                Some(&transcript_facts),
+                &crate::agent_status::WatchedIds::default(),
             )?;
             let tasks = store.list_background_tasks(false)?;
             Ok(crate::attention::derive_attention(
@@ -8941,6 +9011,7 @@ mod tests {
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -9035,6 +9106,7 @@ mod tests {
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -9212,6 +9284,7 @@ mod tests {
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -9326,6 +9399,7 @@ mod tests {
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -9424,6 +9498,7 @@ mod tests {
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -9517,6 +9592,7 @@ mod tests {
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -9611,6 +9687,7 @@ mod tests {
             subscribers: vec![subscriber_tx],
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -9716,6 +9793,7 @@ mod tests {
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -9827,6 +9905,7 @@ mod tests {
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -9929,6 +10008,7 @@ mod tests {
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -10049,6 +10129,7 @@ mod tests {
             subscribers: vec![subscriber_tx],
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -10142,6 +10223,7 @@ mod tests {
             subscribers: vec![subscriber_tx],
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -10231,6 +10313,7 @@ mod tests {
             subscribers: vec![subscriber_tx],
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -10325,6 +10408,7 @@ exit 1
             subscribers: vec![subscriber_tx],
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -10381,6 +10465,7 @@ exit 1
             subscribers: vec![subscriber_tx],
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -10450,6 +10535,7 @@ exit 1
             subscribers: vec![subscriber_tx],
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -10614,6 +10700,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -10731,6 +10818,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -10830,6 +10918,7 @@ exit 1
             subscribers: vec![subscriber_tx],
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -10913,6 +11002,7 @@ exit 1
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -11005,6 +11095,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -11245,6 +11336,7 @@ exit 1
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -11375,6 +11467,7 @@ exit 1
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -11486,6 +11579,7 @@ exit 1
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -11543,6 +11637,7 @@ exit 1
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -11619,6 +11714,7 @@ exit 1
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -11678,6 +11774,7 @@ exit 1
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -11745,6 +11842,7 @@ exit 1
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -11803,6 +11901,7 @@ exit 1
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -11836,6 +11935,7 @@ exit 1
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -11937,6 +12037,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -11989,6 +12090,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -12037,6 +12139,7 @@ exit 1
             subscribers: vec![event_tx],
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -12083,6 +12186,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -12309,6 +12413,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -12392,6 +12497,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -12448,6 +12554,7 @@ exit 1
             subscribers: vec![subscriber_tx],
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -12538,6 +12645,7 @@ exit 1
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -12650,6 +12758,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -12748,6 +12857,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -12867,6 +12977,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -12931,6 +13042,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -13025,6 +13137,7 @@ exit 1
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -13112,6 +13225,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -13186,6 +13300,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -13264,6 +13379,7 @@ exit 1
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -13352,6 +13468,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -13438,6 +13555,7 @@ exit 1
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -13855,6 +13973,7 @@ icon = "cloud"
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -13947,6 +14066,7 @@ default = true
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -14046,6 +14166,7 @@ default = true
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -14154,6 +14275,7 @@ default = true
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -14452,6 +14574,7 @@ default = true
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -14728,6 +14851,7 @@ default = true
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -14781,6 +14905,7 @@ default = true
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -14922,6 +15047,7 @@ default = true
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -14963,6 +15089,7 @@ default = true
             subscribers: vec![subscriber_tx],
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -15040,6 +15167,7 @@ default = true
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -15168,6 +15296,7 @@ default = true
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -15218,6 +15347,7 @@ default = true
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -15259,6 +15389,7 @@ default = true
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -15568,6 +15699,7 @@ default = true
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
@@ -15883,6 +16015,7 @@ default = true
             logs_dir,
             shutting_down: false,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             spawning_pids: HashSet::new(),
             queued_defaults: HashSet::new(),
             queued_threads: HashSet::new(),
@@ -16008,6 +16141,7 @@ default = true
             subscribers: Vec::new(),
             remote_listen: None,
             git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,

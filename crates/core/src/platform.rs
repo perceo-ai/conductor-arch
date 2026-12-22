@@ -135,15 +135,27 @@ pub fn process_alive(pid: u32) -> bool {
     }
     #[cfg(not(windows))]
     {
+        // A signal-0 send in-process: forking `kill -0` cost ~10 ms per pid on
+        // a loaded machine, and the attention sweep asks about every stopped
+        // session on the board. EPERM (someone else's process) reads as not
+        // signalable, exactly as `kill -0` exiting non-zero did. Pid 0 and
+        // pids past `i32::MAX` mean a process group to kill(2), so those keep
+        // going through the command to keep its exact answer.
+        let signalable = match i32::try_from(pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            Some(target) => rustix::process::test_kill_process(target).is_ok(),
+            None => Command::new("kill")
+                .arg("-0")
+                .arg(pid.to_string())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false),
+        };
         let pid = pid.to_string();
-        let signalable = Command::new("kill")
-            .arg("-0")
-            .arg(&pid)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false);
         if !signalable {
             return false;
         }
