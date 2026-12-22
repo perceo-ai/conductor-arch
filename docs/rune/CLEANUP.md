@@ -22,7 +22,7 @@ odd format in exactly one adapter module with tests.
 
 | File | Format | Problem | Proposed fix | Owner |
 |---|---|---|---|---|
-| `<state>/clients.json` | `{ active_id?, clients: [{ id, label, address, token }] }` | Access tokens in plain text (file mode 0600 only). No schema version. Parsed with casts and no validation. A malformed file is treated as empty and then overwritten on the next save, losing every saved machine. Written non-atomically. Read and written by both TypeScript and `crates/core/src/archcar/remote.rs`, two implementations of one format. A1 §1.15, §7b | One implementation in core, used by the CLI and the Rune app. Add `version`. Write to a temporary file and rename. Keep a malformed file aside and report it. Store tokens in the OS keychain (Rune has a credentials API) with the file holding a reference; migrate on first read. | Core |
+| `<state>/clients.json` | `{ active_id?, clients: [{ id, label, address, token }] }` | Access tokens in plain text (file mode 0600 only). No schema version. Parsed with casts and no validation. A malformed file is treated as empty and then overwritten on the next save, losing every saved machine. Written non-atomically. Read and written by both TypeScript and `crates/core/src/archcar/remote.rs`, two implementations of one format. A1 §1.15, §7b | One implementation in core, used by the CLI and the Rune app. Add `version`. Write to a temporary file and rename. Keep a malformed file aside and report it. Moving tokens into the OS keychain is gated on the existing readers; see "Moving saved tokens to the keychain" below. | Core |
 | `<state>/remote.json` | `{ address, token }` | A second copy of the active entry of `clients.json`, kept for the CLI and MCP. Two separate non-atomic writes can leave the two files disagreeing. Also read as a legacy import source. | Core owns both behind one function; the app never writes either directly. Longer term the CLI reads `clients.json` and this file goes away. | Core |
 | `<state>/archcar.token` | Bare token text | Untyped text file, trimmed and trusted. | A core accessor returning a secret type that cannot be logged. | Core |
 | `<state>/archcar.endpoint` (Windows) | Two lines: `host:port`, then token | Positional lines. Host and port split on the last colon with no check that a colon was found. | Core's endpoint type, `{ addr: SocketAddr, token }`, with a real parser. JSON or TOML if the file format is ever changed. | Core |
@@ -30,6 +30,43 @@ odd format in exactly one adapter module with tests.
 | launchd plist, systemd unit | XML, INI | The desktop app scrapes `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` out of the unit file line by line (a `<key>` on one line, its `<string>` on the next). Third copy of this parser. A1 §1.13 | Call core's `service_endpoint_from_unit`. Better: the service writes its endpoint to a known file so nothing scrapes units. | Rune app (WP-01); daemon for the better fix |
 | `<state>/desktop.log` | `<ISO time> [category] message JSON?` | Grows without bound. Category is a free string. The renderer sends a timestamp that is discarded. A1 §1.19 | Structured logging with rotation and a category enum (WP-28). | Rune app |
 | Pairing QR payload | `{"v":1,"label","token","address"}` | Built with an inline `JSON.stringify` in the desktop app and parsed by the iOS app, with no shared definition. It is the only versioned blob here, which is good. A1 §1.17 | One serde struct in core, used to build it; document it for the iOS app. Keep `v`. | Core |
+
+### Moving saved tokens to the keychain
+
+Storing tokens in the OS keychain (Rune has a credentials API) with the
+file holding only a reference is the goal, but it must not land while
+anything still expects a plain `token` string in these shared files.
+Today these readers do:
+
+- CLI and MCP, through `archductor-core`:
+  `crates/core/src/archcar/remote.rs`. `ClientProfile.token: String` is
+  read by `load_clients`, and `RemoteProfile.token: String` (the
+  `remote.json` copy) by `load_profile`. A CLI binary built before the
+  change keeps reading the file this way however new the app is.
+- Electron: `desktop/electron/archcar.ts`. `parseClients` / `loadClients`
+  read `clients.json`, and `clientIsUsable` drops any TCP entry without a
+  token, so an old Electron app would drop a reference-only entry and
+  write the shortened list back on its next save. `resolveRemoteConfig`
+  reads `token` from `remote.json`, and `saveClients` writes the plain
+  token back into it.
+
+The format change may land only once every one of these readers either
+reads the new format or has been retired. Until then the token stays a
+plain string in both files and the other fixes in this row go ahead.
+When and how that condition is met is an open product decision. The
+options:
+
+1. **Gate on retirement.** Keep plain tokens until the Electron app is
+   decommissioned at the switch-over (WP-30) and a CLI release that reads
+   references has shipped; then migrate on first read.
+2. **Read both formats, then switch.** Ship core and Rune readers that
+   accept either a plain `token` or a keychain reference first, while
+   still writing plain tokens. Switch the writer after the Electron app is
+   retired and the dual-reading CLI has been out for a stated period.
+3. **Opt in behind a flag.** Write references only when the user turns on
+   a setting, off by default, with a warning that older Electron and CLI
+   builds on the same machine will stop seeing those machines. Make it
+   the default once options 1 or 2's condition holds.
 
 ## 2. Browser storage in the Electron renderer
 
@@ -252,7 +289,7 @@ the Electron or daemon side is still to do. Add what you find while porting.
 | 17 | Client failures are `anyhow` chains written for logs. Callers cannot tell a timeout from a refused connection from a wrong token without reading text; the wrong-token line is a private constant. | `crates/core/src/archcar/client.rs`, `remote.rs` | A typed client error in core, and an error `code` in the `error` reply. | Rune: `daemon::error::classify`, the one place text is read (ssh's stderr, and the wrong-token line matched whole). |
 | 18 | `ArchcarClient::subscribe` cannot be closed: its reader thread and socket live until the daemon ends the stream, even after the receiver is dropped. Each switch of machine leaves one behind. It also drops event types it does not know inside core, so a client cannot count or show them. | `crates/core/src/archcar/client.rs` | Return a handle that closes the stream; add an unknown-event arm to `ArchcarEvent`. | Open. Rune drops the receiver and moves on. |
 | 19 | `ArchcarClient::send` retries some requests after a read timeout, so "30 seconds" can be 60, and a TCP connect to a silent host or an `ssh` child has no bound at all. | `crates/core/src/archcar/client.rs` | One deadline per request in core. | Rune: `daemon::Bounded` gives up at `Limits::request_timeout` whatever the transport does. |
-| 20 | `ARCHDUCTOR_ARCHCAR_ENDPOINT` is honoured by the Electron app only. Core and the CLI do not read it, so it points the two at different daemons. | `desktop/electron/archcar.ts:208` | Drop it, or read it in `AppPaths`. | Rune follows core and does not read it. Owner decision. |
+| 20 | `ARCHDUCTOR_ARCHCAR_ENDPOINT` is honoured by the Electron app only. Core and the CLI do not read it, so it points the two at different daemons. | `desktop/electron/archcar.ts:208` | Drop it. | Decided (owner, 2026-12-22): dropped. The Rune app follows core and does not read it; the variable goes away with the Electron app. Do not add it to core. |
 | 21 | The saved-machines file is written in two non-atomic steps (the list, then the `remote.json` mirror) and holds tokens in plain text. See §1. | `save_clients` in `crates/core/src/archcar/remote.rs` | As §1: temporary file and rename, tokens in the OS keychain. | Open (core). Rune writes only through `save_clients`, verifies a machine *before* writing, and reports a damaged file instead of overwriting it. |
 | 22 | Pinned workspaces are remembered by bare name, so a pin on one machine shows on every machine with a workspace of that name. | `DevicePrefs::pinned_workspaces` | Key per-machine preferences by `DaemonId` (it has serde). | Open: WP-03. |
 
