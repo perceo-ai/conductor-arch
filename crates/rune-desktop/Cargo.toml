@@ -32,6 +32,9 @@ thiserror = "2"
 
 [dev-dependencies]
 regex = "1"
+# Only `examples/update_spike.rs` uses this (the WP-29 updater spike). The app
+# itself does not depend on the updater until WP-29 lands in wave 3.
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424" }
 
 # docs/rune/QUALITY.md, "Structure". Pedantic is on; the few opt-outs are the
 # ones that fight builder-style view code.
