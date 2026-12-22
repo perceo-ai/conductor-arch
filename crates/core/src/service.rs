@@ -1129,13 +1129,14 @@ fn finish(mut command: Command, label: &str) -> Result<String> {
 
 // --- Unit rendering ------------------------------------------------------
 
-/// The open-file limit the launchd job starts with. launchd's default soft
+/// The open-file limit the installed service starts with (both the launchd
+/// job and the systemd unit). launchd's default soft
 /// limit is 256, which a daemon running many agents exhausts ("Too many open
 /// files" on spawn). archcar also raises its own soft limit at startup (see
 /// `fd_limit`), so this mainly covers the window before that and keeps the
 /// job's limit visible in `launchctl print`. OPEN_MAX, the highest soft value
 /// macOS accepts for every process regardless of `kern.maxfilesperproc`.
-pub const LAUNCHD_NUMBER_OF_FILES: u64 = crate::fd_limit::DARWIN_OPEN_MAX;
+pub const SERVICE_NUMBER_OF_FILES: u64 = crate::fd_limit::DARWIN_OPEN_MAX;
 
 pub fn launchd_plist(
     binary: &Path,
@@ -1191,7 +1192,7 @@ pub fn launchd_plist(
         label = SERVICE_LABEL,
         binary = binary.display(),
         logs = logs_dir.display(),
-        nofile = LAUNCHD_NUMBER_OF_FILES,
+        nofile = SERVICE_NUMBER_OF_FILES,
     )
 }
 
@@ -1367,10 +1368,16 @@ pub fn systemd_unit(
          # gone, and every client then has to fall back to spawning a sidecar.\n\
          Restart=always\n\
          RestartSec=2\n\
+         # systemd's per-service default is usually generous, but not always\n\
+         # (a user manager can inherit a small limit): every agent costs a few\n\
+         # descriptors, so pin the same floor the launchd job gets. archcar\n\
+         # also raises its own soft limit at startup (see `fd_limit`).\n\
+         LimitNOFILE={nofile}\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
         binary = binary.display(),
+        nofile = SERVICE_NUMBER_OF_FILES,
     )
 }
 
@@ -2017,6 +2024,9 @@ mod tests {
             "{unit}"
         );
         assert!(unit.contains("WantedBy=default.target"), "{unit}");
+        // Agents cost descriptors; a small inherited limit would fail spawns
+        // with "Too many open files" the way launchd's default 256 did.
+        assert!(unit.contains("LimitNOFILE=10240"), "{unit}");
         assert_eq!(
             env_from_unit(&unit, remote::LISTEN_ENV).as_deref(),
             Some("127.0.0.1:7420")
