@@ -1,0 +1,63 @@
+//! Reading the inventory: the lists the sidebar and most screens show.
+
+use archductor_core::archcar::protocol::{
+    ArchcarRepositorySummary, ArchcarRequest, ArchcarResponse, ArchcarWorkspaceSummary,
+};
+use archductor_core::archductors::Archductor;
+use archductor_core::settings::{ViewSettings, repository_settings_from_toml};
+
+use super::transport::{DaemonError, Transport};
+use crate::expect_response;
+
+/// One consistent read of everything the shell shows.
+#[derive(Debug, Clone, Default)]
+pub struct Snapshot {
+    pub repositories: Vec<ArchcarRepositorySummary>,
+    pub workspaces: Vec<ArchcarWorkspaceSummary>,
+    pub archductors: Vec<Archductor>,
+    /// The saved look (mode, accent, density). `None` when the daemon could
+    /// not provide it; the current look is kept.
+    pub view: Option<ViewSettings>,
+}
+
+/// Read the inventory. Blocking: call it through `Daemon::run`.
+///
+/// # Errors
+/// The first list that cannot be read. The saved look is optional and never
+/// fails the read.
+pub fn read(transport: &dyn Transport) -> Result<Snapshot, DaemonError> {
+    let repositories = expect_response!(
+        transport.send(ArchcarRequest::ListRepositories)?,
+        ArchcarResponse::Repositories { repositories, .. } => repositories
+    )?;
+    let workspaces = expect_response!(
+        transport.send(ArchcarRequest::ListWorkspaces)?,
+        ArchcarResponse::Workspaces { workspaces } => workspaces
+    )?;
+    let archductors = expect_response!(
+        transport.send(ArchcarRequest::ListArchductors {})?,
+        ArchcarResponse::Archductors { archductors } => archductors
+    )?;
+    Ok(Snapshot {
+        repositories,
+        workspaces,
+        archductors,
+        view: read_view(transport),
+    })
+}
+
+/// The look as the person saved it. This reads the settings *source*, not the
+/// effective settings: core fills unset fields with defaults no surface draws
+/// (see `docs/rune/CLEANUP.md`), and an unset accent must mean Champagne.
+fn read_view(transport: &dyn Transport) -> Option<ViewSettings> {
+    let response = transport
+        .send(ArchcarRequest::GetSettingsSource {
+            repository: None,
+            layer: None,
+        })
+        .ok()?;
+    let toml =
+        expect_response!(response, ArchcarResponse::SettingsSource { toml, .. } => toml).ok()?;
+    let settings = repository_settings_from_toml(&toml).ok()?;
+    Some(settings.customization.view)
+}

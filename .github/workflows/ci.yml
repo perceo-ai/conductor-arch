@@ -952,6 +952,71 @@ jobs:
           pnpm test
           pnpm build
 
+  # The Rune desktop app is its own Cargo workspace on its own toolchain
+  # (crates/rune-desktop/rust-toolchain.toml), so it has its own lane. Tests
+  # render on the CPU: no GPU or display server on the runner.
+  rune-desktop:
+    name: Rune desktop
+    needs: [preflight]
+    if: needs.preflight.outputs.run_rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: crates/rune-desktop
+    env:
+      RUNE_CPU_FIRST: only
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.preflight.outputs.checkout_ref }}
+          persist-credentials: false
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config git libxkbcommon-dev libwayland-dev
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Cache Cargo registry
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/rune-desktop/target
+          key: ${{ runner.os }}-rune-desktop-${{ hashFiles('crates/rune-desktop/Cargo.lock', 'crates/rune-desktop/rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-rune-desktop-
+
+      - name: Check formatting
+        run: cargo fmt -- --check
+
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Render the app headless
+        run: |
+          cargo run --locked -- --settle \
+            --snap target/rune-snapshots/app.png \
+            --tree target/rune-snapshots/app.tree.json
+
+      - name: Upload snapshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rune-desktop-snapshots
+          path: crates/rune-desktop/target/rune-snapshots
+          if-no-files-found: warn
+          retention-days: 7
+
   ios-tests:
     name: "iOS: build ArchcarKit and run Swift tests"
     needs: [preflight]
@@ -1035,6 +1100,7 @@ jobs:
       - linux-musl
       - linux-distros
       - desktop
+      - rune-desktop
       - ios-tests
     # `always()` would also run this gate for a run that was cancelled by the
     # concurrency group, where every lane reports `cancelled` and the gate posts
@@ -1063,6 +1129,7 @@ jobs:
             linux-musl=${{ needs.linux-musl.result }}
             linux-distros=${{ needs.linux-distros.result }}
             desktop=${{ needs.desktop.result }}
+            rune-desktop=${{ needs.rune-desktop.result }}
             ios-tests=${{ needs.ios-tests.result }}
         run: |
           set -euo pipefail
