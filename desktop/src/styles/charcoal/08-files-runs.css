@@ -13,11 +13,11 @@
 }
 
 .ws-file-additions {
-  color: #6cc58a;
+  color: var(--status-success);
 }
 
 .ws-file-deletions {
-  color: #e06f6f;
+  color: var(--status-error);
 }
 
 .ws-run-section {

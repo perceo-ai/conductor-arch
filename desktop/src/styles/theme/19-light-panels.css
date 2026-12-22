@@ -1,19 +1,23 @@
+/* #e2e8f0 is Tailwind slate-200 — a blue-tinted grey left over from the old
+   blue accent, and the reason a selected workspace row read as faintly blue on
+   an otherwise neutral page. Hover and selection are the theme's own neutral
+   overlays, as everywhere else. */
 .lc-theme-light .project-avatar,
 .lc-theme-light .project-avatar-fallback {
-    background-color: #e2e8f0;
-    color: #334155;
+    background-color: var(--overlay-selected);
+    color: var(--fg-heading);
 }
 .lc-theme-light .sidebar-nav-button:hover,
 .lc-theme-light .project-row:hover,
 .lc-theme-light .workspace-row-shell:hover {
-    background-color: #e2e8f0;
+    background-color: var(--overlay-hover);
 }
 .lc-theme-light .workspace-row-shell.selected {
-    background-color: #e2e8f0;
+    background-color: var(--overlay-selected);
 }
 .lc-theme-light .sidebar-nav-button.active {
-    background-color: #e2e8f0;
-    color: #111827;
+    background-color: var(--overlay-selected);
+    color: var(--fg-heading);
 }
 .lc-theme-light .project-add {
     color: #667085;

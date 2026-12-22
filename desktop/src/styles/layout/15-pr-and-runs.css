@@ -114,10 +114,10 @@
   background: var(--el-4);
 }
 .ws-pr-status-failed .ws-pr-status-title {
-  color: #d98a8a;
+  color: var(--status-error);
 }
 .ws-pr-status-pending .ws-pr-status-title {
-  color: #d9c98a;
+  color: var(--status-warning);
 }
 
 /* ---- Terminal dock (collapsible, tabbed) ---- */

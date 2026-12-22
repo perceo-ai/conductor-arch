@@ -66,8 +66,8 @@
   font-size: 0.9em;
   padding: 1px 5px;
   border-radius: var(--r-xs);
-  background: rgba(255, 255, 255, 0.08);
-  color: #e6b673;
+  background: var(--overlay-selected);
+  color: var(--syntax-number);
 }
 /* Markdown image reference, rendered as a chip (see markdown.ts: local paths
    and CSP-blocked hosts can never load, so a raw <img> shows a broken icon). */

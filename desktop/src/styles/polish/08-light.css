@@ -55,7 +55,10 @@ body.lc-theme-light {
        error 5.4:1 on --el-2. */
     --status-success: #16754a;
     --status-warning: #8a5d0a;
-    --status-error: #c0392f;
+    /* Darkened from #c0392f: the neutral selected-row overlay put the deletion
+       count on #e4e4e5, where that measured 4.27:1. This clears the floor on
+       every light surface it lands on — 4.61:1 there, 5.86:1 on white. */
+    --status-error: #b7362d;
 
     /* Syntax, darkened for a light code surface. Measured on --el-code
        (#f6f6f8): keyword 6.8:1, string 5.9:1, number 5.8:1, function 6.0:1,

@@ -125,8 +125,8 @@
   font-weight: 700;
 }
 
-.peek-diff-add { color: #74d69a; }
-.peek-diff-delete { color: #f17f7f; }
+.peek-diff-add { color: var(--status-success); }
+.peek-diff-delete { color: var(--status-error); }
 
 /* The machine selector shares the same horizontal and vertical rhythm as the
    Dashboard/History rows. Connection detail now belongs to its Peek. */

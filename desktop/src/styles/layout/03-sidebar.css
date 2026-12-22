@@ -191,10 +191,10 @@
   content: none;
 }
 .workspace-row-additions {
-  color: #6cc58a;
+  color: var(--status-success);
 }
 .workspace-row-deletions {
-  color: #e06f6f;
+  color: var(--status-error);
 }
 .workspace-row-shell .workspace-row-diff::before {
   content: none;

@@ -152,11 +152,11 @@
 }
 
 .workspace-row-additions {
-  color: #74d69a;
+  color: var(--status-success);
 }
 
 .workspace-row-deletions {
-  color: #f17f7f;
+  color: var(--status-error);
 }
 
 .sidebar-footer {

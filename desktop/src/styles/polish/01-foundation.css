@@ -32,15 +32,6 @@
     --el-4: #2a2a2f; /* popovers, menus, dialogs — nearest the viewer */
     --el-code: #141416; /* code blocks: recessed below the content area */
 
-    /* Semantic aliases. Prefer these in new rules — the numbers say how far
-       away a surface is, these say what it is. */
-    --surface-window: var(--el-0);
-    --surface-panel: var(--el-1);
-    --surface-content: var(--el-2);
-    --surface-raised: var(--el-3);
-    --surface-overlay: var(--el-4);
-    --surface-code: var(--el-code);
-
     /* ── Interaction overlays ──
        Translucent white, so the same two values work on every ladder step and
        a hovered row is always exactly one notch above whatever it sits on.
@@ -121,7 +112,10 @@
     --tint-warn: rgba(217, 164, 65, 0.14);
     --tint-warn-fg: var(--status-warning);
     --tint-info: rgba(255, 255, 255, 0.08);
-    --tint-info-fg: var(--fg-label);
+    /* The body step, not the label step: this tint is the only one that lifts
+       its own background, so --fg-label landed at 4.28:1 on the composited
+       chip. The other tints sit on the surface itself and are unaffected. */
+    --tint-info-fg: var(--fg-body);
 }
 
 /* ── Retiring the near-duplicate greys ──
@@ -135,8 +129,31 @@
  *
  * Borders become translucent white rather than an opaque grey: a 1px #262626
  * line is invisible on #242424 and heavy on #0e0e0e, and the same hairline has
- * to work on both. */
-:root {
+ * to work on both.
+ *
+ * Declared on `body`, not `:root`, for the same reason the derived tokens below
+ * are: a custom property resolves its var() references on the element that
+ * *declares* it, and the light theme restates --el-*, --overlay-*, --edge-* and
+ * --fg-* on `body.lc-theme-light`. On :root these aliases resolved against the
+ * root's dark values, so every legacy token kept its dark surface in light —
+ * `--ui-panel-3` stayed #232327, which is why the changes-scope select, the run
+ * toolbar buttons and the open-external button rendered as dark blocks with
+ * near-invisible glyphs on a white page. */
+body {
+    /* Semantic surface aliases. Prefer these in new rules — the numbers say how
+       far away a surface is, these say what it is.
+
+       On `body` because they dereference --el-*, which light restates on
+       `body.lc-theme-light`: declared on :root they resolved against the root's
+       dark ladder, so --surface-raised stayed #232327 in light and every rule
+       asking for it painted a dark block on a white page. */
+    --surface-window: var(--el-0);
+    --surface-panel: var(--el-1);
+    --surface-content: var(--el-2);
+    --surface-raised: var(--el-3);
+    --surface-overlay: var(--el-4);
+    --surface-code: var(--el-code);
+
     --lc-bg: var(--el-0);
     --lc-surface-base: var(--el-0);
     --lc-surface-muted: var(--el-1);
