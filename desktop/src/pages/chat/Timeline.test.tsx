@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import type { ArchcarProjectionItem, ProviderInteractionRecord } from "@/bridge/protocol";
@@ -105,10 +105,10 @@ const { chatFindStore } = await import("@/store/chatFind");
 let dispose: (() => void) | undefined;
 let host: HTMLDivElement | undefined;
 
-function mount() {
+function mount(threadId = 1) {
   host = document.createElement("div");
   document.body.appendChild(host);
-  dispose = render(() => <Timeline threadId={1} workspace="smoke" />, host);
+  dispose = render(() => <Timeline threadId={threadId} workspace="smoke" />, host);
   return host;
 }
 
@@ -1021,7 +1021,10 @@ describe("scrolling by hand", () => {
     setProjectionTotal(rows);
     const el = mount().querySelector<HTMLElement>(".chat-timeline-scroll")!;
     await new Promise((resolve) => requestAnimationFrame(resolve));
-    const scrollTo = vi.fn();
+    // An instant scroll lands synchronously, as it does in a browser.
+    const scrollTo = vi.fn((opts: ScrollToOptions) => {
+      el.scrollTop = opts.top ?? el.scrollTop;
+    });
     el.scrollTo = scrollTo as unknown as typeof el.scrollTo;
     return { el, scrollTo };
   }
@@ -1181,8 +1184,9 @@ describe("scrolling by hand", () => {
     expect(added).toBeGreaterThan(0);
     expect(el.scrollTop).toBe(was + added);
     expect(el.scrollTop).not.toBe(0);
-    // A difference, never a destination.
-    expect(scrollTo).not.toHaveBeenCalled();
+    // Written instantly: the scroller is smooth, and an animated correction
+    // can be cut short by the next one.
+    expect(scrollTo).toHaveBeenCalledWith({ top: was + added, behavior: "instant" });
   });
 
   it("does not walk towards the top as rows above are measured", async () => {
@@ -1191,36 +1195,68 @@ describe("scrolling by hand", () => {
     // down, and the reader goes with it — which mounts more rows above, which
     // measure taller, and so on until the thread is at the top.
     const observed = stubResizeObserver();
+    // Row 0 is the only row of its kind. A measurement also rescales the
+    // estimates of unmeasured rows of the same kind, and that is not what is
+    // under test here: this way the only thing that changes above the reader
+    // is row 0 itself.
     items = Array.from({ length: 60 }, (_, i) =>
-      projectionItem({ id: `m${i}`, body: `message ${i}` }),
+      projectionItem({
+        id: `m${i}`,
+        render_class: i === 0 ? "user_chat" : "assistant_chat",
+        body: `message ${i}`,
+      }),
     );
     setProjectionTotal(60);
-    const el = mount().querySelector<HTMLElement>(".chat-timeline-scroll")!;
+    // Row heights are cached per thread for the life of the module, and the
+    // tests above measured rows on thread 1. A thread of its own starts this
+    // one from the estimates.
+    const el = mount(323).querySelector<HTMLElement>(".chat-timeline-scroll")!;
     await new Promise((resolve) => requestAnimationFrame(resolve));
-    const scrollTo = vi.fn();
+    // An instant scroll lands synchronously, as it does in a browser.
+    const scrollTo = vi.fn((opts: ScrollToOptions) => {
+      el.scrollTop = opts.top ?? el.scrollTop;
+    });
     el.scrollTo = scrollTo as unknown as typeof el.scrollTo;
+
+    // jsdom lays nothing out, so place the start of the content where a
+    // browser would: `scrollTop` above the scroller's top edge. That is where
+    // both the spacer standing in for unmounted rows and row 0 begin. Without
+    // this every rect is zero, the view reads as starting in row 0 — which has
+    // nothing above it to grow — and no correction is ever needed.
+    const rect = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        const atStart = this.matches("[data-virtual-top], [data-row-id='m0']");
+        return new DOMRect(0, atStart ? -el.scrollTop : 0, 0, 0);
+      });
+    onTestFinished(() => rect.mockRestore());
+
     setScrollMetrics(el, { scrollTop: 900, clientHeight: 300, scrollHeight: 2300 });
     el.dispatchEvent(new Event("scroll"));
     await frame();
     scrollTo.mockClear();
     const was = el.scrollTop;
-
-    // The first mounted row — above the viewport — measures far taller than
-    // the 24px its estimate gave it.
+    // The window now starts at row 0, and the reader is well down the thread
+    // with all of row 0 above them.
     const row = el.querySelector<HTMLElement>("[data-row-id]")!;
+    expect(row.dataset.rowId).toBe("m0");
+    // The reader is well down the thread: row 0 is entirely above them.
+    const estimate = estimateRowHeight(items[0]);
+    expect(was).toBeGreaterThan(estimate * 5);
+
+    // Row 0 measures far taller than its estimate.
     (observed[1].callback as unknown as (entries: unknown[]) => void)([
       { target: row, borderBoxSize: [{ blockSize: 300 }] },
     ]);
     await frame();
 
-    // The row grew from its 44px estimate to 300px. Either it sits above the
-    // reader, in which case the view moves down by that difference and the
-    // content under them does not move, or it does not and nothing happens.
-    // What must never happen is the view drifting *up*, towards the top.
-    expect(el.scrollTop).toBeGreaterThanOrEqual(was);
-    expect(el.scrollTop).toBeLessThanOrEqual(was + 256);
+    // Everything below row 0 moved down by exactly the growth, so the view
+    // moves down by exactly that much — instantly, as a difference — and the
+    // content under the reader does not move.
+    const expected = was + (300 - estimate);
+    expect(el.scrollTop).toBe(expected);
     expect(el.scrollTop).not.toBe(0);
-    expect(scrollTo).not.toHaveBeenCalled();
+    expect(scrollTo).toHaveBeenCalledWith({ top: expected, behavior: "instant" });
   });
 
   it("still follows a growing turn when the reader is at the bottom", async () => {
