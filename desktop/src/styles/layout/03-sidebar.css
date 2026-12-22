@@ -26,7 +26,7 @@
   align-items: center;
   gap: 10px;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: none;
   background: transparent;
   color: var(--lc-text);
@@ -76,14 +76,14 @@
 .sidebar-footer {
   flex: 0 0 auto;
   padding: 6px 8px;
-  border-top: 1px solid var(--lc-border, #2a2a2a);
+  border-top: 1px solid var(--lc-border, var(--edge-hairline));
 }
 .workspace-row-shell {
   display: flex;
   flex-direction: column;
   padding: 7px 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   background: transparent;
   box-shadow: none;
   cursor: default;
@@ -191,10 +191,10 @@
   content: none;
 }
 .workspace-row-additions {
-  color: #6cc58a;
+  color: var(--status-success);
 }
 .workspace-row-deletions {
-  color: #e06f6f;
+  color: var(--status-error);
 }
 .workspace-row-shell .workspace-row-diff::before {
   content: none;
@@ -212,7 +212,7 @@
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   cursor: default;
 }
 .project-row:hover {
@@ -221,9 +221,9 @@
 .project-avatar {
   width: 20px;
   height: 20px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   flex-shrink: 0;
-  background: var(--lc-surface-muted, #2a2a2a);
+  background: var(--lc-surface-muted, var(--el-4));
   object-fit: cover;
 }
 .project-avatar-fallback {

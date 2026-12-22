@@ -12,7 +12,7 @@
 }
 
 .ws-file-icon {
-  color: #c0c6cf;
+  color: var(--fg-body);
   fill: rgba(192, 198, 207, 0.24);
 }
 
@@ -42,7 +42,7 @@
   padding-top: 2px;
   padding-bottom: 2px;
   gap: 5px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   font-size: 11px;
 }
 
@@ -69,7 +69,7 @@
   height: 28px;
   min-height: 28px;
   padding: 0 9px;
-  border-radius: 5px;
+  border-radius: var(--r-sm);
   font-size: 11px;
 }
 
@@ -160,8 +160,8 @@
   display: flex;
   align-items: center;
   padding: 3px;
-  border: 1px solid var(--lc-border, #2a2a2a);
-  border-radius: 5px;
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--lc-text-muted);
   cursor: pointer;

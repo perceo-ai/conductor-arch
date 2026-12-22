@@ -31,7 +31,7 @@
 }
 .lc-theme-light .hljs-built_in,
 .lc-theme-light .hljs-symbol {
-    color: #e36209;
+    color: var(--syntax-number);
 }
 .lc-theme-light .hljs-comment,
 .lc-theme-light .hljs-code,

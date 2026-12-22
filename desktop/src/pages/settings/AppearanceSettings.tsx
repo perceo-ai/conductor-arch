@@ -94,6 +94,21 @@ export default function AppearanceSettings() {
     write("customization.view.colors", "accent", "");
     write("customization.view", "accent_color", "");
   };
+  /**
+   * Store the preset's *name*, not its hex, and clear any custom accent.
+   *
+   * A hex in `colors.accent` is pinned inline on <body> by applyAppearance, so
+   * it would override the light theme's darkened variant of the same accent —
+   * these five measure 1.3-2.4:1 on white, which is invisible as a focus ring
+   * or a link. The name selects the `lc-accent-<name>` class instead, and the
+   * stylesheet picks the right value for whichever theme is active.
+   */
+  const setAccentPreset = (label: string) => {
+    write("customization.view.colors", "accent", "");
+    write("customization.view", "accent_color", label);
+  };
+  const pickedAccent = () =>
+    value("customization.view", "accent_color", DEFAULT_APPEARANCE.accentColor).trim().toLowerCase();
   const colorValue = (key: AppearanceColorKey) =>
     value("customization.view.colors", key, DEFAULT_APPEARANCE.colors[key]);
   const setColor = (key: AppearanceColorKey, next: string) => {
@@ -174,10 +189,10 @@ export default function AppearanceSettings() {
             These colors are defined as an inline table in the settings file and can't be edited here — edit the file directly.
           </div>
         </Show>
-        <SettingsRow title="Accent presets" description="Shortcuts for the accent token; every color remains independently editable below." control={
+        <SettingsRow title="Accent presets" description="Each preset adapts per theme — light mode uses a darkened form of the same hue. Picking one clears any custom accent hex below." control={
           <div class="settings-swatch-row">
             <For each={ACCENT_PRESETS}>{([label, color]) => (
-              <button class="settings-swatch" classList={{ active: colorValue("accent").toLowerCase() === color }} style={{ "--swatch": color }} title={label} aria-label={`${label} accent`} disabled={colorsLocked()} onClick={() => setColor("accent", color)} />
+              <button class="settings-swatch" classList={{ active: pickedAccent() === label.toLowerCase() }} style={{ "--swatch": color }} title={label} aria-label={`${label} accent`} disabled={colorsLocked()} onClick={() => setAccentPreset(label)} />
             )}</For>
           </div>
         } />

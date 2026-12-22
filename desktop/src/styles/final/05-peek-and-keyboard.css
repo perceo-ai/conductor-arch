@@ -7,10 +7,10 @@
   max-height: min(420px, calc(100vh - 20px));
   overflow: hidden;
   padding: 12px;
-  border: 1px solid var(--lc-border-strong, #363636);
-  border-radius: 10px;
-  background: var(--lc-surface-raised, #1a1a1a);
-  color: var(--lc-text, #d4d4d4);
+  border: 1px solid var(--lc-border-strong, var(--edge-hairline-strong));
+  border-radius: var(--r-md);
+  background: var(--lc-surface-raised, var(--el-2));
+  color: var(--lc-text, var(--fg-body));
   box-shadow: 0 16px 42px rgba(0, 0, 0, 0.42);
   pointer-events: none;
   animation: mo-scale-in var(--mo-fast) var(--mo-out) both;
@@ -29,7 +29,7 @@
 }
 
 .peek-eyebrow {
-  color: var(--lc-text-muted, #858585);
+  color: var(--lc-text-muted, var(--fg-label));
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.065em;
@@ -41,7 +41,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  color: var(--lc-text-strong, #ededed);
+  color: var(--lc-text-strong, var(--fg-heading));
   font-size: 13px;
 }
 
@@ -54,10 +54,10 @@
 .peek-state {
   flex: 0 0 auto;
   margin-left: auto;
-  border: 1px solid var(--lc-border, #2b2b2b);
-  border-radius: 999px;
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  border-radius: var(--r-pill);
   padding: 2px 6px;
-  color: var(--lc-text-muted, #969696);
+  color: var(--lc-text-muted, var(--fg-label));
   font-size: 10px;
   font-weight: 600;
 }
@@ -66,7 +66,7 @@
 .peek-path,
 .peek-meta {
   overflow: hidden;
-  color: var(--lc-text-muted, #8c8c8c);
+  color: var(--lc-text-muted, var(--fg-label));
   font-family: var(--lc-mono, ui-monospace, monospace);
   font-size: 10.5px;
   line-height: 1.4;
@@ -75,12 +75,12 @@
 }
 
 .peek-path {
-  border-top: 1px solid var(--lc-border, #292929);
+  border-top: 1px solid var(--lc-border, var(--edge-hairline));
   padding-top: 7px;
 }
 
 .peek-description {
-  color: var(--lc-text, #c8c8c8);
+  color: var(--lc-text, var(--fg-body));
   font-size: 12px;
   line-height: 1.45;
 }
@@ -107,13 +107,13 @@
 }
 
 .peek-facts dt {
-  color: var(--lc-text-muted, #858585);
+  color: var(--lc-text-muted, var(--fg-label));
 }
 
 .peek-facts dd {
   min-width: 0;
   overflow: hidden;
-  color: var(--lc-text, #cecece);
+  color: var(--lc-text, var(--fg-body));
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -125,8 +125,8 @@
   font-weight: 700;
 }
 
-.peek-diff-add { color: #74d69a; }
-.peek-diff-delete { color: #f17f7f; }
+.peek-diff-add { color: var(--status-success); }
+.peek-diff-delete { color: var(--status-error); }
 
 /* The machine selector shares the same horizontal and vertical rhythm as the
    Dashboard/History rows. Connection detail now belongs to its Peek. */
@@ -140,7 +140,7 @@
   gap: 8px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 
 .client-switcher-badge {
@@ -149,7 +149,7 @@
   height: 14px;
   border-radius: 0;
   background: transparent;
-  color: #9a9a9a;
+  color: var(--fg-label);
 }
 
 .client-switcher-badge-remote,
@@ -186,7 +186,7 @@
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  color: var(--lc-text-muted, #858585);
+  color: var(--lc-text-muted, var(--fg-label));
   opacity: 0;
   outline: none;
   transition: color var(--mo-fast) var(--mo-in-out), opacity var(--mo-fast) var(--mo-in-out);
@@ -221,11 +221,11 @@
   transform: translate(-100%, -50%);
   max-width: 132px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--lc-accent, #c39b50) 58%, #222);
-  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--lc-accent, #c39b50) 58%, var(--edge-hairline));
+  border-radius: var(--r-sm);
   padding: 2px 5px;
-  background: color-mix(in srgb, var(--lc-accent, #c39b50) 18%, #141414);
-  color: var(--lc-text-strong, #f0f0f0);
+  background: color-mix(in srgb, var(--lc-accent, #c39b50) 18%, var(--el-1));
+  color: var(--lc-text-strong, var(--fg-heading));
   box-shadow: 0 5px 14px rgba(0, 0, 0, 0.35);
   font: 600 9.5px/1.25 var(--lc-mono, ui-monospace, monospace);
   text-overflow: ellipsis;
@@ -235,11 +235,11 @@
 
 .cmdk-item-shortcut {
   flex: 0 0 auto;
-  border: 1px solid var(--lc-border, #303030);
-  border-radius: 5px;
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  border-radius: var(--r-sm);
   padding: 2px 5px;
-  background: var(--lc-surface, #151515);
-  color: var(--lc-text-muted, #929292);
+  background: var(--lc-surface, var(--el-1));
+  color: var(--lc-text-muted, var(--fg-label));
   font: 500 10px/1.2 var(--lc-mono, ui-monospace, monospace);
   white-space: nowrap;
 }

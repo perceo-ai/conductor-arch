@@ -14,7 +14,7 @@
     display: flex;
     flex-direction: column;
     border-right: 1px solid var(--lc-border);
-    background: #171717;
+    background: var(--el-2);
     padding: 14px 10px;
     overflow: hidden;
 }
@@ -58,8 +58,8 @@
     align-items: center;
     gap: 8px;
     border: 1px solid var(--lc-border-strong);
-    border-radius: 8px;
-    background: #101010;
+    border-radius: var(--r-md);
+    background: var(--el-0);
     padding: 0 10px;
     margin: 12px 0 16px;
 }
@@ -108,9 +108,9 @@
     align-items: center;
     gap: 10px;
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     background: transparent;
-    color: #a8a8a8;
+    color: var(--fg-label);
     text-align: left;
     padding: 7px 9px;
 }
@@ -121,7 +121,7 @@
 }
 
 .settings-nav-button.active {
-    background: #242121;
+    background: var(--el-4);
     color: var(--lc-text-strong);
     box-shadow: inset 2px 0 0 var(--lc-accent);
 }

@@ -26,11 +26,11 @@
 .ws-header-title {
   font-size: 18px;
   font-weight: 600;
-  color: var(--lc-text, #e4e4e4);
+  color: var(--lc-text, var(--fg-heading));
 }
 .ws-header-branch {
   font-size: 12px;
-  color: var(--lc-text-muted, #8a8a8a);
+  color: var(--lc-text-muted, var(--fg-label));
 }
 .ws-main-tabs {
   display: flex;
@@ -50,7 +50,7 @@
   flex-direction: row;
   gap: 4px;
   padding: 6px 8px;
-  border-bottom: 1px solid var(--lc-border, #2a2a2a);
+  border-bottom: 1px solid var(--lc-border, var(--edge-hairline));
 }
 .ws-right-tabs {
   overflow-x: auto;

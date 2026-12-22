@@ -1,0 +1,125 @@
+/* ── Syntax theme ──
+ *
+ * Replaces highlight.js's bundled `github-dark.css`, which was imported
+ * unchanged from lib/highlight.ts. That theme paints its own blue-black
+ * background (#0d1117) and five high-saturation hues (salmon, lavender, sky,
+ * mint, orange) — GitHub's palette, not this app's, and the loudest region of
+ * an otherwise near-monochrome UI. Agent output is mostly code, so it was a
+ * large share of the pixels on screen.
+ *
+ * These seven colours are muted to sit on --surface-code (#141416) at the same
+ * visual weight as the rest of the chrome. Measured on that surface:
+ * keyword 8.4:1, string 10.3:1, number 10.0:1, function 8.7:1, type 9.6:1,
+ * punctuation 6.8:1. Comments are --fg-faint at 3.8:1 — below AA, and the one
+ * value here that is.
+ *
+ * Loaded from lib/highlight.ts alongside hljs itself, so it ships in the same
+ * lazy chunk the old theme did. */
+
+.hljs {
+    color: var(--fg-body);
+    /* No background: the surface belongs to the element the code sits in
+       (.md-code, the diff viewer, the file editor), all of which already paint
+       --surface-code. The old theme set one here and won. */
+    background: transparent;
+}
+
+pre code.hljs {
+    display: block;
+    overflow-x: auto;
+    padding: 1em;
+}
+
+code.hljs {
+    padding: 3px 5px;
+}
+
+/* Keywords, and the language's own reserved words. */
+.hljs-keyword,
+.hljs-doctag,
+.hljs-meta .hljs-keyword,
+.hljs-template-tag,
+.hljs-template-variable,
+.hljs-variable.language_,
+.hljs-selector-tag {
+    color: var(--syntax-keyword);
+}
+
+/* Strings and anything quoted. */
+.hljs-string,
+.hljs-meta .hljs-string,
+.hljs-regexp,
+.hljs-quote,
+.hljs-addition {
+    color: var(--syntax-string);
+}
+
+/* Numbers and other literals. */
+.hljs-number,
+.hljs-literal,
+.hljs-bullet,
+.hljs-symbol,
+.hljs-link {
+    color: var(--syntax-number);
+}
+
+/* Callables and definitions. */
+.hljs-title,
+.hljs-title.class_,
+.hljs-title.class_.inherited__,
+.hljs-title.function_,
+.hljs-name,
+.hljs-section {
+    color: var(--syntax-function);
+}
+
+/* Types, classes, and attribute names. */
+.hljs-type,
+.hljs-built_in,
+.hljs-class .hljs-title,
+.hljs-attr,
+.hljs-attribute,
+.hljs-selector-class,
+.hljs-selector-id,
+.hljs-selector-attr,
+.hljs-selector-pseudo {
+    color: var(--syntax-type);
+}
+
+/* Comments — the only value below 4.5:1, kept faint on purpose. */
+.hljs-comment,
+.hljs-code,
+.hljs-formula {
+    color: var(--syntax-comment);
+}
+
+/* Punctuation, operators, and everything structural. */
+.hljs-punctuation,
+.hljs-operator,
+.hljs-variable,
+.hljs-meta,
+.hljs-params,
+.hljs-subst,
+.hljs-property {
+    color: var(--syntax-punctuation);
+}
+
+/* Diff markers inside a highlighted block reuse the app's own diff tints
+   rather than GitHub's #033a16 / #67060c, which disagreed with the diff
+   viewer's own greens and reds two panes over. */
+.hljs-addition {
+    background-color: var(--diff-add-bg);
+}
+
+.hljs-deletion {
+    color: var(--fg-body);
+    background-color: var(--diff-del-bg);
+}
+
+.hljs-emphasis {
+    font-style: italic;
+}
+
+.hljs-strong {
+    font-weight: 700;
+}

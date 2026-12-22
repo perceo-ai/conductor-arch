@@ -35,20 +35,20 @@ describe("prefsStore", () => {
     expect(prefsStore.seedModelFor("codex")).toBe(firstModel("codex"));
   });
 
-  it("defaults appearance to dark / amber / cozy", async () => {
+  it("defaults appearance to dark / champagne / cozy", async () => {
     const { prefsStore } = await import("./prefs");
     expect(prefsStore.state.theme).toBe("dark");
-    expect(prefsStore.state.accent).toBe("amber");
+    expect(prefsStore.state.accent).toBe("champagne");
     expect(prefsStore.state.density).toBe("cozy");
   });
 
   it("updates appearance prefs through their setters", async () => {
     const { prefsStore } = await import("./prefs");
     prefsStore.setTheme("light");
-    prefsStore.setAccent("blue");
+    prefsStore.setAccent("champagne");
     prefsStore.setDensity("compact");
     expect(prefsStore.state.theme).toBe("light");
-    expect(prefsStore.state.accent).toBe("blue");
+    expect(prefsStore.state.accent).toBe("champagne");
     expect(prefsStore.state.density).toBe("compact");
   });
 
@@ -64,7 +64,9 @@ describe("prefsStore", () => {
     const { prefsStore } = await import("./prefs");
 
     expect(prefsStore.state.theme).toBe("light");
-    expect(prefsStore.state.accent).toBe("rose");
+    // "rose" is one of the retired accents; it lands on the new default rather
+    // than leaving <body> with no lc-accent-* class at all.
+    expect(prefsStore.state.accent).toBe("champagne");
     expect(prefsStore.state.density).toBe("comfortable");
     expect(JSON.parse(storage.get("archductor.prefs.v1")!)).not.toMatchObject({
       theme: expect.anything(),
@@ -163,9 +165,22 @@ describe("prefsStore", () => {
   });
 
   it("exposes a hex for every accent", async () => {
-    const { ACCENT_HEX } = await import("./prefs");
-    expect(ACCENT_HEX.amber).toMatch(/^#[0-9a-f]{6}$/i);
-    expect(Object.keys(ACCENT_HEX)).toEqual(["amber", "blue", "green", "rose"]);
+    const { ACCENT_HEX, ACCENT_NAMES } = await import("./prefs");
+    expect(ACCENT_HEX.champagne).toBe("#cdb88f");
+    for (const name of ACCENT_NAMES) expect(ACCENT_HEX[name]).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(ACCENT_NAMES[0]).toBe("champagne");
+  });
+
+  it("lands a retired accent on the default", async () => {
+    const storage = new Map<string, string>([
+      ["archductor.prefs.v1", JSON.stringify({ accent: "blue" })],
+    ]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => void storage.set(key, value),
+    });
+    const { prefsStore } = await import("./prefs");
+    expect(prefsStore.state.accent).toBe("champagne");
   });
 
   it("plays the turn-finished sound by default and persists turning it off across restart", async () => {

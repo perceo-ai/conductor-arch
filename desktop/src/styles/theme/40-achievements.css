@@ -21,7 +21,7 @@
   height: 28px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--lc-text-muted);
   cursor: pointer;
@@ -126,7 +126,7 @@
 
 .ach-card {
   border: 1px solid var(--lc-border);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--lc-surface-raised);
   padding: 10px 12px;
 }
@@ -157,7 +157,7 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   border: 1px solid currentColor;
 }
 
@@ -170,7 +170,7 @@
   color: #c87f4a;
 }
 .ach-card[data-tier="silver"] .ach-tier {
-  color: #b8bcc2;
+  color: var(--fg-body);
 }
 .ach-card[data-tier="gold"] .ach-tier {
   color: #d4a94f;
@@ -192,7 +192,7 @@
 .ach-card-bar {
   margin-top: 8px;
   height: 3px;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   background: var(--lc-border);
   overflow: hidden;
 }
@@ -267,7 +267,7 @@
   font-size: 11px;
   font-family: var(--lc-font-mono, ui-monospace, monospace);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   border: 1px solid var(--lc-border);
   color: var(--lc-text-muted);
   background: var(--lc-surface-muted);

@@ -10,7 +10,7 @@
   color: var(--lc-text-muted);
   background: rgba(20, 20, 20, 0.85);
   border: 1px solid var(--lc-border);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   padding: 6px 8px;
   max-height: 40vh;
   overflow: auto;
@@ -48,7 +48,7 @@
   gap: 10px;
 }
 .dialog-message {
-  color: var(--lc-text, #d4d4d4);
+  color: var(--lc-text, var(--fg-body));
   font-size: 13px;
   line-height: 1.5;
 }
@@ -58,7 +58,7 @@
   flex-wrap: wrap;
 }
 .dialog-tabs .ui-button-sm.active {
-  background: var(--lc-surface-selected, #2a2a2a);
+  background: var(--lc-surface-selected, var(--el-4));
 }
 .dialog-source-grid {
   display: grid;
@@ -72,7 +72,7 @@
   flex-direction: column;
   gap: 6px;
   padding: 9px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   text-align: left;
   cursor: pointer;
 }
@@ -93,7 +93,7 @@
 }
 .dialog-source-state {
   flex: 0 0 auto;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   padding: 2px 7px;
   font-size: 10px;
   font-weight: 750;
@@ -112,7 +112,7 @@
   flex-direction: column;
   gap: 4px;
   font-size: 12px;
-  color: #9a9a9a;
+  color: var(--fg-label);
 }
 .dialog-field input,
 .dialog-field textarea,
@@ -122,17 +122,17 @@
   box-sizing: border-box;
   padding: 8px 10px;
   font-size: 13px;
-  color: var(--lc-text, #e6e6e6);
-  background: var(--lc-surface, #1f1f1f);
-  border: 1px solid var(--lc-border, #2f2f2f);
-  border-radius: 8px;
+  color: var(--lc-text, var(--fg-heading));
+  background: var(--lc-surface, var(--el-3));
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  border-radius: var(--r-md);
   outline: none;
   transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 .dialog-field input::placeholder,
 .dialog-field textarea::placeholder,
 .repo-search::placeholder {
-  color: #6a6a6a;
+  color: var(--fg-label);
 }
 .dialog-field input:focus,
 .dialog-field textarea:focus,
@@ -167,12 +167,12 @@
 }
 .dialog-hint {
   font-size: 11px;
-  color: #7a7a7a;
+  color: var(--fg-label);
 }
 .dialog-preview {
   display: grid;
   gap: 5px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   padding: 9px 10px;
 }
 .dialog-preview-title {
@@ -198,7 +198,7 @@
 .dialog-action-section {
   display: grid;
   gap: 9px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   padding: 10px;
 }
 .dialog-section-head {
@@ -223,7 +223,7 @@
 .dialog-provider-chip {
   min-width: 0;
   min-height: 32px;
-  border-radius: 7px;
+  border-radius: var(--r-sm);
   padding: 5px 8px;
   font-size: 12px;
   font-weight: 750;
@@ -247,9 +247,9 @@
 .repo-picker {
   max-height: 260px;
   overflow-y: auto;
-  border: 1px solid var(--lc-border, #2f2f2f);
-  border-radius: 8px;
-  background: var(--lc-surface, #1f1f1f);
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  border-radius: var(--r-md);
+  background: var(--lc-surface, var(--el-3));
 }
 .repo-card {
   display: flex;
@@ -259,26 +259,26 @@
   padding: 8px 10px;
   background: transparent;
   border: none;
-  border-bottom: 1px solid var(--lc-border, #2a2a2a);
+  border-bottom: 1px solid var(--lc-border, var(--edge-hairline));
   cursor: pointer;
   text-align: left;
-  color: var(--lc-text, #e6e6e6);
+  color: var(--lc-text, var(--fg-heading));
 }
 .repo-card:last-child {
   border-bottom: none;
 }
 .repo-card:hover {
-  background: var(--lc-surface-raised, #262626);
+  background: var(--lc-surface-raised, var(--el-4));
 }
 .repo-card.selected {
-  background: var(--lc-surface-selected, #2a2a2a);
+  background: var(--lc-surface-selected, var(--el-4));
 }
 .repo-card-avatar {
   width: 28px;
   height: 28px;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   flex: 0 0 auto;
-  background: #2a2a2a;
+  background: var(--el-4);
   object-fit: cover;
 }
 
@@ -286,7 +286,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #cfcfcf;
+  color: var(--fg-body);
   font-size: 10px;
   font-weight: 720;
 }
@@ -299,25 +299,25 @@
 }
 .repo-card-title {
   font-size: 13px;
-  color: var(--lc-text, #e6e6e6);
+  color: var(--lc-text, var(--fg-heading));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .repo-card-sub {
   font-size: 11px;
-  color: #8a8a8a;
+  color: var(--fg-label);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .repo-card-action {
   font-size: 12px;
-  color: var(--lc-text-muted, #8a8a8a);
+  color: var(--lc-text-muted, var(--fg-label));
   flex-shrink: 0;
 }
 .repo-card:hover .repo-card-action {
-  color: var(--lc-text, #e4e4e4);
+  color: var(--lc-text, var(--fg-heading));
 }
 .repo-card.selected .repo-card-action {
   color: var(--lc-accent, #c39b50);
@@ -326,7 +326,7 @@
 .repo-empty {
   padding: 16px 10px;
   font-size: 12px;
-  color: #7a7a7a;
+  color: var(--fg-label);
   text-align: center;
 }
 .dialog-actions {
@@ -340,7 +340,7 @@
 }
 .dialog-divider {
   height: 1px;
-  background: var(--lc-border, #2a2a2a);
+  background: var(--lc-border, var(--el-4));
   margin: 6px 0;
 }
 .dialog-linked-list {
@@ -355,11 +355,11 @@
   font-size: 12px;
 }
 .dialog-linked-target {
-  color: var(--lc-text, #e6e6e6);
+  color: var(--lc-text, var(--fg-heading));
   flex: 0 0 auto;
 }
 .dialog-linked-path {
-  color: var(--lc-text-muted, #8a8a8a);
+  color: var(--lc-text-muted, var(--fg-label));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -1,14 +1,14 @@
 
 .settings-shell {
-    background-color: #1e1e1e;
-    border: 1px solid #2a2a2a;
-    border-radius: 14px;
+    background-color: var(--el-3);
+    border: 1px solid var(--edge-hairline);
+    border-radius: var(--r-lg);
     padding: 14px;
 }
 
 .settings-toolbar {
-    background-color: #1e1e1e;
-    border-bottom: 1px solid #2a2a2a;
+    background-color: var(--el-3);
+    border-bottom: 1px solid var(--edge-hairline);
     padding-bottom: 12px;
 }
 
@@ -17,7 +17,7 @@
 }
 
 .settings-status {
-    color: #8a8a8a;
+    color: var(--fg-label);
     font-size: 12px;
 }
 
@@ -44,7 +44,7 @@
 
 .settings-readiness-pill {
     flex: 0 0 auto;
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     border: 1px solid #5a2a2a;
     background: #321b1b;
     color: #ffaaaa;
@@ -71,9 +71,9 @@
 }
 
 .settings-rail {
-    background-color: #202020;
-    border: 1px solid #2a2a2a;
-    border-radius: 14px;
+    background-color: var(--el-3);
+    border: 1px solid var(--edge-hairline);
+    border-radius: var(--r-lg);
     padding: 8px;
 }
 
@@ -81,35 +81,35 @@
 .settings-rail-button-active {
     background-color: transparent;
     border: 1px solid transparent;
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     box-shadow: none;
     text-shadow: none;
     padding: 9px 10px;
 }
 
 .settings-rail-button {
-    color: #b4b4b4;
+    color: var(--fg-body);
 }
 
 .settings-rail-button:hover {
-    background-color: #2c2c2c;
+    background-color: var(--el-4);
     border-color: transparent;
 }
 
 .settings-rail-button-active {
-    color: #e4e4e4;
-    background-color: #2e2e2e;
+    color: var(--fg-heading);
+    background-color: var(--el-4);
     border-color: transparent;
 }
 
 .settings-rail-title {
-    color: #e4e4e4;
+    color: var(--fg-heading);
     font-size: 13px;
     font-weight: 600;
 }
 
 .settings-rail-copy {
-    color: #8a8a8a;
+    color: var(--fg-label);
     font-size: 11px;
 }
 
@@ -128,20 +128,20 @@
 }
 
 .settings-group {
-    background-color: #202020;
-    border: 1px solid #2a2a2a;
-    border-radius: 14px;
+    background-color: var(--el-3);
+    border: 1px solid var(--edge-hairline);
+    border-radius: var(--r-lg);
     padding: 14px;
 }
 
 .settings-group-title {
-    color: #e4e4e4;
+    color: var(--fg-heading);
     font-size: 14px;
     font-weight: 600;
 }
 
 .settings-group-copy {
-    color: #8a8a8a;
+    color: var(--fg-label);
     font-size: 12px;
 }
 
@@ -158,19 +158,19 @@
 .settings-toggle-row {
     background-color: transparent;
     border: none;
-    border-bottom: 1px solid #2a2a2a;
+    border-bottom: 1px solid var(--edge-hairline);
     border-radius: 0;
     padding: 10px 0 12px;
 }
 
 .settings-field-title {
-    color: #e4e4e4;
+    color: var(--fg-heading);
     font-size: 13px;
     font-weight: 500;
 }
 
 .settings-field-copy {
-    color: #8a8a8a;
+    color: var(--fg-label);
     font-size: 12px;
 }
 
@@ -192,15 +192,15 @@
 .settings-pack-chip {
     font-size: 12px;
     padding: 3px 10px;
-    border-radius: 999px;
-    border: 1px solid #333;
-    color: #b0b0b0;
-    background: #161616;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--edge-hairline);
+    color: var(--fg-body);
+    background: var(--el-1);
     cursor: pointer;
 }
 .settings-pack-chip:hover:not(:disabled) {
-    border-color: #555;
-    color: #e6e6e6;
+    border-color: var(--edge-hairline-strong);
+    color: var(--fg-heading);
 }
 .settings-pack-chip:disabled {
     cursor: default;
@@ -215,7 +215,7 @@
     flex-wrap: wrap;
     gap: 20px;
     padding: 10px 0 12px;
-    border-bottom: 1px solid #2a2a2a;
+    border-bottom: 1px solid var(--edge-hairline);
 }
 .settings-appearance-group {
     display: flex;
@@ -250,8 +250,8 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    border: 1px solid #2a2a2a;
-    border-radius: 8px;
+    border: 1px solid var(--edge-hairline);
+    border-radius: var(--r-md);
     overflow: hidden;
 }
 
@@ -261,7 +261,7 @@
     align-items: center;
     gap: 10px;
     padding: 8px 12px;
-    border-bottom: 1px solid #2a2a2a;
+    border-bottom: 1px solid var(--edge-hairline);
 }
 
 .settings-pane-head .card-meta {
@@ -275,8 +275,8 @@
     border: none;
     outline: none;
     padding: 12px;
-    background: #161616;
-    color: #e6e6e6;
+    background: var(--el-1);
+    color: var(--fg-heading);
     font-family: var(--lc-mono, ui-monospace, monospace);
     font-size: 12.5px;
     line-height: 1.5;
@@ -291,7 +291,7 @@
 }
 
 .settings-inherited-label {
-    color: #aaaaaa;
+    color: var(--fg-label);
     font-size: 11px;
     font-style: italic;
 }
@@ -305,14 +305,14 @@
 }
 
 .settings-editor-shell {
-    background-color: #151515;
-    border: 1px solid #2a2a2a;
-    border-radius: 10px;
+    background-color: var(--el-1);
+    border: 1px solid var(--edge-hairline);
+    border-radius: var(--r-md);
 }
 
 .settings-editor {
-    background-color: #151515;
-    color: #e4e4e4;
+    background-color: var(--el-1);
+    color: var(--fg-heading);
     padding: 8px;
 }
 
@@ -320,11 +320,11 @@
 .settings-shell .combobox,
 .settings-shell textarea,
 .settings-shell .scrolledwindow {
-    border-radius: 7px;
+    border-radius: var(--r-sm);
 }
 
 .settings-shell .checkbutton {
-    color: #e4e4e4;
+    color: var(--fg-heading);
 }
 
 /* ── Phone pairing code ── */
@@ -339,10 +339,10 @@
     width: 208px;
     height: 208px;
     padding: 8px;
-    border-radius: 8px;
+    border-radius: var(--r-md);
     /* A QR needs a light quiet zone to scan reliably; on the dark theme the
        code itself has to carry that background rather than inherit one. */
-    background: #ffffff;
+    background: var(--el-4);
 }
 
 .pairing-code-image svg {

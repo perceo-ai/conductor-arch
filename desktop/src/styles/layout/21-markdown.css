@@ -3,7 +3,7 @@
 .markdown-body {
   font-size: 14px;
   line-height: 1.55;
-  color: var(--lc-text, #e4e4e4);
+  color: var(--lc-text, var(--fg-heading));
   word-break: break-word;
 }
 .markdown-body p {
@@ -46,8 +46,8 @@
 .markdown-body blockquote {
   margin: 6px 0;
   padding-left: 10px;
-  border-left: 3px solid var(--lc-border, #333);
-  color: var(--lc-text-muted, #9a9a9a);
+  border-left: 3px solid var(--lc-border, var(--edge-hairline));
+  color: var(--lc-text-muted, var(--fg-label));
 }
 .markdown-body table {
   border-collapse: collapse;
@@ -56,7 +56,7 @@
 }
 .markdown-body th,
 .markdown-body td {
-  border: 1px solid var(--lc-border, #2f2f2f);
+  border: 1px solid var(--lc-border, var(--edge-hairline));
   padding: 3px 8px;
   text-align: left;
 }
@@ -65,9 +65,9 @@
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.9em;
   padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #e6b673;
+  border-radius: var(--r-xs);
+  background: var(--overlay-selected);
+  color: var(--syntax-number);
 }
 /* Markdown image reference, rendered as a chip (see markdown.ts: local paths
    and CSP-blocked hosts can never load, so a raw <img> shows a broken icon). */
@@ -80,10 +80,10 @@
   padding: 1px 6px;
   vertical-align: 0.08em;
   overflow: hidden;
-  border: 1px solid var(--lc-border, #2f2f2f);
-  border-radius: 3px;
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  border-radius: var(--r-xs);
   background: rgba(255, 255, 255, 0.08);
-  color: var(--lc-text-muted, #b8b8b8);
+  color: var(--lc-text-muted, var(--fg-body));
   font-size: 0.82em;
   line-height: 1.35;
   text-overflow: ellipsis;
@@ -93,13 +93,13 @@
    renderer change): never let it overflow the measure. */
 .markdown-body img {
   max-width: 100%;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
 }
 /* fenced code block (highlighted) */
 .markdown-body pre.md-code {
   margin: 8px 0;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-md);
   border: 1px solid var(--code-border);
   overflow-x: auto;
   tab-size: var(--code-tab);

@@ -1,13 +1,13 @@
 
 /* ---- Center open-file tabs + file view ---- */
 .ws-file-tab .ws-file-tab-icon {
-  color: var(--lc-text-muted, #7a7a7a);
+  color: var(--lc-text-muted, var(--fg-label));
 }
 .ws-tab-sep-v {
   width: 1px;
   align-self: stretch;
   margin: 4px 2px;
-  background: var(--lc-border, #2f2f2f);
+  background: var(--lc-border, var(--el-4));
 }
 .ws-file-view {
   flex: 1 1 auto;
@@ -20,8 +20,8 @@
   flex: 0 0 auto;
   padding: 6px 10px 6px 14px;
   font-size: 12px;
-  color: var(--lc-text-muted, #9a9a9a);
-  border-bottom: 1px solid var(--lc-border, #2a2a2a);
+  color: var(--lc-text-muted, var(--fg-label));
+  border-bottom: 1px solid var(--lc-border, var(--edge-hairline));
   display: flex;
   align-items: center;
   gap: 10px;

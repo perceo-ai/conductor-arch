@@ -18,11 +18,11 @@
   padding: 10px 12px;
   font-size: 12.5px;
   line-height: 1.4;
-  color: var(--lc-text, #e6e6e6);
-  background: var(--lc-surface, #1f1f1f);
-  border: 1px solid var(--lc-border, #2f2f2f);
+  color: var(--lc-text, var(--fg-heading));
+  background: var(--lc-surface, var(--el-3));
+  border: 1px solid var(--lc-border, var(--edge-hairline));
   border-left: 3px solid var(--lc-accent, #c39b50);
-  border-radius: 8px;
+  border-radius: var(--r-md);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   pointer-events: auto;
 }
@@ -37,8 +37,8 @@
   flex: none;
   background: var(--lc-hover, rgba(255, 255, 255, 0.08));
   border: none;
-  border-radius: 6px;
-  color: var(--lc-text, #e6e6e6);
+  border-radius: var(--r-sm);
+  color: var(--lc-text, var(--fg-heading));
   cursor: pointer;
   font-size: 12px;
   line-height: 1;
@@ -52,12 +52,12 @@
   flex: none;
   background: none;
   border: none;
-  color: #9a9a9a;
+  color: var(--fg-label);
   cursor: pointer;
   font-size: 12px;
   line-height: 1;
   padding: 0;
 }
 .toast-item-close:hover {
-  color: var(--lc-text, #e6e6e6);
+  color: var(--lc-text, var(--fg-heading));
 }
