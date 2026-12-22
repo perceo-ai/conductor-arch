@@ -150,13 +150,13 @@ fn a_pin_belongs_to_the_daemon_it_was_made_on() {
     // Another daemon that happens to have a workspace with the same id and
     // the same name.
     let devbox = DaemonId::Saved("devbox".into());
-    daemon.set_id(devbox.clone());
+    daemon.set_identity(devbox.clone());
     let mut app = app_on(&path, &daemon);
     assert!(app.state().prefs.view(&devbox).is_empty());
     app.dispatch(Msg::TogglePin("sidebar-polish".into()));
     quit(app);
 
-    daemon.set_id(DaemonId::Local);
+    daemon.set_identity(DaemonId::Local);
     let app = app_on(&path, &daemon);
     assert_eq!(
         local(&app).pinned_workspaces.iter().collect::<Vec<_>>(),
@@ -168,6 +168,24 @@ fn a_pin_belongs_to_the_daemon_it_was_made_on() {
         1,
         "and it is still there for when that daemon is back"
     );
+}
+
+#[test]
+fn switching_machine_in_the_app_switches_what_is_remembered() {
+    let mut app = Harness::new();
+    app.dispatch(Msg::TogglePin("daemon-logs".into()));
+    assert!(leads_the_sidebar(&app, "daemon-logs"));
+
+    let devbox = DaemonId::Saved("devbox".into());
+    app.dispatch(Msg::SwitchMachine(devbox.clone()));
+    assert_eq!(app.state().daemon.identity(), devbox);
+    assert!(
+        leads_the_sidebar(&app, fixtures::FIRST_WORKSPACE),
+        "the other machine's workspace 3 is not pinned"
+    );
+
+    app.dispatch(Msg::SwitchMachine(DaemonId::Local));
+    assert!(leads_the_sidebar(&app, "daemon-logs"));
 }
 
 fn delete(daemon: &FakeDaemon, name: &str) {

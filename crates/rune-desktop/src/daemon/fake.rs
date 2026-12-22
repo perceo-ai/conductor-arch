@@ -12,6 +12,7 @@
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use archductor_core::archcar::protocol::{
     ArchcarEvent, ArchcarRepositorySummary, ArchcarRequest, ArchcarResponse,
@@ -19,8 +20,9 @@ use archductor_core::archcar::protocol::{
 };
 use archductor_core::archductors::Archductor;
 
+use super::error::DaemonError;
 use super::identity::DaemonId;
-use super::transport::{DaemonError, Transport};
+use super::transport::Transport;
 
 type Responder = Box<dyn Fn(&ArchcarRequest) -> Option<ArchcarResponse> + Send>;
 
@@ -38,9 +40,12 @@ struct Inner {
     responders: Vec<Responder>,
     requests: Vec<ArchcarRequest>,
     subscribers: Vec<Sender<ArchcarEvent>>,
+    subscriptions: usize,
     unreachable: Option<String>,
-    id: DaemonId,
+    identity: DaemonId,
     self_id: Option<String>,
+    delay: Option<Duration>,
+    switch_failure: Option<DaemonError>,
 }
 
 /// Cheap to clone; clones share one daemon.
@@ -101,9 +106,27 @@ impl FakeDaemon {
         self.lock().unreachable = reason.map(str::to_owned);
     }
 
-    /// Pose as another daemon. A fake is the local one until told otherwise.
-    pub fn set_id(&self, id: DaemonId) {
-        self.lock().id = id;
+    /// Close every open event stream, as a daemon restart or a dropped
+    /// network connection would. Events pushed meanwhile are lost.
+    pub fn drop_streams(&self) {
+        self.lock().subscribers.clear();
+    }
+
+    /// Change which daemon this is without the app asking, as
+    /// `archductor remote use` in a terminal would.
+    pub fn set_identity(&self, identity: DaemonId) {
+        self.lock().identity = identity;
+    }
+
+    /// Make every round trip take this long, or `None` to answer at once.
+    pub fn set_delay(&self, delay: Option<Duration>) {
+        self.lock().delay = delay;
+    }
+
+    /// Make the next attempts to switch machine fail this way, or `None`
+    /// to let them through.
+    pub fn refuse_switch(&self, failure: Option<DaemonError>) {
+        self.lock().switch_failure = failure;
     }
 
     /// Report this as the daemon's own id for itself. A fake reports none,
@@ -123,10 +146,20 @@ impl FakeDaemon {
     pub fn subscriber_count(&self) -> usize {
         self.lock().subscribers.len()
     }
+
+    /// How many times the event stream has been opened.
+    #[must_use]
+    pub fn subscriptions(&self) -> usize {
+        self.lock().subscriptions
+    }
 }
 
 impl Transport for FakeDaemon {
-    fn send(&self, request: ArchcarRequest) -> Result<ArchcarResponse, DaemonError> {
+    fn exchange(&self, request: ArchcarRequest) -> Result<ArchcarResponse, DaemonError> {
+        let delay = self.lock().delay;
+        if let Some(delay) = delay {
+            std::thread::sleep(delay);
+        }
         let mut inner = self.lock();
         inner.requests.push(request.clone());
         if let Some(reason) = &inner.unreachable {
@@ -164,14 +197,36 @@ impl Transport for FakeDaemon {
         }
         let (sender, receiver) = channel();
         inner.subscribers.push(sender);
+        inner.subscriptions += 1;
         Ok(receiver)
     }
 
-    fn label(&self) -> String {
-        crate::strings::connection::THIS_MACHINE.to_owned()
+    fn identity(&self) -> DaemonId {
+        self.lock().identity.clone()
     }
 
-    fn id(&self) -> DaemonId {
-        self.lock().id.clone()
+    fn label(&self) -> String {
+        match self.identity() {
+            DaemonId::Local => crate::strings::connection::THIS_MACHINE.to_owned(),
+            DaemonId::Saved(name) | DaemonId::EnvPinned(name) => name,
+        }
+    }
+
+    /// The fake is every machine at once: a pinned wire reaches the same
+    /// answers.
+    fn pinned(&self, _daemon: &DaemonId) -> Result<Arc<dyn Transport>, DaemonError> {
+        Ok(Arc::new(self.clone()))
+    }
+
+    fn select(&self, daemon: &DaemonId) -> Result<(), DaemonError> {
+        let mut inner = self.lock();
+        if !inner.identity.can_switch() || !daemon.can_switch() {
+            return Err(DaemonError::Pinned);
+        }
+        if let Some(failure) = &inner.switch_failure {
+            return Err(failure.clone());
+        }
+        inner.identity = daemon.clone();
+        Ok(())
     }
 }

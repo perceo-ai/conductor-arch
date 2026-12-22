@@ -6,7 +6,8 @@ use archductor_core::archcar::protocol::{
 use archductor_core::archductors::Archductor;
 use archductor_core::settings::{ViewSettings, repository_settings_from_toml};
 
-use super::transport::{DaemonError, Transport};
+use super::error::DaemonError;
+use super::transport::Transport;
 use crate::expect_response;
 
 /// One consistent read of everything the shell shows.

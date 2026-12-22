@@ -9,7 +9,7 @@
 //! [`DevicePrefs`] has a section per concern (`chat`, `sounds`, `keymap`,
 //! `window`, `updates`) and one [`DaemonView`] per daemon for what only
 //! makes sense on that daemon: pins, panes, the last layout and chat of
-//! each workspace. Read a view with `app.prefs.view(&app.daemon.id())`.
+//! each workspace. Read a view with `app.prefs.view(&app.daemon.identity())`.
 
 mod appearance;
 mod device;

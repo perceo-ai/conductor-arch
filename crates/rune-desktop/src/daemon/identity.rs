@@ -1,78 +1,113 @@
-//! Which daemon the app is talking to, as a value.
+//! Which daemon the app is talking to, as one typed value.
 //!
-//! Workspace names, workspace ids and chat ids only mean something on the
-//! daemon that issued them, so everything remembered per daemon is keyed by a
-//! [`DaemonId`]. It is an enum, not a string with a prefix: there is no
-//! `"client:<id>"` to build or to split.
+//! Every request, cache and piece of persisted view state that belongs to a
+//! machine is keyed by a [`DaemonId`], never by a string built from one.
 
-use archductor_core::archcar::client::{ArchcarClient, ArchcarEndpoint};
-use archductor_core::archcar::remote;
-use archductor_core::paths::AppPaths;
 use serde::{Deserialize, Serialize};
 
-/// One daemon this app can point at.
+/// The daemon behind a connection.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 pub enum DaemonId {
-    /// The daemon on the computer the app runs on.
+    /// This computer's own background service.
     #[default]
     Local,
-    /// A saved connection, by the id core gave it in the saved-connections
-    /// file. Stable when its label or address is edited.
+    /// A saved machine, by the id the CLI's `remote use` also takes.
     Saved(String),
-    /// A daemon known only by its address: the environment pins the app to
-    /// it, or an old remote profile names it and no saved connection does.
+    /// The machine the environment pins the app to, by its address. While
+    /// pinned, the app cannot switch.
     EnvPinned(String),
 }
 
 impl DaemonId {
-    /// The identity of the daemon `client` resolved to. Core decides where a
-    /// client points (environment, then the saved connection, then this
-    /// computer); this only names the result.
     #[must_use]
-    pub fn of(client: &ArchcarClient, paths: &AppPaths) -> Self {
-        let address = match client.endpoint() {
-            ArchcarEndpoint::Local(_) => return Self::Local,
-            ArchcarEndpoint::Remote { address, .. } => address.clone(),
-            ArchcarEndpoint::Ssh(target) => target.to_address(),
-        };
-        if pinned_by_environment() {
-            return Self::EnvPinned(address);
-        }
-        remote::load_clients(paths)
-            .ok()
-            .and_then(|saved| saved.active().map(|client| client.id.clone()))
-            .map_or(Self::EnvPinned(address), Self::Saved)
+    pub const fn is_local(&self) -> bool {
+        matches!(self, Self::Local)
+    }
+
+    /// Whether the person may choose another machine from here.
+    #[must_use]
+    pub const fn can_switch(&self) -> bool {
+        !matches!(self, Self::EnvPinned(_))
     }
 }
 
-fn pinned_by_environment() -> bool {
-    std::env::var(remote::REMOTE_ENV).is_ok_and(|address| !address.trim().is_empty())
+/// Counts the switches between daemons. Work started under one epoch must
+/// not land under another: its answer describes a different machine.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Epoch(u64);
+
+impl Epoch {
+    #[must_use]
+    pub const fn next(self) -> Self {
+        Self(self.0.wrapping_add(1))
+    }
+}
+
+/// The selected daemon and how many times the selection has moved.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Selection {
+    pub daemon: DaemonId,
+    pub epoch: Epoch,
+}
+
+impl Selection {
+    #[must_use]
+    pub fn new(daemon: DaemonId) -> Self {
+        Self {
+            daemon,
+            epoch: Epoch::default(),
+        }
+    }
+
+    /// Point at `daemon`. Returns whether that was a change; only a change
+    /// starts a new epoch.
+    pub fn adopt(&mut self, daemon: DaemonId) -> bool {
+        if self.daemon == daemon {
+            return false;
+        }
+        self.daemon = daemon;
+        self.epoch = self.epoch.next();
+        true
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::DaemonId;
+    use super::*;
 
     #[test]
-    fn each_kind_of_daemon_has_its_own_spelling_on_disk() {
-        let spelled = |id: &DaemonId| serde_json::to_string(id).unwrap();
-        assert_eq!(spelled(&DaemonId::Local), r#"{"kind":"local"}"#);
-        assert_eq!(
-            spelled(&DaemonId::Saved("devbox".into())),
-            r#"{"kind":"saved","id":"devbox"}"#
-        );
-        assert_eq!(
-            spelled(&DaemonId::EnvPinned("10.0.0.4:7420".into())),
-            r#"{"kind":"env_pinned","id":"10.0.0.4:7420"}"#
-        );
+    fn only_a_real_change_starts_a_new_epoch() {
+        let mut selection = Selection::default();
+        let start = selection.epoch;
+        assert!(!selection.adopt(DaemonId::Local));
+        assert_eq!(selection.epoch, start);
+        assert!(selection.adopt(DaemonId::Saved("devbox".into())));
+        assert_eq!(selection.epoch, start.next());
+        assert!(!selection.adopt(DaemonId::Saved("devbox".into())));
+        assert_eq!(selection.epoch, start.next());
+    }
+
+    #[test]
+    fn an_environment_pin_cannot_be_switched_away_from() {
+        assert!(DaemonId::Local.can_switch());
+        assert!(DaemonId::Saved("devbox".into()).can_switch());
+        assert!(!DaemonId::EnvPinned("box:7420".into()).can_switch());
+    }
+
+    #[test]
+    fn ids_round_trip_through_serde_as_tagged_values() {
         for id in [
             DaemonId::Local,
-            DaemonId::Saved("local".into()),
-            DaemonId::EnvPinned("local".into()),
+            DaemonId::Saved("dev:box".into()),
+            DaemonId::EnvPinned("ssh://me@box".into()),
         ] {
-            let read: DaemonId = serde_json::from_str(&spelled(&id)).unwrap();
-            assert_eq!(read, id, "a saved connection named local is not Local");
+            let text = serde_json::to_string(&id).unwrap();
+            assert_eq!(serde_json::from_str::<DaemonId>(&text).unwrap(), id);
         }
+        assert_eq!(
+            serde_json::to_string(&DaemonId::Saved("devbox".into())).unwrap(),
+            r#"{"kind":"saved","id":"devbox"}"#
+        );
     }
 }

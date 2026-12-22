@@ -67,7 +67,7 @@ runtime:
 
 | Field | Holds |
 | --- | --- |
-| `daemon` | The handle for daemon calls. |
+| `daemon` | The handle for daemon calls, and which daemon it is (`identity()`, `label()`, `epoch()`). |
 | `connection` | Whether the daemon is reachable. |
 | `inventory` | Repositories, workspaces (as typed `WorkspaceFacts`) and Archductors, as last read. |
 | `nav` | The current `Route` and back/forward history. |
@@ -252,14 +252,51 @@ pub fn update(app: &mut AppState, msg: Msg) {
 - `app.daemon.request(request, apply)` sends off the UI thread and runs
   `apply` on it with `Result<ArchcarResponse, DaemonError>`. `apply` always
   runs exactly once.
-- `expect_response!` unwraps the variant you expect; a daemon refusal becomes
-  `DaemonError::Refused(message)`.
-- `app.daemon.run(work, apply)` does several round trips as one job.
+- **A refusal is already an `Err`.** On the wire the daemon reports failure
+  as a successful reply of type `error`; `Transport::send` turns that into
+  `DaemonError::Refused(message)` in one place, so no caller has to check.
+  `expect_response!` then unwraps the variant you expect.
+- `app.daemon.run(work, apply)` does several round trips as one job. `work`
+  returns a `Result`, and `apply` gets it.
+- `DaemonError` is typed: `Unreachable`, `TimedOut`, `Busy`,
+  `ServiceNotStarted`, `Refused`, `NotAuthorized`, `UnexpectedResponse`,
+  `Ssh(..)`, `Superseded`... Branch on the variant; show `to_string()`, which
+  is always a sentence from `strings.rs`. Never match on error text.
+- No request outlasts 30 seconds (`daemon::Limits`), on any transport.
 - **Events:** implement `Screen::on_daemon_event`. It is called for every
   `ArchcarEvent`, whether or not your screen is showing. The shell already
   re-reads the inventory on the events that change it; read
   `app.inventory`, do not list workspaces yourself.
+- **Gaps:** the event stream has no replay. When it reopens after a drop,
+  the shell re-reads the inventory and calls `Screen::on_resync` on every
+  screen. If your screen keeps something current from events, re-read it
+  there. `Msg::Resync` does the same on demand (window focus).
 - Never block in a view or an update function.
+
+### Which machine
+
+The app talks to one daemon at a time: this computer's, a saved machine, or
+one the environment pins it to. That is `app.daemon.identity()`, a
+`DaemonId` (`Local`, `Saved(id)`, `EnvPinned(address)`), and
+`app.daemon.label()` is its name for the UI.
+
+- **Key anything that belongs to one machine by `DaemonId`**: a cache, a
+  draft, saved view state. Workspace names repeat across machines.
+- Switch with `Msg::SwitchMachine(id)`. The target must answer first; if it
+  does not, nothing changes and the sidebar says why. The CLI's
+  `archductor remote use` switches a running app the same way: the selection
+  is read again for every connection.
+- A switch starts a new **epoch**. The shell resets the inventory, the
+  route and every screen's state, and any answer still in flight arrives as
+  `Err(DaemonError::Superseded)`: treat it as "nothing happened".
+- Work that must stay on one machine across a switch, or spans two, asks
+  for `transport.pinned(&id)` inside `run`.
+- `daemon::machines` lists, saves, renames and forgets saved machines
+  through core's files, which the CLI shares. Tokens go in and never come
+  back out to UI code.
+- Everything about *finding* a daemon is core's: socket paths, the endpoint
+  file, service units, starting a sidecar. `tests/quality/daemon_uses_core.rs`
+  fails on a local copy.
 
 ## Strings
 
@@ -285,7 +322,7 @@ Sentence case; Title Case only for product names; one word per thing
   | `prefs.keymap` | Changed shortcuts: `CommandId` to `rune::Chord`s. Unchanged commands are absent. |
   | `prefs.window` | Sidebar width and open state, terminal dock open state. |
   | `prefs.updates` | The update the person dismissed. |
-  | `prefs.view(&app.daemon.id())` | Per daemon: pinned workspaces, folded sidebar sections, layout preset and last chat per workspace, open panes. |
+  | `prefs.view(&app.daemon.identity())` | Per daemon: pinned workspaces, folded sidebar sections, layout preset and last chat per workspace, open panes. |
 
   - **To remember something**, add a field with a serde default to the
     section it belongs to, change it in an update function and call
@@ -294,8 +331,8 @@ Sentence case; Title Case only for product names; one word per thing
   - **Anything about a workspace or a chat goes in the per-daemon view,
     keyed by its id** (`domain::WorkspaceId`, `domain::ChatId`), never by
     name and never by a built-up string. Ids survive a rename; names do not.
-    `app.daemon.id()` is a `daemon::DaemonId` (`Local`, `Saved(id)`,
-    `EnvPinned(address)`), so two daemons never share a pin.
+    `app.daemon.identity()` is the `DaemonId`, so two daemons never share a
+    pin, and a switch shows the other daemon's view with no code of yours.
   - **You do not clean up.** After every current inventory read the shell
     checks the view against the daemon (`settings/view/reconcile.rs`): an id
     the daemon gave to another workspace, or another daemon behind the same
@@ -344,7 +381,7 @@ fn shows_achievements_and_opens_one() {
 | Harness call | Use |
 | --- | --- |
 | `Harness::new()`, `Harness::builder().light().size(w, h).route(r).daemon(d).start()` | Start the app. Add `.prefs(store)` to keep preferences in a file and test a restart. |
-| `app.daemon` | The `FakeDaemon`: `respond(..)` scripts answers, `update_inventory(..)` edits the lists, `requests()` shows what was asked, `set_unreachable(..)` takes it down, `set_id(..)` and `set_self_id(..)` pose as another daemon. |
+| `app.daemon` | The `FakeDaemon`: `respond(..)` scripts answers, `update_inventory(..)` edits the lists, `requests()` shows what was asked, `set_unreachable(..)` takes it down, `set_delay(..)` makes it slow, `drop_streams()` cuts the event stream, `set_identity(..)` and `refuse_switch(..)` play another machine, `set_self_id(..)` plays another daemon behind the same connection. |
 | `app.click(key)`, `app.type_into(key, text)`, `app.press(key, mods)` | Input. |
 | `app.dispatch(Msg)`, `app.change(\|state\| ..)` | Send a shell message; run a screen's `update`. |
 | `app.emit(event)` | Deliver a daemon event. |
