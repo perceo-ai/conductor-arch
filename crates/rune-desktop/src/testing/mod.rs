@@ -11,6 +11,7 @@
 
 pub mod fixtures;
 mod harness;
+pub mod scratch;
 mod snapshot;
 mod token_sheet;
 mod tree;

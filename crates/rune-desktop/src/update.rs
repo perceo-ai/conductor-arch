@@ -6,11 +6,11 @@
 
 use archductor_core::archcar::protocol::ArchcarEvent;
 
-use crate::daemon::DaemonError;
 use crate::daemon::inventory::{self, Snapshot};
-use crate::screens;
+use crate::daemon::{DaemonError, DaemonId};
+use crate::screens::{self, Screens};
 use crate::settings::Appearance;
-use crate::state::{AppState, Connection, Route};
+use crate::state::{AppState, Connection, Inventory, InventorySync, Nav, Route};
 use crate::strings;
 
 /// Something that happened at the level of the whole window.
@@ -34,6 +34,17 @@ pub enum Msg {
     Disconnected(Option<String>),
     /// The daemon announced something.
     Daemon(Box<ArchcarEvent>),
+    /// Announcements may have been missed (the window was away, the event
+    /// stream had a gap): re-read everything on show.
+    Resync,
+    /// The person chose another machine. Nothing changes until it answers.
+    SwitchMachine(DaemonId),
+    /// The selected machine is now this one, by the person's choice here or
+    /// through the CLI. Everything on show belongs to the old one.
+    MachineChanged {
+        daemon: DaemonId,
+        label: String,
+    },
 }
 
 /// A press handler that sends `msg`: `.on_press(send(Msg::Back))`.
@@ -66,13 +77,66 @@ pub fn update(state: &mut AppState, msg: Msg) {
         }
         Msg::ClearFilter => state.shell.filter = rune::TextEdit::new(""),
         Msg::Refresh => refresh(state),
-        Msg::Connected => {
-            state.connection = Connection::Connected;
-            refresh(state);
-        }
+        Msg::Connected => connected(state),
         Msg::Disconnected(reason) => state.connection = Connection::Lost(reason),
         Msg::Daemon(event) => daemon_event(state, &event),
+        Msg::Resync => resync(state),
+        Msg::SwitchMachine(daemon) => switch_machine(state, daemon),
+        Msg::MachineChanged { daemon, label } => machine_changed(state, daemon, label),
     }
+}
+
+/// The event stream is open. The stream has no replay, so if it was down,
+/// whatever was announced meanwhile is gone and only re-reading recovers it.
+fn connected(state: &mut AppState) {
+    let had_gap = matches!(state.connection, Connection::Lost(_));
+    state.connection = Connection::Connected;
+    if had_gap {
+        resync(state);
+    } else {
+        refresh(state);
+    }
+}
+
+fn resync(state: &mut AppState) {
+    refresh(state);
+    screens::on_resync(state);
+}
+
+/// Ask the target to become the selection. The answer comes back as
+/// [`Msg::MachineChanged`], or as a notice saying why nothing changed.
+fn switch_machine(state: &mut AppState, daemon: DaemonId) {
+    state.daemon.clone().run(
+        move |transport| {
+            transport.select(&daemon)?;
+            Ok((daemon, transport.label()))
+        },
+        |state, outcome| match outcome {
+            Ok((daemon, label)) => update(state, Msg::MachineChanged { daemon, label }),
+            // The event stream noticed the switch first; it is already done.
+            Err(DaemonError::Superseded) => {}
+            Err(error) => {
+                state.shell.notice = Some(strings::connection::switch_failed(&error.to_string()));
+            }
+        },
+    );
+}
+
+/// Start over on another machine. Its workspaces, chats and settings are
+/// different ones, so nothing on show survives, and answers still in flight
+/// are dropped by the new epoch.
+fn machine_changed(state: &mut AppState, daemon: DaemonId, label: String) {
+    if !state.daemon.adopt(daemon, label) {
+        return;
+    }
+    state.inventory = Inventory::default();
+    state.sync = InventorySync::default();
+    state.screens = Screens::default();
+    state.nav = Nav::default();
+    state.connection = Connection::Connecting;
+    state.shell.notice = None;
+    refresh(state);
+    screens::on_enter(state);
 }
 
 fn navigate(state: &mut AppState, route: Route) {
@@ -114,6 +178,11 @@ fn refresh(state: &mut AppState) {
 }
 
 fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) {
+    // A read from the machine the app has left. A new one is already under
+    // way for the machine it is on, so this one changes nothing.
+    if matches!(result, Err(DaemonError::Superseded)) {
+        return;
+    }
     state.sync.in_flight = false;
     match result {
         Ok(snapshot) => {
@@ -133,7 +202,7 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
             }
         }
         Err(error) => {
-            if matches!(error, DaemonError::Unreachable(_)) {
+            if error.is_outage() {
                 state.connection = Connection::Lost(Some(error.to_string()));
             }
             state.inventory.fail(error.to_string());
