@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use archductor_core::paths::AppPaths;
 use serde::{Deserialize, Serialize};
 
+use super::Appearance;
 use crate::theme::size;
 
 /// Bump when a field changes meaning, and migrate in [`DevicePrefs::migrate`].
@@ -26,6 +27,10 @@ pub struct DevicePrefs {
     pub pinned_workspaces: BTreeSet<String>,
     /// Sidebar sections the person folded shut, by section key.
     pub collapsed_sections: BTreeSet<String>,
+    /// The look as last read from Archductor's background service. Not a
+    /// second home for it: only what the window opens in, so a light theme
+    /// does not start with a dark frame while the service answers.
+    pub last_appearance: Option<Appearance>,
 }
 
 impl Default for DevicePrefs {
@@ -36,6 +41,7 @@ impl Default for DevicePrefs {
             sidebar_open: true,
             pinned_workspaces: BTreeSet::new(),
             collapsed_sections: BTreeSet::new(),
+            last_appearance: None,
         }
     }
 }

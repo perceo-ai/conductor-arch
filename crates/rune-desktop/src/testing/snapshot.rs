@@ -6,8 +6,6 @@ use std::path::{Path, PathBuf};
 use rune::render::cpu_boot::{CpuPainter, Scene, Target, attach_text};
 use rune::{RendererKind, Runtime};
 
-use crate::state::AppState;
-
 /// Where snapshots are written: `crates/rune-desktop/target/rune-snapshots/`.
 pub(super) fn directory() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -16,14 +14,14 @@ pub(super) fn directory() -> PathBuf {
 }
 
 /// Switch the runtime to the CPU renderer. Call once, before the first frame.
-pub(super) fn prepare(runtime: &mut Runtime<AppState>) {
+pub(super) fn prepare<S>(runtime: &mut Runtime<S>) {
     runtime.set_renderer_kind(RendererKind::Cpu);
     attach_text(&mut runtime.text.atlas);
 }
 
 /// Paint the runtime's current frame. Returns straight RGBA bytes and the
 /// size in device pixels.
-pub(super) fn paint(runtime: &mut Runtime<AppState>) -> (Vec<u8>, (u32, u32)) {
+pub(super) fn paint<S>(runtime: &mut Runtime<S>) -> (Vec<u8>, (u32, u32)) {
     let (width, height) = runtime.viewport();
     let scale = runtime.env().scale;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

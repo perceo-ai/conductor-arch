@@ -12,8 +12,10 @@
 pub mod fixtures;
 mod harness;
 mod snapshot;
+mod token_sheet;
 mod tree;
 
 pub use crate::daemon::fake::{FakeDaemon, FakeInventory};
 pub use harness::{Harness, HarnessBuilder};
+pub use token_sheet::{RenderedSheet, render_token_sheet};
 pub use tree::Node;

@@ -121,7 +121,7 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
             state.inventory.set_workspaces(snapshot.workspaces);
             state.inventory.set_archductors(snapshot.archductors);
             if let Some(view) = snapshot.view {
-                state.appearance = Appearance::from_view(&view);
+                set_appearance(state, Appearance::from_view(&view));
             }
             state.connection = Connection::Connected;
             // Something changed while this read was in flight, so it may
@@ -142,6 +142,31 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
     if std::mem::take(&mut state.sync.stale) {
         refresh(state);
     }
+}
+
+/// Use a look read from the daemon: the next frame draws in it. It is also
+/// remembered on this device, so the next launch opens in it.
+fn set_appearance(state: &mut AppState, appearance: Appearance) {
+    if state.appearance == appearance {
+        return;
+    }
+    state.prefs.last_appearance = Some(appearance.clone());
+    state.appearance = appearance;
+    save_prefs(state);
+}
+
+/// Put the chosen font families behind Rune's text slots when they differ
+/// from the ones in use. Runs at the start of every frame; returns whether
+/// anything changed. Sizes need no step here: styles are scaled when drawn.
+pub fn sync_fonts(state: &mut AppState, tx: &mut rune::Tx) -> bool {
+    let fonts = &state.appearance.fonts;
+    if state.fonts_in_use.as_ref() == Some(fonts) {
+        return false;
+    }
+    let (sans, mono) = fonts.slots();
+    tx.set_font_families(sans, mono);
+    state.fonts_in_use = Some(fonts.clone());
+    true
 }
 
 /// A deleted workspace or Archductor must not stay on screen or in history.
