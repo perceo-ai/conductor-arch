@@ -124,7 +124,13 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
                 state.appearance = Appearance::from_view(&view);
             }
             state.connection = Connection::Connected;
-            forget_missing_routes(state);
+            // Something changed while this read was in flight, so it may
+            // predate a rename or a new workspace. It is good enough to draw,
+            // but not to decide that a route is gone: the queued read does
+            // that.
+            if !state.sync.stale {
+                forget_missing_routes(state);
+            }
         }
         Err(error) => {
             if matches!(error, DaemonError::Unreachable(_)) {

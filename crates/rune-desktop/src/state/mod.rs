@@ -60,7 +60,7 @@ pub struct AppState {
 impl AppState {
     #[must_use]
     pub fn new(daemon: Daemon, prefs_store: PrefsStore) -> Self {
-        let prefs = prefs_store.load();
+        let (prefs, prefs_store) = prefs_store.load();
         let sidebar =
             PaneState::new(prefs.sidebar_width).range(size::SIDEBAR_MIN, size::SIDEBAR_MAX);
         Self {

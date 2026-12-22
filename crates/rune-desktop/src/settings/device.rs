@@ -41,13 +41,8 @@ impl Default for DevicePrefs {
 }
 
 impl DevicePrefs {
-    /// Bring a file written by an older build up to date. A file from a
-    /// newer build is not understood, so defaults are used and the file is
-    /// left for that build to read.
+    /// Bring a file written by an older build up to date.
     fn migrate(self) -> Self {
-        if self.version > PREFS_VERSION {
-            return Self::default();
-        }
         Self {
             version: PREFS_VERSION,
             sidebar_width: self
@@ -86,18 +81,25 @@ impl PrefsStore {
         Self::File(paths.state_dir.join(FILE_NAME))
     }
 
-    /// Read preferences. A missing or unreadable file is not an error: the
-    /// app starts with defaults.
+    /// Read preferences, and get back the store to save them to.
+    ///
+    /// A missing or unreadable file is not an error: the app starts with
+    /// defaults. A file from a newer build is not understood, so this run
+    /// uses defaults and the returned store is [`Self::Memory`]: nothing this
+    /// build does may overwrite what the newer build saved.
     #[must_use]
-    pub fn load(&self) -> DevicePrefs {
-        let Self::File(path) = self else {
-            return DevicePrefs::default();
+    pub fn load(self) -> (DevicePrefs, Self) {
+        let Self::File(path) = &self else {
+            return (DevicePrefs::default(), self);
         };
-        fs::read(path)
+        let saved = fs::read(path)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<DevicePrefs>(&bytes).ok())
-            .map(DevicePrefs::migrate)
-            .unwrap_or_default()
+            .and_then(|bytes| serde_json::from_slice::<DevicePrefs>(&bytes).ok());
+        match saved {
+            Some(prefs) if prefs.version > PREFS_VERSION => (DevicePrefs::default(), Self::Memory),
+            Some(prefs) => (prefs.migrate(), self),
+            None => (DevicePrefs::default(), self),
+        }
     }
 
     /// Write preferences, replacing the file in one step so a crash cannot
@@ -137,8 +139,8 @@ mod tests {
 
     #[test]
     fn a_missing_file_means_defaults() {
-        assert_eq!(scratch("missing").load(), DevicePrefs::default());
-        assert_eq!(PrefsStore::Memory.load(), DevicePrefs::default());
+        assert_eq!(scratch("missing").load().0, DevicePrefs::default());
+        assert_eq!(PrefsStore::Memory.load().0, DevicePrefs::default());
     }
 
     #[test]
@@ -148,7 +150,7 @@ mod tests {
         prefs.pinned_workspaces.insert("tokyo".to_owned());
         prefs.sidebar_open = false;
         store.save(&prefs).unwrap();
-        assert_eq!(store.load(), prefs);
+        assert_eq!(store.load().0, prefs);
     }
 
     #[test]
@@ -159,15 +161,29 @@ mod tests {
         };
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, r#"{"version":0,"sidebar_width":9000.0}"#).unwrap();
-        let loaded = store.load();
+        let (loaded, kept) = store.clone().load();
+        assert_eq!(kept, store, "an older file is ours to rewrite");
         assert_eq!(loaded.version, PREFS_VERSION);
         assert!((loaded.sidebar_width - size::SIDEBAR_MAX).abs() < f32::EPSILON);
         assert!(loaded.sidebar_open, "fields the file lacks take defaults");
 
         std::fs::write(path, "not json").unwrap();
-        assert_eq!(store.load(), DevicePrefs::default());
+        assert_eq!(store.clone().load().0, DevicePrefs::default());
+    }
 
-        std::fs::write(path, r#"{"version":999,"sidebar_open":false}"#).unwrap();
-        assert_eq!(store.load(), DevicePrefs::default());
+    #[test]
+    fn a_file_from_a_newer_build_is_never_overwritten() {
+        let store = scratch("newer");
+        let PrefsStore::File(path) = &store else {
+            unreachable!()
+        };
+        let newer = r#"{"version":999,"sidebar_open":false,"added_later":[1,2]}"#;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, newer).unwrap();
+
+        let (prefs, store_for_this_run) = store.clone().load();
+        assert_eq!(prefs, DevicePrefs::default());
+        store_for_this_run.save(&prefs).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), newer);
     }
 }

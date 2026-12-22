@@ -5,7 +5,7 @@ use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
 use crate::state::{Connection, Load, Route};
 use crate::strings::sidebar as copy;
 use crate::testing::{FakeDaemon, Harness, fixtures};
-use crate::update::Msg;
+use crate::update::{Msg, update};
 
 fn inventory_changed() -> ArchcarEvent {
     ArchcarEvent::ArchductorsChanged {}
@@ -229,6 +229,38 @@ fn a_rename_is_followed_everywhere() {
 }
 
 #[test]
+fn a_read_that_predates_a_rename_does_not_drop_the_route() {
+    let mut harness = Harness::builder()
+        .route(Route::Workspace {
+            name: "daemon-logs".into(),
+        })
+        .start();
+    let daemon = harness.daemon.clone();
+    harness.change(|state| {
+        // A read starts and sees the old name...
+        update(state, Msg::Refresh);
+        // ...then the daemon renames the workspace and says so, before that
+        // read's answer has been applied.
+        daemon.update_inventory(|inventory| {
+            for workspace in &mut inventory.workspaces {
+                if workspace.name == "daemon-logs" {
+                    workspace.name = "daemon-journal".into();
+                }
+            }
+        });
+        update(
+            state,
+            Msg::Daemon(Box::new(ArchcarEvent::WorkspaceRenamed {
+                old_name: "daemon-logs".into(),
+                new_name: "daemon-journal".into(),
+            })),
+        );
+    });
+    assert_eq!(harness.state().nav.workspace(), Some("daemon-journal"));
+    assert!(harness.has("workspace-daemon-journal"));
+}
+
+#[test]
 fn an_unreachable_daemon_says_so_and_recovers() {
     let daemon = FakeDaemon::new();
     daemon.set_unreachable(Some("connection refused"));
@@ -251,7 +283,7 @@ fn refreshes_do_not_pile_up() {
     let before = harness.daemon.requests().len();
     harness.change(|state| {
         for _ in 0..10 {
-            crate::update::update(state, Msg::Refresh);
+            update(state, Msg::Refresh);
         }
     });
     let lists = harness

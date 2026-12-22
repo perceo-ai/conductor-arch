@@ -250,3 +250,61 @@ impl Default for Harness {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod live {
+    use rune::Env;
+
+    use super::{FRAME, snapshot};
+    use crate::app::{self, Launch};
+    use crate::daemon::Execution;
+    use crate::settings::PrefsStore;
+    use crate::state::{Connection, Load};
+    use crate::theme::size;
+
+    /// The whole app against the daemon this machine is really running,
+    /// with no window: `cargo test -- --ignored live_daemon`. Read-only (it
+    /// lists the inventory and reads settings), and it writes
+    /// `target/rune-snapshots/live.png` for a person to look at.
+    #[test]
+    #[ignore = "needs a running archcar daemon"]
+    fn live_daemon_fills_the_sidebar() {
+        let launch = Launch {
+            execution: Execution::Inline,
+            prefs: PrefsStore::Memory,
+            ..Launch::live()
+        };
+        let mut runtime =
+            app::build(launch).headless_runtime(size::WINDOW_DEFAULT, Env::new(true, 1.0));
+        snapshot::prepare(&mut runtime);
+        for _ in 0..4 {
+            runtime.frame(0.0);
+            runtime.settle_all();
+            runtime.frame(FRAME);
+        }
+        assert_eq!(runtime.state.connection, Connection::Connected);
+        assert_eq!(*runtime.state.inventory.load(), Load::Ready);
+        let (pixels, size) = snapshot::paint(&mut runtime);
+        snapshot::write("live", &pixels, size);
+        let rows = runtime
+            .elements()
+            .iter()
+            .filter(|element| {
+                element
+                    .key
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("workspace-"))
+            })
+            .count();
+        assert_eq!(
+            rows > 0,
+            runtime
+                .state
+                .inventory
+                .workspaces()
+                .iter()
+                .any(|facts| facts.lifecycle.in_sidebar()),
+            "the sidebar lists workspaces exactly when the daemon has some"
+        );
+    }
+}

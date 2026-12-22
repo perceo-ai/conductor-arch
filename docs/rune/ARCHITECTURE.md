@@ -5,7 +5,9 @@ rebuilt on [Rune](https://github.com/anomalyco/rune), a native GPU-rendered
 Rust UI framework. It will replace the Electron app in `desktop/`, which keeps
 shipping until then. **Do not edit `desktop/`.**
 
-This file and [PARITY.md](PARITY.md) are all you need to build a screen. The
+This file and PARITY.md (the screen-by-screen work packages, written by the
+inventory work and landing beside this file) are all you need to build a
+screen. The
 bar your code must meet is in [QUALITY.md](QUALITY.md); known problems not to
 copy from Electron are in [CLEANUP.md](CLEANUP.md).
 
@@ -320,6 +322,10 @@ fn shows_achievements_and_opens_one() {
 (`fixtures::workspace(..)`, `with_pull_request(..)`, `archductor(..)`). Add
 fixtures for your screen's data beside your tests, not to the shared file,
 unless two screens need them.
+
+To see the whole app on your real daemon without opening a window, run
+`cargo test -- --ignored live_daemon`: it is read-only and writes
+`target/rune-snapshots/live.png`.
 
 Render dark and light, and **look at the PNGs**. CI uploads them as the
 `rune-desktop-snapshots` artifact. There are no golden-image comparisons yet;
