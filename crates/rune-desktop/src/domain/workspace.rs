@@ -107,6 +107,9 @@ pub struct WorkspaceFacts {
     /// Stable through a rename. Remember a workspace by this, not by `name`.
     pub id: WorkspaceId,
     pub name: String,
+    /// The folder its worktree is in. Fixed for the workspace's life: a
+    /// rename changes `name` and leaves this alone.
+    pub path: String,
     pub repository: String,
     pub branch: String,
     pub lifecycle: Lifecycle,
@@ -135,6 +138,7 @@ impl WorkspaceFacts {
         Self {
             id: WorkspaceId(summary.id),
             name: summary.name.clone(),
+            path: summary.path.clone(),
             repository: summary.repository_name.clone(),
             branch: summary.branch.clone(),
             lifecycle: Lifecycle::parse(&summary.status),

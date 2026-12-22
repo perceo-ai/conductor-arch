@@ -128,6 +128,7 @@ mod tests {
         WorkspaceFacts {
             id: crate::domain::WorkspaceId(1),
             name: "helix".into(),
+            path: "/workspaces/repo/helix".into(),
             repository: "repo".into(),
             branch: "helix".into(),
             lifecycle: Lifecycle::Active,

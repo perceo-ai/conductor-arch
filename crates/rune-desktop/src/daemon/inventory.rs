@@ -15,6 +15,9 @@ pub struct Snapshot {
     pub repositories: Vec<ArchcarRepositorySummary>,
     pub workspaces: Vec<ArchcarWorkspaceSummary>,
     pub archductors: Vec<Archductor>,
+    /// The daemon's own id for itself, stable for the life of its data.
+    /// `None` from a daemon too old to report one.
+    pub daemon_self_id: Option<String>,
     /// The saved look (mode, accent, density). `None` when the daemon could
     /// not provide it; the current look is kept.
     pub view: Option<ViewSettings>,
@@ -26,9 +29,9 @@ pub struct Snapshot {
 /// The first list that cannot be read. The saved look is optional and never
 /// fails the read.
 pub fn read(transport: &dyn Transport) -> Result<Snapshot, DaemonError> {
-    let repositories = expect_response!(
+    let (repositories, daemon_self_id) = expect_response!(
         transport.send(ArchcarRequest::ListRepositories)?,
-        ArchcarResponse::Repositories { repositories, .. } => repositories
+        ArchcarResponse::Repositories { repositories, daemon_self_id } => (repositories, daemon_self_id)
     )?;
     let workspaces = expect_response!(
         transport.send(ArchcarRequest::ListWorkspaces)?,
@@ -42,6 +45,7 @@ pub fn read(transport: &dyn Transport) -> Result<Snapshot, DaemonError> {
         repositories,
         workspaces,
         archductors,
+        daemon_self_id,
         view: read_view(transport),
     })
 }
