@@ -297,6 +297,38 @@ impl WorkspaceStore {
         ids.into_iter().map(|id| self.get_archductor(id)).collect()
     }
 
+    /// Every open Archductor together with the raw target identities behind
+    /// its resolved `targets`, read from one snapshot. As two separate reads,
+    /// a target-list change could land in between: `WatchState` would then
+    /// compare ids that do not match the targets it resolved, and a chat that
+    /// finished meanwhile would read as part of a fresh baseline.
+    pub fn list_archductors_with_target_ids(&self) -> Result<Vec<(Archductor, Vec<TargetId>)>> {
+        self.list_archductors_with_target_ids_between(&mut || {})
+    }
+
+    /// As [`Self::list_archductors_with_target_ids`]; `between` runs after
+    /// the Archductors are read and before their ids are, so a test can land
+    /// a write there.
+    fn list_archductors_with_target_ids_between(
+        &self,
+        between: &mut dyn FnMut(),
+    ) -> Result<Vec<(Archductor, Vec<TargetId>)>> {
+        // Every read below goes through `self.conn`, so all of them see the
+        // snapshot this transaction takes at its first read.
+        let tx = self.conn.unchecked_transaction()?;
+        let archductors = self.list_archductors()?;
+        between();
+        let listed = archductors
+            .into_iter()
+            .map(|archductor| {
+                let ids = self.archductor_target_ids(archductor.id)?;
+                Ok((archductor, ids))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(listed)
+    }
+
     pub fn get_archductor(&self, id: i64) -> Result<Archductor> {
         let (thread_id, watch_paused, created_at, updated_at): (i64, i64, String, String) = self
             .conn
@@ -355,8 +387,14 @@ impl WorkspaceStore {
     /// Remove the Archductor: drop its target list and close its chat. The
     /// chat's history stays in the database, like any closed chat. Nothing it
     /// was watching is touched: its targets are references, not ownership.
+    ///
+    /// The directory is archived before any row is deleted. Deleting frees
+    /// the id for reuse, so a failed archive after it would hand the old
+    /// directory to the next manager, and the delete could not be retried
+    /// (the row is gone). This way a failure leaves the Archductor intact.
     pub fn delete_archductor(&self, id: i64) -> Result<Archductor> {
         let archductor = self.get_archductor(id)?;
+        self.archive_archductor_directory(id)?;
         self.conn.execute(
             "DELETE FROM archductor_targets WHERE archductor_id = ?1",
             [id],
@@ -364,7 +402,6 @@ impl WorkspaceStore {
         self.conn
             .execute("DELETE FROM archductors WHERE id = ?1", [id])?;
         self.close_chat_thread(archductor.thread_id)?;
-        self.archive_archductor_directory(id)?;
         Ok(archductor)
     }
 
@@ -901,6 +938,14 @@ impl WatchState {
             }
             for transition in transitions(&entry.snapshot, &snapshot) {
                 entry.pending.insert(transition.chat.thread_id, transition);
+            }
+            // A rename since a transition queued must reach the digest: the
+            // manager acts on these names.
+            for (thread_id, pending) in entry.pending.iter_mut() {
+                if let Some(current) = snapshot.get(thread_id) {
+                    pending.chat.workspace = current.workspace.clone();
+                    pending.chat.title = current.title.clone();
+                }
             }
             entry.snapshot = snapshot;
             let due = entry
@@ -1587,6 +1632,10 @@ mod tests {
         let old_dir = store.archductor_directory(old.id);
         std::fs::write(old_dir.join("notes.txt"), "secret").unwrap();
         store.delete_archductor(old.id).unwrap();
+        // A normal delete does both halves: the row is gone and the folder
+        // moved aside.
+        assert!(store.get_archductor(old.id).is_err());
+        assert!(!old_dir.exists());
 
         let new = store.create_archductor("New", None).unwrap();
         // The precondition the bug needs: a plain rowid is reused.
@@ -1614,5 +1663,144 @@ mod tests {
             std::fs::read_to_string(archived[0].join("notes.txt")).unwrap(),
             "secret"
         );
+    }
+
+    /// A delete whose archive step fails must leave the Archductor whole —
+    /// its id still taken, so no new manager can claim the folder — and be
+    /// retryable.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_archive_leaves_the_archductor_intact_and_retryable() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_temp, store) = store();
+        let old = store.create_archductor("Old", None).unwrap();
+        let home = store.archductor_home_path();
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if std::fs::write(home.join("probe"), "").is_ok() {
+            // Privileged (root): permissions cannot make the rename fail.
+            std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).unwrap();
+            eprintln!("skipped: running with privileges that ignore directory modes");
+            return;
+        }
+        let failed = store.delete_archductor(old.id);
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(failed.is_err());
+        assert_eq!(store.get_archductor(old.id).unwrap().name, "Old");
+        assert!(store
+            .list_archductors()
+            .unwrap()
+            .iter()
+            .any(|archductor| archductor.id == old.id));
+        assert!(store
+            .archductor_directory(old.id)
+            .join("AGENTS.md")
+            .exists());
+
+        // The retry completes it.
+        store.delete_archductor(old.id).unwrap();
+        assert!(store.get_archductor(old.id).is_err());
+        assert!(!store.archductor_directory(old.id).exists());
+    }
+
+    #[test]
+    fn a_rename_reaches_an_update_that_was_already_queued() {
+        let mut watch = WatchState::default();
+        let ids = BTreeMap::from([(1, vec![(Some(7), None)])]);
+        let before = [captain(false)];
+        watch.observe(
+            &before,
+            &ids,
+            &berlin(&[
+                (1, AgentActivity::Working, 0),
+                (2, AgentActivity::Working, 0),
+            ]),
+            0,
+        );
+        // Sent at once, starting the rate-limit window.
+        let first = watch.observe(
+            &before,
+            &ids,
+            &berlin(&[
+                (1, AgentActivity::Finished, 1),
+                (2, AgentActivity::Working, 0),
+            ]),
+            10,
+        );
+        assert_eq!(first.len(), 1);
+        // Queued inside the window, while the workspace is still "berlin".
+        assert!(watch
+            .observe(
+                &before,
+                &ids,
+                &berlin(&[
+                    (1, AgentActivity::Finished, 1),
+                    (2, AgentActivity::Finished, 1),
+                ]),
+                20
+            )
+            .is_empty());
+        // Renamed before the digest goes out; nothing else changed.
+        let mut renamed = captain(false);
+        renamed.targets = vec![ArchductorTarget::Workspace {
+            workspace: "munich".into(),
+        }];
+        let munich = report(vec![workspace(
+            "munich",
+            vec![
+                session(1, 1, AgentActivity::Finished, 1),
+                session(2, 2, AgentActivity::Finished, 1),
+            ],
+        )]);
+        let out = watch.observe(&[renamed], &ids, &munich, 45);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].message.contains("- munich ·"), "{}", out[0].message);
+        assert!(!out[0].message.contains("berlin"), "{}", out[0].message);
+    }
+
+    #[test]
+    fn archductors_and_their_target_ids_come_from_one_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("archductor.db");
+        let store = WorkspaceStore::open(&db_path).unwrap();
+        let a = store.create_archductor("A", None).unwrap();
+        let b = store.create_archductor("B", None).unwrap();
+        let chat_b = store
+            .create_chat_thread(HOME_WORKSPACE, "claude", "loose", None)
+            .unwrap();
+        // Not watchable targets in real use, but the ids only need to differ.
+        store
+            .conn
+            .execute(
+                "INSERT INTO archductor_targets (archductor_id, workspace_id, thread_id, created_at)
+                 VALUES (?1, NULL, ?2, '0')",
+                params![b.id, chat_b.id],
+            )
+            .unwrap();
+
+        // No cross-wiring in the plain case.
+        let listed = store.list_archductors_with_target_ids().unwrap();
+        assert_eq!(listed.len(), 2);
+        for (archductor, ids) in &listed {
+            assert_eq!(ids, &store.archductor_target_ids(archductor.id).unwrap());
+        }
+
+        // Another connection rewrites A's targets between the two reads.
+        let other = WorkspaceStore::open(&db_path).unwrap();
+        let listed = store
+            .list_archductors_with_target_ids_between(&mut || {
+                other
+                    .conn
+                    .execute(
+                        "INSERT INTO archductor_targets (archductor_id, workspace_id, thread_id, created_at)
+                         VALUES (?1, NULL, ?2, '0')",
+                        params![a.id, chat_b.id],
+                    )
+                    .unwrap();
+            })
+            .unwrap();
+        let ids_of_a = &listed.iter().find(|(x, _)| x.id == a.id).unwrap().1;
+        // The ids match what was listed, not the write that landed after.
+        assert!(ids_of_a.is_empty(), "{ids_of_a:?}");
+        assert_eq!(store.archductor_target_ids(a.id).unwrap().len(), 1);
     }
 }

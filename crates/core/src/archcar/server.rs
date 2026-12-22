@@ -4958,7 +4958,19 @@ fn sweep_archductor_targets(
 ) -> Result<()> {
     let db_path = state.lock().unwrap().db_path.clone();
     let store = WorkspaceStore::open_app(&db_path)?;
-    let archductors = store.list_archductors()?;
+    // One snapshot for the resolved targets and their raw ids, so the ids
+    // `observe` compares always belong to the targets it watches.
+    let (archductors, target_ids): (
+        Vec<crate::archductors::Archductor>,
+        std::collections::BTreeMap<i64, Vec<crate::archductors::TargetId>>,
+    ) = store
+        .list_archductors_with_target_ids()?
+        .into_iter()
+        .map(|(archductor, ids)| {
+            let id = archductor.id;
+            (archductor, (id, ids))
+        })
+        .unzip();
     if archductors.is_empty() {
         *watch = crate::archductors::WatchState::default();
         return Ok(());
@@ -4978,11 +4990,6 @@ fn sweep_archductor_targets(
             }
         }
     }
-    let target_ids: std::collections::BTreeMap<i64, Vec<crate::archductors::TargetId>> =
-        archductors
-            .iter()
-            .map(|a| Ok::<_, anyhow::Error>((a.id, store.archductor_target_ids(a.id)?)))
-            .collect::<Result<_>>()?;
     let now_ms = crate::agent_status::now_ms();
     let git_facts = state.lock().unwrap().git_facts.clone();
     let mut probe = |process: &crate::workspace::ProcessRecord| probe_live_session(state, process);
