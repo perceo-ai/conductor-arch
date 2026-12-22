@@ -1195,6 +1195,13 @@ export const actions = {
   async renameWorkspace(workspace: string, newName: string): Promise<void> {
     logAction("rename_workspace", { workspace, newName });
     ensureOk(await send({ type: "rename_workspace", workspace, new_name: newName }));
+    // Carry the remembered layout across with the tab (the daemon's rename
+    // event does this too, for a rename made from another client). It has to
+    // move before the nav change: nav.renameWorkspace() fires the focused-pane
+    // workspace effect synchronously, and that effect resolves the layout to
+    // show by looking up newName's record — missing, it falls through to the
+    // default and the visible layout changes.
+    prefsStore.renameWorkspacePreset(nav.tabRealm(), workspace, newName);
     // Before the refresh: once the inventory stops listing the old name, the
     // tab pruning would close the tab as missing and there would be nothing
     // left to rename.

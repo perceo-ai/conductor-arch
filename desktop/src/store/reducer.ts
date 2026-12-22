@@ -11,6 +11,7 @@ import { chatStore } from "./chat";
 import { terminalStore } from "./terminal";
 import { interactionsStore } from "./interactions";
 import { nav } from "./nav";
+import { prefsStore } from "./prefs";
 import { workspacesStore } from "./workspaces";
 import { threadsStore } from "./threads";
 import { intelStore } from "./intel";
@@ -466,6 +467,11 @@ export function applyEvent(event: ArchcarEvent) {
       // name, so re-point selection before reloading or the open workspace goes
       // blank.
       const e = event as { old_name: string; new_name: string };
+      // The remembered layout is keyed by workspace name, so it has to follow
+      // a rename or the workspace reopens on the default. Same ordering as
+      // actions.renameWorkspace: move it before the nav change, whose
+      // focused-pane effect looks up the new name's layout synchronously.
+      prefsStore.renameWorkspacePreset(nav.tabRealm(), e.old_name, e.new_name);
       nav.renameWorkspace(e.old_name, e.new_name);
       requestInventoryRefresh();
       break;

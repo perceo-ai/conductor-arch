@@ -33,6 +33,14 @@ function record(id: string, name: string, layout: unknown, hidden: unknown = [])
   };
 }
 
+/**
+ * The realm the store reads (nav.tabRealm()). Nothing assigns one in these
+ * tests, so it stays nav's UNASSIGNED_REALM placeholder. A literal, not an
+ * import: a static import of ./nav would load a Solid instance outside the
+ * per-test module reset.
+ */
+const REALM = "__unassigned__";
+
 async function codeLayout() {
   const { builtinPreset } = await import("@/lib/layoutPresets");
   return builtinPreset("code")!.layout;
@@ -67,16 +75,16 @@ describe("layoutPresetsStore", () => {
     vi.restoreAllMocks();
   });
 
-  it("loads built-ins first, sanitizes remote users, and restores the local active id", async () => {
+  it("loads built-ins first, sanitizes remote users, and restores the workspace's preset", async () => {
     const unknown = vi.spyOn(console, "warn").mockImplementation(() => {});
     const layout = await codeLayout();
     leafHolding(layout, "summary").panels.push("future-panel");
     responses([record("custom-two", "Zeta", layout), record("code", "Server Code", layout)]);
     const { prefsStore } = await import("./prefs");
-    prefsStore.setActivePresetId("custom-two");
+    prefsStore.setWorkspacePreset(REALM, "alpha", "custom-two");
     const { layoutPresetsStore } = await import("./layoutPresets");
 
-    await layoutPresetsStore.load("demo");
+    await layoutPresetsStore.load("demo", "alpha");
 
     expect(layoutPresetsStore.presets().map((preset) => preset.name)).toEqual([
       "Code",
@@ -93,22 +101,77 @@ describe("layoutPresetsStore", () => {
   it("falls back once for invalid JSON and chooses project default before Code", async () => {
     responses([record("broken", "Broken", "{"), record("custom-default", "Default", await codeLayout())], "custom-default");
     const { prefsStore } = await import("./prefs");
-    prefsStore.setActivePresetId("missing-on-daemon");
+    prefsStore.setWorkspacePreset(REALM, "alpha", "missing-on-daemon");
     const { toastsStore } = await import("./toasts");
     const error = vi.spyOn(toastsStore, "error");
     const { layoutPresetsStore } = await import("./layoutPresets");
 
-    await layoutPresetsStore.load("demo");
+    await layoutPresetsStore.load("demo", "alpha");
 
     expect(layoutPresetsStore.activeId()).toBe("custom-default");
     expect(error).toHaveBeenCalledOnce();
     expect(layoutPresetsStore.presets().find((preset) => preset.id === "broken")?.layout)
       .toEqual((await import("@/lib/layoutPresets")).builtinPreset("code")!.layout);
 
-    prefsStore.setActivePresetId("still-missing");
+    prefsStore.setWorkspacePreset(REALM, "beta", "still-missing");
     responses([], "also-missing");
-    await layoutPresetsStore.load("demo");
+    await layoutPresetsStore.load("demo", "beta");
     expect(layoutPresetsStore.activeId()).toBe("code");
+  });
+
+  it("opens an unseen workspace on the default layout, not the last one used", async () => {
+    // The whole point of per-workspace memory: a workspace nobody has opened
+    // gets the project default, even though another workspace was just left on
+    // something else. Before this, the single global active id leaked across.
+    responses([record("custom-default", "Default", await codeLayout())], "custom-default");
+    const { prefsStore } = await import("./prefs");
+    const { layoutPresetsStore } = await import("./layoutPresets");
+
+    await layoutPresetsStore.load("demo", "alpha");
+    expect(layoutPresetsStore.activeId()).toBe("custom-default");
+
+    // alpha moves to Review and is remembered there; beta has no record.
+    expect(layoutPresetsStore.select("review")).toBe(true);
+    expect(prefsStore.workspacePreset(REALM, "alpha")).toBe("review");
+
+    layoutPresetsStore.applyForWorkspace("beta");
+    expect(layoutPresetsStore.activeId()).toBe("custom-default");
+    expect(prefsStore.workspacePreset(REALM, "beta")).toBe("custom-default");
+
+    // …and going back to alpha restores Review.
+    layoutPresetsStore.applyForWorkspace("alpha");
+    expect(layoutPresetsStore.activeId()).toBe("review");
+  });
+
+  it("falls back to the default when a workspace's remembered preset is gone", async () => {
+    responses([record("custom-default", "Default", await codeLayout())], "custom-default");
+    const { prefsStore } = await import("./prefs");
+    prefsStore.setWorkspacePreset(REALM, "alpha", "deleted-on-daemon");
+    const { layoutPresetsStore } = await import("./layoutPresets");
+
+    await layoutPresetsStore.load("demo", "alpha");
+
+    expect(layoutPresetsStore.activeId()).toBe("custom-default");
+    expect(prefsStore.workspacePreset(REALM, "alpha")).toBe("custom-default");
+  });
+
+  it("records the fork a layout edit creates against the workspace on screen", async () => {
+    // Editing a built-in forks it into a new preset. Without recording that
+    // fork, reopening the workspace would restore the built-in it came from
+    // and the edit would look lost.
+    vi.useFakeTimers();
+    responses([]);
+    const { prefsStore } = await import("./prefs");
+    const { layoutStore } = await import("./layout");
+    const { layoutPresetsStore } = await import("./layoutPresets");
+    await layoutPresetsStore.load("demo", "alpha");
+    expect(layoutPresetsStore.activeId()).toBe("code");
+
+    layoutStore.removePanel("summary");
+    const forked = layoutStore.activePreset().id;
+
+    expect(forked).not.toBe("code");
+    expect(prefsStore.workspacePreset(REALM, "alpha")).toBe(forked);
   });
 
   it("warns when a stored layout was silently replaced, not just when its JSON is unparseable", async () => {
@@ -271,5 +334,186 @@ describe("layoutPresetsStore", () => {
     expect(await layoutPresetsStore.rename("Team layout 2")).toBe(true);
     expect(layoutPresetsStore.activePreset()).toMatchObject({ id: copyId, name: "Team layout 2" });
     expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("resolves a late load against the workspace on screen, not the one it was issued for", async () => {
+    // Opening beta while alpha's presets are still loading: applyForWorkspace
+    // is a no-op until loaded, so it all rests on that in-flight load. It used
+    // to apply alpha's preset and save it as beta's remembered choice.
+    responses([record("custom-alpha", "Alpha", await codeLayout())], "custom-default");
+    const list = send.getMockImplementation()!;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    send.mockImplementation(async (request) => {
+      await gate;
+      return list(request);
+    });
+    const { prefsStore } = await import("./prefs");
+    prefsStore.setWorkspacePreset(REALM, "alpha", "custom-alpha");
+    prefsStore.setWorkspacePreset(REALM, "beta", "review");
+    const { layoutPresetsStore } = await import("./layoutPresets");
+
+    const loading = layoutPresetsStore.load("demo", "alpha");
+    layoutPresetsStore.applyForWorkspace("beta");
+    release();
+    await loading;
+
+    expect(layoutPresetsStore.activeId()).toBe("review");
+    expect(prefsStore.workspacePreset(REALM, "beta")).toBe("review");
+    expect(prefsStore.workspacePreset(REALM, "alpha")).toBe("custom-alpha");
+  });
+
+  it("lets the newest load win when an older one replies after it", async () => {
+    // Two repositories loaded back to back, the first answering last: its
+    // reply must not put back its own project default over the newer one's.
+    const layout = await codeLayout();
+    const gates: Array<() => void> = [];
+    send.mockImplementation(async (request) => {
+      if (request.type === "list_layout_presets") {
+        return { type: "layout_presets", presets: [record("custom-default", "Default", layout)] };
+      }
+      if (request.type === "get_settings") {
+        await new Promise<void>((resolve) => gates.push(resolve));
+        const preset = request.repository === "old" ? "wide" : "custom-default";
+        return {
+          type: "settings",
+          scope: request.repository ?? "global",
+          toml: `[customization.view]\ndefault_layout_preset = "${preset}"\n`,
+        };
+      }
+      return { type: "ack" };
+    });
+    const { layoutPresetsStore } = await import("./layoutPresets");
+
+    const older = layoutPresetsStore.load("old", "alpha");
+    const newer = layoutPresetsStore.load("new", "alpha");
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    gates[1]();
+    await newer;
+    gates[0]();
+    await older;
+
+    expect(layoutPresetsStore.projectDefaultId()).toBe("custom-default");
+    expect(layoutPresetsStore.activeId()).toBe("custom-default");
+  });
+
+  it("opens on a layout picked before startup learned the daemon's realm", async () => {
+    // Every other test here stays on the placeholder realm, so none of them
+    // sees the correction. A choice recorded under the placeholder has to
+    // follow it to the real realm, or it is never read again.
+    responses([record("custom-alpha", "Alpha", await codeLayout())]);
+    const { nav, UNASSIGNED_REALM } = await import("./nav");
+    const { prefsStore } = await import("./prefs");
+    const { layoutPresetsStore } = await import("./layoutPresets");
+    prefsStore.setWorkspacePreset(UNASSIGNED_REALM, "alpha", "custom-alpha");
+
+    nav.setTabRealm("local");
+
+    expect(prefsStore.workspacePreset("local", "alpha")).toBe("custom-alpha");
+    expect(prefsStore.workspacePreset(UNASSIGNED_REALM, "alpha")).toBeUndefined();
+    await layoutPresetsStore.load("demo", "alpha");
+    expect(layoutPresetsStore.activeId()).toBe("custom-alpha");
+  });
+
+  it("holds workspace switches while another repository's defaults are loading", async () => {
+    // After a first load for repository A, loading B kept loaded() true. A
+    // switch to another of B's workspaces in that window resolved against A's
+    // project default and saved it as that workspace's choice, which then
+    // beat B's real default when B's reply landed.
+    const layout = await codeLayout();
+    let releaseB!: () => void;
+    const gateB = new Promise<void>((resolve) => (releaseB = resolve));
+    send.mockImplementation(async (request) => {
+      if (request.type === "list_layout_presets") {
+        return { type: "layout_presets", presets: [record("custom-b", "B default", layout)] };
+      }
+      if (request.type === "get_settings") {
+        if (request.repository === "b") await gateB;
+        const preset = request.repository === "a" ? "wide" : "custom-b";
+        return {
+          type: "settings",
+          scope: request.repository ?? "global",
+          toml: `[customization.view]\ndefault_layout_preset = "${preset}"\n`,
+        };
+      }
+      return { type: "ack" };
+    });
+    const { prefsStore } = await import("./prefs");
+    const { layoutPresetsStore } = await import("./layoutPresets");
+    await layoutPresetsStore.load("a", "x");
+    expect(layoutPresetsStore.activeId()).toBe("wide");
+
+    const loadingB = layoutPresetsStore.load("b", "y");
+    layoutPresetsStore.applyForWorkspace("z");
+
+    // B's defaults are not known yet: nothing may be recorded for z.
+    expect(layoutPresetsStore.loaded()).toBe(false);
+    expect(prefsStore.workspacePreset(REALM, "z")).toBeUndefined();
+    expect(layoutPresetsStore.activeId()).toBe("wide");
+
+    releaseB();
+    await loadingB;
+
+    expect(layoutPresetsStore.loaded()).toBe(true);
+    expect(layoutPresetsStore.activeId()).toBe("custom-b");
+    expect(prefsStore.workspacePreset(REALM, "z")).toBe("custom-b");
+  });
+
+  describe("layout picks made before the daemon's realm is known", () => {
+    /**
+     * Shared localStorage across a simulated relaunch. Picks recorded under
+     * the placeholder realm must not outlive the session: on the next launch
+     * the correction would re-home them into whichever daemon is active then.
+     */
+    function stubStorage() {
+      const storage = new Map<string, string>();
+      vi.stubGlobal("localStorage", {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => void storage.set(key, value),
+        removeItem: (key: string) => void storage.delete(key),
+      });
+      return storage;
+    }
+
+    async function launch() {
+      vi.resetModules();
+      const { nav, UNASSIGNED_REALM } = await import("./nav");
+      const { prefsStore } = await import("./prefs");
+      // Registers the realm-correction wiring.
+      await import("./layoutPresets");
+      return { nav, UNASSIGNED_REALM, prefsStore };
+    }
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("do not survive a declared switch and a relaunch to clobber the other daemon's choice", async () => {
+      stubStorage();
+      const first = await launch();
+      first.prefsStore.setWorkspacePreset(first.UNASSIGNED_REALM, "alpha", "review");
+      // Declared switch to client B: deliberately no correction/migration.
+      first.nav.deferTabRestore({ daemonSwitch: true });
+      first.nav.restoreWorkspacePanes("client:b", () => true);
+      first.prefsStore.setWorkspacePreset("client:b", "alpha", "wide");
+
+      // Relaunch with client B active from the start.
+      const second = await launch();
+      second.nav.setTabRealm("client:b");
+
+      expect(second.prefsStore.workspacePreset("client:b", "alpha")).toBe("wide");
+    });
+
+    it("still move to the real realm when startup corrects it in the same session", async () => {
+      stubStorage();
+      const first = await launch();
+      first.prefsStore.setWorkspacePreset(first.UNASSIGNED_REALM, "alpha", "review");
+
+      first.nav.setTabRealm("local");
+
+      expect(first.prefsStore.workspacePreset("local", "alpha")).toBe("review");
+      // …and, now under a real realm, it is persisted like any other pick.
+      const second = await launch();
+      expect(second.prefsStore.workspacePreset("local", "alpha")).toBe("review");
+      expect(second.prefsStore.workspacePreset(second.UNASSIGNED_REALM, "alpha")).toBeUndefined();
+    });
   });
 });

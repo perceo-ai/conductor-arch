@@ -1,4 +1,4 @@
-import { createStore } from "solid-js/store";
+import { createStore, reconcile } from "solid-js/store";
 import { CHAT_PROVIDERS, MODELS, firstModel, providerForModel } from "@/lib/models";
 
 // Renderer-local user preferences, persisted to localStorage. Kept out of the
@@ -7,6 +7,33 @@ import { CHAT_PROVIDERS, MODELS, firstModel, providerForModel } from "@/lib/mode
 // round-trip through the daemon.
 
 const KEY = "archductor.prefs.v1";
+
+/** `presetByWorkspace` key: scoped by daemon realm, not workspace name alone —
+ *  two daemons can each have a workspace named `alpha` with independent
+ *  layout choices, same as the tab/draft persistence already scoped by
+ *  nav.tabRealm(). The realm is passed in rather than read from nav so this
+ *  file stays free of store imports. */
+function presetKey(realm: string, workspace: string): string {
+  return `${realm}:${workspace}`;
+}
+
+/**
+ * nav's UNASSIGNED_REALM, as a literal for the same no-store-imports reason as
+ * presetKey. A pick recorded under it is provisional: startup either corrects
+ * it to the real realm in this session (migratePresetRealm) or a declared
+ * switch leaves it behind. So it is never persisted, like the in-memory draft
+ * stashes. Persisted, a leftover would be re-homed by the *next* launch's
+ * correction into whichever daemon is active then, overwriting that daemon's
+ * own choice for a workspace of the same name.
+ */
+const PROVISIONAL_REALM = "__unassigned__";
+const PROVISIONAL_PREFIX = `${PROVISIONAL_REALM}:`;
+
+function withoutProvisional(presets: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(presets).filter(([key]) => !key.startsWith(PROVISIONAL_PREFIX)),
+  );
+}
 
 export type ThemeMode = "dark" | "light";
 export type Accent = "amber" | "blue" | "green" | "rose";
@@ -31,7 +58,6 @@ export interface Prefs {
   density: Density;
   // Persisted layout state so the app restores where you left off.
   sidebarCollapsed: boolean;
-  activePresetId: string;
   // Machine-local keyboard overrides, e.g. "palette=ctrl+p; focus=ctrl+j".
   keybindings: string;
   /**
@@ -40,6 +66,15 @@ export interface Prefs {
    * two people pointed at the same daemon should be able to pin differently.
    */
   pinnedWorkspaces: string[];
+  /**
+   * The layout preset each workspace was last seen on, keyed by
+   * `realm:workspace` (see presetKey) — a workspace name only means something
+   * on the daemon it came from. Opening a workspace restores its entry; a workspace with no entry
+   * opens on the default layout (the project default, else Code). Machine-local
+   * like the rest of this file: layouts themselves are shared through the
+   * daemon, but which one you happen to be looking at is per client.
+   */
+  presetByWorkspace: Record<string, string>;
   /** Play a sound when a chat (main agent and every subagent) stops generating. */
   turnSound: boolean;
   /** …except for the chat on screen while the window is focused. */
@@ -53,9 +88,9 @@ const DEFAULTS: Prefs = {
   accent: "amber",
   density: "cozy",
   sidebarCollapsed: false,
-  activePresetId: "code",
   keybindings: "",
   pinnedWorkspaces: [],
+  presetByWorkspace: {},
   turnSound: true,
   turnSoundSuppressWhenViewing: false,
 };
@@ -65,12 +100,27 @@ function persistedPrefs(prefs: Prefs) {
     defaultProvider: prefs.defaultProvider,
     defaultModel: prefs.defaultModel,
     sidebarCollapsed: prefs.sidebarCollapsed,
-    activePresetId: prefs.activePresetId,
     keybindings: prefs.keybindings,
     pinnedWorkspaces: prefs.pinnedWorkspaces,
+    presetByWorkspace: withoutProvisional(prefs.presetByWorkspace),
     turnSound: prefs.turnSound,
     turnSoundSuppressWhenViewing: prefs.turnSoundSuppressWhenViewing,
   };
+}
+
+/**
+ * Entries written before per-daemon scoping are keyed by bare workspace name.
+ * Workspace names can never contain ':' (validate_workspace_name in
+ * crates/core/src/workspace.rs), so an unscoped key is unambiguous. Assume it
+ * was chosen on this machine's local daemon — the common case — rather than
+ * silently losing every remembered layout on upgrade.
+ */
+function migratePresetByWorkspace(raw: Record<string, string>): Record<string, string> {
+  const migrated: Record<string, string> = {};
+  for (const [key, presetId] of Object.entries(raw)) {
+    migrated[key.includes(":") ? key : presetKey("local", key)] = presetId;
+  }
+  return migrated;
 }
 
 function load(): Prefs {
@@ -81,6 +131,9 @@ function load(): Prefs {
       ...DEFAULTS,
       ...parsed,
     };
+    // Dropping provisional keys on read too covers anything an older build
+    // wrote before they stopped being persisted.
+    merged.presetByWorkspace = withoutProvisional(migratePresetByWorkspace(merged.presetByWorkspace));
     // Drop only the stale model/provider if the model list changed between
     // versions; keep appearance prefs intact.
     if (!MODELS[merged.defaultProvider]?.includes(merged.defaultModel)) {
@@ -152,8 +205,62 @@ export const prefsStore = {
     persist();
   },
 
-  setActivePresetId(activePresetId: string) {
-    setState("activePresetId", activePresetId);
+  /** The layout preset `workspace` on daemon `realm` was last seen on, if any. */
+  workspacePreset(realm: string, workspace: string): string | undefined {
+    return state.presetByWorkspace[presetKey(realm, workspace)];
+  },
+
+  setWorkspacePreset(realm: string, workspace: string, presetId: string) {
+    const key = presetKey(realm, workspace);
+    if (state.presetByWorkspace[key] === presetId) return;
+    setState("presetByWorkspace", { ...state.presetByWorkspace, [key]: presetId });
+    persist();
+  },
+
+  /**
+   * Follow a workspace rename on daemon `realm`. The map is keyed by name, so
+   * without this the renamed workspace would open on the default layout and
+   * the old key would linger for a workspace that no longer exists.
+   */
+  renameWorkspacePreset(realm: string, from: string, to: string) {
+    const fromKey = presetKey(realm, from);
+    if (!(fromKey in state.presetByWorkspace)) return;
+    const { [fromKey]: presetId, ...rest } = state.presetByWorkspace;
+    // `reconcile`, not a plain object: passing an object to a store setter
+    // *merges* its keys, so the old workspace's entry would survive the rename
+    // and linger for a workspace that no longer exists.
+    setState("presetByWorkspace", reconcile({ ...rest, [presetKey(realm, to)]: presetId }));
+    persist();
+  },
+
+  /**
+   * Re-home every entry recorded under realm `from` to realm `to`: the
+   * presetByWorkspace counterpart of composerDrafts/editorDraftStash
+   * migrateRealm, for a layout picked before startup learned the daemon's
+   * identity. Not called from nav.ts directly (that would import prefs into
+   * nav — see nav.onRealmCorrection); layoutPresets.ts, which imports both,
+   * wires it up.
+   */
+  migratePresetRealm(from: string, to: string) {
+    if (from === to) return;
+    const prefix = `${from}:`;
+    let moved = false;
+    const next: Record<string, string> = {};
+    for (const [key, presetId] of Object.entries(state.presetByWorkspace)) {
+      if (!key.startsWith(prefix)) {
+        // Kept unless a moved entry already claimed its key below.
+        if (!(key in next)) next[key] = presetId;
+        continue;
+      }
+      // The placeholder's entry wins over one already under `to`: it is the
+      // choice made this session, the same as the draft migrations.
+      next[`${to}:${key.slice(prefix.length)}`] = presetId;
+      moved = true;
+    }
+    if (!moved) return;
+    // `reconcile` for the same reason as renameWorkspacePreset: a plain object
+    // would be merged, leaving the placeholder keys behind.
+    setState("presetByWorkspace", reconcile(next));
     persist();
   },
 

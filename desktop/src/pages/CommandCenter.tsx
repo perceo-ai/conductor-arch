@@ -113,8 +113,21 @@ export default function CommandCenter(props: { workspace: string }) {
         if (!repository) return;
         if (layoutPresetsStore.loaded() && layoutPresetsStore.lastRepository() === repository) return;
         void layoutPresetsStore
-          .load(repository)
+          .load(repository, props.workspace)
           .catch((error) => toastsStore.error(`Could not load layouts: ${(error as Error).message}`));
+      },
+    ),
+  );
+
+  // A workspace opens on the layout it was last seen on; one that has never
+  // been seen opens on the default. Keyed on the focused pane's workspace for
+  // the same reason as the preset load above: the layout is shared between
+  // panes, so only the focused one gets to decide which workspace it is for.
+  createEffect(
+    on(
+      () => (pane.focused() ? props.workspace : undefined),
+      (workspace) => {
+        if (workspace) layoutPresetsStore.applyForWorkspace(workspace);
       },
     ),
   );
