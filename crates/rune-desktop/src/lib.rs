@@ -5,6 +5,8 @@
 //! - [`state`] is the one state tree and [`update`] the one place it changes.
 //! - [`daemon`] is the only way to talk to archcar.
 //! - [`screens`] holds one folder per screen, listed once in its registry.
+//! - [`os`] is everything asked of the computer the app runs on: the window,
+//!   links, files, editors, `git` and `gh`, the log.
 //! - [`shell`] is the window frame: the sidebar, the toolbar, the keys.
 //! - [`ui`] holds shared components, [`theme`] every design token and
 //!   [`strings`] every word a person reads.
@@ -13,6 +15,7 @@
 pub mod app;
 pub mod daemon;
 pub mod domain;
+pub mod os;
 pub mod screens;
 pub mod settings;
 pub mod shell;

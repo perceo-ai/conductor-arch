@@ -150,8 +150,6 @@ pub mod os {
     }
 }
 
-/// The connection to the daemon.
-
 /// The connection to a machine's background service.
 ///
 /// One word per thing: the computer in front of the person is "this

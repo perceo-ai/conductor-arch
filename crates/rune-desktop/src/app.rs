@@ -6,11 +6,12 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use archductor_core::paths::AppPaths;
-use rune::{App, AppSpec, Chrome, Tx, WindowHandle};
+use rune::{App, AppSpec, Chrome, Titlebar, Tx, WindowHandle};
 
 use crate::daemon::fake::FakeDaemon;
 use crate::daemon::live::LiveTransport;
 use crate::daemon::{Bounded, Daemon, Execution, Limits, Transport, events};
+use crate::os::{self, Category, Os, Platform, WindowControls};
 use crate::settings::PrefsStore;
 use crate::state::{AppState, Route};
 use crate::testing::fixtures;
@@ -23,19 +24,22 @@ pub struct Launch {
     pub transport: Arc<dyn Transport>,
     pub execution: Execution,
     pub prefs: PrefsStore,
+    pub os: Os,
 }
 
 impl Launch {
     /// The real daemon and the person's real preferences.
     #[must_use]
     pub fn live() -> Self {
+        let paths = AppPaths::from_env();
         Self {
             transport: Arc::new(Bounded::new(
                 Arc::new(LiveTransport::from_env()),
                 Limits::LIVE.request_timeout,
             )),
             execution: Execution::Threaded,
-            prefs: PrefsStore::for_paths(&AppPaths::from_env()),
+            prefs: PrefsStore::for_paths(&paths),
+            os: Os::system(&paths),
         }
     }
 
@@ -46,6 +50,7 @@ impl Launch {
             transport: Arc::new(daemon.clone()),
             execution: Execution::Inline,
             prefs: PrefsStore::Memory,
+            os: Os::scripted(),
         }
     }
 }
@@ -89,11 +94,26 @@ pub fn build(launch: Launch) -> App<AppState> {
             traffic_lights: Some(size::TRAFFIC_LIGHTS),
             drag_regions: true,
         })
+        // A panic in a view or handler drops that update, not the window.
+        // `os::crash` logs it.
+        .recover_panics(true)
         .on_quit(|state: &mut AppState, _: &mut Tx| save_prefs(state));
+    let app = match Platform::CURRENT.window_controls() {
+        // macOS keeps its traffic lights, placed by `chrome` above.
+        WindowControls::Native => app,
+        // Windows and Linux get no native title bar: the toolbar is the
+        // title bar and `shell::caption` draws the buttons. `own_frame` asks
+        // for the same on X11 and KDE, which would otherwise keep theirs.
+        WindowControls::Drawn => app.titlebar(
+            Titlebar::new(size::TITLEBAR)
+                .controls(false)
+                .own_frame(true),
+        ),
+    };
     let ui = app.handle();
     app.init(move || {
         let daemon = Daemon::new(launch.transport, ui, launch.execution);
-        let mut state = AppState::new(daemon, launch.prefs);
+        let mut state = AppState::new(daemon, launch.prefs, launch.os);
         update(&mut state, Msg::Refresh);
         state
     })
@@ -108,6 +128,14 @@ pub fn run() -> ExitCode {
     } else {
         Launch::live()
     };
+    let log = launch.os.log.clone();
+    if !rune::is_headless() {
+        os::crash::install(log.clone());
+        log.write(
+            Category::App,
+            concat!("started ", env!("CARGO_PKG_VERSION")),
+        );
+    }
     let app = build(launch);
     let ui = app.handle();
     let outcome = app
@@ -120,8 +148,15 @@ pub fn run() -> ExitCode {
         })
         .try_run();
     match outcome {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => {
+            log.write(Category::App, "stopped");
+            ExitCode::SUCCESS
+        }
         Err(reason) => {
+            log.write(
+                Category::Error,
+                &format!("the window did not open: {reason}"),
+            );
             // The window never opened, so stderr is the only place left.
             let _ = writeln!(std::io::stderr(), "{}: {reason}", strings::APP_NAME);
             ExitCode::FAILURE

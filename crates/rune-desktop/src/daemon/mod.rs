@@ -34,6 +34,7 @@ mod transport;
 pub use address::{AddressError, MachineAddress};
 pub use bounded::Bounded;
 pub use error::{DaemonError, SshFailure};
+pub(crate) use handle::spawn_or_run;
 pub use handle::{Daemon, Execution};
 pub use identity::{DaemonId, Epoch, Selection};
 pub use limits::Limits;

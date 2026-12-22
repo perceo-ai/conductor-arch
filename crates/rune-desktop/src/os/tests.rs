@@ -11,6 +11,7 @@ use super::links::FileLink;
 use super::open::{self, LocalAction, Opener, PathKind};
 use super::window::{self, FolderChoice};
 use super::{Platform, github};
+use crate::daemon::DaemonId;
 use crate::strings;
 use crate::testing::{FakeDaemon, Harness, fixtures};
 
@@ -24,7 +25,7 @@ fn on(platform: Platform) -> Harness {
 
 fn remote() -> Harness {
     let daemon = FakeDaemon::with_inventory(fixtures::inventory());
-    daemon.set_remote(Some(REMOTE));
+    daemon.set_identity(DaemonId::Saved(REMOTE.to_owned()));
     Harness::builder().daemon(daemon).start()
 }
 
