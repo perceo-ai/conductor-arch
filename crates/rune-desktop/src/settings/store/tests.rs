@@ -221,6 +221,16 @@ fn saving_now_wins_over_a_change_still_waiting() {
 }
 
 #[test]
+fn a_write_that_reaches_the_disk_late_does_not_undo_a_newer_one() {
+    // The timer took its document, a newer one was saved, and only then did
+    // the timer get to the disk.
+    let path = scratch("late-write");
+    let store = PrefsStore::file_without_timer(path.clone());
+    assert!(store.write_out_of_turn(&changed_everywhere()).is_none());
+    assert_eq!(PrefsStore::file(path).load().prefs, DevicePrefs::default());
+}
+
+#[test]
 fn the_real_timer_writes_without_being_asked_again() {
     let path = scratch("timer");
     let store = PrefsStore::file(path.clone());

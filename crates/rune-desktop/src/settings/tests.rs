@@ -170,28 +170,94 @@ fn a_pin_belongs_to_the_daemon_it_was_made_on() {
     );
 }
 
+fn delete(daemon: &FakeDaemon, name: &str) {
+    daemon.update_inventory(|inventory| {
+        inventory
+            .workspaces
+            .retain(|workspace| workspace.name != name);
+    });
+}
+
+/// The daemon gives a freed id to the next workspace it makes.
+fn create_with_the_id_of_daemon_logs(daemon: &FakeDaemon, name: &str) {
+    daemon.update_inventory(|inventory| {
+        inventory
+            .workspaces
+            .push(fixtures::workspace(DAEMON_LOGS.0, name, "conductor"));
+    });
+}
+
 #[test]
-fn a_deleted_workspace_is_forgotten_so_its_id_can_be_reused() {
+fn a_new_workspace_with_a_deleted_ones_id_does_not_inherit() {
     let daemon = FakeDaemon::with_inventory(fixtures::inventory());
     let mut app = Harness::builder().daemon(daemon.clone()).start();
     app.change(remember_daemon_logs);
 
-    daemon.update_inventory(|inventory| {
-        inventory
-            .workspaces
-            .retain(|workspace| workspace.name != "daemon-logs");
-    });
+    delete(&daemon, "daemon-logs");
     app.emit(ArchcarEvent::ArchductorsChanged {});
-    assert!(local(&app).is_empty());
+    create_with_the_id_of_daemon_logs(&daemon, "brand-new");
+    app.emit(ArchcarEvent::ArchductorsChanged {});
 
-    // The daemon gives the freed id to the next workspace it makes.
-    daemon.update_inventory(|inventory| {
-        inventory
-            .workspaces
-            .push(fixtures::workspace(DAEMON_LOGS.0, "brand-new", "conductor"));
-    });
-    app.emit(ArchcarEvent::ArchductorsChanged {});
     assert!(app.has("workspace-brand-new"));
+    assert!(local(&app).is_empty());
+    assert!(leads_the_sidebar(&app, fixtures::FIRST_WORKSPACE));
+}
+
+#[test]
+fn the_same_holds_when_it_happened_while_the_app_was_closed() {
+    let path = scratch("reuse-closed");
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    let mut app = app_on(&path, &daemon);
+    app.change(remember_daemon_logs);
+    quit(app);
+
+    delete(&daemon, "daemon-logs");
+    create_with_the_id_of_daemon_logs(&daemon, "brand-new");
+
+    let app = app_on(&path, &daemon);
+    assert!(app.has("workspace-brand-new"));
+    assert!(local(&app).is_empty());
+    assert!(leads_the_sidebar(&app, fixtures::FIRST_WORKSPACE));
+}
+
+#[test]
+fn a_delete_that_fails_costs_nothing() {
+    // The daemon hides a workspace while deleting it and lists it again when
+    // the delete fails.
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    let mut app = Harness::builder().daemon(daemon.clone()).start();
+    app.change(remember_daemon_logs);
+    let hidden = fixtures::inventory();
+
+    delete(&daemon, "daemon-logs");
+    app.emit(ArchcarEvent::ArchductorsChanged {});
+    assert!(!app.has("workspace-daemon-logs"));
+    assert_daemon_logs_remembered(&app);
+
+    daemon.set_inventory(hidden);
+    app.emit(ArchcarEvent::ArchductorsChanged {});
+    assert_daemon_logs_remembered(&app);
+    assert!(leads_the_sidebar(&app, "daemon-logs"));
+}
+
+#[test]
+fn another_daemon_behind_the_same_connection_starts_clean() {
+    let path = scratch("replaced");
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    daemon.set_self_id(Some("first"));
+    let mut app = app_on(&path, &daemon);
+    app.change(remember_daemon_logs);
+    quit(app);
+
+    let app = app_on(&path, &daemon);
+    assert_daemon_logs_remembered(&app);
+    quit(app);
+
+    // The connection now reaches a daemon with other data. Its workspace 3
+    // is not the one that was pinned, whatever it is called.
+    daemon.set_self_id(Some("second"));
+    let app = app_on(&path, &daemon);
+    assert!(local(&app).is_empty());
     assert!(leads_the_sidebar(&app, fixtures::FIRST_WORKSPACE));
 }
 

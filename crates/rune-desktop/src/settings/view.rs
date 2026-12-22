@@ -4,6 +4,15 @@
 //! Everything here is keyed by the daemon's ids, so it follows a workspace
 //! through a rename, and it is held per [`DaemonId`], so two daemons that
 //! each have a workspace 7 do not share a pin.
+//!
+//! An id is only as good as the thing behind it. The daemon may hand a
+//! deleted workspace's id to the next one it creates, and a saved connection
+//! may be pointed at another computer. `reconcile` checks both against every
+//! current inventory read; see [`Sighting`].
+
+mod reconcile;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,6 +20,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::daemon::DaemonId;
 use crate::domain::{ChatId, LayoutPresetId, WorkspaceId};
+
+use reconcile::Known;
+pub use reconcile::Sighting;
 
 /// Which way a second workspace pane opens.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +79,13 @@ pub struct DaemonView {
     /// The chat each workspace was last showing.
     pub last_chats: BTreeMap<WorkspaceId, ChatId>,
     pub panes: PaneLayout,
+    /// The daemon's own id for itself when this was remembered, to tell when
+    /// the same connection starts answering from another daemon.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instance: Option<String>,
+    /// What each remembered workspace id meant, to tell a reused id.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    known: BTreeMap<WorkspaceId, Known>,
 }
 
 impl DaemonView {
@@ -77,6 +96,8 @@ impl DaemonView {
             layout_presets: BTreeMap::new(),
             last_chats: BTreeMap::new(),
             panes: PaneLayout::new(),
+            instance: None,
+            known: BTreeMap::new(),
         }
     }
 
@@ -97,21 +118,33 @@ impl DaemonView {
     /// Whether there is nothing here worth writing down.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        *self == Self::new()
+        self.pinned_workspaces.is_empty()
+            && self.collapsed_sections.is_empty()
+            && self.layout_presets.is_empty()
+            && self.last_chats.is_empty()
+            && self.panes == PaneLayout::new()
     }
 
-    /// Forget every workspace that is not in `live`. Returns whether anything
-    /// was forgotten.
-    ///
-    /// A deleted workspace must not leave its pin behind: the daemon may give
-    /// its id to the next workspace it creates.
-    pub fn retain_workspaces(&mut self, live: &BTreeSet<WorkspaceId>) -> bool {
-        let before = self.clone();
-        self.pinned_workspaces.retain(|id| live.contains(id));
-        self.layout_presets.retain(|id, _| live.contains(id));
-        self.last_chats.retain(|id, _| live.contains(id));
-        self.panes.retain(|id| live.contains(&id));
-        *self != before
+    /// Every workspace something is remembered about.
+    fn remembered(&self) -> BTreeSet<WorkspaceId> {
+        let pins = self.pinned_workspaces.iter();
+        let presets = self.layout_presets.keys();
+        let chats = self.last_chats.keys();
+        let panes = self.panes.workspaces.iter();
+        pins.chain(presets)
+            .chain(chats)
+            .chain(panes)
+            .copied()
+            .collect()
+    }
+
+    /// Drop everything remembered about `workspace`.
+    fn forget_workspace(&mut self, workspace: WorkspaceId) {
+        self.pinned_workspaces.remove(&workspace);
+        self.layout_presets.remove(&workspace);
+        self.last_chats.remove(&workspace);
+        self.panes.retain(|pane| pane != workspace);
+        self.known.remove(&workspace);
     }
 }
 
@@ -143,12 +176,26 @@ impl DaemonViews {
         self.views.remove(daemon).is_some()
     }
 
-    /// See [`DaemonView::retain_workspaces`]. Does not start remembering a
-    /// daemon that had nothing to forget.
-    pub fn retain_workspaces(&mut self, daemon: &DaemonId, live: &BTreeSet<WorkspaceId>) -> bool {
+    /// Note which workspace each id remembered about `daemon` stands for,
+    /// where that is not noted yet. `folder_of` gives a listed workspace's
+    /// folder. Call it before saving.
+    pub fn learn<'a>(
+        &mut self,
+        daemon: &DaemonId,
+        folder_of: impl Fn(WorkspaceId) -> Option<&'a str>,
+    ) {
+        if let Some(view) = self.views.get_mut(daemon) {
+            view.learn(folder_of);
+        }
+    }
+
+    /// Check what is remembered about `daemon` against what it just said.
+    /// Returns whether anything changed. Does not start remembering a daemon
+    /// nothing is remembered about. See [`Sighting`].
+    pub fn reconcile(&mut self, daemon: &DaemonId, seen: &Sighting) -> bool {
         self.views
             .get_mut(daemon)
-            .is_some_and(|view| view.retain_workspaces(live))
+            .is_some_and(|view| view.reconcile(seen))
     }
 
     pub(super) fn tidy(&mut self) {
@@ -196,113 +243,5 @@ impl<'de> Deserialize<'de> for DaemonViews {
             .map(|read| (read.daemon, read.view))
             .collect();
         Ok(Self { views })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
-    use super::{DaemonView, DaemonViews, PaneLayout, SplitDirection};
-    use crate::daemon::DaemonId;
-    use crate::domain::{ChatId, LayoutPresetId, WorkspaceId};
-
-    fn ids(ids: &[i64]) -> BTreeSet<WorkspaceId> {
-        ids.iter().copied().map(WorkspaceId).collect()
-    }
-
-    fn busy_view() -> DaemonView {
-        let mut view = DaemonView::default();
-        view.toggle_pin(WorkspaceId(3));
-        view.toggle_pin(WorkspaceId(7));
-        view.layout_presets
-            .insert(WorkspaceId(3), LayoutPresetId("review".into()));
-        view.last_chats.insert(WorkspaceId(3), ChatId(41));
-        view.last_chats.insert(WorkspaceId(8), ChatId(52));
-        view.panes = PaneLayout {
-            workspaces: vec![WorkspaceId(8), WorkspaceId(3)],
-            focused: 1,
-            direction: SplitDirection::Down,
-        };
-        view
-    }
-
-    #[test]
-    fn two_daemons_do_not_share_a_pin() {
-        let mut views = DaemonViews::default();
-        let devbox = DaemonId::Saved("devbox".into());
-        views.of_mut(&DaemonId::Local).toggle_pin(WorkspaceId(7));
-        assert!(
-            views
-                .of(&DaemonId::Local)
-                .pinned_workspaces
-                .contains(&WorkspaceId(7))
-        );
-        assert!(views.of(&devbox).pinned_workspaces.is_empty());
-        assert!(views.of(&DaemonId::EnvPinned("devbox".into())).is_empty());
-    }
-
-    #[test]
-    fn a_deleted_workspace_is_forgotten_everywhere() {
-        let mut view = busy_view();
-        assert!(view.retain_workspaces(&ids(&[3, 7])));
-        assert_eq!(view.pinned_workspaces, ids(&[3, 7]));
-        assert_eq!(
-            view.last_chats.keys().copied().collect::<BTreeSet<_>>(),
-            ids(&[3])
-        );
-        assert_eq!(view.panes.workspaces, [WorkspaceId(3)]);
-        assert_eq!(view.panes.focused, 0, "focus stays on the pane that had it");
-        assert!(
-            !view.retain_workspaces(&ids(&[3, 7])),
-            "nothing left to forget"
-        );
-    }
-
-    #[test]
-    fn forgetting_does_not_start_remembering_a_daemon() {
-        let mut views = DaemonViews::default();
-        assert!(!views.retain_workspaces(&DaemonId::Local, &ids(&[])));
-        assert_eq!(views, DaemonViews::default());
-    }
-
-    #[test]
-    fn panes_hold_each_workspace_once_and_focus_stays_in_range() {
-        let mut panes = PaneLayout {
-            workspaces: vec![WorkspaceId(1), WorkspaceId(1), WorkspaceId(2)],
-            focused: 9,
-            direction: SplitDirection::Right,
-        };
-        panes.retain(|_| true);
-        assert_eq!(panes.workspaces, [WorkspaceId(1), WorkspaceId(2)]);
-        assert_eq!(panes.focused, 1);
-        panes.retain(|_| false);
-        assert_eq!(panes.focused, 0);
-    }
-
-    #[test]
-    fn views_are_written_as_a_list_that_names_each_daemon() {
-        let mut views = DaemonViews::default();
-        *views.of_mut(&DaemonId::Saved("devbox".into())) = busy_view();
-        views.of_mut(&DaemonId::Local);
-        let written = serde_json::to_value(&views).unwrap();
-        assert_eq!(
-            written,
-            serde_json::json!([{
-                "daemon": { "kind": "saved", "id": "devbox" },
-                "view": {
-                    "pinned_workspaces": [3, 7],
-                    "collapsed_sections": [],
-                    "layout_presets": { "3": "review" },
-                    "last_chats": { "3": 41, "8": 52 },
-                    "panes": { "workspaces": [8, 3], "focused": 1, "direction": "down" },
-                },
-            }]),
-            "a daemon with nothing remembered is not written"
-        );
-        let mut read: DaemonViews = serde_json::from_value(written).unwrap();
-        assert_eq!(read.of(&DaemonId::Saved("devbox".into())), &busy_view());
-        assert!(read.forget(&DaemonId::Saved("devbox".into())));
-        assert_eq!(read, DaemonViews::default());
     }
 }

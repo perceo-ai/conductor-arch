@@ -50,15 +50,27 @@ type Done = Box<dyn FnOnce(SaveOutcome) + Send>;
 
 /// The newest document waiting to be written, and who to tell.
 struct Waiting {
+    turn: u64,
     body: String,
     done: Done,
 }
 
+/// What `save_soon` touches. Never held while the disk is.
 #[derive(Default)]
 struct Queue {
     waiting: Option<Waiting>,
     /// A timer is running and will write whatever is waiting when it fires.
     timer_set: bool,
+    /// Counts documents as they are handed over, so a write knows whether a
+    /// newer one got to the disk first.
+    next_turn: u64,
+}
+
+/// What a write touches. Held for the whole write.
+#[derive(Default)]
+struct Disk {
+    /// The turn of the newest document written.
+    written: Option<u64>,
     last_failed: bool,
 }
 
@@ -66,9 +78,12 @@ struct FileStore {
     path: PathBuf,
     /// `None` only in tests, which fire the timer themselves.
     delay: Option<Duration>,
-    /// Held across every write, so two writes never interleave and an older
-    /// document can never land on top of a newer one.
+    /// Two locks, so the window never waits for the disk: `save_soon` takes
+    /// only `queue`, and a write holds only `disk`.
     queue: Mutex<Queue>,
+    /// Held across every write, so two writes never interleave. With the
+    /// turn, it also keeps an older document from landing on a newer one.
+    disk: Mutex<Disk>,
 }
 
 /// Where [`DevicePrefs`] are kept. Cheap to clone; clones share one file.
@@ -115,6 +130,7 @@ impl PrefsStore {
                 path,
                 delay,
                 queue: Mutex::default(),
+                disk: Mutex::default(),
             })),
         }
     }
@@ -138,7 +154,9 @@ impl PrefsStore {
             Err(error) => return done(SaveOutcome::Failed(error)),
         };
         let mut queue = file.queue();
+        let turn = queue.take_turn();
         queue.waiting = Some(Waiting {
+            turn,
             body,
             done: Box::new(done),
         });
@@ -172,8 +190,11 @@ impl PrefsStore {
             Err(error) => return SaveOutcome::Failed(error),
         };
         let mut queue = file.queue();
+        let turn = queue.take_turn();
         queue.waiting = None;
-        file.write(&mut queue, &body)
+        drop(queue);
+        // `None` means a still newer document is already on disk: saved.
+        file.write(turn, &body).unwrap_or(SaveOutcome::Saved)
     }
 
     /// What the timer does when it fires.
@@ -184,10 +205,35 @@ impl PrefsStore {
         }
     }
 
+    /// What a timer does when it took its document before a newer one was
+    /// saved but only reaches the disk after it: the race `turn` settles.
+    #[cfg(test)]
+    pub(super) fn write_out_of_turn(&self, prefs: &DevicePrefs) -> Option<SaveOutcome> {
+        let file = self.file.as_deref()?;
+        let (older, newer) = {
+            let mut queue = file.queue();
+            (queue.take_turn(), queue.take_turn())
+        };
+        let default = encode(&DevicePrefs::default()).ok()?;
+        assert!(matches!(
+            file.write(newer, &default),
+            Some(SaveOutcome::Saved)
+        ));
+        file.write(older, &encode(prefs).ok()?)
+    }
+
     /// A file store whose timer only fires when a test says so.
     #[cfg(test)]
     pub(crate) fn file_without_timer(path: PathBuf) -> Self {
         Self::with_delay(path, None)
+    }
+}
+
+impl Queue {
+    fn take_turn(&mut self) -> u64 {
+        let turn = self.next_turn;
+        self.next_turn += 1;
+        turn
     }
 }
 
@@ -200,26 +246,40 @@ impl FileStore {
     fn write_waiting(&self) {
         let mut queue = self.queue();
         queue.timer_set = false;
-        let Some(waiting) = queue.waiting.take() else {
+        let waiting = queue.waiting.take();
+        drop(queue);
+        let Some(waiting) = waiting else {
             return;
         };
-        let outcome = self.write(&mut queue, &waiting.body);
-        drop(queue);
-        (waiting.done)(outcome);
+        if let Some(outcome) = self.write(waiting.turn, &waiting.body) {
+            (waiting.done)(outcome);
+        }
     }
 
-    fn write(&self, queue: &mut Queue, body: &str) -> SaveOutcome {
-        match write_in_one_step(&self.path, body) {
-            Ok(()) if std::mem::take(&mut queue.last_failed) => SaveOutcome::Recovered,
-            Ok(()) => SaveOutcome::Saved,
+    /// Write the document handed over on `turn`, unless a newer one is
+    /// already on disk: then there is nothing to do and nothing to report.
+    fn write(&self, turn: u64, body: &str) -> Option<SaveOutcome> {
+        let mut disk = self.disk.lock().unwrap_or_else(PoisonError::into_inner);
+        if disk.written.is_some_and(|written| written > turn) {
+            return None;
+        }
+        Some(match write_in_one_step(&self.path, body) {
+            Ok(()) => {
+                disk.written = Some(turn);
+                if std::mem::take(&mut disk.last_failed) {
+                    SaveOutcome::Recovered
+                } else {
+                    SaveOutcome::Saved
+                }
+            }
             Err(source) => {
-                queue.last_failed = true;
+                disk.last_failed = true;
                 SaveOutcome::Failed(PrefsError::Write {
                     path: self.path.display().to_string(),
                     source,
                 })
             }
-        }
+        })
     }
 }
 

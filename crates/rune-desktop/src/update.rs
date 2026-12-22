@@ -8,8 +8,9 @@ use archductor_core::archcar::protocol::ArchcarEvent;
 
 use crate::daemon::DaemonError;
 use crate::daemon::inventory::{self, Snapshot};
+use crate::domain::WorkspaceId;
 use crate::screens;
-use crate::settings::{Appearance, SaveOutcome};
+use crate::settings::{Appearance, SaveOutcome, Sighting};
 use crate::state::{AppState, Connection, Route};
 use crate::strings;
 
@@ -96,7 +97,7 @@ fn toggle_pin(state: &mut AppState, workspace: &str) {
 /// moment later, off this thread, once however many changes arrive in that
 /// moment. A failure shows up as the shell's notice.
 pub fn save_prefs(state: &mut AppState) {
-    read_window_prefs(state);
+    read_prefs_from_the_window(state);
     let ui = state.daemon.clone();
     state.prefs_store.save_soon(&state.prefs, move |outcome| {
         ui.apply(move |state| show_save_outcome(state, outcome));
@@ -106,16 +107,23 @@ pub fn save_prefs(state: &mut AppState) {
 /// Save preferences before returning. For quitting, when "a moment later"
 /// never comes.
 pub fn flush_prefs(state: &mut AppState) {
-    read_window_prefs(state);
+    read_prefs_from_the_window(state);
     let outcome = state.prefs_store.save_now(&state.prefs);
     show_save_outcome(state, outcome);
 }
 
-/// The sidebar pane is read when saving rather than tracked, because its
-/// grip and toggle change it without a message.
-fn read_window_prefs(state: &mut AppState) {
+/// What is saved but not tracked message by message. The sidebar pane is
+/// read here because its grip and toggle change it without a message. And
+/// each workspace something was just remembered about gets its folder noted,
+/// so its id can be told from the same id on a later workspace.
+fn read_prefs_from_the_window(state: &mut AppState) {
     state.prefs.window.sidebar_open = state.shell.sidebar.is_open();
     state.prefs.window.sidebar_width = state.shell.sidebar.width();
+    let listed = state.inventory.workspaces();
+    state.prefs.daemons.learn(&state.daemon.id(), |workspace| {
+        let facts = listed.iter().find(|facts| facts.id == workspace)?;
+        Some(facts.path.as_str())
+    });
 }
 
 fn show_save_outcome(state: &mut AppState, outcome: SaveOutcome) {
@@ -144,6 +152,14 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
     state.sync.in_flight = false;
     match result {
         Ok(snapshot) => {
+            let seen = Sighting::now(
+                snapshot.daemon_self_id,
+                snapshot
+                    .workspaces
+                    .iter()
+                    .map(|workspace| (WorkspaceId(workspace.id), workspace.path.clone()))
+                    .collect(),
+            );
             state.inventory.set_repositories(snapshot.repositories);
             state.inventory.set_workspaces(snapshot.workspaces);
             state.inventory.set_archductors(snapshot.archductors);
@@ -157,7 +173,7 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
             // that.
             if !state.sync.stale {
                 forget_missing_routes(state);
-                forget_missing_workspaces(state);
+                reconcile_prefs(state, &seen);
             }
         }
         Err(error) => {
@@ -182,17 +198,13 @@ fn forget_missing_routes(state: &mut AppState) {
     });
 }
 
-/// A deleted workspace must not leave a pin, a layout choice or a last chat
-/// behind. Only a read that is known to be current may decide one is gone.
-fn forget_missing_workspaces(state: &mut AppState) {
-    let live = state
-        .inventory
-        .workspaces()
-        .iter()
-        .map(|facts| facts.id)
-        .collect();
+/// Check what is remembered about this daemon against what it just said: a
+/// workspace id given to another workspace, or another daemon behind the
+/// same connection, must not inherit a pin, a layout choice or a last chat.
+/// Only a read that is known to be current may decide.
+fn reconcile_prefs(state: &mut AppState, seen: &Sighting) {
     let daemon = state.daemon.id();
-    if state.prefs.daemons.retain_workspaces(&daemon, &live) {
+    if state.prefs.daemons.reconcile(&daemon, seen) {
         save_prefs(state);
     }
 }

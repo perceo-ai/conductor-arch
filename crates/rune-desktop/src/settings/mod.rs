@@ -28,4 +28,4 @@ pub use device::{
 };
 pub use keymap::{CommandId, Keymap};
 pub use store::{LoadReport, Loaded, PrefsError, PrefsStore, SaveOutcome};
-pub use view::{DaemonView, DaemonViews, PaneLayout, SplitDirection};
+pub use view::{DaemonView, DaemonViews, PaneLayout, Sighting, SplitDirection};
