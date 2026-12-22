@@ -1485,7 +1485,9 @@ landed; otherwise builds the shared diff component and WP-15 reuses it.
 - PR strip polling: `get_checks_summary` on a 10 s tick while the window
   is focused, refetching only when a check or run is running or the last
   result is 60 s old; and `refresh_pull_request` every 60 s while the PR
-  is open, followed by a checks-summary refetch. A4 §6 "Polling / refresh".
+  is open or no PR is recorded but the branch has additions or deletions
+  (to discover PRs opened outside the app), followed by a checks-summary
+  refetch. A4 §6 "Polling / refresh".
 - The strip's actions queue a prompt to the agent in a "Git control"
   chat; they do not call git themselves. A4 §6.
 - Checks panel: readiness chips, local checks, GitHub Actions runs (8),
