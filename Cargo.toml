@@ -6,6 +6,11 @@ members = [
   "crates/dev-runner",
 ]
 resolver = "2"
+# The Rune desktop app is its own workspace. Rune needs a newer Cargo than the
+# toolchain pinned for everything else (rust-toolchain.toml), and older Cargos
+# cannot even parse Rune's manifests, so membership here would break every
+# distro and packaging build. See docs/rune/ARCHITECTURE.md, "Build".
+exclude = ["crates/rune-desktop"]
 
 [workspace.package]
 edition = "2021"
