@@ -8,15 +8,20 @@ import SwiftUI
 struct ChatsTabView: View {
     @Environment(AppModel.self) private var model
     @State private var path = NavigationPath()
-    /// Manager chats that belong to no workspace. Fetched separately from the
-    /// inventory because their hidden workspace is never in it.
-    @State private var archductors: [Archductor] = []
-    @State private var archductorError: String?
+    @State private var creatingArchductor = false
+    /// The Archductor just created, opened once its sheet has gone.
+    @State private var openAfterCreate: ArchductorRoute?
+    @State private var archductorAction: ArchductorAction?
 
     /// A chat opened by a tapped notification rather than a row.
     struct NotificationRoute: Hashable {
         let workspace: WorkspaceSummary
         let threadID: Int64
+    }
+
+    /// An Archductor's chat, by id, so it follows renames and target edits.
+    struct ArchductorRoute: Hashable {
+        let id: Int64
     }
 
     var body: some View {
@@ -36,6 +41,35 @@ struct ChatsTabView: View {
             .navigationDestination(for: NotificationRoute.self) { route in
                 WorkspaceChatEntry(workspace: route.workspace, threadID: route.threadID)
             }
+            .navigationDestination(for: ArchductorRoute.self) { route in
+                ArchductorChatScreen(archductorID: route.id)
+            }
+            .toolbar {
+                if let store = model.archductors, store.isSupported {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            creatingArchductor = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("New Archductor")
+                        .accessibilityIdentifier("new-archductor")
+                    }
+                }
+            }
+            .sheet(isPresented: $creatingArchductor, onDismiss: {
+                if let route = openAfterCreate {
+                    openAfterCreate = nil
+                    path.append(route)
+                }
+            }) {
+                if let store = model.archductors {
+                    NewArchductorSheet(store: store) { created in
+                        openAfterCreate = ArchductorRoute(id: created.id)
+                    }
+                }
+            }
+            .archductorActions($archductorAction, store: model.archductors)
         }
         // `initial` covers a request published before this tab was first
         // built, which is the cold-launch-from-a-tap case.
@@ -46,96 +80,44 @@ struct ChatsTabView: View {
             path = NavigationPath([NotificationRoute(workspace: workspace, threadID: threadID)])
             model.clearChatOpenRequest()
         }
-        // Same shape as the Attention tab: one load per connection of this
-        // session, plus one per `archductors_changed` event.
-        .task(id: model.session.map(ObjectIdentifier.init)) {
-            archductors = []
-            archductorError = nil
-            await observeArchductors()
-        }
     }
 
-    private func observeArchductors() async {
-        guard let session = model.session else { return }
-        while !Task.isCancelled {
-            guard let subscription = await session.connectedEvents() else { return }
-            await loadArchductors()
-            for await event in subscription.events {
-                if case .archductorsChanged = event { await loadArchductors() }
-            }
-        }
-    }
-
-    private func loadArchductors() async {
-        guard let session = model.session else { return }
-        do {
-            let response = try await session.request(ListArchductorsRequest())
-            guard !Task.isCancelled, model.session === session else { return }
-            guard case .archductors(let list) = response else {
-                archductorError = UserFacingMessage.unexpectedResponse
-                return
-            }
-            archductors = list
-            archductorError = nil
-        } catch DaemonSessionError.daemon(let message) where message.contains("unknown variant") {
-            // A daemon that predates Archductors: no section, no error.
-            guard !Task.isCancelled, model.session === session else { return }
-            archductors = []
-            archductorError = nil
-        } catch {
-            guard !Task.isCancelled, model.session === session else { return }
-            archductorError = UserFacingMessage.describing(error)
-        }
-    }
-
-    private func setPaused(_ archductor: Archductor, _ paused: Bool) async {
-        guard let session = model.session else { return }
-        do {
-            let response = try await session.request(
-                SetArchductorWatchPausedRequest(id: archductor.id, paused: paused))
-            guard model.session === session else { return }
-            if case .archductor(let updated) = response,
-               let index = archductors.firstIndex(where: { $0.id == updated.id }) {
-                archductors[index] = updated
-            }
-        } catch {
-            guard model.session === session else { return }
-            archductorError = UserFacingMessage.describing(error)
-        }
-    }
+    private var archductors: [Archductor] { model.archductors?.archductors ?? [] }
 
     @ViewBuilder
     private var archductorSection: some View {
-        if !archductors.isEmpty || archductorError != nil {
+        let error = model.archductors?.lastError
+        if !archductors.isEmpty || error != nil {
             VStack(alignment: .leading, spacing: 8) {
                 SectionHeading(text: "Archductors")
-                if !archductors.isEmpty {
+                if let store = model.archductors, !archductors.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(archductors) { archductor in
-                            NavigationLink {
-                                WorkspaceChatEntry(
-                                    workspaceName: archductor.workspace,
-                                    threadID: archductor.threadID)
-                            } label: {
-                                ArchductorRow(archductor: archductor)
+                            NavigationLink(value: ArchductorRoute(id: archductor.id)) {
+                                ArchductorRow(
+                                    archductor: archductor,
+                                    needsYou: ArchductorTargetState.needsInput(archductor) { name in
+                                        model.workspaces?.workspaces.first { $0.name == name }
+                                    })
                             }
                             .buttonStyle(RowButtonStyle())
                             .contextMenu {
-                                Button {
-                                    Task { await setPaused(archductor, !archductor.watchPaused) }
-                                } label: {
-                                    Label(
-                                        archductor.watchPaused ? "Resume watching" : "Pause watching",
-                                        systemImage: archductor.watchPaused ? "play" : "pause")
-                                }
+                                ArchductorMenuItems(
+                                    archductor: archductor, store: store, action: $archductorAction)
                             }
-                            if archductor.id != archductors.last?.id { RowDivider() }
+                            RowDivider()
                         }
+                        Button {
+                            creatingArchductor = true
+                        } label: {
+                            ActionRowLabel(title: "New Archductor", systemImage: "plus")
+                        }
+                        .buttonStyle(RowButtonStyle())
                     }
                     .rowGroup()
                 }
-                if let archductorError {
-                    ArchductorErrorText(message: archductorError)
+                if let error {
+                    ArchductorErrorText(message: error)
                 }
             }
         }
@@ -171,7 +153,7 @@ struct ChatsTabView: View {
         .archductorScreen()
         .refreshable {
             async let inventory: Void = store.refresh()
-            async let managers: Void = loadArchductors()
+            async let managers: Void? = model.archductors?.refresh()
             _ = await (inventory, managers)
         }
         .overlay {
@@ -244,6 +226,8 @@ struct ChatsTabRow: View {
 struct ArchductorRow: View {
     @Environment(\.palette) private var palette
     let archductor: Archductor
+    /// Something it watches is waiting on a person.
+    var needsYou = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -260,12 +244,17 @@ struct ArchductorRow: View {
                     .foregroundStyle(palette.textFaint)
             }
             HStack(spacing: 8) {
-                Text("\(archductor.provider.capitalized) · \(archductor.watchSummary)")
+                Text("\(ArchductorAgents.label(archductor.provider)) · \(archductor.watchSummary)")
                     .font(Typeface.secondary)
                     .foregroundStyle(palette.textMuted)
-                if archductor.watchPaused {
+                if needsYou || archductor.watchPaused {
                     Spacer(minLength: 6)
-                    TintChip(text: "Paused", kind: .warning)
+                }
+                if needsYou {
+                    TintChip(text: "Needs you", kind: .warning)
+                }
+                if archductor.watchPaused {
+                    TintChip(text: "Paused", kind: .info)
                 }
             }
         }

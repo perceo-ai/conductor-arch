@@ -103,8 +103,13 @@ archductor archductor send "Release Captain" "Where is the iOS restyle?"
 archductor archductor chat "Release Captain" --tail 2
 ```
 
-On iOS, Archductors appear at the top of the **Chats** tab; tap one to open its
-chat, long-press to pause or resume updates.
+On iOS, Archductors appear at the top of the **Chats** tab. The **+** in the
+navigation bar creates one: name, agent, standing instructions and targets
+from the same repository-grouped picker as desktop. Long-press a row, or use
+the menu in its chat, to edit targets, pause or resume updates, rename or
+delete it. Its chat shows the same WATCHING strip and watch-update cards as
+desktop. Chat chips on iOS show no state; the phone only knows whether a whole
+workspace is busy or waiting.
 
 ## Delete it
 

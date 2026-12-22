@@ -14,6 +14,9 @@ final class AppModel {
     private(set) var activeDaemon: SavedDaemon?
     private(set) var session: DaemonSession?
     private(set) var workspaces: WorkspacesStore?
+    /// Manager chats that belong to no workspace. One per session, shared by
+    /// the Chats tab and every open Archductor screen.
+    private(set) var archductors: ArchductorsStore?
     private(set) var connectionError: String?
     private(set) var isConnecting = false
     /// Holds a tapped notification until the active daemon's list can answer
@@ -24,6 +27,7 @@ final class AppModel {
     var chatOpenRequest: ChatThreadLookup.Resolution? { notificationTaps.request }
 
     private var observation: Task<Void, Never>?
+    private var archductorObservation: Task<Void, Never>?
     private var notificationObservation: Task<Void, Never>?
     private let localNotifications = LocalNotificationService()
     /// Watches for the network path changing — Wi-Fi to cellular, a VPN coming
@@ -123,6 +127,10 @@ final class AppModel {
         notificationTaps.attach(to: store)
         await store.refresh()
         observation = Task { await store.observe() }
+        let archductorStore = ArchductorsStore(session: session)
+        archductors = archductorStore
+        // Loads on connect and on every `archductors_changed`.
+        archductorObservation = Task { await archductorStore.observe() }
         notificationObservation = Task { await observeNotifications(session: session, daemonID: daemon.id) }
         await localNotifications.requestAuthorizationAndRegister()
     }
@@ -169,11 +177,14 @@ final class AppModel {
     func disconnect() async {
         observation?.cancel()
         observation = nil
+        archductorObservation?.cancel()
+        archductorObservation = nil
         notificationObservation?.cancel()
         notificationObservation = nil
         await session?.disconnect()
         session = nil
         workspaces = nil
+        archductors = nil
     }
 
     /// The socket does not survive suspension, so coming back to the front
@@ -190,7 +201,9 @@ final class AppModel {
             return
         }
         if await session.connectionState == .connected {
-            await workspaces?.refresh()
+            async let inventory: Void? = workspaces?.refresh()
+            async let managers: Void? = archductors?.refresh()
+            _ = await (inventory, managers)
         } else {
             await session.reconnectNow()
         }

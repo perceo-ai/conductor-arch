@@ -62,8 +62,9 @@ both lists), `archductor archductor …` in the CLI, and the iOS Chats tab.
 Guide: `docs/guides/archductors.md`.
 
 Known gaps:
-- iOS can list, open, chat, and pause/resume. It can't create, rename,
-  retarget, or delete yet.
+- On iOS, chat chips show no state, and a row's "Needs you" for a single
+  chat target uses that chat's workspace. The phone's inventory has no
+  per-chat state.
 - Its role prompt asks it not to push or merge pull requests unless asked;
   nothing enforces that. The daemon only fences off the hidden home
   workspace.
