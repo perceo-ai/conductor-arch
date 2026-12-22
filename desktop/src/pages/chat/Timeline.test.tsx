@@ -1006,4 +1006,200 @@ describe("find in chat", () => {
   });
 });
 
+
+// The regressions #309 shipped: the sticky-bottom logic ran on the reader's
+// own scrolls, and every projection refresh re-placed the view from estimated
+// row heights. Together they made a chat impossible to scroll — a small scroll
+// up was undone, and a refresh threw the view somewhere else entirely.
+describe("scrolling by hand", () => {
+  async function mountScrolled(rows = 60) {
+    stubResizeObserver();
+    items = Array.from({ length: rows }, (_, i) =>
+      projectionItem({ id: `m${i}`, body: `message ${i}` }),
+    );
+    setProjectionTotal(rows);
+    const el = mount().querySelector<HTMLElement>(".chat-timeline-scroll")!;
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const scrollTo = vi.fn();
+    el.scrollTo = scrollTo as unknown as typeof el.scrollTo;
+    return { el, scrollTo };
+  }
+
+  const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+  it("keeps a small scroll up, inside the stick-to-bottom zone", async () => {
+    // A trackpad delivers tens of pixels at a time — less than the 80px zone
+    // that counts as "at the bottom". Pinning on the reader's own scroll meant
+    // every one of those was undone, so the chat could not be scrolled at all.
+    const { el, scrollTo } = await mountScrolled();
+    setScrollMetrics(el, { scrollTop: 2000, clientHeight: 300, scrollHeight: 2300 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+    scrollTo.mockClear();
+
+    setScrollMetrics(el, { scrollTop: 1965, clientHeight: 300, scrollHeight: 2300 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(el.scrollTop).toBe(1965);
+  });
+
+  it("leaves a run of small wheel steps alone, unsnapped", async () => {
+    // What a trackpad produces: many small deltas in a row. Every one of them
+    // must land exactly where the browser put it — no pin, no re-anchor, no
+    // alignment to a row boundary, which is what reads as snapping from
+    // message to message.
+    const { el, scrollTo } = await mountScrolled();
+    // Start clear of the stick-to-bottom zone, the way a reader who has
+    // already nudged the view up is.
+    setScrollMetrics(el, { scrollTop: 2150, clientHeight: 300, scrollHeight: 2600 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+    scrollTo.mockClear();
+    const positions = [2115, 2080, 2045, 2010, 1975, 1940];
+    const landed: number[] = [];
+    for (const scrollTop of positions) {
+      setScrollMetrics(el, { scrollTop, clientHeight: 300, scrollHeight: 2600 });
+      el.dispatchEvent(new Event("scroll"));
+      await frame();
+      landed.push(el.scrollTop);
+    }
+
+    expect(landed).toEqual(positions);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("writes no scroll when a row is measured under a reader who scrolled up", async () => {
+    // Rows are estimated until they have been on screen, so measuring one
+    // changes the spacers around it. Correcting for that with a scroll write
+    // is the snap; the browser's own scroll anchoring handles it without one.
+    const observed = stubResizeObserver();
+    items = Array.from({ length: 60 }, (_, i) =>
+      projectionItem({ id: `m${i}`, body: `message ${i}` }),
+    );
+    setProjectionTotal(60);
+    const el = mount().querySelector<HTMLElement>(".chat-timeline-scroll")!;
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const scrollTo = vi.fn();
+    el.scrollTo = scrollTo as unknown as typeof el.scrollTo;
+    setScrollMetrics(el, { scrollTop: 800, clientHeight: 300, scrollHeight: 2600 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+    scrollTo.mockClear();
+
+    // The row observer is the second one this component makes; report a row
+    // that turned out far taller than its estimate.
+    const row = el.querySelector<HTMLElement>("[data-row-id]")!;
+    (observed[1].callback as unknown as (entries: unknown[]) => void)([
+      { target: row, borderBoxSize: [{ blockSize: 400 }] },
+    ]);
+    await frame();
+
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(el.scrollTop).toBe(800);
+  });
+
+  it("keeps a drag of the scrollbar to the top", async () => {
+    const { el, scrollTo } = await mountScrolled();
+    setScrollMetrics(el, { scrollTop: 0, clientHeight: 300, scrollHeight: 2300 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(el.scrollTop).toBe(0);
+  });
+
+  it("does not re-place the view when a refresh only adds rows below", async () => {
+    // Re-anchoring costs a scroll write worked out from row heights that are
+    // still estimates for rows never mounted, which is what threw the reader
+    // towards the top of the thread on every tick of a live chat.
+    const { el, scrollTo } = await mountScrolled();
+    setScrollMetrics(el, { scrollTop: 900, clientHeight: 300, scrollHeight: 2300 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+    scrollTo.mockClear();
+
+    setLiveItems([
+      ...items,
+      projectionItem({ id: "new", body: "a reply that just arrived" }),
+    ]);
+    await frame();
+    await Promise.resolve();
+
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(el.scrollTop).toBe(900);
+  });
+
+  it("keeps a scroll downwards where the reader put it", async () => {
+    // The other half of the report: scrolling down threw the chat to the top.
+    // A refresh re-placed the view from offsets that are estimates for rows
+    // never mounted, and those estimates fall short of a thread full of code
+    // blocks, so the write landed far above where the reader was.
+    const { el, scrollTo } = await mountScrolled();
+    setScrollMetrics(el, { scrollTop: 600, clientHeight: 300, scrollHeight: 2300 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+    setScrollMetrics(el, { scrollTop: 740, clientHeight: 300, scrollHeight: 2300 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+    scrollTo.mockClear();
+
+    setLiveItems([...items, projectionItem({ id: "new", body: "a reply" })]);
+    await frame();
+    await Promise.resolve();
+
+    expect(scrollTo).not.toHaveBeenCalled();
+    expect(el.scrollTop).toBe(740);
+  });
+
+  it("still keeps the reader's row when older history lands above them", async () => {
+    const { el, scrollTo } = await mountScrolled();
+    setScrollMetrics(el, { scrollTop: 900, clientHeight: 300, scrollHeight: 2300 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+    scrollTo.mockClear();
+
+    setLiveItems([
+      projectionItem({ id: "older", body: "a message from earlier" }),
+      ...items,
+    ]);
+    await frame();
+    await Promise.resolve();
+
+    expect(scrollTo).toHaveBeenCalled();
+  });
+
+  it("still follows a growing turn when the reader is at the bottom", async () => {
+    const { el, scrollTo } = await mountScrolled();
+    setScrollMetrics(el, { scrollTop: 2000, clientHeight: 300, scrollHeight: 2300 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+    scrollTo.mockClear();
+
+    setLiveItems([...items, projectionItem({ id: "new", body: "streaming reply" })]);
+    await frame();
+    await Promise.resolve();
+
+    expect(scrollTo).toHaveBeenCalled();
+  });
+
+  it("re-sticks once the reader scrolls back down to the bottom", async () => {
+    const { el, scrollTo } = await mountScrolled();
+    setScrollMetrics(el, { scrollTop: 1200, clientHeight: 300, scrollHeight: 2300 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+    setScrollMetrics(el, { scrollTop: 2000, clientHeight: 300, scrollHeight: 2300 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+    scrollTo.mockClear();
+
+    setLiveItems([...items, projectionItem({ id: "new", body: "streaming reply" })]);
+    await frame();
+    await Promise.resolve();
+
+    expect(scrollTo).toHaveBeenCalled();
+  });
+});
+
 });
