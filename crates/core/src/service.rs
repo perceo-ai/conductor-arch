@@ -1129,6 +1129,14 @@ fn finish(mut command: Command, label: &str) -> Result<String> {
 
 // --- Unit rendering ------------------------------------------------------
 
+/// The open-file limit the launchd job starts with. launchd's default soft
+/// limit is 256, which a daemon running many agents exhausts ("Too many open
+/// files" on spawn). archcar also raises its own soft limit at startup (see
+/// `fd_limit`), so this mainly covers the window before that and keeps the
+/// job's limit visible in `launchctl print`. OPEN_MAX, the highest soft value
+/// macOS accepts for every process regardless of `kern.maxfilesperproc`.
+pub const LAUNCHD_NUMBER_OF_FILES: u64 = crate::fd_limit::DARWIN_OPEN_MAX;
+
 pub fn launchd_plist(
     binary: &Path,
     listen: Option<&str>,
@@ -1163,6 +1171,16 @@ pub fn launchd_plist(
   <true/>
   <key>ThrottleInterval</key>
   <integer>2</integer>
+  <key>SoftResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>{nofile}</integer>
+  </dict>
+  <key>HardResourceLimits</key>
+  <dict>
+    <key>NumberOfFiles</key>
+    <integer>{nofile}</integer>
+  </dict>
   <key>StandardOutPath</key>
   <string>{logs}/archcar.service.log</string>
   <key>StandardErrorPath</key>
@@ -1173,6 +1191,7 @@ pub fn launchd_plist(
         label = SERVICE_LABEL,
         binary = binary.display(),
         logs = logs_dir.display(),
+        nofile = LAUNCHD_NUMBER_OF_FILES,
     )
 }
 
@@ -2066,6 +2085,14 @@ mod tests {
         );
         assert!(plist.contains("<key>KeepAlive</key>"), "{plist}");
         assert!(plist.contains("archcar.service.log"), "{plist}");
+        // launchd's default soft limit of 256 open files ran a busy daemon
+        // out of descriptors; both limits are set explicitly.
+        for key in ["SoftResourceLimits", "HardResourceLimits"] {
+            let block = format!(
+                "<key>{key}</key>\n  <dict>\n    <key>NumberOfFiles</key>\n    <integer>10240</integer>\n  </dict>"
+            );
+            assert!(plist.contains(&block), "{key} missing: {plist}");
+        }
         assert_eq!(
             env_from_unit(&plist, remote::LISTEN_ENV).as_deref(),
             Some("0.0.0.0:7420")

@@ -33,8 +33,12 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
+    // First, before anything opens a file: launchd hands user agents a soft
+    // limit of 256 open files, which a daemon running many agents exhausts.
+    let fd_limit = archductor_core::fd_limit::raise_nofile_limit();
     let paths = AppPaths::from_env();
     let _log_guard = init_logger(&paths)?;
+    log_fd_limit(fd_limit);
     #[cfg(unix)]
     wait_for_endpoint_if_service_managed(&paths);
     reconcile_managed_sessions_on_startup(&paths)?;
@@ -70,6 +74,26 @@ fn wait_for_endpoint_if_service_managed(paths: &AppPaths) {
         eprintln!("{message}");
         tracing::warn!(endpoint = %endpoint.display(), "{message}");
     });
+}
+
+fn log_fd_limit(outcome: archductor_core::fd_limit::FdLimitOutcome) {
+    use archductor_core::fd_limit::FdLimitOutcome;
+    match outcome {
+        FdLimitOutcome::Raised { from, to } => {
+            tracing::info!(from = ?from, to, "archcar raised the open-file soft limit");
+        }
+        FdLimitOutcome::Unchanged { soft } => {
+            tracing::info!(soft = ?soft, "archcar open-file soft limit already sufficient");
+        }
+        FdLimitOutcome::Failed { soft } => {
+            let message = format!(
+                "archcar could not raise its open-file soft limit (still {soft:?}); \
+                 agent spawns may fail with \"Too many open files\""
+            );
+            eprintln!("{message}");
+            tracing::warn!("{message}");
+        }
+    }
 }
 
 fn init_logger(paths: &AppPaths) -> Result<WorkerGuard> {
