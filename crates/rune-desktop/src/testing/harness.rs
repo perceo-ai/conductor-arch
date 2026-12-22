@@ -1,0 +1,252 @@
+//! The test harness: the real app, a fake daemon, no window.
+
+use std::path::PathBuf;
+
+use archductor_core::archcar::protocol::ArchcarEvent;
+use rune::{Env, Key, KeyEvent, Mods, Runtime, Tx};
+
+use super::tree::Node;
+use super::{fixtures, snapshot};
+use crate::app::{self, Launch};
+use crate::daemon::fake::FakeDaemon;
+use crate::state::{AppState, Route};
+use crate::theme::size;
+use crate::update::{Msg, update};
+
+/// One sixtieth of a second: the step between settled frames.
+const FRAME: f64 = 1.0 / 60.0;
+
+/// Configure a [`Harness`] before it starts.
+pub struct HarnessBuilder {
+    daemon: FakeDaemon,
+    size: (f32, f32),
+    dark: bool,
+    scale: f32,
+    route: Option<Route>,
+}
+
+impl HarnessBuilder {
+    /// Draw in the light theme.
+    #[must_use]
+    pub const fn light(mut self) -> Self {
+        self.dark = false;
+        self
+    }
+
+    /// The window size in points.
+    #[must_use]
+    pub const fn size(mut self, width: f32, height: f32) -> Self {
+        self.size = (width, height);
+        self
+    }
+
+    /// Device pixels per point. Snapshots grow with it; the default is 1.
+    #[must_use]
+    pub const fn scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// Run against this daemon instead of one serving the fixtures.
+    #[must_use]
+    pub fn daemon(mut self, daemon: FakeDaemon) -> Self {
+        self.daemon = daemon;
+        self
+    }
+
+    /// Open on this route.
+    #[must_use]
+    pub fn route(mut self, route: Route) -> Self {
+        self.route = Some(route);
+        self
+    }
+
+    /// Start the app and let it load.
+    #[must_use]
+    pub fn start(self) -> Harness {
+        let app = app::build(Launch::fake(&self.daemon));
+        let mut runtime = app.headless_runtime(self.size, Env::new(self.dark, self.scale));
+        snapshot::prepare(&mut runtime);
+        let mut harness = Harness {
+            daemon: self.daemon,
+            runtime,
+        };
+        harness.settle();
+        if let Some(route) = self.route {
+            harness.dispatch(Msg::Navigate(route));
+        }
+        harness
+    }
+}
+
+/// The running app. `daemon` is the fake it talks to: change its inventory,
+/// script its answers, and read back what the app asked for.
+pub struct Harness {
+    pub daemon: FakeDaemon,
+    runtime: Runtime<AppState>,
+}
+
+impl Harness {
+    /// The app on the fixture inventory: dark, default window size.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::builder().start()
+    }
+
+    #[must_use]
+    pub fn builder() -> HarnessBuilder {
+        HarnessBuilder {
+            daemon: FakeDaemon::with_inventory(fixtures::inventory()),
+            size: size::WINDOW_DEFAULT,
+            dark: true,
+            scale: 1.0,
+            route: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn state(&self) -> &AppState {
+        &self.runtime.state
+    }
+
+    /// Run frames until daemon answers have landed and motion has finished.
+    pub fn settle(&mut self) {
+        // An answer can trigger another request, whose answer lands a frame
+        // later; a few rounds cover every chain the app has.
+        for _ in 0..4 {
+            self.runtime.frame(0.0);
+            self.runtime.settle_all();
+            self.runtime.frame(FRAME);
+            self.runtime.frame(FRAME);
+        }
+    }
+
+    /// Send a shell message, as a view handler would.
+    pub fn dispatch(&mut self, msg: Msg) {
+        self.change(|state| update(state, msg));
+    }
+
+    /// Change state directly: for a screen's own `update`, or test setup.
+    pub fn change(&mut self, change: impl FnOnce(&mut AppState)) {
+        self.runtime
+            .update(|state: &mut AppState, _: &mut Tx| change(state));
+        self.settle();
+    }
+
+    /// Deliver a daemon event, as the live event stream would.
+    pub fn emit(&mut self, event: ArchcarEvent) {
+        self.dispatch(Msg::Daemon(Box::new(event)));
+    }
+
+    /// Click the element with this key.
+    pub fn click(&mut self, key: &str) {
+        self.settle();
+        if let Err(error) = self.runtime.try_click(key) {
+            panic!(
+                "cannot click {key:?}: {error:?}\nkeys on screen: {:?}",
+                self.keys()
+            );
+        }
+        self.settle();
+    }
+
+    /// Click the element with this key, then type into it.
+    pub fn type_into(&mut self, key: &str, text: &str) {
+        self.click(key);
+        self.press(Key::Text(text.to_owned()), Mods::default());
+    }
+
+    /// Press a key, with modifiers.
+    pub fn press(&mut self, key: Key, mods: Mods) {
+        self.runtime.key(KeyEvent { key, mods });
+        self.settle();
+    }
+
+    /// Whether an element with this key is on screen.
+    #[must_use]
+    pub fn has(&self, key: &str) -> bool {
+        self.runtime.find(key).is_some()
+    }
+
+    /// Every key on screen, for failure messages and exploration.
+    #[must_use]
+    pub fn keys(&self) -> Vec<String> {
+        self.runtime
+            .elements()
+            .into_iter()
+            .filter_map(|element| element.key)
+            .collect()
+    }
+
+    /// Every piece of text on screen, top to bottom.
+    #[must_use]
+    pub fn texts(&self) -> Vec<String> {
+        self.runtime
+            .elements()
+            .into_iter()
+            .filter_map(|element| element.text)
+            .collect()
+    }
+
+    #[must_use]
+    pub fn has_text(&self, text: &str) -> bool {
+        self.texts().iter().any(|have| have == text)
+    }
+
+    /// The element tree as assistive technology sees it.
+    #[must_use]
+    pub fn tree(&self) -> Node {
+        Node::from_json(&self.runtime.accessibility_json())
+    }
+
+    /// Write the element tree to `target/rune-snapshots/<name>.tree.json`
+    /// and return it, so a test can assert on what it just dumped.
+    pub fn dump_tree(&self, name: &str) -> Node {
+        let json = self.runtime.accessibility_json();
+        let text = rune::rune_json::to_string_pretty(&json).expect("the tree is valid JSON");
+        let path = snapshot::directory().join(format!("{name}.tree.json"));
+        std::fs::create_dir_all(snapshot::directory()).expect("create the snapshot directory");
+        std::fs::write(&path, text)
+            .unwrap_or_else(|error| panic!("could not write {}: {error}", path.display()));
+        Node::from_json(&json)
+    }
+
+    /// Render the window to `target/rune-snapshots/<name>.png` and return
+    /// the path. Fails if the frame came out blank.
+    pub fn snapshot(&mut self, name: &str) -> PathBuf {
+        self.settle();
+        let (pixels, size) = snapshot::paint(&mut self.runtime);
+        let (texels, _) = pixels.as_chunks::<4>();
+        assert!(
+            texels.iter().any(|texel| Some(texel) != texels.first()),
+            "snapshot {name:?} is one flat colour: nothing was drawn"
+        );
+        snapshot::write(name, &pixels, size)
+    }
+
+    /// Fail unless everything a person can press has a role and a name, no
+    /// two siblings share a key, and Rune's own accessibility audit is clean.
+    pub fn assert_accessible(&self) {
+        let tree = self.tree();
+        let unnamed: Vec<String> = tree
+            .walk()
+            .filter(|node| node.can("click"))
+            .filter(|node| node.role.is_empty() || node.name.as_deref().unwrap_or("").is_empty())
+            .map(|node| format!("{} (key {:?})", node.role, node.key))
+            .collect();
+        assert!(
+            unnamed.is_empty(),
+            "pressable elements with no role or name: {unnamed:#?}"
+        );
+        let issues = self.runtime.a11y_audit();
+        assert!(issues.is_empty(), "accessibility audit: {issues:#?}");
+        let duplicates = self.runtime.duplicate_keys();
+        assert!(duplicates.is_empty(), "duplicate keys: {duplicates:#?}");
+    }
+}
+
+impl Default for Harness {
+    fn default() -> Self {
+        Self::new()
+    }
+}

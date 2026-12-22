@@ -1,5 +1,19 @@
 # Progress
 
+## Rune Desktop Foundation (2026-12-22)
+
+- `crates/rune-desktop` (binary `archductor-rune`) is the start of the desktop
+  app's rewrite on Rune, a native Rust UI framework. The Electron app in
+  `desktop/` is unchanged and keeps shipping; nothing user-visible moved.
+- It is its own Cargo workspace on Rust 1.99.1, excluded from the root
+  workspace, because Rune's manifests do not parse on the repository's 1.98.
+  Build it with `make rune-check`, `make rune-snap` and `make rune-dev`.
+- Built so far: the app architecture, theme tokens, the daemon client over
+  core's `ArchcarClient`, the sidebar, a headless test harness with a fake
+  daemon, and the `Rune desktop` CI lane. Every other screen is a placeholder.
+- Start from `docs/rune/ARCHITECTURE.md`, `docs/rune/QUALITY.md` and
+  `docs/rune/CLEANUP.md`.
+
 ## Session Stop (2026-12-01)
 
 - Managed session stops wait for a recorded exit and report incomplete process

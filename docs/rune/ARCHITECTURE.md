@@ -1,0 +1,344 @@
+# Rune desktop app: architecture
+
+`crates/rune-desktop` (binary `archductor-rune`) is the Archductor desktop app
+rebuilt on [Rune](https://github.com/anomalyco/rune), a native GPU-rendered
+Rust UI framework. It will replace the Electron app in `desktop/`, which keeps
+shipping until then. **Do not edit `desktop/`.**
+
+This file and [PARITY.md](PARITY.md) are all you need to build a screen. The
+bar your code must meet is in [QUALITY.md](QUALITY.md); known problems not to
+copy from Electron are in [CLEANUP.md](CLEANUP.md).
+
+## Build and run
+
+The crate is **its own Cargo workspace on its own toolchain** (Rust 1.99.1,
+pinned in `crates/rune-desktop/rust-toolchain.toml`). Rune's manifests do not
+parse on the 1.98 toolchain the rest of the repository uses, so the crate is
+excluded from the root workspace. Run every cargo command from
+`crates/rune-desktop/`, or use the make targets from the repository root:
+
+| Command | What it does |
+| --- | --- |
+| `make rune-check` | fmt, clippy, tests. Exactly what the `Rune desktop` CI lane runs. |
+| `make rune-snap` | Render the app on fixture data to `target/rune-snapshots/app.png`. No daemon, no window. |
+| `make rune-dev` | Open the app against this branch's dev daemon. |
+
+`cargo test` needs no GPU, display or daemon. Never set `opt-level = 1` for
+tests: rustc 1.99.1 on aarch64 miscompiles at that level.
+
+Open at most one Rune window at a time, and prefer headless checks. Any
+`--snap`, `--tree` or `--script` flag makes the binary headless: it draws the
+fixtures from a fake daemon and exits.
+
+```sh
+cd crates/rune-desktop
+cargo run -- --snap out.png --scene workspace --theme light --size 1280x820 --settle
+cargo run -- --tree tree.json --settle
+```
+
+Scenes (`workspace`, `archductor`, `settings`, `filtered`) are listed in
+`src/app.rs`. Add one when your screen has a state worth looking at.
+
+## Layout
+
+```
+src/
+  app.rs        builds the app: one path for window, headless and tests
+  state/        AppState, Route, Nav, Inventory
+  update.rs     Msg + update: every shell-level state change
+  daemon/       the only code that talks to archcar
+  domain/       what the daemon's records mean, as typed values
+  settings/     Appearance (from the daemon) and DevicePrefs (one local file)
+  theme/        every design token
+  strings.rs    every word a person reads
+  ui/           shared components
+  shell/        window frame: sidebar, toolbar, app-wide keys
+  screens/      one folder per screen + the registry
+  testing/      Harness, fake-daemon fixtures, PNG and tree dumps
+tests/quality/  source checks that enforce QUALITY.md
+```
+
+## State and update
+
+There is one state tree, `AppState` (`src/state/mod.rs`), owned by the Rune
+runtime:
+
+| Field | Holds |
+| --- | --- |
+| `daemon` | The handle for daemon calls. |
+| `connection` | Whether the daemon is reachable. |
+| `inventory` | Repositories, workspaces (as typed `WorkspaceFacts`) and Archductors, as last read. |
+| `nav` | The current `Route` and back/forward history. |
+| `appearance` | Mode, accent, density, as saved in the daemon. |
+| `prefs` | `DevicePrefs`: what this device remembers. |
+| `shell` | Sidebar pane, filter text, the notice line. |
+| `screens` | One field per screen: `app.screens.<name>` is that screen's `State`. |
+
+Rules:
+
+- **Views read; update functions write.** A view is
+  `fn(&AppState, ...) -> El`. Event handlers do not edit state inline; they
+  call an update function with a message.
+- **Shell-level changes** go through `update::update(state, Msg)`. In a view:
+  `.on_press(send(Msg::Navigate(route)))`.
+- **A screen's own changes** go through that screen's
+  `update(app: &mut AppState, msg: Msg)` in `screens/<name>/update.rs`, with
+  its own `Msg` enum. In a view:
+  `.on_press(|app: &mut AppState| update(app, Msg::Retry))`.
+- **Do not add fields to `AppState` or variants to `update::Msg` for one
+  screen.** Keep them in your screen's `State` and `Msg`. Shared facts that
+  several screens need (the inventory is the model) belong in `state/`, as
+  their own small module, added in their own small PR.
+- State that the daemon owns is never invented locally. Read it, show it, ask
+  the daemon to change it, and let the daemon's event bring the new value.
+
+## Navigation
+
+`Route` (`src/state/nav.rs`) names every place in the app: `Dashboard`,
+`Attention`, `History`, `Settings`, `Achievements`, `Workspace { name }`,
+`Archductor { id }`. Go somewhere with `Msg::Navigate(route)`; `Msg::Back` and
+`Msg::Forward` walk the history (also Cmd+[ and Cmd+]).
+
+A route says *which screen*; where you are *inside* a screen (the open chat
+tab, the selected file) is that screen's state. The workspace screen owns its
+tabs and panels in `app.screens.workspace`, keyed by workspace name.
+
+When the daemon renames or deletes a workspace, `update` re-points or drops
+the affected routes for you.
+
+## Adding a screen
+
+Every route already has a screen folder holding a placeholder. To build one:
+
+1. Open `src/screens/<name>/mod.rs`. Replace the `placeholder_screen!` call
+   with your registration:
+
+   ```rust
+   mod state;
+   mod update;
+   mod view;
+   #[cfg(test)]
+   mod tests;
+
+   pub use state::State;
+   pub use update::{update, Msg};
+
+   pub struct Registration;
+
+   impl Screen for Registration {
+       type State = State;
+
+       fn handles(route: &Route) -> bool {
+           matches!(route, Route::History)
+       }
+       fn title(_app: &AppState) -> String {
+           strings::history::TITLE.to_owned()
+       }
+       fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
+           view::view(app, cx, ui)
+       }
+       fn on_enter(app: &mut AppState) {
+           update(app, Msg::Load);
+       }
+       fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
+           update::on_daemon_event(app, event);
+       }
+   }
+   ```
+
+2. Write `state.rs` (`#[derive(Default)] pub struct State`), `update.rs`,
+   `view.rs`, `tests.rs`, and `model.rs` if the view needs derived data.
+3. Add `pub mod <name>` to `src/strings.rs` for your copy.
+
+That is all: your screen's state is `app.screens.<name>`, and the shell
+already routes to it. **A brand-new screen** (a route that does not exist yet)
+also needs one line in the `registry!` list in `src/screens/mod.rs` and a
+`Route` variant; the test there fails until exactly one screen claims every
+route.
+
+Files you should not need to touch: `app.rs`, `update.rs`, `state/mod.rs`,
+`shell/`, another screen's folder. If you do, keep that change in a separate
+small PR, because other agents are working in parallel.
+
+Split big screens. The workspace screen is several work packages; give each
+panel its own submodule (`screens/workspace/chat/`, `.../diff/`) with its own
+`state`, `update` and `view`, composed by `screens/workspace/view.rs`.
+
+## Drawing
+
+A screen's view gets `ui: &mut Ui` (`src/ui/mod.rs`):
+
+- `ui.theme` — the resolved tokens. See "Theme".
+- `ui.kit` — [rune-kit](https://github.com/anomalyco/rune/tree/dev/crates/rune-kit)
+  components drawn in our theme: `Button`, `TextInput`, `Menu`, `Tabs`,
+  `Badge`... Finish a builder with `.build(&ui.kit)` and **key the result**:
+  `.build(&ui.kit).key("retry")`.
+- `ui.overlays` — menus, popovers, dialogs: `.build(&ui.kit, &mut ui.overlays)`.
+
+Use a kit component when there is one; it already has the role, label, focus
+ring and keyboard behaviour. Build from `rune::{row, col, el, text, icon}` only
+for what the kit lacks, and put anything a second screen could use in
+`src/ui/`. Today that holds `ui::label` (themed text), `ui::icon_button`,
+`ui::empty_state`, `ui::git_glyph` and the icon set `ui::icons` (Lucide
+outlines; add a glyph there, never inline SVG).
+
+Rune facts that bite:
+
+- Everything is flex and **nothing shrinks** unless you say `.shrink()`. A
+  scroll area needs a bounded ancestor and `.min_h(0.0)` on each column
+  between.
+- Text is one line until `.wrap()`; `.truncate()` needs a bounded width.
+- `.center_y()` is cross-axis: in a `col()` it centres horizontally.
+- Sibling keys must be unique. Scope list keys with the item's id:
+  `format!("workspace-{name}")`. Keys are how tests find elements.
+- Avoid `blur` and backdrop effects: the CPU renderer the tests use cannot
+  draw them.
+
+The pinned Rune revision is in `Cargo.toml`. Its API reference is the source
+at that revision: `crates/rune/README.md`, `crates/rune-kit`, `examples/`.
+
+## Theme
+
+`src/theme/` is the only place a colour, size, radius, duration or font value
+is written (`tests/quality/no_raw_literals.rs` enforces it). It was ported from the
+Electron tokens: dark and light, the five accents (Champagne default, Ivory,
+Sage, Steel, Mauve) or a custom colour, three densities.
+
+```rust
+let theme = &ui.theme;
+col()
+    .fill(theme.surface.panel.into())
+    .padding(space::LG)
+    .gap(space::SM)
+    .radius(radius::MD)
+    .child(ui::label(title, typography::HEADING, theme.text.heading))
+```
+
+- Colours depend on mode and accent, so they are fields of `Theme`:
+  `surface`, `text`, `border`, `overlay`, `status`, `tint`, `diff`, `syntax`,
+  `code`, `shadow`, `accent`. `.into()` turns one into a Rune colour.
+- Scales do not: `theme::space`, `theme::radius`, `theme::size`,
+  `theme::motion`, `theme::typography`. What changes with density is in
+  `theme.density`.
+- Missing a token? Add it to `src/theme/` with a name that says what it is
+  for. Do not write the number in your view.
+
+## Talking to the daemon
+
+`src/daemon/` is the only code that reaches archcar. It wraps core's
+`ArchcarClient`; requests, responses and events are the types in
+`crates/core/src/archcar/protocol.rs`. Never redeclare them, and never open
+the daemon's files or database yourself.
+
+```rust
+pub fn update(app: &mut AppState, msg: Msg) {
+    match msg {
+        Msg::Load => {
+            app.screens.achievements.load = Load::Pending;
+            app.daemon.request(ArchcarRequest::GetAchievements, |app, response| {
+                update(app, Msg::Loaded(response.and_then(|response| {
+                    expect_response!(response, ArchcarResponse::Achievements { summary } => summary)
+                })));
+            });
+        }
+        Msg::Loaded(Ok(summary)) => { /* store it */ }
+        Msg::Loaded(Err(error)) => { /* show error.to_string() */ }
+    }
+}
+```
+
+- `app.daemon.request(request, apply)` sends off the UI thread and runs
+  `apply` on it with `Result<ArchcarResponse, DaemonError>`. `apply` always
+  runs exactly once.
+- `expect_response!` unwraps the variant you expect; a daemon refusal becomes
+  `DaemonError::Refused(message)`.
+- `app.daemon.run(work, apply)` does several round trips as one job.
+- **Events:** implement `Screen::on_daemon_event`. It is called for every
+  `ArchcarEvent`, whether or not your screen is showing. The shell already
+  re-reads the inventory on the events that change it; read
+  `app.inventory`, do not list workspaces yourself.
+- Never block in a view or an update function.
+
+## Strings
+
+Every word a person reads is in `src/strings.rs`, in your screen's module:
+constants for fixed copy, small functions for copy with values in it.
+Sentence case; Title Case only for product names; one word per thing
+(workspace, repository, chat, pull request). `tests/quality/copy_style.rs` and
+`tests/quality/no_raw_literals.rs` check this.
+
+## Settings
+
+- **Appearance** (mode, accent, density) is saved by the daemon and shared
+  with every surface. Read `app.appearance`; change it by saving settings
+  through the daemon.
+- **Device preferences** are `settings::DevicePrefs`: one typed, versioned
+  JSON file in Archductor's state directory. To remember something on this
+  device, add a field with a serde default, change it in an update function
+  and call `update::save_prefs(app)`. Do not write another file.
+
+## Testing
+
+Every screen ships with tests in `src/screens/<name>/tests.rs`
+(`tests/quality/screens_have_tests.rs` fails otherwise). They run the real app against
+a fake daemon through `testing::Harness`:
+
+```rust
+use crate::testing::{fixtures, FakeDaemon, Harness};
+
+#[test]
+fn shows_achievements_and_opens_one() {
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    daemon.respond(|request| match request {
+        ArchcarRequest::GetAchievements => Some(achievements_response()),
+        _ => None,
+    });
+    let mut app = Harness::builder().daemon(daemon).route(Route::Achievements).start();
+
+    let tree = app.dump_tree("achievements");   // target/rune-snapshots/achievements.tree.json
+    assert_eq!(tree.find("achievement-first-merge").unwrap().role, "button");
+    app.assert_accessible();
+
+    app.click("achievement-first-merge");
+    assert!(app.has("achievement-detail"));
+    app.snapshot("achievements-dark");          // target/rune-snapshots/achievements-dark.png
+}
+```
+
+| Harness call | Use |
+| --- | --- |
+| `Harness::new()`, `Harness::builder().light().size(w, h).route(r).daemon(d).start()` | Start the app. |
+| `app.daemon` | The `FakeDaemon`: `respond(..)` scripts answers, `update_inventory(..)` edits the lists, `requests()` shows what was asked, `set_unreachable(..)` takes it down. |
+| `app.click(key)`, `app.type_into(key, text)`, `app.press(key, mods)` | Input. |
+| `app.dispatch(Msg)`, `app.change(\|state\| ..)` | Send a shell message; run a screen's `update`. |
+| `app.emit(event)` | Deliver a daemon event. |
+| `app.state()`, `app.has(key)`, `app.has_text(s)`, `app.tree()` | Assert. |
+| `app.snapshot(name)`, `app.dump_tree(name)` | Write a PNG; write the element tree. |
+| `app.assert_accessible()` | Fail on pressable elements with no role or name, duplicate keys, or audit issues. |
+
+`testing::fixtures` has the starting inventory and builders
+(`fixtures::workspace(..)`, `with_pull_request(..)`, `archductor(..)`). Add
+fixtures for your screen's data beside your tests, not to the shared file,
+unless two screens need them.
+
+Render dark and light, and **look at the PNGs**. CI uploads them as the
+`rune-desktop-snapshots` artifact. There are no golden-image comparisons yet;
+assert on the tree and on state.
+
+## Naming
+
+| Thing | Convention |
+| --- | --- |
+| Screen folder, registry line, `app.screens` field | `snake_case`, the route's name: `history` |
+| Screen types | `Registration`, `State`, `Msg` inside the screen's module |
+| Element keys | `kebab-case`, prefixed by what it is: `workspace-<name>`, `page-settings`, `history-row-<id>` |
+| Strings | `strings::<screen>::UPPER_SNAKE` constants, `lower_snake` functions |
+| Tokens | named for their use, not their value: `size::ICON`, never `size::PX_14` |
+| Words | workspace, repository, chat, pull request, agent session, Archductor |
+
+## Bumping Rune
+
+Rune is pre-release and pinned by commit. To move: change the `rev` on both
+`rune` and `rune-kit` in `Cargo.toml` to the same new `dev` commit, match
+`rust-toolchain.toml` to Rune's, run `make rune-check`, look at the snapshots,
+and land it as its own PR.

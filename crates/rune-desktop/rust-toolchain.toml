@@ -1,0 +1,6 @@
+# Rune pins 1.99.1 and its manifests do not parse on an older Cargo. The rest
+# of the repository stays on the root pin; this file applies only to cargo
+# commands run from this directory (`make rune-*` does that).
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]
