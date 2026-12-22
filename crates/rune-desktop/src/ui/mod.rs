@@ -27,7 +27,7 @@ mod toggle;
 use rune::El;
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
-use crate::theme::Theme;
+use crate::theme::{Theme, typography};
 
 pub use async_action::{AsyncAction, AsyncRow};
 pub use empty_state::{EmptyState, empty_state};
@@ -57,8 +57,11 @@ pub struct Ui {
 }
 
 impl Ui {
+    /// Also puts the theme's font sizes in force, so every text style drawn
+    /// this frame follows them.
     #[must_use]
     pub fn new(theme: Theme) -> Self {
+        typography::activate(theme.type_scale);
         Self {
             kit: theme.kit(),
             theme,

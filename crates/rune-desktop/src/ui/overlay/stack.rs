@@ -1,8 +1,8 @@
 //! What is open above the page, in order. One stack for the whole window, so
 //! "close the top one" and "give focus back" each have a single owner.
 
-use crate::ui::prompt::Prompt;
 use crate::ui::menu::ContextMenu;
+use crate::ui::prompt::Prompt;
 
 /// The key of the one context menu the host draws.
 pub const CONTEXT_MENU_KEY: &str = "context-menu";

@@ -67,11 +67,11 @@ runtime:
 
 | Field | Holds |
 | --- | --- |
-| `daemon` | The handle for daemon calls. |
+| `daemon` | The handle for daemon calls, and which daemon it is (`identity()`, `label()`, `epoch()`). |
 | `connection` | Whether the daemon is reachable. |
 | `inventory` | Repositories, workspaces (as typed `WorkspaceFacts`) and Archductors, as last read. |
 | `nav` | The current `Route` and back/forward history. |
-| `appearance` | Mode, accent, density, as saved in the daemon. |
+| `appearance` | Mode, accent, density, the colours a person set, fonts and terminal options, as saved in the daemon. |
 | `prefs` | `DevicePrefs`: what this device remembers. |
 | `shell` | Sidebar pane, filter text, the notice line. |
 | `screens` | One field per screen: `app.screens.<name>` is that screen's `State`. |
@@ -240,7 +240,12 @@ at that revision: `crates/rune/README.md`, `crates/rune-kit`, `examples/`.
 `src/theme/` is the only place a colour, size, radius, duration or font value
 is written (`tests/quality/no_raw_literals.rs` enforces it). It was ported from the
 Electron tokens: dark and light, the five accents (Champagne default, Ivory,
-Sage, Steel, Mauve) or a custom colour, three densities.
+Sage, Steel, Mauve) or a custom colour, three densities, and the sixteen
+colours a person may set themselves.
+
+The shell builds one `Theme` per frame from `app.appearance` and what the
+computer reports (dark or light, reduced motion), so a change saved in the
+daemon, or a change to the system appearance, is drawn on the next frame.
 
 ```rust
 let theme = &ui.theme;
@@ -255,11 +260,36 @@ col()
 - Colours depend on mode and accent, so they are fields of `Theme`:
   `surface`, `text`, `border`, `overlay`, `status`, `tint`, `diff`, `syntax`,
   `code`, `shadow`, `accent`. `.into()` turns one into a Rune colour.
-- Scales do not: `theme::space`, `theme::radius`, `theme::size`,
-  `theme::motion`, `theme::typography`. What changes with density is in
-  `theme.density`.
+- Colours with one meaning each have their own group. Use these, not a
+  status colour that happens to look right: `theme.git` (where a branch
+  stands), `theme.tier` (achievement tiers), `theme.workspace` (Dashboard and
+  History status), `theme.ansi` (the 16 terminal colours; `ansi.indexed(n)`),
+  `theme.terminal` (the terminal's ground, text, cursor and selection).
+- Text on a tinted background has its own token: `accent.on_fill` on
+  `accent.fill`, `accent.on_wash` on `accent.wash`, `tint.x.foreground` on
+  `tint.x.background`. `theme::tests` holds every such pair to WCAG AA, in
+  both modes and all five accents; add your pair there when you add a token.
+- Spacing, radii and control sizes do not change: `theme::space`,
+  `theme::radius`, `theme::size`. What changes with density is in
+  `theme.density`; its rows also grow with a larger font size.
+- **Text styles** are the constants in `theme::typography` (`BODY`, `CODE`,
+  `TERMINAL`...). They are written at the default size and scaled to the
+  person's UI, code and terminal font sizes when they become a Rune style,
+  so `ui::label(.., typography::BODY, ..)` and `.font(typography::BODY.into())`
+  always follow the setting. Never build a `rune::TextStyle` yourself. The
+  font families sit behind Rune's sans and mono slots; the shell keeps them
+  in step with the setting.
+- **Motion** is `theme.motion`: durations in seconds (`instant`, `fast`,
+  `base`, `slow`, `stagger`, `cycle`), already zero when the system asks for
+  reduced motion. `theme.motion.tween(theme.motion.fast, Easing::Enter)`
+  makes a Rune animation. Before looping an indicator, check
+  `theme.motion.loops`; when it is `false`, draw the indicator still.
 - Missing a token? Add it to `src/theme/` with a name that says what it is
   for. Do not write the number in your view.
+
+To see every token, run `cargo test sheet`: it writes one token sheet per
+mode and accent, and one per density, to
+`target/rune-snapshots/tokens-*.png`.
 
 ## Talking to the daemon
 
@@ -288,14 +318,51 @@ pub fn update(app: &mut AppState, msg: Msg) {
 - `app.daemon.request(request, apply)` sends off the UI thread and runs
   `apply` on it with `Result<ArchcarResponse, DaemonError>`. `apply` always
   runs exactly once.
-- `expect_response!` unwraps the variant you expect; a daemon refusal becomes
-  `DaemonError::Refused(message)`.
-- `app.daemon.run(work, apply)` does several round trips as one job.
+- **A refusal is already an `Err`.** On the wire the daemon reports failure
+  as a successful reply of type `error`; `Transport::send` turns that into
+  `DaemonError::Refused(message)` in one place, so no caller has to check.
+  `expect_response!` then unwraps the variant you expect.
+- `app.daemon.run(work, apply)` does several round trips as one job. `work`
+  returns a `Result`, and `apply` gets it.
+- `DaemonError` is typed: `Unreachable`, `TimedOut`, `Busy`,
+  `ServiceNotStarted`, `Refused`, `NotAuthorized`, `UnexpectedResponse`,
+  `Ssh(..)`, `Superseded`... Branch on the variant; show `to_string()`, which
+  is always a sentence from `strings.rs`. Never match on error text.
+- No request outlasts 30 seconds (`daemon::Limits`), on any transport.
 - **Events:** implement `Screen::on_daemon_event`. It is called for every
   `ArchcarEvent`, whether or not your screen is showing. The shell already
   re-reads the inventory on the events that change it; read
   `app.inventory`, do not list workspaces yourself.
+- **Gaps:** the event stream has no replay. When it reopens after a drop,
+  the shell re-reads the inventory and calls `Screen::on_resync` on every
+  screen. If your screen keeps something current from events, re-read it
+  there. `Msg::Resync` does the same on demand (window focus).
 - Never block in a view or an update function.
+
+### Which machine
+
+The app talks to one daemon at a time: this computer's, a saved machine, or
+one the environment pins it to. That is `app.daemon.identity()`, a
+`DaemonId` (`Local`, `Saved(id)`, `EnvPinned(address)`), and
+`app.daemon.label()` is its name for the UI.
+
+- **Key anything that belongs to one machine by `DaemonId`**: a cache, a
+  draft, saved view state. Workspace names repeat across machines.
+- Switch with `Msg::SwitchMachine(id)`. The target must answer first; if it
+  does not, nothing changes and the sidebar says why. The CLI's
+  `archductor remote use` switches a running app the same way: the selection
+  is read again for every connection.
+- A switch starts a new **epoch**. The shell resets the inventory, the
+  route and every screen's state, and any answer still in flight arrives as
+  `Err(DaemonError::Superseded)`: treat it as "nothing happened".
+- Work that must stay on one machine across a switch, or spans two, asks
+  for `transport.pinned(&id)` inside `run`.
+- `daemon::machines` lists, saves, renames and forgets saved machines
+  through core's files, which the CLI shares. Tokens go in and never come
+  back out to UI code.
+- Everything about *finding* a daemon is core's: socket paths, the endpoint
+  file, service units, starting a sidecar. `tests/quality/daemon_uses_core.rs`
+  fails on a local copy.
 
 ## Strings
 
@@ -307,9 +374,16 @@ Sentence case; Title Case only for product names; one word per thing
 
 ## Settings
 
-- **Appearance** (mode, accent, density) is saved by the daemon and shared
-  with every surface. Read `app.appearance`; change it by saving settings
-  through the daemon.
+- **Appearance** (mode, accent, density, colours, fonts, terminal scrollback)
+  is saved by this computer's daemon, in `[customization.view]`, and shared
+  with every surface. Another machine never brings its own look: when one is
+  selected, `daemon::inventory::read_view` still asks the local daemon
+  (`LOOK_OWNER`), and settings that write the look must do the same. `settings::Appearance` is the typed form: `ModePreference`,
+  `AccentChoice`, `Density`, `ColorOverrides` keyed by `ColorKey`, `Fonts`.
+  Read `app.appearance`; change it by saving settings through the daemon and
+  sending `Msg::Refresh`, which reads it back (the daemon has no
+  settings-changed event yet). `DevicePrefs::last_appearance` remembers the
+  last look read, only so the window opens in it.
 - **Device preferences** are `settings::DevicePrefs`: one typed, versioned
   JSON file in Archductor's state directory. To remember something on this
   device, add a field with a serde default, change it in an update function
@@ -346,7 +420,7 @@ fn shows_achievements_and_opens_one() {
 | Harness call | Use |
 | --- | --- |
 | `Harness::new()`, `Harness::builder().light().size(w, h).route(r).daemon(d).start()` | Start the app. |
-| `app.daemon` | The `FakeDaemon`: `respond(..)` scripts answers, `update_inventory(..)` edits the lists, `requests()` shows what was asked, `set_unreachable(..)` takes it down. |
+| `app.daemon` | The `FakeDaemon`: `respond(..)` scripts answers, `update_inventory(..)` edits the lists, `requests()` shows what was asked, `set_unreachable(..)` takes it down, `set_delay(..)` makes it slow, `drop_streams()` cuts the event stream, `set_identity(..)` and `refuse_switch(..)` play another machine. |
 | `app.click(key)`, `app.type_into(key, text)`, `app.press(key, mods)` | Input. |
 | `app.dispatch(Msg)`, `app.change(\|state\| ..)` | Send a shell message; run a screen's `update`. |
 | `app.emit(event)` | Deliver a daemon event. |

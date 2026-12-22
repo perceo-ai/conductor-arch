@@ -12,7 +12,7 @@ use super::overlay::{self, Action, Msg};
 use super::{Ui, icons, label};
 use crate::state::AppState;
 use crate::strings::toast as copy;
-use crate::theme::{Rgba, Theme, motion, size, space, typography};
+use crate::theme::{Rgba, Theme, size, space, timing, typography};
 
 /// How serious a toast is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -148,9 +148,9 @@ impl Toast {
     fn seconds(&self) -> Option<f64> {
         match (self.lifetime, self.level) {
             (Lifetime::Sticky, _) => None,
-            (Lifetime::Long, _) => Some(f64::from(motion::TOAST_LONG)),
-            (Lifetime::Standard, Level::Error) => Some(f64::from(motion::TOAST_ERROR)),
-            (Lifetime::Standard, _) => Some(f64::from(motion::TOAST)),
+            (Lifetime::Long, _) => Some(f64::from(timing::TOAST_LONG)),
+            (Lifetime::Standard, Level::Error) => Some(f64::from(timing::TOAST_ERROR)),
+            (Lifetime::Standard, _) => Some(f64::from(timing::TOAST)),
         }
     }
 

@@ -73,11 +73,7 @@ fn menus(app: &AppState, ui: &mut Ui) -> El {
             .description(copy::CONTEXT_HINT)
             .help(copy::CONTEXT_HINT)
             .focusable(true)
-            .child(ui::git_glyph(
-                theme,
-                crate::domain::GitStateKind::ChecksRunning,
-                crate::domain::Tone::Pending,
-            ))
+            .child(ui::git_glyph(theme, crate::domain::GitStateKind::ChecksRunning))
             .child(label(title, typography::BODY_STRONG, theme.text.heading));
         context(body, key, copy::WORKSPACE_ACTIONS, workspace_entries).key(key)
     };

@@ -16,6 +16,31 @@
 - Nothing user-visible moved: the Electron app in `desktop/` is unchanged and
   the CLI is not affected.
 
+## Rune Updater Spike, WP-29 (2026-12-22)
+
+- `rune-update` really installs and relaunches on macOS: a Rune window app
+  signed with the Developer ID updated itself from 0.0.1 to 0.0.2 from an
+  Ed25519-signed feed, and refused a wrong key, a tampered payload and another
+  team's bundle. Re-run with `scripts/rune-update-spike.sh`.
+- Linux is only proven at the level of `rune-update`'s own install suites
+  (native arm64); Windows is untested. Notarized builds, the Electron hand-off
+  and the real app's wiring are wave 3. Details: `docs/rune/PARITY.md`, WP-29.
+
+## Attention And Achievements Load Time (2026-12-22)
+
+- `list_attention` re-read and re-parsed every listed session's full
+  transcript on every sweep and forked `kill -0` per stopped session; the
+  daemon now memoizes per-thread transcript facts keyed on the projection
+  cache's write generation, checks pids in-process, batches pending asks, and
+  prewarms one sweep at startup. On the owner's 3 GB database a warm sweep went
+  from ~9 s to ~25 ms; the first sweep after a daemon start still costs ~11 s,
+  off the request path. A thread that is streaming is re-read whole each sweep.
+- `get_achievements` ran a dozen full scans of `provider_events`; a covering
+  `(kind, chat_thread_id)` index takes it from ~21 s to under 200 ms. Building
+  the index on an existing database is a one-time ~10 s at first start.
+- Reproduce with `crates/core/examples/attention_bench.rs` on a `VACUUM INTO`
+  copy of the database.
+
 ## Rune Desktop Foundation (2026-12-22)
 
 - `crates/rune-desktop` (binary `archductor-rune`) is the start of the desktop

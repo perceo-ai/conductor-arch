@@ -12,9 +12,9 @@ use std::rc::Rc;
 
 use rune::Tx;
 
-use super::prompt::Prompt;
 use super::menu::ContextMenu;
 use super::peek::Peek;
+use super::prompt::Prompt;
 use super::toast::{Toast, Toasts};
 use crate::state::AppState;
 

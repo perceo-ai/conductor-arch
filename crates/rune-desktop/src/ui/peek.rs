@@ -10,7 +10,7 @@ use rune_kit::{HoverCard, Placement};
 
 use super::Ui;
 use crate::state::AppState;
-use crate::theme::{motion, size};
+use crate::theme::{size, timing};
 
 /// Which card is showing, or about to.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -59,7 +59,7 @@ impl Peek {
                 None,
             ),
             (_, true) => {
-                let due = due(motion::PEEK_DELAY);
+                let due = due(timing::PEEK_DELAY);
                 (
                     Phase::Waiting {
                         key: key.to_owned(),
@@ -70,7 +70,7 @@ impl Peek {
             }
             (Phase::Waiting { key: waiting, .. }, false) if waiting == key => (Phase::Closed, None),
             (Phase::Open { key: open }, false) if open == key => {
-                let due = due(motion::PEEK_GRACE);
+                let due = due(timing::PEEK_GRACE);
                 (
                     Phase::Leaving {
                         key: key.to_owned(),
@@ -203,10 +203,10 @@ impl PeekCard {
 #[cfg(test)]
 mod tests {
     use super::Peek;
-    use crate::theme::motion;
+    use crate::theme::timing;
 
-    const DELAY: f64 = motion::PEEK_DELAY as f64;
-    const GRACE: f64 = motion::PEEK_GRACE as f64;
+    const DELAY: f64 = timing::PEEK_DELAY as f64;
+    const GRACE: f64 = timing::PEEK_GRACE as f64;
 
     #[test]
     fn opens_after_the_pointer_rests_and_not_before() {

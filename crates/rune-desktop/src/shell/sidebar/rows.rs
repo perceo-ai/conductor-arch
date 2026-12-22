@@ -65,7 +65,7 @@ pub fn archductor(ui: &Ui, row: &ArchductorRow) -> El {
 pub fn workspace(ui: &Ui, row: &WorkspaceRow) -> El {
     let summary = copy::workspace_summary(row.git, row.awaiting_input, row.activity);
     let built = SidebarRow::new(&row.title)
-        .avatar(ui::git_glyph(&ui.theme, row.git.kind, row.git.kind.tone()))
+        .avatar(ui::git_glyph(&ui.theme, row.git.kind))
         .height(ui.theme.density.row)
         .selected(row.selected)
         .on_select(go(Route::Workspace {

@@ -32,6 +32,15 @@ pub const STATUS_SCHEMA_VERSION: u32 = 2;
 /// Stopped sessions listed per workspace beyond the live ones, newest first.
 const STOPPED_SESSIONS_PER_WORKSPACE: usize = 3;
 
+/// Sessions the stopped-session cap in `session_reports` must never drop,
+/// because something is explicitly watching them. Bypasses the cap only —
+/// it is not a larger cap, and archived-workspace pruning is unaffected.
+#[derive(Debug, Default, Clone)]
+pub struct WatchedIds {
+    pub workspaces: std::collections::HashSet<String>,
+    pub threads: std::collections::HashSet<i64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentActivity {
@@ -249,7 +258,16 @@ pub fn collect_status(
     now_ms: u64,
     probe: &mut dyn FnMut(&ProcessRecord) -> Option<LiveProbe>,
 ) -> Result<StatusReport> {
-    collect_status_with_facts(store, db_path, only_workspace, now_ms, probe, None)
+    collect_status_with_facts(
+        store,
+        db_path,
+        only_workspace,
+        now_ms,
+        probe,
+        None,
+        None,
+        &WatchedIds::default(),
+    )
 }
 
 /// As [`collect_status`], reading the git-derived fields from `git_facts`
@@ -260,6 +278,14 @@ pub fn collect_status(
 /// sweep runs for every workspace on the board, unattended, on a three-second
 /// cache — so it is the caller that most needs to not pay it. Passing `None`
 /// keeps the old inline behaviour.
+///
+/// `transcripts` does the same for the per-session half: with it, a thread
+/// whose events have not changed since the last sweep is not re-read or
+/// re-parsed. Only the daemon may pass one — see [`TranscriptFactsMemo`].
+///
+/// Sessions in `watched` are always reported, even past the stopped-session
+/// cap; pass an empty set for the plain board.
+#[allow(clippy::too_many_arguments)] // Each input is an independent, optional cache or filter.
 pub fn collect_status_with_facts(
     store: &WorkspaceStore,
     db_path: &Path,
@@ -267,9 +293,28 @@ pub fn collect_status_with_facts(
     now_ms: u64,
     probe: &mut dyn FnMut(&ProcessRecord) -> Option<LiveProbe>,
     git_facts: Option<&crate::git_facts::GitFactCache>,
+    transcripts: Option<&TranscriptFactsMemo>,
+    watched: &WatchedIds,
 ) -> Result<StatusReport> {
     let events = ProviderEventStore::new(db_path);
-    let interactions = ProviderInteractionStore::new(db_path.to_path_buf());
+    // Every pending ask on the board in one read, rather than a connection
+    // and a query per session. A failed read counts as none, as it always has.
+    let mut pending = BTreeMap::<i64, usize>::new();
+    for ask in ProviderInteractionStore::new(db_path.to_path_buf())
+        .list(None, true)
+        .unwrap_or_default()
+    {
+        *pending.entry(ask.thread_id).or_default() += 1;
+    }
+    // Resolved once per sweep: `cache_for` canonicalizes the path and takes a
+    // process-wide lock.
+    let transcripts = transcripts.map(|memo| (memo, crate::projection_cache::cache_for(db_path)));
+    let sources = TranscriptSources {
+        events: &events,
+        memo: transcripts
+            .as_ref()
+            .map(|(memo, projections)| (*memo, projections.as_ref())),
+    };
     let mut workspaces = Vec::new();
     let lines = match git_facts {
         Some(cache) => {
@@ -287,7 +332,7 @@ pub fn collect_status_with_facts(
         if only_workspace.is_some_and(|name| name != line.workspace.name) {
             continue;
         }
-        let sessions = session_reports(store, &events, &interactions, &line, now_ms, probe)?;
+        let sessions = session_reports(store, &sources, &pending, &line, now_ms, probe, watched)?;
         workspaces.push(workspace_report(line, sessions));
     }
     if let Some(name) = only_workspace {
@@ -342,11 +387,12 @@ fn workspace_report(line: WorkspaceStatusLine, sessions: Vec<SessionReport>) -> 
 
 fn session_reports(
     store: &WorkspaceStore,
-    events: &ProviderEventStore,
-    interactions: &ProviderInteractionStore,
+    sources: &TranscriptSources<'_>,
+    pending: &BTreeMap<i64, usize>,
     line: &WorkspaceStatusLine,
     now_ms: u64,
     probe: &mut dyn FnMut(&ProcessRecord) -> Option<LiveProbe>,
+    watched: &WatchedIds,
 ) -> Result<Vec<SessionReport>> {
     let workspace = &line.workspace;
     let threads = store
@@ -390,7 +436,14 @@ fn session_reports(
         };
         if !alive {
             stopped += 1;
-            if archived || stopped > STOPPED_SESSIONS_PER_WORKSPACE {
+            if archived {
+                continue;
+            }
+            // A watched chat must stay visible however many newer sessions
+            // stopped after it, or its watcher never sees it exit.
+            let always_keep = watched.threads.contains(&thread_id)
+                || watched.workspaces.contains(workspace.name.as_str());
+            if stopped > STOPPED_SESSIONS_PER_WORKSPACE && !always_keep {
                 continue;
             }
         }
@@ -401,31 +454,20 @@ fn session_reports(
             Some(live) => live,
             None => probe(process),
         };
-        let SessionRead {
-            live,
-            records,
-            turns,
-        } = read_session(
-            Some(&process),
+        let (live, facts) = read_session_facts(
+            &process,
             &mut probe_once,
-            events,
+            sources,
             thread_id,
-            &TranscriptOptions {
-                workspace_root: Some(&workspace.path),
-                include_thinking: false,
-                full: false,
-            },
+            &workspace.path,
         )?;
-        reports.push(session_report(
+        reports.push(session_report_from_facts(
             store,
-            interactions,
-            SessionSignals {
-                process: &process,
-                thread: threads.get(&thread_id),
-                live,
-                records: &records,
-                turns: &turns,
-            },
+            &process,
+            threads.get(&thread_id),
+            live,
+            &facts,
+            pending.get(&thread_id).copied().unwrap_or(0),
             now_ms,
         ));
     }
@@ -480,12 +522,172 @@ pub fn read_session(
 }
 
 fn idle_with_an_open_turn(read: &SessionRead) -> bool {
-    let last_turn = last_outcome(&read.turns);
+    idle_with_open_outcome(read.live, last_outcome(&read.turns))
+}
+
+fn idle_with_open_outcome(live: Option<LiveProbe>, last_turn: Option<TurnOutcome>) -> bool {
     last_turn == Some(TurnOutcome::Running)
-        && read.live.is_some_and(|live| {
+        && live.is_some_and(|live| {
             derive_activity(live.alive, live.runtime_state, 0, last_turn)
                 == AgentActivity::AwaitingInput
         })
+}
+
+/// Everything a [`SessionReport`] takes from a thread's transcript.
+///
+/// Building the transcript means reading every event the thread ever recorded
+/// and parsing both JSON blobs on each: hundreds of milliseconds for one long
+/// chat. These few values are all the report keeps of it, which is what makes
+/// them worth memoizing across sweeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TranscriptFacts {
+    /// The newest event's time; `None` for a thread with no events.
+    last_event_ms: Option<u64>,
+    turns: usize,
+    outcome: Option<TurnOutcome>,
+    /// The running tool, if the newest turn is open. Only shown while the
+    /// session is working, which is decided later, against the live probe.
+    current_tool: Option<String>,
+    pr_url: Option<String>,
+}
+
+impl TranscriptFacts {
+    fn from_transcript(records: &[ProviderEventRecord], turns: &[TranscriptTurn]) -> Self {
+        Self {
+            last_event_ms: records.iter().map(|record| record.occurred_at_ms).max(),
+            turns: turns.len(),
+            outcome: last_outcome(turns),
+            current_tool: current_tool(turns),
+            pr_url: latest_pr_url(turns),
+        }
+    }
+
+    fn read(events: &ProviderEventStore, thread_id: i64, workspace_root: &Path) -> Result<Self> {
+        let records = events.list_for_chat_thread(thread_id)?;
+        let turns = build_chat_transcript(
+            &records,
+            &TranscriptOptions {
+                workspace_root: Some(workspace_root),
+                include_thinking: false,
+                full: false,
+            },
+        );
+        Ok(Self::from_transcript(&records, &turns))
+    }
+}
+
+/// The daemon's memo of [`TranscriptFacts`], one entry per chat thread.
+///
+/// An entry is good for as long as the thread's write generation in the
+/// projection cache has not moved. Every provider event the daemon writes
+/// bumps it (`RuntimeSessionStore::append_provider_event` →
+/// `ProjectionCache::note_record`), and so does every write that goes around
+/// that funnel (`ProjectionCache::invalidate`). The chat projection cache
+/// already depends on that, so this adds no new invariant.
+///
+/// It does assume the process holding it is the one writing the events, which
+/// is only true of the daemon. A CLI or MCP process sees the daemon's writes
+/// in SQLite but never its generation bumps, and would serve stale facts
+/// forever — so those pass no memo and read the store every time.
+///
+/// Entries are a handful of small values per chat thread and are never
+/// evicted; a thread that leaves the board simply stops being looked up.
+#[derive(Debug, Default)]
+pub struct TranscriptFactsMemo {
+    entries: std::sync::Mutex<std::collections::HashMap<i64, MemoEntry>>,
+}
+
+#[derive(Debug)]
+struct MemoEntry {
+    generation: u64,
+    /// Tool arguments in the transcript are relative to this, so the same
+    /// thread read against a different root is a different answer.
+    workspace_root: std::path::PathBuf,
+    facts: TranscriptFacts,
+}
+
+impl TranscriptFactsMemo {
+    fn facts(
+        &self,
+        projections: &crate::projection_cache::ProjectionCache,
+        events: &ProviderEventStore,
+        thread_id: i64,
+        workspace_root: &Path,
+    ) -> Result<TranscriptFacts> {
+        // Noted before the read and checked again after it, as the projection
+        // cache does: an event written in between makes what was read stale,
+        // and memoizing it under the older generation would hide that write
+        // until the next one.
+        let generation = projections.write_generation(thread_id);
+        if let Some(entry) = self.entries.lock().ok().and_then(|entries| {
+            entries.get(&thread_id).and_then(|entry| {
+                (entry.generation == generation && entry.workspace_root == workspace_root)
+                    .then(|| entry.facts.clone())
+            })
+        }) {
+            return Ok(entry);
+        }
+        let facts = TranscriptFacts::read(events, thread_id, workspace_root)?;
+        if projections.write_generation(thread_id) == generation {
+            if let Ok(mut entries) = self.entries.lock() {
+                entries.insert(
+                    thread_id,
+                    MemoEntry {
+                        generation,
+                        workspace_root: workspace_root.to_path_buf(),
+                        facts: facts.clone(),
+                    },
+                );
+            }
+        }
+        Ok(facts)
+    }
+}
+
+/// Where a sweep reads transcripts from: the store, through the daemon's memo
+/// when it has one.
+struct TranscriptSources<'a> {
+    events: &'a ProviderEventStore,
+    memo: Option<(
+        &'a TranscriptFactsMemo,
+        &'a crate::projection_cache::ProjectionCache,
+    )>,
+}
+
+impl TranscriptSources<'_> {
+    fn facts(&self, thread_id: i64, workspace_root: &Path) -> Result<TranscriptFacts> {
+        match self.memo {
+            Some((memo, projections)) => {
+                memo.facts(projections, self.events, thread_id, workspace_root)
+            }
+            None => TranscriptFacts::read(self.events, thread_id, workspace_root),
+        }
+    }
+}
+
+/// [`read_session`], keeping only the [`TranscriptFacts`]. The same ordering
+/// argument holds: the daemon is asked first, and an idle answer next to an
+/// open turn earns one second look. A memo hit stands in for the events read
+/// because a session loop bumps the write generation (inside
+/// `append_provider_event`) before it marks the session ready, so a ready
+/// answer can never meet a memo entry from before that turn's end.
+fn read_session_facts(
+    process: &ProcessRecord,
+    probe: &mut dyn FnMut(&ProcessRecord) -> Option<LiveProbe>,
+    sources: &TranscriptSources<'_>,
+    thread_id: i64,
+    workspace_root: &Path,
+) -> Result<(Option<LiveProbe>, TranscriptFacts)> {
+    let mut read = || -> Result<(Option<LiveProbe>, TranscriptFacts)> {
+        let live = probe(process);
+        let facts = sources.facts(thread_id, workspace_root)?;
+        Ok((live, facts))
+    };
+    let first = read()?;
+    if idle_with_open_outcome(first.0, first.1.outcome) {
+        return read();
+    }
+    Ok(first)
 }
 
 /// What one session's report is read from.
@@ -515,6 +717,30 @@ pub fn session_report(
         records,
         turns,
     } = signals;
+    let pending_interactions = process
+        .chat_thread_id
+        .and_then(|id| interactions.list(Some(id), true).ok())
+        .map_or(0, |pending| pending.len());
+    session_report_from_facts(
+        store,
+        process,
+        thread,
+        live,
+        &TranscriptFacts::from_transcript(records, turns),
+        pending_interactions,
+        now_ms,
+    )
+}
+
+fn session_report_from_facts(
+    store: &WorkspaceStore,
+    process: &ProcessRecord,
+    thread: Option<&ChatThreadRecord>,
+    live: Option<LiveProbe>,
+    facts: &TranscriptFacts,
+    pending_interactions: usize,
+    now_ms: u64,
+) -> SessionReport {
     let (alive, runtime_state, source) = match live {
         Some(live) => (live.alive, live.runtime_state, LivenessSource::Daemon),
         None => (
@@ -524,18 +750,13 @@ pub fn session_report(
         ),
     };
     let thread_id = process.chat_thread_id;
-    let last_activity_ms = records
-        .iter()
-        .map(|record| record.occurred_at_ms)
-        .max()
+    let last_activity_ms = facts
+        .last_event_ms
         .or_else(|| file_modified_ms(&process.log_path));
-    let pending_interactions = thread_id
-        .and_then(|id| interactions.list(Some(id), true).ok())
-        .map_or(0, |pending| pending.len());
     let queued_inputs = thread_id
         .and_then(|id| store.list_queued_chat_inputs(id).ok())
         .map_or(0, |queued| queued.len());
-    let outcome = last_outcome(turns);
+    let outcome = facts.outcome;
     let idle = last_activity_ms.map(|ms| idle_seconds(ms, now_ms));
     let state = stall_if_idle(
         derive_activity(alive, runtime_state, pending_interactions, outcome),
@@ -556,13 +777,13 @@ pub fn session_report(
         last_activity: last_activity_ms.map(rfc3339_from_ms),
         idle_seconds: idle,
         current_tool: matches!(state, AgentActivity::Working | AgentActivity::Stalled)
-            .then(|| current_tool(turns))
+            .then(|| facts.current_tool.clone())
             .flatten(),
         turn_outcome: outcome,
-        turns: turns.len(),
+        turns: facts.turns,
         pending_interactions,
         queued_inputs,
-        pr_url: latest_pr_url(turns),
+        pr_url: facts.pr_url.clone(),
     }
 }
 
@@ -688,9 +909,17 @@ mod tests {
             },
         );
 
-        let report =
-            collect_status_with_facts(&store, &db_path, None, last_ms, &mut |_| None, Some(&cache))
-                .unwrap();
+        let report = collect_status_with_facts(
+            &store,
+            &db_path,
+            None,
+            last_ms,
+            &mut |_| None,
+            Some(&cache),
+            None,
+            &WatchedIds::default(),
+        )
+        .unwrap();
 
         let workspace = report
             .workspaces
@@ -1109,6 +1338,73 @@ mod tests {
     }
 
     #[test]
+    fn a_watched_stopped_chat_survives_the_stopped_session_cap() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, db_path, first, last_ms) = board_with_a_stale_pid(temp.path());
+        let mut processes = vec![first];
+        for index in 0..5 {
+            let thread = store
+                .create_chat_thread("berlin", "claude", &format!("chat {index}"), None)
+                .unwrap();
+            processes.push(
+                store
+                    .record_session_process_for_thread(
+                        "berlin",
+                        thread.id,
+                        &SessionLaunch {
+                            kind: SessionKind::CLAUDE,
+                            program: "claude".into(),
+                            args: Vec::new(),
+                            cwd: temp.path().to_path_buf(),
+                            env: Vec::new(),
+                            harness_metadata: None,
+                            session_resume_id: None,
+                        },
+                        processes[0].pid,
+                    )
+                    .unwrap(),
+            );
+        }
+        // All six stopped; the oldest is the one a manager watches, with five
+        // newer stopped sessions ahead of it in the same workspace.
+        let watched_thread = processes[0].chat_thread_id.unwrap();
+        let watched = WatchedIds {
+            threads: [watched_thread].into(),
+            ..WatchedIds::default()
+        };
+        let report = collect_status_with_facts(
+            &store,
+            &db_path,
+            None,
+            last_ms,
+            &mut |_| {
+                Some(LiveProbe {
+                    alive: false,
+                    runtime_state: None,
+                })
+            },
+            None,
+            None,
+            &watched,
+        )
+        .unwrap();
+        let mut reported = report.workspaces[0]
+            .sessions
+            .iter()
+            .map(|session| session.session_id)
+            .collect::<Vec<_>>();
+        reported.sort_unstable();
+        // The watched chat, plus the newest three; the two unwatched sessions
+        // past the cap are still dropped.
+        let mut expected = processes[3..].iter().map(|p| p.id).collect::<Vec<_>>();
+        expected.push(processes[0].id);
+        expected.sort_unstable();
+        assert_eq!(reported, expected);
+        assert!(!reported.contains(&processes[1].id));
+        assert!(!reported.contains(&processes[2].id));
+    }
+
+    #[test]
     fn idle_seconds_count_from_the_last_stream_event() {
         assert_eq!(idle_seconds(1_000, 62_999), 61);
         // Clock skew never goes negative.
@@ -1185,5 +1481,135 @@ mod tests {
                 other
             );
         }
+    }
+
+    /// What a session loop does with each event it writes: store it, then
+    /// fold it into the projection cache, which bumps the thread's generation.
+    fn write_like_the_daemon(db_path: &Path, thread: Option<i64>, native: &str) {
+        let projections = crate::projection_cache::cache_for(db_path);
+        for record in store_claude_records(db_path, thread, native, 1_790_757_000_000) {
+            projections.note_record(&record);
+        }
+    }
+
+    fn sweep(
+        store: &WorkspaceStore,
+        db_path: &Path,
+        now_ms: u64,
+        memo: Option<&TranscriptFactsMemo>,
+    ) -> StatusReport {
+        collect_status_with_facts(
+            store,
+            db_path,
+            None,
+            now_ms,
+            &mut |_| None,
+            None,
+            memo,
+            &WatchedIds::default(),
+        )
+        .unwrap()
+    }
+
+    /// The memo is the attention sweep's whole speed-up: an unchanged thread
+    /// is not read again. The events here are written behind the daemon's
+    /// back, so only a re-read could see them, and the memo must not.
+    #[test]
+    fn the_daemon_memo_serves_an_unchanged_thread_without_reading_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, db_path, process, last_ms) = board_with_a_stale_pid(temp.path());
+        let memo = TranscriptFactsMemo::default();
+
+        let first = sweep(&store, &db_path, last_ms, Some(&memo));
+        assert_eq!(first, sweep(&store, &db_path, last_ms, None));
+        assert_eq!(
+            first.workspaces[0].sessions[0].turn_outcome,
+            Some(TurnOutcome::Running)
+        );
+
+        let ended = format!("{FINISHED_TURN}{MID_TOOL_CALL_TURN}{TURN_RESULT}");
+        store_claude_records(&db_path, process.chat_thread_id, &ended, 1_790_757_000_000);
+
+        let memoized = sweep(&store, &db_path, last_ms, Some(&memo));
+        assert_eq!(
+            memoized.workspaces[0].sessions[0].turn_outcome,
+            Some(TurnOutcome::Running),
+            "a write that did not move the generation must not be read"
+        );
+        assert_eq!(
+            sweep(&store, &db_path, last_ms, None).workspaces[0].sessions[0].turn_outcome,
+            Some(TurnOutcome::Success),
+            "the uncached path reads the store every time"
+        );
+    }
+
+    /// Every way the daemon writes a thread moves its generation, and the
+    /// next sweep reads it again: an appended event, and an invalidation.
+    #[test]
+    fn the_daemon_memo_rereads_a_thread_the_daemon_wrote() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, db_path, process, last_ms) = board_with_a_stale_pid(temp.path());
+        let thread = process.chat_thread_id;
+        let memo = TranscriptFactsMemo::default();
+        sweep(&store, &db_path, last_ms, Some(&memo));
+
+        let ended = format!("{FINISHED_TURN}{MID_TOOL_CALL_TURN}{TURN_RESULT}");
+        write_like_the_daemon(&db_path, thread, &ended);
+        let after_append = sweep(&store, &db_path, last_ms, Some(&memo));
+        assert_eq!(after_append, sweep(&store, &db_path, last_ms, None));
+        let session = &after_append.workspaces[0].sessions[0];
+        assert_eq!(session.turn_outcome, Some(TurnOutcome::Success));
+        assert_eq!(session.state, AgentActivity::Finished);
+
+        let started = format!("{ended}{NEXT_TURN_INPUT}");
+        store_claude_records(&db_path, thread, &started, 1_790_757_000_000);
+        crate::projection_cache::cache_for(&db_path).invalidate(thread.unwrap());
+        let after_invalidate = sweep(&store, &db_path, last_ms, Some(&memo));
+        assert_eq!(after_invalidate, sweep(&store, &db_path, last_ms, None));
+        assert_eq!(
+            after_invalidate.workspaces[0].sessions[0].turn_outcome,
+            Some(TurnOutcome::Running)
+        );
+    }
+
+    /// The torn-read guard still holds with the memo: a turn that ends while
+    /// the daemon is being asked, written the way a session loop writes it
+    /// (terminal event, then ready), reports finished. The memo already holds
+    /// that turn open from the previous sweep, so only the generation bump
+    /// keeps it from being served against the ready answer.
+    #[test]
+    fn the_daemon_memo_keeps_the_second_look_for_a_turn_ending_mid_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, db_path, process, last_ms) = board_with_a_stale_pid(temp.path());
+        let memo = TranscriptFactsMemo::default();
+        sweep(&store, &db_path, last_ms, Some(&memo));
+        let ended = format!("{FINISHED_TURN}{MID_TOOL_CALL_TURN}{TURN_RESULT}");
+        let mut asked = 0;
+
+        let report = collect_status_with_facts(
+            &store,
+            &db_path,
+            None,
+            last_ms,
+            &mut |_| {
+                asked += 1;
+                if asked == 1 {
+                    write_like_the_daemon(&db_path, process.chat_thread_id, &ended);
+                }
+                Some(LiveProbe {
+                    alive: true,
+                    runtime_state: Some(AgentSessionState::WaitingForInput),
+                })
+            },
+            None,
+            Some(&memo),
+            &WatchedIds::default(),
+        )
+        .unwrap();
+
+        let session = &report.workspaces[0].sessions[0];
+        assert_eq!(asked, 1, "a finished turn needs no second look");
+        assert_eq!(session.state, AgentActivity::Finished);
+        assert_eq!(session.turn_outcome, Some(TurnOutcome::Success));
     }
 }
