@@ -57,7 +57,8 @@ export function readTomlValue(toml: string, section: string, key: string): strin
     const match = lines[index].match(new RegExp(`^\\s*${key}\\s*=\\s*(.*)$`));
     if (!match) continue;
     const raw = stripTomlComment(match[1]).trim();
-    if (raw.startsWith('"') && raw.endsWith('"')) {
+    if (raw.length >= 2 && (raw.startsWith('"') || raw.startsWith("'")) && raw.endsWith(raw[0])) {
+      if (raw[0] === "'") return raw.slice(1, -1); // TOML literal string: no escapes
       try {
         return JSON.parse(raw);
       } catch {
