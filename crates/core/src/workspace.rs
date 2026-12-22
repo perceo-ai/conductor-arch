@@ -19768,7 +19768,9 @@ CUSTOM_VALUE = "from-settings"
     }
 
     #[test]
-    fn create_with_explicit_local_base_ref_preserves_local_branch() {
+    /// The default branch asked for by name is the remote's, even when local
+    /// `main` has commits the remote lacks; local `main` is left alone.
+    fn create_with_explicit_default_base_uses_origin_even_when_local_is_ahead() {
         let temp = tempfile::tempdir().unwrap();
         let remote_path = temp.path().join("origin.git");
         Command::new("git")
@@ -19837,10 +19839,11 @@ CUSTOM_VALUE = "from-settings"
             })
             .unwrap();
 
-        assert_eq!(workspace.base_ref, "main");
+        assert_eq!(workspace.base_ref, "origin/main");
+        assert!(!workspace.path.join("local-only.txt").exists());
         assert_eq!(
-            fs::read_to_string(workspace.path.join("local-only.txt")).unwrap(),
-            "local\n"
+            git_output(&workspace.path, ["rev-parse", "HEAD"]),
+            git_output(&repo_path, ["rev-parse", "origin/main"])
         );
         assert_eq!(git_output(&repo_path, ["rev-parse", "main"]), local_head);
     }
