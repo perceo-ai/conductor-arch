@@ -1,5 +1,23 @@
 # Progress
 
+## Rune Desktop Commands And Keymap (2026-12-22)
+
+- WP-04 of the Rune rewrite, in `crates/rune-desktop` only; the Electron app
+  and the CLI are unchanged. One command table (`src/commands`) feeds the
+  keymap, the command palette (mod+K, mod+P), the shortcut list (mod+/), the
+  Alt-hold hints and the macOS menu bar.
+- Shortcuts are rebindable through `commands::keymap::rebind` and saved in the
+  device preferences file; a conflicting or character-typing shortcut is
+  refused. The settings screen that calls it is WP-24.
+- Each command says whether its shortcut fires while typing in a text field.
+  Archive, merge and push ask first. "Create pull request" creates one;
+  refreshing is its own command.
+- A command no screen answers for yet is unavailable: the palette hides it and
+  its shortcut does nothing. Screens opt in through `Screen::can_run` and
+  `Screen::run_command`.
+- Not built: files and chats in the palette (nothing can open them yet), theme
+  commands (WP-05), and live enabling of menu-bar items.
+
 ## Rune Desktop Foundation (2026-12-22)
 
 - `crates/rune-desktop` (binary `archductor-rune`) is the start of the desktop
