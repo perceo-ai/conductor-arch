@@ -16,7 +16,7 @@ use crate::settings::PrefsStore;
 use crate::state::{AppState, Route};
 use crate::testing::fixtures;
 use crate::theme::{self, size};
-use crate::update::{Msg, save_prefs, sync_fonts, update};
+use crate::update::{Msg, flush_prefs, sync_fonts, update};
 use crate::{shell, strings};
 
 /// What the app runs against.
@@ -49,7 +49,7 @@ impl Launch {
         Self {
             transport: Arc::new(daemon.clone()),
             execution: Execution::Inline,
-            prefs: PrefsStore::Memory,
+            prefs: PrefsStore::memory(),
             os: Os::scripted(),
         }
     }
@@ -97,7 +97,7 @@ pub fn build(launch: Launch) -> App<AppState> {
         // A panic in a view or handler drops that update, not the window.
         // `os::crash` logs it.
         .recover_panics(true)
-        .on_quit(|state: &mut AppState, _: &mut Tx| save_prefs(state));
+        .on_quit(|state: &mut AppState, _: &mut Tx| flush_prefs(state));
     let app = match Platform::CURRENT.window_controls() {
         // macOS keeps its traffic lights, placed by `chrome` above.
         WindowControls::Native => app,
