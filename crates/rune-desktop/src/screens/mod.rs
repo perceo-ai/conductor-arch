@@ -47,6 +47,11 @@ pub trait Screen {
     fn on_tick(_app: &mut AppState, _now: f64, _tx: &mut Tx) -> bool {
         false
     }
+
+    /// Announcements were missed: the event stream had a gap and has no
+    /// replay. Re-read whatever this screen keeps current from events.
+    /// Called for every screen, showing or not.
+    fn on_resync(_app: &mut AppState) {}
 }
 
 registry! {
