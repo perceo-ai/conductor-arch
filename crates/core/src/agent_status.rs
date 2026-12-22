@@ -285,6 +285,7 @@ pub fn collect_status(
 ///
 /// Sessions in `watched` are always reported, even past the stopped-session
 /// cap; pass an empty set for the plain board.
+#[allow(clippy::too_many_arguments)] // Each input is an independent, optional cache or filter.
 pub fn collect_status_with_facts(
     store: &WorkspaceStore,
     db_path: &Path,
