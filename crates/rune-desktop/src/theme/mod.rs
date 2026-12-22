@@ -22,7 +22,7 @@ pub use bridge::{FAMILIES, FONTS};
 pub use color::Rgba;
 pub use palette::{
     Borders, CodeColors, DiffColors, DiffSide, Overlays, Palette, Shadow, ShadowLayer, Shadows,
-    StatusColors, Surfaces, SyntaxColors, TextColors, Tint, Tints,
+    StatusColors, Surfaces, SyntaxColors, TerminalColors, TextColors, Tint, Tints,
 };
 pub use scale::{Density, DensityScale, motion, radius, size, space};
 pub use typography::{Family, TextStyle, Weight};
@@ -91,6 +91,7 @@ pub struct Theme {
     pub diff: DiffColors,
     pub syntax: SyntaxColors,
     pub code: CodeColors,
+    pub terminal: TerminalColors,
     pub shadow: Shadows,
 }
 
@@ -118,6 +119,7 @@ impl Theme {
             diff: palette.diff,
             syntax: palette.syntax,
             code: palette.code,
+            terminal: palette.terminal,
             shadow: palette.shadow,
         }
     }
@@ -194,6 +196,23 @@ mod tests {
                         theme.mode
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_text_and_its_chromatic_colours_are_readable() {
+        for theme in themes() {
+            let terminal = theme.terminal;
+            let chromatic = terminal
+                .ansi
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| matches!(index, 1..=6 | 9..=14))
+                .map(|(_, colour)| *colour);
+            for colour in chromatic.chain([terminal.foreground, terminal.cursor]) {
+                let ratio = colour.contrast(terminal.background);
+                assert!(ratio >= 4.5, "{:?} {colour:?}: {ratio:.2}", theme.mode);
             }
         }
     }

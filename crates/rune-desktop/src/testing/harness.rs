@@ -121,6 +121,33 @@ impl Harness {
         }
     }
 
+    /// Let `seconds` pass on the app's clock, so timers come due.
+    pub fn advance(&mut self, seconds: f64) {
+        self.runtime.frame_after_gap(seconds);
+        self.settle();
+    }
+
+    /// Resize the window, in points.
+    pub fn resize(&mut self, width: f32, height: f32) {
+        let scale = self.runtime.env().scale;
+        self.runtime.set_viewport((width, height), scale);
+        self.settle();
+    }
+
+    /// Give keyboard focus to the element with this key.
+    pub fn focus(&mut self, key: &str) {
+        let key = key.to_owned();
+        self.runtime
+            .update(move |_: &mut AppState, tx: &mut Tx| tx.focus(key, true));
+        self.settle();
+    }
+
+    /// The key of the element with keyboard focus.
+    #[must_use]
+    pub fn focused(&self) -> Option<String> {
+        self.runtime.presented_focus_key().map(str::to_owned)
+    }
+
     /// Send a shell message, as a view handler would.
     pub fn dispatch(&mut self, msg: Msg) {
         self.change(|state| update(state, msg));

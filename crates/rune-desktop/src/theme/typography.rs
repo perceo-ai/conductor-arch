@@ -72,7 +72,7 @@ const fn mono(size: f32) -> TextStyle {
 /// The families the app ships and sets all text in. The files are in
 /// `packaging/assets/fonts`, shared with the Electron app.
 pub const SANS_FAMILY: &str = "Mona Sans";
-pub const MONO_FAMILY: &str = "Commit Mono";
+pub const MONO_FAMILY: &str = "CommitMono";
 
 /// A page title.
 pub const DISPLAY: TextStyle = sans(22.0, Weight::Semibold);
@@ -102,3 +102,10 @@ pub const MICRO: TextStyle = sans(10.0, Weight::Medium);
 pub const CODE: TextStyle = mono(12.5);
 /// Inline mono: branch names, paths, diff counts.
 pub const CODE_SMALL: TextStyle = mono(11.0);
+/// Terminal screens and script output.
+pub const TERMINAL: TextStyle = mono(13.0);
+
+/// How wide one character of the mono family is, as a multiple of the font
+/// size. Commit Mono's advance is 600 units of 1000. A terminal's column
+/// count is its width divided by this.
+pub const MONO_ADVANCE: f32 = 0.6;

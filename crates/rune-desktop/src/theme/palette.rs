@@ -116,6 +116,20 @@ pub struct CodeColors {
     pub active_line: Rgba,
 }
 
+/// The terminal and the run log. The sixteen colours are the ones programs
+/// ask for by number: black, red, green, yellow, blue, magenta, cyan and
+/// white, then the bright eight. The chromatic ones meet AA on `background`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TerminalColors {
+    pub background: Rgba,
+    pub foreground: Rgba,
+    pub cursor: Rgba,
+    pub selection: Rgba,
+    pub ansi: [Rgba; 16],
+    /// How strongly "faint" text is drawn, as an opacity.
+    pub faint_opacity: f32,
+}
+
 /// One layer of a drop shadow.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShadowLayer {
@@ -155,6 +169,7 @@ pub struct Palette {
     pub diff: DiffColors,
     pub syntax: SyntaxColors,
     pub code: CodeColors,
+    pub terminal: TerminalColors,
     pub shadow: Shadows,
 }
 
@@ -185,6 +200,7 @@ const DARK_BODY: Rgba = Rgba::rgb(201, 201, 206);
 const DARK_LABEL: Rgba = Rgba::rgb(157, 157, 166);
 const DARK_FAINT: Rgba = Rgba::rgb(112, 112, 122);
 const DARK_RAISED: Rgba = Rgba::rgb(35, 35, 39);
+const DARK_CODE: Rgba = Rgba::rgb(20, 20, 22);
 
 pub(super) const DARK: Palette = Palette {
     surface: Surfaces {
@@ -193,7 +209,7 @@ pub(super) const DARK: Palette = Palette {
         content: Rgba::rgb(28, 28, 31),
         raised: DARK_RAISED,
         overlay: Rgba::rgb(42, 42, 47),
-        code: Rgba::rgb(20, 20, 22),
+        code: DARK_CODE,
     },
     text: TextColors {
         heading: Rgba::rgb(237, 237, 239),
@@ -265,6 +281,31 @@ pub(super) const DARK: Palette = Palette {
         gutter: DARK_FAINT,
         border: WHITE.with_alpha(0.08),
         active_line: WHITE.with_alpha(0.05),
+    },
+    terminal: TerminalColors {
+        background: DARK_CODE,
+        foreground: DARK_BODY,
+        cursor: DARK_BODY,
+        selection: WHITE.with_alpha(0.16),
+        ansi: [
+            DARK_FAINT,
+            DARK_ERROR,
+            DARK_SUCCESS,
+            DARK_WARNING,
+            Rgba::rgb(122, 162, 247),
+            Rgba::rgb(187, 154, 247),
+            Rgba::rgb(125, 207, 207),
+            DARK_BODY,
+            Rgba::rgb(138, 138, 148),
+            Rgba::rgb(244, 135, 138),
+            Rgba::rgb(128, 208, 165),
+            Rgba::rgb(236, 190, 104),
+            Rgba::rgb(152, 186, 250),
+            Rgba::rgb(208, 180, 250),
+            Rgba::rgb(160, 224, 224),
+            Rgba::rgb(237, 237, 239),
+        ],
+        faint_opacity: 0.6,
     },
     shadow: Shadows {
         low: Shadow {
@@ -373,6 +414,31 @@ pub(super) const LIGHT: Palette = Palette {
         gutter: LIGHT_FAINT,
         border: Rgba::rgb(217, 224, 232),
         active_line: INK.with_alpha(0.05),
+    },
+    terminal: TerminalColors {
+        background: LIGHT_CODE,
+        foreground: LIGHT_DIFF_TEXT,
+        cursor: LIGHT_DIFF_TEXT,
+        selection: INK.with_alpha(0.14),
+        ansi: [
+            LIGHT_DIFF_TEXT,
+            LIGHT_ERROR,
+            LIGHT_SUCCESS,
+            LIGHT_WARNING,
+            Rgba::rgb(38, 92, 186),
+            Rgba::rgb(130, 64, 170),
+            Rgba::rgb(14, 112, 124),
+            LIGHT_LABEL,
+            Rgba::rgb(86, 86, 94),
+            Rgba::rgb(160, 40, 34),
+            Rgba::rgb(16, 100, 62),
+            Rgba::rgb(116, 78, 6),
+            Rgba::rgb(28, 74, 160),
+            Rgba::rgb(108, 48, 148),
+            Rgba::rgb(10, 94, 104),
+            LIGHT_FAINT,
+        ],
+        faint_opacity: 0.7,
     },
     shadow: Shadows {
         low: Shadow {

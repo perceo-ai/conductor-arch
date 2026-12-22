@@ -65,6 +65,12 @@ pub mod size {
     pub const SIDEBAR_MAX: f32 = 420.0;
     /// The narrowest the main column may get.
     pub const CONTENT_MIN: f32 = 360.0;
+    /// The terminal dock's tab bar, and the whole dock when it is collapsed.
+    pub const DOCK_BAR: f32 = 34.0;
+    /// The terminal dock when it is open.
+    pub const DOCK: f32 = 300.0;
+    /// A tab in the terminal dock.
+    pub const DOCK_TAB: f32 = 26.0;
     pub const WINDOW_DEFAULT: (f32, f32) = (1280.0, 820.0);
     pub const WINDOW_MIN: (f32, f32) = (900.0, 560.0);
 }

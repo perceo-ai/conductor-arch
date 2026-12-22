@@ -16,7 +16,7 @@ use crate::state::{AppState, Route};
 use crate::testing::fixtures;
 use crate::theme::{self, size};
 use crate::update::{Msg, save_prefs, update};
-use crate::{shell, strings};
+use crate::{screens, shell, strings};
 
 /// What the app runs against.
 pub struct Launch {
@@ -77,6 +77,7 @@ pub fn build(launch: Launch) -> App<AppState> {
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         on_key: Some(shell::on_key),
+        poll: Some(screens::on_tick),
         ..AppSpec::without_init(strings::APP_NAME, size::WINDOW_DEFAULT, shell::view)
     };
     let app = App::new(spec)
