@@ -1,4 +1,5 @@
 import { connectEvents, onEventsReconnected, onWindowFocus, send } from "@/bridge/client";
+import { gitRevisionStore } from "./gitRevision";
 import { applyEvent, loadThread } from "./reducer";
 import { chatStore } from "./chat";
 import { nav } from "./nav";
@@ -111,6 +112,9 @@ export function startStore(): Promise<void> {
         // sidebar's on-focus refresh). Failures are non-fatal.
         if (!focused) return;
         void refreshInventory().catch(() => {});
+        // Mounted Changes/diff/PR surfaces re-read too: the window may have
+        // been away for longer than any event the daemon could replay.
+        gitRevisionStore.bumpAll();
         // Coming back to the window is also when a missed event shows: the
         // open chat has to be re-read, not just the sidebar.
         resyncOpenChats();
@@ -118,6 +122,7 @@ export function startStore(): Promise<void> {
       // A reconnect means events were missed with nothing to replay them.
       onEventsReconnected(() => {
         void refreshInventory().catch(() => {});
+        gitRevisionStore.bumpAll();
         resyncOpenChats();
       });
       focusWired = true;

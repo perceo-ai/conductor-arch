@@ -96,10 +96,102 @@
   font-weight: 650;
   line-height: 1.15;
 }
+/* The scroller plus the message rail beside it. Takes the scroller's old place
+   in the chat column, so the rail can sit over the scroller without scrolling. */
+.chat-timeline {
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 0;
+  min-height: 0;
+}
 .chat-timeline-scroll {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
+}
+/* Stand-ins for the rows outside the virtual window (see Timeline.tsx). */
+.chat-virtual-spacer {
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
+/* Message rail: a gutter of short horizontal lines down the right edge of the
+   chat, one per user message, with the one in view highlighted. It gets its
+   own column rather than floating over the scroller — overlapping the
+   scrollbar made the two read as a pair of scrollbars. */
+.chat-message-rail {
+  flex: 0 0 auto;
+  position: relative;
+  width: 18px;
+  margin: 18px 6px 18px 0;
+  cursor: pointer;
+}
+.chat-message-rail-tick {
+  position: absolute;
+  right: 2px;
+  width: 11px;
+  height: 2px;
+  /* The app gives every button a 34px min-height; a tick is a 2px line. */
+  min-height: 0;
+  margin-top: -1px;
+  padding: 0;
+  border: 0;
+  background: rgba(255, 255, 255, 0.22);
+  pointer-events: none;
+  transition: width 120ms ease, background-color 120ms ease;
+}
+body.lc-theme-light .chat-message-rail-tick {
+  background: rgba(0, 0, 0, 0.22);
+}
+.chat-message-rail:hover .chat-message-rail-tick {
+  background: rgba(255, 255, 255, 0.32);
+}
+body.lc-theme-light .chat-message-rail:hover .chat-message-rail-tick {
+  background: rgba(0, 0, 0, 0.34);
+}
+.chat-message-rail-tick-hover,
+.chat-message-rail:hover .chat-message-rail-tick-hover {
+  width: 16px;
+  background: var(--lc-text);
+}
+.chat-message-rail-tick-active,
+.chat-message-rail:hover .chat-message-rail-tick-active {
+  width: 16px;
+  height: 3px;
+  background: var(--lc-accent);
+}
+.chat-message-rail-tick:focus-visible {
+  width: 16px;
+  outline-offset: 2px;
+}
+.chat-message-rail-preview {
+  position: absolute;
+  right: 20px;
+  z-index: 3;
+  width: max-content;
+  max-width: 320px;
+  transform: translateY(-50%);
+  padding: 6px 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: 6px;
+  background: var(--lc-surface-raised);
+  color: var(--lc-text);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+.chat-message-rail-preview-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.chat-message-rail-preview-more {
+  display: block;
+  margin-top: 2px;
+  color: var(--lc-text-muted);
+  font-size: 11px;
 }
 /* Transcript rhythm: rows are tight by default and only earn space where the
    content changes register (prose after a run of tool chips, or a new user
@@ -110,7 +202,7 @@
   gap: 2px;
   padding: 14px 20px 16px;
 }
-/* Only the newest rows are mounted; this reveals the older ones on demand. */
+/* Past the retained history (CHAT_RETAINED_ITEMS), this brings older rows back. */
 .chat-timeline-reveal-older {
   align-self: center;
   margin: 4px 0 10px;

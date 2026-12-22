@@ -12,6 +12,13 @@ A native SwiftUI client for the archcar daemon. Design:
 - `tools/` — the theme generator that reads computed values out of the desktop
   CSS bundle.
 
+## Theme
+
+Every colour and corner radius comes from the desktop. After the desktop palette
+changes, run `make desktop-build ios-theme` to regenerate `Theme.swift`; views
+name roles from `Views/Theme/DesignSystem.swift` (`content`, `textMuted`,
+`accent`) and never carry a hex value.
+
 ## Protocol notes
 
 The daemon serves **one request per connection**: it reads a single line after
@@ -42,6 +49,9 @@ xcodebuild -project Archductor.xcodeproj -scheme Archductor \
 screenshot of each one, which is how a look is reviewed — no assertion says
 anything about a colour. It reads only: it opens panels that already exist and
 never creates, archives, or sends anything.
+Set `TEST_RUNNER_ARCHDUCTOR_UITEST_APPEARANCE=light` for the light theme; it
+defaults to dark, as the app does. Point it at a scratch daemon if the images
+will be shared: the More tab lists the machines on the daemon's tailnet.
 
 ```sh
 TEST_RUNNER_ARCHDUCTOR_UITEST_ADDRESS=127.0.0.1:7420 \
