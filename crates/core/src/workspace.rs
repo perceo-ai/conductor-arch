@@ -4427,10 +4427,7 @@ impl WorkspaceStore {
         let push = self.branch_push_state(name).ok();
         let (diff_additions, diff_deletions) =
             self.diff_stats_against_base(name).unwrap_or_default();
-        let changed_files = self
-            .changed_files(name)
-            .map(|files| files.len())
-            .unwrap_or(0);
+        let changed_files = self.listed_change_count(name).unwrap_or(0);
         Ok(WorkspaceGitFacts {
             changed_files,
             diff_additions,
@@ -4910,12 +4907,32 @@ impl WorkspaceStore {
         )
     }
 
+    /// How many files a workspace has changed, counted as the Changes panel
+    /// lists them in its default "All changes" view.
+    ///
+    /// This is the number every surface shows as the workspace's changed
+    /// files: the Changes tab badge, the sidebar, `checks`. It is the length
+    /// of [`Self::all_file_change_summaries`] rather than `git status`
+    /// because the two disagree three ways: `git status` leaves out changes
+    /// already committed on the branch, folds an untracked directory into one
+    /// entry, and counts Archductor's own `.context/` scaffolding. A badge
+    /// reading "1" over a panel reading "No changes" was the result.
+    pub fn listed_change_count(&self, name: &str) -> Result<usize> {
+        Ok(self.all_file_change_summaries(name)?.len())
+    }
+
     /// Summarizes all current branch, staged, unstaged, and untracked file changes.
     pub fn all_file_change_summaries(&self, name: &str) -> Result<Vec<DiffFileSummary>> {
         let workspace = self.get_by_name(name)?;
         let base_ref = workspace_base_ref(&workspace);
+        // From where the branch forked, not the base's current tip: once the
+        // base moves on, diffing against its tip lists upstream's own commits
+        // as this branch's changes. Same base `branch_changed_files` and the
+        // +/- stats use, so the list, its count and the PR agree.
+        let base_commit =
+            workspace_merge_base_ref(&workspace, base_ref).unwrap_or_else(|| base_ref.to_owned());
         let diff =
-            git_worktree_diff_output(&workspace.path, &["diff", "--numstat", base_ref, "--"])?;
+            git_worktree_diff_output(&workspace.path, &["diff", "--numstat", &base_commit, "--"])?;
         file_change_summaries_from_numstat(&workspace.path, parse_diff_numstat(&diff))
     }
 
@@ -7025,7 +7042,9 @@ mutation($threadId: ID!) {{
         let workspace = self.get_by_name(name)?;
         let path_exists = workspace.path.exists();
         let changed_files = if path_exists {
-            self.changed_files(name)?.len()
+            // An unreadable base lists nothing in the panel, so it counts
+            // nothing here either.
+            self.listed_change_count(name).unwrap_or(0)
         } else {
             0
         };
@@ -19883,6 +19902,81 @@ CUSTOM_VALUE = "from-settings"
             .output()
             .unwrap();
         assert!(String::from_utf8_lossy(&branches.stdout).trim().is_empty());
+    }
+
+    #[test]
+    fn changed_file_count_is_the_length_of_the_changes_list() {
+        // The Changes tab badge read "1" over a panel reading "No changes":
+        // the count came from `git status --short`, the list from the diff
+        // against base. Every way the two disagreed, at once.
+        let temp = tempfile::tempdir().unwrap();
+        let (store, workspace, _repo) = demo_store_with_workspace(temp.path());
+        let root = &workspace.path;
+        // Committed on the branch: absent from `git status`, listed.
+        fs::write(root.join("committed.txt"), "on the branch\n").unwrap();
+        git_output(root, ["add", "committed.txt"]);
+        git_output(
+            root,
+            [
+                "-c",
+                "user.name=Archductor",
+                "-c",
+                "user.email=archductor@example.test",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "branch work",
+            ],
+        );
+        // Archductor's own scaffolding: in `git status`, never listed.
+        fs::create_dir_all(root.join(".context")).unwrap();
+        fs::write(root.join(".context/notes.md"), "agent notes\n").unwrap();
+        // An untracked directory: one `git status` entry, two listed files.
+        fs::create_dir_all(root.join("newdir")).unwrap();
+        fs::write(root.join("newdir/a.txt"), "a\n").unwrap();
+        fs::write(root.join("newdir/b.txt"), "b\n").unwrap();
+
+        let listed: Vec<String> = store
+            .all_file_change_summaries("berlin")
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        assert_eq!(
+            listed,
+            vec!["committed.txt", "newdir/a.txt", "newdir/b.txt"]
+        );
+
+        assert_eq!(store.listed_change_count("berlin").unwrap(), listed.len());
+        assert_eq!(
+            store.derive_git_facts("berlin", 1).unwrap().changed_files,
+            listed.len()
+        );
+        assert_eq!(
+            store.checks_summary("berlin").unwrap().changed_files,
+            listed.len()
+        );
+    }
+
+    #[test]
+    fn a_workspace_holding_only_context_scaffolding_counts_no_changes() {
+        // Exactly the reported case: `.context/` written, nothing else.
+        let temp = tempfile::tempdir().unwrap();
+        let (store, workspace, _repo) = demo_store_with_workspace(temp.path());
+        fs::create_dir_all(workspace.path.join(".context")).unwrap();
+        fs::write(workspace.path.join(".context/brief.md"), "brief\n").unwrap();
+
+        assert!(store
+            .all_file_change_summaries("berlin")
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            store.derive_git_facts("berlin", 1).unwrap().changed_files,
+            0
+        );
+        assert_eq!(store.checks_summary("berlin").unwrap().changed_files, 0);
     }
 
     fn demo_store_with_workspace(temp: &Path) -> (WorkspaceStore, Workspace, PathBuf) {

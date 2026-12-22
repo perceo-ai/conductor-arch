@@ -187,7 +187,11 @@ workspace-diff <ws>` shows *everything against the review base* and takes
 `--uncommitted` to narrow to working-tree changes. Use `archcar workspace-diff`
 when you want the whole branch, `diff` when you want what you just typed.
 
-In the app the Changes panel is the same data. Review the diff in the app
+In the app the Changes panel is the same data, and the number on the Changes tab
+is always the number of files the panel lists, in whichever view it is showing:
+"All changes" (everything since the branch forked, committed or not, including
+untracked files but not Archductor's own `.context/`), "Uncommitted", or a
+single commit. `archductor checks` counts the "All changes" list the same way. Review the diff in the app
 rather than in your editor when you can: the panel also carries todos, local
 review comments, sibling-workspace conflicts, PR checks, and GitHub PR
 comments — and any of them can be pushed straight back into the agent's input
