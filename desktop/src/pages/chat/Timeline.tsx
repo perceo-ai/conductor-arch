@@ -275,9 +275,78 @@ export function Timeline(props: {
    * being replaced by its real one. Both move everything below by some number
    * of pixels, and that number is the difference between the `above` recorded
    * here and the same row's offset afterwards.
+   *
+   * `inner` covers what that misses: growth inside the row itself, above the
+   * line the reader is on — an image loading in an earlier action of an
+   * expanded Agent card. The row's start does not move, but what they were
+   * reading does. Browser scroll anchoring is off on the scroller (it would
+   * repeat the between-row correction), so this does its job for the one row
+   * that needs it: what sits at the top edge of the viewport inside the row —
+   * see `nodeAtLine` — and where it sat relative to the row's top.
    */
-  type ViewAnchor = { id: string; above: number; within: number };
+  type InnerAnchor = { node: Node; at: number };
+  type ViewAnchor = { id: string; above: number; within: number; inner: InnerAnchor | null };
   let viewAnchor: ViewAnchor | null = null;
+  const rowEls = new Map<string, HTMLElement>();
+
+  /** Border box plus margins: what the row observer records for a row. */
+  function outerHeight(el: Element, box = el.getBoundingClientRect().height) {
+    const style = getComputedStyle(el);
+    return box + parseFloat(style.marginTop || "0") + parseFloat(style.marginBottom || "0");
+  }
+
+  /** A node's box, or null for one with no box of its own laid out. */
+  function boxOf(node: Node): DOMRect | null {
+    let r: DOMRect | null = null;
+    if (node instanceof Element) r = node.getBoundingClientRect();
+    else if (node.nodeType === Node.TEXT_NODE && node.textContent?.trim()) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      // Not every DOM measures ranges (jsdom does not); the parent element
+      // stands in for its text there.
+      r = typeof range.getBoundingClientRect === "function" ? range.getBoundingClientRect() : null;
+    }
+    return r && (r.width > 0 || r.height > 0) ? r : null;
+  }
+
+  /**
+   * What is at the line `y` (viewport coordinates) inside `parent`: the
+   * deepest node crossing it — text included, since the line is most often
+   * in the middle of a paragraph — or, where the line falls in a gap, the
+   * first node starting below it.
+   *
+   * Never a later sibling of something that crosses the line: that sibling
+   * moves when the crossing node grows below the reader (command output
+   * appended to a card they are partway through), and would read as the
+   * reader's line moving when it has not.
+   */
+  function nodeAtLine(parent: Element, y: number): Node | null {
+    for (const node of Array.from(parent.childNodes)) {
+      const r = boxOf(node);
+      if (!r || r.bottom <= y) continue; // no box, or wholly above the line
+      if (r.top >= y) return node;
+      return node instanceof Element ? (nodeAtLine(node, y) ?? node) : node;
+    }
+    return null;
+  }
+
+  function topOf(node: Node): number {
+    return (boxOf(node) ?? node.parentElement?.getBoundingClientRect())?.top ?? 0;
+  }
+
+  function readInnerAnchor(rowEl: HTMLElement): InnerAnchor | null {
+    const y = scrollRef?.getBoundingClientRect().top ?? 0;
+    const node = nodeAtLine(rowEl, y);
+    return node ? { node, at: topOf(node) - rowEl.getBoundingClientRect().top } : null;
+  }
+
+  /** How far the inner anchor has moved within its row since it was read. */
+  function innerShift(anchor: ViewAnchor): number {
+    const rowEl = rowEls.get(anchor.id);
+    const inner = anchor.inner;
+    if (!rowEl || !inner || !inner.node.isConnected || !rowEl.contains(inner.node)) return 0;
+    return topOf(inner.node) - rowEl.getBoundingClientRect().top - inner.at;
+  }
 
   function readViewAnchor(): ViewAnchor | null {
     const el = scrollRef;
@@ -286,7 +355,23 @@ export function Timeline(props: {
     const off = offsets();
     const index = rowAt(off, top);
     const row = items()[index];
-    return row ? { id: row.id, above: off[index], within: top - off[index] } : null;
+    if (!row) return null;
+    const rowEl = rowEls.get(row.id);
+    let inner = rowEl ? readInnerAnchor(rowEl) : null;
+    // The row has changed size and the row observer has not caught up (a
+    // frame can run before it). Re-reading now would take the growth as the
+    // starting point and the correction would come out zero: keep the old
+    // reading until the observer has applied it.
+    const previous = viewAnchor;
+    if (
+      rowEl &&
+      previous?.id === row.id &&
+      previous.inner?.node.isConnected &&
+      Math.abs(outerHeight(rowEl) - heights().get(row)) >= 0.5
+    ) {
+      inner = previous.inner;
+    }
+    return { id: row.id, above: off[index], within: top - off[index], inner };
   }
 
   /**
@@ -307,7 +392,8 @@ export function Timeline(props: {
     // withdrawn): leave the scroll alone rather than guess.
     if (index < 0) return;
     const above = offsets()[index];
-    const shift = above - anchor.above;
+    const within = innerShift(anchor);
+    const shift = above - anchor.above + within;
     if (shift !== 0) {
       // Instant: the scroller is smooth, so `scrollTop +=` would animate, and a
       // measurement landing mid-animation would replace the unfinished move
@@ -315,7 +401,8 @@ export function Timeline(props: {
       scrollToInstant(el.scrollTop + shift);
       lastScrollTop = el.scrollTop;
     }
-    viewAnchor = { id: anchor.id, above, within: anchor.within };
+    const inner = anchor.inner && { node: anchor.inner.node, at: anchor.inner.at + within };
+    viewAnchor = { id: anchor.id, above, within: anchor.within, inner };
   }
 
   /** The row at the top of the viewport and how far into it the view starts. */
@@ -495,9 +582,7 @@ export function Timeline(props: {
           for (const entry of entries ?? []) {
             const row = rowOf.get(entry.target);
             if (!row || !entry.target.isConnected) continue;
-            const style = getComputedStyle(entry.target);
-            const box = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.getBoundingClientRect().height;
-            const height = box + parseFloat(style.marginTop || "0") + parseFloat(style.marginBottom || "0");
+            const height = outerHeight(entry.target, entry.borderBoxSize?.[0]?.blockSize);
             if (h.set(row, height)) changed = true;
           }
           if (!changed) return;
@@ -521,10 +606,14 @@ export function Timeline(props: {
   function rowRef(row: ArchcarProjectionItem) {
     return (el: HTMLElement) => {
       rowOf.set(el, row);
+      rowEls.set(row.id, el);
       if (knownIds.has(row.id)) el.setAttribute("data-row-settled", "");
       else knownIds.add(row.id);
       rowObserver?.observe(el);
-      onCleanup(() => rowObserver?.unobserve(el));
+      onCleanup(() => {
+        rowObserver?.unobserve(el);
+        if (rowEls.get(row.id) === el) rowEls.delete(row.id);
+      });
     };
   }
 
