@@ -48,6 +48,7 @@ registry! {
     achievements,
     workspace,
     archductor,
+    gallery,
 }
 
 #[cfg(test)]
@@ -65,6 +66,7 @@ mod tests {
             Route::Achievements,
             Route::Workspace { name: "any".into() },
             Route::Archductor { id: 1 },
+            Route::Gallery,
         ];
         for route in routes {
             assert_eq!(
