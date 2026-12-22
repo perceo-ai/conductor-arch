@@ -146,6 +146,25 @@ Entry `kind` is `user`, `assistant`, `thinking`, `tool`, `prompt`, `error`, or
 clipped entry and `nested: true` a subagent's step. `archductor logs <ws>
 --session` remains the raw provider stream.
 
+## Archductors
+
+Manager chats that belong to no workspace and watch the workspaces and chats
+you assign ([guide](archductors.md)). Name an Archductor by id or name.
+
+```sh
+archductor archductor create "Release Captain" --workspace berlin --chat 13 \
+  [--provider codex] [--message "first instruction"]
+archductor archductor list [--json]
+archductor archductor show "Release Captain" [--json]
+archductor archductor watch "Release Captain" --workspace paris
+archductor archductor unwatch "Release Captain" --chat 13   # or --all
+archductor archductor pause "Release Captain"               # resume to undo
+archductor archductor send "Release Captain" "status please"
+archductor archductor chat "Release Captain" --tail 2
+archductor archductor rename "Release Captain" Captain
+archductor archductor delete Captain   # closes its chat; watched work untouched
+```
+
 ## Repositories
 
 ```bash

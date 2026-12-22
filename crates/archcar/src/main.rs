@@ -1,4 +1,4 @@
-use std::fs::{self, OpenOptions};
+use std::fs;
 #[cfg(unix)]
 use std::time::Duration;
 
@@ -8,6 +8,7 @@ use archductor_core::archcar::handoff;
 #[cfg(unix)]
 use archductor_core::archcar::server::wait_for_endpoint_release;
 use archductor_core::archcar::server::{reconcile_managed_sessions_on_startup, ArchcarServer};
+use archductor_core::log_rotation::{self, RotatingLogFile};
 use archductor_core::paths::AppPaths;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::filter::LevelFilter;
@@ -33,8 +34,12 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
+    // First, before anything opens a file: launchd hands user agents a soft
+    // limit of 256 open files, which a daemon running many agents exhausts.
+    let fd_limit = archductor_core::fd_limit::raise_nofile_limit();
     let paths = AppPaths::from_env();
     let _log_guard = init_logger(&paths)?;
+    log_fd_limit(fd_limit);
     #[cfg(unix)]
     wait_for_endpoint_if_service_managed(&paths);
     reconcile_managed_sessions_on_startup(&paths)?;
@@ -72,14 +77,45 @@ fn wait_for_endpoint_if_service_managed(paths: &AppPaths) {
     });
 }
 
+/// `ARCHDUCTOR_LOG_MAX_BYTES` overrides the rotation size, for a run that
+/// needs a longer history (or a test that wants a short one). A value that is
+/// not a positive number reads as "use the default".
+fn log_max_bytes() -> u64 {
+    std::env::var("ARCHDUCTOR_LOG_MAX_BYTES")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|bytes| *bytes > 0)
+        .unwrap_or(log_rotation::DEFAULT_MAX_BYTES)
+}
+
+fn log_fd_limit(outcome: archductor_core::fd_limit::FdLimitOutcome) {
+    use archductor_core::fd_limit::FdLimitOutcome;
+    match outcome {
+        FdLimitOutcome::Raised { from, to } => {
+            tracing::info!(from = ?from, to, "archcar raised the open-file soft limit");
+        }
+        FdLimitOutcome::Unchanged { soft } => {
+            tracing::info!(soft = ?soft, "archcar open-file soft limit already sufficient");
+        }
+        FdLimitOutcome::Failed { soft } => {
+            let message = format!(
+                "archcar could not raise its open-file soft limit (still {soft:?}); \
+                 agent spawns may fail with \"Too many open files\""
+            );
+            eprintln!("{message}");
+            tracing::warn!("{message}");
+        }
+    }
+}
+
 fn init_logger(paths: &AppPaths) -> Result<WorkerGuard> {
     fs::create_dir_all(&paths.logs_dir)
         .with_context(|| format!("create archcar logs dir {}", paths.logs_dir.display()))?;
     let log_path = paths.logs_dir.join("archcar.log");
-    let log_file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
+    // Size-capped: a daemon that had run for months grew this file to 1.6 GB.
+    // The live path is unchanged, so anything pointing at `archcar.log` (the
+    // docs, `archductor doctor`, a bug report) still finds the current log.
+    let log_file = RotatingLogFile::open(&log_path, log_max_bytes(), log_rotation::DEFAULT_KEEP)
         .with_context(|| format!("open archcar log {}", log_path.display()))?;
     let (writer, guard) = tracing_appender::non_blocking(log_file);
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {

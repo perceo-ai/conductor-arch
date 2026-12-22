@@ -39,6 +39,39 @@ Archductor has a usable but rough GUI-first loop for one local repository:
 The app is not MVP-complete. Treat it as a working prototype with real product
 paths and known rough edges.
 
+## Archductors: manager chats outside any workspace (2026-12-22)
+
+An Archductor is one chat that belongs to no workspace and watches chosen
+workspaces and chats. It is the manager session people used to run by hand
+with the `archductor` CLI. Archductor threads live in a hidden home workspace,
+"@archductors" (`kind = 'archductor_home'`), which every listing filters out.
+Each Archductor runs in its own folder under the home. That folder holds an
+`AGENTS.md`/`CLAUDE.md` with its role and targets, so any managed provider
+picks them up. Claude also gets the same prompt by `--append-system-prompt`.
+Its MCP server runs the `archductor` profile, which makes it a full manager:
+it can read state, create, rename, archive, restore, and delete workspaces,
+open, rename, archive, and reopen chats, start and stop sessions, and send
+prompts. These tools use the same daemon RPCs as the CLI. The `archductor` CLI
+is also on its PATH as a fallback. The daemon watches the targets and
+queues a "[Archductor watch]" digest into the chat when a target finishes a
+turn, stalls, errors, or asks for input. It sends at most one digest every
+30 seconds per Archductor, and you can pause them. Deleting an Archductor
+closes its chat and drops its target list; the chats it managed are left
+alone. Surfaces: the desktop section above Workspaces (one Filter box filters
+both lists), `archductor archductor …` in the CLI, and the iOS Chats tab.
+Guide: `docs/guides/archductors.md`.
+
+Known gaps:
+- On iOS, chat chips show no state, and a row's "Needs you" for a single
+  chat target uses that chat's workspace. The phone's inventory has no
+  per-chat state.
+- Its role prompt asks it not to push or merge pull requests unless asked;
+  nothing enforces that. The daemon only fences off the hidden home
+  workspace.
+- Chats have no permanent delete anywhere, so an Archductor archives them
+  instead.
+- Chat-target chips don't show live state.
+
 ## Changes count equals the Changes list (2026-12-22)
 
 The Changes tab badge could read "1" over a panel reading "No changes". The

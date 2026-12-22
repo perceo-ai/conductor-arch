@@ -29,11 +29,18 @@ export type AppPage =
   | "settings"
   | "achievements"
   | "attention"
-  | "review";
+  | "review"
+  /** One Archductor's chat — a manager chat outside every workspace. */
+  | "archductor";
 
 const [selectedWorkspace, setSelectedWorkspaceRaw] = createSignal<string | null>(null);
 const [activePage, setActivePage] = createSignal<AppPage>("dashboard");
 const [selectedChatThread, setSelectedChatThread] = createSignal<number | null>(null);
+// The Archductor whose page is open (or was last open), by id.
+const [selectedArchductor, setSelectedArchductor] = createSignal<number | null>(null);
+// The chat thread the Archductor page shows. The page reports it, so nav never
+// has to import the Archductor store to know which thread is on screen.
+const [archductorThread, setArchductorThread] = createSignal<number | null>(null);
 const [windowFocused, setWindowFocused] = createSignal(true);
 // False while the chat surface shows a file or commit over the selected chat:
 // the chat tab stays selected underneath, but it is not what is on screen.
@@ -136,6 +143,7 @@ function persistTabs() {
 interface NavEntry {
   selectedWorkspace: string | null;
   activePage: AppPage;
+  selectedArchductor: number | null;
 }
 
 const [canBack, setCanBack] = createSignal(false);
@@ -147,6 +155,7 @@ function snapshot(): NavEntry {
   return {
     selectedWorkspace: selectedWorkspace(),
     activePage: activePage(),
+    selectedArchductor: selectedArchductor(),
   };
 }
 
@@ -189,6 +198,7 @@ function apply(entry: NavEntry) {
     persistTabs();
   }
   selectRaw(entry.selectedWorkspace);
+  setSelectedArchductor(entry.selectedArchductor);
   setActivePage(entry.activePage);
 }
 
@@ -196,6 +206,8 @@ export const nav = {
   selectedWorkspace,
   activePage,
   selectedChatThread,
+  selectedArchductor,
+  archductorThread,
   windowFocused,
   chatSurfaceShowsChat,
   canBack,
@@ -293,6 +305,19 @@ export const nav = {
     nav.goToPage("attention");
   },
 
+  /** Open an Archductor's page. Selecting a workspace leaves it. */
+  selectArchductor(id: number) {
+    if (selectedArchductor() === id && activePage() === "archductor") return;
+    pushHistory();
+    setSelectedArchductor(id);
+    setActivePage("archductor");
+  },
+
+  /** The Archductor page reports the chat it shows (null when it unmounts). */
+  setArchductorThread(threadId: number | null) {
+    setArchductorThread(threadId);
+  },
+
   selectChatThread(threadId: number | null) {
     setSelectedChatThread(threadId);
     const name = selectedWorkspace();
@@ -329,6 +354,8 @@ export const nav = {
    * covers it) or the other pane's active workspace.
    */
   chatThreadInView(threadId: number): boolean {
+    // The Archductor page shows exactly one chat and no workspace panes.
+    if (activePage() === "archductor") return archductorThread() === threadId;
     if (selectedChatThread() === threadId) return chatSurfaceShowsChat();
     const panes = workspacePanes();
     return panes.panes.some(
@@ -338,6 +365,9 @@ export const nav = {
 
   /** True when this chat is the one the focused pane shows, in a focused window. */
   chatThreadFocused(threadId: number): boolean {
+    if (activePage() === "archductor") {
+      return windowFocused() && archductorThread() === threadId;
+    }
     return (
       windowFocused() &&
       activePage() === "workspace" &&

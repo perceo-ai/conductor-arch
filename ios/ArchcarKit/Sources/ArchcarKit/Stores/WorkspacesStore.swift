@@ -65,7 +65,7 @@ public final class WorkspacesStore {
             return true
         case .sessionScreenUpdated, .sessionMessagesUpdated, .chatQueueUpdated,
              .chatPlanUpdated, .chatThreadRenamed, .sessionCapabilitiesChanged,
-             .unknown:
+             .archductorsChanged, .unknown:
             return false
         }
     }

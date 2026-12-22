@@ -9,6 +9,7 @@ import {
   onCleanup,
   onMount,
 } from "solid-js";
+import type { JSX } from "solid-js";
 import {
   chatStore,
   expandThreadProjection,
@@ -93,7 +94,16 @@ function saveAnchor(threadId: number, anchor: ScrollAnchor) {
 // row is therefore reachable by scrolling, and the DOM — with the markdown and
 // highlighting behind it — costs a viewport rather than a thread. How much is
 // fetched is the projection window in `store/reducer.ts`.
-export function Timeline(props: { threadId: number; workspace: string }) {
+export function Timeline(props: {
+  threadId: number;
+  workspace: string;
+  /**
+   * What an empty chat shows instead of the workspace new-chat screen. The
+   * Archductor page uses it: its chat lives in a hidden workspace with no
+   * branch, transcripts or plans worth offering.
+   */
+  intro?: () => JSX.Element;
+}) {
   let scrollRef: HTMLDivElement | undefined;
   let messagesRef: HTMLDivElement | undefined;
   // Only used to work out where a sent message's file chip points; a chip whose
@@ -258,11 +268,52 @@ export function Timeline(props: { threadId: number; workspace: string }) {
   }
 
   /**
-   * Index the anchor row sat at when it was captured. Rows landing above the
-   * reader move it; rows appended below do not, and that is the difference
-   * between re-placing the view and leaving it alone.
+   * The row the viewport starts in, and how much content stands above it.
+   *
+   * This is what keeps the reader in place when the column's geometry changes
+   * under them: older messages arriving above, or a row's estimated height
+   * being replaced by its real one. Both move everything below by some number
+   * of pixels, and that number is the difference between the `above` recorded
+   * here and the same row's offset afterwards.
    */
-  let lastAnchorIndex = -1;
+  type ViewAnchor = { id: string; above: number; within: number };
+  let viewAnchor: ViewAnchor | null = null;
+
+  function readViewAnchor(): ViewAnchor | null {
+    const el = scrollRef;
+    if (!el || items().length === 0) return null;
+    const top = Math.max(0, el.scrollTop - measureOrigin());
+    const off = offsets();
+    const index = rowAt(off, top);
+    const row = items()[index];
+    return row ? { id: row.id, above: off[index], within: top - off[index] } : null;
+  }
+
+  /**
+   * Take the shift out of the scroll position, as a difference.
+   *
+   * Deliberately never a destination: an absolute scroll worked out from
+   * `offsets()` is only as good as the estimates in it, and when those were
+   * short the write landed at the top of the thread — which is the bug this
+   * replaces. A difference cannot do that: if nothing moved it is zero, and
+   * if something did it is exactly how far.
+   */
+  function keepViewAnchored() {
+    const el = scrollRef;
+    const anchor = viewAnchor;
+    if (!el || !anchor || followBottom || pendingAnchor) return;
+    const index = items().findIndex((row) => row.id === anchor.id);
+    // The row the reader was on is gone (a thread switch, a message
+    // withdrawn): leave the scroll alone rather than guess.
+    if (index < 0) return;
+    const above = offsets()[index];
+    const shift = above - anchor.above;
+    if (shift !== 0) {
+      el.scrollTop += shift;
+      lastScrollTop = el.scrollTop;
+    }
+    viewAnchor = { id: anchor.id, above, within: anchor.within };
+  }
 
   /** The row at the top of the viewport and how far into it the view starts. */
   function captureAnchor(): ScrollAnchor {
@@ -274,8 +325,10 @@ export function Timeline(props: { threadId: number; workspace: string }) {
     const index = rowAt(off, Math.max(0, top));
     const row = items()[index];
     if (!row) return lastAnchor;
-    lastAnchorIndex = index;
-    return { kind: "row", id: row.id, offset: top - off[index] };
+    // Never negative: a viewport that starts above row 0 is simply at the top,
+    // and a saved anchor carrying a negative offset re-opened the chat at
+    // scroll zero every time.
+    return { kind: "row", id: row.id, offset: Math.max(0, top - off[index]) };
   }
 
   let lastAnchor: ScrollAnchor = { kind: "bottom" };
@@ -310,8 +363,10 @@ export function Timeline(props: { threadId: number; workspace: string }) {
         const at = items().findIndex((row) => row.id === a.id);
         if (at < 0) return;
         scrollToInstant(measureOrigin() + offsets()[at] + a.offset);
+        lastScrollTop = el.scrollTop;
         followBottom = isNearScrollBottom(el);
         lastAnchor = captureAnchor();
+        viewAnchor = readViewAnchor();
         updateActiveRow();
       });
       return;
@@ -322,6 +377,7 @@ export function Timeline(props: { threadId: number; workspace: string }) {
     lastAnchor = { kind: "bottom" };
     queueMicrotask(() => {
       pinBottom();
+      viewAnchor = null;
       updateActiveRow();
     });
   }
@@ -348,16 +404,12 @@ export function Timeline(props: { threadId: number; workspace: string }) {
   onCleanup(() => saveAnchor(shownThread, lastAnchor));
 
   // New or changed rows: follow the bottom if the reader is there; otherwise
-  // keep the row they are reading where it is.
+  // hold the row they are reading still.
   //
-  // Re-placing the view costs a scroll write computed from `offsets()`, and
-  // rows that have never been mounted are only *estimated* there — a page of
-  // code blocks and terminal output is worth far more than its estimate. A
-  // thread refreshes several times a second while an agent works, so doing
-  // that on every arrival threw the reader somewhere else (usually far
-  // towards the top) each time. It is only needed when rows landed *above*
-  // the reader and moved everything down; rows appended below leave the
-  // browser's own scroll position exactly where it was.
+  // Older messages landing above the reader move everything below them down,
+  // and that is taken out of the scroll position as a difference. Rows
+  // appended below move nothing, so the difference is zero and nothing is
+  // written.
   createEffect(
     on(
       items,
@@ -372,20 +424,8 @@ export function Timeline(props: { threadId: number; workspace: string }) {
           queueMicrotask(pinBottom);
           return;
         }
-        const anchor = lastAnchor;
-        if (list.length === 0 || anchor.kind !== "row") return;
-        // Where the reader's row sits now. Unchanged means the arrival was
-        // below them — the browser has already kept their position, and a
-        // scroll write here would only move them.
-        const at = list.findIndex((row) => row.id === anchor.id);
-        const arrivedAbove = at !== lastAnchorIndex;
-        if (arrivedAbove) {
-          pendingAnchor = anchor;
-          applyAnchor();
-          return;
-        }
-        // Nothing moved under the reader: just keep the mounted window over
-        // where they are looking.
+        if (list.length === 0) return;
+        keepViewAnchored();
         scheduleRangeUpdate();
       },
       { defer: true },
@@ -407,6 +447,7 @@ export function Timeline(props: { threadId: number; workspace: string }) {
       setRange(followBottom ? bottomRange() : rangeFromScroll());
       if (followBottom && pinning) pinBottom();
       lastAnchor = captureAnchor();
+      viewAnchor = readViewAnchor();
       updateActiveRow();
     });
   }
@@ -458,13 +499,14 @@ export function Timeline(props: { threadId: number; workspace: string }) {
           }
           if (!changed) return;
           setHeightsVersion((v) => v + 1);
-          // Measuring a row changes the spacers around it, which moves content
-          // under the reader — but correcting for that with a scroll write is
-          // what makes the column snap from message to message. The browser's
-          // own scroll anchoring keeps the view steady without one. The only
-          // scroll this component writes while someone is reading is the pin
-          // to the bottom, and only for a reader who is already there.
+          // A row above the viewport turning out taller than its estimate
+          // pushes everything below it down, and the reader with it: left
+          // alone that walks the view towards the top of the thread, a row at
+          // a time, for as long as someone keeps scrolling. Take the
+          // difference out of the scroll position — never a destination, so
+          // this cannot align the view to anything or land it at zero.
           if (followBottom && !pendingAnchor) pinBottom();
+          else keepViewAnchored();
           scheduleRangeUpdate(true);
         });
   onCleanup(() => {
@@ -667,7 +709,9 @@ export function Timeline(props: { threadId: number; workspace: string }) {
         <div class="chat-messages" ref={messagesRef}>
           <Show
             when={!showsNewChatIntro(items().length, pendingPlan() != null)}
-            fallback={<NewChatIntro workspace={props.workspace} threadId={props.threadId} />}
+            fallback={
+              props.intro ? props.intro() : <NewChatIntro workspace={props.workspace} threadId={props.threadId} />
+            }
           >
             <Show when={withheldOlder() > 0}>
               <button class="chat-timeline-reveal-older" onClick={revealOlder}>

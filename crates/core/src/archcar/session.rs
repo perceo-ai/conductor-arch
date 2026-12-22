@@ -1470,7 +1470,63 @@ fn build_thread_session_launch(
         }
     };
     bind_session_to_workspace(&mut launch.launch, workspace, thread_record.id);
+    bind_session_to_archductor(store, &mut launch.launch, thread_record.id)?;
     Ok(launch)
+}
+
+/// An Archductor's agent runs in its own folder, not the shared home, and is
+/// marked so its MCP server serves the Archductor profile. The instruction
+/// files there are rewritten first so a restart reads the current targets,
+/// whichever provider it is.
+fn bind_session_to_archductor(
+    store: &WorkspaceStore,
+    launch: &mut SessionLaunch,
+    thread_id: i64,
+) -> Result<()> {
+    let Some(archductor) = store.archductor_for_thread(thread_id)? else {
+        return Ok(());
+    };
+    store.write_archductor_instructions(&archductor)?;
+    launch.cwd = store.archductor_directory(archductor.id);
+    launch.env.push((
+        crate::archductors::ARCHDUCTOR_ENV.to_owned(),
+        OsString::from(archductor.id.to_string()),
+    ));
+    // The `archductor` CLI is an Archductor's fallback to its MCP tools, so it
+    // must resolve in the agent's shell even when the app was installed
+    // without putting it on the user's PATH.
+    match crate::mcp::resolve_archductor_cli() {
+        Ok(cli) => {
+            if let Some(dir) = cli.parent() {
+                prepend_to_path(launch, dir);
+            }
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "an Archductor session starts without the archductor CLI on PATH")
+        }
+    }
+    Ok(())
+}
+
+/// Put `dir` first on the launch's `PATH`, starting from the `PATH` the launch
+/// already sets, else the daemon's own. A directory already present moves to
+/// the front rather than appearing twice.
+fn prepend_to_path(launch: &mut SessionLaunch, dir: &std::path::Path) {
+    let current = launch
+        .env
+        .iter()
+        .rev()
+        .find(|(key, _)| key == "PATH")
+        .map(|(_, value)| value.clone())
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    let mut entries = vec![dir.to_path_buf()];
+    entries.extend(std::env::split_paths(&current).filter(|entry| entry != dir));
+    let Ok(joined) = std::env::join_paths(entries) else {
+        return;
+    };
+    launch.env.retain(|(key, _)| key != "PATH");
+    launch.env.push(("PATH".to_owned(), joined));
 }
 
 /// Tell everything downstream of this process — including an MCP server the
@@ -1577,22 +1633,27 @@ fn claude_stream_session_launch(
         // chat summaries are for, and the tools that maintain them. The
         // SessionStart hook repeats it with fresher prose, but a system prompt
         // survives compaction.
-        append_system_prompt: Some(crate::workspace::archductor_session_system_prompt(
-            workspace,
-            store
-                .agent_workspace_summary(workspace)
-                .ok()
-                .flatten()
-                .as_ref()
-                .map(|summary| summary.body_markdown.as_str()),
-            store
-                .agent_chat_summary(workspace, thread_record.id)
-                .ok()
-                .flatten()
-                .as_ref()
-                .map(|summary| summary.body_markdown.as_str()),
-            &store.branch_changed_files(workspace).unwrap_or_default(),
-        )),
+        append_system_prompt: Some(match store.archductor_for_thread(thread_record.id)? {
+            // An Archductor is a manager, not a coder in a workspace: its own
+            // role and targets, not the workspace contract.
+            Some(archductor) => crate::archductors::archductor_system_prompt(&archductor),
+            None => crate::workspace::archductor_session_system_prompt(
+                workspace,
+                store
+                    .agent_workspace_summary(workspace)
+                    .ok()
+                    .flatten()
+                    .as_ref()
+                    .map(|summary| summary.body_markdown.as_str()),
+                store
+                    .agent_chat_summary(workspace, thread_record.id)
+                    .ok()
+                    .flatten()
+                    .as_ref()
+                    .map(|summary| summary.body_markdown.as_str()),
+                &store.branch_changed_files(workspace).unwrap_or_default(),
+            ),
+        }),
         settings_json: hook_settings,
     });
     launch.harness_metadata = non_interactive_harness_metadata("claude-stream-json", &harness);
@@ -2852,7 +2913,17 @@ fn run_codex_app_server_session_loop(
     );
 
     if let Err(err) = start_codex_app_server_lifecycle(&mut connection, &started) {
-        mark_provider_session_failed(&runtime_store, &snapshot, &event_tx, &started, err);
+        // Kill the app-server like every other startup failure below: only
+        // marking the session failed left the child running, its stdout and
+        // stderr reader threads (and their pipe fds) alive with it.
+        end_failed_codex_startup(
+            &runtime_store,
+            &snapshot,
+            &event_tx,
+            &started,
+            &mut connection,
+            format!("{err:#}"),
+        );
         return;
     }
     let mut startup_phase = CodexStartupPhase::InitializePending;
@@ -5984,6 +6055,71 @@ fn terminal_device_path_for_pid(process_id: u32) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_archductor_session_runs_in_its_own_folder_and_is_marked() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::open(temp.path().join("archductor.db")).unwrap();
+        let archductor = store.create_archductor("Captain", Some("codex")).unwrap();
+        let mut launch = SessionLaunch {
+            kind: SessionKind::CODEX,
+            program: PathBuf::from("codex"),
+            args: Vec::new(),
+            cwd: store.archductor_home_path(),
+            env: Vec::new(),
+            harness_metadata: None,
+            session_resume_id: None,
+        };
+        // The instruction files are rewritten at launch, even if removed.
+        std::fs::remove_file(store.archductor_directory(archductor.id).join("AGENTS.md")).unwrap();
+        bind_session_to_archductor(&store, &mut launch, archductor.thread_id).unwrap();
+        assert_eq!(launch.cwd, store.archductor_directory(archductor.id));
+        assert_eq!(
+            launch.env_value(crate::archductors::ARCHDUCTOR_ENV),
+            Some(archductor.id.to_string().as_str())
+        );
+        assert!(launch.cwd.join("AGENTS.md").exists());
+
+        // An ordinary chat is left alone.
+        let mut plain = launch.clone();
+        plain.env.clear();
+        plain.cwd = PathBuf::from("/elsewhere");
+        bind_session_to_archductor(&store, &mut plain, archductor.thread_id + 1000).unwrap_or(());
+        assert_eq!(plain.cwd, PathBuf::from("/elsewhere"));
+        assert!(plain.env.is_empty());
+    }
+
+    #[test]
+    fn the_cli_directory_goes_first_on_an_archductor_path() {
+        let mut launch = SessionLaunch {
+            kind: SessionKind::CODEX,
+            program: PathBuf::from("codex"),
+            args: Vec::new(),
+            cwd: PathBuf::from("/tmp"),
+            env: vec![(
+                "PATH".to_owned(),
+                std::env::join_paths(["/usr/bin", "/opt/archductor/bin", "/bin"]).unwrap(),
+            )],
+            harness_metadata: None,
+            session_resume_id: None,
+        };
+        prepend_to_path(&mut launch, std::path::Path::new("/opt/archductor/bin"));
+        let paths: Vec<_> = launch.env.iter().filter(|(key, _)| key == "PATH").collect();
+        assert_eq!(paths.len(), 1, "one PATH, not two");
+        let entries: Vec<PathBuf> = std::env::split_paths(&paths[0].1).collect();
+        assert_eq!(
+            entries,
+            ["/opt/archductor/bin", "/usr/bin", "/bin"]
+                .map(PathBuf::from)
+                .to_vec()
+        );
+
+        // With no PATH of its own, the launch starts from the daemon's.
+        launch.env.clear();
+        prepend_to_path(&mut launch, std::path::Path::new("/opt/archductor/bin"));
+        let path = launch.env_value("PATH").unwrap().to_owned();
+        assert!(path.starts_with("/opt/archductor/bin"), "{path}");
+    }
 
     /// A completion must be able to say how long its own turn ran, including
     /// when a later turn is already live: the notification names the turn

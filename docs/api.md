@@ -175,6 +175,20 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   client for a few seconds, and drops it as soon as a client changes anything
   or an event changes what the queue would say). It is an RPC with a CLI command
   (`archductor archcar attention [--json]`); there is no MCP tool for it.
+- Archductors (manager chats with no workspace): `list_archductors` →
+  `archductors { archductors }`; `get_archductor { id }`, `create_archductor
+  { name, provider?, targets?, message? }`, `rename_archductor`,
+  `delete_archductor`, `set_archductor_targets { id, targets }` and
+  `set_archductor_watch_paused { id, paused }` → `archductor { archductor }`.
+  A target spec is `{kind: "workspace", workspace}` or `{kind: "chat",
+  thread_id}`; a resolved target adds the chat's `workspace` and `title`. Any
+  change broadcasts `archductors_changed {}`. An Archductor's chat is an
+  ordinary chat thread in the hidden workspace named by its `workspace` field
+  (`@archductors`), so every chat RPC works on it; that workspace and its
+  repository are left out of every workspace/repository listing. Deleting
+  closes only the Archductor's own chat and drops its targets. The daemon
+  queues rate-limited "[Archductor watch]" messages into the chat when a
+  target chat finishes, waits for input, stalls, or fails.
 - Checks and review: configured check list/run/logs, review comments, PR
   draft/create/refresh/merge, readiness detail.
 - Background tasks: `start_background_task` (one or more managed agents via
@@ -192,6 +206,18 @@ has no API on purpose.
 archcar requests one-to-one, so an MCP client can drive a local or remote
 daemon. `--read-only` hides every mutating tool. Tool names and schemas live
 in `crates/core/src/mcp_server.rs`.
+
+Profiles: `full` (everything), `session` (what an in-workspace agent needs to
+keep its own context current), and `archductor` (a full manager: read state
+across workspaces and chats; create, rename, archive, restore and delete
+workspaces; create, rename, archive and reopen chats; start and stop sessions,
+interrupt turns, send prompts; `my_targets`. No pull-request or push tools).
+`stop_session` and `interrupt_turn` take a chat's `thread_id` and look up its
+live session, or an explicit `session_id`. The daemon refuses workspace
+lifecycle requests and new chats aimed at the hidden `@archductors` home,
+whoever sends them. A server started as
+`session` inside an Archductor's agent (its environment carries
+`ARCHDUCTOR_ARCHDUCTOR_ID`) serves the `archductor` profile instead.
 
 ## Stability
 

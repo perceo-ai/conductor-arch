@@ -20,6 +20,12 @@ pub type LocalStream = std::os::unix::net::UnixStream;
 pub trait DuplexStream: io::Read + io::Write + Send + Sized + 'static {
     fn try_clone_stream(&self) -> io::Result<Self>;
     fn set_stream_timeouts(&self, timeout: Option<std::time::Duration>) -> io::Result<()>;
+
+    /// The read timeout alone. A subscription connection writes events for as
+    /// long as the client lives, so a write timeout there would abandon a
+    /// merely slow client; only the wait for an inbound request needs
+    /// bounding.
+    fn set_stream_read_timeout(&self, timeout: Option<std::time::Duration>) -> io::Result<()>;
 }
 
 impl DuplexStream for std::net::TcpStream {
@@ -30,6 +36,10 @@ impl DuplexStream for std::net::TcpStream {
     fn set_stream_timeouts(&self, timeout: Option<std::time::Duration>) -> io::Result<()> {
         self.set_read_timeout(timeout)?;
         self.set_write_timeout(timeout)
+    }
+
+    fn set_stream_read_timeout(&self, timeout: Option<std::time::Duration>) -> io::Result<()> {
+        self.set_read_timeout(timeout)
     }
 }
 
@@ -42,6 +52,10 @@ impl DuplexStream for std::os::unix::net::UnixStream {
     fn set_stream_timeouts(&self, timeout: Option<std::time::Duration>) -> io::Result<()> {
         self.set_read_timeout(timeout)?;
         self.set_write_timeout(timeout)
+    }
+
+    fn set_stream_read_timeout(&self, timeout: Option<std::time::Duration>) -> io::Result<()> {
+        self.set_read_timeout(timeout)
     }
 }
 

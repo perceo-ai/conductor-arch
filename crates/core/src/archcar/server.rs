@@ -425,6 +425,7 @@ impl ArchcarServer {
         let shutdown = Arc::new(AtomicBool::new(false));
         spawn_queued_input_startup_sweep(&self.state);
         spawn_background_task_supervisor(&self.state, Arc::clone(&shutdown));
+        spawn_archductor_watcher(&self.state, Arc::clone(&shutdown));
         spawn_git_fact_refresher(&self.state, Arc::clone(&shutdown));
         prime_git_facts(&self.state);
         spawn_update_check_refresher(&self.state, Arc::clone(&shutdown));
@@ -455,7 +456,7 @@ impl ArchcarServer {
                 Ok((stream, _)) => {
                     let state = self.state.clone();
                     handlers.push(std::thread::spawn(move || {
-                        let _ = handle_connection(stream, state);
+                        let _ = handle_connection(stream, state, None);
                     }));
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -609,7 +610,7 @@ fn spawn_remote_listener(
                     }
                     let state = Arc::clone(&state);
                     std::thread::spawn(move || {
-                        let _ = handle_connection(stream, state);
+                        let _ = handle_connection(stream, state, Some(REMOTE_REQUEST_READ_TIMEOUT));
                     });
                 }
                 Ok(None) => {}
@@ -1166,11 +1167,34 @@ fn drain_every_queued_chat_thread(state: &Arc<Mutex<ServerState>>) {
     }
 }
 
-fn handle_connection<S: DuplexStream>(stream: S, state: Arc<Mutex<ServerState>>) -> Result<()> {
+/// How long a connected remote client has to send its request line.
+///
+/// A remote peer can vanish without the kernel ever delivering a FIN — a phone
+/// that sleeps or changes network authenticates and then says nothing. Without
+/// a deadline the handler thread blocks in `read_line` forever, holding the
+/// stream and its clone, so every such peer costs two descriptors for the life
+/// of the daemon. Clients send their request immediately after the handshake,
+/// so this only has to outlast a slow link. Local Unix peers always deliver
+/// EOF, so they keep the unbounded wait.
+const REMOTE_REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn handle_connection<S: DuplexStream>(
+    stream: S,
+    state: Arc<Mutex<ServerState>>,
+    request_read_timeout: Option<Duration>,
+) -> Result<()> {
     let mut writer = stream.try_clone_stream()?;
+    if let Some(timeout) = request_read_timeout {
+        stream.set_stream_read_timeout(Some(timeout))?;
+    }
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line)?;
+    // Past the request line the connection is either answered at once or kept
+    // for events, and a subscriber reads nothing again.
+    if request_read_timeout.is_some() {
+        reader.get_ref().set_stream_read_timeout(None)?;
+    }
     if line.trim().is_empty() {
         return Ok(());
     }
@@ -1408,8 +1432,60 @@ fn spawn_chat_projection_backfill(state: &Arc<Mutex<ServerState>>) {
         });
 }
 
+/// The hidden Archductor home is not a workspace anyone manages: renaming,
+/// archiving, deleting or adding chats to it would strand every Archductor,
+/// and closing, reopening or renaming one of its chats by thread id would
+/// break that Archductor behind its own back (they have their own
+/// rename/delete requests). Archductors are full managers of real workspaces,
+/// so this is the one place their reach is fenced, whichever client sends the
+/// request. Prompts to an Archductor's chat stay allowed: that is how people
+/// talk to it.
+fn refuse_archductor_home(
+    request: &ArchcarRequest,
+    state: &Arc<Mutex<ServerState>>,
+) -> Option<String> {
+    let refusal = |what: String| {
+        Some(format!(
+            "{what} holds an Archductor and cannot be changed this way; use the archductor \
+             commands instead"
+        ))
+    };
+    let thread_id = match request {
+        ArchcarRequest::ArchiveWorkspace { workspace, .. }
+        | ArchcarRequest::RestoreWorkspace { workspace }
+        | ArchcarRequest::RenameWorkspace { workspace, .. }
+        | ArchcarRequest::DeleteWorkspace { workspace, .. }
+        | ArchcarRequest::DuplicateWorkspace { workspace, .. }
+        | ArchcarRequest::CreateChatThread { workspace, .. }
+        | ArchcarRequest::ApplyAgentContext { workspace, .. }
+            if crate::archductors::is_home_workspace(workspace) =>
+        {
+            return refusal(format!("`{workspace}`"));
+        }
+        ArchcarRequest::CloseChatThread { thread_id }
+        | ArchcarRequest::ReopenChatThread { thread_id }
+        | ArchcarRequest::ApplyAgentContext {
+            thread_id: Some(thread_id),
+            ..
+        } => *thread_id,
+        _ => return None,
+    };
+    let db_path = state.lock().unwrap().db_path.clone();
+    let in_home = WorkspaceStore::open_app(&db_path)
+        .and_then(|store| store.thread_in_archductor_home(thread_id))
+        .unwrap_or(false);
+    if in_home {
+        refusal(format!("chat {thread_id}"))
+    } else {
+        None
+    }
+}
+
 fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) -> ArchcarResponse {
     let _in_flight = InFlight::enter();
+    if let Some(message) = refuse_archductor_home(&request, state) {
+        return ArchcarResponse::Error { message };
+    }
     let mutating = archcar_request_is_mutating(&request);
     if mutating && state.lock().unwrap().shutting_down {
         return ArchcarResponse::Error {
@@ -3765,6 +3841,42 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
         }),
         // ---- Workspace intelligence -------------------------------------
         ArchcarRequest::ListAttention {} => list_attention(state),
+        ArchcarRequest::ListArchductors {} => with_store(state, |store| {
+            Ok(ArchcarResponse::Archductors {
+                archductors: store.list_archductors()?,
+            })
+        }),
+        ArchcarRequest::GetArchductor { id } => with_store(state, |store| {
+            Ok(ArchcarResponse::Archductor {
+                archductor: store.get_archductor(id)?,
+            })
+        }),
+        ArchcarRequest::CreateArchductor {
+            name,
+            provider,
+            targets,
+            message,
+        } => create_archductor(state, &name, provider.as_deref(), &targets, message),
+        ArchcarRequest::RenameArchductor { id, name } => {
+            let response = archductor_changed(state, |store| store.rename_archductor(id, &name));
+            if let ArchcarResponse::Archductor { archductor } = &response {
+                broadcast(
+                    &mut state.lock().unwrap(),
+                    ArchcarEvent::ChatThreadRenamed {
+                        thread_id: archductor.thread_id,
+                        title: archductor.name.clone(),
+                    },
+                );
+            }
+            response
+        }
+        ArchcarRequest::DeleteArchductor { id } => delete_archductor(state, id),
+        ArchcarRequest::SetArchductorTargets { id, targets } => {
+            set_archductor_targets(state, id, &targets)
+        }
+        ArchcarRequest::SetArchductorWatchPaused { id, paused } => {
+            archductor_changed(state, |store| store.set_archductor_watch_paused(id, paused))
+        }
         ArchcarRequest::ListTasks { workspace } => with_store(state, |store| {
             let tasks = store.list_tasks(&workspace)?;
             Ok(ArchcarResponse::Tasks { workspace, tasks })
@@ -4535,6 +4647,14 @@ fn apply_agent_context(
         // Resolve the id first: applying the metadata can rename the workspace
         // out from under the name the caller used.
         let workspace_id = store.get_by_name(workspace)?.id;
+        // The chat must be one of this workspace's: otherwise a caller naming
+        // one workspace could rename a chat (or an Archductor) in another.
+        if let Some(thread_id) = thread_id {
+            anyhow::ensure!(
+                store.get_chat_thread_record(thread_id)?.workspace_id == workspace_id,
+                "chat {thread_id} is not in workspace `{workspace}`"
+            );
+        }
         store.apply_agent_context_metadata(workspace, thread_id, directive)?;
         store.workspace_name_by_id(workspace_id)
     });
@@ -4647,6 +4767,235 @@ fn chat_transcript_from_projection(
         .collect()
 }
 
+// ---- Archductors ---------------------------------------------------------
+
+/// Set when something happened that can change a monitored chat's state; the
+/// watcher re-sweeps on its next tick instead of waiting for the periodic one.
+/// Process-wide rather than per daemon: two daemons in one test process only
+/// cost each other an extra sweep.
+static ARCHDUCTOR_WATCH_DIRTY: AtomicBool = AtomicBool::new(true);
+/// How often the watcher wakes to check for work.
+const ARCHDUCTOR_WATCH_TICK: Duration = Duration::from_secs(5);
+/// Re-sweep this often with no event at all, so a stall (which is the absence
+/// of events) is still noticed.
+const ARCHDUCTOR_WATCH_IDLE_SWEEP: Duration = Duration::from_secs(60);
+
+fn event_changes_archductor_targets(event: &ArchcarEvent) -> bool {
+    matches!(
+        event,
+        ArchcarEvent::TurnCompleted { .. }
+            | ArchcarEvent::SessionStarted { .. }
+            | ArchcarEvent::SessionExited { .. }
+            | ArchcarEvent::SessionError { .. }
+            | ArchcarEvent::ProviderInteractionRequested { .. }
+            | ArchcarEvent::ProviderInteractionResolved { .. }
+            | ArchcarEvent::ArchductorsChanged {}
+    )
+}
+
+/// Run a change to one Archductor, answer with its new state, and tell clients.
+fn archductor_changed(
+    state: &Arc<Mutex<ServerState>>,
+    change: impl FnOnce(&WorkspaceStore) -> Result<crate::archductors::Archductor>,
+) -> ArchcarResponse {
+    let response = with_store(state, |store| {
+        Ok(ArchcarResponse::Archductor {
+            archductor: change(store)?,
+        })
+    });
+    if matches!(response, ArchcarResponse::Archductor { .. }) {
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::ArchductorsChanged {},
+        );
+    }
+    response
+}
+
+fn create_archductor(
+    state: &Arc<Mutex<ServerState>>,
+    name: &str,
+    provider: Option<&str>,
+    targets: &[crate::archductors::ArchductorTargetSpec],
+    message: Option<String>,
+) -> ArchcarResponse {
+    let provider = provider
+        .map(str::trim)
+        .filter(|provider| !provider.is_empty())
+        .unwrap_or(crate::archductors::DEFAULT_PROVIDER)
+        .to_owned();
+    let kind = SessionKind::new(&provider);
+    if managed_harness_for_kind(kind).is_none() {
+        return ArchcarResponse::Error {
+            message: format!(
+                "`{provider}` is not a managed chat provider, so it cannot run an Archductor"
+            ),
+        };
+    }
+    let response = archductor_changed(state, |store| {
+        store.create_archductor_with_targets(name, Some(&provider), targets)
+    });
+    if let (ArchcarResponse::Archductor { archductor }, Some(message)) = (&response, message) {
+        let message = message.trim().to_owned();
+        if !message.is_empty() {
+            if let ArchcarResponse::Error { message } = queue_chat_input(
+                state,
+                archductor.thread_id,
+                message,
+                None,
+                crate::archcar::protocol::ArchcarInputKind::User,
+                kind,
+                true,
+            ) {
+                warn!(archductor = archductor.id, error = %message, "could not send an Archductor's first message");
+            }
+        }
+    }
+    response
+}
+
+/// Drop the target list, stop the agent, and close the chat. Nothing the
+/// Archductor was watching is touched.
+fn delete_archductor(state: &Arc<Mutex<ServerState>>, id: i64) -> ArchcarResponse {
+    let response = archductor_changed(state, |store| store.delete_archductor(id));
+    if let ArchcarResponse::Archductor { archductor } = &response {
+        let live: Vec<i64> = state
+            .lock()
+            .unwrap()
+            .sessions
+            .iter()
+            .filter(|(_, handle)| {
+                handle
+                    .snapshot
+                    .lock()
+                    .map(|snapshot| snapshot.thread_id == archductor.thread_id)
+                    .unwrap_or(false)
+            })
+            .map(|(session_id, _)| *session_id)
+            .collect();
+        for session_id in live {
+            kill_session(state, session_id);
+        }
+    }
+    response
+}
+
+/// Replace the targets, then tell a running Archductor what it now watches.
+/// One that has not been started yet reads them from its instruction files.
+fn set_archductor_targets(
+    state: &Arc<Mutex<ServerState>>,
+    id: i64,
+    targets: &[crate::archductors::ArchductorTargetSpec],
+) -> ArchcarResponse {
+    let response = archductor_changed(state, |store| store.set_archductor_targets(id, targets));
+    if let ArchcarResponse::Archductor { archductor } = &response {
+        let started = WorkspaceStore::open_app(&state.lock().unwrap().db_path)
+            .and_then(|store| store.list_chat_messages(archductor.thread_id))
+            .map(|messages| messages.iter().any(|message| message.role == "user"))
+            .unwrap_or(false);
+        if started && !archductor.watch_paused {
+            let _ = queue_chat_input(
+                state,
+                archductor.thread_id,
+                crate::archductors::targets_changed_message(archductor),
+                None,
+                crate::archcar::protocol::ArchcarInputKind::User,
+                SessionKind::new(&archductor.provider),
+                true,
+            );
+        }
+    }
+    response
+}
+
+/// Ask the daemon about one session for a status sweep. `None` when the daemon
+/// holds no live handle, so the recorded PID is checked instead.
+fn probe_live_session(
+    state: &Arc<Mutex<ServerState>>,
+    process: &crate::workspace::ProcessRecord,
+) -> Option<crate::agent_status::LiveProbe> {
+    let handle = state.lock().unwrap().sessions.get(&process.id).cloned()?;
+    let snapshot = handle.snapshot.lock().unwrap().clone();
+    Some(crate::agent_status::LiveProbe {
+        alive: !crate::agent_status::session_is_terminal(
+            snapshot.status.as_str(),
+            snapshot.runtime_state,
+        ),
+        runtime_state: Some(snapshot.runtime_state),
+    })
+}
+
+/// Tell each Archductor when its targets change state. The policy (baseline,
+/// pause, rate limit, batching) lives in [`crate::archductors::WatchState`];
+/// this loop only decides when to sweep and delivers what it returns, as an
+/// ordinary queued message, so the agent wakes on its next turn boundary.
+fn spawn_archductor_watcher(state: &Arc<Mutex<ServerState>>, shutdown: Arc<AtomicBool>) {
+    let state = Arc::clone(state);
+    std::thread::spawn(move || {
+        let mut watch = crate::archductors::WatchState::default();
+        let mut last_sweep: Option<Instant> = None;
+        while !shutdown.load(Ordering::SeqCst) {
+            std::thread::sleep(ARCHDUCTOR_WATCH_TICK);
+            if shutdown.load(Ordering::SeqCst) || state.lock().unwrap().shutting_down {
+                break;
+            }
+            let dirty = ARCHDUCTOR_WATCH_DIRTY.swap(false, Ordering::SeqCst);
+            let idle = last_sweep.is_none_or(|at| at.elapsed() >= ARCHDUCTOR_WATCH_IDLE_SWEEP);
+            if !(dirty || idle || watch.has_pending()) {
+                continue;
+            }
+            if let Err(err) = sweep_archductor_targets(&state, &mut watch) {
+                warn!(error = %format!("{err:#}"), "Archductor watch sweep failed");
+            }
+            last_sweep = Some(Instant::now());
+        }
+    });
+}
+
+fn sweep_archductor_targets(
+    state: &Arc<Mutex<ServerState>>,
+    watch: &mut crate::archductors::WatchState,
+) -> Result<()> {
+    let db_path = state.lock().unwrap().db_path.clone();
+    let store = WorkspaceStore::open_app(&db_path)?;
+    let archductors = store.list_archductors()?;
+    if archductors.is_empty() {
+        *watch = crate::archductors::WatchState::default();
+        return Ok(());
+    }
+    let now_ms = crate::agent_status::now_ms();
+    let git_facts = state.lock().unwrap().git_facts.clone();
+    let mut probe = |process: &crate::workspace::ProcessRecord| probe_live_session(state, process);
+    let report = crate::agent_status::collect_status_with_facts(
+        &store,
+        &db_path,
+        None,
+        now_ms,
+        &mut probe,
+        Some(&git_facts),
+    )?;
+    drop(store);
+    for delivery in watch.observe(&archductors, &report, now_ms / 1000) {
+        info!(
+            archductor = delivery.archductor_id,
+            thread_id = delivery.thread_id,
+            "queueing Archductor watch update"
+        );
+        if let ArchcarResponse::Error { message } = queue_chat_input(
+            state,
+            delivery.thread_id,
+            delivery.message,
+            None,
+            crate::archcar::protocol::ArchcarInputKind::User,
+            SessionKind::new(&delivery.provider),
+            true,
+        ) {
+            warn!(archductor = delivery.archductor_id, error = %message, "could not queue an Archductor watch update");
+        }
+    }
+    Ok(())
+}
+
 /// The attention queue. The report is built exactly as `archductor status`
 /// builds it (`collect_status`, no workspace filter); only the probe differs:
 /// the CLI asks the daemon over the socket, the daemon reads its own session
@@ -4657,17 +5006,8 @@ fn list_attention(state: &Arc<Mutex<ServerState>>) -> ArchcarResponse {
     with_store(state, |store| {
         let db_path = state.lock().unwrap().db_path.clone();
         let queue = attention_with_cache(state, ATTENTION_CACHE_TTL, || {
-            let mut probe = |process: &crate::workspace::ProcessRecord| {
-                let handle = state.lock().unwrap().sessions.get(&process.id).cloned()?;
-                let snapshot = handle.snapshot.lock().unwrap().clone();
-                Some(crate::agent_status::LiveProbe {
-                    alive: !crate::agent_status::session_is_terminal(
-                        snapshot.status.as_str(),
-                        snapshot.runtime_state,
-                    ),
-                    runtime_state: Some(snapshot.runtime_state),
-                })
-            };
+            let mut probe =
+                |process: &crate::workspace::ProcessRecord| probe_live_session(state, process);
             let swept_at = crate::agent_status::now_ms();
             // The sweep reads the daemon's cached git facts rather than
             // deriving them. It runs for every workspace on the board,
@@ -6410,6 +6750,8 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::GetBackgroundTask { .. }
             | ArchcarRequest::ListTasks { .. }
             | ArchcarRequest::ListAttention {}
+            | ArchcarRequest::ListArchductors {}
+            | ArchcarRequest::GetArchductor { .. }
             | ArchcarRequest::ListSummaries { .. }
             | ArchcarRequest::DraftSummary { .. }
             | ArchcarRequest::GetContextBriefing { .. }
@@ -8155,6 +8497,9 @@ fn load_or_restore_session_handle(
 }
 
 fn broadcast(state: &mut ServerState, event: ArchcarEvent) {
+    if event_changes_archductor_targets(&event) {
+        ARCHDUCTOR_WATCH_DIRTY.store(true, Ordering::SeqCst);
+    }
     // Something the queue reports has changed, so the cached answer is wrong
     // now rather than in `ATTENTION_CACHE_TTL`.
     if event_changes_attention(&event) {
@@ -8846,13 +9191,85 @@ mod tests {
     use std::os::unix::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
-    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     use crate::paths::AppPaths;
     use crate::repository::{AddRepository, RepositoryStore};
     use crate::workspace::{CreateWorkspace, ProcessStatus};
     use serde_json::json;
+
+    fn empty_state(temp: &Path) -> Arc<Mutex<ServerState>> {
+        Arc::new(Mutex::new(ServerState {
+            db_path: temp.join("state.db"),
+            logs_dir: temp.join("logs"),
+            shutting_down: false,
+            spawning_pids: HashSet::new(),
+            queued_defaults: HashSet::new(),
+            queued_threads: HashSet::new(),
+            draining_threads: HashSet::new(),
+            drain_reruns: HashSet::new(),
+            sessions: HashMap::new(),
+            subscribers: Vec::new(),
+            remote_listen: None,
+            git_facts: Arc::new(GitFactCache::default()),
+            attention_cache: None,
+            attention_generation: 0,
+            attention_sweep: None,
+        }))
+    }
+
+    /// A remote client that authenticates and then goes silent — a phone that
+    /// sleeps mid-request, which never delivers a FIN — used to park a handler
+    /// thread in `read_line` for the life of the daemon, holding the stream and
+    /// its clone. The read deadline gives those two descriptors back.
+    #[test]
+    fn a_silent_remote_client_does_not_hold_its_connection_forever() {
+        let temp = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        // Held open for the whole test: dropping it would deliver EOF and the
+        // handler would return for a reason other than the deadline.
+        let _client = std::net::TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+
+        let started = Instant::now();
+        let result = handle_connection(
+            accepted,
+            empty_state(temp.path()),
+            Some(Duration::from_millis(250)),
+        );
+
+        let err = result.expect_err("a silent client should not read as a served request");
+        assert!(
+            err.downcast_ref::<std::io::Error>()
+                .is_some_and(|err| matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                )),
+            "expected a read timeout, got {err:#}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the handler waited {:?}, so the deadline did not apply",
+            started.elapsed()
+        );
+    }
+
+    /// The local socket keeps the unbounded wait: a Unix peer always delivers
+    /// EOF when it goes away, and the desktop opens a connection per RPC.
+    #[test]
+    fn a_local_client_that_closes_is_served_without_a_deadline() {
+        let temp = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::net::TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        drop(client);
+
+        // An empty line (EOF) is a connection the client gave up on, not an
+        // error: the handler returns cleanly and drops both descriptors.
+        handle_connection(accepted, empty_state(temp.path()), None).unwrap();
+    }
 
     #[test]
     fn only_a_real_opt_in_is_stored_as_the_threads_approval_mode() {
@@ -13716,6 +14133,304 @@ default = true
         assert!(
             matches!(threads, ArchcarResponse::ChatThreads { ref threads, .. } if threads.is_empty()),
             "thread should be closed, got {threads:?}"
+        );
+    }
+
+    #[test]
+    fn archductor_dispatch_end_to_end() {
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("state.db");
+        let repo_path = init_repo(temp.path().join("demo"));
+        let state = Arc::new(Mutex::new(ServerState {
+            db_path: db_path.clone(),
+            logs_dir: temp.path().join("logs"),
+            shutting_down: false,
+            spawning_pids: HashSet::new(),
+            queued_defaults: HashSet::new(),
+            queued_threads: HashSet::new(),
+            draining_threads: HashSet::new(),
+            drain_reruns: HashSet::new(),
+            sessions: HashMap::new(),
+            subscribers: Vec::new(),
+            remote_listen: None,
+            git_facts: Arc::new(GitFactCache::default()),
+            attention_cache: None,
+            attention_generation: 0,
+            attention_sweep: None,
+        }));
+        let (events_tx, events_rx) = mpsc::channel();
+        state.lock().unwrap().subscribers.push(events_tx);
+        dispatch_request(
+            ArchcarRequest::AddRepository {
+                path: repo_path.to_string_lossy().into_owned(),
+                name: Some("demo".to_owned()),
+                remote_name: None,
+                default_branch: Some("main".to_owned()),
+                workspace_parent: Some(
+                    temp.path()
+                        .join("workspaces/demo")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+            },
+            &state,
+        );
+        dispatch_request(
+            ArchcarRequest::CreateWorkspace {
+                repository: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            },
+            &state,
+        );
+        let watched_thread = WorkspaceStore::open_app(&db_path)
+            .unwrap()
+            .create_chat_thread("berlin", "claude", "Fix login", None)
+            .unwrap()
+            .id;
+
+        let refused = dispatch_request(
+            ArchcarRequest::CreateArchductor {
+                name: "Nope".to_owned(),
+                provider: Some("shell".to_owned()),
+                targets: Vec::new(),
+                message: None,
+            },
+            &state,
+        );
+        assert!(
+            matches!(refused, ArchcarResponse::Error { ref message } if message.contains("not a managed chat provider")),
+            "{refused:?}"
+        );
+
+        let created = dispatch_request(
+            ArchcarRequest::CreateArchductor {
+                name: "Captain".to_owned(),
+                provider: None,
+                targets: vec![
+                    crate::archductors::ArchductorTargetSpec::Workspace {
+                        workspace: "berlin".to_owned(),
+                    },
+                    crate::archductors::ArchductorTargetSpec::Chat {
+                        thread_id: watched_thread,
+                    },
+                ],
+                message: None,
+            },
+            &state,
+        );
+        let ArchcarResponse::Archductor { archductor } = created else {
+            panic!("create_archductor got {created:?}");
+        };
+        assert_eq!(archductor.targets.len(), 2);
+        assert_eq!(archductor.provider, "claude");
+        assert!(matches!(
+            events_rx.try_iter().last(),
+            Some(ArchcarEvent::ArchductorsChanged {})
+        ));
+
+        // The chat works through the ordinary chat RPCs, under the hidden home.
+        let home_threads = dispatch_request(
+            ArchcarRequest::ListChatThreads {
+                workspace: archductor.workspace.clone(),
+            },
+            &state,
+        );
+        assert!(
+            matches!(home_threads, ArchcarResponse::ChatThreads { ref threads, .. }
+                if threads.iter().any(|t| t.id == archductor.thread_id)),
+            "{home_threads:?}"
+        );
+        // ...and the home never shows up as a workspace or repository.
+        let workspaces = dispatch_request(ArchcarRequest::ListWorkspaces, &state);
+        let ArchcarResponse::Workspaces { workspaces } = workspaces else {
+            panic!("list_workspaces got {workspaces:?}");
+        };
+        assert_eq!(
+            workspaces
+                .iter()
+                .map(|w| w.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["berlin"]
+        );
+        let inventory = dispatch_request(ArchcarRequest::GetInventorySnapshot, &state);
+        let ArchcarResponse::InventorySnapshot {
+            repositories,
+            workspaces,
+            chat_threads,
+        } = inventory
+        else {
+            panic!("inventory got {inventory:?}");
+        };
+        assert!(repositories.iter().all(|r| r.name == "demo"));
+        assert!(workspaces.iter().all(|w| w.name == "berlin"));
+        assert!(!chat_threads.contains_key(crate::archductors::HOME_WORKSPACE));
+
+        // Archductors manage real workspaces; the hidden home is off limits
+        // to every client, so nothing can strand them.
+        let home = crate::archductors::HOME_WORKSPACE.to_owned();
+        for request in [
+            ArchcarRequest::RenameWorkspace {
+                workspace: home.clone(),
+                new_name: "mine".to_owned(),
+            },
+            ArchcarRequest::ArchiveWorkspace {
+                workspace: home.clone(),
+                remove_worktree: false,
+            },
+            ArchcarRequest::DeleteWorkspace {
+                workspace: home.clone(),
+                remove_worktree: true,
+                delete_branch: true,
+            },
+            ArchcarRequest::CreateChatThread {
+                workspace: home.clone(),
+                provider: "claude".to_owned(),
+                title: "New chat".to_owned(),
+            },
+        ] {
+            let response = dispatch_request(request.clone(), &state);
+            assert!(
+                matches!(&response, ArchcarResponse::Error { message } if message.contains("archductor commands")),
+                "{request:?} got {response:?}"
+            );
+        }
+        // Nor can an Archductor's own chat be closed or renamed by thread id,
+        // not even by naming some other workspace.
+        for request in [
+            ArchcarRequest::CloseChatThread {
+                thread_id: archductor.thread_id,
+            },
+            ArchcarRequest::ApplyAgentContext {
+                workspace: "berlin".to_owned(),
+                thread_id: Some(archductor.thread_id),
+                workspace_name: None,
+                branch_name: None,
+                chat_title: Some("Hijacked".to_owned()),
+                summary: None,
+                chat_summary: None,
+            },
+        ] {
+            let response = dispatch_request(request.clone(), &state);
+            assert!(
+                matches!(&response, ArchcarResponse::Error { message } if message.contains("archductor commands")),
+                "{request:?} got {response:?}"
+            );
+        }
+        // A chat is renamed only through the workspace it belongs to.
+        let ArchcarResponse::ChatThreadCreated { thread } = dispatch_request(
+            ArchcarRequest::CreateChatThread {
+                workspace: "berlin".to_owned(),
+                provider: "codex".to_owned(),
+                title: "New chat".to_owned(),
+            },
+            &state,
+        ) else {
+            panic!("could not open a chat in berlin");
+        };
+        dispatch_request(
+            ArchcarRequest::CreateWorkspace {
+                repository: "demo".to_owned(),
+                name: "tokyo".to_owned(),
+                branch: "tokyo".to_owned(),
+                base_ref: None,
+            },
+            &state,
+        );
+        let rename_in = |workspace: &str| {
+            dispatch_request(
+                ArchcarRequest::ApplyAgentContext {
+                    workspace: workspace.to_owned(),
+                    thread_id: Some(thread.id),
+                    workspace_name: None,
+                    branch_name: None,
+                    chat_title: Some("Fix Login".to_owned()),
+                    summary: None,
+                    chat_summary: None,
+                },
+                &state,
+            )
+        };
+        assert!(
+            matches!(rename_in("tokyo"), ArchcarResponse::Error { message } if message.contains("not in workspace")),
+        );
+        assert!(matches!(
+            rename_in("berlin"),
+            ArchcarResponse::WorkspaceUpdated { .. }
+        ));
+
+        // Real workspaces are still the manager's to change.
+        assert!(matches!(
+            dispatch_request(
+                ArchcarRequest::RenameWorkspace {
+                    workspace: "berlin".to_owned(),
+                    new_name: "berlin-2".to_owned(),
+                },
+                &state,
+            ),
+            ArchcarResponse::WorkspaceUpdated { .. }
+        ));
+        dispatch_request(
+            ArchcarRequest::RenameWorkspace {
+                workspace: "berlin-2".to_owned(),
+                new_name: "berlin".to_owned(),
+            },
+            &state,
+        );
+        assert!(WorkspaceStore::open_app(&db_path)
+            .unwrap()
+            .get_workspace_record_by_name(crate::archductors::HOME_WORKSPACE)
+            .is_ok());
+
+        let paused = dispatch_request(
+            ArchcarRequest::SetArchductorWatchPaused {
+                id: archductor.id,
+                paused: true,
+            },
+            &state,
+        );
+        assert!(
+            matches!(paused, ArchcarResponse::Archductor { ref archductor } if archductor.watch_paused)
+        );
+        let renamed = dispatch_request(
+            ArchcarRequest::RenameArchductor {
+                id: archductor.id,
+                name: "Skipper".to_owned(),
+            },
+            &state,
+        );
+        assert!(
+            matches!(renamed, ArchcarResponse::Archductor { ref archductor } if archductor.name == "Skipper")
+        );
+        let listed = dispatch_request(ArchcarRequest::ListArchductors {}, &state);
+        assert!(
+            matches!(listed, ArchcarResponse::Archductors { ref archductors } if archductors.len() == 1)
+        );
+
+        // Deleting closes only the Archductor's own chat.
+        let deleted = dispatch_request(
+            ArchcarRequest::DeleteArchductor { id: archductor.id },
+            &state,
+        );
+        assert!(
+            matches!(deleted, ArchcarResponse::Archductor { .. }),
+            "{deleted:?}"
+        );
+        let listed = dispatch_request(ArchcarRequest::ListArchductors {}, &state);
+        assert!(
+            matches!(listed, ArchcarResponse::Archductors { ref archductors } if archductors.is_empty())
+        );
+        let berlin = dispatch_request(
+            ArchcarRequest::ListChatThreads {
+                workspace: "berlin".to_owned(),
+            },
+            &state,
+        );
+        assert!(
+            matches!(berlin, ArchcarResponse::ChatThreads { ref threads, .. }
+                if threads.iter().any(|t| t.id == watched_thread && t.status == "active")),
+            "{berlin:?}"
         );
     }
 

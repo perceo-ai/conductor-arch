@@ -9,6 +9,7 @@ import { threadsStore } from "./threads";
 import { layoutPresetsStore } from "./layoutPresets";
 import { clientsStore, restoreTabsForActiveDaemon, tabRealmKey } from "./clients";
 import { appearanceStore } from "./appearance";
+import { archductorsStore } from "./archductors";
 
 export { nav } from "./nav";
 export { chatStore } from "./chat";
@@ -39,6 +40,8 @@ export { layoutStore } from "./layout";
 export { layoutPresetsStore } from "./layoutPresets";
 export { achievementsStore } from "./achievements";
 export { attentionStore } from "./attention";
+export { archductorsStore } from "./archductors";
+export type { CreateArchductorInput } from "./archductors";
 export { updateMetrics, metricsEnabled } from "./metrics";
 export { uiStore } from "./ui";
 export { restoreTabsForActiveDaemon } from "./clients";
@@ -112,6 +115,7 @@ export function startStore(): Promise<void> {
         // sidebar's on-focus refresh). Failures are non-fatal.
         if (!focused) return;
         void refreshInventory().catch(() => {});
+        void archductorsStore.refresh();
         // Mounted Changes/diff/PR surfaces re-read too: the window may have
         // been away for longer than any event the daemon could replay.
         gitRevisionStore.bumpAll();
@@ -122,6 +126,7 @@ export function startStore(): Promise<void> {
       // A reconnect means events were missed with nothing to replay them.
       onEventsReconnected(() => {
         void refreshInventory().catch(() => {});
+        void archductorsStore.refresh();
         gitRevisionStore.bumpAll();
         resyncOpenChats();
       });
@@ -136,6 +141,9 @@ export function startStore(): Promise<void> {
     await refreshInventory().catch(() => {
       inventoryOk = false;
     });
+    // Not awaited: the sidebar's Archductor section fills in when it lands,
+    // and an old daemon without them answers with an empty list.
+    void archductorsStore.refresh();
     // Bring back the panes from last run — unless the user already opened
     // something while we were loading, which wins. A failed inventory pull
     // leaves the restore owed instead: restoring against an empty store would

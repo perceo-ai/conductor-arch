@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import type { ArchcarProjectionItem, ProviderInteractionRecord } from "@/bridge/protocol";
+import { estimateRowHeight } from "@/lib/virtualRows";
 
 /**
  * Mounting the real component, not just its helpers.
@@ -1153,21 +1154,73 @@ describe("scrolling by hand", () => {
     expect(el.scrollTop).toBe(740);
   });
 
-  it("still keeps the reader's row when older history lands above them", async () => {
+  it("keeps the same message anchored when older history lands above them", async () => {
+    // "Show earlier messages", and the pages a search pulls in: rows arrive
+    // *above* the reader and push everything down. The view has to move down
+    // with them by exactly that much — and never to the top of the thread,
+    // which is what an absolute scroll worked out from estimated heights did.
     const { el, scrollTo } = await mountScrolled();
     setScrollMetrics(el, { scrollTop: 900, clientHeight: 300, scrollHeight: 2300 });
     el.dispatchEvent(new Event("scroll"));
     await frame();
     scrollTo.mockClear();
+    const was = el.scrollTop;
 
-    setLiveItems([
-      projectionItem({ id: "older", body: "a message from earlier" }),
-      ...items,
-    ]);
+    const older = Array.from({ length: 12 }, (_, i) =>
+      projectionItem({ id: `older${i}`, render_class: "user_chat", body: `earlier message ${i}` }),
+    );
+    setLiveItems([...older, ...items]);
     await frame();
     await Promise.resolve();
 
-    expect(scrollTo).toHaveBeenCalled();
+    // Everything above the reader grew by exactly the height of the rows that
+    // arrived, so the view moves down by exactly that much: the message they
+    // were reading stays under the same pixel. Anything else — and in
+    // particular 0 — means it did not.
+    const added = older.reduce((sum, row) => sum + estimateRowHeight(row), 0);
+    expect(added).toBeGreaterThan(0);
+    expect(el.scrollTop).toBe(was + added);
+    expect(el.scrollTop).not.toBe(0);
+    // A difference, never a destination.
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("does not walk towards the top as rows above are measured", async () => {
+    // The loop behind "scrolling up snaps to the top": a row above the
+    // viewport turns out taller than its estimate, everything below it moves
+    // down, and the reader goes with it — which mounts more rows above, which
+    // measure taller, and so on until the thread is at the top.
+    const observed = stubResizeObserver();
+    items = Array.from({ length: 60 }, (_, i) =>
+      projectionItem({ id: `m${i}`, body: `message ${i}` }),
+    );
+    setProjectionTotal(60);
+    const el = mount().querySelector<HTMLElement>(".chat-timeline-scroll")!;
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const scrollTo = vi.fn();
+    el.scrollTo = scrollTo as unknown as typeof el.scrollTo;
+    setScrollMetrics(el, { scrollTop: 900, clientHeight: 300, scrollHeight: 2300 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+    scrollTo.mockClear();
+    const was = el.scrollTop;
+
+    // The first mounted row — above the viewport — measures far taller than
+    // the 24px its estimate gave it.
+    const row = el.querySelector<HTMLElement>("[data-row-id]")!;
+    (observed[1].callback as unknown as (entries: unknown[]) => void)([
+      { target: row, borderBoxSize: [{ blockSize: 300 }] },
+    ]);
+    await frame();
+
+    // The row grew from its 44px estimate to 300px. Either it sits above the
+    // reader, in which case the view moves down by that difference and the
+    // content under them does not move, or it does not and nothing happens.
+    // What must never happen is the view drifting *up*, towards the top.
+    expect(el.scrollTop).toBeGreaterThanOrEqual(was);
+    expect(el.scrollTop).toBeLessThanOrEqual(was + 256);
+    expect(el.scrollTop).not.toBe(0);
+    expect(scrollTo).not.toHaveBeenCalled();
   });
 
   it("still follows a growing turn when the reader is at the bottom", async () => {
@@ -1201,5 +1254,4 @@ describe("scrolling by hand", () => {
     expect(scrollTo).toHaveBeenCalled();
   });
 });
-
 });

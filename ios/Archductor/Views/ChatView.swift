@@ -6,6 +6,9 @@ import SwiftUI
 struct ChatView: View {
     @Environment(\.palette) private var palette
     let store: ChatStore
+    /// What a caller adds around the conversation; the Archductor screen uses
+    /// it for its title, its WATCHING strip and its menu.
+    let chrome: ChatChrome?
     @State private var draft = ""
     @State private var showQueue = false
     @FocusState private var composerFocused: Bool
@@ -15,8 +18,14 @@ struct ChatView: View {
     @State private var isAtTail = false
     @State private var keepTail = false
 
+    init(store: ChatStore, chrome: ChatChrome? = nil) {
+        self.store = store
+        self.chrome = chrome
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            chrome?.header
             transcript
             // Below the transcript rather than inset over it: `scrollTo` does
             // not count an inset, so the newest message would land behind the
@@ -24,7 +33,7 @@ struct ChatView: View {
             dock
         }
         .background(palette.content.ignoresSafeArea())
-        .navigationTitle(store.selectedThread?.title ?? "Chat")
+        .navigationTitle(chrome?.title ?? store.selectedThread?.title ?? "Chat")
         .navigationBarTitleDisplayMode(.inline)
         // A conversation is a full-screen surface: leaving the tab bar up
         // squeezes the composer against it and wastes the only vertical space
@@ -35,6 +44,9 @@ struct ChatView: View {
             ToolbarItem(placement: .principal) { titleView }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
+                    if let menu = chrome?.menu {
+                        Section { menu }
+                    }
                     Toggle("Plan mode", isOn: Binding(
                         get: { store.planMode },
                         set: { enabled in Task { await store.setPlanMode(enabled) } }))
@@ -95,7 +107,7 @@ struct ChatView: View {
 
     private var titleView: some View {
         VStack(spacing: 1) {
-            Text(store.selectedThread?.title ?? "Chat")
+            Text(chrome?.title ?? store.selectedThread?.title ?? "Chat")
                 .font(Typeface.bodyStrong.weight(.semibold))
                 .foregroundStyle(palette.textStrong)
             Text(subtitle)
@@ -107,6 +119,7 @@ struct ChatView: View {
     }
 
     private var subtitle: String {
+        if let chrome { return chrome.subtitle }
         guard let thread = store.selectedThread else { return store.workspace }
         let agent = thread.model.map(AgentModels.label) ?? thread.provider.capitalized
         return "\(store.workspace) · \(agent)"
@@ -359,18 +372,12 @@ struct TimelineRow: View {
     var body: some View {
         switch item.presentation {
         case .userMessage:
-            HStack(spacing: 0) {
-                Spacer(minLength: 52)
-                Text(item.displayBody)
-                    .font(Typeface.body)
-                    .lineSpacing(3)
-                    .foregroundStyle(palette.textStrong)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(
-                        palette.selected,
-                        in: RoundedRectangle(cornerRadius: Metrics.radiusLarge, style: .continuous))
+            // An Archductor's chat receives daemon-posted watch digests as
+            // user messages; they read as a card, not as something typed.
+            if let digest = ArchductorWatchDigest.parse(item.displayBody) {
+                WatchDigestCard(digest: digest)
+            } else {
+                userBubble
             }
         case .assistantMessage:
             MarkdownText(source: item.displayBody)
@@ -378,6 +385,31 @@ struct TimelineRow: View {
             ActivityRow(item: item)
         }
     }
+
+    private var userBubble: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 52)
+            Text(item.displayBody)
+                .font(Typeface.body)
+                .lineSpacing(3)
+                .foregroundStyle(palette.textStrong)
+                .textSelection(.enabled)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(
+                    palette.selected,
+                    in: RoundedRectangle(cornerRadius: Metrics.radiusLarge, style: .continuous))
+        }
+    }
+}
+
+/// Chrome a caller puts around `ChatView`: a title pair, a header above the
+/// transcript, and items at the top of the options menu.
+struct ChatChrome {
+    var title: String
+    var subtitle: String
+    var header: AnyView?
+    var menu: AnyView?
 }
 
 /// Something the agent did, as one quiet line that opens to show its output.

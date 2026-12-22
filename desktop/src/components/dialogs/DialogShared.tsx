@@ -8,7 +8,7 @@ import {
 // re-pulls the inventory on success.
 
 // Chrome and helpers shared by every dialog body: the modal frame, the\n// submit-state hook, and small formatting utilities.
-export function Modal(props: { title: string; onClose: () => void; children: any }) {
+export function Modal(props: { title: string; onClose: () => void; children: any; class?: string }) {
   let body: HTMLDivElement | undefined;
   onMount(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -28,7 +28,7 @@ export function Modal(props: { title: string; onClose: () => void; children: any
   });
   return (
     <div class="modal-scrim" onClick={props.onClose}>
-      <div class="modal-body dialog-card" ref={body} onClick={(e) => e.stopPropagation()}>
+      <div class={props.class ? `modal-body dialog-card ${props.class}` : "modal-body dialog-card"} ref={body} onClick={(e) => e.stopPropagation()}>
         <div class="dialog-header">
           <span class="dialog-title">{props.title}</span>
           <button class="ui-button-icon" title="Close" onClick={props.onClose}>

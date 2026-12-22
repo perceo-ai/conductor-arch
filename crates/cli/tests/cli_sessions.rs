@@ -276,6 +276,158 @@ fn cli_archcar_shell_accepts_raw_terminal_pwd_and_stops() {
     wait_for_session_exit(temp.path(), session_id);
 }
 
+/// Archductors end to end through the CLI against a real daemon: create one
+/// watching a workspace, list and show it, add and remove targets, pause,
+/// rename, read its (empty) chat, and delete it. The hidden home it lives in
+/// never appears as a workspace, and deleting leaves the watched workspace's
+/// chats alone.
+#[test]
+fn cli_archductor_lifecycle_against_the_daemon() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo_path = init_repo(temp.path().join("demo"));
+    let workspace_parent = temp.path().join("workspaces/demo");
+    let _archcar = ArchcarDaemon::start(temp.path(), &[]);
+    app(temp.path())
+        .args([
+            "repo",
+            "add",
+            repo_path.to_str().unwrap(),
+            "--name",
+            "demo",
+            "--default-branch",
+            "main",
+            "--workspace-parent",
+            workspace_parent.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    app(temp.path())
+        .args([
+            "workspace",
+            "create",
+            "demo",
+            "--name",
+            "berlin",
+            "--branch",
+            "lc/berlin",
+            "--base",
+            "main",
+        ])
+        .assert()
+        .success();
+    let db = temp.path().join("xdg/data/archductor/archductor.db");
+    let watched_chat = WorkspaceStore::open(&db)
+        .unwrap()
+        .create_chat_thread("berlin", "claude", "Fix login", None)
+        .unwrap()
+        .id;
+
+    app(temp.path())
+        .args(["archductor", "list"])
+        .assert()
+        .success()
+        .stdout(contains("No Archductors yet"));
+    app(temp.path())
+        .args([
+            "archductor",
+            "create",
+            "Release Captain",
+            "--workspace",
+            "berlin",
+        ])
+        .assert()
+        .success()
+        .stdout(contains("Release Captain").and(contains("watching: berlin")));
+    app(temp.path())
+        .args(["archductor", "create", "Bad", "--workspace", "nowhere"])
+        .assert()
+        .failure()
+        .stderr(contains("no workspace named `nowhere`"));
+
+    app(temp.path())
+        .args([
+            "archductors",
+            "watch",
+            "release captain",
+            "--chat",
+            &watched_chat.to_string(),
+        ])
+        .assert()
+        .success()
+        .stdout(contains("\"Fix login\""));
+    let shown = app(temp.path())
+        .args(["archductor", "show", "Release Captain", "--json"])
+        .output()
+        .unwrap();
+    assert!(shown.status.success(), "{shown:?}");
+    let shown: serde_json::Value = serde_json::from_slice(&shown.stdout).unwrap();
+    assert_eq!(shown["targets"].as_array().unwrap().len(), 2);
+    assert_eq!(shown["workspace"], "@archductors");
+    let folder = PathBuf::from(shown["directory"].as_str().unwrap());
+    let agents = fs::read_to_string(folder.join("AGENTS.md")).unwrap();
+    assert!(agents.contains("workspace berlin (all chats)"), "{agents}");
+    assert!(agents.contains("chat \"Fix login\""), "{agents}");
+
+    app(temp.path())
+        .args([
+            "archductor",
+            "unwatch",
+            "Release Captain",
+            "--workspace",
+            "berlin",
+        ])
+        .assert()
+        .success()
+        .stdout(contains("watching: \"Fix login\"").and(contains("berlin,").not()));
+    app(temp.path())
+        .args(["archductor", "pause", "Release Captain"])
+        .assert()
+        .success()
+        .stdout(contains("updates=paused"));
+    app(temp.path())
+        .args(["archductor", "resume", "Release Captain"])
+        .assert()
+        .success()
+        .stdout(contains("updates=on"));
+    app(temp.path())
+        .args(["archductor", "rename", "Release Captain", "Captain"])
+        .assert()
+        .success()
+        .stdout(contains("Captain"));
+    app(temp.path())
+        .args(["archductor", "chat", "Captain"])
+        .assert()
+        .success();
+
+    // The home is not a workspace anywhere a person looks.
+    app(temp.path())
+        .args(["workspace", "list"])
+        .assert()
+        .success()
+        .stdout(contains("berlin").and(contains("@archductors").not()));
+    app(temp.path())
+        .args(["status"])
+        .assert()
+        .success()
+        .stdout(contains("@archductors").not());
+
+    app(temp.path())
+        .args(["archductor", "delete", "Captain"])
+        .assert()
+        .success()
+        .stdout(contains("unchanged"));
+    app(temp.path())
+        .args(["archductor", "list"])
+        .assert()
+        .success()
+        .stdout(contains("No Archductors yet"));
+    let berlin_chat = WorkspaceStore::open(&db)
+        .unwrap()
+        .get_chat_thread_record(watched_chat)
+        .unwrap();
+    assert_eq!(berlin_chat.status, "active");
+}
+
 /// A commit the daemon refuses must fail the command. It used to print the
 /// error and exit 0, so a script — the remote-transfer test among them — went
 /// on as if the commit had landed.

@@ -235,6 +235,32 @@ describe("applyEvent native notifications", () => {
   });
 });
 
+describe("applyEvent Archductors", () => {
+  it("stays quiet for a turn ending in the Archductor chat on screen, not for one behind it", async () => {
+    const { applyEvent } = await import("./reducer");
+    const { nav } = await import("./nav");
+    nav.setWindowFocused(true);
+    nav.selectWorkspace("antix");
+    nav.selectChatThread(2);
+    nav.selectArchductor(1);
+    nav.setArchductorThread(40);
+
+    applyEvent({ type: "turn_completed", session_id: 11, thread_id: 40, status: "success" });
+    expect(api.notify).not.toHaveBeenCalled();
+    // The workspace chat is not on screen while the Archductor page is open.
+    applyEvent({ type: "turn_completed", session_id: 12, thread_id: 2, status: "success" });
+    expect(api.notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-reads the Archductor list on archductors_changed", async () => {
+    const { applyEvent } = await import("./reducer");
+    applyEvent({ type: "archductors_changed" });
+    await vi.waitFor(() =>
+      expect(api.request).toHaveBeenCalledWith(expect.objectContaining({ type: "list_archductors" })),
+    );
+  });
+});
+
 describe("applyEvent workspace renames", () => {
   it("follows a server-side rename so the open workspace does not go blank", async () => {
     const { applyEvent } = await import("./reducer");
