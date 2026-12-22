@@ -252,6 +252,14 @@ export const layoutPresetsStore = {
     const seq = ++loadSeq;
     lastRepository = repository;
     currentWorkspace = workspace;
+    // Not loaded again until this reply lands: presets() and projectDefaultId()
+    // still describe the previous load's repository. Left true, a switch to
+    // another of this repository's workspaces in the meantime would resolve
+    // against the old project's default and save it as that workspace's
+    // choice — which then beats the real default when this reply arrives.
+    // applyForWorkspace waits instead, and this call resolves against
+    // whichever workspace is on screen when it lands.
+    setLoaded(false);
     // Presets belong to a daemon. If the user switches while this is in
     // flight, applying the answer would show the old daemon's layouts under
     // the new one — and persist one of their ids as the new daemon's
@@ -308,9 +316,10 @@ export const layoutPresetsStore = {
 
   /**
    * Point the layout at `workspace`: its remembered preset, or the default if
-   * it has none. A no-op until presets are loaded — `load` applies the right
-   * one for the workspace it is given, so the first workspace of a session is
-   * already covered by the time this can do anything.
+   * it has none. A no-op while a load is in flight (the first, or one for
+   * another repository) — that load resolves against the workspace on screen
+   * when it lands, so a switch made meanwhile is applied then, against the
+   * right project's default.
    */
   applyForWorkspace(workspace: string): void {
     if (currentWorkspace === workspace) return;

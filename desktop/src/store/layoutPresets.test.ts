@@ -415,6 +415,50 @@ describe("layoutPresetsStore", () => {
     expect(layoutPresetsStore.activeId()).toBe("custom-alpha");
   });
 
+  it("holds workspace switches while another repository's defaults are loading", async () => {
+    // After a first load for repository A, loading B kept loaded() true. A
+    // switch to another of B's workspaces in that window resolved against A's
+    // project default and saved it as that workspace's choice, which then
+    // beat B's real default when B's reply landed.
+    const layout = await codeLayout();
+    let releaseB!: () => void;
+    const gateB = new Promise<void>((resolve) => (releaseB = resolve));
+    send.mockImplementation(async (request) => {
+      if (request.type === "list_layout_presets") {
+        return { type: "layout_presets", presets: [record("custom-b", "B default", layout)] };
+      }
+      if (request.type === "get_settings") {
+        if (request.repository === "b") await gateB;
+        const preset = request.repository === "a" ? "wide" : "custom-b";
+        return {
+          type: "settings",
+          scope: request.repository ?? "global",
+          toml: `[customization.view]\ndefault_layout_preset = "${preset}"\n`,
+        };
+      }
+      return { type: "ack" };
+    });
+    const { prefsStore } = await import("./prefs");
+    const { layoutPresetsStore } = await import("./layoutPresets");
+    await layoutPresetsStore.load("a", "x");
+    expect(layoutPresetsStore.activeId()).toBe("wide");
+
+    const loadingB = layoutPresetsStore.load("b", "y");
+    layoutPresetsStore.applyForWorkspace("z");
+
+    // B's defaults are not known yet: nothing may be recorded for z.
+    expect(layoutPresetsStore.loaded()).toBe(false);
+    expect(prefsStore.workspacePreset(REALM, "z")).toBeUndefined();
+    expect(layoutPresetsStore.activeId()).toBe("wide");
+
+    releaseB();
+    await loadingB;
+
+    expect(layoutPresetsStore.loaded()).toBe(true);
+    expect(layoutPresetsStore.activeId()).toBe("custom-b");
+    expect(prefsStore.workspacePreset(REALM, "z")).toBe("custom-b");
+  });
+
   describe("layout picks made before the daemon's realm is known", () => {
     /**
      * Shared localStorage across a simulated relaunch. Picks recorded under
