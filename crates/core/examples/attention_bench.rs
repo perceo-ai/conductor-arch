@@ -51,6 +51,7 @@ fn main() -> anyhow::Result<()> {
             &mut |_| None,
             Some(&git_facts),
             memo,
+            &archductor_core::agent_status::WatchedIds::default(),
         )?;
         let tasks = store.list_background_tasks(false)?;
         let queue = derive_attention(&report, &tasks, swept_at);

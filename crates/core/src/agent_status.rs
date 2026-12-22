@@ -32,6 +32,15 @@ pub const STATUS_SCHEMA_VERSION: u32 = 2;
 /// Stopped sessions listed per workspace beyond the live ones, newest first.
 const STOPPED_SESSIONS_PER_WORKSPACE: usize = 3;
 
+/// Sessions the stopped-session cap in `session_reports` must never drop,
+/// because something is explicitly watching them. Bypasses the cap only —
+/// it is not a larger cap, and archived-workspace pruning is unaffected.
+#[derive(Debug, Default, Clone)]
+pub struct WatchedIds {
+    pub workspaces: std::collections::HashSet<String>,
+    pub threads: std::collections::HashSet<i64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentActivity {
@@ -249,7 +258,16 @@ pub fn collect_status(
     now_ms: u64,
     probe: &mut dyn FnMut(&ProcessRecord) -> Option<LiveProbe>,
 ) -> Result<StatusReport> {
-    collect_status_with_facts(store, db_path, only_workspace, now_ms, probe, None, None)
+    collect_status_with_facts(
+        store,
+        db_path,
+        only_workspace,
+        now_ms,
+        probe,
+        None,
+        None,
+        &WatchedIds::default(),
+    )
 }
 
 /// As [`collect_status`], reading the git-derived fields from `git_facts`
@@ -264,6 +282,9 @@ pub fn collect_status(
 /// `transcripts` does the same for the per-session half: with it, a thread
 /// whose events have not changed since the last sweep is not re-read or
 /// re-parsed. Only the daemon may pass one — see [`TranscriptFactsMemo`].
+///
+/// Sessions in `watched` are always reported, even past the stopped-session
+/// cap; pass an empty set for the plain board.
 pub fn collect_status_with_facts(
     store: &WorkspaceStore,
     db_path: &Path,
@@ -272,6 +293,7 @@ pub fn collect_status_with_facts(
     probe: &mut dyn FnMut(&ProcessRecord) -> Option<LiveProbe>,
     git_facts: Option<&crate::git_facts::GitFactCache>,
     transcripts: Option<&TranscriptFactsMemo>,
+    watched: &WatchedIds,
 ) -> Result<StatusReport> {
     let events = ProviderEventStore::new(db_path);
     // Every pending ask on the board in one read, rather than a connection
@@ -309,7 +331,7 @@ pub fn collect_status_with_facts(
         if only_workspace.is_some_and(|name| name != line.workspace.name) {
             continue;
         }
-        let sessions = session_reports(store, &sources, &pending, &line, now_ms, probe)?;
+        let sessions = session_reports(store, &sources, &pending, &line, now_ms, probe, watched)?;
         workspaces.push(workspace_report(line, sessions));
     }
     if let Some(name) = only_workspace {
@@ -369,6 +391,7 @@ fn session_reports(
     line: &WorkspaceStatusLine,
     now_ms: u64,
     probe: &mut dyn FnMut(&ProcessRecord) -> Option<LiveProbe>,
+    watched: &WatchedIds,
 ) -> Result<Vec<SessionReport>> {
     let workspace = &line.workspace;
     let threads = store
@@ -412,7 +435,14 @@ fn session_reports(
         };
         if !alive {
             stopped += 1;
-            if archived || stopped > STOPPED_SESSIONS_PER_WORKSPACE {
+            if archived {
+                continue;
+            }
+            // A watched chat must stay visible however many newer sessions
+            // stopped after it, or its watcher never sees it exit.
+            let always_keep = watched.threads.contains(&thread_id)
+                || watched.workspaces.contains(workspace.name.as_str());
+            if stopped > STOPPED_SESSIONS_PER_WORKSPACE && !always_keep {
                 continue;
             }
         }
@@ -886,6 +916,7 @@ mod tests {
             &mut |_| None,
             Some(&cache),
             None,
+            &WatchedIds::default(),
         )
         .unwrap();
 
@@ -1306,6 +1337,73 @@ mod tests {
     }
 
     #[test]
+    fn a_watched_stopped_chat_survives_the_stopped_session_cap() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, db_path, first, last_ms) = board_with_a_stale_pid(temp.path());
+        let mut processes = vec![first];
+        for index in 0..5 {
+            let thread = store
+                .create_chat_thread("berlin", "claude", &format!("chat {index}"), None)
+                .unwrap();
+            processes.push(
+                store
+                    .record_session_process_for_thread(
+                        "berlin",
+                        thread.id,
+                        &SessionLaunch {
+                            kind: SessionKind::CLAUDE,
+                            program: "claude".into(),
+                            args: Vec::new(),
+                            cwd: temp.path().to_path_buf(),
+                            env: Vec::new(),
+                            harness_metadata: None,
+                            session_resume_id: None,
+                        },
+                        processes[0].pid,
+                    )
+                    .unwrap(),
+            );
+        }
+        // All six stopped; the oldest is the one a manager watches, with five
+        // newer stopped sessions ahead of it in the same workspace.
+        let watched_thread = processes[0].chat_thread_id.unwrap();
+        let watched = WatchedIds {
+            threads: [watched_thread].into(),
+            ..WatchedIds::default()
+        };
+        let report = collect_status_with_facts(
+            &store,
+            &db_path,
+            None,
+            last_ms,
+            &mut |_| {
+                Some(LiveProbe {
+                    alive: false,
+                    runtime_state: None,
+                })
+            },
+            None,
+            None,
+            &watched,
+        )
+        .unwrap();
+        let mut reported = report.workspaces[0]
+            .sessions
+            .iter()
+            .map(|session| session.session_id)
+            .collect::<Vec<_>>();
+        reported.sort_unstable();
+        // The watched chat, plus the newest three; the two unwatched sessions
+        // past the cap are still dropped.
+        let mut expected = processes[3..].iter().map(|p| p.id).collect::<Vec<_>>();
+        expected.push(processes[0].id);
+        expected.sort_unstable();
+        assert_eq!(reported, expected);
+        assert!(!reported.contains(&processes[1].id));
+        assert!(!reported.contains(&processes[2].id));
+    }
+
+    #[test]
     fn idle_seconds_count_from_the_last_stream_event() {
         assert_eq!(idle_seconds(1_000, 62_999), 61);
         // Clock skew never goes negative.
@@ -1399,7 +1497,17 @@ mod tests {
         now_ms: u64,
         memo: Option<&TranscriptFactsMemo>,
     ) -> StatusReport {
-        collect_status_with_facts(store, db_path, None, now_ms, &mut |_| None, None, memo).unwrap()
+        collect_status_with_facts(
+            store,
+            db_path,
+            None,
+            now_ms,
+            &mut |_| None,
+            None,
+            memo,
+            &WatchedIds::default(),
+        )
+        .unwrap()
     }
 
     /// The memo is the attention sweep's whole speed-up: an unchanged thread
@@ -1494,6 +1602,7 @@ mod tests {
             },
             None,
             Some(&memo),
+            &WatchedIds::default(),
         )
         .unwrap();
 
