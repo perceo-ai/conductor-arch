@@ -1458,6 +1458,7 @@ fn build_thread_session_launch(
     harness: SessionHarnessOptions,
     controller: &dyn HarnessController,
 ) -> Result<ThreadSessionLaunch> {
+    let harness = harness_with_thread_launch_options(kind, thread_record, harness);
     let mut launch = if kind == SessionKind::CODEX {
         codex_app_server_session_launch(store, workspace, thread_record, harness)?
     } else if kind == SessionKind::CLAUDE {
@@ -1471,7 +1472,80 @@ fn build_thread_session_launch(
     };
     bind_session_to_workspace(&mut launch.launch, workspace, thread_record.id);
     bind_session_to_archductor(store, &mut launch.launch, thread_record.id)?;
+    persist_thread_launch_options(
+        store,
+        thread_record,
+        launch.launch.harness_metadata.as_deref(),
+    );
     Ok(launch)
+}
+
+/// The options a thread was launched with (model, effort, fast mode,
+/// reasoning, ...) live on the thread record, so a respawn — after a daemon
+/// restart, an app update, or an exited process — launches the same agent
+/// rather than the provider's default. Whatever the caller asked for wins; a
+/// field it left out comes back from the record.
+///
+/// Plan and approval mode for Claude and Codex are not taken from here: their
+/// source of truth is the thread's own `plan_mode` / `approval_mode` columns,
+/// and the native metadata always records the forced `approval=never`.
+fn harness_with_thread_launch_options(
+    kind: SessionKind,
+    thread_record: &ChatThreadRecord,
+    requested: SessionHarnessOptions,
+) -> SessionHarnessOptions {
+    let stored = SessionHarnessOptions::from_metadata(thread_record.harness_metadata.as_deref());
+    let native = kind == SessionKind::CLAUDE || kind == SessionKind::CODEX;
+    let pick = |requested: Option<String>, stored: Option<String>| {
+        sanitize_harness_text(requested.as_deref()).or(stored)
+    };
+    SessionHarnessOptions {
+        plan_mode: requested.plan_mode || (!native && stored.plan_mode),
+        fast_mode: requested.fast_mode || stored.fast_mode,
+        model: pick(requested.model, stored.model),
+        approval_mode: pick(
+            requested.approval_mode,
+            if native { None } else { stored.approval_mode },
+        ),
+        reasoning_mode: pick(requested.reasoning_mode, stored.reasoning_mode),
+        effort_mode: pick(requested.effort_mode, stored.effort_mode),
+        codex_personality: pick(requested.codex_personality, stored.codex_personality),
+        codex_goals: pick(requested.codex_goals, stored.codex_goals),
+        codex_skills: pick(requested.codex_skills, stored.codex_skills),
+    }
+}
+
+/// Record the options this launch actually runs with on the thread, so the
+/// next respawn can restore them. The per-launch port is not a launch option.
+fn persist_thread_launch_options(
+    store: &WorkspaceStore,
+    thread_record: &ChatThreadRecord,
+    launch_metadata: Option<&str>,
+) {
+    let metadata = launch_metadata.map(|metadata| {
+        metadata
+            .split(';')
+            .filter(|entry| {
+                entry
+                    .split_once('=')
+                    .is_none_or(|(key, _)| key.trim() != PROVIDER_NATIVE_PORT_METADATA_KEY)
+            })
+            .collect::<Vec<_>>()
+            .join(";")
+    });
+    let metadata = metadata.filter(|metadata| !metadata.trim().is_empty());
+    if metadata.is_none() || metadata == thread_record.harness_metadata {
+        return;
+    }
+    if let Err(err) =
+        store.update_chat_thread_harness_metadata(thread_record.id, metadata.as_deref())
+    {
+        warn!(
+            thread_id = thread_record.id,
+            error = %format!("{err:#}"),
+            "could not record the thread's launch options; a respawn may fall back to defaults"
+        );
+    }
 }
 
 /// An Archductor's agent runs in its own folder, not the shared home, and is
@@ -10158,6 +10232,268 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"fake-session",
             SessionKind::SHELL,
             false
         ));
+    }
+
+    fn arg_pair(args: &[String], flag: &str) -> Option<String> {
+        args.windows(2)
+            .find_map(|pair| (pair[0] == flag).then(|| pair[1].clone()))
+    }
+
+    #[test]
+    fn claude_respawn_after_restart_keeps_the_chosen_model_and_effort() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let controller = controller_for_kind(SessionKind::CLAUDE);
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+
+        // `session start --kind claude --model claude-fable-5-2 --effort high`
+        let ThreadSessionLaunch { launch: first, .. } = build_thread_session_launch(
+            &store,
+            "berlin",
+            &thread,
+            SessionKind::CLAUDE,
+            SessionHarnessOptions {
+                model: Some("claude-fable-5-2".to_owned()),
+                effort_mode: Some("high".to_owned()),
+                ..SessionHarnessOptions::default()
+            },
+            controller.as_ref(),
+        )
+        .unwrap();
+        assert_eq!(
+            arg_pair(&first.args, "--model").as_deref(),
+            Some("claude-fable-5-2")
+        );
+        let recorded = store.get_chat_thread_record(thread.id).unwrap();
+        assert_eq!(recorded.model.as_deref(), Some("claude-fable-5-2"));
+        assert!(
+            !recorded
+                .harness_metadata
+                .as_deref()
+                .unwrap()
+                .contains("port="),
+            "the per-launch port is not a launch option"
+        );
+
+        // The daemon restarts; the provider reported its session id; the next
+        // message respawns the thread with no options from the client.
+        store
+            .update_chat_thread_native_id(thread.id, "claude-session-1")
+            .unwrap();
+        let thread = store.get_chat_thread_record(thread.id).unwrap();
+        let ThreadSessionLaunch {
+            launch: resumed, ..
+        } = build_thread_session_launch(
+            &store,
+            "berlin",
+            &thread,
+            SessionKind::CLAUDE,
+            SessionHarnessOptions::default(),
+            controller.as_ref(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            arg_pair(&resumed.args, "--resume").as_deref(),
+            Some("claude-session-1")
+        );
+        assert_eq!(
+            arg_pair(&resumed.args, "--model").as_deref(),
+            Some("claude-fable-5-2")
+        );
+        assert_eq!(arg_pair(&resumed.args, "--effort").as_deref(), Some("high"));
+        assert_eq!(
+            model_from_harness_metadata(resumed.harness_metadata.as_deref()).as_deref(),
+            Some("claude-fable-5-2")
+        );
+    }
+
+    #[test]
+    fn claude_respawn_keeps_a_model_changed_mid_session() {
+        // A live model switch restarts claude and records the new controls on
+        // the thread in the connection's metadata format; a later respawn
+        // must pick that model, not the one the session started with.
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let controller = controller_for_kind(SessionKind::CLAUDE);
+        let thread = store
+            .create_chat_thread(
+                "berlin",
+                "claude",
+                "Claude",
+                Some("harness=claude-stream-json;fast=true;model=claude-opus-5-6;approval=never"),
+            )
+            .unwrap();
+        let thread = store
+            .update_chat_thread_native_id(thread.id, "claude-session-1")
+            .unwrap();
+
+        let ThreadSessionLaunch { launch, .. } = build_thread_session_launch(
+            &store,
+            "berlin",
+            &thread,
+            SessionKind::CLAUDE,
+            SessionHarnessOptions::default(),
+            controller.as_ref(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            arg_pair(&launch.args, "--model").as_deref(),
+            Some("claude-opus-5-6")
+        );
+        // Fast mode without an explicit effort runs claude at low effort.
+        assert_eq!(arg_pair(&launch.args, "--effort").as_deref(), Some("low"));
+    }
+
+    #[test]
+    fn explicit_launch_options_override_the_recorded_ones() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let controller = controller_for_kind(SessionKind::CLAUDE);
+        let thread = store
+            .create_chat_thread(
+                "berlin",
+                "claude",
+                "Claude",
+                Some(
+                    "harness=claude-stream-json;model=claude-fable-5-2;approval=never;effort=high",
+                ),
+            )
+            .unwrap();
+
+        let ThreadSessionLaunch { launch, .. } = build_thread_session_launch(
+            &store,
+            "berlin",
+            &thread,
+            SessionKind::CLAUDE,
+            SessionHarnessOptions {
+                model: Some("claude-sonnet-5-6".to_owned()),
+                ..SessionHarnessOptions::default()
+            },
+            controller.as_ref(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            arg_pair(&launch.args, "--model").as_deref(),
+            Some("claude-sonnet-5-6")
+        );
+        // Fields the caller left out still come from the record.
+        assert_eq!(arg_pair(&launch.args, "--effort").as_deref(), Some("high"));
+        assert_eq!(
+            store
+                .get_chat_thread_record(thread.id)
+                .unwrap()
+                .model
+                .as_deref(),
+            Some("claude-sonnet-5-6")
+        );
+    }
+
+    #[test]
+    fn codex_respawn_after_restart_keeps_model_reasoning_and_fast_mode() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let controller = controller_for_kind(SessionKind::CODEX);
+        let thread = store
+            .create_chat_thread("berlin", "codex", "Codex", None)
+            .unwrap();
+
+        build_thread_session_launch(
+            &store,
+            "berlin",
+            &thread,
+            SessionKind::CODEX,
+            SessionHarnessOptions {
+                model: Some("gpt-5.6-sol".to_owned()),
+                reasoning_mode: Some("high".to_owned()),
+                fast_mode: true,
+                codex_personality: Some("pragmatic".to_owned()),
+                ..SessionHarnessOptions::default()
+            },
+            controller.as_ref(),
+        )
+        .unwrap();
+
+        let thread = store.get_chat_thread_record(thread.id).unwrap();
+        let ThreadSessionLaunch { launch, .. } = build_thread_session_launch(
+            &store,
+            "berlin",
+            &thread,
+            SessionKind::CODEX,
+            SessionHarnessOptions::default(),
+            controller.as_ref(),
+        )
+        .unwrap();
+
+        // The app-server reads these off the launch metadata into the
+        // connection, which sends them with every turn.
+        let metadata = launch.harness_metadata.as_deref();
+        assert_eq!(
+            model_from_harness_metadata(metadata).as_deref(),
+            Some("gpt-5.6-sol")
+        );
+        assert_eq!(
+            reasoning_from_harness_metadata(metadata).as_deref(),
+            Some("high")
+        );
+        assert!(fast_from_harness_metadata(metadata));
+        assert_eq!(
+            personality_from_harness_metadata(metadata).as_deref(),
+            Some("pragmatic")
+        );
+    }
+
+    #[test]
+    fn recorded_plan_and_approval_restore_only_where_the_record_owns_them() {
+        let thread = |metadata: &str| ChatThreadRecord {
+            id: 1,
+            workspace_id: 1,
+            provider: "x".to_owned(),
+            title: "x".to_owned(),
+            status: "active".to_owned(),
+            native_thread_id: None,
+            harness_metadata: Some(metadata.to_owned()),
+            model: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+            archived_at: None,
+        };
+        let record = thread("harness=gemini;plan=true;model=gemini-3;approval=ask;effort=high");
+
+        let gemini = harness_with_thread_launch_options(
+            SessionKind::new("gemini"),
+            &record,
+            SessionHarnessOptions::default(),
+        );
+        assert!(gemini.plan_mode);
+        assert_eq!(gemini.approval_mode.as_deref(), Some("ask"));
+        assert_eq!(gemini.model.as_deref(), Some("gemini-3"));
+        assert_eq!(gemini.effort_mode.as_deref(), Some("high"));
+
+        // Claude and Codex keep plan/approval in the thread's own columns.
+        let claude = harness_with_thread_launch_options(
+            SessionKind::CLAUDE,
+            &record,
+            SessionHarnessOptions::default(),
+        );
+        assert!(!claude.plan_mode);
+        assert!(claude.approval_mode.is_none());
+        assert_eq!(claude.model.as_deref(), Some("gemini-3"));
+
+        // A blank requested value does not erase a recorded one.
+        let blank = harness_with_thread_launch_options(
+            SessionKind::CLAUDE,
+            &record,
+            SessionHarnessOptions {
+                model: Some("  ".to_owned()),
+                ..SessionHarnessOptions::default()
+            },
+        );
+        assert_eq!(blank.model.as_deref(), Some("gemini-3"));
     }
 
     #[test]
