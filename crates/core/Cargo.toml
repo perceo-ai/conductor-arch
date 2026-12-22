@@ -16,9 +16,9 @@ base64 = "0.23"
 ctrlc = { version = "3", features = ["termination"] }
 globset = "0.4"
 ignore = "0.4"
-notify = { version = "8", default-features = false, features = ["macos_fsevent"] }
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 portable-pty = "0.9"
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -26,7 +26,7 @@ toml = "1.1"
 tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
 vt100 = "0.18"
-walkdir = "2"
+walkdir = "3"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", features = ["fs", "event"] }
