@@ -226,6 +226,11 @@ accent = "#111111"
 `).colors.accent).toBe("#111111");
   });
 
+  it("reads a saved accent_color that carries a trailing TOML comment", async () => {
+    const { parseAppearance } = await import("./appearance");
+    expect(parseAppearance('[customization.view]\naccent_color = "Sage" # preferred\n').accentColor).toBe("Sage");
+  });
+
   it("saves global appearance to the daemon it read from even if the selection switches mid-flight", async () => {
     const stores: Record<string, string> = {
       A: '[customization.view]\ntheme = "dark"\n',

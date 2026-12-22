@@ -29,6 +29,25 @@ export function tomlSectionBounds(lines: string[], section: string): [number, nu
   return [start, end];
 }
 
+/** `text` up to a trailing `# comment`, ignoring any `#` inside a quoted
+ * string (so `"#ff0000"` stays a value) and skipping backslash escapes in
+ * basic `"..."` strings (TOML literal `'...'` strings have no escapes). */
+function stripTomlComment(text: string): string {
+  let quote: string | undefined;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (quote) {
+      if (char === "\\" && quote === '"') index += 1;
+      else if (char === quote) quote = undefined;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "#") {
+      return text.slice(0, index);
+    }
+  }
+  return text;
+}
+
 export function readTomlValue(toml: string, section: string, key: string): string {
   const lines = toml.split("\n");
   const bounds = tomlSectionBounds(lines, section);
@@ -37,7 +56,7 @@ export function readTomlValue(toml: string, section: string, key: string): strin
   for (let index = bounds[0] + 1; index < end; index += 1) {
     const match = lines[index].match(new RegExp(`^\\s*${key}\\s*=\\s*(.*)$`));
     if (!match) continue;
-    const raw = match[1].trim();
+    const raw = stripTomlComment(match[1]).trim();
     if (raw.startsWith('"') && raw.endsWith('"')) {
       try {
         return JSON.parse(raw);
