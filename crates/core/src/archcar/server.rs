@@ -917,12 +917,19 @@ fn spawn_git_fact_refresher(state: &Arc<Mutex<ServerState>>, shutdown: Arc<Atomi
                 }
                 next_tick = now + GIT_FACT_TICK;
             }
-            retry_at = refresh_git_facts_and_broadcast(
+            let next_retry = refresh_git_facts_and_broadcast(
                 &state,
                 GIT_FACT_MAX_AGE_MS,
                 "git fact refresh failed",
             )
             .map(|delay| Instant::now() + delay);
+            // A pass that deferred nothing must not drop a retry an earlier
+            // pass still owes; keep whichever is sooner and not yet past.
+            let now = Instant::now();
+            retry_at = match (retry_at.filter(|at| *at > now), next_retry) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
             drop(_in_flight);
         }
     });

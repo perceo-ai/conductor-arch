@@ -541,12 +541,29 @@ impl GitWorkspaceWatcher {
         #[cfg(target_os = "linux")]
         let handler_new_dirs = Arc::clone(&new_dirs);
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            let event = match event {
-                Ok(event) => event,
+            // An error or a rescan flag (inotify queue overflow, FSEvents
+            // dropping history) means writes were lost with no event for
+            // them. Treat every watched workspace as moved rather than wait
+            // out the safety net.
+            let lost = match &event {
+                Ok(event) => event.need_rescan(),
                 Err(err) => {
                     debug!(error = %err, "git watch event error");
-                    return;
+                    true
                 }
+            };
+            if lost {
+                let names: Vec<String> = handler_router
+                    .lock()
+                    .map(|router| router.workspaces.keys().cloned().collect())
+                    .unwrap_or_default();
+                let now = Instant::now();
+                for name in names {
+                    handler_activity.record(&name, now);
+                }
+            }
+            let Ok(event) = event else {
+                return;
             };
             if matches!(event.kind, notify::EventKind::Access(_)) {
                 return;
@@ -709,6 +726,7 @@ impl GitWorkspaceWatcher {
             .lock()
             .map(|mut dirs| std::mem::take(&mut *dirs))
             .unwrap_or_default();
+        let now = Instant::now();
         for (name, dir) in created {
             let Some(paths) = self.watching.get_mut(&name) else {
                 continue;
@@ -723,6 +741,9 @@ impl GitWorkspaceWatcher {
                     paths.push(sub);
                 }
             }
+            // Files written into the new directory before its watch existed
+            // produced no event. Re-derive once now that it is watched.
+            self.activity.record(&name, now);
         }
     }
 
@@ -755,7 +776,9 @@ fn walk_kept_dirs(root: &Path, cap: usize) -> Option<Vec<PathBuf>> {
     let mut dirs = Vec::new();
     let walker = ignore::WalkBuilder::new(root)
         .hidden(false)
-        .parents(true)
+        // Only the worktree's own ignore files, as git reads them: a
+        // `.gitignore` above the worktree must not prune real directories.
+        .parents(false)
         .git_ignore(true)
         .git_exclude(true)
         .git_global(true)
