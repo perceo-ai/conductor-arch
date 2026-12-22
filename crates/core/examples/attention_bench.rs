@@ -19,7 +19,9 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use archductor_core::agent_status::{collect_status_with_facts, now_ms, TranscriptFactsMemo};
+use archductor_core::agent_status::{
+    collect_status_with_facts, now_ms, StatusFacts, TranscriptFactsMemo,
+};
 use archductor_core::attention::derive_attention;
 use archductor_core::git_facts::GitFactCache;
 use archductor_core::workspace::WorkspaceStore;
@@ -49,9 +51,11 @@ fn main() -> anyhow::Result<()> {
             None,
             swept_at,
             &mut |_| None,
-            Some(&git_facts),
-            memo,
-            &archductor_core::agent_status::WatchedIds::default(),
+            StatusFacts {
+                git_facts: Some(&git_facts),
+                transcripts: memo,
+                watched: None,
+            },
         )?;
         let tasks = store.list_background_tasks(false)?;
         let queue = derive_attention(&report, &tasks, swept_at);

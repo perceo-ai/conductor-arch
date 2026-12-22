@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use archductor_core::paths::AppPaths;
 use serde::{Deserialize, Serialize};
 
-use super::KeymapOverrides;
+use super::{Appearance, KeymapOverrides};
 use crate::theme::size;
 
 /// Bump when a field changes meaning, and migrate in [`DevicePrefs::migrate`].
@@ -29,6 +29,10 @@ pub struct DevicePrefs {
     pub collapsed_sections: BTreeSet<String>,
     /// Keyboard shortcuts the person changed from the defaults.
     pub keymap: KeymapOverrides,
+    /// The look as last read from Archductor's background service. Not a
+    /// second home for it: only what the window opens in, so a light theme
+    /// does not start with a dark frame while the service answers.
+    pub last_appearance: Option<Appearance>,
 }
 
 impl Default for DevicePrefs {
@@ -40,6 +44,7 @@ impl Default for DevicePrefs {
             pinned_workspaces: BTreeSet::new(),
             collapsed_sections: BTreeSet::new(),
             keymap: KeymapOverrides::default(),
+            last_appearance: None,
         }
     }
 }

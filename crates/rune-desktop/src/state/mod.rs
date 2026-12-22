@@ -9,7 +9,7 @@ use rune_kit::shell::PaneState;
 use crate::commands::CommandId;
 use crate::daemon::Daemon;
 use crate::screens::Screens;
-use crate::settings::{Appearance, DevicePrefs, PrefsStore};
+use crate::settings::{Appearance, DevicePrefs, Fonts, PrefsStore};
 use crate::shell::{palette, shortcuts};
 use crate::theme::size;
 
@@ -60,6 +60,9 @@ pub struct AppState {
     pub sync: InventorySync,
     pub nav: Nav,
     pub appearance: Appearance,
+    /// The fonts Rune's text slots currently hold; `None` before the first
+    /// frame. See `update::sync_fonts`.
+    pub fonts_in_use: Option<Fonts>,
     pub prefs: DevicePrefs,
     pub prefs_store: PrefsStore,
     pub shell: ShellState,
@@ -79,7 +82,8 @@ impl AppState {
             inventory: Inventory::default(),
             sync: InventorySync::default(),
             nav: Nav::default(),
-            appearance: Appearance::default(),
+            appearance: prefs.last_appearance.clone().unwrap_or_default(),
+            fonts_in_use: None,
             shell: ShellState {
                 sidebar: if prefs.sidebar_open {
                     sidebar
