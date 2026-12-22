@@ -239,3 +239,14 @@ the Electron or daemon side is still to do. Add what you find while porting.
 | --- | --- | --- | --- | --- |
 | 13 | Section headings are upper-cased in CSS, buttons mix Title Case and sentence case, and "repo", "repository" and "project" name the same thing. | throughout `desktop/src` | Sentence case, one word per thing. | Rune: `strings.rs`, checked by `tests/quality/copy_style.rs`. |
 | 14 | Daemon error text reaches people as written for logs. | `ArchcarResponse::Error { message }` | A typed error code beside the message, so clients can phrase it. | Open. Rune shows the message as sent, under a heading it controls. |
+
+## Diffs and changes (found while porting WP-15)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 15 | A diff cut short at 200,000 bytes ends in a prose line, `[Diff truncated after N bytes. Open the file for full context.]`. Electron finds it as "prose after the last file" and prints it as a note. | `truncate_diff_for_render` in `crates/core/src/archcar/server.rs` | `WorkspaceDiff { diff, truncated, limit_bytes }`, as `CheckpointDiff` already has. | Rune: read in `domain::patch` only, by the exact wording, with tests. Protocol still open. |
+| 16 | A commit's diff is `git show` text: the author, date and message are prose above the patch, followed by a `--stat` table. | `CommitDiff { diff }` in `protocol.rs` | `CommitDiff { commit: { sha, author, date, subject, body }, diff }`, the date in the protocol's one timestamp format. | Rune: `domain::patch::CommitHeader`. The date is shown as git wrote it. Protocol still open. |
+| 17 | Recent commits are `git log --oneline --decorate` text. Whether `(name) rest` is a ref or the start of a subject cannot be told from the text alone. | `RecentCommits { log }` | `[{ sha, short_sha, refs, subject }]`. | Rune: `domain::commits`. A leading group is read as refs only when git must have written it (`HEAD`, `tag:`, a `/`, or the workspace's own branch). Protocol still open. |
+| 18 | A changed file's place in the index is three booleans (`staged`, `unstaged`, `untracked`), which allow combinations that mean nothing. Electron asks for them and shows none. | `DiffFileSummary` in `crates/core/src/workspace.rs` | One enum. | Rune: `domain::changes::Staging`, shown on the row. Core still open. |
+| 19 | Reading a workspace's changes or diff marks it "viewed" in the daemon, so a client cannot keep a background workspace fresh without also clearing its unread state. | `note_workspace_viewed` in `server.rs` | A separate "mark viewed" request. | Rune: panels re-read only for the workspace on screen. Daemon still open. |
+| 20 | The lines folded between two hunks can only be opened where the working tree is the diff's new side (all changes, uncommitted). There is no request for a file as it was at a commit. | `ReadWorkspaceFile` | `ReadWorkspaceFile { revision }`. | Rune: a commit's folds stay closed. Daemon still open. |

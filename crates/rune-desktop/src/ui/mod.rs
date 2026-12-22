@@ -4,6 +4,7 @@
 //! Views receive a [`Ui`] and pass it down. It carries the resolved theme, the
 //! rune-kit `Kit` drawn in that theme, and the overlay layer.
 
+pub mod diff;
 mod empty_state;
 mod git_glyph;
 pub mod icons;

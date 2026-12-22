@@ -4,8 +4,11 @@
 //! `pull_request_state`, `pull_request_checks`). They are parsed into enums
 //! here, once, so no view compares strings. See `docs/rune/CLEANUP.md`.
 
+pub mod changes;
+pub mod commits;
 pub mod fuzzy;
 pub mod git_state;
+pub mod patch;
 pub mod text;
 pub mod workspace;
 

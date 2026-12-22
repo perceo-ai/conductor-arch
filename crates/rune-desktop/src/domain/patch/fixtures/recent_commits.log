@@ -1,0 +1,4 @@
+e15484e (HEAD -> feature/retry-jitter) Merge fixes (part 2) into retry
+3f522cc (tag: v0.1.0, main) (wip) regenerate table
+c7fec7f Add jitter to retry backoff
+6751272 Initial retry policy
