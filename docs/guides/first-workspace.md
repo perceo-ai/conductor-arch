@@ -142,6 +142,17 @@ which is worth more than it sounds when you create a dozen a day.
 What you get: a Git worktree, a branch, a `.context/` directory for scratch
 state, a reserved port range, and copied local files.
 
+The branch starts from the remote's latest base, not your local copy of it.
+Right before creating the worktree, Archductor fetches just that branch from
+the remote (non-interactively, giving up after 20 seconds;
+`ARCHDUCTOR_BASE_FETCH_TIMEOUT_SECS` changes that) and branches from
+`origin/main`. Your local `main` is never moved. `--base main` also resolves to
+`origin/main` unless your local `main` has commits the remote lacks, in which
+case you asked for that work by name and get it. If the fetch fails — offline,
+auth, timeout — the workspace starts from the last-fetched `origin/main` and
+both the CLI and the app warn you that it may be behind; the warning is also on
+the workspace timeline.
+
 The naming rule that matters: **one workspace is one reviewable unit.** If two
 changes should land as two pull requests, they need two workspaces. Multiple
 chats inside one workspace are fine — they share the branch on purpose.

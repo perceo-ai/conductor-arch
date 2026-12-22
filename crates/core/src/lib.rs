@@ -57,6 +57,7 @@ pub mod todos;
 pub mod update_check;
 pub mod workflow_actions;
 pub mod workspace;
+pub mod workspace_base;
 pub mod workspace_intel;
 
 #[cfg(test)]

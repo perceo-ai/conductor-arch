@@ -18,6 +18,7 @@ import { repositoriesStore } from "./repositories";
 import { nav } from "./nav";
 import { prefsStore } from "./prefs";
 import { layoutStore } from "./layout";
+import { toastsStore } from "./toasts";
 import { visiblePanelIds, type PanelId } from "@/lib/layout";
 import { panelDescriptor } from "@/lib/panelRegistry";
 
@@ -55,6 +56,17 @@ export class MissingLocalRepositoryError extends Error {
  * rather than only reporting the refusal.
  */
 export class LiveSourceSessionError extends Error {}
+
+/**
+ * A new workspace started from a base the daemon could not refresh from the
+ * remote (offline, auth, timeout). Say so rather than let an agent work on
+ * stale code unnoticed; the same text is on the workspace timeline.
+ */
+function warnAboutCreationBase(res: ArchcarResponse): void {
+  if (res.type === "workspace_created" && res.warning) {
+    toastsStore.error(res.warning, 15000);
+  }
+}
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -553,6 +565,7 @@ export const actions = {
     );
     const name = created.type === "workspace_created" ? created.name : undefined;
     if (!name) throw new Error("workspace creation returned no name");
+    warnAboutCreationBase(created);
     await refreshInventory();
 
     let threadId: number | undefined;
@@ -1347,6 +1360,7 @@ export const actions = {
 
   /** Shared post-create step: refresh inventory and select the new workspace. */
   async afterCreate(res: ArchcarResponse): Promise<string | undefined> {
+    warnAboutCreationBase(res);
     await refreshInventory();
     const name = res.type === "workspace_created" ? res.name : undefined;
     if (name && workspacesStore.row(name)) nav.selectWorkspace(name);

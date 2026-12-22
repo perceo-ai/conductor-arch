@@ -1437,6 +1437,10 @@ pub enum ArchcarResponse {
     },
     WorkspaceCreated {
         name: String,
+        /// Set when the base could not be refreshed from the remote and the
+        /// workspace started from the last-fetched (possibly stale) copy.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
     },
     WorkspaceUpdated {
         name: String,
@@ -3120,7 +3124,10 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         ArchcarResponse::ChatPasteSaved { relative_path, .. } => {
             format!("chat_paste_saved path={relative_path}")
         }
-        ArchcarResponse::WorkspaceCreated { name } => format!("workspace_created name={name}"),
+        ArchcarResponse::WorkspaceCreated { name, warning } => match warning {
+            Some(warning) => format!("workspace_created name={name} warning={warning}"),
+            None => format!("workspace_created name={name}"),
+        },
         ArchcarResponse::WorkspaceUpdated { name } => format!("workspace_updated name={name}"),
         ArchcarResponse::WorkspaceRemoved { name } => format!("workspace_removed name={name}"),
         ArchcarResponse::ReviewCommentAdded { comment } => {
@@ -4952,6 +4959,7 @@ mod tests {
             (
                 ArchcarResponse::WorkspaceCreated {
                     name: "ws".to_owned(),
+                    warning: None,
                 },
                 "workspace_created name=ws",
             ),

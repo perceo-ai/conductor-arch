@@ -132,6 +132,35 @@ describe("actions.createWorkspace", () => {
     });
   });
 
+  it("shows the stale-base warning a create comes back with", async () => {
+    routeByType({
+      create_workspace: {
+        type: "workspace_created",
+        name: "berlin",
+        warning: "Could not fetch main from origin (timed out after 20s); created from the last-fetched origin/main at abc1234, which may be behind.",
+      },
+    });
+    const { actions } = await import("./actions");
+    const { toastsStore } = await import("./toasts");
+    await actions.createWorkspace({ repository: "demo", name: "berlin", branch: "lc/berlin" });
+
+    expect(toastsStore.state.items.map((t) => [t.kind, t.message])).toEqual([
+      [
+        "error",
+        "Could not fetch main from origin (timed out after 20s); created from the last-fetched origin/main at abc1234, which may be behind.",
+      ],
+    ]);
+  });
+
+  it("shows no toast when the base was fetched", async () => {
+    routeByType({ create_workspace: { type: "workspace_created", name: "berlin" } });
+    const { actions } = await import("./actions");
+    const { toastsStore } = await import("./toasts");
+    await actions.createWorkspace({ repository: "demo", name: "berlin", branch: "lc/berlin" });
+
+    expect(toastsStore.state.items).toEqual([]);
+  });
+
   it("sends create_workspace_from_linear with the issue id", async () => {
     routeByType({ create_workspace_from_linear: { type: "workspace_created", name: "arc-123" } });
     const { actions } = await import("./actions");

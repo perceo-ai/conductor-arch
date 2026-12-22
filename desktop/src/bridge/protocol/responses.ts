@@ -170,7 +170,13 @@ export type ArchcarResponse =
   | { type: "repository_added"; name: string }
   | { type: "repository_removed"; name: string }
   | { type: "chat_paste_saved"; relative_path: string; label: string }
-  | { type: "workspace_created"; name: string }
+  | {
+      type: "workspace_created";
+      name: string;
+      /** Set when the base could not be refreshed from the remote and the
+       *  workspace started from the last-fetched (possibly stale) copy. */
+      warning?: string;
+    }
   | { type: "workspace_updated"; name: string }
   | { type: "workspace_removed"; name: string }
   | { type: "review_comment_added"; comment: ReviewComment }
