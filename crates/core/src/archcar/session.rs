@@ -1470,7 +1470,29 @@ fn build_thread_session_launch(
         }
     };
     bind_session_to_workspace(&mut launch.launch, workspace, thread_record.id);
+    bind_session_to_archductor(store, &mut launch.launch, thread_record.id)?;
     Ok(launch)
+}
+
+/// An Archductor's agent runs in its own folder, not the shared home, and is
+/// marked so its MCP server serves the Archductor profile. The instruction
+/// files there are rewritten first so a restart reads the current targets,
+/// whichever provider it is.
+fn bind_session_to_archductor(
+    store: &WorkspaceStore,
+    launch: &mut SessionLaunch,
+    thread_id: i64,
+) -> Result<()> {
+    let Some(archductor) = store.archductor_for_thread(thread_id)? else {
+        return Ok(());
+    };
+    store.write_archductor_instructions(&archductor)?;
+    launch.cwd = store.archductor_directory(archductor.id);
+    launch.env.push((
+        crate::archductors::ARCHDUCTOR_ENV.to_owned(),
+        OsString::from(archductor.id.to_string()),
+    ));
+    Ok(())
 }
 
 /// Tell everything downstream of this process — including an MCP server the
@@ -1577,22 +1599,27 @@ fn claude_stream_session_launch(
         // chat summaries are for, and the tools that maintain them. The
         // SessionStart hook repeats it with fresher prose, but a system prompt
         // survives compaction.
-        append_system_prompt: Some(crate::workspace::archductor_session_system_prompt(
-            workspace,
-            store
-                .agent_workspace_summary(workspace)
-                .ok()
-                .flatten()
-                .as_ref()
-                .map(|summary| summary.body_markdown.as_str()),
-            store
-                .agent_chat_summary(workspace, thread_record.id)
-                .ok()
-                .flatten()
-                .as_ref()
-                .map(|summary| summary.body_markdown.as_str()),
-            &store.branch_changed_files(workspace).unwrap_or_default(),
-        )),
+        append_system_prompt: Some(match store.archductor_for_thread(thread_record.id)? {
+            // An Archductor is a manager, not a coder in a workspace: its own
+            // role and targets, not the workspace contract.
+            Some(archductor) => crate::archductors::archductor_system_prompt(&archductor),
+            None => crate::workspace::archductor_session_system_prompt(
+                workspace,
+                store
+                    .agent_workspace_summary(workspace)
+                    .ok()
+                    .flatten()
+                    .as_ref()
+                    .map(|summary| summary.body_markdown.as_str()),
+                store
+                    .agent_chat_summary(workspace, thread_record.id)
+                    .ok()
+                    .flatten()
+                    .as_ref()
+                    .map(|summary| summary.body_markdown.as_str()),
+                &store.branch_changed_files(workspace).unwrap_or_default(),
+            ),
+        }),
         settings_json: hook_settings,
     });
     launch.harness_metadata = non_interactive_harness_metadata("claude-stream-json", &harness);
@@ -5984,6 +6011,39 @@ fn terminal_device_path_for_pid(process_id: u32) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_archductor_session_runs_in_its_own_folder_and_is_marked() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = WorkspaceStore::open(temp.path().join("archductor.db")).unwrap();
+        let archductor = store.create_archductor("Captain", Some("codex")).unwrap();
+        let mut launch = SessionLaunch {
+            kind: SessionKind::CODEX,
+            program: PathBuf::from("codex"),
+            args: Vec::new(),
+            cwd: store.archductor_home_path(),
+            env: Vec::new(),
+            harness_metadata: None,
+            session_resume_id: None,
+        };
+        // The instruction files are rewritten at launch, even if removed.
+        std::fs::remove_file(store.archductor_directory(archductor.id).join("AGENTS.md")).unwrap();
+        bind_session_to_archductor(&store, &mut launch, archductor.thread_id).unwrap();
+        assert_eq!(launch.cwd, store.archductor_directory(archductor.id));
+        assert_eq!(
+            launch.env_value(crate::archductors::ARCHDUCTOR_ENV),
+            Some(archductor.id.to_string().as_str())
+        );
+        assert!(launch.cwd.join("AGENTS.md").exists());
+
+        // An ordinary chat is left alone.
+        let mut plain = launch.clone();
+        plain.env.clear();
+        plain.cwd = PathBuf::from("/elsewhere");
+        bind_session_to_archductor(&store, &mut plain, archductor.thread_id + 1000).unwrap_or(());
+        assert_eq!(plain.cwd, PathBuf::from("/elsewhere"));
+        assert!(plain.env.is_empty());
+    }
 
     /// A completion must be able to say how long its own turn ran, including
     /// when a later turn is already live: the notification names the turn

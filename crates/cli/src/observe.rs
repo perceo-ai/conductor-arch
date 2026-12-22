@@ -179,10 +179,10 @@ pub fn run_chat(paths: &AppPaths, store: &WorkspaceStore, args: ChatArgs) -> Res
             })
         })
         .transpose()?;
+    // By name rather than from the listing: an Archductor's chat lives in the
+    // hidden home workspace, which listings leave out.
     let workspace = store
-        .list()?
-        .into_iter()
-        .find(|workspace| workspace.name == args.workspace)
+        .get_workspace_record_by_name(&args.workspace)
         .with_context(|| format!("workspace {} not found", args.workspace))?;
     let events = ProviderEventStore::new(&paths.database_path);
     let threads = store.list_chat_threads(&workspace.name)?;

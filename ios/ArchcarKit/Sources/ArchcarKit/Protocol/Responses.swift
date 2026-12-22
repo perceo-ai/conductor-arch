@@ -49,6 +49,8 @@ public enum ArchcarResponse: Sendable {
     case providerInteraction(ProviderInteraction)
     case providerInteractions([ProviderInteraction])
     case attention(AttentionQueue)
+    case archductors([Archductor])
+    case archductor(Archductor)
     case error(String)
     case unknown(type: String)
 }
@@ -63,7 +65,7 @@ extension ArchcarResponse: Decodable {
         case planPath = "plan_path"
         case planMarkdown = "plan_markdown"
         case input, files, todos, todo, summary, diff, text, title, body, output, name
-        case providers, content, screen, path, queue
+        case providers, content, screen, path, queue, archductors, archductor
         case chatThreads = "chat_threads"
         case daemonSelfID = "daemon_self_id"
     }
@@ -201,6 +203,10 @@ extension ArchcarResponse: Decodable {
                 try container.decode([ProviderInteraction].self, forKey: .interactions))
         case "attention":
             self = .attention(try container.decode(AttentionQueue.self, forKey: .queue))
+        case "archductors":
+            self = .archductors(try container.decode([Archductor].self, forKey: .archductors))
+        case "archductor":
+            self = .archductor(try container.decode(Archductor.self, forKey: .archductor))
         case "error":
             self = .error(try container.decode(String.self, forKey: .message))
         default:

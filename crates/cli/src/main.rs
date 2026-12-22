@@ -42,6 +42,7 @@ use std::process::Command as ProcessCommand;
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod archductor_cmd;
 mod observe;
 
 #[derive(Debug, Parser)]
@@ -214,6 +215,13 @@ enum Command {
     Archcar {
         #[command(subcommand)]
         command: ArchcarCommand,
+    },
+    /// Archductors: manager chats that belong to no workspace and watch the
+    /// workspaces and chats you assign them.
+    #[command(visible_alias = "archductors")]
+    Archductor {
+        #[command(subcommand)]
+        command: archductor_cmd::ArchductorCommand,
     },
     /// Manage the archcar background service (launchd / systemd).
     Service {
@@ -1865,6 +1873,7 @@ fn run_cli() -> Result<()> {
                 }
             }
         }
+        Command::Archductor { command } => archductor_cmd::run(&paths, command)?,
         Command::Archcar { command } => {
             // The stdio proxy is the far side of the ssh transport: it must
             // reach *this* machine's daemon even when this machine also has a
@@ -3738,6 +3747,11 @@ fn run_cli() -> Result<()> {
                 let options = archductor_core::mcp_server::McpOptions::new(
                     read_only,
                     archductor_core::mcp_server::McpProfile::parse(&profile)?,
+                )
+                .for_session_environment(
+                    std::env::var(archductor_core::archductors::ARCHDUCTOR_ENV)
+                        .ok()
+                        .as_deref(),
                 );
                 archductor_core::mcp_server::serve_stdio(&client, options)?;
             }
@@ -4214,6 +4228,18 @@ fn claude_hook_context_reply(thread_id: i64, stdin: &str) -> Option<serde_json::
     }
     let paths = AppPaths::from_env();
     let store = WorkspaceStore::open_app(&paths.database_path).ok()?;
+    // An Archductor is not working on a workspace: its SessionStart context is
+    // its own role and targets, and it is never nudged to name or summarise
+    // the hidden home.
+    if let Ok(Some(archductor)) = store.archductor_for_thread(thread_id) {
+        return Some(match request {
+            ClaudeHookRequest::SessionStart => encode_claude_hook_context(
+                "SessionStart",
+                &archductor_core::archductors::archductor_system_prompt(&archductor),
+            ),
+            _ => encode_claude_hook_noop(),
+        });
+    }
     let gaps = store.workspace_context_gaps(thread_id).ok()?;
     match request {
         ClaudeHookRequest::SessionStart => Some(encode_claude_hook_context(
@@ -4352,6 +4378,11 @@ fn local_store_command_name(command: &Command) -> Option<&'static str> {
         Command::Archive { .. } => Some("archive"),
         Command::Status { .. } => Some("status"),
         Command::Chat { .. } => Some("chat"),
+        // Reading an Archductor's chat goes to the local store, as `chat` does;
+        // everything else in `archductor archductor` is an RPC.
+        Command::Archductor {
+            command: archductor_cmd::ArchductorCommand::Chat { .. },
+        } => Some("archductor chat"),
         Command::Checkpoint { .. } => Some("checkpoint"),
         Command::Conflicts { .. } => Some("conflicts"),
         Command::Discard { .. } => Some("discard"),
@@ -5506,6 +5537,14 @@ fn print_archcar_response(response: ArchcarResponse) {
             println!("workspace_git_action_prompt workspace={workspace} action={action:?}");
             println!("visible_input: {visible_input}");
             println!("{prompt}");
+        }
+        ArchcarResponse::Archductors { archductors } => {
+            for archductor in &archductors {
+                println!("{}", archductor_cmd::render_line(archductor));
+            }
+        }
+        ArchcarResponse::Archductor { archductor } => {
+            println!("{}", archductor_cmd::render_line(&archductor));
         }
         // Already ranked by the daemon; print in the order received.
         ArchcarResponse::Attention { queue } => {
@@ -9685,6 +9724,80 @@ mod tests {
             }
         ));
         assert!(try_parse(["archductor", "archcar", "auto-update", "maybe"]).is_err());
+    }
+
+    #[test]
+    fn archductor_commands_parse() {
+        match command_of(&[
+            "archductor",
+            "archductor",
+            "create",
+            "Captain",
+            "--provider",
+            "codex",
+            "--workspace",
+            "berlin",
+            "--chat",
+            "7",
+            "--message",
+            "keep them moving",
+        ]) {
+            Command::Archductor {
+                command:
+                    archductor_cmd::ArchductorCommand::Create {
+                        name,
+                        provider,
+                        workspaces,
+                        chats,
+                        message,
+                    },
+            } => {
+                assert_eq!(name, "Captain");
+                assert_eq!(provider.as_deref(), Some("codex"));
+                assert_eq!(workspaces, vec!["berlin".to_owned()]);
+                assert_eq!(chats, vec![7]);
+                assert_eq!(message.as_deref(), Some("keep them moving"));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(matches!(
+            command_of(&[
+                "archductor",
+                "archductors",
+                "send",
+                "Captain",
+                "how",
+                "is",
+                "it"
+            ]),
+            Command::Archductor {
+                command: archductor_cmd::ArchductorCommand::Send { .. }
+            }
+        ));
+        assert!(matches!(
+            command_of(&["archductor", "archductor", "unwatch", "1", "--all"]),
+            Command::Archductor {
+                command: archductor_cmd::ArchductorCommand::Unwatch { all: true, .. }
+            }
+        ));
+        assert!(try_parse([
+            "archductor",
+            "archductor",
+            "unwatch",
+            "1",
+            "--all",
+            "--chat",
+            "3"
+        ])
+        .is_err());
+        assert_eq!(
+            local_store_command_name(&command_of(&["archductor", "archductor", "chat", "1"])),
+            Some("archductor chat")
+        );
+        assert_eq!(
+            local_store_command_name(&command_of(&["archductor", "archductor", "list"])),
+            None
+        );
     }
 
     #[test]

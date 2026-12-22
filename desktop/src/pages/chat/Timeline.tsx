@@ -9,6 +9,7 @@ import {
   onCleanup,
   onMount,
 } from "solid-js";
+import type { JSX } from "solid-js";
 import {
   chatStore,
   expandThreadProjection,
@@ -93,7 +94,16 @@ function saveAnchor(threadId: number, anchor: ScrollAnchor) {
 // row is therefore reachable by scrolling, and the DOM — with the markdown and
 // highlighting behind it — costs a viewport rather than a thread. How much is
 // fetched is the projection window in `store/reducer.ts`.
-export function Timeline(props: { threadId: number; workspace: string }) {
+export function Timeline(props: {
+  threadId: number;
+  workspace: string;
+  /**
+   * What an empty chat shows instead of the workspace new-chat screen. The
+   * Archductor page uses it: its chat lives in a hidden workspace with no
+   * branch, transcripts or plans worth offering.
+   */
+  intro?: () => JSX.Element;
+}) {
   let scrollRef: HTMLDivElement | undefined;
   let messagesRef: HTMLDivElement | undefined;
   // Only used to work out where a sent message's file chip points; a chip whose
@@ -617,7 +627,9 @@ export function Timeline(props: { threadId: number; workspace: string }) {
         <div class="chat-messages" ref={messagesRef}>
           <Show
             when={!showsNewChatIntro(items().length, pendingPlan() != null)}
-            fallback={<NewChatIntro workspace={props.workspace} threadId={props.threadId} />}
+            fallback={
+              props.intro ? props.intro() : <NewChatIntro workspace={props.workspace} threadId={props.threadId} />
+            }
           >
             <Show when={withheldOlder() > 0}>
               <button class="chat-timeline-reveal-older" onClick={revealOlder}>

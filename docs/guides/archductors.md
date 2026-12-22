@@ -1,0 +1,105 @@
+# Archductors: manager chats that watch your other chats
+
+An **Archductor** is a chat that belongs to no workspace. You give it a set of
+workspaces and chats to watch, and it keeps them moving: it is told when one
+finishes, stalls, fails, or stops to ask a question, reads what happened,
+nudges or answers the agent, and reports back to you in its own chat.
+
+It is the "manager" Claude Code session you may already run by hand in a
+terminal, driving the `archductor` CLI, made first-class.
+
+## Create one
+
+**Desktop.** The sidebar has an **Archductors** section above **Workspaces**.
+Click its **+**, give it a name, pick the agent (any managed provider: Claude,
+Codex, …), optionally write standing instructions (sent as its first message),
+and choose what it watches. Select it to open its chat.
+
+**CLI.**
+
+```sh
+archductor archductor create "Release Captain" \
+  --workspace remote-listener --workspace ios-restyle \
+  --chat 13 \
+  --message "Keep these moving. Ping me only when something needs a decision."
+archductor archductor list
+```
+
+`archductor archductors` is an alias. Every command takes an Archductor by id
+or by name.
+
+## What it watches
+
+- **A workspace** covers every chat in it, including chats started later.
+- **A chat** covers just that chat (`--chat <thread id>`; `archductor status`
+  lists thread ids).
+
+Change targets at any time: **Targets** in its chat header or **Edit targets…**
+on its sidebar row, or
+
+```sh
+archductor archductor watch "Release Captain" --workspace pricing-page
+archductor archductor unwatch "Release Captain" --chat 13
+archductor archductor unwatch "Release Captain" --all
+```
+
+A running Archductor is told when its targets change.
+
+## Watch updates
+
+The daemon compares each target chat's state (the same states `archductor
+status` and the Attention queue use) and, when one **finishes a turn**, starts
+**waiting for input**, **looks stalled** (no progress for 10+ minutes), or
+**fails**, it queues one short *Watch update* into the Archductor's chat. That
+wakes the agent; it does not poll.
+
+- At most one update every 30 seconds per Archductor. Changes in between are
+  batched into the next one.
+- The first look after creating one, changing its targets, or restarting the
+  daemon is a baseline: things that were already finished are not news.
+- **Pause** stops updates without unassigning anything (desktop: **Pause
+  updates**; CLI: `archductor archductor pause|resume <name>`). Nothing is
+  replayed on resume.
+
+Every update is a turn for the agent, so a busy board costs tokens. Pause one
+you are not using.
+
+## What it can do
+
+It runs in its own folder under the data directory
+(`$XDG_DATA_HOME/archductor/archductors/<id>/`), not in any worktree. That
+folder holds `AGENTS.md` and `CLAUDE.md` with its role and current targets,
+rewritten whenever they change, so every provider reads them.
+
+Its tools are the `archductor` CLI in its shell (`status`, `archcar
+attention`, `chat <workspace> --thread <id> --tail 3`, `session send …`) and,
+when the `archductor` MCP server is registered, a dedicated **archductor
+profile**: `list_workspaces`, `list_sessions`, `list_attention`, `read_chat`,
+`send_prompt`, `get_summary`, `get_context_briefing`, `list_tasks`,
+`my_targets`. That profile has no tool that creates or archives workspaces,
+pushes, or opens or merges pull requests.
+
+**Hands-off rules are instructions, not enforcement.** Its role tells it to
+drive existing work to completion and not to start new work, create
+workspaces, open or merge PRs, push, or archive unless you ask in its chat. Its
+shell can still run any `archductor` command, so these rules hold only as well
+as the agent follows them.
+
+## Talk to it
+
+It is a normal chat: type in its composer on desktop, or
+
+```sh
+archductor archductor send "Release Captain" "Where is the iOS restyle?"
+archductor archductor chat "Release Captain" --tail 2
+```
+
+On iOS, Archductors appear at the top of the **Chats** tab; tap one to open its
+chat, long-press to pause or resume updates.
+
+## Delete it
+
+**Delete** (sidebar row menu, or `archductor archductor delete <name>`) stops
+its agent, closes its chat and drops its target list. The workspaces and chats
+it watched are not touched. The closed chat's history stays in the database
+like any closed chat.

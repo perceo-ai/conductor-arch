@@ -263,6 +263,13 @@ export default function CommandPalette() {
       shortcut: "add-project",
       run: () => dialogs.open({ kind: "add-project" }),
     });
+    list.push({
+      id: "action:new-archductor",
+      label: "New Archductor…",
+      hint: "Action",
+      group: "Actions",
+      run: () => dialogs.open({ kind: "create-archductor" }),
+    });
     const firstRepo = repositoriesStore.state.order[0];
     const repoForNew = (active && workspacesStore.row(active)?.repository) || firstRepo;
     if (repoForNew) {

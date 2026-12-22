@@ -12,6 +12,9 @@ export type DialogSpec =
   | { kind: "create-workspace"; repository: string }
   | { kind: "workspace-actions"; workspace: string }
   | { kind: "background-task"; repository: string }
+  | { kind: "create-archductor" }
+  // The target picker for one existing Archductor.
+  | { kind: "archductor-targets"; id: number }
   // Reliable in-app confirm / prompt (window.confirm/prompt are unreliable in
   // Electron renderers). With `input` it collects a value; without, it's a plain
   // confirm. onConfirm runs the action; the caller surfaces any error.

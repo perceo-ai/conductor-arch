@@ -932,6 +932,41 @@ pub enum ArchcarRequest {
     },
     /// The cross-project attention queue: what needs the human, ranked.
     ListAttention {},
+    /// Every open Archductor (a manager chat that belongs to no workspace).
+    ListArchductors {},
+    GetArchductor {
+        id: i64,
+    },
+    /// Create an Archductor: its chat, its folder, and optionally its targets
+    /// and a first message to start it.
+    CreateArchductor {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        targets: Vec<crate::archductors::ArchductorTargetSpec>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
+    },
+    RenameArchductor {
+        id: i64,
+        name: String,
+    },
+    /// Close the Archductor's chat and drop its target list. What it watched
+    /// is left exactly as it was.
+    DeleteArchductor {
+        id: i64,
+    },
+    /// Replace the target list.
+    SetArchductorTargets {
+        id: i64,
+        targets: Vec<crate::archductors::ArchductorTargetSpec>,
+    },
+    /// Pause or resume watch updates.
+    SetArchductorWatchPaused {
+        id: i64,
+        paused: bool,
+    },
     CreateTask {
         workspace: String,
         title: String,
@@ -1507,6 +1542,12 @@ pub enum ArchcarResponse {
     },
     Attention {
         queue: crate::attention::AttentionQueue,
+    },
+    Archductors {
+        archductors: Vec<crate::archductors::Archductor>,
+    },
+    Archductor {
+        archductor: crate::archductors::Archductor,
     },
     TaskSaved {
         task: Task,
@@ -2610,6 +2651,23 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::TickBackgroundTasks => "tick_background_tasks".to_owned(),
         ArchcarRequest::ListTasks { workspace } => format!("list_tasks workspace={workspace}"),
         ArchcarRequest::ListAttention {} => "list_attention".to_owned(),
+        ArchcarRequest::ListArchductors {} => "list_archductors".to_owned(),
+        ArchcarRequest::GetArchductor { id } => format!("get_archductor id={id}"),
+        ArchcarRequest::CreateArchductor {
+            provider, targets, ..
+        } => format!(
+            "create_archductor provider={} targets={}",
+            provider.as_deref().unwrap_or("-"),
+            targets.len()
+        ),
+        ArchcarRequest::RenameArchductor { id, .. } => format!("rename_archductor id={id}"),
+        ArchcarRequest::DeleteArchductor { id } => format!("delete_archductor id={id}"),
+        ArchcarRequest::SetArchductorTargets { id, targets } => {
+            format!("set_archductor_targets id={id} targets={}", targets.len())
+        }
+        ArchcarRequest::SetArchductorWatchPaused { id, paused } => {
+            format!("set_archductor_watch_paused id={id} paused={paused}")
+        }
         ArchcarRequest::CreateTask {
             workspace, title, ..
         } => format!(
@@ -3208,6 +3266,15 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         ArchcarResponse::Attention { queue } => {
             format!("attention count={}", queue.items.len())
         }
+        ArchcarResponse::Archductors { archductors } => {
+            format!("archductors count={}", archductors.len())
+        }
+        ArchcarResponse::Archductor { archductor } => format!(
+            "archductor id={} targets={} paused={}",
+            archductor.id,
+            archductor.targets.len(),
+            archductor.watch_paused
+        ),
         ArchcarResponse::TaskSaved { task } => {
             format!("task_saved id={} status={}", task.id, task.status)
         }
@@ -3414,6 +3481,7 @@ pub fn archcar_event_summary(event: &ArchcarEvent) -> String {
             workspace.as_deref().unwrap_or("-"),
             repository.as_deref().unwrap_or("-")
         ),
+        ArchcarEvent::ArchductorsChanged {} => "archductors_changed".to_owned(),
     }
 }
 
@@ -3562,6 +3630,9 @@ pub enum ArchcarEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         repository: Option<String>,
     },
+    /// The Archductor list changed: one was created, renamed, deleted, paused,
+    /// or had its targets reassigned. Clients re-read `ListArchductors`.
+    ArchductorsChanged {},
 }
 
 #[cfg(test)]
@@ -5590,6 +5661,52 @@ mod tests {
             archcar_response_summary(&saved),
             "layout_preset_saved id=custom-one"
         );
+    }
+
+    #[test]
+    fn archductor_requests_and_responses_round_trip() {
+        let wire = r#"{"type":"create_archductor","name":"Captain","targets":[{"kind":"workspace","workspace":"berlin"},{"kind":"chat","thread_id":7}],"message":"go"}"#;
+        let parsed: ArchcarRequest = serde_json::from_str(wire).unwrap();
+        assert!(matches!(
+            &parsed,
+            ArchcarRequest::CreateArchductor { name, provider: None, targets, message: Some(m) }
+                if name == "Captain" && targets.len() == 2 && m == "go"
+        ));
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), wire);
+        let paused: ArchcarRequest =
+            serde_json::from_str(r#"{"type":"set_archductor_watch_paused","id":3,"paused":true}"#)
+                .unwrap();
+        assert!(matches!(
+            paused,
+            ArchcarRequest::SetArchductorWatchPaused {
+                id: 3,
+                paused: true
+            }
+        ));
+        let event = serde_json::to_string(&ArchcarEvent::ArchductorsChanged {}).unwrap();
+        assert_eq!(event, r#"{"type":"archductors_changed"}"#);
+        let response = ArchcarResponse::Archductor {
+            archductor: crate::archductors::Archductor {
+                id: 1,
+                thread_id: 40,
+                name: "Captain".into(),
+                provider: "claude".into(),
+                workspace: "@archductors".into(),
+                targets: vec![crate::archductors::ArchductorTarget::Chat {
+                    workspace: "berlin".into(),
+                    thread_id: 7,
+                    title: Some("Fix login".into()),
+                }],
+                watch_paused: false,
+                directory: "/d/1".into(),
+                created_at: "0".into(),
+                updated_at: "0".into(),
+            },
+        };
+        let json = serde_json::to_value(&response).unwrap();
+        assert_eq!(json["type"], "archductor");
+        assert_eq!(json["archductor"]["targets"][0]["kind"], "chat");
+        assert_eq!(json["archductor"]["targets"][0]["title"], "Fix login");
     }
 
     #[test]

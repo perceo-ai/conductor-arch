@@ -32,6 +32,8 @@ export type ArchcarEvent =
   /** A settled burst of worktree/git activity; the workspace's changes may have moved. */
   | { type: "workspace_git_changed"; workspace: string }
   | { type: "inventory_changed"; scope: string; workspace?: string; repository?: string }
+  /** The Archductor list changed (created, renamed, retargeted, deleted). Refetch it. */
+  | { type: "archductors_changed" }
   | { type: string; [k: string]: unknown };
 
 // Agent-driven interaction (permission / question / plan approval) surfaced to

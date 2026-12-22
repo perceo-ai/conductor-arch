@@ -42,6 +42,11 @@ pub enum McpProfile {
     /// current. Deliberately small — every tool costs budget on every turn of
     /// every session, and this server is registered device-wide.
     Session,
+    /// An Archductor's session: read state across workspaces, read chats, and
+    /// message the chats it watches. Nothing that creates, archives, opens a
+    /// pull request or merges. Chosen automatically for a session that carries
+    /// [`crate::archductors::ARCHDUCTOR_ENV`], whatever profile is registered.
+    Archductor,
 }
 
 impl McpProfile {
@@ -49,7 +54,10 @@ impl McpProfile {
         match value.trim().to_ascii_lowercase().as_str() {
             "full" => Ok(Self::Full),
             "session" => Ok(Self::Session),
-            other => anyhow::bail!("unknown MCP profile `{other}` (expected `full` or `session`)"),
+            "archductor" => Ok(Self::Archductor),
+            other => anyhow::bail!(
+                "unknown MCP profile `{other}` (expected `full`, `session` or `archductor`)"
+            ),
         }
     }
 
@@ -57,9 +65,25 @@ impl McpProfile {
         match self {
             Self::Full => true,
             Self::Session => SESSION_PROFILE_TOOLS.contains(&tool.name),
+            Self::Archductor => ARCHDUCTOR_PROFILE_TOOLS.contains(&tool.name),
         }
     }
 }
+
+/// What an Archductor's agent can call: look across workspaces, read a chat,
+/// and send a monitored chat a message. Deliberately no tool that creates,
+/// archives, pushes, opens or merges anything.
+pub const ARCHDUCTOR_PROFILE_TOOLS: [&str; 9] = [
+    "list_workspaces",
+    "list_sessions",
+    "list_attention",
+    "read_chat",
+    "send_prompt",
+    "get_summary",
+    "get_context_briefing",
+    "list_tasks",
+    "my_targets",
+];
 
 /// The session profile's tool set: name things, keep the handoff summary
 /// current, track tasks, and read back what is already known.
@@ -87,6 +111,21 @@ pub struct McpOptions {
 impl McpOptions {
     pub fn new(read_only: bool, profile: McpProfile) -> Self {
         Self { read_only, profile }
+    }
+
+    /// The profile a server started inside an agent session should serve.
+    /// The device-wide registration says `session`; an Archductor's session is
+    /// marked by its environment and gets the Archductor profile instead. A
+    /// `full` registration stays full.
+    pub fn for_session_environment(self, archductor_id: Option<&str>) -> Self {
+        let is_archductor = archductor_id.is_some_and(|id| !id.trim().is_empty());
+        if self.profile == McpProfile::Session && is_archductor {
+            return Self {
+                profile: McpProfile::Archductor,
+                ..self
+            };
+        }
+        self
     }
 }
 
@@ -383,8 +422,42 @@ pub fn tools() -> Vec<ToolSpec> {
             },
         },
         ToolSpec {
+            name: "list_attention",
+            description: "The ranked list of what needs a human across every workspace: \
+                          agents asking questions, failed or stalled sessions, finished \
+                          tasks, failing checks, open pull requests, idle agents.",
+            schema: empty_schema,
+            mutating: false,
+            build: |_| Ok(ArchcarRequest::ListAttention {}),
+        },
+        ToolSpec {
+            name: "read_chat",
+            description: "Read a chat's conversation (user and agent messages, no tool \
+                          calls) by its thread id.",
+            schema: || object(json!({"thread_id": {"type": "integer"}}), &["thread_id"]),
+            mutating: false,
+            build: |args| {
+                Ok(ArchcarRequest::GetChatTranscript {
+                    thread_id: i64_arg(args, "thread_id")?,
+                })
+            },
+        },
+        ToolSpec {
+            name: "my_targets",
+            description: "This Archductor's name, the workspaces and chats it monitors, and \
+                          whether its watch updates are paused.",
+            schema: || object(json!({"archductor_id": {"type": "integer"}}), &[]),
+            mutating: false,
+            build: |args| {
+                Ok(ArchcarRequest::GetArchductor {
+                    id: i64_arg(args, "archductor_id")?,
+                })
+            },
+        },
+        ToolSpec {
             name: "send_prompt",
-            description: "Queue a prompt for an agent session in a workspace.",
+            description: "Queue a prompt for an agent session in a workspace. `session_kind` \
+                          must match the chat's provider (defaults to codex).",
             schema: || {
                 object(
                     json!({
@@ -1011,6 +1084,21 @@ fn bind_session_arguments(
         return Ok(args);
     };
 
+    // An Archductor acts on other chats and workspaces, so its own (the
+    // hidden home and its own thread) are never filled in for it. Only its
+    // own id is, for `my_targets`.
+    if profile == McpProfile::Archductor {
+        if accepts("archductor_id") && object.get("archductor_id").is_none() {
+            if let Some(id) = std::env::var(crate::archductors::ARCHDUCTOR_ENV)
+                .ok()
+                .and_then(|id| id.trim().parse::<i64>().ok())
+            {
+                object.insert("archductor_id".to_owned(), Value::from(id));
+            }
+        }
+        return Ok(args);
+    }
+
     if accepts("workspace") {
         let supplied = optional_string(&Value::Object(object.clone()), "workspace");
         // Resolving costs a round trip when the environment does not answer, so
@@ -1182,6 +1270,81 @@ fn error_response(id: Value, code: i64, message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_archductor_session_gets_the_archductor_profile() {
+        let session = McpOptions::new(false, McpProfile::Session);
+        assert_eq!(
+            session.for_session_environment(Some("4")).profile,
+            McpProfile::Archductor
+        );
+        assert_eq!(
+            session.for_session_environment(None).profile,
+            McpProfile::Session
+        );
+        assert_eq!(
+            session.for_session_environment(Some(" ")).profile,
+            McpProfile::Session
+        );
+        // A device registered for the full surface keeps it.
+        let full = McpOptions::new(false, McpProfile::Full);
+        assert_eq!(
+            full.for_session_environment(Some("4")).profile,
+            McpProfile::Full
+        );
+        assert_eq!(
+            McpProfile::parse("archductor").unwrap(),
+            McpProfile::Archductor
+        );
+    }
+
+    #[test]
+    fn the_archductor_profile_watches_and_messages_but_never_creates_or_ships() {
+        let tools = tools();
+        let names: Vec<&str> = tools
+            .iter()
+            .filter(|tool| McpProfile::Archductor.includes(tool))
+            .map(|tool| tool.name)
+            .collect();
+        // Every name in the list is a real tool.
+        assert_eq!(names.len(), ARCHDUCTOR_PROFILE_TOOLS.len(), "{names:?}");
+        for wanted in ["list_attention", "read_chat", "send_prompt", "my_targets"] {
+            assert!(names.contains(&wanted), "{wanted} missing from {names:?}");
+        }
+        for refused in [
+            "create_workspace",
+            "archive_workspace",
+            "create_pull_request",
+            "start_background_task",
+            "set_workspace_context",
+        ] {
+            assert!(!names.contains(&refused), "{refused} must not be offered");
+        }
+    }
+
+    #[test]
+    fn an_archductor_names_its_own_targets_explicitly() {
+        // No daemon is reachable: the Archductor profile must not need one to
+        // bind, and must not fill in the hidden home or its own chat.
+        let client = ArchcarClient::remote("127.0.0.1:1", "unused");
+        let tools = tools();
+        let read_chat = tools.iter().find(|tool| tool.name == "read_chat").unwrap();
+        let bound = bind_session_arguments(
+            &client,
+            read_chat,
+            &json!({"thread_id": 12}),
+            McpProfile::Archductor,
+        )
+        .unwrap();
+        assert_eq!(bound, json!({"thread_id": 12}));
+        let summary = tools
+            .iter()
+            .find(|tool| tool.name == "get_summary")
+            .unwrap();
+        let bound =
+            bind_session_arguments(&client, summary, &json!({}), McpProfile::Archductor).unwrap();
+        assert!(bound.get("workspace").is_none(), "{bound}");
+    }
     use crate::test_support::EnvGuard;
 
     #[test]
