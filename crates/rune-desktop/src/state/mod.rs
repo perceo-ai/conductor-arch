@@ -8,7 +8,8 @@ use rune_kit::shell::PaneState;
 
 use crate::daemon::Daemon;
 use crate::screens::Screens;
-use crate::settings::{Appearance, DevicePrefs, PrefsStore};
+use crate::settings::{Appearance, DevicePrefs, Fonts, PrefsStore};
+use crate::strings;
 use crate::theme::size;
 
 pub use inventory::{Inventory, Load};
@@ -50,6 +51,9 @@ pub struct AppState {
     pub sync: InventorySync,
     pub nav: Nav,
     pub appearance: Appearance,
+    /// The fonts Rune's text slots currently hold; `None` before the first
+    /// frame. See `update::sync_fonts`.
+    pub fonts_in_use: Option<Fonts>,
     pub prefs: DevicePrefs,
     pub prefs_store: PrefsStore,
     pub shell: ShellState,
@@ -60,24 +64,26 @@ pub struct AppState {
 impl AppState {
     #[must_use]
     pub fn new(daemon: Daemon, prefs_store: PrefsStore) -> Self {
-        let (prefs, prefs_store) = prefs_store.load();
+        let loaded = prefs_store.load();
+        let (prefs, prefs_store) = (loaded.prefs, loaded.store);
         let sidebar =
-            PaneState::new(prefs.sidebar_width).range(size::SIDEBAR_MIN, size::SIDEBAR_MAX);
+            PaneState::new(prefs.window.sidebar_width).range(size::SIDEBAR_MIN, size::SIDEBAR_MAX);
         Self {
             daemon,
             connection: Connection::default(),
             inventory: Inventory::default(),
             sync: InventorySync::default(),
             nav: Nav::default(),
-            appearance: Appearance::default(),
+            appearance: prefs.last_appearance.clone().unwrap_or_default(),
+            fonts_in_use: None,
             shell: ShellState {
-                sidebar: if prefs.sidebar_open {
+                sidebar: if prefs.window.sidebar_open {
                     sidebar
                 } else {
                     sidebar.collapsed()
                 },
                 filter: TextEdit::new(""),
-                notice: None,
+                notice: strings::prefs::load_problem(&loaded.report),
             },
             prefs,
             prefs_store,

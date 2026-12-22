@@ -33,6 +33,7 @@ pub(super) fn tab_key(id: TerminalId) -> String {
 #[must_use]
 pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
     let state = &app.screens.workspace.terminal;
+    let expanded = app.prefs.window.terminal_dock_open;
     let fresh = Dock::default();
     let dock = state.dock(workspace).unwrap_or(&fresh);
     let theme = &ui.theme;
@@ -43,8 +44,8 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
         .w_full()
         .fill(theme.surface.panel.into())
         .border_sides([size::BORDER, 0.0, 0.0, 0.0], theme.border.hairline.into())
-        .child(bar(app, ui, workspace, dock, state.expanded));
-    if !state.expanded {
+        .child(bar(app, ui, workspace, dock, expanded));
+    if !expanded {
         return frame.h(size::DOCK_BAR);
     }
     let mut frame = frame.h(size::DOCK);

@@ -12,7 +12,7 @@ mod text;
 use rune::El;
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
-use crate::theme::Theme;
+use crate::theme::{Theme, typography};
 
 pub use empty_state::empty_state;
 pub use git_glyph::git_glyph;
@@ -32,8 +32,11 @@ pub struct Ui {
 }
 
 impl Ui {
+    /// Also puts the theme's font sizes in force, so every text style drawn
+    /// this frame follows them.
     #[must_use]
     pub fn new(theme: Theme) -> Self {
+        typography::activate(theme.type_scale);
         Self {
             kit: theme.kit(),
             theme,

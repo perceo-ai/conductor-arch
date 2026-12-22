@@ -8,8 +8,9 @@ use archductor_core::archcar::protocol::ArchcarEvent;
 
 use crate::daemon::inventory::{self, Snapshot};
 use crate::daemon::{DaemonError, DaemonId};
+use crate::domain::WorkspaceId;
 use crate::screens::{self, Screens};
-use crate::settings::Appearance;
+use crate::settings::{Appearance, SaveOutcome, Sighting};
 use crate::state::{AppState, Connection, Inventory, InventorySync, Nav, Route};
 use crate::strings;
 
@@ -68,13 +69,11 @@ pub fn update(state: &mut AppState, msg: Msg) {
             save_prefs(state);
         }
         Msg::ToggleSection(key) => {
-            toggle(&mut state.prefs.collapsed_sections, key);
+            let daemon = state.daemon.identity();
+            state.prefs.view_mut(&daemon).toggle_section(key);
             save_prefs(state);
         }
-        Msg::TogglePin(workspace) => {
-            toggle(&mut state.prefs.pinned_workspaces, workspace);
-            save_prefs(state);
-        }
+        Msg::TogglePin(workspace) => toggle_pin(state, &workspace),
         Msg::ClearFilter => state.shell.filter = rune::TextEdit::new(""),
         Msg::Refresh => refresh(state),
         Msg::Connected => connected(state),
@@ -147,23 +146,62 @@ fn navigate(state: &mut AppState, route: Route) {
     screens::on_enter(state);
 }
 
-fn toggle(set: &mut std::collections::BTreeSet<String>, key: String) {
-    if !set.remove(&key) {
-        set.insert(key);
-    }
+/// Pins are kept by workspace id, so a rename cannot lose one. A name the
+/// inventory does not know has nothing to pin.
+fn toggle_pin(state: &mut AppState, workspace: &str) {
+    let Some(id) = state.inventory.workspace(workspace).map(|facts| facts.id) else {
+        return;
+    };
+    let daemon = state.daemon.identity();
+    state.prefs.view_mut(&daemon).toggle_pin(id);
+    save_prefs(state);
 }
 
-/// Write preferences now. Called after discrete changes and when the app
-/// quits. The sidebar pane is read here rather than tracked, because its
-/// grip and toggle change it without a message.
+/// Save preferences after a change. Returns at once: the file is written a
+/// moment later, off this thread, once however many changes arrive in that
+/// moment. A failure shows up as the shell's notice.
 pub fn save_prefs(state: &mut AppState) {
-    state.prefs.sidebar_open = state.shell.sidebar.is_open();
-    state.prefs.sidebar_width = state.shell.sidebar.width();
-    state.shell.notice = state
-        .prefs_store
-        .save(&state.prefs)
-        .err()
-        .map(|error| strings::shell::prefs_not_saved(&error.to_string()));
+    read_prefs_from_the_window(state);
+    let ui = state.daemon.clone();
+    state.prefs_store.save_soon(&state.prefs, move |outcome| {
+        ui.apply(move |state| show_save_outcome(state, outcome));
+    });
+}
+
+/// Save preferences before returning. For quitting, when "a moment later"
+/// never comes.
+pub fn flush_prefs(state: &mut AppState) {
+    read_prefs_from_the_window(state);
+    let outcome = state.prefs_store.save_now(&state.prefs);
+    show_save_outcome(state, outcome);
+}
+
+/// What is saved but not tracked message by message. The sidebar pane is
+/// read here because its grip and toggle change it without a message. And
+/// each workspace something was just remembered about gets its folder noted,
+/// so its id can be told from the same id on a later workspace.
+fn read_prefs_from_the_window(state: &mut AppState) {
+    state.prefs.window.sidebar_open = state.shell.sidebar.is_open();
+    state.prefs.window.sidebar_width = state.shell.sidebar.width();
+    let listed = state.inventory.workspaces();
+    state
+        .prefs
+        .daemons
+        .learn(&state.daemon.identity(), |workspace| {
+            let facts = listed.iter().find(|facts| facts.id == workspace)?;
+            Some(facts.path.as_str())
+        });
+}
+
+fn show_save_outcome(state: &mut AppState, outcome: SaveOutcome) {
+    match outcome {
+        SaveOutcome::Saved => {}
+        // The notice on screen was the failure this save just got past.
+        SaveOutcome::Recovered => state.shell.notice = None,
+        SaveOutcome::Failed(error) => {
+            state.shell.notice = Some(strings::prefs::not_saved(&error.to_string()));
+        }
+    }
 }
 
 /// Ask for a fresh inventory. Reads never overlap: a request that arrives
@@ -186,11 +224,19 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
     state.sync.in_flight = false;
     match result {
         Ok(snapshot) => {
+            let seen = Sighting::now(
+                snapshot.daemon_self_id,
+                snapshot
+                    .workspaces
+                    .iter()
+                    .map(|workspace| (WorkspaceId(workspace.id), workspace.path.clone()))
+                    .collect(),
+            );
             state.inventory.set_repositories(snapshot.repositories);
             state.inventory.set_workspaces(snapshot.workspaces);
             state.inventory.set_archductors(snapshot.archductors);
             if let Some(view) = snapshot.view {
-                state.appearance = Appearance::from_view(&view);
+                set_appearance(state, Appearance::from_view(&view));
             }
             state.connection = Connection::Connected;
             // Something changed while this read was in flight, so it may
@@ -199,6 +245,7 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
             // that.
             if !state.sync.stale {
                 forget_missing_routes(state);
+                reconcile_prefs(state, &seen);
             }
         }
         Err(error) => {
@@ -213,6 +260,31 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
     }
 }
 
+/// Use a look read from the daemon: the next frame draws in it. It is also
+/// remembered on this device, so the next launch opens in it.
+fn set_appearance(state: &mut AppState, appearance: Appearance) {
+    if state.appearance == appearance {
+        return;
+    }
+    state.prefs.last_appearance = Some(appearance.clone());
+    state.appearance = appearance;
+    save_prefs(state);
+}
+
+/// Put the chosen font families behind Rune's text slots when they differ
+/// from the ones in use. Runs at the start of every frame; returns whether
+/// anything changed. Sizes need no step here: styles are scaled when drawn.
+pub fn sync_fonts(state: &mut AppState, tx: &mut rune::Tx) -> bool {
+    let fonts = &state.appearance.fonts;
+    if state.fonts_in_use.as_ref() == Some(fonts) {
+        return false;
+    }
+    let (sans, mono) = fonts.slots();
+    tx.set_font_families(sans, mono);
+    state.fonts_in_use = Some(fonts.clone());
+    true
+}
+
 /// A deleted workspace or Archductor must not stay on screen or in history.
 fn forget_missing_routes(state: &mut AppState) {
     let inventory = &state.inventory;
@@ -223,6 +295,17 @@ fn forget_missing_routes(state: &mut AppState) {
     });
 }
 
+/// Check what is remembered about this daemon against what it just said: a
+/// workspace id given to another workspace, or another daemon behind the
+/// same connection, must not inherit a pin, a layout choice or a last chat.
+/// Only a read that is known to be current may decide.
+fn reconcile_prefs(state: &mut AppState, seen: &Sighting) {
+    let daemon = state.daemon.identity();
+    if state.prefs.daemons.reconcile(&daemon, seen) {
+        save_prefs(state);
+    }
+}
+
 fn daemon_event(state: &mut AppState, event: &ArchcarEvent) {
     if let ArchcarEvent::WorkspaceRenamed {
         old_name, new_name, ..
@@ -230,10 +313,8 @@ fn daemon_event(state: &mut AppState, event: &ArchcarEvent) {
     {
         state.inventory.rename_workspace(old_name, new_name);
         state.nav.rename_workspace(old_name, new_name);
-        if state.prefs.pinned_workspaces.remove(old_name) {
-            state.prefs.pinned_workspaces.insert(new_name.clone());
-            save_prefs(state);
-        }
+        // Nothing to do for preferences: they are keyed by workspace id,
+        // which a rename does not change.
     }
     if changes_inventory(event) {
         refresh(state);

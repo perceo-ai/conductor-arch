@@ -8,12 +8,13 @@ use rune::Tx;
 use super::console;
 use super::session::{read_screen, screen_read, send_input, stop_session, tell_size};
 use super::limits::{RUN_LOG_POLL_SECONDS, RUN_LOG_WAKE};
-use super::seams::{self, CONFIRM_CLOSING_A_LIVE_TERMINAL, Notice};
+use super::seams::{CONFIRM_CLOSING_A_LIVE_TERMINAL, Notice};
 use super::state::{Dock, GridSize, Phase, State, Tab, TerminalId};
 use crate::daemon::DaemonError;
 use crate::expect_response;
 use crate::state::AppState;
 use crate::strings::terminal as copy;
+use crate::update::save_prefs;
 
 pub enum Msg {
     /// The workspace's dock came on screen.
@@ -70,7 +71,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
             }
             console::update(app, console::Msg::Load { workspace });
         }
-        Msg::SetExpanded(expanded) => docks(app).expanded = expanded,
+        Msg::SetExpanded(expanded) => set_expanded(app, expanded),
         Msg::Select { workspace, tab } => {
             let state = docks(app);
             let dock = state.dock_mut(&workspace);
@@ -82,7 +83,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
                 return;
             }
             dock.tab = tab;
-            state.expanded = true;
+            set_expanded(app, true);
             if tab == Tab::Run {
                 console::update(app, console::Msg::ReadLog { workspace });
             }
@@ -162,6 +163,14 @@ pub fn update(app: &mut AppState, msg: Msg) {
     }
 }
 
+/// Show or hide the docks' bodies, and remember the choice.
+fn set_expanded(app: &mut AppState, expanded: bool) {
+    if app.prefs.window.terminal_dock_open != expanded {
+        app.prefs.window.terminal_dock_open = expanded;
+        save_prefs(app);
+    }
+}
+
 /// Change a dock that already exists. Answers for a workspace whose dock is
 /// gone are dropped here.
 pub(super) fn with_dock(app: &mut AppState, workspace: &str, change: impl FnOnce(&mut Dock)) {
@@ -171,12 +180,12 @@ pub(super) fn with_dock(app: &mut AppState, workspace: &str, change: impl FnOnce
 }
 
 fn open_terminal(app: &mut AppState, workspace: String) {
-    let scrollback = seams::terminal_settings(app).scrollback;
+    let scrollback = usize::try_from(app.appearance.terminal_scrollback).unwrap_or(usize::MAX);
     let state = docks(app);
     if state.dock_mut(&workspace).open_terminal(scrollback).is_none() {
         return;
     }
-    state.expanded = true;
+    set_expanded(app, true);
     let request = ArchcarRequest::SpawnSession {
         workspace: workspace.clone(),
         kind: SessionKind::SHELL,
@@ -235,8 +244,8 @@ pub fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         return false;
     };
     let live = console::run_is_live(app, &workspace);
+    let expanded = app.prefs.window.terminal_dock_open;
     let state = docks(app);
-    let expanded = state.expanded;
     let Some(dock) = state.existing_mut(&workspace) else {
         return false;
     };

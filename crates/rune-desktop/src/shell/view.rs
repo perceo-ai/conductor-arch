@@ -8,12 +8,16 @@ use super::sidebar;
 use crate::screens;
 use crate::state::AppState;
 use crate::strings;
-use crate::theme::{size, space};
+use crate::theme::{System, size, space};
 use crate::ui::{self, Ui, icons};
 use crate::update::{Msg, send};
 
 pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
-    let mut ui = Ui::new(app.appearance.theme(cx.system_dark()));
+    let system = System {
+        dark: cx.system_dark(),
+        reduced_motion: cx.is_reduced_motion(),
+    };
+    let mut ui = Ui::new(app.appearance.theme(system));
     let main = screens::view(app, cx, &mut ui);
     let sidebar = sidebar::view(app, &ui);
     let frame = SplitView::new(main)

@@ -6,8 +6,6 @@
 
 use archductor_core::session_kind::SessionKind;
 
-use super::limits::DEFAULT_SCROLLBACK;
-use crate::state::AppState;
 
 /// Whether closing a terminal whose shell is still running asks first.
 /// An owner decision (PARITY.md 3.5, "confirmations on destructive
@@ -53,19 +51,4 @@ impl Notice {
 pub struct ChatTarget {
     pub thread_id: i64,
     pub agent: SessionKind,
-}
-
-/// What Appearance settings say about terminals.
-// replace with WP-05 appearance terminal options
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TerminalSettings {
-    /// Lines of history to keep.
-    pub scrollback: usize,
-}
-
-#[must_use]
-pub const fn terminal_settings(_app: &AppState) -> TerminalSettings {
-    TerminalSettings {
-        scrollback: DEFAULT_SCROLLBACK,
-    }
 }

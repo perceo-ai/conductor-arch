@@ -287,22 +287,9 @@ impl Dock {
 }
 
 /// Every dock, by workspace name.
+#[derive(Default)]
 pub struct State {
     docks: BTreeMap<String, Dock>,
-    /// Whether docks show their body or only their tab bar.
-    // replace with WP-03 `prefs.window.terminal_dock_open`
-    pub expanded: bool,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            docks: BTreeMap::new(),
-            // Open until the person closes it: a collapsed dock hides that
-            // the terminal and the consoles exist at all.
-            expanded: true,
-        }
-    }
 }
 
 impl State {

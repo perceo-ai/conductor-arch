@@ -6,7 +6,7 @@ use std::rc::Rc;
 use rune::{El, GridRow, KeyEvent, ScrollSpec, Tx, col, grid};
 
 use super::keys::{self, KeyAction, Platform};
-use super::limits::{MIN_COLS, MIN_ROWS};
+use super::limits::{CELL_ADVANCE, MIN_COLS, MIN_ROWS};
 use super::screen::Screen;
 use super::state::{Dock, GridSize, Phase, Terminal, TerminalId};
 use super::update::{Msg, update};
@@ -20,13 +20,11 @@ use crate::ui::{self, Ui};
 /// measured.
 const UNMEASURED: GridSize = GridSize { rows: 24, cols: 80 };
 
-/// The width and height of one character cell.
+/// The width and height of one character cell, at the terminal font size
+/// in force.
 fn cell() -> (f32, f32) {
-    let style = typography::TERMINAL;
-    (
-        style.size * typography::MONO_ADVANCE,
-        style.size * style.line_height,
-    )
+    let style: rune::TextStyle = typography::TERMINAL.into();
+    (style.size * CELL_ADVANCE, style.line_height)
 }
 
 /// How many cells fit in an area `width` by `height` points.

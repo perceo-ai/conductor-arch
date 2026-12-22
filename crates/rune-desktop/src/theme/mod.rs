@@ -1,31 +1,42 @@
 //! Design tokens. The one place a colour, size, radius, duration or font
 //! value may be spelled. Everything else reads tokens from here.
 //!
-//! - Colours depend on the mode and accent: get a [`Theme`] with
-//!   [`Theme::resolve`] and read `theme.surface.panel`, `theme.text.body`...
-//! - Scales do not: use [`space`], [`radius`], [`size`], [`motion`] and the
-//!   text styles in [`typography`] directly.
+//! - Colours depend on the mode, the accent and the colours a person set:
+//!   get a [`Theme`] and read `theme.surface.panel`, `theme.text.body`...
+//! - Motion depends on whether the system asks for less of it: read
+//!   `theme.motion`.
+//! - Spacing, radii and control sizes do not change: use [`space`],
+//!   [`radius`] and [`size`] directly. Text styles are the constants in
+//!   [`typography`]; they are scaled to the chosen font size when drawn.
 //!
 //! See `docs/rune/ARCHITECTURE.md`, "Theme".
 
 mod accent;
 mod bridge;
 mod color;
+mod derived;
+pub mod motion;
+mod overrides;
 mod palette;
 mod scale;
+pub mod sheet;
 pub mod typography;
 
 use serde::{Deserialize, Serialize};
 
 pub use accent::{Accent, AccentTokens};
-pub use bridge::{FAMILIES, FONTS};
+pub use bridge::{FAMILIES, FONTS, intern_family};
 pub use color::Rgba;
+pub use derived::{GitStateColors, TerminalColors, TierColors, WorkspaceStatusColors};
+pub use motion::{Easing, Motion};
+pub use overrides::{ColorKey, ColorOverrides};
 pub use palette::{
-    Borders, CodeColors, DiffColors, DiffSide, Overlays, Palette, Shadow, ShadowLayer, Shadows,
-    StatusColors, Surfaces, SyntaxColors, TerminalColors, TextColors, Tint, Tints,
+    AnsiColors, AnsiSet, Borders, CodeColors, DiffColors, DiffSide, GitStateHues, Overlays,
+    Palette, Shadow, ShadowLayer, Shadows, StatusColors, Surfaces, SyntaxColors, TextColors,
+    TierHues, Tint, Tints,
 };
-pub use scale::{Density, DensityScale, motion, radius, size, space};
-pub use typography::{Family, TextStyle, Weight};
+pub use scale::{Density, DensityScale, radius, size, space};
+pub use typography::{Family, TextStyle, TypeScale, Weight};
 
 /// Dark or light, after "follow the system" has been resolved.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -46,6 +57,27 @@ pub enum ModePreference {
 }
 
 impl ModePreference {
+    pub const ALL: [Self; 3] = [Self::System, Self::Dark, Self::Light];
+
+    /// The value stored in settings.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+
+    /// The preference a saved value names, case-insensitively.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        let name = name.trim();
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.name().eq_ignore_ascii_case(name))
+    }
+
     /// The mode to draw in, given what the OS reports.
     #[must_use]
     pub const fn resolve(self, system_dark: bool) -> Mode {
@@ -64,7 +96,8 @@ impl ModePreference {
 }
 
 /// The accent a user picked: a preset, or their own colour.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum AccentChoice {
     Preset(Accent),
     Custom(Rgba),
@@ -74,6 +107,22 @@ impl Default for AccentChoice {
     fn default() -> Self {
         Self::Preset(Accent::default())
     }
+}
+
+impl AccentChoice {
+    fn tokens(self, mode: Mode) -> AccentTokens {
+        match self {
+            Self::Preset(preset) => AccentTokens::from_fill(preset.fill(mode), mode),
+            Self::Custom(color) => AccentTokens::custom(color, mode),
+        }
+    }
+}
+
+/// What the computer the app runs on asks for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct System {
+    pub dark: bool,
+    pub reduced_motion: bool,
 }
 
 /// Every token a view needs, resolved for one mode, accent and density.
@@ -91,24 +140,35 @@ pub struct Theme {
     pub diff: DiffColors,
     pub syntax: SyntaxColors,
     pub code: CodeColors,
+    pub git: GitStateColors,
+    pub tier: TierColors,
+    pub workspace: WorkspaceStatusColors,
+    pub ansi: AnsiColors,
     pub terminal: TerminalColors,
     pub shadow: Shadows,
+    pub motion: Motion,
+    /// The chosen font sizes. Views do not read this: the styles in
+    /// [`typography`] are scaled by it when they are drawn.
+    pub type_scale: TypeScale,
+    /// The hues the derived groups are cut from, kept so they can be derived
+    /// again after a colour is set.
+    hues: (GitStateHues, TierHues),
 }
 
 impl Theme {
+    /// The built-in look for a mode, accent and density: no colours set,
+    /// default font sizes, full motion.
     #[must_use]
-    pub const fn resolve(mode: Mode, accent: AccentChoice, density: Density) -> Self {
+    pub fn resolve(mode: Mode, accent: AccentChoice, density: Density) -> Self {
         let palette = match mode {
             Mode::Dark => palette::DARK,
             Mode::Light => palette::LIGHT,
         };
-        let fill = match accent {
-            AccentChoice::Preset(preset) => preset.fill(mode),
-            AccentChoice::Custom(color) => color,
-        };
+        let accent = accent.tokens(mode);
+        let git = GitStateColors::derive(palette.git, palette.text, accent);
         Self {
             mode,
-            accent: AccentTokens::from_fill(fill, mode),
+            accent,
             density: density.scale(),
             surface: palette.surface,
             text: palette.text,
@@ -119,14 +179,52 @@ impl Theme {
             diff: palette.diff,
             syntax: palette.syntax,
             code: palette.code,
-            terminal: palette.terminal,
+            git,
+            tier: TierColors::derive(palette.tier, palette.text),
+            workspace: WorkspaceStatusColors::derive(palette.status, git, palette.text),
+            ansi: palette.ansi,
+            terminal: TerminalColors::derive(palette.surface, palette.text, accent),
             shadow: palette.shadow,
+            motion: Motion::STANDARD,
+            type_scale: TypeScale::DEFAULT,
+            hues: (palette.git, palette.tier),
         }
+    }
+
+    /// The same theme with the colours a person set painted over it, and
+    /// everything that follows those colours derived again.
+    #[must_use]
+    pub fn with_colors(mut self, colors: &ColorOverrides) -> Self {
+        if colors.is_empty() {
+            return self;
+        }
+        colors.apply(&mut self);
+        let (git, tier) = self.hues;
+        self.git = GitStateColors::derive(git, self.text, self.accent);
+        self.tier = TierColors::derive(tier, self.text);
+        self.workspace = WorkspaceStatusColors::derive(self.status, self.git, self.text);
+        self.terminal = TerminalColors::derive(self.surface, self.text, self.accent);
+        self
+    }
+
+    /// The same theme at the chosen font sizes. Rows grow with larger text.
+    #[must_use]
+    pub fn with_type_scale(mut self, scale: TypeScale) -> Self {
+        self.type_scale = scale;
+        self.density = self.density.for_text(scale.factor(Family::Sans));
+        self
+    }
+
+    /// The same theme with motion as the system asks for it.
+    #[must_use]
+    pub const fn with_reduced_motion(mut self, reduced: bool) -> Self {
+        self.motion = Motion::resolve(reduced);
+        self
     }
 
     /// The default look: dark, Champagne, compact.
     #[must_use]
-    pub const fn default_dark() -> Self {
+    pub fn default_dark() -> Self {
         Self::resolve(
             Mode::Dark,
             AccentChoice::Preset(Accent::Champagne),
@@ -142,92 +240,4 @@ impl Default for Theme {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Accent, AccentChoice, Density, Mode, ModePreference, Theme};
-
-    fn themes() -> impl Iterator<Item = Theme> {
-        [Mode::Dark, Mode::Light].into_iter().flat_map(|mode| {
-            Accent::ALL.into_iter().map(move |accent| {
-                Theme::resolve(mode, AccentChoice::Preset(accent), Density::Compact)
-            })
-        })
-    }
-
-    #[test]
-    fn body_and_label_text_meet_aa_on_every_surface() {
-        for theme in themes() {
-            let surfaces = [
-                theme.surface.window,
-                theme.surface.panel,
-                theme.surface.content,
-                theme.surface.raised,
-                theme.surface.overlay,
-            ];
-            for surface in surfaces {
-                for (name, text) in [
-                    ("heading", theme.text.heading),
-                    ("body", theme.text.body),
-                    ("label", theme.text.label),
-                ] {
-                    let ratio = text.contrast(surface);
-                    assert!(
-                        ratio >= 4.5,
-                        "{:?} {name} on {surface:?}: {ratio:.2}",
-                        theme.mode
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn status_colours_are_readable_on_the_panel_and_content() {
-        for theme in themes() {
-            for surface in [theme.surface.panel, theme.surface.content] {
-                for status in [
-                    theme.status.success,
-                    theme.status.warning,
-                    theme.status.error,
-                ] {
-                    let ratio = status.contrast(surface);
-                    assert!(
-                        ratio >= 4.5,
-                        "{:?} {status:?} on {surface:?}: {ratio:.2}",
-                        theme.mode
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn terminal_text_and_its_chromatic_colours_are_readable() {
-        for theme in themes() {
-            let terminal = theme.terminal;
-            let chromatic = terminal
-                .ansi
-                .iter()
-                .enumerate()
-                .filter(|(index, _)| matches!(index, 1..=6 | 9..=14))
-                .map(|(_, colour)| *colour);
-            for colour in chromatic.chain([terminal.foreground, terminal.cursor]) {
-                let ratio = colour.contrast(terminal.background);
-                assert!(ratio >= 4.5, "{:?} {colour:?}: {ratio:.2}", theme.mode);
-            }
-        }
-    }
-
-    #[test]
-    fn system_preference_follows_the_os() {
-        assert_eq!(ModePreference::System.resolve(true), Mode::Dark);
-        assert_eq!(ModePreference::System.resolve(false), Mode::Light);
-        assert_eq!(ModePreference::Light.resolve(true), Mode::Light);
-    }
-
-    #[test]
-    fn the_default_is_dark_champagne() {
-        let theme = Theme::default();
-        assert_eq!(theme.mode, Mode::Dark);
-        assert_eq!(theme.accent.fill, Accent::Champagne.fill(Mode::Dark));
-    }
-}
+mod tests;

@@ -9,8 +9,9 @@ use super::tree::Node;
 use super::{fixtures, snapshot};
 use crate::app::{self, Launch};
 use crate::daemon::fake::FakeDaemon;
+use crate::settings::PrefsStore;
 use crate::state::{AppState, Route};
-use crate::theme::size;
+use crate::theme::{Rgba, size};
 use crate::update::{Msg, update};
 
 /// One sixtieth of a second: the step between settled frames.
@@ -23,6 +24,7 @@ pub struct HarnessBuilder {
     dark: bool,
     scale: f32,
     route: Option<Route>,
+    prefs: PrefsStore,
 }
 
 impl HarnessBuilder {
@@ -54,6 +56,14 @@ impl HarnessBuilder {
         self
     }
 
+    /// Keep preferences in this store instead of nowhere, to test what
+    /// survives a restart: start a second harness on the same file.
+    #[must_use]
+    pub fn prefs(mut self, store: PrefsStore) -> Self {
+        self.prefs = store;
+        self
+    }
+
     /// Open on this route.
     #[must_use]
     pub fn route(mut self, route: Route) -> Self {
@@ -64,7 +74,10 @@ impl HarnessBuilder {
     /// Start the app and let it load.
     #[must_use]
     pub fn start(self) -> Harness {
-        let app = app::build(Launch::fake(&self.daemon));
+        let app = app::build(Launch {
+            prefs: self.prefs,
+            ..Launch::fake(&self.daemon)
+        });
         let mut runtime = app.headless_runtime(self.size, Env::new(self.dark, self.scale));
         snapshot::prepare(&mut runtime);
         let mut harness = Harness {
@@ -101,6 +114,7 @@ impl Harness {
             dark: true,
             scale: 1.0,
             route: None,
+            prefs: PrefsStore::memory(),
         }
     }
 
@@ -251,6 +265,39 @@ impl Harness {
         snapshot::write(name, &pixels, size)
     }
 
+    /// The colour drawn at a point, in points from the window's top left.
+    #[must_use]
+    pub fn pixel(&mut self, left: f32, top: f32) -> Rgba {
+        self.settle();
+        let (pixels, (width, height)) = snapshot::paint(&mut self.runtime);
+        let scale = self.runtime.env().scale;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (column, line) = ((left * scale) as usize, (top * scale) as usize);
+        assert!(
+            column < width as usize && line < height as usize,
+            "({left}, {top}) is outside the {width}x{height} frame"
+        );
+        let start = (line * width as usize + column) * 4;
+        match pixels.get(start..).and_then(<[u8]>::first_chunk::<3>) {
+            Some(&pixel) => Rgba::from(pixel),
+            None => panic!("the frame is shorter than its size says"),
+        }
+    }
+
+    /// The family lists behind Rune's interface and code font slots.
+    #[must_use]
+    pub fn font_families(&self) -> (String, String) {
+        let (sans, mono) = self.runtime.font_families();
+        (sans.to_owned(), mono.to_owned())
+    }
+
+    /// Flip what the OS reports, as the person changing their system
+    /// appearance would.
+    pub fn set_system_dark(&mut self, dark: bool) {
+        self.runtime.set_system_dark(dark);
+        self.settle();
+    }
+
     /// Fail unless everything a person can press has a role and a name, no
     /// two siblings share a key, and Rune's own accessibility audit is clean.
     pub fn assert_accessible(&self) {
@@ -298,7 +345,7 @@ mod live {
     fn live_daemon_fills_the_sidebar() {
         let launch = Launch {
             execution: Execution::Inline,
-            prefs: PrefsStore::Memory,
+            prefs: PrefsStore::memory(),
             ..Launch::live()
         };
         let mut runtime =

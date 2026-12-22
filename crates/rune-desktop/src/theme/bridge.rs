@@ -1,9 +1,10 @@
 //! The one place theme tokens turn into Rune and rune-kit types.
 
-use rune::Color;
+use rune::{Anim, Color, Curve, Spring};
 use rune_kit::Kit;
 
-use super::typography::{Family, MONO_FAMILY, SANS_FAMILY, TextStyle};
+use super::motion::{Easing, Motion};
+use super::typography::{self, DEFAULT_MONO, DEFAULT_SANS, Family, TextStyle};
 use super::{Rgba, Shadow, Theme, radius};
 
 impl From<Rgba> for Color {
@@ -12,26 +13,71 @@ impl From<Rgba> for Color {
     }
 }
 
+/// A named style becomes a Rune style at the font sizes in force (see
+/// [`typography::activate`]), so no caller can draw text that ignores them.
 impl From<TextStyle> for rune::TextStyle {
     fn from(style: TextStyle) -> Self {
+        let scale = typography::active();
+        let style = style.scaled(scale);
         let base = Self::new(style.size, f32::from(style.weight.value()))
             .lh(style.size * style.line_height)
             .tracking(style.tracking);
-        match style.family {
-            Family::Sans => base,
-            Family::Mono => base.mono(),
+        match (style.family, scale.terminal_family) {
+            (Family::Sans, _) => base,
+            (Family::Mono, _) | (Family::Terminal, None) => base.mono(),
+            (Family::Terminal, Some(list)) => Self {
+                family: rune::Family::Named(list),
+                ..base
+            },
         }
     }
 }
 
-/// The font files the app ships, and the families they register as. Passed
-/// to `AppSpec` so the window and headless renders use the same faces.
+/// Keep a family list a person typed for as long as the app runs, so a
+/// text style can name it. Rune's pool is bounded: `None` means it is full,
+/// and the caller falls back to the code font.
+#[must_use]
+pub fn intern_family(list: &str) -> Option<&'static str> {
+    match rune::Family::try_intern(list)? {
+        rune::Family::Named(interned) => Some(interned),
+        _ => None,
+    }
+}
+
+/// The font files the app ships. Passed to `AppSpec` so the window and
+/// headless renders have the same faces to fall back on.
 pub const FONTS: &[&[u8]] = &[
     include_bytes!("../../../../packaging/assets/fonts/MonaSansVF.ttf"),
     include_bytes!("../../../../packaging/assets/fonts/CommitMono-400-Regular.otf"),
     include_bytes!("../../../../packaging/assets/fonts/CommitMono-700-Regular.otf"),
 ];
-pub const FAMILIES: (&str, &str) = (SANS_FAMILY, MONO_FAMILY);
+/// The families the app starts in, before any setting has been read.
+pub const FAMILIES: (&str, &str) = (DEFAULT_SANS, DEFAULT_MONO);
+
+impl From<Easing> for rune::Easing {
+    fn from(easing: Easing) -> Self {
+        let (x1, y1, x2, y2) = easing.control_points();
+        Self::cubic(x1, y1, x2, y2)
+    }
+}
+
+impl Motion {
+    /// A timed change: `theme.motion.tween(theme.motion.fast, Easing::Enter)`.
+    #[must_use]
+    pub fn tween(self, seconds: f32, easing: Easing) -> Anim {
+        Anim::new(Curve::tween(seconds, easing.into()))
+    }
+
+    /// The spring for something arriving: a row, a panel, a selection rail.
+    #[must_use]
+    pub fn arrive(self) -> Spring {
+        if self.base > 0.0 {
+            Spring::new(self.base, self.bounce)
+        } else {
+            Spring::NONE
+        }
+    }
+}
 
 impl Shadow {
     /// Paint this shadow under an element.
@@ -51,7 +97,10 @@ impl Theme {
     /// buttons, inputs and menus match hand-built elements.
     #[must_use]
     pub fn kit(&self) -> Kit {
-        let mut kit = Kit::neutral(matches!(self.mode, super::Mode::Dark));
+        // Scale first: it resizes the controls that hold a line of text.
+        // The styles themselves are set from ours below, already scaled.
+        let mut kit = Kit::neutral(matches!(self.mode, super::Mode::Dark))
+            .with_text_scale(self.type_scale.factor(Family::Sans));
         let palette = &mut kit.c;
         palette.page = self.surface.window.into();
         palette.bg_base = self.surface.panel.into();
@@ -88,6 +137,16 @@ impl Theme {
         palette.surface_hover = self.overlay.hover.into();
         palette.pressed = self.overlay.selected.into();
         palette.scrim = self.overlay.scrim.into();
+        palette.success.fg = self.status.success.into();
+        palette.success.bg = self.tint.positive.background.into();
+        palette.warning.fg = self.status.warning.into();
+        palette.warning.bg = self.tint.warning.background.into();
+        palette.danger.fg = self.status.error.into();
+        palette.danger.bg = self.tint.negative.background.into();
+        palette.info.fg = self.accent.fill.into();
+        palette.info.bg = self.accent.wash.into();
+        kit.motion.control = self.motion.arrive();
+        kit.motion.overlay = self.motion.arrive();
         kit.radius.xs = radius::XS;
         kit.radius.sm = radius::SM;
         kit.radius.md = radius::MD;

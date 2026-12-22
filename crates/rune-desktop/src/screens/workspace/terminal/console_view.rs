@@ -6,6 +6,7 @@ use rune::{Color, El, ScrollSpec, col, row, spacer};
 use rune_kit::{AnsiLogView, AnsiPalette, Badge, BadgeVariant, Button, ButtonVariant};
 
 use super::console::{self, Msg as ConsoleMsg};
+use super::limits::FAINT_OPACITY;
 use super::scripts::{Actions, Pending, RunScript, ScriptKind};
 use super::state::{Dock, Prompt};
 use super::update::Msg;
@@ -145,12 +146,16 @@ fn scripts(ui: &Ui, scripts: &[RunScript]) -> El {
 }
 
 fn palette(theme: &Theme) -> AnsiPalette {
-    let colors = theme.terminal.ansi.map(Color::from);
+    let mut colors = [Color::from(theme.terminal.foreground); 16];
+    let named = theme.ansi.normal.in_order().into_iter().chain(theme.ansi.bright.in_order());
+    for (slot, color) in colors.iter_mut().zip(named) {
+        *slot = color.into();
+    }
     AnsiPalette {
         colors,
         default_fg: theme.terminal.foreground.into(),
         default_bg: theme.terminal.background.into(),
-        dim_alpha: theme.terminal.faint_opacity,
+        dim_alpha: FAINT_OPACITY,
     }
 }
 
