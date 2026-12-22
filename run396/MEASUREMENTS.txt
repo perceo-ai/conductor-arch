@@ -1,0 +1,58 @@
+MEASUREMENTS — qa run 396, PR #310 round 2, sha 1ab728f27342bf4b94cdff3f4394da1c27ac7c1f
+Composited WCAG ratios read out of the LIVE cascade (not declared hex), theme baked in at load.
+Harness: real stylesheets served over http.server in index.tsx order; markup verbatim from
+ComposerParts.tsx:22-36 and WindowControls.tsx:8-18. BASE = 312f16ee, MERGED = 1ab728f + main.
+
+=== LIGHT (BASE vs MERGED) ===
+element                        BASE                       MERGED                     delta
+banner message text            #e8c4c4 on #ffffff 1.6     #7a2626 on #ffffff 9.85    +8.25
+"Restart agent" label          #f0d4d4 on #ffffff 1.39    #7a2626 on #ffffff 9.85    +8.46
+dismiss X                      #f0d4d4 on #ffffff 1.39    #7a2626 on #ffffff 9.85    +8.46
+alert icon                     #e07070 on #ffffff 3.12    #b7362d on #ffffff 5.87    +2.75
+close mark on red hover        #17171c on #b91c1c 2.76    #ededef on #b91c1c 5.53    +2.77
+syntax keyword                 #cf222e on #f3f3f5 4.83    #6b3fa0 on #f3f3f5 6.66    +1.83
+syntax string                  #0a3069 on #f3f3f5 11.56   #2f6b3a on #f3f3f5 5.77    -5.79
+syntax title                   #8250df on #f3f3f5 4.55    #1f5fa8 on #f3f3f5 5.81    +1.26
+syntax number                  #0550ae on #f3f3f5 6.85    #8a5320 on #f3f3f5 5.68    -1.17
+syntax comment                 #6e7781 on #f3f3f5 4.1     #9a9aa4 on #f3f3f5 2.52    -1.58
+
+=== DARK (BASE vs MERGED) — criterion 6 ===
+banner message text            #e8c4c4 on #1c1c1f 10.62   #e8c4c4 on #1c1c1f 10.62   IDENTICAL
+"Restart agent" label          #f0d4d4 on #2a2a2f 10.25   #f0d4d4 on #2a2a2f 10.25   IDENTICAL
+dismiss X                      #f0d4d4 on #2a2a2f 10.25   #f0d4d4 on #2a2a2f 10.25   IDENTICAL
+alert icon                     #e07070 on #1c1c1f 5.44    #e07070 on #1c1c1f 5.44    IDENTICAL
+close mark on red hover        #ededef on #b91c1c 5.53    #ededef on #b91c1c 5.53    IDENTICAL
+syntax keyword                 #b9a4e8 on #0f0f11 8.7     #b9a4e8 on #0f0f11 8.7     IDENTICAL
+syntax string                  #9ccf9a on #0f0f11 10.76   #9ccf9a on #0f0f11 10.76   IDENTICAL
+syntax title                   #8fb4f0 on #0f0f11 9.08    #8fb4f0 on #0f0f11 9.08    IDENTICAL
+syntax number                  #e0b97c on #0f0f11 10.39   #e0b97c on #0f0f11 10.39   IDENTICAL
+syntax comment                 #70707a on #0f0f11 3.91    #70707a on #0f0f11 3.91    IDENTICAL
+ALL DARK VALUES IDENTICAL: True
+Dark screenshots are byte-identical (md5 4858252adf9b8be3b6d4e8fe71ba24a9 both trees).
+
+=== VERIFIED REMEDY for the light syntax-comment regression (NOT applied to the PR) ===
+One line in desktop/src/styles/polish/08-light.css, beside the existing --syntax-* block:
+    --syntax-comment: #6b6b77;
+element                        with remedy               
+banner message text            #7a2626 on #ffffff 9.85    AA=PASS
+"Restart agent" label          #7a2626 on #ffffff 9.85    AA=PASS
+close mark on red hover        #ededef on #b91c1c 5.53    AA=PASS
+syntax keyword                 #6b3fa0 on #f3f3f5 6.66    AA=PASS
+syntax string                  #2f6b3a on #f3f3f5 5.77    AA=PASS
+syntax title                   #1f5fa8 on #f3f3f5 5.81    AA=PASS
+syntax number                  #8a5320 on #f3f3f5 5.68    AA=PASS
+syntax comment                 #6b6b77 on #f3f3f5 4.74    AA=PASS
+
+Dark with remedy (must be unchanged):
+banner message text            #e8c4c4 on #1c1c1f 10.62  
+"Restart agent" label          #f0d4d4 on #2a2a2f 10.25  
+close mark on red hover        #ededef on #b91c1c 5.53   
+syntax keyword                 #b9a4e8 on #0f0f11 8.7    
+syntax string                  #9ccf9a on #0f0f11 10.76  
+syntax title                   #8fb4f0 on #0f0f11 9.08   
+syntax number                  #e0b97c on #0f0f11 10.39  
+syntax comment                 #70707a on #0f0f11 3.91   
+
+With the remedy applied: lightThemeLeftovers.test.ts 3/3 pass, tsc --noEmit clean,
+full suite 1331/1331 pass. The guard test passes WITH AND WITHOUT the gap, i.e. it does
+not cover syntax tokens.
