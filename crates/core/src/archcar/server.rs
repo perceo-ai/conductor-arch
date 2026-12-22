@@ -588,6 +588,10 @@ fn adopt_remote_listener(
 
 /// Serve token-authenticated TCP clients alongside the local endpoint. Failed
 /// handshakes are dropped quietly; one bad client must not stop the daemon.
+///
+/// Only shutdown ends the loop. If it exited on an error, the socket would stay
+/// open with nobody accepting, so remote clients would connect and then hang
+/// until the daemon restarted.
 fn spawn_remote_listener(
     remote: RemoteListener,
     state: &Arc<Mutex<ServerState>>,
@@ -610,15 +614,16 @@ fn spawn_remote_listener(
                 }
                 Ok(None) => {}
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                    if transport::wait_for_connection(&remote.listener, ACCEPT_POLL_INTERVAL)
-                        .is_err()
+                    if let Err(err) =
+                        transport::wait_for_connection(&remote.listener, ACCEPT_POLL_INTERVAL)
                     {
-                        break;
+                        warn!(error = %err, "archcar remote listener wait failed; retrying");
+                        std::thread::sleep(ACCEPT_POLL_INTERVAL);
                     }
                 }
                 Err(err) => {
-                    warn!(error = %err, "archcar remote listener accept failed");
-                    break;
+                    warn!(error = %err, "archcar remote listener accept failed; retrying");
+                    std::thread::sleep(ACCEPT_POLL_INTERVAL);
                 }
             }
         }
@@ -14852,6 +14857,41 @@ default = true
             attention_generation: 0,
             attention_sweep: None,
         }))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_remote_listener_keeps_serving_after_a_client_resets() {
+        let temp = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        spawn_remote_listener(
+            RemoteListener {
+                listener,
+                token: "token".to_owned(),
+                addr,
+            },
+            &bare_state(temp.path()),
+            Arc::clone(&shutdown),
+        );
+
+        for _ in 0..5 {
+            let client = std::net::TcpStream::connect(addr).unwrap();
+            // Zero linger makes the close send RST rather than FIN.
+            rustix::net::sockopt::set_socket_linger(&client, Some(Duration::ZERO)).unwrap();
+        }
+
+        // A refusal proves the listener still accepts and answers.
+        let mut client = remote::connect(&addr.to_string(), "wrong").unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let mut reply = String::new();
+        std::io::Read::read_to_string(&mut client, &mut reply).unwrap();
+        shutdown.store(true, Ordering::SeqCst);
+        assert!(reply.contains("authentication failed"), "{reply}");
     }
 
     #[test]

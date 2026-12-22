@@ -761,11 +761,21 @@ pub fn bind(addr: SocketAddr) -> Result<TcpListener> {
 
 /// Accept one connection and check its token line. Returns `Ok(None)` when the
 /// client failed the handshake, so the caller keeps serving instead of dying.
+/// `Err` always means `accept` itself failed, never that one client did.
 pub fn accept_authenticated(
     listener: &TcpListener,
     expected_token: &str,
 ) -> io::Result<Option<(TcpStream, SocketAddr)>> {
-    let (mut stream, peer) = listener.accept()?;
+    let (stream, peer) = listener.accept()?;
+    // Setting up the accepted socket fails when the client is already gone:
+    // macOS answers EINVAL to `setsockopt` after a reset, which is what a phone
+    // going to sleep or changing network leaves behind.
+    Ok(authenticate(stream, expected_token)
+        .unwrap_or(None)
+        .map(|stream| (stream, peer)))
+}
+
+fn authenticate(mut stream: TcpStream, expected_token: &str) -> io::Result<Option<TcpStream>> {
     // The listener may be non-blocking; the accepted stream must not be, since
     // the handshake relies on a read timeout.
     stream.set_nonblocking(false)?;
@@ -780,7 +790,7 @@ pub fn accept_authenticated(
         return Ok(None);
     }
     stream.set_read_timeout(None)?;
-    Ok(Some((stream, peer)))
+    Ok(Some(stream))
 }
 
 /// Read exactly the token line, one byte at a time. A buffered reader would
@@ -1455,5 +1465,23 @@ mod tests {
         assert!(constant_time_eq("abc", "abc"));
         assert!(!constant_time_eq("abc", "abd"));
         assert!(!constant_time_eq("abc", "abcd"));
+    }
+
+    /// A phone that sleeps or changes network mid-connect resets its socket.
+    /// macOS then answers EINVAL to any `setsockopt` on it, which must read as
+    /// one failed client and not as a broken listener.
+    #[cfg(unix)]
+    #[test]
+    fn a_client_that_resets_before_the_handshake_is_not_a_listener_failure() {
+        let listener = bind(parse_listen_addr("127.0.0.1:0").unwrap()).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        // Zero linger makes the close send RST rather than FIN.
+        rustix::net::sockopt::set_socket_linger(&client, Some(Duration::ZERO)).unwrap();
+        drop(client);
+        std::thread::sleep(Duration::from_millis(50));
+
+        let accepted = accept_authenticated(&listener, "token");
+
+        assert!(matches!(accepted, Ok(None)), "{accepted:?}");
     }
 }
