@@ -83,6 +83,63 @@ pub(crate) fn forced_first_turn_check_failure() -> Option<String> {
     None
 }
 
+/// When `ARCHDUCTOR_TEST_FORCE_FIRST_TURN_CHECK_ERROR_PATH` is set, appends a
+/// line to that path with `.ready-handled` added each time the daemon's event
+/// pump finishes handling a `SessionReady`, queue drain included.
+///
+/// A loop sends `TurnCompleted` and then `SessionReady` as a turn ends, and
+/// `status` reports the session finished once the first is handled. The second
+/// still waits in the pump, and it drains the thread's queue: a send that
+/// lands first and has its input requeued by a forced failure can see that
+/// drain claim the input straight back off the queue. A test counts these
+/// lines to know the turn's last drain has run before it arms the failure.
+#[cfg(feature = "test-handoff-delay")]
+pub(crate) fn note_session_ready_handled() {
+    use std::io::Write;
+    let Some(mut path) = std::env::var_os("ARCHDUCTOR_TEST_FORCE_FIRST_TURN_CHECK_ERROR_PATH")
+    else {
+        return;
+    };
+    path.push(".ready-handled");
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "ready");
+    }
+}
+
+#[cfg(not(feature = "test-handoff-delay"))]
+#[inline(always)]
+pub(crate) fn note_session_ready_handled() {}
+
+/// How long a direct send waits to hear what the session loop made of it.
+///
+/// While the forced first-turn-check failure above is armed, the send waits for
+/// the loop's real answer (up to 10s) instead of the daemon's short
+/// confirmation window. The loop answers a forced failure only after it has put
+/// the input back on the chat's queue, a SQLite write measured at ~190ms of the
+/// 250ms window under the full parallel suite; when it overran, the send reported
+/// "not confirmed" and a test asserting the "queued" answer failed by the
+/// clock, not by the behaviour. Arming is the test saying it wants that
+/// answer, so the wait keys off the same sentinel and every other send keeps
+/// the product window.
+#[cfg(feature = "test-handoff-delay")]
+pub(crate) fn input_write_confirmation_window(window: std::time::Duration) -> std::time::Duration {
+    if forced_first_turn_check_failure().is_some() {
+        window.max(std::time::Duration::from_secs(10))
+    } else {
+        window
+    }
+}
+
+#[cfg(not(feature = "test-handoff-delay"))]
+#[inline(always)]
+pub(crate) fn input_write_confirmation_window(window: std::time::Duration) -> std::time::Duration {
+    window
+}
+
 /// When `ARCHDUCTOR_TEST_HOLD_CLAUDE_READY_PATH` is set, holds a new Claude
 /// session loop just before it reports the transport ready, until the file it
 /// names exists. The session stays registered and `starting` meanwhile, so a
