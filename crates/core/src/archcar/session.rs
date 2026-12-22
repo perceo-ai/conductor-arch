@@ -4832,11 +4832,23 @@ fn end_failed_codex_startup_with(
     terminate: impl FnOnce(u32, Duration) -> crate::platform::TreeKillReport,
 ) {
     let message = match force_kill_connection_with(connection, terminate) {
-        Ok(()) => error,
-        Err(kill_err) => format!(
-            "{error}; additionally, stopping the agent process could not be \
-             confirmed: {kill_err:#}"
-        ),
+        Ok(()) => {
+            // Collect the exit status: the caller returns and drops a plain
+            // `Child`, which never waits, so every failed startup otherwise
+            // left a zombie behind until the daemon itself exited. The kill
+            // was confirmed, so this does not block.
+            let _ = connection.child.wait();
+            error
+        }
+        Err(kill_err) => {
+            // Not confirmed stopped: reap it only if it already exited, never
+            // block the session loop on a process that may still be running.
+            let _ = connection.child.try_wait();
+            format!(
+                "{error}; additionally, stopping the agent process could not be \
+                 confirmed: {kill_err:#}"
+            )
+        }
     };
     mark_provider_session_failed(runtime_store, snapshot, event_tx, started, message);
 }
@@ -8300,6 +8312,58 @@ mod tests {
         // faked), so it is still running; clean it up so the test does not
         // leak a `sleep 30`.
         let _ = connection.child.kill();
+    }
+
+    /// Whether `pid` is a zombie: exited, but its status never collected.
+    #[cfg(target_os = "linux")]
+    fn is_zombie(pid: u32) -> bool {
+        // `/proc/<pid>/stat` is `pid (comm) state ...`; comm may hold spaces,
+        // so the state is the first field after the last `)`.
+        fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| {
+                let (_, rest) = stat.rsplit_once(')')?;
+                rest.split_whitespace().next().map(|state| state == "Z")
+            })
+            .unwrap_or(false)
+    }
+
+    /// Repeated codex startup failures must not pile up zombies: the loop
+    /// returns and drops a plain `Child` right after this, so the exit status
+    /// has to be collected here or nobody collects it until the daemon exits.
+    /// The session must still read as failed (with `status` left `Running`,
+    /// for `stop_failed_sessions`).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn repeated_codex_startup_failures_leave_no_zombies() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_store, _thread, runtime_store, started) = claude_recovery_fixture(temp.path(), 43995);
+        let mut pids = Vec::new();
+        for attempt in 0..5 {
+            let snapshot = Arc::new(Mutex::new(started.clone()));
+            let (event_tx, _event_rx) = mpsc::channel();
+            let mut connection = spawn_test_provider_connection();
+            pids.push(connection.child.id());
+            end_failed_codex_startup(
+                &runtime_store,
+                &snapshot,
+                &event_tx,
+                &started,
+                &mut connection,
+                format!("the codex app-server rejected initialize ({attempt})"),
+            );
+            let state = snapshot.lock().unwrap();
+            assert_eq!(state.status, ProcessStatus::Running);
+            assert_eq!(state.runtime_state, AgentSessionState::Failed);
+            drop(state);
+            // What the session loop does next: return, dropping the child.
+            drop(connection);
+        }
+        let zombies: Vec<u32> = pids.into_iter().filter(|pid| is_zombie(*pid)).collect();
+        assert!(
+            zombies.is_empty(),
+            "failed codex startups left zombie children: {zombies:?}"
+        );
     }
 
     fn queued_texts(store: &WorkspaceStore, thread_id: i64) -> Vec<String> {
