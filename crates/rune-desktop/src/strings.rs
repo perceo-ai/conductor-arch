@@ -368,8 +368,11 @@ pub mod shortcuts {
     pub const TITLE: &str = "Keyboard shortcuts";
     pub const CLOSE: &str = "Close";
     pub const UNASSIGNED: &str = "No shortcut";
-    /// Joins a command's alternative shortcuts when they are read aloud.
-    pub const OR: &str = " or ";
+    /// A command's alternative shortcuts, read aloud.
+    #[must_use]
+    pub fn alternatives(keys: &[String]) -> String {
+        keys.join(" or ")
+    }
 
     /// `key` is the Alt key as this platform draws it.
     #[must_use]

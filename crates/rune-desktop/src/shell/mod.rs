@@ -5,11 +5,11 @@
 mod confirm;
 mod hints;
 mod keys;
-#[cfg(test)]
-mod overlay_tests;
 pub mod palette;
 pub mod shortcuts;
 pub mod sidebar;
+#[cfg(test)]
+mod tests;
 mod view;
 
 pub use keys::on_key;

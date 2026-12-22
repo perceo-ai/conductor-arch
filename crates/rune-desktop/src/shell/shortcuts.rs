@@ -84,10 +84,12 @@ fn line(app: &AppState, ui: &Ui, command: &Command) -> El {
     let spoken = if keys.is_empty() {
         copy::UNASSIGNED.to_owned()
     } else {
-        keys.iter()
-            .map(rune::KeySequence::label)
-            .collect::<Vec<_>>()
-            .join(copy::OR)
+        copy::alternatives(
+            &keys
+                .iter()
+                .map(rune::KeySequence::label)
+                .collect::<Vec<_>>(),
+        )
     };
     let line = row()
         .key(format!("shortcut-{}", command.id.id()))
