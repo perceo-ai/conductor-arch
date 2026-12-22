@@ -275,9 +275,53 @@ export function Timeline(props: {
    * being replaced by its real one. Both move everything below by some number
    * of pixels, and that number is the difference between the `above` recorded
    * here and the same row's offset afterwards.
+   *
+   * `inner` covers what that misses: growth inside the row itself, above the
+   * line the reader is on — an image loading in an earlier action of an
+   * expanded Agent card. The row's start does not move, but what they were
+   * reading does. Browser scroll anchoring is off on the scroller (it would
+   * repeat the between-row correction), so this does its job for the one row
+   * that needs it: the first element in the row that starts at or below the
+   * top of the viewport, and where it sat relative to the row's top.
    */
-  type ViewAnchor = { id: string; above: number; within: number };
+  type InnerAnchor = { el: Element; at: number };
+  type ViewAnchor = { id: string; above: number; within: number; inner: InnerAnchor | null };
   let viewAnchor: ViewAnchor | null = null;
+  const rowEls = new Map<string, HTMLElement>();
+
+  /** Border box plus margins: what the row observer records for a row. */
+  function outerHeight(el: Element, box = el.getBoundingClientRect().height) {
+    const style = getComputedStyle(el);
+    return box + parseFloat(style.marginTop || "0") + parseFloat(style.marginBottom || "0");
+  }
+
+  /** The first element under `parent` that starts at or below `y` (viewport coordinates). */
+  function firstStartingBelow(parent: Element, y: number): Element | null {
+    for (const child of Array.from(parent.children)) {
+      const r = child.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue; // not laid out
+      if (r.bottom <= y) continue; // wholly above the viewport
+      if (r.top >= y) return child;
+      // Straddles the top edge: look inside it, then at what follows it.
+      const inside = firstStartingBelow(child, y);
+      if (inside) return inside;
+    }
+    return null;
+  }
+
+  function readInnerAnchor(rowEl: HTMLElement): InnerAnchor | null {
+    const y = scrollRef?.getBoundingClientRect().top ?? 0;
+    const el = firstStartingBelow(rowEl, y);
+    return el ? { el, at: el.getBoundingClientRect().top - rowEl.getBoundingClientRect().top } : null;
+  }
+
+  /** How far the inner anchor has moved within its row since it was read. */
+  function innerShift(anchor: ViewAnchor): number {
+    const rowEl = rowEls.get(anchor.id);
+    const inner = anchor.inner;
+    if (!rowEl || !inner || !inner.el.isConnected || !rowEl.contains(inner.el)) return 0;
+    return inner.el.getBoundingClientRect().top - rowEl.getBoundingClientRect().top - inner.at;
+  }
 
   function readViewAnchor(): ViewAnchor | null {
     const el = scrollRef;
@@ -286,7 +330,23 @@ export function Timeline(props: {
     const off = offsets();
     const index = rowAt(off, top);
     const row = items()[index];
-    return row ? { id: row.id, above: off[index], within: top - off[index] } : null;
+    if (!row) return null;
+    const rowEl = rowEls.get(row.id);
+    let inner = rowEl ? readInnerAnchor(rowEl) : null;
+    // The row has changed size and the row observer has not caught up (a
+    // frame can run before it). Re-reading now would take the growth as the
+    // starting point and the correction would come out zero: keep the old
+    // reading until the observer has applied it.
+    const previous = viewAnchor;
+    if (
+      rowEl &&
+      previous?.id === row.id &&
+      previous.inner?.el.isConnected &&
+      Math.abs(outerHeight(rowEl) - heights().get(row)) >= 0.5
+    ) {
+      inner = previous.inner;
+    }
+    return { id: row.id, above: off[index], within: top - off[index], inner };
   }
 
   /**
@@ -307,7 +367,8 @@ export function Timeline(props: {
     // withdrawn): leave the scroll alone rather than guess.
     if (index < 0) return;
     const above = offsets()[index];
-    const shift = above - anchor.above;
+    const within = innerShift(anchor);
+    const shift = above - anchor.above + within;
     if (shift !== 0) {
       // Instant: the scroller is smooth, so `scrollTop +=` would animate, and a
       // measurement landing mid-animation would replace the unfinished move
@@ -315,7 +376,8 @@ export function Timeline(props: {
       scrollToInstant(el.scrollTop + shift);
       lastScrollTop = el.scrollTop;
     }
-    viewAnchor = { id: anchor.id, above, within: anchor.within };
+    const inner = anchor.inner && { el: anchor.inner.el, at: anchor.inner.at + within };
+    viewAnchor = { id: anchor.id, above, within: anchor.within, inner };
   }
 
   /** The row at the top of the viewport and how far into it the view starts. */
@@ -495,9 +557,7 @@ export function Timeline(props: {
           for (const entry of entries ?? []) {
             const row = rowOf.get(entry.target);
             if (!row || !entry.target.isConnected) continue;
-            const style = getComputedStyle(entry.target);
-            const box = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.getBoundingClientRect().height;
-            const height = box + parseFloat(style.marginTop || "0") + parseFloat(style.marginBottom || "0");
+            const height = outerHeight(entry.target, entry.borderBoxSize?.[0]?.blockSize);
             if (h.set(row, height)) changed = true;
           }
           if (!changed) return;
@@ -521,10 +581,14 @@ export function Timeline(props: {
   function rowRef(row: ArchcarProjectionItem) {
     return (el: HTMLElement) => {
       rowOf.set(el, row);
+      rowEls.set(row.id, el);
       if (knownIds.has(row.id)) el.setAttribute("data-row-settled", "");
       else knownIds.add(row.id);
       rowObserver?.observe(el);
-      onCleanup(() => rowObserver?.unobserve(el));
+      onCleanup(() => {
+        rowObserver?.unobserve(el);
+        if (rowEls.get(row.id) === el) rowEls.delete(row.id);
+      });
     };
   }
 

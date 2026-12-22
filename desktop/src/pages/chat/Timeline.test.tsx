@@ -1259,6 +1259,86 @@ describe("scrolling by hand", () => {
     expect(scrollTo).toHaveBeenCalledWith({ top: expected, behavior: "instant" });
   });
 
+  it("keeps the reader's line still when content above it grows inside the same row", async () => {
+    // Browser scroll anchoring is off on the scroller, so nothing else covers
+    // this: an image loading in an earlier action of an expanded Agent card,
+    // while the reader is further down the same card. The row's start does
+    // not move, so the between-row correction comes out zero — what they were
+    // reading still moves down, and has to be taken back out.
+    const observed = stubResizeObserver();
+    items = Array.from({ length: 60 }, (_, i) =>
+      projectionItem(
+        i === 20
+          ? { id: "m20", render_class: "assistant_chat", body: "first\n\nsecond\n\nthird" }
+          : { id: `m${i}`, render_class: "user_chat", body: `message ${i}` },
+      ),
+    );
+    setProjectionTotal(60);
+    const el = mount(325).querySelector<HTMLElement>(".chat-timeline-scroll")!;
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const scrollTo = vi.fn((opts: ScrollToOptions) => {
+      el.scrollTop = opts.top ?? el.scrollTop;
+    });
+    el.scrollTo = scrollTo as unknown as typeof el.scrollTo;
+
+    // Lay the content out as a browser would, in content coordinates: rows
+    // above m20 at their 60px estimates, m20 at 1200 holding three
+    // paragraphs. The scroller's top edge is at 0, so an element's rect is
+    // its content position less `scrollTop`.
+    const ROW_TOP = 20 * estimateRowHeight(items[0]);
+    const paras = { first: 60, second: 60, third: 80 };
+    const at = (top: number, height: number) => new DOMRect(0, top - el.scrollTop, 100, height);
+    const rect = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        if (this.matches("[data-virtual-top], [data-row-id='m0']")) return at(0, 0);
+        const row = el.querySelector("[data-row-id='m20']");
+        if (!row || !row.contains(this)) return new DOMRect(0, 0, 0, 0);
+        const [p1, p2, p3] = Array.from(row.querySelectorAll("p"));
+        if (this === p1) return at(ROW_TOP, paras.first);
+        if (this === p2) return at(ROW_TOP + paras.first, paras.second);
+        if (this === p3) return at(ROW_TOP + paras.first + paras.second, paras.third);
+        return at(ROW_TOP, paras.first + paras.second + paras.third);
+      });
+    onTestFinished(() => rect.mockRestore());
+    const grow = async () => {
+      const row = el.querySelector<HTMLElement>("[data-row-id='m20']")!;
+      (observed[1].callback as unknown as (entries: unknown[]) => void)([
+        { target: row, borderBoxSize: [{ blockSize: paras.first + paras.second + paras.third }] },
+      ]);
+      await frame();
+    };
+
+    // The reader is 100px into m20, partway through its second paragraph.
+    setScrollMetrics(el, { scrollTop: ROW_TOP + 100, clientHeight: 300, scrollHeight: 5000 });
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+    expect(el.querySelectorAll("[data-row-id='m20'] p")).toHaveLength(3);
+    // m20's first real measurement: nothing inside it moved.
+    await grow();
+    expect(el.scrollTop).toBe(ROW_TOP + 100);
+    scrollTo.mockClear();
+
+    // The first paragraph — above the reader, inside the same row — grows.
+    // A frame can run before the row observer reports it (the reader is
+    // scrolling); that must not take the grown layout as its starting point.
+    paras.first += 120;
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
+    await grow();
+
+    // The text under the reader moved down by exactly that, so the view does.
+    expect(el.scrollTop).toBe(ROW_TOP + 100 + 120);
+    expect(scrollTo).toHaveBeenCalledWith({ top: ROW_TOP + 100 + 120, behavior: "instant" });
+    scrollTo.mockClear();
+
+    // Growth below the reader's line moves nothing they can see: no correction.
+    paras.third += 100;
+    await grow();
+    expect(el.scrollTop).toBe(ROW_TOP + 100 + 120);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
   it("still follows a growing turn when the reader is at the bottom", async () => {
     const { el, scrollTo } = await mountScrolled();
     setScrollMetrics(el, { scrollTop: 2000, clientHeight: 300, scrollHeight: 2300 });
