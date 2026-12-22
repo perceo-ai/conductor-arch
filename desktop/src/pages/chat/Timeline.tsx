@@ -299,7 +299,10 @@ export function Timeline(props: { threadId: number; workspace: string }) {
     const above = offsets()[index];
     const shift = above - anchor.above;
     if (shift !== 0) {
-      el.scrollTop += shift;
+      // Instant: the scroller is smooth, so `scrollTop +=` would animate, and a
+      // measurement landing mid-animation would replace the unfinished move
+      // and lose part of the correction.
+      scrollToInstant(el.scrollTop + shift);
       lastScrollTop = el.scrollTop;
     }
     viewAnchor = { id: anchor.id, above, within: anchor.within };

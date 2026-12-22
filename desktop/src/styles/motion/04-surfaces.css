@@ -294,6 +294,10 @@ select {
 
 .chat-timeline-scroll {
     scroll-behavior: smooth;
+    /* Timeline keeps the reader's row still itself when rows above change
+       height. Native scroll anchoring would apply the same shift first, and
+       the view would move by twice the growth. */
+    overflow-anchor: none;
 }
 
 /* Right-panel tab content swapping. Fade only — sliding a panel that can hold a
