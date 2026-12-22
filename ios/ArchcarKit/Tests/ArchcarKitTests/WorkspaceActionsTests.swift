@@ -178,3 +178,46 @@ private func store(_ daemon: MockDaemon) async throws -> (DaemonSession, Workspa
     await session.disconnect()
     await daemon.stop()
 }
+
+private let inventoryWithArchived = """
+{"type":"inventory_snapshot","repositories":[{"id":1,"name":"demo","root_path":"/r",\
+"default_branch":"main","remote_name":"origin","active_workspaces":1,"total_workspaces":2}],\
+"workspaces":[{"id":7,"name":"fix-auth","repository_name":"demo","path":"/p","branch":"b",\
+"base_ref":"main","status":"active","open_todos":0,"active_sessions":0,"run_running":false,\
+"changed_files":0,"diff_additions":0,"diff_deletions":0,"updated_at":"2"},\
+{"id":9,"name":"old-spike","repository_name":"demo","path":"/p","branch":"b","base_ref":"main",\
+"status":"archived","open_todos":0,"active_sessions":0,"run_running":false,"changed_files":0,\
+"diff_additions":0,"diff_deletions":0,"updated_at":"3"},\
+{"id":10,"name":"old-orphan","repository_name":"gone","path":"/p","branch":"b","base_ref":"main",\
+"status":"archived","open_todos":0,"active_sessions":0,"run_running":false,"changed_files":0,\
+"diff_additions":0,"diff_deletions":0,"updated_at":"1"}],\
+"chat_threads":{"fix-auth":[{"id":1,"provider":"claude","title":"live","status":"idle","updated_at":"2"}],\
+"old-spike":[{"id":2,"provider":"claude","title":"stale","status":"idle","updated_at":"3"}]}}
+"""
+
+/// The daemon's inventory snapshot carries archived workspaces too (the
+/// desktop's Archived view needs them); like the desktop sidebar, the phone's
+/// lists must show only active ones.
+@MainActor
+@Test func listsHideArchivedWorkspacesAndTheirChats() async throws {
+    let daemon = try await MockDaemon()
+    await daemon.respond { line in
+        guard let id = replyID(line), requestType(line) == "get_inventory_snapshot" else { return nil }
+        return #"{"id":"\#(id)","payload":\#(inventoryWithArchived)}"#
+    }
+    let session = DaemonSession(address: await daemon.address, token: "t")
+    try await session.connect()
+    let workspaces = WorkspacesStore(session: session)
+    await workspaces.refresh()
+
+    #expect(workspaces.activeWorkspaces.map(\.name) == ["fix-auth"])
+    #expect(workspaces.groups.first?.workspaces.map(\.name) == ["fix-auth"])
+    #expect(workspaces.orphanedWorkspaces.isEmpty)
+    #expect(workspaces.activeChatThreads.keys.sorted() == ["fix-auth"])
+    // The full list stays, so a tapped notification for an archived
+    // workspace's chat can still resolve.
+    #expect(workspaces.workspaces.count == 3)
+
+    await session.disconnect()
+    await daemon.stop()
+}
