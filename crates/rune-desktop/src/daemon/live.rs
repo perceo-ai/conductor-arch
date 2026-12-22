@@ -8,20 +8,23 @@ use archductor_core::archcar::client::ArchcarClient;
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
 use archductor_core::paths::AppPaths;
 
+use super::identity::DaemonId;
 use super::transport::{DaemonError, Transport};
 use crate::strings;
 
 pub struct LiveTransport {
     client: ArchcarClient,
+    id: DaemonId,
 }
 
 impl LiveTransport {
     /// The daemon the CLI and the Electron app would talk to right now.
     #[must_use]
     pub fn from_env() -> Self {
-        Self {
-            client: ArchcarClient::from_paths(&AppPaths::from_env()),
-        }
+        let paths = AppPaths::from_env();
+        let client = ArchcarClient::from_paths(&paths);
+        let id = DaemonId::of(&client, &paths);
+        Self { client, id }
     }
 }
 
@@ -44,5 +47,9 @@ impl Transport for LiveTransport {
         } else {
             strings::connection::THIS_MACHINE.to_owned()
         }
+    }
+
+    fn id(&self) -> DaemonId {
+        self.id.clone()
     }
 }

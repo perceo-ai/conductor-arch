@@ -5,6 +5,8 @@ use std::sync::mpsc::Receiver;
 
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
 
+use super::identity::DaemonId;
+
 /// Why a daemon call did not produce the answer asked for.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DaemonError {
@@ -36,6 +38,9 @@ pub trait Transport: Send + Sync + 'static {
 
     /// What to call this daemon in the UI: "This machine" or its address.
     fn label(&self) -> String;
+
+    /// Which daemon this is, for anything remembered per daemon.
+    fn id(&self) -> DaemonId;
 }
 
 /// Unwrap the one response variant a request is answered with.

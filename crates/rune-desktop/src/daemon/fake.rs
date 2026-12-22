@@ -19,6 +19,7 @@ use archductor_core::archcar::protocol::{
 };
 use archductor_core::archductors::Archductor;
 
+use super::identity::DaemonId;
 use super::transport::{DaemonError, Transport};
 
 type Responder = Box<dyn Fn(&ArchcarRequest) -> Option<ArchcarResponse> + Send>;
@@ -38,6 +39,7 @@ struct Inner {
     requests: Vec<ArchcarRequest>,
     subscribers: Vec<Sender<ArchcarEvent>>,
     unreachable: Option<String>,
+    id: DaemonId,
 }
 
 /// Cheap to clone; clones share one daemon.
@@ -98,6 +100,11 @@ impl FakeDaemon {
         self.lock().unreachable = reason.map(str::to_owned);
     }
 
+    /// Pose as another daemon. A fake is the local one until told otherwise.
+    pub fn set_id(&self, id: DaemonId) {
+        self.lock().id = id;
+    }
+
     /// Every request received so far, oldest first.
     #[must_use]
     pub fn requests(&self) -> Vec<ArchcarRequest> {
@@ -155,5 +162,9 @@ impl Transport for FakeDaemon {
 
     fn label(&self) -> String {
         crate::strings::connection::THIS_MACHINE.to_owned()
+    }
+
+    fn id(&self) -> DaemonId {
+        self.lock().id.clone()
     }
 }

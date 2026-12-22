@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use rune::{AppHandle, Tx};
 
+use super::identity::DaemonId;
 use super::transport::{DaemonError, Transport};
 use crate::state::AppState;
 
@@ -44,6 +45,12 @@ impl Daemon {
     #[must_use]
     pub fn label(&self) -> String {
         self.transport.label()
+    }
+
+    /// Which daemon this is. Key anything remembered per daemon by it.
+    #[must_use]
+    pub fn id(&self) -> DaemonId {
+        self.transport.id()
     }
 
     pub(super) fn transport(&self) -> Arc<dyn Transport> {
