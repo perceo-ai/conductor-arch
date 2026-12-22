@@ -1815,11 +1815,17 @@ impl WorkspaceStore {
         run_auto_setup: bool,
     ) -> Result<()> {
         if !workspace_worktree_ready(&workspace.path, &workspace.branch) {
+            // `--no-track`: a base of `origin/main` would otherwise make the
+            // new branch track `origin/main` (git's autoSetupMerge), so it
+            // would look published, and `git pull`/`git push` in the
+            // workspace would aim at the base branch. Publishing sets the
+            // real upstream.
             git_dynamic(
                 &repository.root_path,
                 &[
                     "worktree",
                     "add",
+                    "--no-track",
                     "-b",
                     workspace.branch.as_str(),
                     workspace.path.to_string_lossy().as_ref(),
@@ -16328,6 +16334,8 @@ pub(crate) mod tests {
         assert_eq!(head_of(&workspace.path), fixture.fresh_head);
         assert!(workspace.path.join("FRESH.md").exists());
         assert_eq!(store.creation_base_warning(workspace.id).unwrap(), None);
+        // Starting from origin/main does not make the new branch track it.
+        assert!(!store.branch_push_state("berlin").unwrap().has_upstream);
         // The user's local main is not moved.
         assert_eq!(
             git_output(&fixture.repo, ["rev-parse", "refs/heads/main"]).trim(),
