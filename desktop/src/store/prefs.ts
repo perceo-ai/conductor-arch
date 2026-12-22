@@ -17,6 +17,24 @@ function presetKey(realm: string, workspace: string): string {
   return `${realm}:${workspace}`;
 }
 
+/**
+ * nav's UNASSIGNED_REALM, as a literal for the same no-store-imports reason as
+ * presetKey. A pick recorded under it is provisional: startup either corrects
+ * it to the real realm in this session (migratePresetRealm) or a declared
+ * switch leaves it behind. So it is never persisted, like the in-memory draft
+ * stashes. Persisted, a leftover would be re-homed by the *next* launch's
+ * correction into whichever daemon is active then, overwriting that daemon's
+ * own choice for a workspace of the same name.
+ */
+const PROVISIONAL_REALM = "__unassigned__";
+const PROVISIONAL_PREFIX = `${PROVISIONAL_REALM}:`;
+
+function withoutProvisional(presets: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(presets).filter(([key]) => !key.startsWith(PROVISIONAL_PREFIX)),
+  );
+}
+
 export type ThemeMode = "dark" | "light";
 export type Accent = "amber" | "blue" | "green" | "rose";
 export type Density = "cozy" | "compact" | "comfortable";
@@ -84,7 +102,7 @@ function persistedPrefs(prefs: Prefs) {
     sidebarCollapsed: prefs.sidebarCollapsed,
     keybindings: prefs.keybindings,
     pinnedWorkspaces: prefs.pinnedWorkspaces,
-    presetByWorkspace: prefs.presetByWorkspace,
+    presetByWorkspace: withoutProvisional(prefs.presetByWorkspace),
     turnSound: prefs.turnSound,
     turnSoundSuppressWhenViewing: prefs.turnSoundSuppressWhenViewing,
   };
@@ -113,7 +131,9 @@ function load(): Prefs {
       ...DEFAULTS,
       ...parsed,
     };
-    merged.presetByWorkspace = migratePresetByWorkspace(merged.presetByWorkspace);
+    // Dropping provisional keys on read too covers anything an older build
+    // wrote before they stopped being persisted.
+    merged.presetByWorkspace = withoutProvisional(migratePresetByWorkspace(merged.presetByWorkspace));
     // Drop only the stale model/provider if the model list changed between
     // versions; keep appearance prefs intact.
     if (!MODELS[merged.defaultProvider]?.includes(merged.defaultModel)) {
