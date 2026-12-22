@@ -269,9 +269,14 @@ force-removed and the discarded-change count is printed — then drops the recor
 and errors if the directory survives. The row reads `deleting` while files go,
 so a failed record drop never leaves it claiming a worktree that is gone. It
 stops the workspace's sessions first (a killed Claude session never restarts)
-and refuses, naming pids, while any other process works inside the tree.
-`--delete-branch` stays opt-in. On the wire, `delete_workspace` removes files
-only with `remove_worktree: true`; older clients' record-only deletes stay safe.
+and refuses, naming pids, while any other process works inside the tree. The
+local branch goes with it by default (`--keep-branch`, or `delete_branch: false`
+on the wire, keeps it); the desktop app no longer asks. The daemon answers as
+soon as the row is marked `deleting` — which hides it from every listing — and
+runs the session stop, worktree removal, and branch delete on a worker, so a
+multi-gigabyte worktree no longer holds the UI. A delete that removes nothing
+puts the row back. On the wire, `delete_workspace` removes files only with
+`remove_worktree: true`; older clients' record-only deletes stay safe.
 
 The "removed" worktrees that came back were recreated by agents archive never
 stopped — the stale-PID bug fixed in the section below.
