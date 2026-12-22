@@ -27,7 +27,7 @@ use archductor_core::settings::{
 };
 use archductor_core::workspace::{
     CreateWorkspace, LinkedDirectory, LocalChatHistoryMessage, LocalChatHistorySummary,
-    ProcessRecord, ProcessStatus, SessionHarnessOptions, SessionKind, SessionLaunch,
+    ProcessRecord, ProcessStatus, SessionHarnessOptions, SessionKind, SessionLaunch, Workspace,
     WorkspaceStore, WorkspaceTimelineEvent,
 };
 use archductor_core::workspace_intel::TaskUpdate;
@@ -3117,6 +3117,7 @@ fn run_cli() -> Result<()> {
                         workspace.branch,
                         workspace.base_ref
                     );
+                    print_creation_base_warning(&store, &workspace);
                 }
                 WorkspaceCommand::List { active } => {
                     for workspace in store.list()? {
@@ -3217,6 +3218,7 @@ fn run_cli() -> Result<()> {
                         workspace.path.display(),
                         workspace.branch
                     );
+                    print_creation_base_warning(&store, &workspace);
                 }
                 WorkspaceCommand::LinkDir { workspace, target } => {
                     let link = store.link_workspace_directory(&workspace, &target)?;
@@ -5395,7 +5397,12 @@ fn print_archcar_response(response: ArchcarResponse) {
         } => {
             println!("chat_paste_saved path={relative_path} label={label}")
         }
-        ArchcarResponse::WorkspaceCreated { name } => println!("workspace_created {name}"),
+        ArchcarResponse::WorkspaceCreated { name, warning } => {
+            println!("workspace_created {name}");
+            if let Some(warning) = warning {
+                eprintln!("warning: {warning}");
+            }
+        }
         ArchcarResponse::WorkspaceUpdated { name } => println!("workspace_updated {name}"),
         ArchcarResponse::WorkspaceRemoved { name } => println!("workspace_removed {name}"),
         ArchcarResponse::ReviewCommentAdded { comment } => {
@@ -8796,6 +8803,14 @@ fn session_record_matches_kind(
     kind: SessionKind,
 ) -> Result<bool> {
     Ok(session_kind_from_process_record(store, record)? == kind)
+}
+
+/// Tell the user when a new workspace started from a base that could not be
+/// refreshed from its remote. Stderr, so scripted stdout stays parseable.
+fn print_creation_base_warning(store: &WorkspaceStore, workspace: &Workspace) {
+    if let Ok(Some(warning)) = store.creation_base_warning(workspace.id) {
+        eprintln!("warning: {warning}");
+    }
 }
 
 fn session_kind_from_process_record(

@@ -16,6 +16,7 @@ import { workspacesStore } from "./workspaces";
 import { threadsStore } from "./threads";
 import { intelStore } from "./intel";
 import { attentionStore } from "./attention";
+import { gitRevisionStore } from "./gitRevision";
 import { daemonChangedSince, daemonEpoch } from "./daemonEpoch";
 import { noteTurnCompleted, observeChatGeneration } from "./turnSound";
 
@@ -116,10 +117,11 @@ async function refreshThreadSnapshot(threadId: number) {
  * work; the daemon still processes the full projection before selecting the
  * tail.
  *
- * Matching `TIMELINE_WINDOW_SIZE` is what keeps the two honest: the client
- * never mounts more rows than it fetched, and scrolling back past them asks
- * for more (`expandThreadProjection`) rather than silently showing a short
- * history as the whole one.
+ * `TIMELINE_WINDOW_SIZE` is what the timeline can show: with a virtualized
+ * column every fetched row is reachable by scrolling, so this request is the
+ * only thing that bounds how far back a reader can go. Scrolling back past it
+ * asks for more (`expandThreadProjection`) rather than silently showing a
+ * short history as the whole one.
  */
 let projectionLimits = new Map<number, number>();
 
@@ -485,11 +487,21 @@ export function applyEvent(event: ArchcarEvent) {
       break;
     }
 
+    case "workspace_git_changed": {
+      // Only surfaces mounted for this workspace re-read; the sidebar's
+      // counts arrive as `inventory_changed`, and only when they moved.
+      gitRevisionStore.bump((event as { workspace: string }).workspace);
+      break;
+    }
+
     case "inventory_changed": {
       const e = event as { scope: string; workspace?: string };
       if (e.scope === "repositories") {
         requestInventoryRefresh();
       } else if (e.workspace) {
+        // A commit, a run script, a renamed branch: anything the daemon did to
+        // a workspace can move what its Changes panel shows.
+        gitRevisionStore.bump(e.workspace);
         requestWorkspaceRefresh(e.workspace);
       } else {
         requestInventoryRefresh();

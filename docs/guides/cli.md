@@ -167,7 +167,7 @@ paths resolve on the daemon's filesystem.
 ## Workspaces
 
 ```bash
-archductor workspace create my-app --name fix-auth --branch fix/auth --base main
+archductor workspace create my-app --name fix-auth --branch fix/auth --base main   # fetches, branches from origin/main
 archductor workspace create my-app --from-issue 431
 archductor workspace create my-app --from-pr 512
 archductor workspace create my-app --from-linear PER-88      # needs LINEAR_API_KEY

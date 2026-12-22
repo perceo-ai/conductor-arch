@@ -340,34 +340,45 @@ describe("Timeline", () => {
     expect(forkable()).toEqual([false, true]);
   });
 
-  it("mounts only the newest rows and reveals the rest on demand", () => {
+  it("mounts a viewport of rows and a spacer for the rest, with nothing withheld", () => {
+    // Every fetched row is reachable by scrolling, so the reveal control is
+    // not what stands between the reader and these rows — only the DOM is
+    // windowed, and the spacer holds the scroll height the rest would occupy.
     items = Array.from({ length: 400 }, (_, i) =>
       projectionItem({ id: `m${i}`, body: `message ${i}` }),
     );
+    setProjectionTotal(400);
 
     const el = mount();
     const rows = () => [...el.querySelectorAll(".chat-agent-text")].map((r) => r.textContent!.trim());
 
-    expect(rows()).toHaveLength(150);
+    expect(rows().length).toBeGreaterThan(0);
+    expect(rows().length).toBeLessThan(150);
     // The window holds the end of the thread, which is what the reader is on.
     expect(rows().at(-1)).toBe("message 399");
-    expect(rows()[0]).toBe("message 250");
 
-    const reveal = el.querySelector<HTMLButtonElement>(".chat-timeline-reveal-older");
-    expect(reveal?.textContent).toContain("250");
-
-    reveal!.click();
-    expect(rows()).toHaveLength(300);
-    expect(rows()[0]).toBe("message 100");
+    const spacer = el.querySelector<HTMLElement>("[data-virtual-top]");
+    expect(spacer).toBeTruthy();
+    expect(parseFloat(spacer!.style.height)).toBeGreaterThan(0);
+    expect(el.querySelector(".chat-timeline-reveal-older")).toBeNull();
   });
 
-  it("drops the reveal control once the whole thread is mounted", () => {
+  it("does not replay the arrival animation for rows that were already there", () => {
+    items = Array.from({ length: 5 }, (_, i) => projectionItem({ id: `m${i}`, body: `message ${i}` }));
+    const el = mount();
+    const turns = [...el.querySelectorAll(".chat-agent-turn")];
+    expect(turns).toHaveLength(5);
+    expect(turns.every((t) => t.hasAttribute("data-row-settled"))).toBe(true);
+  });
+
+  it("mounts a short thread whole, with no reveal control", () => {
     items = Array.from({ length: 20 }, (_, i) =>
       projectionItem({ id: `m${i}`, body: `message ${i}` }),
     );
     const el = mount();
     expect(el.querySelectorAll(".chat-agent-text")).toHaveLength(20);
     expect(el.querySelector(".chat-timeline-reveal-older")).toBeNull();
+    expect(el.querySelector("[data-virtual-top]")).toBeNull();
   });
 
   it("nests a subagent's rows inside its Agent card, open from the start", () => {
@@ -842,16 +853,16 @@ describe("Timeline window against the daemon's", () => {
     expect(expandThreadProjection).toHaveBeenCalledWith(1);
   });
 
-  it("does not ask the daemon while unmounted rows are already here", () => {
-    // 400 fetched, 150 mounted: revealing is a local window change, and a pull
-    // here would re-read the thread for rows the renderer already holds.
+  it("offers no reveal control while every fetched row is scrollable", () => {
+    // 400 fetched of 400: the rows outside the mounted window are reachable by
+    // scrolling, so there is nothing to reveal and nothing to ask the daemon.
     items = Array.from({ length: 400 }, (_, i) =>
       projectionItem({ id: `m${i}`, body: `message ${i}` }),
     );
     setProjectionTotal(400);
 
     const el = mount();
-    el.querySelector<HTMLButtonElement>(".chat-timeline-reveal-older")!.click();
+    expect(el.querySelector(".chat-timeline-reveal-older")).toBeNull();
     expect(expandThreadProjection).not.toHaveBeenCalled();
   });
 
