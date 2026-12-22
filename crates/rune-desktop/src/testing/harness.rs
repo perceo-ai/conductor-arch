@@ -9,6 +9,7 @@ use super::tree::Node;
 use super::{fixtures, snapshot};
 use crate::app::{self, Launch};
 use crate::daemon::fake::FakeDaemon;
+use crate::settings::PrefsStore;
 use crate::state::{AppState, Route};
 use crate::theme::size;
 use crate::update::{Msg, update};
@@ -23,6 +24,7 @@ pub struct HarnessBuilder {
     dark: bool,
     scale: f32,
     route: Option<Route>,
+    prefs: Option<PrefsStore>,
 }
 
 impl HarnessBuilder {
@@ -61,10 +63,22 @@ impl HarnessBuilder {
         self
     }
 
+    /// Keep preferences in this store instead of nowhere: for tests of what
+    /// survives a restart. Point it at a scratch file, never the real one.
+    #[must_use]
+    pub fn prefs(mut self, store: PrefsStore) -> Self {
+        self.prefs = Some(store);
+        self
+    }
+
     /// Start the app and let it load.
     #[must_use]
     pub fn start(self) -> Harness {
-        let app = app::build(Launch::fake(&self.daemon));
+        let mut launch = Launch::fake(&self.daemon);
+        if let Some(store) = self.prefs {
+            launch.prefs = store;
+        }
+        let app = app::build(launch);
         let mut runtime = app.headless_runtime(self.size, Env::new(self.dark, self.scale));
         snapshot::prepare(&mut runtime);
         let mut harness = Harness {
@@ -101,6 +115,7 @@ impl Harness {
             dark: true,
             scale: 1.0,
             route: None,
+            prefs: None,
         }
     }
 
@@ -130,6 +145,13 @@ impl Harness {
     pub fn change(&mut self, change: impl FnOnce(&mut AppState)) {
         self.runtime
             .update(|state: &mut AppState, _: &mut Tx| change(state));
+        self.settle();
+    }
+
+    /// Change state with the transaction a handler would get: for code that
+    /// moves focus, scrolls or replaces the keymap.
+    pub fn change_tx(&mut self, change: impl FnOnce(&mut AppState, &mut Tx)) {
+        self.runtime.update(change);
         self.settle();
     }
 

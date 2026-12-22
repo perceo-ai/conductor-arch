@@ -1,7 +1,14 @@
 //! The window frame: sidebar on the left, the current screen on the right,
-//! the toolbar above it, and the app-wide keys.
+//! the toolbar above it, and the overlays any screen can raise: the command
+//! palette, the shortcut list, shortcut hints and confirmations.
 
+mod confirm;
+mod hints;
 mod keys;
+#[cfg(test)]
+mod overlay_tests;
+pub mod palette;
+pub mod shortcuts;
 pub mod sidebar;
 mod view;
 

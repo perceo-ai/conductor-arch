@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use archductor_core::paths::AppPaths;
 use serde::{Deserialize, Serialize};
 
+use super::KeymapOverrides;
 use crate::theme::size;
 
 /// Bump when a field changes meaning, and migrate in [`DevicePrefs::migrate`].
@@ -26,6 +27,8 @@ pub struct DevicePrefs {
     pub pinned_workspaces: BTreeSet<String>,
     /// Sidebar sections the person folded shut, by section key.
     pub collapsed_sections: BTreeSet<String>,
+    /// Keyboard shortcuts the person changed from the defaults.
+    pub keymap: KeymapOverrides,
 }
 
 impl Default for DevicePrefs {
@@ -36,6 +39,7 @@ impl Default for DevicePrefs {
             sidebar_open: true,
             pinned_workspaces: BTreeSet::new(),
             collapsed_sections: BTreeSet::new(),
+            keymap: KeymapOverrides::default(),
         }
     }
 }

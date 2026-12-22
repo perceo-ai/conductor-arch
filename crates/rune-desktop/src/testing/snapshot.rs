@@ -43,6 +43,14 @@ pub(super) fn paint(runtime: &mut Runtime<AppState>) -> (Vec<u8>, (u32, u32)) {
     )
     .srgb_blend(true)
     .fade_stops(runtime.fade_stops());
+    // Scrolled and clipped content is placed through these; without them a
+    // long list inside a dialog paints past the dialog's edge.
+    let nodes = runtime.spatial_nodes();
+    let scene = if nodes.is_empty() {
+        scene
+    } else {
+        scene.spatial_nodes(nodes)
+    };
     painter
         .paint(&scene, &mut Target::new(&mut pixels, size.0, size.1))
         .expect("the CPU painter cannot draw this frame; avoid blur and shader effects");

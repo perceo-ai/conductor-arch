@@ -4,13 +4,13 @@
 use rune::{Cx, El, row};
 use rune_kit::shell::{SplitView, Toolbar};
 
-use super::sidebar;
-use crate::screens;
+use super::{confirm, hints, palette, shortcuts, sidebar};
 use crate::state::AppState;
 use crate::strings;
 use crate::theme::{size, space};
 use crate::ui::{self, Ui, icons};
 use crate::update::{Msg, send};
+use crate::{commands, screens};
 
 pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     let mut ui = Ui::new(app.appearance.theme(cx.system_dark()));
@@ -29,7 +29,11 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .main_min_width(size::CONTENT_MIN)
         .reduced_motion(cx.is_reduced_motion())
         .build(&ui.kit);
-    rune_kit::root(frame, ui.overlays)
+    hints::view(app, &mut ui);
+    palette::view(app, &mut ui);
+    shortcuts::view(app, &mut ui);
+    confirm::view(app, &mut ui);
+    commands::attach(rune_kit::root(frame, ui.overlays))
 }
 
 fn toolbar(app: &AppState, ui: &Ui) -> Toolbar {

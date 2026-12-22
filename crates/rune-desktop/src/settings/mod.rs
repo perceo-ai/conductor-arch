@@ -8,6 +8,8 @@
 
 mod appearance;
 mod device;
+mod keymap;
 
 pub use appearance::Appearance;
 pub use device::{DevicePrefs, PREFS_VERSION, PrefsError, PrefsStore};
+pub use keymap::KeymapOverrides;

@@ -16,7 +16,7 @@ use crate::state::{AppState, Route};
 use crate::testing::fixtures;
 use crate::theme::{self, size};
 use crate::update::{Msg, save_prefs, update};
-use crate::{shell, strings};
+use crate::{commands, shell, strings};
 
 /// What the app runs against.
 pub struct Launch {
@@ -79,7 +79,14 @@ pub fn build(launch: Launch) -> App<AppState> {
         on_key: Some(shell::on_key),
         ..AppSpec::without_init(strings::APP_NAME, size::WINDOW_DEFAULT, shell::view)
     };
-    let app = App::new(spec)
+    // Read ahead of the state, which reads them again: the keymap and the
+    // menu bar are fixed on the app before any state exists.
+    let keys = launch.prefs.clone().load().0.keymap;
+    let app = commands::menu::items(&keys)
+        .into_iter()
+        .fold(App::new(spec), App::menu_item)
+        .keymap(commands::keymap::build(&keys))
+        .modifier_keys()
         .chrome(Chrome {
             full_size_content: true,
             traffic_lights: Some(size::TRAFFIC_LIGHTS),

@@ -5,12 +5,15 @@
 //! - [`state`] is the one state tree and [`update`] the one place it changes.
 //! - [`daemon`] is the only way to talk to archcar.
 //! - [`screens`] holds one folder per screen, listed once in its registry.
-//! - [`shell`] is the window frame: the sidebar, the toolbar, the keys.
+//! - [`shell`] is the window frame: the sidebar, the toolbar, the palette.
+//! - [`commands`] is everything the keyboard, the palette and the menu bar
+//!   can ask for, declared once.
 //! - [`ui`] holds shared components, [`theme`] every design token and
 //!   [`strings`] every word a person reads.
 //! - [`testing`] renders all of it without a window or a daemon.
 
 pub mod app;
+pub mod commands;
 pub mod daemon;
 pub mod domain;
 pub mod screens;
