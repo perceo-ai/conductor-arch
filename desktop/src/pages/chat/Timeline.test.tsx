@@ -1259,12 +1259,17 @@ describe("scrolling by hand", () => {
     expect(scrollTo).toHaveBeenCalledWith({ top: expected, behavior: "instant" });
   });
 
-  it("keeps the reader's line still when content above it grows inside the same row", async () => {
-    // Browser scroll anchoring is off on the scroller, so nothing else covers
-    // this: an image loading in an earlier action of an expanded Agent card,
-    // while the reader is further down the same card. The row's start does
-    // not move, so the between-row correction comes out zero — what they were
-    // reading still moves down, and has to be taken back out.
+  /**
+   * Mounts a thread whose row m20 holds three paragraphs, lays it out as a
+   * browser would, and puts the reader `readAt` px into m20.
+   *
+   * Content coordinates: rows above m20 at their 60px estimates, so m20 starts
+   * at 1200. The scroller's top edge is at 0, so a rect is its content
+   * position less `scrollTop`. With `measureText`, ranges are measured too
+   * (jsdom measures none): a paragraph's text sits where the paragraph does,
+   * so the reader's line can land in a text node rather than an element.
+   */
+  async function mountReadingRow(threadId: number, readAt: number, measureText = false) {
     const observed = stubResizeObserver();
     items = Array.from({ length: 60 }, (_, i) =>
       projectionItem(
@@ -1274,17 +1279,14 @@ describe("scrolling by hand", () => {
       ),
     );
     setProjectionTotal(60);
-    const el = mount(325).querySelector<HTMLElement>(".chat-timeline-scroll")!;
+    // A thread of its own, so no heights cached by another test leak in.
+    const el = mount(threadId).querySelector<HTMLElement>(".chat-timeline-scroll")!;
     await new Promise((resolve) => requestAnimationFrame(resolve));
     const scrollTo = vi.fn((opts: ScrollToOptions) => {
       el.scrollTop = opts.top ?? el.scrollTop;
     });
     el.scrollTo = scrollTo as unknown as typeof el.scrollTo;
 
-    // Lay the content out as a browser would, in content coordinates: rows
-    // above m20 at their 60px estimates, m20 at 1200 holding three
-    // paragraphs. The scroller's top edge is at 0, so an element's rect is
-    // its content position less `scrollTop`.
     const ROW_TOP = 20 * estimateRowHeight(items[0]);
     const paras = { first: 60, second: 60, third: 80 };
     const at = (top: number, height: number) => new DOMRect(0, top - el.scrollTop, 100, height);
@@ -1301,6 +1303,16 @@ describe("scrolling by hand", () => {
         return at(ROW_TOP, paras.first + paras.second + paras.third);
       });
     onTestFinished(() => rect.mockRestore());
+    if (measureText) {
+      Range.prototype.getBoundingClientRect = function (this: Range) {
+        const node = this.startContainer;
+        const owner = node instanceof Element ? node : node.parentElement;
+        return owner ? owner.getBoundingClientRect() : new DOMRect(0, 0, 0, 0);
+      };
+      onTestFinished(() => {
+        delete (Range.prototype as { getBoundingClientRect?: unknown }).getBoundingClientRect;
+      });
+    }
     const grow = async () => {
       const row = el.querySelector<HTMLElement>("[data-row-id='m20']")!;
       (observed[1].callback as unknown as (entries: unknown[]) => void)([
@@ -1309,15 +1321,32 @@ describe("scrolling by hand", () => {
       await frame();
     };
 
-    // The reader is 100px into m20, partway through its second paragraph.
-    setScrollMetrics(el, { scrollTop: ROW_TOP + 100, clientHeight: 300, scrollHeight: 5000 });
+    // Bring m20 into view and give it its real height, as mounting does in a
+    // browser, before the reader settles in it: until then its offsets are
+    // estimates, and a line past the estimate would read as the next row.
+    setScrollMetrics(el, { scrollTop: ROW_TOP, clientHeight: 300, scrollHeight: 5000 });
     el.dispatchEvent(new Event("scroll"));
     await frame();
     expect(el.querySelectorAll("[data-row-id='m20'] p")).toHaveLength(3);
-    // m20's first real measurement: nothing inside it moved.
     await grow();
-    expect(el.scrollTop).toBe(ROW_TOP + 100);
+    expect(el.scrollTop).toBe(ROW_TOP);
+
+    el.scrollTop = ROW_TOP + readAt;
+    el.dispatchEvent(new Event("scroll"));
+    await frame();
     scrollTo.mockClear();
+    return { el, scrollTo, paras, grow, ROW_TOP };
+  }
+
+  it("keeps the reader's line still when content above it grows inside the same row", async () => {
+    // Browser scroll anchoring is off on the scroller, so nothing else covers
+    // this: an image loading in an earlier action of an expanded Agent card,
+    // while the reader is further down the same card. The row's start does
+    // not move, so the between-row correction comes out zero — what they were
+    // reading still moves down, and has to be taken back out.
+    //
+    // The reader is 100px into m20, partway through its second paragraph.
+    const { el, scrollTo, paras, grow, ROW_TOP } = await mountReadingRow(325, 100);
 
     // The first paragraph — above the reader, inside the same row — grows.
     // A frame can run before the row observer reports it (the reader is
@@ -1336,6 +1365,34 @@ describe("scrolling by hand", () => {
     paras.third += 100;
     await grow();
     expect(el.scrollTop).toBe(ROW_TOP + 100 + 120);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("keeps the reader's line still when they are in the last paragraph of the row", async () => {
+    // The reader is 140px into m20, inside its third and last paragraph —
+    // plain text, with nothing after it in the row to stand in for it. An
+    // earlier paragraph growing still moves that text, and has to be taken
+    // back out.
+    const { el, scrollTo, paras, grow, ROW_TOP } = await mountReadingRow(326, 140, true);
+
+    paras.first += 120;
+    await grow();
+
+    expect(el.scrollTop).toBe(ROW_TOP + 140 + 120);
+    expect(scrollTo).toHaveBeenCalledWith({ top: ROW_TOP + 140 + 120, behavior: "instant" });
+  });
+
+  it("does not scroll when the paragraph the reader is in grows below their line", async () => {
+    // The reader is 100px into m20, partway through its second paragraph, and
+    // that paragraph grows at its end — command output arriving in the card
+    // they are reading. The paragraph after it moves down, but nothing above
+    // the reader's line did: the view must stay where it is.
+    const { el, scrollTo, paras, grow, ROW_TOP } = await mountReadingRow(327, 100, true);
+
+    paras.second += 100;
+    await grow();
+
+    expect(el.scrollTop).toBe(ROW_TOP + 100);
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
