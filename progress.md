@@ -39,6 +39,46 @@ Archductor has a usable but rough GUI-first loop for one local repository:
 The app is not MVP-complete. Treat it as a working prototype with real product
 paths and known rough edges.
 
+## Changes count equals the Changes list (2026-12-22)
+
+The Changes tab badge could read "1" over a panel reading "No changes". The
+badge came from `git status --short`, while the panel listed the diff against
+base plus untracked files. Those disagree three ways: `git status` leaves out
+changes already committed on the branch, folds an untracked directory into
+one entry, and counts Archductor's own `.context/`. Now there is one
+definition, `WorkspaceStore::listed_change_count`: the length of the panel's
+default "All changes" list. The git facts behind the sidebar, the Changes tab
+badge and `checks` all use it. While the panel is open, the badge shows the
+length of the list the panel is actually showing, so in "Uncommitted" or a
+commit view it follows that list. "All changes" now diffs from the merge-base
+rather than the base's tip, so an advancing base no longer lists upstream's
+commits as this branch's changes. Screenshots: `docs/evidence/changes-count/`.
+
+## Git status stays fresh on its own (2026-12-21)
+
+The Changes panel, an open diff and the PR strip used to refresh only when
+remounted (clicking the tab), and the sidebar badge lagged a write by up to
+~15s because the daemon re-derived every active workspace on a 15s timer —
+188 git spawns a minute at 8 idle workspaces, plus an `inventory_changed`
+broadcast per workspace per pass whether or not anything moved.
+
+The daemon now watches each active worktree (`git_watch.rs`, `notify` +
+`ignore`): `.gitignore`d paths are dropped, the private git dir is read
+through an allowlist (`HEAD`, `index`, `*_HEAD`, `rebase-*`) so the daemon's
+own index copies cannot re-trigger it, and shared refs route by branch, base
+and remote. Bursts settle after 250ms quiet (1.5s cap). One refresher thread
+derives, workspaces a client is reading go first on a 1s floor (5s
+otherwise), and watched workspaces only re-derive on activity plus a 5-minute
+safety net; unwatched ones keep the 15s timer. New event
+`workspace_git_changed`; `inventory_changed` now only when facts moved. The
+desktop re-reads mounted Changes/diff/checks surfaces in place on either
+event and on focus; the PR strip polls at 10s only while a check or run is
+running (60s otherwise, never unfocused). `ARCHDUCTOR_DISABLE_GIT_WATCH=1`
+turns the watcher off. Numbers: `docs/evidence/2026-12-21-git-status-refresh.md`.
+
+Not done: iOS ignores `workspace_git_changed` (it still gets
+`inventory_changed`); check completion still has no event, hence the poll.
+
 ## Desktop chat performance (2026-12-01)
 
 Store opens no longer repeatedly take a write lock for an already-complete
@@ -269,9 +309,14 @@ force-removed and the discarded-change count is printed — then drops the recor
 and errors if the directory survives. The row reads `deleting` while files go,
 so a failed record drop never leaves it claiming a worktree that is gone. It
 stops the workspace's sessions first (a killed Claude session never restarts)
-and refuses, naming pids, while any other process works inside the tree.
-`--delete-branch` stays opt-in. On the wire, `delete_workspace` removes files
-only with `remove_worktree: true`; older clients' record-only deletes stay safe.
+and refuses, naming pids, while any other process works inside the tree. The
+local branch goes with it by default (`--keep-branch`, or `delete_branch: false`
+on the wire, keeps it); the desktop app no longer asks. The daemon answers as
+soon as the row is marked `deleting` — which hides it from every listing — and
+runs the session stop, worktree removal, and branch delete on a worker, so a
+multi-gigabyte worktree no longer holds the UI. A delete that removes nothing
+puts the row back. On the wire, `delete_workspace` removes files only with
+`remove_worktree: true`; older clients' record-only deletes stay safe.
 
 The "removed" worktrees that came back were recreated by agents archive never
 stopped — the stale-PID bug fixed in the section below.

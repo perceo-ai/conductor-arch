@@ -13,7 +13,8 @@ struct FilesPanel: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(spacing: 4) {
+            let entries = entries
+            LazyVStack(spacing: 0) {
                 ForEach(entries.directories, id: \.self) { directory in
                     NavigationLink {
                         FilesPanel(store: store, prefix: joined(directory))
@@ -21,7 +22,10 @@ struct FilesPanel: View {
                     } label: {
                         entryRow(directory, systemImage: "folder", isDirectory: true)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowButtonStyle())
+                    if !entries.files.isEmpty || directory != entries.directories.last {
+                        RowDivider(leading: Self.textInset)
+                    }
                 }
                 ForEach(entries.files, id: \.self) { file in
                     NavigationLink {
@@ -29,11 +33,13 @@ struct FilesPanel: View {
                     } label: {
                         entryRow(file, systemImage: "doc.text", isDirectory: false)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowButtonStyle())
+                    if file != entries.files.last { RowDivider(leading: Self.textInset) }
                 }
             }
+            .rowGroup()
             .padding(.horizontal, Metrics.pageInset)
-            .padding(.vertical, 12)
+            .padding(.vertical, 10)
         }
         .archductorScreen()
         .refreshable { await store.refresh() }
@@ -51,12 +57,16 @@ struct FilesPanel: View {
         }
     }
 
+    private static let iconWidth: CGFloat = 20
+    private static let iconSpacing: CGFloat = 10
+    private static let textInset = Metrics.rowInset + iconWidth + iconSpacing
+
     private func entryRow(_ name: String, systemImage: String, isDirectory: Bool) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Self.iconSpacing) {
             Image(systemName: systemImage)
-                .imageScale(.small)
-                .foregroundStyle(isDirectory ? palette.accent : palette.textMuted)
-                .frame(width: 16)
+                .font(Typeface.secondary)
+                .foregroundStyle(isDirectory ? palette.textMuted : palette.textFaint)
+                .frame(width: Self.iconWidth)
             Text(name)
                 .font(Typeface.mono)
                 .foregroundStyle(isDirectory ? palette.textStrong : palette.text)
@@ -65,15 +75,14 @@ struct FilesPanel: View {
             Spacer(minLength: 6)
             if isDirectory {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(palette.textMuted)
+                    .font(Typeface.micro.weight(.semibold))
+                    .foregroundStyle(palette.textFaint)
             }
         }
         .padding(.horizontal, Metrics.rowInset)
-        .padding(.vertical, 8)
+        .padding(.vertical, Metrics.rowPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .panel(fill: \.surface)
     }
 
     private func joined(_ component: String) -> String {
@@ -221,7 +230,7 @@ struct TerminalPanel: View {
                     .foregroundStyle(palette.text)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 7)
-                    .panel(fill: \.surfaceRaised)
+                    .panel(fill: \.raised, radius: Metrics.radiusMedium)
                     .accessibilityIdentifier("terminal-input")
                     .onSubmit(run)
 
@@ -231,7 +240,7 @@ struct TerminalPanel: View {
             }
             .padding(.horizontal, Metrics.pageInset)
             .padding(.vertical, 8)
-            .background(palette.surface)
+            .background(palette.bg)
         }
         .background(palette.bg)
         .task {

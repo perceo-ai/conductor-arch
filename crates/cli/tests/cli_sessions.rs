@@ -2661,6 +2661,9 @@ fn cli_session_direct_send_the_loop_cannot_take_is_queued_and_delivered_by_a_fre
     let provider_inputs = temp.path().join("provider-inputs.txt");
     let release = temp.path().join("release-turn");
     let force_error = temp.path().join("force-first-turn-check-error");
+    let ready_handled = temp
+        .path()
+        .join("force-first-turn-check-error.ready-handled");
     let fake_home = temp.path().join("home");
     write_fake_held_codex(&fake_codex).unwrap();
     let _archcar = ArchcarDaemon::start(
@@ -2731,8 +2734,18 @@ fn cli_session_direct_send_the_loop_cannot_take_is_queued_and_delivered_by_a_fre
     wait_for_file_lines_through_stalls(&provider_inputs, 1);
     fs::write(release.with_extension("1"), "").unwrap();
     wait_for_session_state(&app, "berlin", "finished", "working");
+    // "finished" shows once the daemon has handled the turn's TurnCompleted;
+    // the SessionReady the loop sends right behind it can still be waiting,
+    // and it drains the queue. Wait until the daemon has handled it (one for
+    // the session coming up, one for turn 1 ending), so no drain is left to
+    // claim the requeued send back off the queue before it is listed.
+    wait_for_file_lines_through_stalls(&ready_handled, 2);
 
-    // The idle session's loop now fails to take a direct send.
+    // The idle session's loop now fails to take a direct send. Armed before
+    // the send's process starts, so both the loop's check and the daemon's
+    // wait for the loop's answer see it: the send is told "queued" once the
+    // loop has requeued it, however long that write takes, rather than racing
+    // the daemon's short confirmation window.
     fs::write(&force_error, "").unwrap();
     app()
         .args([

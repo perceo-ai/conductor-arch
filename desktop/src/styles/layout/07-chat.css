@@ -73,7 +73,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #5a5a5a;
+  background: var(--el-4);
   flex: 0 0 auto;
 }
 .ws-chat-tab-spinner {
@@ -96,10 +96,165 @@
   font-weight: 650;
   line-height: 1.15;
 }
+/* The scroller plus the message rail beside it. Takes the scroller's old place
+   in the chat column, so the rail can sit over the scroller without scrolling. */
+.chat-timeline {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 0;
+  min-height: 0;
+}
+/* Find in chat floats over the top of the column rather than taking a row of
+   its own: opening it must not reflow the transcript under the reader. */
+.chat-find {
+  position: absolute;
+  top: 8px;
+  right: 28px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: 8px;
+  background: var(--lc-surface-raised);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.chat-find-input {
+  width: 190px;
+  min-height: 0;
+  padding: 3px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--lc-text);
+  font-size: 12px;
+  outline: none;
+}
+.chat-find-input::-webkit-search-cancel-button {
+  display: none;
+}
+.chat-find-count {
+  color: var(--lc-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.chat-find-step,
+.chat-find-close {
+  min-height: 0;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--lc-text-muted);
+  font-size: 12px;
+  line-height: 1;
+}
+.chat-find-step:hover:not(:disabled),
+.chat-find-close:hover {
+  background: var(--lc-surface-hover, rgba(255, 255, 255, 0.08));
+  color: var(--lc-text);
+}
+.chat-find-step:disabled {
+  opacity: 0.4;
+}
+/* The row holding the current match. Marks the whole row rather than the
+   matched words: the text is rendered markdown, and rewriting it to wrap a
+   span would re-render the row on every step. */
+.chat-row-find-active {
+  border-radius: 8px;
+  outline: 2px solid var(--lc-accent, #c39b50);
+  outline-offset: 4px;
+}
 .chat-timeline-scroll {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
+}
+/* Stand-ins for the rows outside the virtual window (see Timeline.tsx). */
+.chat-virtual-spacer {
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
+/* Message rail: a gutter of short horizontal lines down the right edge of the
+   chat, one per user message, with the one in view highlighted. It gets its
+   own column rather than floating over the scroller — overlapping the
+   scrollbar made the two read as a pair of scrollbars. */
+.chat-message-rail {
+  flex: 0 0 auto;
+  position: relative;
+  width: 18px;
+  margin: 18px 6px 18px 0;
+  cursor: pointer;
+}
+.chat-message-rail-tick {
+  position: absolute;
+  right: 2px;
+  width: 11px;
+  height: 2px;
+  /* The app gives every button a 34px min-height; a tick is a 2px line. */
+  min-height: 0;
+  margin-top: -1px;
+  padding: 0;
+  border: 0;
+  background: rgba(255, 255, 255, 0.22);
+  pointer-events: none;
+  transition: width 120ms ease, background-color 120ms ease;
+}
+body.lc-theme-light .chat-message-rail-tick {
+  background: rgba(0, 0, 0, 0.22);
+}
+.chat-message-rail:hover .chat-message-rail-tick {
+  background: rgba(255, 255, 255, 0.32);
+}
+body.lc-theme-light .chat-message-rail:hover .chat-message-rail-tick {
+  background: rgba(0, 0, 0, 0.34);
+}
+.chat-message-rail-tick-hover,
+.chat-message-rail:hover .chat-message-rail-tick-hover {
+  width: 16px;
+  background: var(--lc-text);
+}
+.chat-message-rail-tick-active,
+.chat-message-rail:hover .chat-message-rail-tick-active {
+  width: 16px;
+  height: 3px;
+  background: var(--lc-accent);
+}
+.chat-message-rail-tick:focus-visible {
+  width: 16px;
+  outline-offset: 2px;
+}
+.chat-message-rail-preview {
+  position: absolute;
+  right: 20px;
+  z-index: 3;
+  width: max-content;
+  max-width: 320px;
+  transform: translateY(-50%);
+  padding: 6px 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: 6px;
+  background: var(--lc-surface-raised);
+  color: var(--lc-text);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+.chat-message-rail-preview-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.chat-message-rail-preview-more {
+  display: block;
+  margin-top: 2px;
+  color: var(--lc-text-muted);
+  font-size: 11px;
 }
 /* Transcript rhythm: rows are tight by default and only earn space where the
    content changes register (prose after a run of tool chips, or a new user
@@ -110,20 +265,20 @@
   gap: 2px;
   padding: 14px 20px 16px;
 }
-/* Only the newest rows are mounted; this reveals the older ones on demand. */
+/* Past the retained history (CHAT_RETAINED_ITEMS), this brings older rows back. */
 .chat-timeline-reveal-older {
   align-self: center;
   margin: 4px 0 10px;
   padding: 4px 12px;
-  border: 1px solid var(--border, #2a2a2a);
-  border-radius: 999px;
+  border: 1px solid var(--border, var(--edge-hairline));
+  border-radius: var(--r-pill);
   background: transparent;
-  color: var(--text-muted, #8a8a8a);
+  color: var(--text-muted, var(--fg-label));
   font-size: 12px;
   cursor: pointer;
 }
 .chat-timeline-reveal-older:hover {
-  color: var(--text, #d8d8d8);
+  color: var(--text, var(--fg-body));
 }
 .chat-user-row {
   display: flex;
@@ -158,16 +313,16 @@
   margin-top: 2px;
   padding: 0 6px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: transparent;
-  color: var(--text-muted, #9aa0a6);
+  color: var(--text-muted, var(--fg-label));
   font-size: 12px;
   cursor: pointer;
 }
 .chat-turn-fork:hover,
 .chat-turn-fork:focus-visible {
-  background: var(--surface-hover, #2e2e2e);
-  color: var(--text-primary, #f4f7ff);
+  background: var(--surface-hover, var(--el-4));
+  color: var(--text-primary, var(--fg-heading));
 }
 
 /* ---- New-chat screen (empty chat): branch header + context chips ---- */
@@ -181,7 +336,7 @@
   font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  color: #ededed;
+  color: var(--fg-heading);
 }
 .new-chat-branch {
   color: var(--lc-accent, #c39b50);
@@ -192,12 +347,12 @@
   gap: 8px;
 }
 .new-chat-section-label {
-  color: #7d7d7d;
+  color: var(--fg-label);
   font-size: var(--ui-text-xs, 11px);
   font-weight: 550;
 }
 .new-chat-hint {
-  color: #6c6c6c;
+  color: var(--fg-label);
   font-size: var(--ui-text-sm, 12px);
 }
 .new-chat-chips {
@@ -214,16 +369,16 @@
   max-width: 320px;
   padding: 6px 11px;
   border: 1px solid transparent;
-  border-radius: 9px;
-  background: #1a1a1a;
-  color: #c9c9c9;
+  border-radius: var(--r-md);
+  background: var(--el-2);
+  color: var(--fg-body);
   font-size: var(--ui-text-sm, 12px);
   font-weight: 500;
   cursor: pointer;
 }
 .new-chat-chip:hover {
-  background: #212121;
-  color: #ededed;
+  background: var(--el-3);
+  color: var(--fg-heading);
 }
 .new-chat-chip-on,
 .new-chat-chip-on:hover {
@@ -242,7 +397,7 @@
   white-space: nowrap;
 }
 .new-chat-chip-detail {
-  color: #6f6f6f;
+  color: var(--fg-label);
   flex: 0 0 auto;
 }
 .new-chat-chip-on .new-chat-chip-detail {
@@ -274,11 +429,11 @@
   min-height: 48px;
   max-height: 160px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: none;
-  background: #151515;
-  color: var(--lc-text, #e4e4e4);
-  caret-color: var(--lc-text, #e4e4e4);
+  background: var(--el-1);
+  color: var(--lc-text, var(--fg-heading));
+  caret-color: var(--lc-text, var(--fg-heading));
   font-family: inherit;
   font-size: 14px;
   line-height: 1.4;
@@ -296,7 +451,7 @@
    empty — no stray text node, no <br>. */
 .chat-input-view:empty::before {
   content: attr(data-placeholder);
-  color: var(--lc-text-muted, #767676);
+  color: var(--lc-text-muted, var(--fg-label));
   pointer-events: none;
 }
 /* Chips are `contenteditable="false"`, which is what makes them atomic; this
@@ -314,7 +469,7 @@
   padding: 0 5px;
   overflow: hidden;
   border: 1px solid var(--lc-accent, #c39b50);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: rgba(195, 155, 80, 0.12);
   color: var(--lc-accent, #c39b50);
   font-family: var(--font-mono, ui-monospace, monospace);
@@ -357,9 +512,9 @@
   max-height: 220px;
   padding: 4px;
   overflow-y: auto;
-  border: 1px solid var(--lc-border, #303030);
-  border-radius: 6px;
-  background: #181818;
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  border-radius: var(--r-sm);
+  background: var(--el-2);
   box-shadow: 0 14px 30px rgba(0, 0, 0, 0.38);
 }
 .chat-file-mention-item {
@@ -370,9 +525,9 @@
   width: 100%;
   padding: 5px 7px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: transparent;
-  color: var(--lc-text, #e4e4e4);
+  color: var(--lc-text, var(--fg-heading));
   font: inherit;
   text-align: left;
 }
@@ -391,7 +546,7 @@
   font-weight: 600;
 }
 .chat-file-mention-path {
-  color: var(--lc-text-muted, #9a9a9a);
+  color: var(--lc-text-muted, var(--fg-label));
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 11px;
 }
@@ -440,16 +595,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  color: var(--lc-text-muted, #8a8a8a);
+  color: var(--lc-text-muted, var(--fg-label));
 }
 .chat-send-btn {
   width: 30px;
   min-width: 30px;
   height: 30px;
-  border-radius: 8px;
-  border: 1px solid var(--lc-border, #2f2f2f);
-  background: #242424;
-  color: #cfcfcf;
+  border-radius: var(--r-md);
+  border: 1px solid var(--lc-border, var(--edge-hairline));
+  background: var(--el-4);
+  color: var(--fg-body);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -463,7 +618,7 @@
 .chat-send-btn-active {
   background: #3a5a86;
   border-color: #4f6a92;
-  color: #fff;
+  color: var(--fg-heading);
 }
 .chat-queue-overlay {
   display: flex;

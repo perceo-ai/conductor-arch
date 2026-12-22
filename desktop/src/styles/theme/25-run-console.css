@@ -1,7 +1,7 @@
 
 /* ── Run console section ── */
 .ws-run-section {
-    background-color: #111111;
+    background-color: var(--el-0);
 }
 .ws-run-body {
     padding: 8px 0 0;
@@ -21,9 +21,9 @@
     gap: 12px;
     min-height: 34px;
     padding: 7px 9px;
-    border: 1px solid #2a2a2a;
-    border-radius: 6px;
-    background: #171717;
+    border: 1px solid var(--edge-hairline);
+    border-radius: var(--r-sm);
+    background: var(--el-2);
 }
 .ws-run-script-disabled {
     opacity: 0.58;
@@ -39,7 +39,7 @@
     justify-content: flex-end;
 }
 .ws-run-script-id {
-    color: #e2e2e2;
+    color: var(--fg-heading);
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 12px;
     overflow: hidden;
@@ -49,20 +49,20 @@
 .ws-run-script-badge,
 .ws-run-script-env {
     flex: none;
-    border-radius: 999px;
-    border: 1px solid #343434;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--edge-hairline-strong);
     padding: 2px 7px;
-    color: #a8a8a8;
+    color: var(--fg-label);
     font-size: 11px;
     line-height: 1.25;
 }
 .ws-run-script-badge {
-    color: #d8d8d8;
-    border-color: #4a4a4a;
-    background: #202020;
+    color: var(--fg-body);
+    border-color: var(--edge-hairline-strong);
+    background: var(--el-3);
 }
 .ws-run-script-status {
-    color: #8c8c8c;
+    color: var(--fg-label);
     font-size: 11px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -75,15 +75,15 @@
 .ws-run-tab-bar {
     min-height: 38px;
     padding: 0 6px;
-    background-color: #1a1a1a;
-    border-top: 1px solid #222222;
+    background-color: var(--el-2);
+    border-top: 1px solid var(--edge-hairline);
 }
 .ws-run-tab-btn {
     background: transparent;
     border: none;
     border-bottom: none;
-    border-radius: 7px;
-    color: #7a7a7a;
+    border-radius: var(--r-sm);
+    color: var(--fg-label);
     font-size: 12px;
     min-width: 28px;
     min-height: 28px;
@@ -92,32 +92,32 @@
     text-shadow: none;
 }
 .ws-run-tab-btn:hover {
-    color: #c0c0c0;
+    color: var(--fg-body);
     background: rgba(255,255,255,0.04);
 }
 .ws-run-tab-active {
-    color: #e4e4e4;
-    border-bottom-color: #e4e4e4;
+    color: var(--fg-heading);
+    border-bottom-color: var(--edge-hairline-strong);
 }
 .ws-run-tab-add-btn {
     background: transparent;
     border: none;
-    border-radius: 2px;
-    color: #5a5a5a;
+    border-radius: var(--r-xs);
+    color: var(--fg-label);
     margin-left: 4px;
     margin-right: 4px;
     box-shadow: none;
     text-shadow: none;
 }
 .ws-run-tab-add-btn:hover {
-    color: #aaaaaa;
+    color: var(--fg-label);
     background: rgba(255,255,255,0.05);
 }
 .ws-run-collapse-btn {
     background: transparent;
     border: none;
-    border-radius: 5px;
-    color: #5a5a5a;
+    border-radius: var(--r-sm);
+    color: var(--fg-label);
     font-size: 16px;
     min-width: 28px;
     min-height: 28px;
@@ -125,40 +125,40 @@
     text-shadow: none;
 }
 .ws-run-collapse-btn:hover {
-    color: #aaaaaa;
+    color: var(--fg-label);
     background: rgba(255,255,255,0.05);
 }
 .ws-prompt-modal {
     background-color: rgba(18, 18, 18, 0.92);
-    border: 1px solid #2f2f2f;
-    border-radius: 14px;
+    border: 1px solid var(--edge-hairline);
+    border-radius: var(--r-lg);
     padding: 14px 16px;
     min-width: 260px;
 }
 .ws-prompt-modal .detail-label {
-    color: #e4e4e4;
+    color: var(--fg-heading);
 }
 .ws-run-output,
 .ws-run-output text {
-    background-color: #111111;
-    color: #c8c8c8;
+    background-color: var(--el-0);
+    color: var(--fg-body);
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 12px;
     border-radius: 0;
 }
 .ws-run-output-scroll {
-    background-color: #111111;
+    background-color: var(--el-0);
 }
 .ws-terminal-prompt {
-    color: #d8d8d8;
+    color: var(--fg-body);
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 13px;
     padding: 0 2px 0 4px;
 }
 .ws-terminal-entry {
-    background-color: #111111;
-    border: 1px solid #303030;
-    color: #e4e4e4;
+    background-color: var(--el-0);
+    border: 1px solid var(--edge-hairline);
+    color: var(--fg-heading);
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 13px;
 }

@@ -39,35 +39,28 @@ struct WorkspaceDetailView: View {
         VStack(spacing: 0) {
             // Six panels do not fit a phone's width as a segmented control.
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
+                HStack(spacing: 2) {
                     ForEach(Panel.allCases) { item in
                         let selected = panel == item
                         Button {
                             panel = item
                         } label: {
                             Text(item.rawValue)
-                                .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? palette.accent : palette.textMuted)
-                                .padding(.horizontal, 11)
-                                .padding(.vertical, 6)
-                                .background(
-                                    selected ? palette.accentWash : palette.surface,
-                                    in: Capsule())
-                                .overlay(
-                                    Capsule().strokeBorder(
-                                        selected ? palette.accentEdge : palette.border,
-                                        lineWidth: Metrics.hairline))
+                                .font(Typeface.secondary.weight(selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? palette.textStrong : palette.textMuted)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(selected ? palette.selected : .clear, in: Capsule())
+                                .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-                .padding(.horizontal, Metrics.pageInset)
-                .padding(.vertical, 9)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
             }
             .background(palette.bg)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(palette.border).frame(height: Metrics.hairline)
-            }
 
             switch panel {
             case .chat:
@@ -99,6 +92,7 @@ struct WorkspaceDetailView: View {
                         Image(systemName: "arrow.right.circle")
                     }
                     .disabled(transferring != nil)
+                    .tint(palette.textStrong)
                     .accessibilityLabel("Transfer workspace")
                 }
             }
@@ -144,7 +138,7 @@ struct WorkspaceDetailView: View {
                     Color.black.opacity(0.25).ignoresSafeArea()
                     ProgressView("Moving to \(transferring.label)…")
                         .padding(18)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: Metrics.radiusLarge, style: .continuous))
                 }
                 .contentShape(Rectangle())
             }
@@ -191,41 +185,35 @@ struct WorkspaceDetailView: View {
     private var chatPanel: some View {
         if let store {
             ScrollView {
-                LazyVStack(spacing: 6) {
+                LazyVStack(spacing: 0) {
                     ForEach(store.threads) { thread in
                         NavigationLink {
                             ChatThreadScreen(store: store, thread: thread)
                         } label: {
                             ChatThreadRow(thread: thread)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(RowButtonStyle())
+                        RowDivider()
                     }
                     Button {
                         creating = true
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "plus.bubble").imageScale(.small)
-                            Text("New chat")
-                            Spacer()
-                        }
-                        .font(Typeface.secondary)
-                        .foregroundStyle(palette.textMuted)
-                        .padding(.horizontal, Metrics.rowInset)
-                        .padding(.vertical, 10)
-                        .contentShape(Rectangle())
+                        ActionRowLabel(title: "New chat", systemImage: "plus")
                     }
-                    .buttonStyle(.plain)
-                    .panel(fill: \.surface)
+                    .buttonStyle(RowButtonStyle())
                 }
+                .rowGroup()
                 .padding(.horizontal, Metrics.pageInset)
                 .padding(.vertical, 12)
             }
             .archductorScreen()
             .overlay {
                 if store.threads.isEmpty {
+                    // Clear: the "New chat" row is behind it.
                     EmptyStateView(
                         title: "No chats", systemImage: "bubble.left.and.bubble.right",
-                        detail: "Start one to put an agent on this workspace.")
+                        detail: "Start one to put an agent on this workspace.", fill: \.clear)
+                        .allowsHitTesting(false)
                 }
             }
             .refreshable { await store.refreshThreads() }
@@ -256,30 +244,30 @@ struct ChatThreadRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(thread.title.isEmpty ? "Untitled chat" : thread.title)
-                .font(Typeface.bodyStrong)
-                .foregroundStyle(palette.textStrong)
-                .lineLimit(1)
-            HStack(spacing: 5) {
-                TintChip(text: thread.provider, kind: .info)
-                if let model = thread.model {
-                    Text(model).font(Typeface.monoSmall).foregroundStyle(palette.textMuted)
-                }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(thread.title.isEmpty ? "Untitled chat" : thread.title)
+                    .font(Typeface.bodyStrong)
+                    .foregroundStyle(palette.textStrong)
                 Spacer(minLength: 6)
                 Text(RelativeTime.format(epochSecondsString: thread.updatedAt))
                     .font(Typeface.micro)
-                    .foregroundStyle(palette.textMuted)
+                    .foregroundStyle(palette.textFaint)
             }
+            // A model's label already names its provider.
+            Text(thread.model.map(AgentModels.label) ?? thread.provider.capitalized)
+                .font(Typeface.secondary)
+                .foregroundStyle(palette.textMuted)
         }
+        .lineLimit(1)
         .padding(.horizontal, Metrics.rowInset)
-        .padding(.vertical, 10)
+        .padding(.vertical, Metrics.rowPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .panel()
     }
 }
 
 struct NewChatSheet: View {
+    @Environment(\.palette) private var palette
     let store: ChatStore
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
@@ -290,7 +278,7 @@ struct NewChatSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Picker("Agent", selection: $provider) {
                     // The registry comes from the daemon, so an agent added
                     // there shows up here without an app update.
@@ -301,7 +289,7 @@ struct NewChatSheet: View {
                 TextField("Title", text: $title)
                 if let guidance = providers.first(where: { $0.providerKey == provider })?.authGuidance,
                    !guidance.isEmpty {
-                    Text(guidance).font(.caption).foregroundStyle(.secondary)
+                    Text(guidance).font(Typeface.micro).foregroundStyle(palette.textMuted)
                 }
             }
             .task {
@@ -311,7 +299,6 @@ struct NewChatSheet: View {
                     provider = first.providerKey
                 }
             }
-            .archductorForm()
             .navigationTitle("New chat")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

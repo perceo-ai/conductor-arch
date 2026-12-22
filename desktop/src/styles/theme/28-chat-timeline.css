@@ -1,5 +1,5 @@
 .chat-timeline-scroll {
-    background-color: #151515;
+    background-color: var(--el-1);
 }
 .chat-messages {
     padding: 14px 22px 16px;
@@ -17,9 +17,9 @@
     margin-bottom: 5px;
 }
 .chat-user-bubble {
-    background-color: #2e2e2e;
-    color: #f4f7ff;
-    border-radius: 14px;
+    background-color: var(--el-4);
+    color: var(--fg-heading);
+    border-radius: var(--r-lg);
     padding: 8px 14px;
     line-height: 1.4;
     min-height: 0;
@@ -28,17 +28,17 @@
     margin-top: 4px;
     margin-bottom: 4px;
     padding: 6px 9px;
-    border: 1px solid #2d2d2d;
-    border-radius: 6px;
-    background-color: #181818;
+    border: 1px solid var(--edge-hairline);
+    border-radius: var(--r-sm);
+    background-color: var(--el-2);
 }
 .chat-queued-label {
-    color: #8f8f8f;
+    color: var(--fg-label);
     font-size: 11px;
     font-weight: 600;
 }
 .chat-queued-body {
-    color: #e2e2e2;
+    color: var(--fg-heading);
     font-size: 13px;
     line-height: 1.4;
     padding: 0;
@@ -48,16 +48,16 @@
     margin-bottom: 5px;
 }
 .chat-interrupted-pill {
-    background-color: #262626;
-    color: #a5a5a5;
-    border: 1px solid #3a3a3a;
-    border-radius: 999px;
+    background-color: var(--el-4);
+    color: var(--fg-label);
+    border: 1px solid var(--edge-hairline-strong);
+    border-radius: var(--r-pill);
     padding: 4px 10px;
     font-size: 11px;
     font-weight: 700;
 }
 .chat-agent-text {
-    color: #c6c6c6;
+    color: var(--fg-body);
     line-height: 1.55;
     margin-bottom: 0;
     /* Previously uncapped, so replies ran the full width of the message column
@@ -84,12 +84,21 @@
 .chat-inline-event + .chat-reasoning-block {
     margin-top: 10px;
 }
+/* The virtualized timeline's top spacer stands in for the row above the first
+   mounted one; when that row is a chip, the sibling rules above must still see
+   one, or the first row's spacing changes as the window moves. */
+.chat-virtual-spacer[data-virtual-prev="inline"] + .chat-inline-event {
+    margin-top: 0;
+}
+.chat-virtual-spacer[data-virtual-prev="inline"] + .chat-reasoning-block {
+    margin-top: 10px;
+}
 .chat-reasoning-block {
     margin: 0;
     max-width: var(--chat-measure-secondary);
 }
 .chat-reasoning-text {
-    color: #818181;
+    color: var(--fg-label);
     font-size: 13px;
     font-weight: 400;
     line-height: 1.45;
@@ -104,11 +113,11 @@
     padding: 0;
 }
 .chat-inline-event-chip {
-    background-color: #191919;
-    border: 1px solid #343434;
-    border-radius: 2px;
+    background-color: var(--el-2);
+    border: 1px solid var(--edge-hairline-strong);
+    border-radius: var(--r-xs);
     box-shadow: none;
-    color: #bdbdbd;
+    color: var(--fg-body);
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 9px;
     font-weight: 500;
@@ -117,7 +126,7 @@
     padding: 0 3px;
 }
 .chat-inline-event-action {
-    color: #8f8f8f;
+    color: var(--fg-label);
     font-size: 11px;
     font-weight: 600;
     margin: 0;
@@ -126,15 +135,15 @@
 .chat-inline-event-expander {
     background-color: transparent;
     border: 1px solid transparent;
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     box-shadow: none;
-    color: #8f8f8f;
+    color: var(--fg-label);
     min-height: 20px;
     min-width: 20px;
     padding: 0;
 }
 button.chat-inline-event-expander {
-    border-radius: 5px;
+    border-radius: var(--r-sm);
     line-height: 1;
     min-height: 20px;
     min-width: 20px;
@@ -149,18 +158,18 @@ button.chat-inline-event-expander label {
 .chat-inline-event-expander:hover,
 .chat-inline-event-expander:checked,
 .chat-inline-event-expander.checked {
-    background-color: #202020;
+    background-color: var(--el-3);
     border-color: transparent;
     box-shadow: none;
-    color: #e7e7e7;
+    color: var(--fg-heading);
 }
 .chat-inline-event-chip:hover {
-    background-color: #232323;
-    border-color: #4a4a4a;
+    background-color: var(--el-4);
+    border-color: var(--edge-hairline-strong);
     box-shadow: none;
 }
 .chat-inline-event-chip-label {
-    color: #bdbdbd;
+    color: var(--fg-body);
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 9px;
     margin: 0;
@@ -175,7 +184,7 @@ button.chat-inline-event-expander label {
     color: var(--lc-accent);
 }
 .chat-inline-event-delegation > .chat-inline-event-header .chat-inline-event-action {
-    color: #d8d8d8;
+    color: var(--fg-body);
 }
 .chat-inline-event-delegation > .chat-inline-event-nested {
     border-left-color: var(--lc-accent);
@@ -183,12 +192,12 @@ button.chat-inline-event-expander label {
 
 /* A subagent's rows, inside the Agent card that spawned them. */
 .chat-inline-event-nested {
-    border-left: 1px solid #2a2a2a;
+    border-left: 1px solid var(--edge-hairline);
     margin: 2px 0 4px 9px;
     padding-left: 10px;
 }
 .chat-inline-event-count {
-    color: #6f6f6f;
+    color: var(--fg-label);
     font-size: 11px;
     margin-left: 6px;
     white-space: nowrap;
@@ -197,18 +206,18 @@ button.chat-inline-event-expander label {
 .chat-inline-event-reveal-older {
     margin: 2px 0 4px;
     padding: 2px 10px;
-    border: 1px solid #2a2a2a;
-    border-radius: 999px;
+    border: 1px solid var(--edge-hairline);
+    border-radius: var(--r-pill);
     background: transparent;
-    color: #8a8a8a;
+    color: var(--fg-label);
     font-size: 11px;
     cursor: pointer;
 }
 .chat-inline-event-reveal-older:hover {
-    color: #d8d8d8;
+    color: var(--fg-body);
 }
 .chat-inline-event-latest {
-    color: #6f6f6f;
+    color: var(--fg-label);
     font-size: 11px;
     margin-left: 6px;
     overflow: hidden;
@@ -216,7 +225,7 @@ button.chat-inline-event-expander label {
     white-space: nowrap;
 }
 .chat-nested-text {
-    color: #b9b9b9;
+    color: var(--fg-body);
     font-size: 13px;
     max-width: var(--chat-measure-secondary);
 }

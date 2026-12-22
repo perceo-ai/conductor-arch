@@ -117,7 +117,7 @@ describe("CommandPalette appearance", () => {
     expect(saved.toml).toContain('theme = "light"');
   });
 
-  it("persists accent cycling through the same color keys the editor uses", async () => {
+  it("cycles the accent by preset name and clears any pinned accent hex", async () => {
     const host = document.createElement("div");
     document.body.append(host);
     dispose = render(() => <CommandPalette />, host);
@@ -130,9 +130,12 @@ describe("CommandPalette appearance", () => {
 
     await vi.waitFor(() => expect(send.mock.calls.some(([request]) => request.type === "save_settings")).toBe(true));
     const saved = send.mock.calls.map(([request]) => request).find((request) => request.type === "save_settings");
-    expect(saved.toml).toContain('[customization.view.colors]');
-    expect(saved.toml).toContain('accent = "#3fb27f"');
-    expect(saved.toml).toContain('accent_color = "#3fb27f"');
+    // The name is what selects the theme-aware lc-accent-* class. A hex in
+    // colors.accent would be pinned inline and would override the light
+    // theme's darkened form of the same accent, so cycling clears it.
+    // Starts on the default (Champagne) and advances to the next preset.
+    expect(saved.toml).toContain('accent_color = "Ivory"');
+    expect(saved.toml).not.toContain('[customization.view.colors]');
   });
 
   it("toggles system-dark to a visibly different light theme", async () => {

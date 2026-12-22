@@ -2,25 +2,25 @@
 /* ── Right panel ── */
 .ws-right-tabs {
     min-height: 40px;
-    background-color: #171717;
-    border-bottom: 1px solid #232323;
+    background-color: var(--el-2);
+    border-bottom: 1px solid var(--edge-hairline);
 }
 .ws-right-tab-btn {
     background: transparent;
     border: none;
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     padding: 4px 11px;
     font-family: "Mona Sans", "Adwaita Sans", "SF Pro Text", "Segoe UI", Cantarell, "Noto Sans", sans-serif;
     font-size: 13px;
-    color: #8e8e8e;
+    color: var(--fg-label);
 }
 .ws-right-tab-btn:hover {
-    background-color: #1e1e1e;
-    color: #cacaca;
+    background-color: var(--el-3);
+    color: var(--fg-body);
 }
 .ws-right-tab-active {
-    background-color: #232323;
-    color: #e8e8e8;
+    background-color: var(--el-4);
+    color: var(--fg-heading);
 }
 .ws-pr-nav,
 .ws-changes-header,
@@ -28,43 +28,43 @@
     min-height: 42px;
     padding: 10px 12px;
     background-color: transparent;
-    border-bottom: 1px solid #232323;
+    border-bottom: 1px solid var(--edge-hairline);
 }
 .chat-header-row {
     padding: 0 12px;
-    background-color: #181818;
-    border-bottom: 1px solid #232323;
+    background-color: var(--el-2);
+    border-bottom: 1px solid var(--edge-hairline);
 }
 .ws-changes-title {
     font-size: 13px;
     font-weight: 700;
-    color: #e6e6e6;
+    color: var(--fg-heading);
 }
 .ws-pr-number {
     font-family: "Commit Mono", "JetBrains Mono", "SF Mono", "Cascadia Mono", Menlo, monospace;
     font-size: 13px;
     font-weight: 700;
-    color: #d9d9d9;
+    color: var(--fg-body);
 }
 .ws-pr-status {
     font-size: 12px;
     font-weight: 700;
-    border-radius: 999px;
+    border-radius: var(--r-pill);
     padding: 4px 10px;
-    background-color: #262626;
-    color: #b6b6b6;
+    background-color: var(--el-4);
+    color: var(--fg-body);
 }
 .ws-pr-status-muted {
-    background-color: #262626;
-    color: #a8a8a8;
+    background-color: var(--el-4);
+    color: var(--fg-label);
 }
 .ws-pr-status-ready {
-    background-color: #262626;
-    color: #cfcfcf;
+    background-color: var(--el-4);
+    color: var(--fg-body);
 }
 .ws-pr-status-pending {
-    background-color: #262626;
-    color: #a8a8a8;
+    background-color: var(--el-4);
+    color: var(--fg-label);
 }
 .ws-pr-status-failed {
     background-color: #3a1a1a;
@@ -75,29 +75,29 @@
     color: #c6a3ff;
 }
 .ws-pr-status-missing {
-    background-color: #1b1b1b;
-    color: #a8a8a8;
+    background-color: var(--el-2);
+    color: var(--fg-label);
 }
 .ws-pr-compact-panel {
     padding: 0 12px;
-    border-bottom: 1px solid #232323;
-    background-color: #181818;
+    border-bottom: 1px solid var(--edge-hairline);
+    background-color: var(--el-2);
 }
 .ws-pr-compact-panel.ws-pr-status-muted,
 .ws-pr-compact-panel.ws-pr-status-missing {
-    background-color: #181818;
-    border-bottom-color: #232323;
+    background-color: var(--el-2);
+    border-bottom-color: var(--edge-hairline);
 }
 .ws-pr-compact-panel.ws-pr-status-pending {
-    background-color: #181818;
-    border-bottom-color: #2d2d2d;
+    background-color: var(--el-2);
+    border-bottom-color: var(--edge-hairline);
 }
 .ws-pr-compact-panel.ws-pr-status-ready {
-    background-color: #181818;
-    border-bottom-color: #2d2d2d;
+    background-color: var(--el-2);
+    border-bottom-color: var(--edge-hairline);
 }
 .ws-pr-compact-panel.ws-pr-status-failed {
-    background-color: #2a1718;
+    background-color: var(--el-3);
     border-bottom-color: #5c2529;
 }
 .ws-pr-compact-panel.ws-pr-status-merged {
@@ -107,7 +107,7 @@
 .ws-pr-compact-title {
     font-size: 13px;
     font-weight: 700;
-    color: #e6e6e6;
+    color: var(--fg-heading);
 }
 .ws-pr-action-button {
     min-height: 32px;
@@ -118,22 +118,22 @@
 .ws-pr-action-button.ws-pr-status-muted,
 .ws-pr-action-button.ws-pr-status-missing,
 .ws-pr-action-button.ws-pr-status-pending {
-    background-color: #262626;
-    color: #a8a8a8;
-    border-color: #3a3a3a;
+    background-color: var(--el-4);
+    color: var(--fg-label);
+    border-color: var(--edge-hairline-strong);
 }
 .ws-pr-action-button.ws-pr-status-ready {
-    background-color: #303030;
-    color: #f5f5f5;
-    border-color: #4a4a4a;
+    background-color: var(--el-4);
+    color: var(--fg-heading);
+    border-color: var(--edge-hairline-strong);
 }
 .ws-pr-action-button.ws-pr-status-failed {
     background-color: #8d2e34;
-    color: #fff5f5;
+    color: var(--fg-heading);
     border-color: #b3444b;
 }
 .ws-pr-action-button.ws-pr-status-merged {
     background-color: #6d3fa0;
-    color: #fbf7ff;
+    color: var(--fg-heading);
     border-color: #8655bd;
 }

@@ -27,9 +27,12 @@
   background: var(--lc-hover);
   color: var(--lc-text-strong);
 }
+/* The fill is a fixed red in both themes, so the mark is fixed too: light's
+   near-black --fg-heading measured 2.8:1 on it. #ededef is dark's heading
+   value, 5.5:1 on the red, so dark is unchanged. */
 .window-controls .chrome-button.close:hover {
   background: #b91c1c;
-  color: #fff;
+  color: #ededef;
 }
 .drag-region {
   -webkit-app-region: drag;

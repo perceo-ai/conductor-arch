@@ -12,29 +12,40 @@ extension Palette {
         color(name).map(Color.init(components:)) ?? fallback
     }
 
-    /// The window behind everything.
-    var bg: Color { color("--lc-bg", fallback: .black) }
-    /// A panel sitting on the background.
-    var surface: Color { color("--lc-surface", fallback: .black) }
-    /// A panel sitting on a panel — rows, cards, the composer.
-    var surfaceRaised: Color { color("--lc-surface-raised", fallback: .black) }
-    /// Pressed, selected, or hovered.
-    var surfaceSelected: Color { color("--lc-hover", fallback: .gray) }
+    // Surfaces, back to front. In dark each step is lighter than the last; in
+    // light the page is grey and what sits on it is white. Views name the role,
+    // so neither theme needs a special case.
 
-    var text: Color { color("--lc-text", fallback: .primary) }
-    var textStrong: Color { color("--lc-text-strong", fallback: .primary) }
-    var textMuted: Color { color("--lc-text-muted", fallback: .secondary) }
+    /// The window behind everything: list screens, forms, settings.
+    var bg: Color { color("--el-0", fallback: .black) }
+    /// The desktop's main content surface: a conversation, or a group of rows.
+    var content: Color { color("--el-2", fallback: .black) }
+    /// A control resting on content.
+    var raised: Color { color("--el-3", fallback: .gray) }
+    /// Floating above content, like the composer.
+    var popover: Color { color("--el-4", fallback: .gray) }
+
+    /// For a view that paints its own surface when the one behind should show.
+    var clear: Color { .clear }
+
+    /// Pressed or selected. Translucent, so it works on every surface.
+    var selected: Color { color("--overlay-selected", fallback: .gray.opacity(0.2)) }
+
+    var textStrong: Color { color("--fg-heading", fallback: .primary) }
+    var text: Color { color("--fg-body", fallback: .primary) }
+    var textMuted: Color { color("--fg-label", fallback: .secondary) }
+    /// Below reading contrast on purpose: chevrons, timestamps, disabled glyphs.
+    var textFaint: Color { color("--fg-faint", fallback: .secondary) }
 
     var accent: Color { color("--lc-accent", fallback: .orange) }
     var accentOn: Color { color("--lc-accent-fg", fallback: .white) }
-    var accentWash: Color { color("--accent-wash", fallback: .orange.opacity(0.14)) }
-    var accentEdge: Color { color("--accent-edge", fallback: .orange.opacity(0.42)) }
 
-    var border: Color { color("--ui-border", fallback: .white.opacity(0.07)) }
-    var borderStrong: Color { color("--ui-border-strong", fallback: .white.opacity(0.12)) }
+    var border: Color { color("--edge-hairline", fallback: .gray.opacity(0.2)) }
+    var borderStrong: Color { color("--edge-hairline-strong", fallback: .gray.opacity(0.3)) }
 
-    var danger: Color { color("--lc-danger", fallback: .red) }
-    var warning: Color { color("--lc-warning", fallback: .yellow) }
+    var success: Color { color("--status-success", fallback: .green) }
+    var warning: Color { color("--status-warning", fallback: .yellow) }
+    var danger: Color { color("--status-error", fallback: .red) }
 
     /// The four tint pairs the desktop uses for chips and inline status.
     func tint(_ kind: TintKind) -> (fill: Color, ink: Color) {
@@ -56,37 +67,54 @@ extension Palette {
 
 enum TintKind { case positive, negative, warning, info }
 
-/// Radii and insets, straight off `--r-*` and `--ui-*`.
+/// Radii off the desktop's `--r-*` scale, plus the phone's own insets.
 enum Metrics {
-    static let radiusSmall: CGFloat = 7
-    static let radiusMedium: CGFloat = 10
-    static let radiusLarge: CGFloat = 14
-    /// The desktop's `--page-inset`, pulled in for a phone's narrower column.
-    static let pageInset: CGFloat = 14
-    static let rowInset: CGFloat = 12
+    static let radiusSmall = token("--r-sm", fallback: 6)
+    static let radiusMedium = token("--r-md", fallback: 8)
+    static let radiusLarge = token("--r-lg", fallback: 12)
+
+    static let pageInset: CGFloat = 16
+    static let rowInset: CGFloat = 14
+    static let rowPadding: CGFloat = 12
+    static let sectionSpacing: CGFloat = 26
     static let hairline: CGFloat = 1
+
+    /// The composer at rest is a pill. Its radius is half this height rather
+    /// than `--r-pill`, so it keeps the same corner as it grows line by line.
+    static let composerHeight: CGFloat = 48
+    static let composerRadius = composerHeight / 2
+    static let composerButton: CGFloat = 34
+
+    private static func token(_ name: String, fallback: CGFloat) -> CGFloat {
+        guard let raw = Theme.dark.raw(name), raw.hasSuffix("px"),
+              let value = Double(raw.dropLast(2)) else { return fallback }
+        return CGFloat(value)
+    }
 }
 
-/// The desktop runs a 13px base with a 1.35 line height. Held literally on a
-/// phone that is uncomfortable at arm's length, so every step is bumped one
-/// point and the *relationships* — the thing that reads as "dense" — are kept.
+/// The type scale, built on the system text styles so it follows Dynamic Type.
+///
+/// The desktop's 13px base is uncomfortable at arm's length, so the steps are a
+/// phone's; what carries over is the restraint: weight only for names and
+/// titles, monospace only for things that are code.
 enum Typeface {
-    static let title = Font.system(size: 16, weight: .semibold)
-    static let body = Font.system(size: 14)
-    static let bodyStrong = Font.system(size: 14, weight: .semibold)
-    static let secondary = Font.system(size: 12)
-    static let micro = Font.system(size: 11, weight: .medium)
-    static let mono = Font.system(size: 12, design: .monospaced)
-    static let monoSmall = Font.system(size: 11, design: .monospaced)
-    static let code = Font.system(size: 12, design: .monospaced)
+    static let title = Font.headline
+    static let body = Font.callout
+    static let bodyStrong = Font.callout.weight(.medium)
+    static let secondary = Font.footnote
+    static let secondaryStrong = Font.footnote.weight(.semibold)
+    static let micro = Font.caption
+    static let mono = Font.system(.footnote, design: .monospaced)
+    static let monoSmall = Font.system(.caption, design: .monospaced)
+    static let code = Font.system(.footnote, design: .monospaced)
 }
 
 // MARK: - Surfaces
 
-/// A panel: raised fill, hairline edge, desktop radius.
+/// A panel: filled, hairline edge, desktop radius.
 struct PanelBackground: ViewModifier {
     @Environment(\.palette) private var palette
-    var fill: KeyPath<Palette, Color> = \.surfaceRaised
+    var fill: KeyPath<Palette, Color> = \.content
     var radius: CGFloat = Metrics.radiusSmall
     var border: KeyPath<Palette, Color> = \.border
 
@@ -101,7 +129,7 @@ struct PanelBackground: ViewModifier {
 
 extension View {
     func panel(
-        fill: KeyPath<Palette, Color> = \.surfaceRaised,
+        fill: KeyPath<Palette, Color> = \.content,
         radius: CGFloat = Metrics.radiusSmall,
         border: KeyPath<Palette, Color> = \.border
     ) -> some View {
@@ -114,17 +142,40 @@ extension View {
         modifier(ScreenBackground())
     }
 
-    /// A `Form`, in the app's colours.
-    ///
-    /// Forms are kept as forms on the entry screens — pairing, commit, new
-    /// workspace — because the system's field behaviour (keyboard avoidance,
-    /// focus, AutoFill opt-outs) is worth more there than a bespoke layout. The
-    /// chrome is what gets replaced, not the control.
-    func archductorForm() -> some View {
-        modifier(FormChrome())
+    /// One rounded surface around a run of rows, so a list reads as a few calm
+    /// groups instead of a stack of separate boxes.
+    func rowGroup() -> some View {
+        modifier(RowGroupBackground())
     }
 }
 
+struct RowGroupBackground: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .clipShape(RoundedRectangle(cornerRadius: Metrics.radiusLarge, style: .continuous))
+            .panel(radius: Metrics.radiusLarge)
+    }
+}
+
+/// The hairline between two rows of a group, inset to line up with their text.
+struct RowDivider: View {
+    @Environment(\.palette) private var palette
+    var leading: CGFloat = Metrics.rowInset
+
+    var body: some View {
+        Rectangle()
+            .fill(palette.border)
+            .frame(height: Metrics.hairline)
+            .padding(.leading, leading)
+    }
+}
+
+/// `Form` chrome in the app's colours.
+///
+/// Forms are kept as forms on the entry screens — pairing, commit, new
+/// workspace — because the system's field behaviour (keyboard avoidance,
+/// focus, AutoFill opt-outs) is worth more there than a bespoke layout. The
+/// chrome is what gets replaced, not the control.
 struct FormChrome: ViewModifier {
     @Environment(\.palette) private var palette
 
@@ -134,6 +185,39 @@ struct FormChrome: ViewModifier {
             .background(palette.bg.ignoresSafeArea())
             .tint(palette.accent)
             .foregroundStyle(palette.text)
+    }
+}
+
+/// A `Form` whose cells are the app's content surface.
+///
+/// Cell colour can only be set from inside the form, which is why this wraps
+/// the content instead of being another modifier on the outside.
+struct ThemedForm<Content: View>: View {
+    @Environment(\.palette) private var palette
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Form {
+            Group { content }
+                .listRowBackground(palette.content)
+                .listRowSeparatorTint(palette.border)
+        }
+        .modifier(FormChrome())
+    }
+}
+
+/// `ThemedForm` for the review panels that are plain lists.
+struct ThemedList<Content: View>: View {
+    @Environment(\.palette) private var palette
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        List {
+            Group { content }
+                .listRowBackground(palette.content)
+                .listRowSeparatorTint(palette.border)
+        }
+        .modifier(FormChrome())
     }
 }
 
@@ -166,27 +250,29 @@ struct TintChip: View {
             if let systemImage { Image(systemName: systemImage).imageScale(.small) }
             Text(text)
         }
-        .font(Typeface.micro)
+        .font(Typeface.micro.weight(.medium))
         .foregroundStyle(tint.ink)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 7)
         .padding(.vertical, 2)
         .background(tint.fill, in: Capsule())
     }
 }
 
-/// A gold-filled primary action. Used once per screen, the way the desktop
+/// An accent-filled primary action. Used once per screen, the way the desktop
 /// spends its accent.
 struct AccentButtonStyle: ButtonStyle {
     @Environment(\.palette) private var palette
     @Environment(\.isEnabled) private var isEnabled
+    var fillsWidth = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(Typeface.bodyStrong)
             .foregroundStyle(palette.accentOn)
+            .frame(maxWidth: fillsWidth ? .infinity : nil)
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(palette.accent, in: RoundedRectangle(cornerRadius: Metrics.radiusSmall, style: .continuous))
+            .padding(.vertical, fillsWidth ? 13 : 8)
+            .background(palette.accent, in: RoundedRectangle(cornerRadius: Metrics.radiusMedium, style: .continuous))
             .opacity(isEnabled ? (configuration.isPressed ? 0.82 : 1) : 0.4)
     }
 }
@@ -203,14 +289,91 @@ struct QuietButtonStyle: ButtonStyle {
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(
-                configuration.isPressed ? palette.surfaceSelected : palette.surfaceRaised,
-                in: RoundedRectangle(cornerRadius: Metrics.radiusSmall, style: .continuous)
+                configuration.isPressed ? palette.popover : palette.raised,
+                in: RoundedRectangle(cornerRadius: Metrics.radiusMedium, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: Metrics.radiusSmall, style: .continuous)
+                RoundedRectangle(cornerRadius: Metrics.radiusMedium, style: .continuous)
                     .strokeBorder(palette.border, lineWidth: Metrics.hairline)
             )
             .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+
+/// Press feedback for a tappable row.
+struct RowButtonStyle: ButtonStyle {
+    @Environment(\.palette) private var palette
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(configuration.isPressed ? palette.selected : .clear)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// A row that starts something, sitting last in the group it adds to.
+struct ActionRowLabel: View {
+    @Environment(\.palette) private var palette
+    let title: String
+    let systemImage: String
+    /// Where the text starts, to line up with the rows above.
+    var textInset: CGFloat = 38
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Image(systemName: systemImage)
+                .font(Typeface.secondary.weight(.medium))
+                .frame(width: textInset - Metrics.rowInset, alignment: .leading)
+            Text(title)
+            Spacer(minLength: 0)
+        }
+        .font(Typeface.body)
+        .foregroundStyle(palette.textMuted)
+        .padding(.horizontal, Metrics.rowInset)
+        .padding(.vertical, Metrics.rowPadding)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A segmented control in the app's own colours.
+///
+/// `.pickerStyle(.segmented)` cannot be tinted past its selected-capsule fill.
+/// Selection is neutral here: the accent is kept for the screen's one action.
+struct SegmentedControl<Value: Hashable>: View {
+    @Environment(\.palette) private var palette
+    let options: [(value: Value, label: String)]
+    let selection: Value
+    let select: (Value) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.value) { option in
+                let isSelected = option.value == selection
+                Button {
+                    select(option.value)
+                } label: {
+                    Text(option.label)
+                        .font(Typeface.secondary.weight(isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? palette.textStrong : palette.textMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: Metrics.radiusMedium, style: .continuous)
+                                    .fill(palette.popover)
+                                    .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(
+            palette.selected,
+            in: RoundedRectangle(cornerRadius: Metrics.radiusLarge, style: .continuous))
     }
 }
 
@@ -227,26 +390,25 @@ struct StatusDot: View {
     }
 }
 
-/// A section heading in the desktop's voice: small, muted, letter-spaced.
+/// A section heading: small, quiet, written the way the name is written.
 struct SectionHeading: View {
     @Environment(\.palette) private var palette
     let text: String
     var trailing: String?
 
     var body: some View {
-        HStack {
-            Text(text.uppercased())
-                .font(.system(size: 10, weight: .semibold))
-                .tracking(0.6)
+        HStack(alignment: .firstTextBaseline) {
+            Text(text)
+                .font(Typeface.secondaryStrong)
                 .foregroundStyle(palette.textMuted)
             Spacer()
             if let trailing {
                 Text(trailing)
                     .font(Typeface.micro)
-                    .foregroundStyle(palette.textMuted)
+                    .foregroundStyle(palette.textFaint)
             }
         }
-        .padding(.horizontal, 2)
+        .padding(.horizontal, Metrics.rowInset)
     }
 }
 
@@ -269,9 +431,9 @@ struct StaleBanner: View {
         .font(Typeface.secondary)
         .foregroundStyle(palette.warning)
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .panel(fill: \.surface)
+        .panel(fill: \.raised, radius: Metrics.radiusMedium)
     }
 }
 
@@ -281,18 +443,21 @@ struct EmptyStateView: View {
     let title: String
     let systemImage: String
     let detail: String
+    /// The screen it stands in for. Opaque, because it can cover stale rows.
+    var fill: KeyPath<Palette, Color> = \.bg
     var action: (label: String, run: () -> Void)?
 
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: systemImage)
-                .font(.system(size: 26, weight: .light))
-                .foregroundStyle(palette.textMuted)
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(palette.textFaint)
+                .padding(.bottom, 4)
             Text(title)
                 .font(Typeface.title)
                 .foregroundStyle(palette.textStrong)
             Text(detail)
-                .font(Typeface.secondary)
+                .font(Typeface.body)
                 .foregroundStyle(palette.textMuted)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 280)
@@ -304,6 +469,6 @@ struct EmptyStateView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(palette.bg)
+        .background(palette[keyPath: fill])
     }
 }

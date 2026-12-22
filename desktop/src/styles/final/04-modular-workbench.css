@@ -98,7 +98,7 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
   flex-direction: column;
   contain: layout paint;
   overflow: hidden;
-  background: var(--ui-panel, #191919);
+  background: var(--ui-panel, var(--el-2));
 }
 
 /* Collapsed: the strip and nothing else, filling the fixed extent its parent
@@ -184,7 +184,7 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
 /* A dashed outline per leaf so the split boundaries — otherwise a bare 1px
    line — read as "this is the thing you are rearranging" while editing. */
 .workbench-editing .workbench-leaf {
-  outline: 1px dashed var(--ui-border-strong, #3a3a3a);
+  outline: 1px dashed var(--ui-border-strong, var(--edge-hairline-strong));
   outline-offset: -1px;
 }
 
@@ -196,14 +196,14 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
   width: 20px;
   height: 20px;
   margin-left: 4px;
-  border-radius: 4px;
-  color: var(--lc-text-muted, #858585);
+  border-radius: var(--r-xs);
+  color: var(--lc-text-muted, var(--fg-label));
 }
 
 .workbench-leaf-collapse-btn:hover,
 .workbench-leaf-collapse-btn:focus-visible {
-  background: var(--ui-panel-hover, #202020);
-  color: var(--lc-text-strong, #f0f0f0);
+  background: var(--ui-panel-hover, var(--el-3));
+  color: var(--lc-text-strong, var(--fg-heading));
 }
 
 .workbench-leaf-collapse-btn .ui-icon {
@@ -237,7 +237,7 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
   position: fixed;
   z-index: 101;
   border: 2px solid var(--lc-accent, #c39b50);
-  border-radius: 4px;
+  border-radius: var(--r-xs);
   background: color-mix(in srgb, var(--lc-accent, #c39b50) 14%, transparent);
   pointer-events: none;
 }
@@ -326,9 +326,9 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
-  background: var(--ui-panel-hover, #202020);
-  color: var(--lc-text-muted, #858585);
+  border-radius: var(--r-xs);
+  background: var(--ui-panel-hover, var(--el-3));
+  color: var(--lc-text-muted, var(--fg-label));
   opacity: 0;
   /* Invisible but still laid out — without this it swallows clicks meant for
      the label now that it no longer sits in its own padding lane. */
@@ -360,9 +360,9 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--ui-border, #262626);
-  background: color-mix(in srgb, var(--lc-accent, #c39b50) 10%, var(--ui-panel, #191919));
-  color: var(--lc-text-strong, #f0f0f0);
+  border-bottom: 1px solid var(--ui-border, var(--edge-hairline));
+  background: color-mix(in srgb, var(--lc-accent, #c39b50) 10%, var(--ui-panel, var(--el-2)));
+  color: var(--lc-text-strong, var(--fg-heading));
   font-size: 11px;
 }
 
@@ -389,10 +389,10 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
   gap: 5px;
   min-height: 26px;
   padding: 0 10px;
-  border: 1px solid var(--ui-border, #2d2d2d);
-  border-radius: 6px;
-  background: var(--ui-panel-2, #202020);
-  color: var(--lc-text, #d0d0d0);
+  border: 1px solid var(--ui-border, var(--edge-hairline));
+  border-radius: var(--r-sm);
+  background: var(--ui-panel-2, var(--el-3));
+  color: var(--lc-text, var(--fg-body));
   font-size: 11px;
 }
 
@@ -402,7 +402,7 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
 
 .layout-edit-btn:hover,
 .layout-edit-btn:focus-visible {
-  background: var(--ui-panel-hover, #262626);
+  background: var(--ui-panel-hover, var(--el-4));
 }
 
 .layout-edit-done {
@@ -422,9 +422,9 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
   margin-top: 4px;
   min-width: 160px;
   padding: 4px;
-  border: 1px solid var(--ui-border-strong, #363636);
-  border-radius: 8px;
-  background: var(--ui-panel-3, #1a1a1a);
+  border: 1px solid var(--ui-border-strong, var(--edge-hairline-strong));
+  border-radius: var(--r-md);
+  background: var(--ui-panel-3, var(--el-2));
   box-shadow: var(--ui-shadow-popover);
 }
 
@@ -435,15 +435,15 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
   gap: 8px;
   min-height: 28px;
   padding: 0 8px;
-  border-radius: 6px;
-  color: #d0d0d0;
+  border-radius: var(--r-sm);
+  color: var(--fg-body);
   text-align: left;
   font-size: 12px;
 }
 
 .layout-edit-add-item:hover,
 .layout-edit-add-item:focus-visible {
-  background: var(--ui-panel-hover, #202020);
+  background: var(--ui-panel-hover, var(--el-3));
   outline: none;
 }
 
@@ -458,8 +458,8 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
   align-items: center;
   gap: 5px;
   padding: 0 8px;
-  border-radius: 5px;
-  color: #bcbcbc;
+  border-radius: var(--r-sm);
+  color: var(--fg-body);
   font-size: 11px;
 }
 
@@ -487,9 +487,9 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
   max-height: min(520px, calc(100vh - 56px));
   overflow-y: auto;
   padding: 6px;
-  border: 1px solid var(--ui-border-strong, #363636);
-  border-radius: 9px;
-  background: var(--ui-panel-3, #1a1a1a);
+  border: 1px solid var(--ui-border-strong, var(--edge-hairline-strong));
+  border-radius: var(--r-md);
+  background: var(--ui-panel-3, var(--el-2));
   box-shadow: var(--ui-shadow-popover);
 }
 
@@ -499,13 +499,13 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
 }
 
 .layout-menu-heading {
-  color: var(--lc-text-strong, #f0f0f0);
+  color: var(--lc-text-strong, var(--fg-heading));
   font-size: 12px;
   font-weight: 650;
 }
 
 .layout-menu-section-label {
-  color: var(--lc-text-muted, #858585);
+  color: var(--lc-text-muted, var(--fg-label));
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -519,21 +519,21 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
   align-items: center;
   gap: 8px;
   padding: 0 8px;
-  border-radius: 6px;
-  color: #d0d0d0;
+  border-radius: var(--r-sm);
+  color: var(--fg-body);
   text-align: left;
 }
 
 .layout-menu-item:hover,
 .layout-menu-item:focus-visible {
-  background: var(--ui-panel-hover, #202020);
+  background: var(--ui-panel-hover, var(--el-3));
   outline: none;
 }
 
 .layout-menu-item .ui-icon {
   width: 14px;
   height: 14px;
-  color: #929292;
+  color: var(--fg-label);
 }
 
 .layout-preset-item {
@@ -541,7 +541,7 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
 }
 
 .layout-preset-item.is-active {
-  color: var(--lc-text-strong, #f0f0f0);
+  color: var(--lc-text-strong, var(--fg-heading));
   background: color-mix(in srgb, var(--lc-accent, #c39b50) 11%, transparent);
 }
 
@@ -555,9 +555,9 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
 .layout-preset-badge {
   margin-left: auto;
   padding: 1px 5px;
-  border: 1px solid var(--ui-border, #2d2d2d);
-  border-radius: 999px;
-  color: var(--lc-text-muted, #858585);
+  border: 1px solid var(--ui-border, var(--edge-hairline));
+  border-radius: var(--r-pill);
+  color: var(--lc-text-muted, var(--fg-label));
   font-size: 9px;
   font-weight: 650;
   letter-spacing: 0.03em;
@@ -574,7 +574,7 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
 .layout-menu-separator {
   height: 1px;
   margin: 5px 4px;
-  background: var(--ui-border, #262626);
+  background: var(--ui-border, var(--el-4));
 }
 
 /* Dragging is deliberately impossible outside edit mode — PanelLeaf attaches
@@ -602,11 +602,11 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
   align-items: center;
   gap: 7px;
   padding: 0 10px;
-  border: 1px solid var(--ui-border-strong, #363636);
-  border-radius: 7px;
-  background: var(--ui-panel-3, #1a1a1a);
+  border: 1px solid var(--ui-border-strong, var(--edge-hairline-strong));
+  border-radius: var(--r-sm);
+  background: var(--ui-panel-3, var(--el-2));
   box-shadow: var(--ui-shadow-popover);
-  color: var(--lc-text-strong, #f0f0f0);
+  color: var(--lc-text-strong, var(--fg-heading));
   font-size: 12px;
   pointer-events: none;
   transition: opacity 90ms ease, transform 90ms ease;
@@ -630,7 +630,7 @@ body.resizing-col .workbench-split > .resize-handle-split::after {
 .panel-drop-caret {
   position: fixed;
   z-index: 102;
-  border-radius: 1px;
+  border-radius: var(--r-xs);
   background: var(--lc-accent, #c39b50);
   pointer-events: none;
 }

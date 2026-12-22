@@ -52,6 +52,48 @@ function routeByType(map: Record<string, unknown>) {
   });
 }
 
+/**
+ * Mirror CommandCenter's focused-pane effect: re-point the layout whenever the
+ * selected workspace changes. A real effect rather than a manual call, because
+ * the bug it pins is ordering — the effect runs synchronously inside
+ * nav.renameWorkspace(), before anything after that line.
+ */
+async function showLayoutForSelectedWorkspace() {
+  const { createEffect, createRoot, on } = await import("solid-js");
+  const { nav } = await import("./nav");
+  const { layoutPresetsStore } = await import("./layoutPresets");
+  return createRoot((dispose) => {
+    createEffect(
+      on(nav.selectedWorkspace, (workspace) => {
+        if (workspace) layoutPresetsStore.applyForWorkspace(workspace);
+      }),
+    );
+    return dispose;
+  });
+}
+
+describe("actions.renameWorkspace", () => {
+  it("keeps the layout on screen when the workspace it belongs to is renamed", async () => {
+    routeByType({ list_layout_presets: { type: "layout_presets", presets: [] } });
+    const { nav } = await import("./nav");
+    const { prefsStore } = await import("./prefs");
+    const { layoutPresetsStore } = await import("./layoutPresets");
+    const { actions } = await import("./actions");
+    prefsStore.setWorkspacePreset(nav.tabRealm(), "alpha", "review");
+    nav.selectWorkspace("alpha");
+    await layoutPresetsStore.load(undefined, "alpha");
+    const dispose = await showLayoutForSelectedWorkspace();
+    expect(layoutPresetsStore.activeId()).toBe("review");
+
+    await actions.renameWorkspace("alpha", "alpha-2");
+
+    expect(nav.selectedWorkspace()).toBe("alpha-2");
+    expect(layoutPresetsStore.activeId()).toBe("review");
+    expect(prefsStore.workspacePreset(nav.tabRealm(), "alpha-2")).toBe("review");
+    dispose();
+  });
+});
+
 describe("actions.addRepository", () => {
   it("sends add_repository and refreshes inventory", async () => {
     routeByType({ add_repository: { type: "repository_added", name: "demo" } });
@@ -88,6 +130,35 @@ describe("actions.createWorkspace", () => {
       branch: "lc/berlin",
       base_ref: "main",
     });
+  });
+
+  it("shows the stale-base warning a create comes back with", async () => {
+    routeByType({
+      create_workspace: {
+        type: "workspace_created",
+        name: "berlin",
+        warning: "Could not fetch main from origin (timed out after 20s); created from the last-fetched origin/main at abc1234, which may be behind.",
+      },
+    });
+    const { actions } = await import("./actions");
+    const { toastsStore } = await import("./toasts");
+    await actions.createWorkspace({ repository: "demo", name: "berlin", branch: "lc/berlin" });
+
+    expect(toastsStore.state.items.map((t) => [t.kind, t.message])).toEqual([
+      [
+        "error",
+        "Could not fetch main from origin (timed out after 20s); created from the last-fetched origin/main at abc1234, which may be behind.",
+      ],
+    ]);
+  });
+
+  it("shows no toast when the base was fetched", async () => {
+    routeByType({ create_workspace: { type: "workspace_created", name: "berlin" } });
+    const { actions } = await import("./actions");
+    const { toastsStore } = await import("./toasts");
+    await actions.createWorkspace({ repository: "demo", name: "berlin", branch: "lc/berlin" });
+
+    expect(toastsStore.state.items).toEqual([]);
   });
 
   it("sends create_workspace_from_linear with the issue id", async () => {
@@ -156,11 +227,11 @@ describe("actions.createWorkspace", () => {
 });
 
 describe("actions.deleteWorkspace", () => {
-  it("removes the worktree and deletes the branch only when asked", async () => {
+  it("removes the worktree and the local branch, keeping the branch only when asked", async () => {
     routeByType({ delete_workspace: { type: "workspace_removed", name: "berlin" } });
     const { actions } = await import("./actions");
     await actions.deleteWorkspace("berlin");
-    await actions.deleteWorkspace("berlin", true);
+    await actions.deleteWorkspace("berlin", false);
 
     const calls = api.request.mock.calls
       .map((c) => c[0] as Record<string, unknown>)
@@ -168,9 +239,9 @@ describe("actions.deleteWorkspace", () => {
     expect(calls[0]).toMatchObject({
       workspace: "berlin",
       remove_worktree: true,
-      delete_branch: false,
+      delete_branch: true,
     });
-    expect(calls[1]).toMatchObject({ remove_worktree: true, delete_branch: true });
+    expect(calls[1]).toMatchObject({ remove_worktree: true, delete_branch: false });
   });
 });
 

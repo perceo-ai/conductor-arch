@@ -241,6 +241,30 @@ describe("nav workspace panes", () => {
       expect(editorDraftStash.take(UNASSIGNED_REALM, "ws", "src/f.ts")).toBe("early edit");
     });
 
+    it("tells registered realm-keyed stores about the correction", async () => {
+      // prefs' presetByWorkspace follows the correction through this hook;
+      // nav cannot import prefs itself.
+      const { nav, UNASSIGNED_REALM } = await freshStores();
+      const listener = vi.fn();
+      nav.onRealmCorrection(listener);
+
+      nav.setTabRealm("client:a");
+
+      expect(listener).toHaveBeenCalledOnce();
+      expect(listener).toHaveBeenCalledWith(UNASSIGNED_REALM, "client:a");
+    });
+
+    it("does not notify realm-correction listeners on a declared daemon switch", async () => {
+      const { nav } = await freshStores();
+      const listener = vi.fn();
+      nav.onRealmCorrection(listener);
+
+      nav.deferTabRestore({ daemonSwitch: true });
+      nav.restoreWorkspacePanes("client:b", () => true);
+
+      expect(listener).not.toHaveBeenCalled();
+    });
+
     it("migrates exactly once, on the assignment that leaves the sentinel", async () => {
       const { nav, UNASSIGNED_REALM, composerDrafts, draftKey } = await freshStores();
       nav.setTabRealm("local"); // the one sentinel -> real transition

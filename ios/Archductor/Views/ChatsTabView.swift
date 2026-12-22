@@ -28,7 +28,7 @@ struct ChatsTabView: View {
             }
             .archductorScreen()
             .navigationTitle("Chats")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .navigationDestination(for: NotificationRoute.self) { route in
                 WorkspaceChatEntry(workspace: route.workspace, threadID: route.threadID)
             }
@@ -46,18 +46,22 @@ struct ChatsTabView: View {
 
     private func list(_ store: WorkspacesStore) -> some View {
         ScrollView {
-            LazyVStack(spacing: 6) {
-                ForEach(rows(store), id: \.id) { row in
+            let rows = rows(store)
+            LazyVStack(spacing: 0) {
+                ForEach(rows, id: \.id) { row in
                     NavigationLink {
                         WorkspaceChatEntry(workspace: row.workspace, threadID: row.thread.id)
                     } label: {
                         ChatsTabRow(row: row)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RowButtonStyle())
+                    if row.id != rows.last?.id { RowDivider() }
                 }
             }
+            .rowGroup()
+            .opacity(rows.isEmpty ? 0 : 1)
             .padding(.horizontal, Metrics.pageInset)
-            .padding(.vertical, 14)
+            .padding(.vertical, 8)
         }
         .archductorScreen()
         .refreshable { await store.refresh() }
@@ -98,35 +102,30 @@ struct ChatsTabRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                if row.needsYou {
-                    Image(systemName: "person.wave.2.fill")
-                        .imageScale(.small)
-                        .foregroundStyle(WorkspaceStatusKind.blocked.swiftUIColor)
-                }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(row.thread.title.isEmpty ? "Untitled chat" : row.thread.title)
                     .font(Typeface.bodyStrong)
                     .foregroundStyle(palette.textStrong)
-                    .lineLimit(1)
                 Spacer(minLength: 6)
                 Text(RelativeTime.format(epochSecondsString: row.thread.updatedAt))
                     .font(Typeface.micro)
+                    .foregroundStyle(palette.textFaint)
+            }
+            HStack(spacing: 8) {
+                Text("\(row.workspace.name) · \(row.thread.provider.capitalized)")
+                    .font(Typeface.secondary)
                     .foregroundStyle(palette.textMuted)
+                if row.needsYou {
+                    Spacer(minLength: 6)
+                    TintChip(text: "Needs you", kind: .warning)
+                }
             }
-            HStack(spacing: 6) {
-                Text(row.workspace.name)
-                    .font(Typeface.monoSmall)
-                Text(row.thread.provider)
-                    .font(Typeface.micro)
-            }
-            .foregroundStyle(palette.textMuted)
-            .lineLimit(1)
         }
+        .lineLimit(1)
         .padding(.horizontal, Metrics.rowInset)
-        .padding(.vertical, 10)
+        .padding(.vertical, Metrics.rowPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .panel()
     }
 }
 

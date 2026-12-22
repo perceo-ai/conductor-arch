@@ -29,6 +29,8 @@ export type ArchcarEvent =
   | { type: "task_updated"; workspace: string; task_id: number; status: string }
   | { type: "workspace_renamed"; old_name: string; new_name: string }
   | { type: "chat_thread_renamed"; thread_id: number; title: string }
+  /** A settled burst of worktree/git activity; the workspace's changes may have moved. */
+  | { type: "workspace_git_changed"; workspace: string }
   | { type: "inventory_changed"; scope: string; workspace?: string; repository?: string }
   | { type: string; [k: string]: unknown };
 

@@ -10,9 +10,9 @@ input.text,
 .settings-machine-entry,
 .settings-editor,
 .settings-editor text {
-    background-color: #0d0d0d;
-    border-color: #343434;
-    color: #f8fafc;
+    background-color: var(--el-0);
+    border-color: var(--edge-hairline-strong);
+    color: var(--fg-heading);
 }
 
 .chat-composer-box .chat-input-scroll,
@@ -20,7 +20,7 @@ input.text,
     background-color: transparent;
     border: none;
     box-shadow: none;
-    color: #f8fafc;
+    color: var(--fg-heading);
     min-height: 36px;
 }
 
@@ -30,13 +30,13 @@ input,
 textarea,
 .workspace-modal-field,
 .settings-machine-entry {
-    border-radius: 8px;
+    border-radius: var(--r-md);
     min-height: 40px;
 }
 
 input::placeholder,
 textarea::placeholder {
-    color: #737373;
+    color: var(--fg-label);
 }
 
 input:disabled,
@@ -44,9 +44,9 @@ input:disabled,
 textarea:disabled,
 .workspace-modal-field:disabled,
 .settings-machine-entry:disabled {
-    background-color: #121212;
-    border-color: #242424;
-    color: #6f6f6f;
+    background-color: var(--el-1);
+    border-color: var(--edge-hairline);
+    color: var(--fg-label);
 }
 
 input:focus,
@@ -58,12 +58,12 @@ input:focus,
 .combobox:focus,
 .combobox button:focus,
 textarea:focus {
-    border-color: #8a8a8a;
+    border-color: var(--edge-hairline-strong);
     box-shadow: none;
 }
 /* Composer has no boxed outline — keep it flat even when focused. */
 .chat-composer-box:focus-within {
-    border: 1px solid #3a3a3a;
+    border: 1px solid var(--edge-hairline-strong);
     box-shadow: none;
 }
 
@@ -76,19 +76,19 @@ textarea:focus {
 .workspace-modal-field:focus,
 .settings-machine-entry:focus,
 .settings-editor:focus {
-    border-color: #8a8a8a;
+    border-color: var(--edge-hairline-strong);
     box-shadow: none;
 }
 
 .chat-user-bubble {
-    background-color: #2f2f2f;
-    color: #f5f5f5;
+    background-color: var(--el-4);
+    color: var(--fg-heading);
 }
 
 .chat-inline-event-body {
-    background-color: #0d0d0d;
-    border-color: #2b2b2b;
-    color: #d6d6d6;
+    background-color: var(--el-0);
+    border-color: var(--edge-hairline);
+    color: var(--fg-body);
 }
 
 .chat-inline-event-running .chat-inline-event-chip {
@@ -100,15 +100,15 @@ textarea:focus {
 }
 
 .chat-context-usage-empty {
-    background-color: #181818;
-    border-color: #2b2b2b;
-    color: #a3a3a3;
+    background-color: var(--el-2);
+    border-color: var(--edge-hairline);
+    color: var(--fg-label);
 }
 
 .chat-context-usage-normal {
-    background-color: #181818;
-    border-color: #2b2b2b;
-    color: #a3a3a3;
+    background-color: var(--el-2);
+    border-color: var(--edge-hairline);
+    color: var(--fg-label);
 }
 
 .chat-context-usage-warning {
@@ -143,7 +143,7 @@ textarea:focus {
 .diff-added,
 .status-running,
 .workspace-status-running {
-    color: #aaaaaa;
+    color: var(--fg-label);
 }
 
 .diff-removed,

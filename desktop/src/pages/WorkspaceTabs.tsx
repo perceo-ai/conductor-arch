@@ -17,6 +17,7 @@ import type {
   Checkpoint,
   Todo,
 } from "@/bridge/protocol";
+import { refreshOnGitChange } from "@/store/gitRevision";
 
 // Read-only workspace command-center tabs — ports of workspace_todos_panel,
 // workspace_checkpoint_panel, workspace_processes_text, workspace_review_panel
@@ -476,15 +477,21 @@ async function activeWorkspaceChatThread(workspace: string): Promise<ArchcarChat
 }
 
 export function ChecksPanel(props: { workspace: string }) {
-  const [summary] = createResource(
+  const readSummary = async (ws: string): Promise<ArchcarChecksSummary | null> => {
+    try {
+      const res = await send({ type: "get_checks_summary", workspace: ws });
+      return res.type === "checks_summary" ? res.summary : null;
+    } catch {
+      return null;
+    }
+  };
+  const [summary, { mutate: setSummary }] = createResource(() => props.workspace, readSummary);
+  refreshOnGitChange(
     () => props.workspace,
-    async (ws): Promise<ArchcarChecksSummary | null> => {
-      try {
-        const res = await send({ type: "get_checks_summary", workspace: ws });
-        return res.type === "checks_summary" ? res.summary : null;
-      } catch {
-        return null;
-      }
+    async () => {
+      const ws = props.workspace;
+      const next = await readSummary(ws);
+      if (next && ws === props.workspace) setSummary(next);
     },
   );
   const [readiness] = createResource(

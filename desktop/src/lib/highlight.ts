@@ -1,5 +1,5 @@
 import hljs from "highlight.js/lib/common";
-import "highlight.js/styles/github-dark.css";
+import "../styles/syntax.css";
 
 // Syntax highlighting helpers. highlight.js is synchronous, which lets us
 // highlight diff rows one line at a time inside Solid's JSX without async

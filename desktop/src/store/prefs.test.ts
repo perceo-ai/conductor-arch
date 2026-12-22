@@ -35,20 +35,20 @@ describe("prefsStore", () => {
     expect(prefsStore.seedModelFor("codex")).toBe(firstModel("codex"));
   });
 
-  it("defaults appearance to dark / amber / cozy", async () => {
+  it("defaults appearance to dark / champagne / cozy", async () => {
     const { prefsStore } = await import("./prefs");
     expect(prefsStore.state.theme).toBe("dark");
-    expect(prefsStore.state.accent).toBe("amber");
+    expect(prefsStore.state.accent).toBe("champagne");
     expect(prefsStore.state.density).toBe("cozy");
   });
 
   it("updates appearance prefs through their setters", async () => {
     const { prefsStore } = await import("./prefs");
     prefsStore.setTheme("light");
-    prefsStore.setAccent("blue");
+    prefsStore.setAccent("champagne");
     prefsStore.setDensity("compact");
     expect(prefsStore.state.theme).toBe("light");
-    expect(prefsStore.state.accent).toBe("blue");
+    expect(prefsStore.state.accent).toBe("champagne");
     expect(prefsStore.state.density).toBe("compact");
   });
 
@@ -64,7 +64,9 @@ describe("prefsStore", () => {
     const { prefsStore } = await import("./prefs");
 
     expect(prefsStore.state.theme).toBe("light");
-    expect(prefsStore.state.accent).toBe("rose");
+    // "rose" is one of the retired accents; it lands on the new default rather
+    // than leaving <body> with no lc-accent-* class at all.
+    expect(prefsStore.state.accent).toBe("champagne");
     expect(prefsStore.state.density).toBe("comfortable");
     expect(JSON.parse(storage.get("archductor.prefs.v1")!)).not.toMatchObject({
       theme: expect.anything(),
@@ -80,18 +82,79 @@ describe("prefsStore", () => {
     expect(prefsStore.state.sidebarCollapsed).toBe(true);
   });
 
-  it("defaults device-local layout preferences", async () => {
+  it("remembers a layout per workspace and follows a rename", async () => {
     const { prefsStore } = await import("./prefs");
-    expect(prefsStore.state.activePresetId).toBe("code");
-    prefsStore.setActivePresetId("wide");
-    expect(prefsStore.state.activePresetId).toBe("wide");
+    expect(prefsStore.workspacePreset("local", "alpha")).toBeUndefined();
+    prefsStore.setWorkspacePreset("local", "alpha", "review");
+    expect(prefsStore.workspacePreset("local", "alpha")).toBe("review");
+    prefsStore.renameWorkspacePreset("local", "alpha", "alpha-2");
+    expect(prefsStore.workspacePreset("local", "alpha")).toBeUndefined();
+    expect(prefsStore.workspacePreset("local", "alpha-2")).toBe("review");
+  });
+
+  it("keeps each daemon's layout for a same-named workspace apart", async () => {
+    // Workspace names are only unique within one daemon; keyed by name alone,
+    // two daemons' `alpha` shared — and overwrote — one entry.
+    const { prefsStore } = await import("./prefs");
+    prefsStore.setWorkspacePreset("local", "alpha", "review");
+    prefsStore.setWorkspacePreset("client:other-daemon", "alpha", "wide");
+    expect(prefsStore.workspacePreset("local", "alpha")).toBe("review");
+    expect(prefsStore.workspacePreset("client:other-daemon", "alpha")).toBe("wide");
+
+    prefsStore.renameWorkspacePreset("local", "alpha", "alpha-2");
+    expect(prefsStore.workspacePreset("local", "alpha-2")).toBe("review");
+    expect(prefsStore.workspacePreset("local", "alpha")).toBeUndefined();
+    expect(prefsStore.workspacePreset("client:other-daemon", "alpha")).toBe("wide");
+    expect(prefsStore.workspacePreset("client:other-daemon", "alpha-2")).toBeUndefined();
+  });
+
+  it("migrates a pre-scoping layout entry to the local daemon instead of dropping it", async () => {
+    const storage = new Map<string, string>([
+      [
+        "archductor.prefs.v1",
+        JSON.stringify({ presetByWorkspace: { alpha: "review", "client:x:beta": "wide" } }),
+      ],
+    ]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => void storage.set(key, value),
+    });
+
+    const { prefsStore } = await import("./prefs");
+
+    expect(prefsStore.workspacePreset("local", "alpha")).toBe("review");
+    // Already-scoped keys are left as they are.
+    expect(prefsStore.workspacePreset("client:x", "beta")).toBe("wide");
+    expect(prefsStore.state.presetByWorkspace).not.toHaveProperty("alpha");
+    // …and the migrated shape is what gets written back.
+    expect(JSON.parse(storage.get("archductor.prefs.v1")!).presetByWorkspace).toEqual({
+      "local:alpha": "review",
+      "client:x:beta": "wide",
+    });
+  });
+
+  it("moves layouts picked under the provisional realm to the real one", async () => {
+    const { prefsStore } = await import("./prefs");
+    prefsStore.setWorkspacePreset("__unassigned__", "alpha", "review");
+    prefsStore.setWorkspacePreset("local", "beta", "wide");
+
+    prefsStore.migratePresetRealm("__unassigned__", "local");
+
+    expect(prefsStore.workspacePreset("local", "alpha")).toBe("review");
+    expect(prefsStore.workspacePreset("__unassigned__", "alpha")).toBeUndefined();
+    expect(prefsStore.state.presetByWorkspace).not.toHaveProperty("__unassigned__:alpha");
+    expect(prefsStore.workspacePreset("local", "beta")).toBe("wide");
+
+    const before = { ...prefsStore.state.presetByWorkspace };
+    prefsStore.migratePresetRealm("local", "local");
+    expect({ ...prefsStore.state.presetByWorkspace }).toEqual(before);
   });
 
   it("drops the retired region prefs", async () => {
     const { prefsStore } = await import("./prefs");
     expect("regionSizes" in prefsStore.state).toBe(false);
     expect("collapsedRegions" in prefsStore.state).toBe(false);
-    expect(typeof prefsStore.state.activePresetId).toBe("string");
+    expect(typeof prefsStore.state.presetByWorkspace).toBe("object");
   });
 
   it("tracks custom keyboard bindings", async () => {
@@ -102,9 +165,22 @@ describe("prefsStore", () => {
   });
 
   it("exposes a hex for every accent", async () => {
-    const { ACCENT_HEX } = await import("./prefs");
-    expect(ACCENT_HEX.amber).toMatch(/^#[0-9a-f]{6}$/i);
-    expect(Object.keys(ACCENT_HEX)).toEqual(["amber", "blue", "green", "rose"]);
+    const { ACCENT_HEX, ACCENT_NAMES } = await import("./prefs");
+    expect(ACCENT_HEX.champagne).toBe("#cdb88f");
+    for (const name of ACCENT_NAMES) expect(ACCENT_HEX[name]).toMatch(/^#[0-9a-f]{6}$/i);
+    expect(ACCENT_NAMES[0]).toBe("champagne");
+  });
+
+  it("lands a retired accent on the default", async () => {
+    const storage = new Map<string, string>([
+      ["archductor.prefs.v1", JSON.stringify({ accent: "blue" })],
+    ]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => void storage.set(key, value),
+    });
+    const { prefsStore } = await import("./prefs");
+    expect(prefsStore.state.accent).toBe("champagne");
   });
 
   it("plays the turn-finished sound by default and persists turning it off across restart", async () => {

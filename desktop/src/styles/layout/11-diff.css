@@ -29,7 +29,7 @@
 
 .diff-file {
   border: 1px solid var(--code-border);
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: var(--code-surface);
   /* Clips the rounded corners and, as a scrollport, scopes the sticky header
      to its own file the way GitHub's per-file headers behave. */
@@ -83,7 +83,7 @@
   flex: 0 0 auto;
   padding: 1px 6px;
   border: 1px solid var(--code-border);
-  border-radius: 999px;
+  border-radius: var(--r-pill);
   color: var(--lc-text-muted);
   font-size: 10px;
   letter-spacing: 0.04em;
@@ -212,7 +212,7 @@
   padding: 0 10px 0 2px;
 }
 .diff-word {
-  border-radius: 2px;
+  border-radius: var(--r-xs);
 }
 .diff-row-added .diff-word {
   background: var(--diff-add-word);

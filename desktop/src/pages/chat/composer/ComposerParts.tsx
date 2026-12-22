@@ -130,12 +130,15 @@ export function MentionMenu<T>(props: {
 
 /** The status chip on the right of the toolbar. Exactly one of the three
  *  states shows at a time; they are ordered by how much they need the user. */
+/**
+ * There is deliberately no "Generating"/"Starting" chip here, and no session
+ * control: the timeline's generation loader already reports a running turn
+ * from the same derivation, and an agent session's lifecycle is not something
+ * the user manages. Interrupting a turn is the send button's stop mode.
+ */
 export function ComposerStatus(props: {
   contextPercent: number | null;
   awaitingUser: boolean;
-  busy: boolean;
-  busyLabel: string;
-  busyTitle: string;
 }) {
   return (
     <>
@@ -149,12 +152,6 @@ export function ComposerStatus(props: {
         <span class="chat-context-usage" title="The agent is waiting on your answer">
           <Icon name="alert" class="chat-context-usage-icon" />
           <span>Waiting for you</span>
-        </span>
-      </Show>
-      <Show when={!props.awaitingUser && props.busy}>
-        <span class="chat-context-usage" title={props.busyTitle}>
-          <Icon name="bolt" class="chat-context-usage-icon" />
-          <span>{props.busyLabel}</span>
         </span>
       </Show>
     </>

@@ -1,12 +1,12 @@
 
 .app-header,
 .headerbar {
-    background-color: #1e1e1e;
-    border-bottom: 1px solid #2a2a2a;
+    background-color: var(--el-3);
+    border-bottom: 1px solid var(--edge-hairline);
 }
 
 .chrome-button {
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     background: transparent;
     border: 1px solid transparent;
 }
@@ -14,9 +14,9 @@
 button {
     background-image: none;
     background-color: transparent;
-    color: #e4e4e4;
+    color: var(--fg-heading);
     border: 1px solid transparent;
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     box-shadow: none;
     text-shadow: none;
     padding: 7px 12px;
@@ -31,9 +31,9 @@ button.text-button,
 button.icon-button {
     background-image: none;
     background-color: transparent;
-    color: #e4e4e4;
+    color: var(--fg-heading);
     border: 1px solid transparent;
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     box-shadow: none;
     text-shadow: none;
     font-family: "Mona Sans", "Adwaita Sans", "SF Pro Text", "Segoe UI", Cantarell, "Noto Sans", sans-serif;
@@ -45,9 +45,9 @@ button.icon-button {
 button.ui-button {
     background-image: none;
     background-color: transparent;
-    color: #e4e4e4;
+    color: var(--fg-heading);
     border: 1px solid transparent;
-    border-radius: 7px;
+    border-radius: var(--r-sm);
     box-shadow: none;
     text-shadow: none;
     font-family: "Mona Sans", "Adwaita Sans", "SF Pro Text", "Segoe UI", Cantarell, "Noto Sans", sans-serif;
@@ -63,7 +63,7 @@ button.text-button {
 
 button.ui-button-xs,
 button.text-button.ui-button-xs {
-    border-radius: 2px;
+    border-radius: var(--r-xs);
     font-size: 11px;
     line-height: 1;
     min-height: 20px;
@@ -122,35 +122,35 @@ button:active {
 }
 
 button.suggested-action {
-    background-color: #282828;
-    color: #e4e4e4;
+    background-color: var(--el-4);
+    color: var(--fg-heading);
     border-color: transparent;
 }
 
 button.ui-button-primary {
-    background-color: #282828;
-    color: #e4e4e4;
+    background-color: var(--el-4);
+    color: var(--fg-heading);
     border-color: transparent;
 }
 
 button.suggested-action:hover,
 button.ui-button-primary:hover {
-    background-color: #333333;
+    background-color: var(--el-4);
     border-color: transparent;
 }
 
 button.secondary-action,
 button.ui-button-secondary {
-    background-color: #202020;
-    color: #b4b4b4;
-    border-color: #2a2a2a;
+    background-color: var(--el-3);
+    color: var(--fg-body);
+    border-color: var(--edge-hairline);
 }
 
 button.secondary-action:hover,
 button.ui-button-secondary:hover {
-    background-color: #2c2c2c;
-    color: #e4e4e4;
-    border-color: #2a2a2a;
+    background-color: var(--el-4);
+    color: var(--fg-heading);
+    border-color: var(--edge-hairline);
 }
 
 button.flat-action,
@@ -158,22 +158,22 @@ button.ui-button-flat,
 button.ui-button-menu-item {
     background-image: none;
     background-color: transparent;
-    color: #b4b4b4;
+    color: var(--fg-body);
     border-color: transparent;
 }
 
 button.flat-action:hover,
 button.ui-button-flat:hover,
 button.ui-button-menu-item:hover {
-    background-color: #2c2c2c;
-    color: #e4e4e4;
+    background-color: var(--el-4);
+    color: var(--fg-heading);
     border-color: transparent;
 }
 
 button.destructive-action,
 button.ui-button-destructive {
     background-color: #3a1f24;
-    color: #e4e4e4;
+    color: var(--fg-heading);
     border-color: transparent;
 }
 
@@ -185,10 +185,10 @@ button.ui-button-destructive:hover {
 
 /* GTK checkbutton -> checkbox label wrapper */
 .checkbutton {
-    color: #b4b4b4;
+    color: var(--fg-body);
 }
 
 .chrome-button:hover {
-    background-color: #2c2c2c;
+    background-color: var(--el-4);
     border-color: transparent;
 }

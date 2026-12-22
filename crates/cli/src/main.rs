@@ -27,7 +27,7 @@ use archductor_core::settings::{
 };
 use archductor_core::workspace::{
     CreateWorkspace, LinkedDirectory, LocalChatHistoryMessage, LocalChatHistorySummary,
-    ProcessRecord, ProcessStatus, SessionHarnessOptions, SessionKind, SessionLaunch,
+    ProcessRecord, ProcessStatus, SessionHarnessOptions, SessionKind, SessionLaunch, Workspace,
     WorkspaceStore, WorkspaceTimelineEvent,
 };
 use archductor_core::workspace_intel::TaskUpdate;
@@ -1403,8 +1403,9 @@ enum WorkspaceCommand {
     Discard {
         name: String,
     },
-    /// Remove the worktree from disk (uncommitted changes included) and drop
-    /// the workspace record. Works on archived workspaces too.
+    /// Remove the worktree from disk (uncommitted changes included), delete the
+    /// local branch, and drop the workspace record. Works on archived
+    /// workspaces too.
     Delete {
         name: String,
         /// Accepted for older scripts; removing the worktree is now the default.
@@ -1413,9 +1414,13 @@ enum WorkspaceCommand {
         /// Drop the record only and leave the worktree on disk.
         #[arg(long)]
         keep_worktree: bool,
-        /// Also delete the local branch.
-        #[arg(long)]
+        /// Accepted for older scripts; deleting the local branch is now the
+        /// default.
+        #[arg(long, hide = true, conflicts_with = "keep_branch")]
         delete_branch: bool,
+        /// Keep the local branch instead of deleting it.
+        #[arg(long)]
+        keep_branch: bool,
     },
     Rename {
         name: String,
@@ -1692,6 +1697,27 @@ fn print_update_notice(paths: &AppPaths) {
         archductor_core::update_check::current_version(),
     ) {
         eprintln!("{notice}");
+    }
+}
+
+/// What `workspace delete` says about uncommitted changes it threw away.
+/// Commits are only promised to survive when the branch holding them does.
+fn discarded_changes_message(
+    discarded: Option<usize>,
+    branch: &str,
+    delete_branch: bool,
+) -> Option<String> {
+    let kept = if delete_branch {
+        String::new()
+    } else {
+        format!("; commits on {branch} are kept")
+    };
+    match discarded {
+        Some(0) => None,
+        Some(count) => Some(format!("Discarded {count} uncommitted change(s){kept}")),
+        None => Some(format!(
+            "Could not count uncommitted changes before removing it; any there were discarded{kept}"
+        )),
     }
 }
 
@@ -3091,6 +3117,7 @@ fn run_cli() -> Result<()> {
                         workspace.branch,
                         workspace.base_ref
                     );
+                    print_creation_base_warning(&store, &workspace);
                 }
                 WorkspaceCommand::List { active } => {
                     for workspace in store.list()? {
@@ -3131,8 +3158,10 @@ fn run_cli() -> Result<()> {
                     name,
                     remove_worktree: _,
                     keep_worktree,
-                    delete_branch,
+                    delete_branch: _,
+                    keep_branch,
                 } => {
+                    let delete_branch = !keep_branch;
                     let result =
                         store.delete_lifecycle_job(&name, !keep_worktree, delete_branch)?;
                     let workspace = &result.workspace;
@@ -3148,16 +3177,12 @@ fn run_cli() -> Result<()> {
                             workspace.name,
                             workspace.path.display()
                         );
-                        match result.discarded_changes {
-                            Some(0) => {}
-                            Some(count) => println!(
-                                "Discarded {count} uncommitted change(s); commits on {} are kept",
-                                workspace.branch
-                            ),
-                            None => println!(
-                                "Could not count uncommitted changes before removing it; any there were discarded. Commits on {} are kept",
-                                workspace.branch
-                            ),
+                        if let Some(message) = discarded_changes_message(
+                            result.discarded_changes,
+                            &workspace.branch,
+                            delete_branch,
+                        ) {
+                            println!("{message}");
                         }
                     }
                     if delete_branch {
@@ -3193,6 +3218,7 @@ fn run_cli() -> Result<()> {
                         workspace.path.display(),
                         workspace.branch
                     );
+                    print_creation_base_warning(&store, &workspace);
                 }
                 WorkspaceCommand::LinkDir { workspace, target } => {
                     let link = store.link_workspace_directory(&workspace, &target)?;
@@ -5371,7 +5397,12 @@ fn print_archcar_response(response: ArchcarResponse) {
         } => {
             println!("chat_paste_saved path={relative_path} label={label}")
         }
-        ArchcarResponse::WorkspaceCreated { name } => println!("workspace_created {name}"),
+        ArchcarResponse::WorkspaceCreated { name, warning } => {
+            println!("workspace_created {name}");
+            if let Some(warning) = warning {
+                eprintln!("warning: {warning}");
+            }
+        }
         ArchcarResponse::WorkspaceUpdated { name } => println!("workspace_updated {name}"),
         ArchcarResponse::WorkspaceRemoved { name } => println!("workspace_removed {name}"),
         ArchcarResponse::ReviewCommentAdded { comment } => {
@@ -8774,6 +8805,14 @@ fn session_record_matches_kind(
     Ok(session_kind_from_process_record(store, record)? == kind)
 }
 
+/// Tell the user when a new workspace started from a base that could not be
+/// refreshed from its remote. Stderr, so scripted stdout stays parseable.
+fn print_creation_base_warning(store: &WorkspaceStore, workspace: &Workspace) {
+    if let Ok(Some(warning)) = store.creation_base_warning(workspace.id) {
+        eprintln!("warning: {warning}");
+    }
+}
+
 fn session_kind_from_process_record(
     store: &WorkspaceStore,
     record: &ProcessRecord,
@@ -10841,16 +10880,69 @@ text = "#f0f0f0"
                     WorkspaceCommand::Delete {
                         name,
                         keep_worktree,
-                        delete_branch,
+                        keep_branch,
                         ..
                     },
             } => {
                 assert_eq!(name, "berlin");
                 assert!(!keep_worktree);
-                assert!(delete_branch);
+                // The worktree and the branch both go unless asked otherwise;
+                // the old opt-in flags are accepted and mean nothing new.
+                assert!(!keep_branch);
             }
             other => panic!("unexpected command: {other:?}"),
         }
+    }
+
+    #[test]
+    fn workspace_delete_promises_kept_commits_only_when_the_branch_stays() {
+        assert_eq!(discarded_changes_message(Some(0), "lc/berlin", true), None);
+        assert_eq!(
+            discarded_changes_message(Some(2), "lc/berlin", false).as_deref(),
+            Some("Discarded 2 uncommitted change(s); commits on lc/berlin are kept")
+        );
+        // The default delete takes the branch with it: no promise about it.
+        for message in [
+            discarded_changes_message(Some(2), "lc/berlin", true),
+            discarded_changes_message(None, "lc/berlin", true),
+        ] {
+            let message = message.unwrap();
+            assert!(message.contains("discarded") || message.starts_with("Discarded"));
+            assert!(!message.contains("kept"), "{message}");
+            assert!(!message.contains("lc/berlin"), "{message}");
+        }
+    }
+
+    #[test]
+    fn cli_workspace_delete_keeps_the_branch_only_when_asked() {
+        let bare = try_parse(["archductor", "workspace", "delete", "berlin"]).unwrap();
+        let kept = try_parse([
+            "archductor",
+            "workspace",
+            "delete",
+            "berlin",
+            "--keep-branch",
+        ])
+        .unwrap();
+        let keep_branch_of = |parse: Cli| match parse.command {
+            Command::Workspace {
+                command: WorkspaceCommand::Delete { keep_branch, .. },
+            } => keep_branch,
+            other => panic!("unexpected command: {other:?}"),
+        };
+
+        assert!(!keep_branch_of(bare));
+        assert!(keep_branch_of(kept));
+        // Contradicting itself is a usage error, not a silent winner.
+        assert!(try_parse([
+            "archductor",
+            "workspace",
+            "delete",
+            "berlin",
+            "--keep-branch",
+            "--delete-branch",
+        ])
+        .is_err());
     }
 
     #[test]

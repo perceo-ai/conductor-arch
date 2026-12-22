@@ -14,10 +14,12 @@ import { isPanelDragActive } from "./components/PanelDndController";
 import { PageStack } from "./pages";
 import { runShellAction } from "./lib/shellAction";
 import { providersStore } from "./store/providers";
+import { chatFindStore } from "./store/chatFind";
 import {
   startStore,
   setupStore,
   prefsStore,
+  ACCENT_NAMES,
   nav,
   uiStore,
   dialogs,
@@ -29,7 +31,6 @@ import {
   appearanceStore,
 } from "./store";
 import { openExternal } from "./bridge/client";
-import { ACCENT_HEX } from "./store/prefs";
 import { installExternalLinkHandler, workspaceFilePath } from "./lib/externalLinks";
 import { openFileInCenter } from "./pages/openFileBridge";
 import { sidebarWorkspaceOrder } from "./lib/sidebarWorkspaces";
@@ -54,6 +55,7 @@ const GLOBAL_SHORTCUT_ACTIONS = new Set<ShortcutAction>([
   "focus-composer",
   "focus-workspace",
   "focus-search",
+  "find-in-chat",
   "next-panel",
   "prev-panel",
   "next-workspace",
@@ -112,18 +114,21 @@ export default function App() {
   // Apply appearance prefs (theme/accent/density) to the document body — the
   // theme.css class hooks (lc-theme-*, lc-accent-*, lc-density-*) are already
   // defined; this restores the GTK runtime controls that toggle them.
+  //
+  // The accent is set by the lc-accent-* class alone. This used to also write
+  // ACCENT_HEX inline on <html>, which was a third source of truth for the
+  // token and forced one flat value on both themes.
   createEffect(() => {
     if (appearanceStore.state.loaded) return;
     const body = document.body;
     body.classList.toggle("lc-theme-dark", prefsStore.state.theme === "dark");
     body.classList.toggle("lc-theme-light", prefsStore.state.theme === "light");
-    for (const a of ["amber", "blue", "green", "rose"]) {
+    for (const a of ACCENT_NAMES) {
       body.classList.toggle(`lc-accent-${a}`, prefsStore.state.accent === a);
     }
     for (const d of ["compact", "comfortable"]) {
       body.classList.toggle(`lc-density-${d}`, prefsStore.state.density === d);
     }
-    document.documentElement.style.setProperty("--lc-accent", ACCENT_HEX[prefsStore.state.accent]);
   });
 
   // Offer an app update only once every agent has stopped, so a download that
@@ -338,6 +343,9 @@ export default function App() {
           break;
         case "focus-workspace":
           focusFirst(["[data-focus-target='workspace-main']", ".page-shell"]);
+          break;
+        case "find-in-chat":
+          chatFindStore.request();
           break;
         case "focus-search":
           setSidebarCollapsed(false);

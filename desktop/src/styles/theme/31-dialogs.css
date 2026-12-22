@@ -12,34 +12,34 @@
 .settings-page .settings-machine-entry:focus,
 .settings-page .settings-editor:focus,
 .settings-page .settings-editor-shell:focus-within {
-    border-color: #8a8a8a;
+    border-color: var(--edge-hairline-strong);
     box-shadow: none;
 }
 
 .dialog-source-card {
-    background: #1c1c1c;
-    border: 1px solid #2c2c2c;
-    color: #d8d8d8;
+    background: var(--el-2);
+    border: 1px solid var(--edge-hairline);
+    color: var(--fg-body);
 }
 .dialog-source-card:hover {
-    background: #222222;
-    border-color: #3a3a3a;
+    background: var(--el-4);
+    border-color: var(--edge-hairline-strong);
 }
 .dialog-source-active {
-    background: #232323;
-    border-color: #5b5b5b;
+    background: var(--el-4);
+    border-color: var(--edge-hairline-strong);
 }
 .dialog-source-warning {
     border-color: rgba(242, 191, 126, 0.34);
 }
 .dialog-source-detail,
 .dialog-preview-label {
-    color: #858585;
+    color: var(--fg-label);
 }
 .dialog-source-state {
-    border: 1px solid #343434;
-    background: #202020;
-    color: #a8a8a8;
+    border: 1px solid var(--edge-hairline-strong);
+    background: var(--el-3);
+    color: var(--fg-label);
 }
 .dialog-source-state-ready {
     border-color: #2f6b4d;
@@ -52,35 +52,35 @@
     color: #f2bf7e;
 }
 .dialog-preview {
-    background: #181818;
-    border: 1px solid #2a2a2a;
+    background: var(--el-2);
+    border: 1px solid var(--edge-hairline);
 }
 .dialog-preview-title,
 .dialog-preview-value {
-    color: #d8d8d8;
+    color: var(--fg-body);
 }
 .dialog-action-section {
-    background: #181818;
-    border: 1px solid #2a2a2a;
+    background: var(--el-2);
+    border: 1px solid var(--edge-hairline);
 }
 .dialog-danger-section {
     border-color: rgba(255, 138, 138, 0.26);
     background: rgba(255, 138, 138, 0.05);
 }
 .dialog-section-title {
-    color: #e0e0e0;
+    color: var(--fg-heading);
 }
 .dialog-section-copy {
-    color: #858585;
+    color: var(--fg-label);
 }
 .dialog-provider-chip {
-    background: #202020;
-    border: 1px solid #343434;
-    color: #b8b8b8;
+    background: var(--el-3);
+    border: 1px solid var(--edge-hairline-strong);
+    color: var(--fg-body);
 }
 .dialog-provider-chip:hover {
-    background: #262626;
-    border-color: #454545;
+    background: var(--el-4);
+    border-color: var(--edge-hairline-strong);
 }
 .dialog-provider-chip-active {
     background: #263044;

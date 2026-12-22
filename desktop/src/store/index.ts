@@ -1,4 +1,5 @@
 import { connectEvents, onEventsReconnected, onWindowFocus, send } from "@/bridge/client";
+import { gitRevisionStore } from "./gitRevision";
 import { applyEvent, loadThread } from "./reducer";
 import { chatStore } from "./chat";
 import { nav } from "./nav";
@@ -30,8 +31,8 @@ export { newChatContextStore } from "./newChatContext";
 export { toastsStore } from "./toasts";
 export { updateStore } from "./update";
 export type { Toast } from "./toasts";
-export { prefsStore } from "./prefs";
-export type { Prefs } from "./prefs";
+export { prefsStore, ACCENT_HEX, ACCENT_NAMES, isAccent } from "./prefs";
+export type { Prefs, Accent } from "./prefs";
 export { appearanceStore } from "./appearance";
 export type { Appearance } from "./appearance";
 export { layoutStore } from "./layout";
@@ -111,6 +112,9 @@ export function startStore(): Promise<void> {
         // sidebar's on-focus refresh). Failures are non-fatal.
         if (!focused) return;
         void refreshInventory().catch(() => {});
+        // Mounted Changes/diff/PR surfaces re-read too: the window may have
+        // been away for longer than any event the daemon could replay.
+        gitRevisionStore.bumpAll();
         // Coming back to the window is also when a missed event shows: the
         // open chat has to be re-read, not just the sidebar.
         resyncOpenChats();
@@ -118,6 +122,7 @@ export function startStore(): Promise<void> {
       // A reconnect means events were missed with nothing to replay them.
       onEventsReconnected(() => {
         void refreshInventory().catch(() => {});
+        gitRevisionStore.bumpAll();
         resyncOpenChats();
       });
       focusWired = true;
@@ -148,7 +153,7 @@ export function startStore(): Promise<void> {
     await appearanceReady;
     const selected = nav.selectedWorkspace();
     const repository = selected ? workspacesStore.row(selected)?.repository : undefined;
-    await layoutPresetsStore.load(repository).catch(() => {});
+    await layoutPresetsStore.load(repository, selected ?? undefined).catch(() => {});
   })();
   startPromise = attempt.catch((err) => {
     startPromise = null;

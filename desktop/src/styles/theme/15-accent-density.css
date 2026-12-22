@@ -1,35 +1,41 @@
-
-.lc-accent-blue .section-title,
-.lc-accent-blue .project-tab-active,
-.lc-accent-blue .card-activity,
-.lc-accent-blue .workspace-title {
-    color: #f5f5f5;
-    border-color: #5a5a5a;
+/* ── Accent variants, dark ──
+ *
+ * Toggled on <body> from the saved accent — by App.tsx out of prefsStore, and
+ * by applyAppearance out of `customization.view.accent_color`. The class is the
+ * only accent source of truth that can be theme-aware: a flat hex pinned inline
+ * would carry a dark-theme accent into light, where these five measure
+ * 1.3-2.4:1 on white. Each variant sets the token every accent-derived surface
+ * reads — focus rings, ::selection, --accent-wash, the filled buttons.
+ *
+ * --lc-accent-fg is the text that sits *on* the accent. One near-black serves
+ * all five here: measured on the fill, champagne 9.78:1, ivory 14.91:1,
+ * sage 9.22:1, steel 7.94:1, mauve 8.26:1. Light restates each variant in
+ * polish/08-light.css, darkened to carry on white. */
+body.lc-accent-champagne {
+    --lc-accent: #cdb88f;
+    --lc-accent-fg: #0b1020;
 }
 
-.lc-accent-green .section-title,
-.lc-accent-green .project-tab-active,
-.lc-accent-green .card-activity,
-.lc-accent-green .workspace-title {
-    color: #f5f5f5;
-    border-color: #5a5a5a;
+body.lc-accent-ivory {
+    --lc-accent: #e8e4da;
+    --lc-accent-fg: #0b1020;
 }
 
-.lc-accent-amber .section-title,
-.lc-accent-amber .project-tab-active,
-.lc-accent-amber .card-activity,
-.lc-accent-amber .workspace-title {
-    color: #fff7ed;
-    border-color: #b35c00;
+body.lc-accent-sage {
+    --lc-accent: #a3bba8;
+    --lc-accent-fg: #0b1020;
 }
 
-.lc-accent-rose .section-title,
-.lc-accent-rose .project-tab-active,
-.lc-accent-rose .card-activity,
-.lc-accent-rose .workspace-title {
-    color: #fff1f2;
-    border-color: #be123c;
+body.lc-accent-steel {
+    --lc-accent: #97a9c6;
+    --lc-accent-fg: #0b1020;
 }
+
+body.lc-accent-mauve {
+    --lc-accent: #bba3c6;
+    --lc-accent-fg: #0b1020;
+}
+
 
 .lc-density-compact .project-row,
 .lc-density-compact .history-row,

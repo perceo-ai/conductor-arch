@@ -82,7 +82,7 @@ select {
     top: 4px;
     bottom: 4px;
     width: 2px;
-    border-radius: 0 2px 2px 0;
+    border-radius: 0 var(--r-xs) var(--r-xs) 0;
     background: var(--lc-accent);
     transform: scaleY(0);
     transform-origin: center;
@@ -229,7 +229,7 @@ select {
     right: 6px;
     bottom: 0;
     height: 2px;
-    border-radius: 1px;
+    border-radius: var(--r-xs);
     background: var(--lc-accent);
     transform: scaleX(0);
     transition: transform var(--mo-base) var(--mo-out);

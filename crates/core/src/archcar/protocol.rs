@@ -1437,6 +1437,10 @@ pub enum ArchcarResponse {
     },
     WorkspaceCreated {
         name: String,
+        /// Set when the base could not be refreshed from the remote and the
+        /// workspace started from the last-fetched (possibly stale) copy.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
     },
     WorkspaceUpdated {
         name: String,
@@ -3120,7 +3124,10 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         ArchcarResponse::ChatPasteSaved { relative_path, .. } => {
             format!("chat_paste_saved path={relative_path}")
         }
-        ArchcarResponse::WorkspaceCreated { name } => format!("workspace_created name={name}"),
+        ArchcarResponse::WorkspaceCreated { name, warning } => match warning {
+            Some(warning) => format!("workspace_created name={name} warning={warning}"),
+            None => format!("workspace_created name={name}"),
+        },
         ArchcarResponse::WorkspaceUpdated { name } => format!("workspace_updated name={name}"),
         ArchcarResponse::WorkspaceRemoved { name } => format!("workspace_removed name={name}"),
         ArchcarResponse::ReviewCommentAdded { comment } => {
@@ -3395,6 +3402,9 @@ pub fn archcar_event_summary(event: &ArchcarEvent) -> String {
         ArchcarEvent::ChatThreadRenamed { thread_id, title } => {
             format!("chat_thread_renamed thread_id={thread_id} title={title}")
         }
+        ArchcarEvent::WorkspaceGitChanged { workspace } => {
+            format!("workspace_git_changed workspace={workspace}")
+        }
         ArchcarEvent::InventoryChanged {
             scope,
             workspace,
@@ -3532,6 +3542,15 @@ pub enum ArchcarEvent {
     ChatThreadRenamed {
         thread_id: i64,
         title: String,
+    },
+    /// Something in a workspace's worktree or git state changed on disk: a
+    /// file written by an agent, an editor or a build, a commit, a checkout, a
+    /// fetch. Sent once per settled burst, after `.gitignore` filtering, so a
+    /// client showing that workspace's changes or diff knows to re-read them.
+    /// The sidebar's counts follow separately as `InventoryChanged`, and only
+    /// when they moved.
+    WorkspaceGitChanged {
+        workspace: String,
     },
     /// Coarse invalidation for clients that keep workspace/repository lists.
     /// Payload stays small so local clients refresh narrowly and remote web/mobile
@@ -3935,6 +3954,23 @@ mod tests {
         assert!(resolve_summary.contains("resolution=deny"));
         assert!(resolve_summary.contains("denial_reason_chars="));
         assert!(!resolve_summary.contains("secret"));
+    }
+
+    #[test]
+    fn workspace_git_changed_round_trips_and_summarizes() {
+        let event = ArchcarEvent::WorkspaceGitChanged {
+            workspace: "berlin".to_owned(),
+        };
+        let json = serde_json::to_string(&event).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"workspace_git_changed","workspace":"berlin"}"#
+        );
+        assert_eq!(serde_json::from_str::<ArchcarEvent>(&json).unwrap(), event);
+        assert_eq!(
+            archcar_event_summary(&event),
+            "workspace_git_changed workspace=berlin"
+        );
     }
 
     #[test]
@@ -4952,6 +4988,7 @@ mod tests {
             (
                 ArchcarResponse::WorkspaceCreated {
                     name: "ws".to_owned(),
+                    warning: None,
                 },
                 "workspace_created name=ws",
             ),

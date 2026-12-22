@@ -79,6 +79,11 @@ let realmKnown = false;
 // correction would keep the old daemon's editor in front of the new one.
 let daemonSwitchPending = false;
 
+type RealmCorrectionListener = (from: string, to: string) => void;
+// Other realm-keyed state to re-home on the placeholder correction, registered
+// through nav.onRealmCorrection rather than imported here.
+const realmCorrectionListeners: RealmCorrectionListener[] = [];
+
 function assignTabRealm(realm: string) {
   const prev = untrack(tabRealm);
   // A declared switch always replaces the session, with no realm-string
@@ -102,6 +107,7 @@ function assignTabRealm(realm: string) {
     if (prev === UNASSIGNED_REALM && realm !== UNASSIGNED_REALM) {
       composerDrafts.migrateRealm(prev, realm);
       editorDraftStash.migrateRealm(prev, realm);
+      for (const listener of realmCorrectionListeners) listener(prev, realm);
     }
   }
   realmKnown = true;
@@ -216,6 +222,18 @@ export const nav = {
   setTabRealm(realm: string) {
     assignTabRealm(realm);
     persistTabs();
+  },
+  /**
+   * Run `listener(from, to)` on the one-time correction from the unassigned
+   * placeholder to the daemon's real realm — the moment the drafts above are
+   * migrated, with the same never-on-a-declared-switch rule. Lets other
+   * realm-keyed stores (prefs' presetByWorkspace) follow the correction without
+   * nav importing them: importing prefs here would run its load-time
+   * localStorage write for everything that imports nav, the same reason prefs
+   * takes the realm as a parameter instead of importing nav.
+   */
+  onRealmCorrection(listener: RealmCorrectionListener): void {
+    realmCorrectionListeners.push(listener);
   },
   /** True while a declared daemon switch is in flight (deferTabRestore's opt). */
   daemonSwitchPending: () => daemonSwitchPending,

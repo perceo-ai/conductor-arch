@@ -1,65 +1,65 @@
 
 /* ── Workspace title bar ── */
 .ws-title-bar {
-    background-color: #1e1e1e;
-    border-bottom: 1px solid #000;
+    background-color: var(--el-3);
+    border-bottom: 1px solid var(--edge-hairline);
     padding: 0 14px;
     min-height: 46px;
 }
 .ws-breadcrumb {
     font-size: 14px;
     font-weight: 500;
-    color: #e0e0e0;
+    color: var(--fg-heading);
 }
 .ws-pr-badge {
-    border-radius: 7px;
+    border-radius: var(--r-sm);
 }
 .ws-pr-num {
     font-size: 13px;
     font-weight: 600;
-    color: #e0e0e0;
-    background-color: #2e2e2e;
+    color: var(--fg-heading);
+    background-color: var(--el-4);
     padding: 5px 11px;
 }
 .ws-pr-sep {
     min-width: 1px;
-    background-color: #252525;
+    background-color: var(--el-4);
 }
 .ws-pr-state {
     font-size: 13px;
     font-weight: 600;
-    color: #c8c8c8;
-    background-color: #252525;
+    color: var(--fg-body);
+    background-color: var(--el-4);
     padding: 5px 13px;
 }
 
 /* ── Center panel / tab bar ── */
 .ws-center {
-    background-color: #191919;
+    background-color: var(--el-2);
 }
 .ws-topbar-summary {
-    color: #8e8e8e;
+    color: var(--fg-label);
 }
 .ws-briefing {
-    background: #171717;
-    border-color: #252525;
+    background: var(--el-2);
+    border-color: var(--edge-hairline);
 }
 .ws-briefing-kicker,
 .ws-briefing-label {
-    color: #7f8792;
+    color: var(--fg-label);
 }
 .ws-briefing-action,
 .ws-briefing-value {
-    color: #e2e8f0;
+    color: var(--fg-heading);
 }
 .ws-briefing-tile {
-    background: #1d1d1d;
-    border: 1px solid #2c2c2c;
+    background: var(--el-3);
+    border: 1px solid var(--edge-hairline);
     box-shadow: none;
 }
 .ws-briefing-tile:hover {
-    background: #232323;
-    border-color: #3a3a3a;
+    background: var(--el-4);
+    border-color: var(--edge-hairline-strong);
 }
 .ws-briefing-running {
     border-color: rgba(63, 178, 127, 0.42);
@@ -81,8 +81,8 @@
     opacity: 0.72;
 }
 .nav-button-count {
-    background: #343434;
-    color: #d8d8d8;
+    background: var(--el-4);
+    color: var(--fg-body);
 }
 .ws-blocker-chip {
     background: rgba(255, 138, 138, 0.09);

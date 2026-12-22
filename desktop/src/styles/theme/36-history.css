@@ -10,7 +10,7 @@
 .history-split-pane {
     background-color: var(--lc-bg);
     border: 1px solid var(--lc-border);
-    border-radius: 8px;
+    border-radius: var(--r-md);
     box-shadow: none;
 }
 

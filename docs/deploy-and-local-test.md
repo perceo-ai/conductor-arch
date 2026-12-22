@@ -296,7 +296,7 @@ Merge only in a disposable repository:
 
 ```bash
 archductor pr merge berlin --method squash
-archductor workspace delete berlin --delete-branch
+archductor workspace delete berlin
 ```
 
 For a non-disposable repository, close the PR manually and discard the

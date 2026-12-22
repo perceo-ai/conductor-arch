@@ -67,8 +67,13 @@ body.lc-density-comfortable .chat-inline-event:not(:first-child) {
 }
 
 body.lc-density-comfortable .chat-inline-event + .chat-agent-text,
-body.lc-density-comfortable .chat-inline-event + .chat-reasoning-block {
+body.lc-density-comfortable .chat-inline-event + .chat-reasoning-block,
+body.lc-density-comfortable .chat-virtual-spacer[data-virtual-prev="inline"] + .chat-reasoning-block {
     margin-top: 18px;
+}
+
+body.lc-density-comfortable .chat-virtual-spacer[data-virtual-prev="inline"] + .chat-inline-event {
+    margin-top: 0;
 }
 
 body.lc-density-comfortable .chat-agent-text + .chat-inline-event,
@@ -222,7 +227,7 @@ body.lc-density-comfortable .kanban-board {
  * sidebar reads as two surfaces at different depths, which is the whole point
  * of having an elevation ladder. */
 .content-area {
-    border-top-left-radius: 12px;
+    border-top-left-radius: var(--r-lg);
     border-left: 1px solid var(--edge-hairline);
     overflow: hidden;
 }

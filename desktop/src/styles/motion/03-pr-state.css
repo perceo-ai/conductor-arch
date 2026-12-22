@@ -27,11 +27,11 @@
 /* Idle — nothing has happened yet, or the PR is over. Dimmest in the list so
    these rows recede. */
 .workspace-git-state-no-changes {
-    color: #5f5f5f;
+    color: var(--fg-label);
 }
 
 .workspace-git-state-closed {
-    color: #6f6f6f;
+    color: var(--fg-label);
 }
 
 /* Your move. */
@@ -54,7 +54,7 @@
 }
 
 .workspace-git-state-checks-unknown {
-    color: #7d7d7d;
+    color: var(--fg-label);
 }
 
 /* Blocking. */

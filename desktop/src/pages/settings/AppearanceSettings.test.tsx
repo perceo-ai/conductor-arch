@@ -10,6 +10,7 @@ const EFFECTIVE = `
 [customization.view]
 theme = "dark"
 density = "compact"
+accent_color = "#5b9dff"
 ui_font = "Inter, sans-serif"
 ui_font_size = 13
 code_font = "JetBrains Mono, monospace"
@@ -78,6 +79,20 @@ beforeEach(() => {
 });
 
 describe("AppearanceSettings", () => {
+  it("highlights the default preset on an untouched profile despite the daemon's built-in accent_color", async () => {
+    const host = await mount("");
+
+    const active = [...host.querySelectorAll<HTMLButtonElement>(".settings-swatch.active")].map((swatch) => swatch.title);
+    expect(active).toEqual(["Champagne"]);
+  });
+
+  it("highlights the saved preset rather than the default", async () => {
+    const host = await mount('[customization.view]\naccent_color = "Sage"\n');
+
+    const active = [...host.querySelectorAll<HTMLButtonElement>(".settings-swatch.active")].map((swatch) => swatch.title);
+    expect(active).toEqual(["Sage"]);
+  });
+
   it("previews alpha hex values without replacing their RGB channels", async () => {
     const { sixDigitColor } = await import("./AppearanceSettings");
     expect(sixDigitColor("#1234")).toBe("#112233");
@@ -231,7 +246,7 @@ accent = "#abcdef"
       expect(host.querySelector<HTMLInputElement>('[data-color-key="accent"] input[type="text"]')?.disabled).toBe(true),
     );
     expect(host.querySelector<HTMLInputElement>('[data-color-key="accent"] input[type="color"]')?.disabled).toBe(true);
-    expect(host.querySelector<HTMLButtonElement>('[aria-label="Blue accent"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Champagne accent"]')?.disabled).toBe(true);
     expect(host.textContent).toContain("inline table");
   });
 

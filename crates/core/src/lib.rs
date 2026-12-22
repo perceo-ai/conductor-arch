@@ -14,6 +14,7 @@ pub mod env_flags;
 pub mod file_access;
 pub mod git_facts;
 pub mod git_review_service;
+pub mod git_watch;
 pub mod github_actions;
 pub mod github_pr;
 pub mod harness;
@@ -57,6 +58,7 @@ pub mod todos;
 pub mod update_check;
 pub mod workflow_actions;
 pub mod workspace;
+pub mod workspace_base;
 pub mod workspace_intel;
 
 #[cfg(test)]

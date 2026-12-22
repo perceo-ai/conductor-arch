@@ -23,6 +23,51 @@ body.lc-theme-light {
     --el-2: #ffffff;
     --el-3: #eeeef1;
     --el-4: #ffffff;
+    --el-code: #f6f6f8;
+
+    /* Overlays invert too: white-on-light is invisible, so light uses a dark
+       wash at the same two strengths. */
+    --overlay-hover: rgba(15, 15, 20, 0.05);
+    --overlay-selected: rgba(15, 15, 20, 0.09);
+
+    /* ── Text ramp ──
+       The dark theme's four --fg-* values are what shared rules now ask for,
+       so light has to restate all four or every tokenised rule renders
+       #c9c9ce prose on white. Measured on --el-2 (#ffffff): heading 17.9:1,
+       body 10.8:1, label 5.6:1, faint 2.8:1 — faint stays restricted to line
+       numbers and timestamps, as in dark. */
+    --fg-heading: #17171c;
+    --fg-body: #3d3d45;
+    --fg-label: #67676f;
+    --fg-faint: #9a9aa4;
+
+    /* ── Accent ──
+       The default accent, champagne #cdb88f, is 1.94:1 on white — fine as a
+       fill in dark, invisible as text or a focus ring in light. Same hue,
+       darkened until it carries: 5.51:1 on white. The accent variants at the
+       foot of this file restate the other four the same way. */
+    --lc-accent: #7d6638;
+    --lc-accent-fg: #ffffff;
+
+    /* ── Status ──
+       The dark values are too pale to carry on white, so each is darkened to
+       the same meaning at readable contrast: success 5.7:1, warning 5.8:1,
+       error 5.4:1 on --el-2. */
+    --status-success: #16754a;
+    --status-warning: #8a5d0a;
+    /* Darkened from #c0392f: the neutral selected-row overlay put the deletion
+       count on #e4e4e5, where that measured 4.27:1. This clears the floor on
+       every light surface it lands on — 4.61:1 there, 5.86:1 on white. */
+    --status-error: #b7362d;
+
+    /* Syntax, darkened for a light code surface. Measured on --el-code
+       (#f6f6f8): keyword 6.8:1, string 5.9:1, number 5.8:1, function 6.0:1,
+       type 5.8:1, punctuation 4.7:1. Comments are --fg-faint at 2.6:1. */
+    --syntax-keyword: #6b3fa0;
+    --syntax-string: #2f6b3a;
+    --syntax-number: #8a5320;
+    --syntax-function: #1f5fa8;
+    --syntax-type: #176b6b;
 
     --edge-lit: inset 0 1px 0 rgba(255, 255, 255, 0.9);
     --edge-hairline: rgba(15, 15, 20, 0.1);
@@ -45,12 +90,14 @@ body.lc-theme-light {
     --tint-warn-fg: #96660c;
 
     /* The existing light files already set text colours per surface; these are
-       the values the *untouched* surfaces fall back to. */
-    --lc-text: #3d3d45;
-    --lc-text-strong: #17171c;
-    --lc-text-muted: #6e6e78;
-    --lc-text-primary: #3d3d45;
-    --lc-text-secondary: #6e6e78;
+       the values the *untouched* surfaces fall back to. Pointed at the ramp
+       above rather than restating it, so the two cannot drift — they already
+       had, leaving muted text at 4.35:1 on --el-3 after the ramp was tuned. */
+    --lc-text: var(--fg-body);
+    --lc-text-strong: var(--fg-heading);
+    --lc-text-muted: var(--fg-label);
+    --lc-text-primary: var(--fg-body);
+    --lc-text-secondary: var(--fg-label);
     --lc-border: rgba(15, 15, 20, 0.1);
     --lc-border-strong: rgba(15, 15, 20, 0.16);
     --lc-bg: #f3f3f5;
@@ -199,15 +246,65 @@ body.lc-theme-light .dialog-scrim {
     background: rgba(40, 40, 48, 0.28);
 }
 
-/* The accent is a mid-tone amber; on white its foreground has to be dark to
-   stay legible, and the accent itself darkens slightly so a filled button is
-   not brighter than the page around it. */
+/* Accent-filled controls, light.
+ *
+ * Both values here were left over from the amber accent: the fill was mixed
+ * 12% into #4a3308 (a dark brown, which turned the blue accent muddy) and the
+ * label was #fffaf0 (a warm off-white). Light's accent is already darkened for
+ * contrast in the token block above, so it needs no further mixing, and the
+ * label is the accent-fg token like everywhere else.
+ *
+ * Light keeps --lc-accent-fg: #ffffff rather than the dark #0b1020 the dark
+ * theme uses. Light's accents are the darkened variants (#2a66c4, #16754a,
+ * #8a5d0a, #c0392f) so a filled button is not brighter than the white page;
+ * #0b1020 on those measures 3.29-3.49:1, under the 4.5 floor, where white
+ * measures 5.43-5.75:1.
+ *
+ * `.suggested-action` used to be in this list, which disagreed with dark: there
+ * it is the raised neutral on purpose, because several suggested actions can
+ * share a panel and filling them all leaves no way to tell the primary one
+ * apart (see 05-panels.css). It also lost its label here anyway — the control
+ * labels block below restates `.suggested-action` at equal specificity and
+ * later, so the accent-fg was overridden back to --lc-text-strong for 3.2:1.
+ * Dropping it from this list makes both themes agree.
+ *
+ * `.onboarding-cta` is matched the way 03-dashboard.css matches it. The old
+ * `.onboarding-cta button` selector never matched anything: the class sits on
+ * the button itself, not on a parent. The extra class and element beat the
+ * control labels block below. */
 body.lc-theme-light .ui-button-primary,
-body.lc-theme-light .suggested-action,
 body.lc-theme-light .chat-send-btn:not(:disabled),
-body.lc-theme-light .onboarding-cta button {
-    background: color-mix(in srgb, var(--lc-accent) 88%, #4a3308);
-    color: #fffaf0;
+body.lc-theme-light .dashboard-onboarding button.onboarding-cta {
+    background: var(--lc-accent);
+    color: var(--lc-accent-fg);
+}
+
+/* Session failure banner, light.
+ *
+ * Its background and buttons read --el-2 / --el-4, which are white here, but
+ * the text, labels, border and hover kept dark-theme literals: pale pink on
+ * white, 1.6:1 for the message and 1.4:1 for "Restart agent". Dark pairs those
+ * surfaces with a red-tinted near-heading at 10.2-10.6:1; this is the same
+ * pairing inverted — #7a2626 is 9.9:1 on white and 8.4:1 on the hover tint. */
+body.lc-theme-light .chat-error-banner {
+    border-color: rgba(190, 48, 48, 0.28);
+}
+
+body.lc-theme-light .chat-error-banner-icon {
+    color: var(--status-error);
+}
+
+body.lc-theme-light .chat-error-banner-text,
+body.lc-theme-light .chat-error-banner-btn {
+    color: #7a2626;
+}
+
+body.lc-theme-light .chat-error-banner-btn {
+    border-color: rgba(190, 48, 48, 0.28);
+}
+
+body.lc-theme-light .chat-error-banner-btn:hover {
+    background: var(--tint-neg);
 }
 
 /* ── Surfaces that were still dark after the sweep above ──
@@ -353,4 +450,45 @@ body.lc-theme-light .ws-changes-scope,
 body.lc-theme-light .chat-toolbar button,
 body.lc-theme-light .ws-topbar button {
     color: var(--lc-text);
+}
+
+/* ── Accent variants, light ──
+ *
+ * theme/15-accent-density sets --lc-accent per variant for dark. Those values
+ * are pale — 1.3-2.4:1 on white — so they cannot be reused here: as a focus
+ * ring, a link or a filled button they would vanish into the page. Light
+ * restates each at its own hue, darkened until it carries. The extra class
+ * raises specificity above both the variant rule and the light block above, so
+ * picking an accent in light mode gives that accent rather than the default.
+ *
+ * Each is darkened to the same contrast so no accent reads as louder than
+ * another. Measured on --el-2 (#ffffff): champagne 5.51:1, and the rest within
+ * 0.04 of it. The label on a filled control is white at that same ratio —
+ * the dark theme's #0b1020 would measure 3.3-3.5:1 on these, under the floor.
+ *
+ * Ivory has no light form of its own: anything readable on white is a dark
+ * taupe, because the colour is defined by being almost white. */
+body.lc-theme-light.lc-accent-champagne {
+    --lc-accent: #7d6638;
+    --lc-accent-fg: #ffffff;
+}
+
+body.lc-theme-light.lc-accent-ivory {
+    --lc-accent: #746748;
+    --lc-accent-fg: #ffffff;
+}
+
+body.lc-theme-light.lc-accent-sage {
+    --lc-accent: #527058;
+    --lc-accent-fg: #ffffff;
+}
+
+body.lc-theme-light.lc-accent-steel {
+    --lc-accent: #506a92;
+    --lc-accent-fg: #ffffff;
+}
+
+body.lc-theme-light.lc-accent-mauve {
+    --lc-accent: #805a91;
+    --lc-accent-fg: #ffffff;
 }

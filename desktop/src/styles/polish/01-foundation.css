@@ -16,29 +16,44 @@
 :root {
     /* ── Elevation ladder ──
        Dark surfaces read as depth only if the steps are perceptually even and
-       few. Four is enough for this app: page, panel, raised card, popover.
-       Each step is +3-4 on the L axis, which is the smallest difference that
-       survives a dim display without becoming a visible band. */
-    --el-0: #0e0e0e; /* app background, furthest away */
-    --el-1: #141414; /* panels, sidebar, docked regions */
-    --el-2: #191919; /* cards and rows resting on a panel */
-    --el-3: #1f1f1f; /* hover / selected rows */
-    --el-4: #242424; /* popovers, dialogs, menus — nearest the viewer */
+       few. Six named steps, measured at +2.9 to +3.5 on the L* axis — even
+       enough to read as a ladder, wide enough to survive a dim display.
+       The floor sits at L* 4.4 and the top at 17.2, so a shadow still has
+       room to darken beneath a raised surface.
+
+       Note the order: the *main content* area is lighter than the panels and
+       sidebar framing it, so the work sits forward of the chrome. Hover and
+       selection are translucent overlays (below), never ladder steps — that
+       is what keeps a hovered row from matching a border. */
+    --el-0: #0f0f11; /* window / app background, furthest away */
+    --el-1: #161618; /* sidebar, docked panels, tab bars */
+    --el-2: #1c1c1f; /* main content area */
+    --el-3: #232327; /* raised: cards, inputs, buttons, chips */
+    --el-4: #2a2a2f; /* popovers, menus, dialogs — nearest the viewer */
+    --el-code: #141416; /* code blocks: recessed below the content area */
+
+    /* ── Interaction overlays ──
+       Translucent white, so the same two values work on every ladder step and
+       a hovered row is always exactly one notch above whatever it sits on.
+       Hover at 5% is deliberately below the 8% subtle border, so hover can
+       never be mistaken for a drawn line. */
+    --overlay-hover: rgba(255, 255, 255, 0.05);
+    --overlay-selected: rgba(255, 255, 255, 0.08);
 
     /* The lit top edge of a raised surface. One hairline of white at 4-5%
        turns a flat rectangle into something with a thickness, which is what
        separates a card from a differently-coloured area of the page. */
     --edge-lit: inset 0 1px 0 rgba(255, 255, 255, 0.045);
-    --edge-hairline: rgba(255, 255, 255, 0.07);
-    --edge-hairline-strong: rgba(255, 255, 255, 0.12);
+    --edge-hairline: rgba(255, 255, 255, 0.08);
+    --edge-hairline-strong: rgba(255, 255, 255, 0.14);
 
     /* ── Radius scale ──
        Five steps, assigned by element size rather than by taste: the smaller
        the element, the tighter the corner, so curvature looks constant. */
-    --r-xs: 5px; /* chips, inline code, tiny badges */
-    --r-sm: 7px; /* buttons, inputs, list rows */
-    --r-md: 10px; /* cards, code blocks, panels */
-    --r-lg: 14px; /* dialogs, popovers, the composer */
+    --r-xs: 4px; /* chips, inline code, tiny badges */
+    --r-sm: 6px; /* buttons, inputs, list rows */
+    --r-md: 8px; /* cards, code blocks, panels */
+    --r-lg: 12px; /* dialogs, popovers, the composer */
     --r-pill: 999px;
 
     /* ── Shadow scale ──
@@ -54,24 +69,53 @@
     --sh-4:
         0 8px 18px rgba(0, 0, 0, 0.4), 0 36px 88px rgba(0, 0, 0, 0.56);
 
-    /* Accent-derived surfaces. Derived, not hand-picked, so the four accent
-       choices in Settings all produce a coherent selected state instead of
-       only amber doing so. */
-    --accent-wash: color-mix(in srgb, var(--lc-accent) 14%, transparent);
-    --accent-wash-soft: color-mix(in srgb, var(--lc-accent) 8%, transparent);
-    --accent-edge: color-mix(in srgb, var(--lc-accent) 42%, transparent);
-    --accent-ring: color-mix(in srgb, var(--lc-accent) 32%, transparent);
+
+    /* ── Text ramp ──
+       One neutral tint for every weight. The app previously mixed three
+       blue-tinted greys (#f8fafc, #e2e8f0, #7f8792) with three dead-neutral
+       ones on the same screen; per element that is subperceptual, across a
+       screen it reads as "the colours are off". These four are the only text
+       colours dark-theme rules may use.
+
+       --fg-faint is the one value below 4.5:1 (3.2-3.9:1 depending on the
+       step). It is restricted to line numbers and timestamps — never to prose,
+       labels, or anything carrying meaning on its own. */
+    --fg-heading: #ededef; /* 12.2-16.4:1 */
+    --fg-body: #c9c9ce; /*  8.7-11.6:1 — agent prose, body copy */
+    --fg-label: #9d9da6; /*  5.3-7.1:1 — labels, secondary, punctuation */
+    --fg-faint: #70707a; /*  2.9-3.9:1 — line numbers and timestamps ONLY */
+
+    /* ── Status ──
+       One value per meaning, replacing the raw Tailwind and GitHub Primer
+       swatches (s90+) that used to sit beside hand-tuned ones (s45-60). Info
+       is the accent, so there is no fifth hue. */
+    --status-success: #5fb98a;
+    --status-warning: #d9a441;
+    --status-error: #e5676b;
+
+    /* ── Syntax ──
+       Consumed by styles/syntax.css. Muted on purpose: these sit on
+       --surface-code at roughly the weight of the surrounding chrome instead
+       of GitHub Dark's five s80+ hues. */
+    --syntax-keyword: #b9a4e8;
+    --syntax-string: #9ccf9a;
+    --syntax-number: #e0b97c;
+    --syntax-function: #8fb4f0;
+    --syntax-type: #7fc8c8;
 
     /* Semantic tints for chips and status rows, at one strength so a screen
        full of them has a single visual weight. */
-    --tint-pos: rgba(108, 197, 138, 0.14);
-    --tint-pos-fg: #86d3a3;
-    --tint-neg: rgba(224, 111, 111, 0.14);
-    --tint-neg-fg: #ed9393;
-    --tint-warn: rgba(245, 158, 11, 0.14);
-    --tint-warn-fg: #e9b563;
-    --tint-info: rgba(255, 255, 255, 0.07);
-    --tint-info-fg: #b8b8b8;
+    --tint-pos: rgba(95, 185, 138, 0.14);
+    --tint-pos-fg: var(--status-success);
+    --tint-neg: rgba(229, 103, 107, 0.14);
+    --tint-neg-fg: var(--status-error);
+    --tint-warn: rgba(217, 164, 65, 0.14);
+    --tint-warn-fg: var(--status-warning);
+    --tint-info: rgba(255, 255, 255, 0.08);
+    /* The body step, not the label step: this tint is the only one that lifts
+       its own background, so --fg-label landed at 4.28:1 on the composited
+       chip. The other tints sit on the surface itself and are unaffected. */
+    --tint-info-fg: var(--fg-body);
 }
 
 /* ── Retiring the near-duplicate greys ──
@@ -85,29 +129,90 @@
  *
  * Borders become translucent white rather than an opaque grey: a 1px #262626
  * line is invisible on #242424 and heavy on #0e0e0e, and the same hairline has
- * to work on both. */
-:root {
+ * to work on both.
+ *
+ * Declared on `body`, not `:root`, for the same reason the derived tokens below
+ * are: a custom property resolves its var() references on the element that
+ * *declares* it, and the light theme restates --el-*, --overlay-*, --edge-* and
+ * --fg-* on `body.lc-theme-light`. On :root these aliases resolved against the
+ * root's dark values, so every legacy token kept its dark surface in light —
+ * `--ui-panel-3` stayed #232327, which is why the changes-scope select, the run
+ * toolbar buttons and the open-external button rendered as dark blocks with
+ * near-invisible glyphs on a white page. */
+body {
+    /* Semantic surface aliases. Prefer these in new rules — the numbers say how
+       far away a surface is, these say what it is.
+
+       On `body` because they dereference --el-*, which light restates on
+       `body.lc-theme-light`: declared on :root they resolved against the root's
+       dark ladder, so --surface-raised stayed #232327 in light and every rule
+       asking for it painted a dark block on a white page. */
+    --surface-window: var(--el-0);
+    --surface-panel: var(--el-1);
+    --surface-content: var(--el-2);
+    --surface-raised: var(--el-3);
+    --surface-overlay: var(--el-4);
+    --surface-code: var(--el-code);
+
     --lc-bg: var(--el-0);
     --lc-surface-base: var(--el-0);
-    --lc-surface-muted: var(--el-0);
+    --lc-surface-muted: var(--el-1);
     --lc-surface: var(--el-1);
-    --lc-surface-raised: var(--el-2);
-    --lc-surface-selected: var(--el-3);
-    --lc-hover-soft: var(--el-2);
-    --lc-hover: var(--el-3);
+    --lc-surface-raised: var(--el-3);
+    --lc-surface-selected: var(--overlay-selected);
+    --lc-hover-soft: var(--overlay-hover);
+    --lc-hover: var(--overlay-hover);
     --lc-border: var(--edge-hairline);
     --lc-border-subtle: var(--edge-hairline);
     --lc-border-strong: var(--edge-hairline-strong);
-    --lc-border-active: var(--edge-hairline-strong);
 
     --ui-panel: var(--el-1);
     --ui-panel-2: var(--el-2);
-    --ui-panel-3: var(--el-2);
-    --ui-panel-hover: var(--el-3);
+    --ui-panel-3: var(--el-3);
+    --ui-panel-hover: var(--overlay-hover);
     --ui-border: var(--edge-hairline);
     --ui-border-strong: var(--edge-hairline-strong);
     --ui-radius: var(--r-sm);
     --ui-shadow-popover: var(--sh-3);
+
+    /* ── Text and status, onto the ramps above ──
+       Every legacy text token resolves to one of the four neutral values, so a
+       rule anywhere in the four passes below lands on the ramp without being
+       rewritten. --code-gutter-fg was #5f5f5f at 2.4-3.0:1; it is a line
+       number, which is exactly what --fg-faint is for. */
+    --lc-text: var(--fg-body);
+    --lc-text-primary: var(--fg-body);
+    --lc-text-strong: var(--fg-heading);
+    --lc-text-muted: var(--fg-label);
+    --lc-text-secondary: var(--fg-label);
+    --code-fg: var(--fg-body);
+    --code-gutter-fg: var(--fg-faint);
+
+    --lc-success: var(--status-success);
+    --lc-status-success: var(--status-success);
+    --lc-warning: var(--status-warning);
+    --lc-status-warning: var(--status-warning);
+    --lc-danger: var(--status-error);
+    --lc-status-danger: var(--status-error);
+
+    /* ── Diff ──
+       Translucent so the row tint composites onto whatever surface the diff is
+       shown on rather than being a second opaque grey, and so add/del read as
+       the same two status hues used everywhere else. */
+    --diff-add-accent: var(--status-success);
+    --diff-del-accent: var(--status-error);
+    --diff-add-bg: rgba(95, 185, 138, 0.1);
+    --diff-del-bg: rgba(229, 103, 107, 0.1);
+    --diff-add-word: rgba(95, 185, 138, 0.22);
+    --diff-del-word: rgba(229, 103, 107, 0.22);
+    --diff-add-fg: var(--fg-body);
+    --diff-del-fg: var(--fg-body);
+    --diff-hunk-bg: var(--el-3);
+    --diff-header-bg: var(--el-3);
+    --diff-hunk-fg: var(--fg-label);
+    --code-surface: var(--surface-code);
+    --code-border: var(--edge-hairline);
+    --code-line-active: var(--overlay-hover);
 }
 
 /* ── Native control theming ──
@@ -201,22 +306,25 @@ body.lc-theme-light .app-root {
  * panel holding it so ANSI colours keep their contrast). */
 .sidebar-chrome,
 .ws-chat-tab-bar,
-.workbench-tablist {
-    background: var(--el-1);
+.workbench-tablist,
+.ws-run-tab-bar {
+    background: var(--surface-panel);
 }
 
+/* The work itself sits *forward* of the chrome framing it, so the content
+   area is a step lighter than the sidebar and tab bars rather than the
+   near-black it used to be. */
 .chat-surface,
 .chat-timeline-scroll,
 .chat-composer,
-.ws-run-section,
-.ws-run-tab-bar {
-    background: var(--el-0);
+.ws-run-section {
+    background: var(--surface-content);
 }
 
 .chat-context-usage,
 .compact-select-trigger,
 .ws-open-menu-button {
-    background: var(--el-2);
+    background: var(--surface-raised);
 }
 
 /* `button.ui-button-secondary` in theme/08-controls carries an element
@@ -225,9 +333,8 @@ body.lc-theme-light .app-root {
 button.ui-button-secondary,
 .ui-button-secondary,
 .ws-run-tab-btn,
-.chat-send-btn,
 .ws-pr-action-button {
-    background: var(--el-3);
+    background: var(--surface-raised);
 }
 
 /* `.nav-button` is the panel-tab element, so it is a tab first and a button
@@ -237,11 +344,11 @@ button.ui-button-secondary,
 }
 
 .nav-button:hover:not(.nav-button-active) {
-    background: var(--el-2);
+    background: var(--overlay-hover);
 }
 
 .nav-button-active {
-    background: var(--el-3);
+    background: var(--overlay-selected);
 }
 
 /* A count beside a label is a chip wherever else it appears in the app. */
@@ -250,4 +357,33 @@ button.ui-button-secondary,
     color: var(--tint-info-fg);
     border-radius: var(--r-pill);
     font-variant-numeric: tabular-nums;
+}
+
+
+/* ── Tokens derived from other tokens ──
+ *
+ * These must be declared on `body`, not `:root`. A custom property's var()
+ * references are resolved on the element that declares it, and both the theme
+ * (`body.lc-theme-light`) and the accent variants (`body.lc-accent-*`) set
+ * their inputs on <body>. Declared on :root these resolved against the root's
+ * dark values, so in light mode the accent washes, the focus ring, and the
+ * syntax punctuation/comment colours all silently kept the dark palette —
+ * light-theme punctuation measured 2.7:1 that way. On body they follow
+ * whichever theme and accent are active. */
+body {
+    /* Accent-derived surfaces. Derived, not hand-picked, so all four accent
+       choices in Settings produce a coherent selected state. */
+    --accent-wash: color-mix(in srgb, var(--lc-accent) 14%, transparent);
+    --accent-wash-soft: color-mix(in srgb, var(--lc-accent) 8%, transparent);
+    --accent-edge: color-mix(in srgb, var(--lc-accent) 42%, transparent);
+    --accent-ring: color-mix(in srgb, var(--lc-accent) 32%, transparent);
+
+    /* A focused control's border is the accent, not a brighter grey — the old
+       value was byte-identical to --lc-border-strong, so focus looked like
+       rest. */
+    --lc-border-active: var(--lc-accent);
+    --status-info: var(--lc-accent);
+
+    --syntax-comment: var(--fg-faint);
+    --syntax-punctuation: var(--fg-label);
 }

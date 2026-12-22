@@ -87,7 +87,7 @@
     top: 2px;
     bottom: 2px;
     width: 2px;
-    border-radius: 1px;
+    border-radius: var(--r-xs);
     background: var(--lc-accent);
     animation: mo-breathe var(--mo-loop) var(--mo-in-out) infinite;
 }
@@ -149,4 +149,9 @@
 .chat-messages > .chat-reasoning-block,
 .chat-messages > .chat-inline-event {
     animation: mo-rise-in var(--mo-base) var(--mo-out) both;
+}
+/* Rows already in the chat when it opened, or scrolled back into the virtual
+   window, are not arriving — only new messages rise in. */
+.chat-messages > [data-row-settled] {
+    animation: none;
 }

@@ -13,9 +13,9 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  background: #1e1e1e;
-  border: 1px solid #313131;
-  border-radius: 10px;
+  background: var(--el-3);
+  border: 1px solid var(--edge-hairline);
+  border-radius: var(--r-md);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
 }
 .context-menu-item {
@@ -26,9 +26,9 @@
   text-align: left;
   padding: 6px 10px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   background: transparent;
-  color: var(--lc-text, #e4e4e4);
+  color: var(--lc-text, var(--fg-heading));
   font-size: 12px;
   line-height: 16px;
   cursor: pointer;
@@ -40,7 +40,7 @@
   height: 15px;
 }
 .context-menu-item-icon {
-  color: #bdbdbd;
+  color: var(--fg-body);
 }
 .context-menu-item-logo {
   display: block;

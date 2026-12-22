@@ -27,9 +27,29 @@ export const COLOR_KEYS = [
   "danger",
 ] as const;
 
+/**
+ * The accent options Settings offers, in the order the swatches appear.
+ *
+ * The hex is the *dark* value, used to paint the swatch and nothing else. The
+ * accent that actually renders comes from the `lc-accent-<name>` class, which
+ * `applyAppearance` toggles from `accent_color` — that is the only form that
+ * can differ between themes, and these five are 1.3-2.4:1 on white, so a flat
+ * hex pinned inline would make light mode unreadable.
+ *
+ * Keep in sync with ACCENT_HEX in store/prefs.ts and the variant blocks in
+ * styles/theme/15-accent-density.css (dark) and styles/polish/08-light.css
+ * (light).
+ */
 export const ACCENT_PRESETS = [
-  ["Amber", "#c39b50"], ["Blue", "#5b8def"], ["Green", "#3fb27f"], ["Rose", "#e0567b"],
+  ["Champagne", "#cdb88f"],
+  ["Ivory", "#e8e4da"],
+  ["Sage", "#a3bba8"],
+  ["Steel", "#97a9c6"],
+  ["Mauve", "#bba3c6"],
 ] as const;
+
+/** `accent_color` values that name a preset, lowercased. */
+export const ACCENT_PRESET_NAMES = ACCENT_PRESETS.map(([label]) => label.toLowerCase());
 
 export const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 
@@ -61,25 +81,29 @@ const DEFAULT_MONO = "Commit Mono, JetBrains Mono, SF Mono, Cascadia Mono, Menlo
 
 export const DEFAULT_APPEARANCE: Appearance = {
   theme: "system",
-  accentColor: "#5b9dff",
+  accentColor: "Champagne",
   density: "compact",
+  // Mirrors the token values in styles/polish/01-foundation.css and
+  // styles/theme/01-tokens.css. These are only applied for keys the user has
+  // explicitly set; they exist so the settings UI has something to show as the
+  // current value, so they must not drift from the stylesheet.
   colors: {
-    background: "#191919",
-    surface: "#1e1e1e",
-    surface_raised: "#202020",
-    surface_muted: "#181818",
-    hover: "#2a2a2a",
-    hover_soft: "#242424",
-    border: "#2a2a2a",
-    border_strong: "#3a3a3a",
-    text: "#e4e4e4",
-    text_strong: "#f8fafc",
-    text_muted: "#8a8a8a",
-    accent: "#5b9dff",
-    accent_fg: "#071a33",
-    success: "#d0d0d0",
-    warning: "#f59e0b",
-    danger: "#ff8a8a",
+    background: "#0f0f11",
+    surface: "#161618",
+    surface_raised: "#232327",
+    surface_muted: "#161618",
+    hover: "rgba(255, 255, 255, 0.05)",
+    hover_soft: "rgba(255, 255, 255, 0.05)",
+    border: "rgba(255, 255, 255, 0.08)",
+    border_strong: "rgba(255, 255, 255, 0.14)",
+    text: "#c9c9ce",
+    text_strong: "#ededef",
+    text_muted: "#9d9da6",
+    accent: "#cdb88f",
+    accent_fg: "#0b1020",
+    success: "#5fb98a",
+    warning: "#d9a441",
+    danger: "#e5676b",
   },
   uiFont: "Mona Sans, Inter, SF Pro Text, Segoe UI, sans-serif",
   uiFontSize: 13,
@@ -112,7 +136,12 @@ const CSS_COLOR_TOKENS: Record<AppearanceColorKey, string> = {
 const CSS_COLOR_ALIASES: Partial<Record<AppearanceColorKey, readonly string[]>> = {
   surface: ["--ui-panel"],
   surface_raised: ["--ui-panel-3"],
-  surface_muted: ["--ui-panel-2"],
+  // `--ui-panel-2` used to be aliased from `surface_muted`. It is now the main
+  // content surface, which is *lighter* than both the panel and the muted
+  // surface, so driving it from `surface_muted` inverted the ladder for anyone
+  // with custom colours. There is no settings key for the content surface; it
+  // follows the stylesheet.
+  surface_muted: [],
   hover: ["--ui-panel-hover"],
   border: ["--ui-border"],
   border_strong: ["--ui-border-strong"],
@@ -220,19 +249,22 @@ export function parseAppearance(toml: string, source: string = toml): Appearance
   for (const key of COLOR_KEYS) {
     colors[key] = stringValue(toml, "customization.view.colors", key, colors[key]);
   }
-  // An explicit colors.accent wins; otherwise a saved accent_color drives the token.
+  // Read from the source, not the effective view: the daemon fills its own
+  // built-in `accent_color` into the effective view of an untouched profile,
+  // which would hide the default preset. Falls back to the default *preset
+  // name*, not to a hex: the name is what selects the theme-aware variant
+  // class, so an untouched profile gets the same accent in light mode that a
+  // deliberately picked one does.
+  const accentColor = readTomlValue(source, "customization.view", "accent_color")
+    || (hasSavedAccent(source) ? colors.accent : DEFAULT_APPEARANCE.accentColor);
+  // An explicit colors.accent wins; otherwise accent_color drives the token.
   if (!hasSavedAccent(source)) {
-    const accent = resolveAccentColor(readTomlValue(toml, "customization.view", "accent_color"));
+    const accent = resolveAccentColor(accentColor);
     if (accent) colors.accent = accent;
   }
   return {
     theme,
-    accentColor: stringValue(
-      toml,
-      "customization.view",
-      "accent_color",
-      colors.accent,
-    ),
+    accentColor,
     density,
     colors,
     uiFont: stringValue(toml, "customization.view", "ui_font", DEFAULT_APPEARANCE.uiFont),
@@ -258,7 +290,7 @@ export function applyAppearance(
   appearance: Appearance,
   target: Document = document,
   colorScheme?: Pick<MediaQueryList, "matches">,
-  explicitColors: readonly AppearanceColorKey[] = COLOR_KEYS,
+  explicitColors: readonly AppearanceColorKey[] = [],
 ): void {
   colorScheme ??= typeof window.matchMedia === "function"
     ? window.matchMedia("(prefers-color-scheme: dark)")
@@ -270,20 +302,33 @@ export function applyAppearance(
   for (const density of ["compact", "cozy", "comfortable"]) {
     target.body.classList.toggle(`lc-density-${density}`, appearance.density === density);
   }
+  // The accent rides on a class, not an inline hex, so that light mode can
+  // substitute its own darkened value. `accent_color` holding a preset name is
+  // what selects the variant; a raw hex there is a deliberate override and
+  // leaves every variant class off, so the stylesheet default applies and the
+  // pinned `colors.accent` (if the user set one) does the work.
+  const picked = appearance.accentColor.trim().toLowerCase();
+  for (const name of ACCENT_PRESET_NAMES) {
+    target.body.classList.toggle(`lc-accent-${name}`, picked === name);
+  }
   const style = target.documentElement.style;
   const themeStyle = target.body.style;
   const explicit = new Set(explicitColors);
+  // Only colours the user actually set in settings.toml are pinned inline.
+  // Writing every key unconditionally (what this did before) meant the
+  // stylesheet's own palette never rendered: the elevation ladder, the
+  // translucent hairlines and the accent were all overridden by
+  // DEFAULT_APPEARANCE on every boot, whether or not anyone had customised
+  // anything. Keys left alone are removed so the cascade decides.
   for (const key of COLOR_KEYS) {
-    style.setProperty(CSS_COLOR_TOKENS[key], appearance.colors[key]);
-    themeStyle.removeProperty(CSS_COLOR_TOKENS[key]);
-    for (const alias of CSS_COLOR_ALIASES[key] ?? []) {
-      style.setProperty(alias, appearance.colors[key]);
-      themeStyle.removeProperty(alias);
-    }
-    if (explicit.has(key)) {
-      themeStyle.setProperty(CSS_COLOR_TOKENS[key], appearance.colors[key]);
-      for (const alias of CSS_COLOR_ALIASES[key] ?? []) {
-        themeStyle.setProperty(alias, appearance.colors[key]);
+    const names = [CSS_COLOR_TOKENS[key], ...(CSS_COLOR_ALIASES[key] ?? [])];
+    for (const name of names) {
+      if (explicit.has(key)) {
+        style.setProperty(name, appearance.colors[key]);
+        themeStyle.setProperty(name, appearance.colors[key]);
+      } else {
+        style.removeProperty(name);
+        themeStyle.removeProperty(name);
       }
     }
   }

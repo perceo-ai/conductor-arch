@@ -37,6 +37,9 @@ use crate::terminal_logs::{
     terminal_log_preview,
 };
 use crate::todos::parse_context_todos;
+use crate::workspace_base::{
+    base_fetch_timeout, resolve_create_base, ResolvedBase, BASE_FALLBACK_EVENT,
+};
 use anyhow::{anyhow, Context, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -330,6 +333,19 @@ pub struct WorkspaceDeleteResult {
     pub discarded_changes: Option<usize>,
 }
 
+/// A delete that has been recorded but whose disk work has not run yet.
+#[derive(Debug)]
+pub struct PendingWorkspaceDelete {
+    pub job_id: i64,
+    pub workspace: Workspace,
+    /// Held until the worker is done, so lifecycle recovery — in this process
+    /// or any other sharing the database — does not pick the job up while it
+    /// is still on its way to [`WorkspaceStore::finish_delete_lifecycle_job`].
+    /// Held for its `Drop`, never read.
+    #[allow(dead_code)]
+    claim: JobClaim,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceLifecycleJob {
     pub id: i64,
@@ -354,6 +370,15 @@ struct WorkspaceCreateJobPayload {
     /// recorded.
     #[serde(default)]
     branch_generated: Option<bool>,
+    /// Whether `input.base_ref` was already resolved (and fetched) before the
+    /// job was queued, so running the job does not fetch a second time. False
+    /// on jobs queued before this was recorded; those resolve when they run.
+    #[serde(default)]
+    base_resolved: bool,
+    /// The fallback warning from that resolution, recorded on the workspace
+    /// once it exists.
+    #[serde(default)]
+    base_warning: Option<String>,
 }
 
 /// A workspace whose worktree is being (or has been) removed and whose record
@@ -366,6 +391,16 @@ struct WorkspaceDeleteJobPayload {
     remove_worktree: bool,
     delete_branch: bool,
     workspace: Option<Workspace>,
+    /// The row's status before it was marked `deleting`, so a delete that
+    /// fails outright can put it back. Absent on jobs written by an older
+    /// build, and on jobs whose row was never pre-marked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    original_status: Option<String>,
+    /// Set once the job has dropped the workspace row. From then on a retry
+    /// only cleans up what the row left behind and never resolves a row
+    /// again: its id and name may already belong to a new workspace.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    record_deleted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1606,12 +1641,14 @@ impl WorkspaceStore {
         branch_generated: bool,
         after_insert: impl FnOnce(&Workspace),
     ) -> Result<Workspace> {
-        let input = self.resolve_lifecycle_create_input(input)?;
+        let (input, resolved_base) = self.resolve_lifecycle_create_input(input)?;
         let payload = WorkspaceCreateJobPayload {
             input,
             branch_generated: Some(branch_generated),
+            base_resolved: true,
+            base_warning: resolved_base.warning,
         };
-        let job_id = self.insert_workspace_lifecycle_job(
+        let (job_id, _claim) = self.insert_workspace_lifecycle_job(
             "workspace.create",
             None,
             &serde_json::to_string(&payload)?,
@@ -1619,7 +1656,12 @@ impl WorkspaceStore {
         self.execute_create_lifecycle_job(job_id, after_insert)
     }
 
-    fn resolve_lifecycle_create_input(&self, input: CreateWorkspace) -> Result<CreateWorkspace> {
+    /// Resolve a queued create's identity and base up front, so the job
+    /// payload is the canonical input (and resuming it matches the row).
+    fn resolve_lifecycle_create_input(
+        &self,
+        input: CreateWorkspace,
+    ) -> Result<(CreateWorkspace, ResolvedBase)> {
         let repository = self.load_repository(&input.repository_name)?;
         ensure_repository_config(&repository.root_path)?;
         let settings = self.repository_settings(&repository.root_path)?;
@@ -1627,24 +1669,34 @@ impl WorkspaceStore {
         validate_workspace_name(&name)?;
         let branch = self.resolve_workspace_branch(&input.branch, &name);
         let (name, branch) = self.resolve_create_identity(&repository, &name, &branch)?;
-        let base_ref = if let Some(base_ref) = input.base_ref.as_deref() {
-            let remote_available = remote_exists(&repository.root_path, &repository.remote_name);
-            Some(resolve_source_base_ref(
-                &repository.root_path,
-                &repository.remote_name,
-                base_ref,
-                remote_available,
-            )?)
-        } else {
-            None
-        };
+        let resolved_base =
+            resolve_workspace_create_base(&repository, &settings, input.base_ref.as_deref());
 
-        Ok(CreateWorkspace {
-            repository_name: input.repository_name,
-            name,
-            branch,
-            base_ref,
-        })
+        Ok((
+            CreateWorkspace {
+                repository_name: input.repository_name,
+                name,
+                branch,
+                base_ref: Some(resolved_base.base_ref.clone()),
+            },
+            resolved_base,
+        ))
+    }
+
+    /// The warning recorded when a workspace was created from a base that
+    /// could not be refreshed from its remote, if there was one. Surfaces
+    /// show it right after a create.
+    pub fn creation_base_warning(&self, workspace_id: i64) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT summary FROM workspace_timeline
+                 WHERE workspace_id = ?1 AND kind = ?2
+                 ORDER BY id DESC LIMIT 1",
+                params![workspace_id, BASE_FALLBACK_EVENT],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?)
     }
 
     pub fn create_with_progress(
@@ -1653,13 +1705,16 @@ impl WorkspaceStore {
         after_insert: impl FnOnce(&Workspace),
     ) -> Result<Workspace> {
         let branch_generated = input.branch.trim().is_empty();
-        self.create_recording_branch_origin(input, Some(branch_generated), after_insert)
+        self.create_recording_branch_origin(input, Some(branch_generated), None, after_insert)
     }
 
+    /// `resolved_base` is `Some` when the caller already resolved (and
+    /// fetched) `input.base_ref`; otherwise the base is resolved here.
     fn create_recording_branch_origin(
         &self,
         input: CreateWorkspace,
         branch_generated: Option<bool>,
+        resolved_base: Option<ResolvedBase>,
         after_insert: impl FnOnce(&Workspace),
     ) -> Result<Workspace> {
         let repository = self.load_repository(&input.repository_name)?;
@@ -1669,36 +1724,14 @@ impl WorkspaceStore {
         validate_workspace_name(&name)?;
         let branch = self.resolve_workspace_branch(&input.branch, &name);
         let (name, branch) = self.resolve_create_identity(&repository, &name, &branch)?;
-        let configured_base_branch = settings
-            .customization
-            .workspace_defaults
-            .base_branch
-            .as_deref();
-        let base_ref = if let Some(base_ref) = input.base_ref {
-            let remote_available = remote_exists(&repository.root_path, &repository.remote_name);
-            resolve_source_base_ref(
-                &repository.root_path,
-                &repository.remote_name,
-                &base_ref,
-                remote_available,
-            )?
-        } else {
-            let base_ref = configured_base_branch.unwrap_or(&repository.default_branch);
-            let remote_available = remote_exists(&repository.root_path, &repository.remote_name);
-            let remote_prefix = format!("{}/", repository.remote_name);
-            let remote_branch = base_ref.strip_prefix(&remote_prefix).unwrap_or(base_ref);
-            let base_ref = if remote_available
-                && !base_ref.starts_with("refs/")
-                && fetch_remote_source_branch(
-                    &repository.root_path,
-                    &repository.remote_name,
-                    remote_branch,
-                )? {
-                format!("{}{}", remote_prefix, remote_branch)
-            } else {
-                remote_branch.to_owned()
-            };
-            base_ref
+        let ResolvedBase {
+            base_ref,
+            warning: base_warning,
+        } = match resolved_base {
+            Some(resolved) => resolved,
+            None => {
+                resolve_workspace_create_base(&repository, &settings, input.base_ref.as_deref())
+            }
         };
 
         let path = repository.workspace_parent_path.join(&name);
@@ -1739,6 +1772,14 @@ impl WorkspaceStore {
             "workspace.creating",
             &format!("Creating workspace on branch {}", workspace.branch),
         )?;
+        if let Some(warning) = base_warning.as_deref() {
+            self.record_workspace_event(
+                workspace.id,
+                &workspace.name,
+                BASE_FALLBACK_EVENT,
+                warning,
+            )?;
+        }
         after_insert(&workspace);
 
         let create_result =
@@ -1774,11 +1815,17 @@ impl WorkspaceStore {
         run_auto_setup: bool,
     ) -> Result<()> {
         if !workspace_worktree_ready(&workspace.path, &workspace.branch) {
+            // `--no-track`: a base of `origin/main` would otherwise make the
+            // new branch track `origin/main` (git's autoSetupMerge), so it
+            // would look published, and `git pull`/`git push` in the
+            // workspace would aim at the base branch. Publishing sets the
+            // real upstream.
             git_dynamic(
                 &repository.root_path,
                 &[
                     "worktree",
                     "add",
+                    "--no-track",
                     "-b",
                     workspace.branch.as_str(),
                     workspace.path.to_string_lossy().as_ref(),
@@ -1815,10 +1862,15 @@ impl WorkspaceStore {
         Ok(())
     }
 
+    /// Every workspace except those being deleted.
+    ///
+    /// A `deleting` row still exists only because its worktree is still being
+    /// removed; listing it would put a workspace the user just deleted back in
+    /// the sidebar until the disk work finished.
     pub fn list(&self) -> Result<Vec<Workspace>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, repository_id, name, path, branch, base_ref, port_base, status, archived_at, created_at, updated_at
-             FROM workspaces ORDER BY name",
+             FROM workspaces WHERE status <> 'deleting' ORDER BY name",
         )?;
         let workspaces = stmt
             .query_map([], row_to_workspace)?
@@ -2022,6 +2074,10 @@ impl WorkspaceStore {
     pub fn rename(&self, name: &str, new_name: &str) -> Result<Workspace> {
         validate_workspace_name(new_name)?;
         let workspace = self.get_by_name(name)?;
+        anyhow::ensure!(
+            workspace.status != WORKSPACE_STATUS_DELETING,
+            "workspace {name} is being deleted"
+        );
         let repository = self.load_repository_by_id(workspace.repository_id)?;
         anyhow::ensure!(
             self.workspace_name_available_for_rename(&repository, workspace.id, new_name)?,
@@ -2131,18 +2187,108 @@ impl WorkspaceStore {
         remove_worktree: bool,
         delete_branch: bool,
     ) -> Result<WorkspaceDeleteResult> {
+        let (job_id, _claim) =
+            self.queue_delete_lifecycle_job(name, remove_worktree, delete_branch, None, None)?;
+        self.execute_delete_lifecycle_job(job_id)
+    }
+
+    fn queue_delete_lifecycle_job(
+        &self,
+        name: &str,
+        remove_worktree: bool,
+        delete_branch: bool,
+        original_status: Option<String>,
+        workspace: Option<Workspace>,
+    ) -> Result<(i64, JobClaim)> {
         let payload = WorkspaceDeleteJobPayload {
             name: name.to_owned(),
             remove_worktree,
             delete_branch,
-            workspace: None,
+            workspace,
+            original_status,
+            record_deleted: false,
         };
-        let job_id = self.insert_workspace_lifecycle_job(
+        self.insert_workspace_lifecycle_job(
             "workspace.delete",
             None,
             &serde_json::to_string(&payload)?,
+        )
+    }
+
+    /// First half of a delete: check what can be checked cheaply, mark the row
+    /// `deleting`, and queue the job that does the slow work.
+    ///
+    /// Removing a worktree is seconds-to-minutes of disk work (a `target/` or
+    /// `node_modules/` tree is most of it), and stopping its sessions adds a
+    /// kill grace period on top. Callers that must answer a user quickly run
+    /// this, report the delete, and then run [`Self::finish_delete_lifecycle_job`]
+    /// off the response path. A `deleting` row is already hidden from
+    /// [`Self::list`], so the workspace disappears at once either way.
+    pub fn begin_delete_lifecycle_job(
+        &self,
+        name: &str,
+        remove_worktree: bool,
+        delete_branch: bool,
+    ) -> Result<PendingWorkspaceDelete> {
+        let workspace = self.get_by_name(name)?;
+        if remove_worktree {
+            let repository = self.load_repository_by_id(workspace.repository_id)?;
+            validate_workspace_artifact_cleanup_target(&repository, &workspace)?;
+        }
+        let (job_id, claim) = self.queue_delete_lifecycle_job(
+            name,
+            remove_worktree,
+            delete_branch,
+            Some(workspace.status.clone()),
+            Some(workspace.clone()),
         )?;
-        self.execute_delete_lifecycle_job(job_id)
+        // The job finds its workspace by this id, not by name: a name can
+        // change before the worker gets to it.
+        self.update_workspace_lifecycle_job_workspace_id(job_id, workspace.id)?;
+        self.set_workspace_status(workspace.id, WORKSPACE_STATUS_DELETING)?;
+        Ok(PendingWorkspaceDelete {
+            job_id,
+            workspace,
+            claim,
+        })
+    }
+
+    /// Second half of a delete: stop processes, remove the worktree, drop the
+    /// record, and delete the branch. Safe to run on another thread; a job left
+    /// behind by a crash is picked up by
+    /// [`Self::recover_workspace_lifecycle_jobs`].
+    pub fn finish_delete_lifecycle_job(
+        &self,
+        pending: &PendingWorkspaceDelete,
+    ) -> Result<WorkspaceDeleteResult> {
+        self.execute_delete_lifecycle_job(pending.job_id)
+    }
+
+    /// Give up on a begun delete before any of its disk work ran — the caller
+    /// could not stop the workspace's sessions, say. The row goes back to the
+    /// status it had and the job is marked failed with `error`, so nothing is
+    /// left hidden as `deleting` and recovery does not retry it later behind
+    /// the user's back.
+    pub fn abort_delete_lifecycle_job(
+        &self,
+        pending: &PendingWorkspaceDelete,
+        error: &str,
+    ) -> Result<()> {
+        let restore = match pending.workspace.status.as_str() {
+            WORKSPACE_STATUS_DELETING => "active",
+            status => status,
+        };
+        self.conn.execute(
+            "UPDATE workspaces SET status = ?1, updated_at = ?2
+             WHERE id = ?3 AND status = ?4",
+            params![
+                restore,
+                timestamp(),
+                pending.workspace.id,
+                WORKSPACE_STATUS_DELETING
+            ],
+        )?;
+        self.mark_workspace_lifecycle_job_failed(pending.job_id, error)
     }
 
     pub fn delete_fast(
@@ -2151,14 +2297,55 @@ impl WorkspaceStore {
         remove_worktree: bool,
         delete_branch: bool,
     ) -> Result<WorkspaceDeleteResult> {
+        self.delete_fast_restoring(name, remove_worktree, delete_branch, None)
+    }
+
+    /// `original_status` is what an aborted delete puts back. A two-phase
+    /// delete has already marked the row `deleting`, so the row's own status
+    /// is no longer the thing to restore.
+    fn delete_fast_restoring(
+        &self,
+        name: &str,
+        remove_worktree: bool,
+        delete_branch: bool,
+        original_status: Option<&str>,
+    ) -> Result<WorkspaceDeleteResult> {
         let workspace = self.get_by_name(name)?;
+        self.delete_workspace_restoring(workspace, remove_worktree, delete_branch, original_status)
+    }
+
+    fn delete_workspace_restoring(
+        &self,
+        workspace: Workspace,
+        remove_worktree: bool,
+        delete_branch: bool,
+        original_status: Option<&str>,
+    ) -> Result<WorkspaceDeleteResult> {
+        let restore_status = match original_status.unwrap_or(workspace.status.as_str()) {
+            // Never leave a row stuck in the status that hides it.
+            WORKSPACE_STATUS_DELETING => "active",
+            status => status,
+        }
+        .to_owned();
         let repository = self.load_repository_by_id(workspace.repository_id)?;
 
-        if remove_worktree {
-            validate_workspace_artifact_cleanup_target(&repository, &workspace)?;
+        // Nothing has been removed yet, so a failure here must not leave a
+        // two-phase delete's row hidden as `deleting`: put it back. A row whose
+        // worktree is already gone is a half-finished delete being retried,
+        // and stays `deleting` so recovery can finish it.
+        let prepared = (|| -> Result<()> {
+            if remove_worktree {
+                validate_workspace_artifact_cleanup_target(&repository, &workspace)?;
+            }
+            self.stop_workspace_processes(&workspace)
+        })();
+        if let Err(err) = prepared {
+            let files_gone = remove_worktree && !workspace.path.exists();
+            if workspace.status == WORKSPACE_STATUS_DELETING && !files_gone {
+                self.set_workspace_status(workspace.id, &restore_status)?;
+            }
+            return Err(err);
         }
-
-        self.stop_workspace_processes(&workspace)?;
 
         // Disk first, record second, and the record never claims a worktree
         // that is gone: it is marked `deleting` before the files go. If the
@@ -2170,7 +2357,7 @@ impl WorkspaceStore {
             match remove_workspace_worktree(&repository.root_path, &workspace.path) {
                 Ok(discarded) => discarded,
                 Err(err) => {
-                    self.set_workspace_status(workspace.id, &workspace.status)?;
+                    self.set_workspace_status(workspace.id, &restore_status)?;
                     return Err(err);
                 }
             }
@@ -2250,6 +2437,13 @@ impl WorkspaceStore {
         let jobs = self.pending_workspace_lifecycle_jobs()?;
         let mut recovered = 0;
         for job in jobs {
+            // A job some live process holds is not stranded. Recovery runs on
+            // every lifecycle-store open, in the daemon and in every CLI
+            // command, so without a shared claim a `workspace list` arriving
+            // mid-delete would run the daemon's delete a second time.
+            let Some(_claim) = self.try_claim_workspace_lifecycle_job(job.id)? else {
+                continue;
+            };
             match job.kind.as_str() {
                 "workspace.create" => {
                     self.execute_create_lifecycle_job(job.id, |_| {})?;
@@ -2289,16 +2483,45 @@ impl WorkspaceStore {
         kind: &str,
         workspace_id: Option<i64>,
         payload_json: &str,
-    ) -> Result<i64> {
+    ) -> Result<(i64, JobClaim)> {
         let now = timestamp();
+        // Born claimed, so no other process's recovery can pick the job up
+        // between its insert and its run.
+        let token = JobClaim::new_token();
         self.conn.execute(
             "INSERT INTO workspace_lifecycle_jobs (
                 kind, status, workspace_id, payload_json, error,
-                attempts, created_at, updated_at, started_at, finished_at
-             ) VALUES (?1, 'queued', ?2, ?3, NULL, 0, ?4, ?4, NULL, NULL)",
-            params![kind, workspace_id, payload_json, now],
+                attempts, created_at, updated_at, started_at, finished_at, claimed_by
+             ) VALUES (?1, 'queued', ?2, ?3, NULL, 0, ?4, ?4, NULL, NULL, ?5)",
+            params![kind, workspace_id, payload_json, now, token],
         )?;
-        Ok(self.conn.last_insert_rowid())
+        let job_id = self.conn.last_insert_rowid();
+        Ok((job_id, JobClaim::held(&self.db_path, job_id, token)))
+    }
+
+    /// Claim an unfinished job for this process, or `None` when a live process
+    /// (this one included) already holds it. The claim is a compare-and-swap on
+    /// the value just read, so of two processes racing for a free or stale
+    /// claim exactly one wins.
+    fn try_claim_workspace_lifecycle_job(&self, job_id: i64) -> Result<Option<JobClaim>> {
+        let current: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT claimed_by FROM workspace_lifecycle_jobs WHERE id = ?1",
+                [job_id],
+                |row| row.get(0),
+            )
+            .with_context(|| format!("load workspace lifecycle job {job_id}"))?;
+        if current.as_deref().is_some_and(job_claim_holder_alive) {
+            return Ok(None);
+        }
+        let token = JobClaim::new_token();
+        let changed = self.conn.execute(
+            "UPDATE workspace_lifecycle_jobs SET claimed_by = ?1
+             WHERE id = ?2 AND claimed_by IS ?3 AND status IN ('queued', 'running')",
+            params![token, job_id, current],
+        )?;
+        Ok((changed == 1).then(|| JobClaim::held(&self.db_path, job_id, token)))
     }
 
     fn mark_workspace_lifecycle_job_running(&self, job_id: i64) -> Result<()> {
@@ -2430,9 +2653,14 @@ impl WorkspaceStore {
             self.update_workspace_lifecycle_job_workspace_id(job_id, workspace_id)?;
             self.resume_workspace_creation_by_id(workspace_id)
         } else {
+            let resolved_base = payload.base_resolved.then(|| ResolvedBase {
+                base_ref: payload.input.base_ref.clone().unwrap_or_default(),
+                warning: payload.base_warning.clone(),
+            });
             self.create_recording_branch_origin(
                 payload.input,
                 payload.branch_generated,
+                resolved_base,
                 |workspace| {
                     let _ = self.update_workspace_lifecycle_job_workspace_id(job_id, workspace.id);
                     if let Some(callback) = after_insert.take() {
@@ -2521,24 +2749,61 @@ impl WorkspaceStore {
         let mut payload: WorkspaceDeleteJobPayload = serde_json::from_str(&job.payload_json)
             .with_context(|| format!("parse workspace delete job {}", job.id))?;
 
-        let result = match self.get_by_name(&payload.name) {
-            Ok(workspace) => {
+        // The recorded id is the stable handle; the name can change between
+        // queueing and running. Jobs written before the id was recorded at
+        // queue time fall back to the name.
+        //
+        // Neither is unique over time, though: once this job has dropped the
+        // row, its id (SQLite reuses the highest freed rowid) and its name can
+        // go to a new workspace, and a job left queued to retry its branch
+        // cleanup must not delete that one. The snapshot taken when the job
+        // first resolved its workspace says which incarnation it means.
+        let snapshot = payload.workspace.clone();
+        let current = if payload.record_deleted {
+            None
+        } else {
+            match job.workspace_id {
+                Some(id) => self.get_by_id(id).ok(),
+                None => self.get_by_name(&payload.name).ok(),
+            }
+            .filter(|found| {
+                snapshot
+                    .as_ref()
+                    .is_none_or(|meant| same_workspace_incarnation(meant, found))
+            })
+        };
+        let result = match current {
+            Some(workspace) => {
+                payload.name = workspace.name.clone();
                 payload.workspace = Some(workspace.clone());
                 self.update_workspace_lifecycle_job_workspace_id(job_id, workspace.id)?;
                 self.update_workspace_lifecycle_job_payload(
                     job_id,
                     &serde_json::to_string(&payload)?,
                 )?;
-                match self.delete_fast(
-                    &payload.name,
+                match self.delete_workspace_restoring(
+                    workspace.clone(),
                     payload.remove_worktree,
                     payload.delete_branch,
+                    payload.original_status.as_deref(),
                 ) {
-                    Ok(result) => result,
+                    Ok(result) => {
+                        if result.cleanup_error.is_some() {
+                            // The row is gone and the job stays queued for
+                            // the branch: say so before anything else can
+                            // take the row's id.
+                            payload.record_deleted = true;
+                            self.update_workspace_lifecycle_job_payload(
+                                job_id,
+                                &serde_json::to_string(&payload)?,
+                            )?;
+                        }
+                        result
+                    }
                     Err(err) => {
                         let message = format!("{err:#}");
                         let half_done = self
-                            .get_by_name(&payload.name)
+                            .get_by_id(workspace.id)
                             .is_ok_and(|workspace| workspace.status == WORKSPACE_STATUS_DELETING);
                         if half_done {
                             // The files are gone but the record is not:
@@ -2555,8 +2820,8 @@ impl WorkspaceStore {
                     }
                 }
             }
-            Err(_) => {
-                let Some(workspace) = payload.workspace.clone() else {
+            None => {
+                let Some(workspace) = snapshot else {
                     self.mark_workspace_lifecycle_job_succeeded(job_id, None)?;
                     return Ok(WorkspaceDeleteResult {
                         workspace: Workspace {
@@ -2576,10 +2841,14 @@ impl WorkspaceStore {
                         discarded_changes: Some(0),
                     });
                 };
+                // The record is gone; only its leftovers remain to clean up,
+                // and never ones a live workspace has since taken over.
+                let (path_taken, branch_taken) =
+                    self.workspace_artifacts_in_use_elsewhere(&workspace)?;
                 match self.cleanup_deleted_workspace_artifacts(
                     &workspace,
-                    payload.remove_worktree,
-                    payload.delete_branch,
+                    payload.remove_worktree && !path_taken,
+                    payload.delete_branch && !branch_taken,
                 ) {
                     Ok(()) => WorkspaceDeleteResult {
                         workspace,
@@ -2601,6 +2870,30 @@ impl WorkspaceStore {
             self.mark_workspace_lifecycle_job_succeeded(job_id, Some(result.workspace.id))?;
         }
         Ok(result)
+    }
+
+    /// Whether a live workspace row now holds `deleted`'s worktree path, and
+    /// whether one in the same repository now has its branch checked out.
+    fn workspace_artifacts_in_use_elsewhere(&self, deleted: &Workspace) -> Result<(bool, bool)> {
+        let path_taken = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM workspaces WHERE path = ?1 LIMIT 1",
+                [deleted.path.to_string_lossy()],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        let branch_taken = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM workspaces WHERE repository_id = ?1 AND branch = ?2 LIMIT 1",
+                params![deleted.repository_id, deleted.branch],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        Ok((path_taken, branch_taken))
     }
 
     /// Hide a workspace: stop its processes, run the archive script, and mark
@@ -4134,10 +4427,7 @@ impl WorkspaceStore {
         let push = self.branch_push_state(name).ok();
         let (diff_additions, diff_deletions) =
             self.diff_stats_against_base(name).unwrap_or_default();
-        let changed_files = self
-            .changed_files(name)
-            .map(|files| files.len())
-            .unwrap_or(0);
+        let changed_files = self.listed_change_count(name).unwrap_or(0);
         Ok(WorkspaceGitFacts {
             changed_files,
             diff_additions,
@@ -4617,12 +4907,32 @@ impl WorkspaceStore {
         )
     }
 
+    /// How many files a workspace has changed, counted as the Changes panel
+    /// lists them in its default "All changes" view.
+    ///
+    /// This is the number every surface shows as the workspace's changed
+    /// files: the Changes tab badge, the sidebar, `checks`. It is the length
+    /// of [`Self::all_file_change_summaries`] rather than `git status`
+    /// because the two disagree three ways: `git status` leaves out changes
+    /// already committed on the branch, folds an untracked directory into one
+    /// entry, and counts Archductor's own `.context/` scaffolding. A badge
+    /// reading "1" over a panel reading "No changes" was the result.
+    pub fn listed_change_count(&self, name: &str) -> Result<usize> {
+        Ok(self.all_file_change_summaries(name)?.len())
+    }
+
     /// Summarizes all current branch, staged, unstaged, and untracked file changes.
     pub fn all_file_change_summaries(&self, name: &str) -> Result<Vec<DiffFileSummary>> {
         let workspace = self.get_by_name(name)?;
         let base_ref = workspace_base_ref(&workspace);
+        // From where the branch forked, not the base's current tip: once the
+        // base moves on, diffing against its tip lists upstream's own commits
+        // as this branch's changes. Same base `branch_changed_files` and the
+        // +/- stats use, so the list, its count and the PR agree.
+        let base_commit =
+            workspace_merge_base_ref(&workspace, base_ref).unwrap_or_else(|| base_ref.to_owned());
         let diff =
-            git_worktree_diff_output(&workspace.path, &["diff", "--numstat", base_ref, "--"])?;
+            git_worktree_diff_output(&workspace.path, &["diff", "--numstat", &base_commit, "--"])?;
         file_change_summaries_from_numstat(&workspace.path, parse_diff_numstat(&diff))
     }
 
@@ -6732,7 +7042,9 @@ mutation($threadId: ID!) {{
         let workspace = self.get_by_name(name)?;
         let path_exists = workspace.path.exists();
         let changed_files = if path_exists {
-            self.changed_files(name)?.len()
+            // An unreadable base lists nothing in the panel, so it counts
+            // nothing here either.
+            self.listed_change_count(name).unwrap_or(0)
         } else {
             0
         };
@@ -11133,6 +11445,81 @@ fn read_codex_rollout_session_meta(path: &Path) -> Result<Option<CodexRolloutMet
     }))
 }
 
+/// A lifecycle job's claim, recorded in the job's `claimed_by` column so every
+/// process sharing the database sees it: the daemon and any CLI command both
+/// recover jobs whenever they open a store, and only the claimant may run one.
+///
+/// The claim names its holder by pid and that pid's start time, so a claim left
+/// behind by a process that has since died (or whose pid has been reused) is
+/// stale and can be taken over; that is how a crashed delete still recovers.
+/// Dropping the claim releases it.
+#[derive(Debug)]
+pub struct JobClaim {
+    db_path: PathBuf,
+    job_id: i64,
+    token: String,
+}
+
+impl JobClaim {
+    fn new_token() -> String {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let pid = std::process::id();
+        let start = crate::platform::process_start_time(pid)
+            .map(|start| start.to_string())
+            .unwrap_or_else(|| "-".to_owned());
+        let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
+        format!("{pid}:{start}:{nonce}")
+    }
+
+    fn held(db_path: &Path, job_id: i64, token: String) -> Self {
+        Self {
+            db_path: db_path.to_path_buf(),
+            job_id,
+            token,
+        }
+    }
+}
+
+/// Whether the process named by a claim token is still the one that took it.
+fn job_claim_holder_alive(token: &str) -> bool {
+    let mut parts = token.splitn(3, ':');
+    let (Some(pid), Some(start)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let Ok(pid) = pid.parse::<u32>() else {
+        return false;
+    };
+    if pid == std::process::id() {
+        return true;
+    }
+    if !crate::platform::process_alive(pid) {
+        return false;
+    }
+    match start.parse::<u64>() {
+        Ok(start) => crate::platform::process_start_time(pid).is_none_or(|now| now == start),
+        // Recorded where start times are unavailable: a live pid is all there is.
+        Err(_) => true,
+    }
+}
+
+impl Drop for JobClaim {
+    fn drop(&mut self) {
+        let released = Connection::open(&self.db_path).and_then(|conn| {
+            conn.busy_timeout(Duration::from_secs(5))?;
+            conn.execute(
+                "UPDATE workspace_lifecycle_jobs SET claimed_by = NULL
+                 WHERE id = ?1 AND claimed_by = ?2",
+                params![self.job_id, self.token],
+            )
+        });
+        if let Err(err) = released {
+            // The claim outlives this process at worst; it goes stale when the
+            // process exits.
+            warn!(job_id = self.job_id, error = %err, "could not release a workspace lifecycle job claim");
+        }
+    }
+}
+
 /// Remove a workspace's worktree from disk and prove it is gone. Returns how
 /// many uncommitted changes were in it.
 ///
@@ -11239,6 +11626,16 @@ fn delete_workspace_branch(repository_root: &Path, branch: &str) -> Result<()> {
     }
     git_dynamic(repository_root, &["branch", "-D", branch])
         .with_context(|| format!("delete branch {branch}"))
+}
+
+/// Whether `found` is the same workspace a job recorded as `meant`, not a newer
+/// one that has since been given its id or name. A row's repository, path and
+/// creation time are fixed for its whole life; a rename changes only its name.
+fn same_workspace_incarnation(meant: &Workspace, found: &Workspace) -> bool {
+    found.id == meant.id
+        && found.repository_id == meant.repository_id
+        && found.path == meant.path
+        && found.created_at == meant.created_at
 }
 
 fn validate_workspace_artifact_cleanup_target(
@@ -13200,6 +13597,32 @@ fn remote_exists(root_path: &Path, remote_name: &str) -> bool {
         .output()
         .map(|output| output.status.success())
         .unwrap_or(false)
+}
+
+/// The start point for a new workspace: the requested base, or the
+/// configured workspace base branch, or the repository default — fetched from
+/// the remote and resolved per `workspace_base::resolve_create_base`.
+fn resolve_workspace_create_base(
+    repository: &RepositoryRecord,
+    settings: &RepositorySettings,
+    requested: Option<&str>,
+) -> ResolvedBase {
+    let default_branch = settings
+        .customization
+        .workspace_defaults
+        .base_branch
+        .as_deref()
+        .map(str::trim)
+        .filter(|branch| !branch.is_empty())
+        .unwrap_or(&repository.default_branch);
+    resolve_create_base(
+        &repository.root_path,
+        &repository.remote_name,
+        requested,
+        default_branch,
+        remote_exists(&repository.root_path, &repository.remote_name),
+        base_fetch_timeout(),
+    )
 }
 
 fn resolve_source_base_ref(
@@ -15826,6 +16249,293 @@ pub(crate) mod tests {
 
         assert_eq!(workspace.status, "active");
         assert_eq!(workspace.base_ref, "main");
+        let store = WorkspaceStore::open(&db_path).unwrap();
+        let warning = store.creation_base_warning(workspace.id).unwrap().unwrap();
+        assert!(
+            warning.contains("Could not fetch main from origin")
+                && warning.contains("created from local main, which may be stale"),
+            "{warning}"
+        );
+    }
+
+    /// A long-lived clone nobody has fetched: local `main` and `origin/main`
+    /// both sit one commit behind the remote's `main`.
+    struct StaleMainClone {
+        temp: tempfile::TempDir,
+        seed: PathBuf,
+        repo: PathBuf,
+        db_path: PathBuf,
+        stale_head: String,
+        fresh_head: String,
+    }
+
+    fn commit_all(path: &Path, message: &str) {
+        git_output(path, ["add", "-A"]);
+        git_output(
+            path,
+            [
+                "-c",
+                "user.name=Archductor",
+                "-c",
+                "user.email=archductor@example.test",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                message,
+            ],
+        );
+    }
+
+    fn stale_main_clone() -> StaleMainClone {
+        let temp = tempfile::tempdir().unwrap();
+        let seed = init_repo(temp.path().join("seed"));
+        let remote = temp.path().join("origin.git");
+        git_output(
+            temp.path(),
+            ["init", "--bare", "--initial-branch", "main", "origin.git"],
+        );
+        git_output(&seed, ["remote", "add", "origin", remote.to_str().unwrap()]);
+        git_output(&seed, ["push", "-q", "-u", "origin", "main"]);
+        let repo = temp.path().join("demo");
+        git_output(
+            temp.path(),
+            ["clone", "-q", remote.to_str().unwrap(), "demo"],
+        );
+        let stale_head = git_output(&repo, ["rev-parse", "main"]).trim().to_owned();
+
+        fs::write(seed.join("FRESH.md"), "landed on main after the clone\n").unwrap();
+        commit_all(&seed, "advance main");
+        git_output(&seed, ["push", "-q", "origin", "main"]);
+        let fresh_head = git_output(&seed, ["rev-parse", "main"]).trim().to_owned();
+        assert_ne!(stale_head, fresh_head);
+
+        let db_path = temp.path().join("state.db");
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo.clone(),
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join("workspaces/demo")),
+            })
+            .unwrap();
+        StaleMainClone {
+            temp,
+            seed,
+            repo,
+            db_path,
+            stale_head,
+            fresh_head,
+        }
+    }
+
+    fn head_of(path: &Path) -> String {
+        git_output(path, ["rev-parse", "HEAD"]).trim().to_owned()
+    }
+
+    #[test]
+    fn create_workspace_with_bare_main_base_branches_from_fetched_origin_main() {
+        let fixture = stale_main_clone();
+        let store = WorkspaceStore::open(&fixture.db_path).unwrap();
+
+        let workspace = store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+
+        assert_eq!(workspace.base_ref, "origin/main");
+        assert_eq!(head_of(&workspace.path), fixture.fresh_head);
+        assert!(workspace.path.join("FRESH.md").exists());
+        assert_eq!(store.creation_base_warning(workspace.id).unwrap(), None);
+        // Starting from origin/main does not make the new branch track it.
+        assert!(!store.branch_push_state("berlin").unwrap().has_upstream);
+        // The user's local main is not moved.
+        assert_eq!(
+            git_output(&fixture.repo, ["rev-parse", "refs/heads/main"]).trim(),
+            fixture.stale_head
+        );
+    }
+
+    #[test]
+    fn lifecycle_create_without_base_fetches_origin_default_before_branching() {
+        // The path the CLI (`workspace create`) and the daemon RPC take.
+        let fixture = stale_main_clone();
+        let store = WorkspaceStore::open(&fixture.db_path).unwrap();
+
+        let workspace = store
+            .create_lifecycle_job(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: None,
+            })
+            .unwrap();
+
+        assert_eq!(workspace.base_ref, "origin/main");
+        assert_eq!(head_of(&workspace.path), fixture.fresh_head);
+        assert_eq!(store.creation_base_warning(workspace.id).unwrap(), None);
+        assert_eq!(
+            git_output(&fixture.repo, ["rev-parse", "refs/heads/main"]).trim(),
+            fixture.stale_head
+        );
+    }
+
+    #[test]
+    fn lifecycle_create_with_bare_main_base_branches_from_fetched_origin_main() {
+        let fixture = stale_main_clone();
+        let store = WorkspaceStore::open(&fixture.db_path).unwrap();
+
+        let workspace = store
+            .create_lifecycle_job(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+
+        assert_eq!(workspace.base_ref, "origin/main");
+        assert_eq!(head_of(&workspace.path), fixture.fresh_head);
+    }
+
+    #[test]
+    fn create_workspace_offline_falls_back_to_last_fetched_origin_and_warns() {
+        let fixture = stale_main_clone();
+        // The remote is unreachable; origin/main still has the clone's copy.
+        git_output(
+            &fixture.repo,
+            [
+                "remote",
+                "set-url",
+                "origin",
+                fixture.temp.path().join("gone.git").to_str().unwrap(),
+            ],
+        );
+        let store = WorkspaceStore::open(&fixture.db_path).unwrap();
+
+        let workspace = store
+            .create_lifecycle_job(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+
+        assert_eq!(workspace.status, "active");
+        assert_eq!(workspace.base_ref, "origin/main");
+        assert_eq!(head_of(&workspace.path), fixture.stale_head);
+        let warning = store.creation_base_warning(workspace.id).unwrap().unwrap();
+        let short = &fixture.stale_head[..7];
+        assert!(
+            warning.starts_with("Could not fetch main from origin (")
+                && warning.contains(&format!(
+                    "created from the last-fetched origin/main at {short}, which may be behind"
+                )),
+            "{warning}"
+        );
+        // The warning is on the timeline both surfaces show.
+        let timeline = store.workspace_timeline("berlin", None).unwrap();
+        assert!(timeline
+            .iter()
+            .any(|event| event.kind == "workspace.base_fallback" && event.summary == warning));
+    }
+
+    #[test]
+    fn create_workspace_with_explicit_non_default_base() {
+        let fixture = stale_main_clone();
+        // `release` moved on the remote after this clone last saw it.
+        git_output(&fixture.seed, ["checkout", "-q", "-b", "release"]);
+        git_output(&fixture.seed, ["push", "-q", "origin", "release"]);
+        git_output(&fixture.repo, ["fetch", "-q", "origin"]);
+        git_output(&fixture.repo, ["branch", "release", "origin/release"]);
+        fs::write(fixture.seed.join("RELEASE.md"), "release fix\n").unwrap();
+        commit_all(&fixture.seed, "release fix");
+        git_output(&fixture.seed, ["push", "-q", "origin", "release"]);
+        let release_head = git_output(&fixture.seed, ["rev-parse", "release"])
+            .trim()
+            .to_owned();
+        // `feature` is pushed, but the local branch has work the remote lacks.
+        git_output(&fixture.repo, ["checkout", "-q", "-b", "feature"]);
+        git_output(&fixture.repo, ["push", "-q", "origin", "feature"]);
+        fs::write(fixture.repo.join("LOCAL.md"), "unpushed\n").unwrap();
+        commit_all(&fixture.repo, "unpushed work");
+        // `scratch` never left this machine.
+        git_output(&fixture.repo, ["checkout", "-q", "-b", "scratch"]);
+        git_output(&fixture.repo, ["checkout", "-q", "main"]);
+        let store = WorkspaceStore::open(&fixture.db_path).unwrap();
+        let create = |name: &str, base: &str| {
+            store
+                .create_lifecycle_job(CreateWorkspace {
+                    repository_name: "demo".to_owned(),
+                    name: name.to_owned(),
+                    branch: format!("lc/{name}"),
+                    base_ref: Some(base.to_owned()),
+                })
+                .unwrap()
+        };
+
+        let stale_local = create("berlin", "release");
+        assert_eq!(stale_local.base_ref, "origin/release");
+        assert_eq!(head_of(&stale_local.path), release_head);
+
+        let ahead_local = create("paris", "feature");
+        assert_eq!(ahead_local.base_ref, "feature");
+        assert!(ahead_local.path.join("LOCAL.md").exists());
+
+        let local_only = create("rome", "scratch");
+        assert_eq!(local_only.base_ref, "scratch");
+        for workspace in [&stale_local, &ahead_local, &local_only] {
+            assert_eq!(store.creation_base_warning(workspace.id).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn create_from_pull_request_starts_at_pr_head_with_a_stale_local_main() {
+        let mut env = EnvGuard::lock();
+        let fixture = stale_main_clone();
+        git_output(
+            &fixture.seed,
+            ["checkout", "-q", "-b", "contributor/pr-head"],
+        );
+        fs::write(fixture.seed.join("pr.txt"), "from pr\n").unwrap();
+        commit_all(&fixture.seed, "pr head");
+        git_output(
+            &fixture.seed,
+            ["push", "-q", "origin", "HEAD:refs/pull/42/head"],
+        );
+        let pr_head = head_of(&fixture.seed);
+        install_fake_gh(
+            &mut env,
+            fixture.temp.path(),
+            r#"#!/bin/sh
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  printf '{"title":"PR","url":"https://github.com/example/demo/pull/42","state":"open","number":42}\n'
+  exit 0
+fi
+exit 1
+"#,
+        );
+        let store = WorkspaceStore::open(&fixture.db_path).unwrap();
+
+        let workspace = store
+            .create_from_pull_request("demo", 42, None, None)
+            .unwrap();
+
+        assert_eq!(workspace.base_ref, "refs/archductor/pull-requests/42");
+        assert_eq!(head_of(&workspace.path), pr_head);
+        assert!(workspace.path.join("FRESH.md").exists());
+        assert_eq!(store.creation_base_warning(workspace.id).unwrap(), None);
+        assert_eq!(
+            git_output(&fixture.repo, ["rev-parse", "refs/heads/main"]).trim(),
+            fixture.stale_head
+        );
     }
 
     #[test]
@@ -15922,7 +16632,10 @@ pub(crate) mod tests {
 
         assert_eq!(payload.input.name, workspace.name);
         assert_eq!(payload.input.branch, workspace.branch);
-        assert_eq!(payload.input.base_ref, None);
+        // The base is resolved once, before queueing, so running the job
+        // does not fetch again.
+        assert_eq!(payload.input.base_ref.as_deref(), Some("main"));
+        assert!(payload.base_resolved);
     }
 
     #[test]
@@ -18557,6 +19270,374 @@ CUSTOM_VALUE = "from-settings"
         assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 0);
     }
 
+    fn store_with_one_workspace(temp: &tempfile::TempDir) -> (PathBuf, PathBuf, WorkspaceStore) {
+        let repo_path = init_repo(temp.path().join("demo"));
+        let db_path = temp.path().join("state.db");
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo_path.clone(),
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join("workspaces/demo")),
+            })
+            .unwrap();
+        let store = WorkspaceStore::open(&db_path).unwrap();
+        store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        (repo_path, db_path, store)
+    }
+
+    #[test]
+    fn a_begun_delete_hides_the_workspace_before_the_disk_work_runs() {
+        let temp = tempfile::tempdir().unwrap();
+        let (repo_path, _db_path, store) = store_with_one_workspace(&temp);
+        let worktree = store.get_by_name("berlin").unwrap().path;
+
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+
+        // Gone from every listing, but nothing has been removed yet: that is
+        // what lets the daemon answer before the slow half runs.
+        assert_eq!(store.get_by_name("berlin").unwrap().status, "deleting");
+        assert!(store.list().unwrap().is_empty());
+        assert!(worktree.exists());
+
+        let result = store.finish_delete_lifecycle_job(&pending).unwrap();
+
+        assert_eq!(result.cleanup_error, None);
+        assert!(store.get_by_name("berlin").is_err());
+        assert!(!worktree.exists());
+        let branches = git_output(&repo_path, ["branch", "--list", "lc/berlin"]);
+        assert!(branches.trim().is_empty(), "branch left behind: {branches}");
+    }
+
+    #[test]
+    fn a_begun_delete_is_left_alone_while_its_worker_still_holds_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo_path, db_path, store) = store_with_one_workspace(&temp);
+        let worktree = store.get_by_name("berlin").unwrap().path;
+
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+
+        // Lifecycle recovery runs on every store open. While the worker holds
+        // the job it must not be run a second time behind its back.
+        let other = WorkspaceStore::open(&db_path).unwrap();
+        assert_eq!(other.recover_workspace_lifecycle_jobs().unwrap(), 0);
+        assert!(worktree.exists());
+
+        // Once the worker is gone — a crashed daemon, say — recovery finishes it.
+        drop(pending);
+        assert_eq!(other.recover_workspace_lifecycle_jobs().unwrap(), 1);
+        assert!(!worktree.exists());
+        assert!(store.get_by_name("berlin").is_err());
+    }
+
+    #[test]
+    fn a_two_phase_delete_that_removes_nothing_puts_the_row_back() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo_path, _db_path, store) = store_with_one_workspace(&temp);
+        let workspace = store.get_by_name("berlin").unwrap();
+        store.mark_archived("berlin").unwrap();
+        // A worktree path that cannot be removed: the delete fails outright.
+        fs::remove_dir_all(&workspace.path).unwrap();
+        fs::write(&workspace.path, "not a directory\n").unwrap();
+
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        let err = store.finish_delete_lifecycle_job(&pending).unwrap_err();
+
+        assert!(format!("{err:#}")
+            .to_ascii_lowercase()
+            .contains("not a directory"));
+        // Back where it was — archived, not stuck in the status that hides it.
+        assert_eq!(store.get_by_name("berlin").unwrap().status, "archived");
+        assert_eq!(
+            store
+                .list()
+                .unwrap()
+                .into_iter()
+                .map(|workspace| workspace.name)
+                .collect::<Vec<_>>(),
+            vec!["berlin".to_owned()]
+        );
+    }
+
+    fn delete_job_status(store: &WorkspaceStore, job_id: i64) -> String {
+        store
+            .conn
+            .query_row(
+                "SELECT status FROM workspace_lifecycle_jobs WHERE id = ?1",
+                [job_id],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_begun_delete_that_fails_before_removing_anything_shows_the_row_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo_path, _db_path, store) = store_with_one_workspace(&temp);
+        let workspace = store.get_by_name("berlin").unwrap();
+        store.mark_archived("berlin").unwrap();
+
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        // Something the worker checks before touching the disk now fails (here
+        // the cleanup-target check; stopping the workspace's processes is the
+        // other step in that window). The workspace row and its files are
+        // untouched; the repository's workspace parent no longer contains it.
+        let elsewhere = temp.path().join("elsewhere");
+        store
+            .conn
+            .execute(
+                "UPDATE repositories SET workspace_parent_path = ?1 WHERE id = ?2",
+                params![elsewhere.to_string_lossy(), workspace.repository_id],
+            )
+            .unwrap();
+        store.finish_delete_lifecycle_job(&pending).unwrap_err();
+        drop(pending);
+
+        // Not stuck hidden as `deleting`: back where it was, the job over, and
+        // recovery does not quietly delete it later.
+        assert_eq!(store.get_by_name("berlin").unwrap().status, "archived");
+        assert_eq!(store.list().unwrap().len(), 1);
+        let job_id: i64 = store
+            .conn
+            .query_row(
+                "SELECT id FROM workspace_lifecycle_jobs WHERE kind = 'workspace.delete'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(delete_job_status(&store, job_id), "failed");
+        assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 0);
+        assert!(workspace.path.exists());
+    }
+
+    #[test]
+    fn an_aborted_delete_puts_the_row_back_and_fails_its_job() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo_path, _db_path, store) = store_with_one_workspace(&temp);
+        let worktree = store.get_by_name("berlin").unwrap().path;
+
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        store
+            .abort_delete_lifecycle_job(&pending, "sessions would not stop")
+            .unwrap();
+        let job_id = pending.job_id;
+        drop(pending);
+
+        assert_eq!(store.get_by_name("berlin").unwrap().status, "active");
+        assert_eq!(delete_job_status(&store, job_id), "failed");
+        assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 0);
+        assert!(worktree.exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_delete_claimed_by_another_live_process_is_not_run_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo_path, db_path, store) = store_with_one_workspace(&temp);
+        let worktree = store.get_by_name("berlin").unwrap().path;
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        let job_id = pending.job_id;
+        // Hand the claim to another process, the way a daemon holds a delete
+        // while a CLI command opens the same database: only the shared column
+        // says the job is taken.
+        drop(pending);
+        let mut daemon = Command::new("sleep").arg("30").spawn().unwrap();
+        let start = crate::platform::process_start_time(daemon.id()).unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE workspace_lifecycle_jobs SET claimed_by = ?1 WHERE id = ?2",
+                params![format!("{}:{start}:0", daemon.id()), job_id],
+            )
+            .unwrap();
+
+        let cli = WorkspaceStore::open(&db_path).unwrap();
+        assert_eq!(cli.recover_workspace_lifecycle_jobs().unwrap(), 0);
+        assert!(worktree.exists(), "the CLI ran a delete the daemon owns");
+        assert!(cli
+            .try_claim_workspace_lifecycle_job(job_id)
+            .unwrap()
+            .is_none());
+
+        // The owner dies mid-delete: its claim is stale and recovery finishes.
+        daemon.kill().unwrap();
+        daemon.wait().unwrap();
+        assert_eq!(cli.recover_workspace_lifecycle_jobs().unwrap(), 1);
+        assert!(!worktree.exists());
+        assert_eq!(delete_job_status(&cli, job_id), "succeeded");
+    }
+
+    #[test]
+    fn only_one_of_two_stores_wins_a_free_lifecycle_job() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo_path, db_path, store) = store_with_one_workspace(&temp);
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        let job_id = pending.job_id;
+        drop(pending);
+
+        let first = WorkspaceStore::open(&db_path).unwrap();
+        let second = WorkspaceStore::open(&db_path).unwrap();
+        let claim = first.try_claim_workspace_lifecycle_job(job_id).unwrap();
+        assert!(claim.is_some());
+        assert!(second
+            .try_claim_workspace_lifecycle_job(job_id)
+            .unwrap()
+            .is_none());
+        // Released on drop, so the job is free again.
+        drop(claim);
+        assert!(second
+            .try_claim_workspace_lifecycle_job(job_id)
+            .unwrap()
+            .is_some());
+    }
+
+    #[test]
+    fn a_retried_delete_does_not_touch_a_new_workspace_that_reused_the_id() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo_path, _db_path, store) = store_with_one_workspace(&temp);
+        let old = store.get_by_name("berlin").unwrap();
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        store.finish_delete_lifecycle_job(&pending).unwrap();
+        let job_id = pending.job_id;
+        drop(pending);
+
+        // SQLite hands the freed rowid to the next workspace.
+        let new = store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "oslo".to_owned(),
+                branch: "lc/oslo".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        assert_eq!(new.id, old.id, "test needs the id to be reused");
+        // The old job is back in the queue, as it would be if it had stopped
+        // between dropping the row and recording that it had.
+        store
+            .conn
+            .execute(
+                "UPDATE workspace_lifecycle_jobs SET status = 'queued' WHERE id = ?1",
+                [job_id],
+            )
+            .unwrap();
+
+        store.recover_workspace_lifecycle_jobs().unwrap();
+
+        let kept = store.get_by_name("oslo").unwrap();
+        assert_eq!(kept.id, new.id);
+        assert_eq!(kept.status, "active");
+        assert!(
+            new.path.exists(),
+            "the new workspace's worktree was removed"
+        );
+    }
+
+    #[test]
+    fn a_delete_retrying_its_branch_leaves_a_same_named_successor_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let (repo_path, _db_path, store) = store_with_one_workspace(&temp);
+        let old = store.get_by_name("berlin").unwrap();
+        // The branch cannot be deleted while its ref is locked.
+        let lock = repo_path.join(".git/refs/heads/lc/berlin.lock");
+        fs::write(&lock, "").unwrap();
+
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        let result = store.finish_delete_lifecycle_job(&pending).unwrap();
+        let job_id = pending.job_id;
+        drop(pending);
+        assert!(result.cleanup_error.is_some(), "branch delete should fail");
+        assert_eq!(delete_job_status(&store, job_id), "queued");
+        fs::remove_file(&lock).unwrap();
+
+        // A new workspace takes the name, the path and (being the newest row)
+        // the id before recovery retries the old job's branch cleanup.
+        let new = store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin-again".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        assert_eq!(new.id, old.id, "test needs the id to be reused");
+        assert_eq!(new.path, old.path);
+
+        assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 1);
+
+        // The old job finished its own branch and nothing else.
+        assert_eq!(delete_job_status(&store, job_id), "succeeded");
+        let gone = git_output(&repo_path, ["branch", "--list", "lc/berlin"]);
+        assert!(gone.trim().is_empty(), "old branch left behind: {gone}");
+        let kept = store.get_by_name("berlin").unwrap();
+        assert_eq!(kept.branch, "lc/berlin-again");
+        assert!(
+            new.path.exists(),
+            "the new workspace's worktree was removed"
+        );
+        let still = git_output(&repo_path, ["branch", "--list", "lc/berlin-again"]);
+        assert!(
+            !still.trim().is_empty(),
+            "the new workspace's branch was deleted"
+        );
+    }
+
+    #[test]
+    fn a_rename_before_the_worker_starts_does_not_strand_the_delete() {
+        let temp = tempfile::tempdir().unwrap();
+        let (repo_path, _db_path, store) = store_with_one_workspace(&temp);
+        let workspace = store.get_by_name("berlin").unwrap();
+
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        // Renaming a workspace that is being deleted is refused...
+        assert!(store.rename("berlin", "paris").is_err());
+        // ...but a rename that lands anyway (an older client, say) must not
+        // lose the delete, which finds its workspace by id.
+        store
+            .conn
+            .execute(
+                "UPDATE workspaces SET name = 'paris' WHERE id = ?1",
+                [workspace.id],
+            )
+            .unwrap();
+        let result = store.finish_delete_lifecycle_job(&pending).unwrap();
+
+        assert_eq!(result.workspace.id, workspace.id);
+        assert_eq!(result.cleanup_error, None);
+        assert!(store.get_by_id(workspace.id).is_err(), "row left behind");
+        assert!(!workspace.path.exists(), "worktree left behind");
+        let branches = git_output(&repo_path, ["branch", "--list", "lc/berlin"]);
+        assert!(branches.trim().is_empty(), "branch left behind: {branches}");
+    }
+
     #[test]
     fn delete_failed_workspace_keeps_metadata_when_worktree_cleanup_fails() {
         let temp = tempfile::tempdir().unwrap();
@@ -18706,7 +19787,9 @@ CUSTOM_VALUE = "from-settings"
     }
 
     #[test]
-    fn create_with_explicit_local_base_ref_preserves_local_branch() {
+    /// The default branch asked for by name is the remote's, even when local
+    /// `main` has commits the remote lacks; local `main` is left alone.
+    fn create_with_explicit_default_base_uses_origin_even_when_local_is_ahead() {
         let temp = tempfile::tempdir().unwrap();
         let remote_path = temp.path().join("origin.git");
         Command::new("git")
@@ -18775,10 +19858,11 @@ CUSTOM_VALUE = "from-settings"
             })
             .unwrap();
 
-        assert_eq!(workspace.base_ref, "main");
+        assert_eq!(workspace.base_ref, "origin/main");
+        assert!(!workspace.path.join("local-only.txt").exists());
         assert_eq!(
-            fs::read_to_string(workspace.path.join("local-only.txt")).unwrap(),
-            "local\n"
+            git_output(&workspace.path, ["rev-parse", "HEAD"]),
+            git_output(&repo_path, ["rev-parse", "origin/main"])
         );
         assert_eq!(git_output(&repo_path, ["rev-parse", "main"]), local_head);
     }
@@ -18821,6 +19905,81 @@ CUSTOM_VALUE = "from-settings"
             .output()
             .unwrap();
         assert!(String::from_utf8_lossy(&branches.stdout).trim().is_empty());
+    }
+
+    #[test]
+    fn changed_file_count_is_the_length_of_the_changes_list() {
+        // The Changes tab badge read "1" over a panel reading "No changes":
+        // the count came from `git status --short`, the list from the diff
+        // against base. Every way the two disagreed, at once.
+        let temp = tempfile::tempdir().unwrap();
+        let (store, workspace, _repo) = demo_store_with_workspace(temp.path());
+        let root = &workspace.path;
+        // Committed on the branch: absent from `git status`, listed.
+        fs::write(root.join("committed.txt"), "on the branch\n").unwrap();
+        git_output(root, ["add", "committed.txt"]);
+        git_output(
+            root,
+            [
+                "-c",
+                "user.name=Archductor",
+                "-c",
+                "user.email=archductor@example.test",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-q",
+                "-m",
+                "branch work",
+            ],
+        );
+        // Archductor's own scaffolding: in `git status`, never listed.
+        fs::create_dir_all(root.join(".context")).unwrap();
+        fs::write(root.join(".context/notes.md"), "agent notes\n").unwrap();
+        // An untracked directory: one `git status` entry, two listed files.
+        fs::create_dir_all(root.join("newdir")).unwrap();
+        fs::write(root.join("newdir/a.txt"), "a\n").unwrap();
+        fs::write(root.join("newdir/b.txt"), "b\n").unwrap();
+
+        let listed: Vec<String> = store
+            .all_file_change_summaries("berlin")
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        assert_eq!(
+            listed,
+            vec!["committed.txt", "newdir/a.txt", "newdir/b.txt"]
+        );
+
+        assert_eq!(store.listed_change_count("berlin").unwrap(), listed.len());
+        assert_eq!(
+            store.derive_git_facts("berlin", 1).unwrap().changed_files,
+            listed.len()
+        );
+        assert_eq!(
+            store.checks_summary("berlin").unwrap().changed_files,
+            listed.len()
+        );
+    }
+
+    #[test]
+    fn a_workspace_holding_only_context_scaffolding_counts_no_changes() {
+        // Exactly the reported case: `.context/` written, nothing else.
+        let temp = tempfile::tempdir().unwrap();
+        let (store, workspace, _repo) = demo_store_with_workspace(temp.path());
+        fs::create_dir_all(workspace.path.join(".context")).unwrap();
+        fs::write(workspace.path.join(".context/brief.md"), "brief\n").unwrap();
+
+        assert!(store
+            .all_file_change_summaries("berlin")
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            store.derive_git_facts("berlin", 1).unwrap().changed_files,
+            0
+        );
+        assert_eq!(store.checks_summary("berlin").unwrap().changed_files, 0);
     }
 
     fn demo_store_with_workspace(temp: &Path) -> (WorkspaceStore, Workspace, PathBuf) {
