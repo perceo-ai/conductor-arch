@@ -32,30 +32,54 @@ describe("userMarks", () => {
 });
 
 describe("railTicks", () => {
-  const marks = (positions: number[]) => positions.map((p) => ({ id: `m${p}`, position: p, preview: "" }));
+  const marks = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ id: `m${i}`, position: i * 7, preview: "" }));
 
-  it("places ticks by position in the conversation", () => {
-    const ticks = railTicks(marks([0, 50, 100]), 101, 200);
-    expect(ticks.map((t) => t.y)).toEqual([0, 100, 200]);
+  it("stacks ticks at a fixed pitch rather than spreading them over the column", () => {
+    // Four messages in a 200px rail: a compact block, not one tick every 50px.
+    const ticks = railTicks(marks(4), 400, 200, 6);
+    expect(ticks.map((t) => t.y)).toEqual([91, 97, 103, 109]);
   });
 
-  it("merges ticks closer than the minimum gap into the first", () => {
-    const ticks = railTicks(marks([0, 1, 2, 100]), 101, 100, 4);
-    expect(ticks).toHaveLength(2);
-    expect(ticks[0]).toMatchObject({ index: 0, count: 3 });
-    expect(ticks[1]).toMatchObject({ index: 3, count: 1 });
+  it("centres the stack in the rail", () => {
+    const ticks = railTicks(marks(3), 400, 100, 6);
+    const span = ticks.at(-1)!.y - ticks[0].y;
+    expect(ticks[0].y).toBeCloseTo((100 - span) / 2, 5);
   });
 
-  it("caps a huge chat at one tick per few pixels", () => {
-    const many = marks(Array.from({ length: 5000 }, (_, i) => i * 6));
-    expect(railTicks(many, 30_000, 600, 4).length).toBeLessThanOrEqual(151);
+  it("keeps the pitch whatever the messages' spacing in the thread", () => {
+    // One message at the very start and one at the very end still sit 6px
+    // apart: the rail indexes the messages, it does not map the scrollback.
+    const ticks = railTicks(
+      [
+        { id: "a", position: 0, preview: "" },
+        { id: "b", position: 11_000, preview: "" },
+      ],
+      11_001,
+      300,
+      6,
+    );
+    expect(ticks[1].y - ticks[0].y).toBe(6);
+  });
+
+  it("merges neighbours when there are more messages than the rail can hold", () => {
+    const ticks = railTicks(marks(40), 400, 60, 6);
+    expect(ticks).toHaveLength(10);
+    expect(ticks.map((t) => t.count).reduce((a, b) => a + b)).toBe(40);
+    expect(ticks[0]).toMatchObject({ index: 0, count: 4 });
+  });
+
+  it("caps a huge chat at one tick per pitch", () => {
+    const ticks = railTicks(marks(5000), 30_000, 600, 6);
+    expect(ticks.length).toBe(100);
+    expect(ticks.at(-1)!.y).toBeLessThanOrEqual(600);
   });
 
   it("finds the tick holding the active message, merged or not", () => {
-    const m = marks([0, 1, 2, 100]);
-    const ticks = railTicks(m, 101, 100, 4);
+    const m = marks(40);
+    const ticks = railTicks(m, 400, 60, 6);
     expect(activeTickIndex(ticks, m, "m1")).toBe(0);
-    expect(activeTickIndex(ticks, m, "m100")).toBe(1);
+    expect(activeTickIndex(ticks, m, "m39")).toBe(9);
     expect(activeTickIndex(ticks, m, null)).toBe(-1);
     expect(activeTickIndex(ticks, m, "missing")).toBe(-1);
   });
