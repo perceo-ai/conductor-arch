@@ -1,4 +1,203 @@
-# Cleanup while porting
+# Odd files and formats to clean up
+
+Found while reading the Electron app for [`PARITY.md`](PARITY.md). Each entry
+says what the format is, why it is a problem, and a proposed fix. The
+appendices under [`parity/`](parity/) hold the line-level citations; each
+entry names the appendix section.
+
+**What was read.** Every non-test file under `desktop/src` and
+`desktop/electron` at commit `cc21181`. The daemon was read only where the
+desktop code pointed at it, plus one search of `crates/` for state file
+names and JSON-in-column fields (§8). This is not an audit of the daemon.
+Nothing was run.
+
+**Who fixes what.** "Rune app" fixes happen inside a work package and need
+no daemon change. "Core" fixes move code into `archductor-core` so the CLI
+and the app share it. "Daemon" fixes change the wire protocol; they are
+follow-ups, not part of the rewrite, and must keep the CLI, the iOS app and
+older clients working. Until a daemon fix lands, the Rune app decodes the
+odd format in exactly one adapter module with tests.
+
+## 1. State files on disk
+
+| File | Format | Problem | Proposed fix | Owner |
+|---|---|---|---|---|
+| `<state>/clients.json` | `{ active_id?, clients: [{ id, label, address, token }] }` | Access tokens in plain text (file mode 0600 only). No schema version. Parsed with casts and no validation. A malformed file is treated as empty and then overwritten on the next save, losing every saved machine. Written non-atomically. Read and written by both TypeScript and `crates/core/src/archcar/remote.rs`, two implementations of one format. A1 §1.15, §7b | One implementation in core, used by the CLI and the Rune app. Add `version`. Write to a temporary file and rename. Keep a malformed file aside and report it. Store tokens in the OS keychain (Rune has a credentials API) with the file holding a reference; migrate on first read. | Core |
+| `<state>/remote.json` | `{ address, token }` | A second copy of the active entry of `clients.json`, kept for the CLI and MCP. Two separate non-atomic writes can leave the two files disagreeing. Also read as a legacy import source. | Core owns both behind one function; the app never writes either directly. Longer term the CLI reads `clients.json` and this file goes away. | Core |
+| `<state>/archcar.token` | Bare token text | Untyped text file, trimmed and trusted. | A core accessor returning a secret type that cannot be logged. | Core |
+| `<state>/archcar.endpoint` (Windows) | Two lines: `host:port`, then token | Positional lines. Host and port split on the last colon with no check that a colon was found. | Core's endpoint type, `{ addr: SocketAddr, token }`, with a real parser. JSON or TOML if the file format is ever changed. | Core |
+| Socket path `archcar.sock` or `archcar-<hash>.sock` | Path rule | The rule is implemented in TypeScript and in `crates/core/src/paths.rs` and must match byte for byte. | The Rune app calls core. | Rune app (WP-01) |
+| launchd plist, systemd unit | XML, INI | The desktop app scrapes `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` out of the unit file line by line (a `<key>` on one line, its `<string>` on the next). Third copy of this parser. A1 §1.13 | Call core's `service_endpoint_from_unit`. Better: the service writes its endpoint to a known file so nothing scrapes units. | Rune app (WP-01); daemon for the better fix |
+| `<state>/desktop.log` | `<ISO time> [category] message JSON?` | Grows without bound. Category is a free string. The renderer sends a timestamp that is discarded. A1 §1.19 | Structured logging with rotation and a category enum (WP-28). | Rune app |
+| Pairing QR payload | `{"v":1,"label","token","address"}` | Built with an inline `JSON.stringify` in the desktop app and parsed by the iOS app, with no shared definition. It is the only versioned blob here, which is good. A1 §1.17 | One serde struct in core, used to build it; document it for the iOS app. Keep `v`. | Core |
+
+## 2. Browser storage in the Electron renderer
+
+Six `localStorage` keys, three naming styles, three ways to write a boolean.
+None is visible to the CLI, and none can be read by the Rune app.
+A2 §13(b), A5 §12(b).
+
+| Key | Shape | Problem |
+|---|---|---|
+| `archductor.prefs.v1` | One JSON object: `defaultProvider`, `defaultModel`, `sidebarCollapsed`, `keybindings`, `pinnedWorkspaces[]`, `presetByWorkspace{}`, `turnSound`, `turnSoundSuppressWhenViewing` | A grab-bag. `keybindings` is a free-text mini-language inside JSON (`"palette=mod+k; focus=mod+l"`), re-parsed on every key press. `presetByWorkspace` keys are `"<realm>:<workspace>"` strings with a magic `__unassigned__:` prefix. Pins are keyed by bare workspace name, so they leak across machines and break on rename. The type also has `theme`, `accent` and `density`, which are never saved. "v1" was never bumped though the shape changed; validation is "spread defaults over whatever parsed". |
+| `archductor.workspacePanes.v2` | `{ [realm]: { panes: [{workspace}], focused, direction, threads: {[workspace]: id} } }` | Realm keys are strings built by concatenation (`local`, `client:<id>`, `env:<addr>`). Workspaces are referenced by name. The whole map is read and rewritten on every change. Cast from `unknown` with no check. |
+| `archductor.workspaceTabs.v1` | Legacy `{ groups: [{tabs, active}], … }` | Read on every start as a fallback and never deleted. |
+| `sidebar.width` | Number as a string | No `archductor.` prefix and no version. |
+| `archductor.terminalDock.expanded` | `"1"` or `"0"`, absent means expanded | Three states in a string; global although the dock is per workspace. |
+| `archductor.update.dismissed.v1` | Bare version string | One scalar in its own key. |
+
+**Proposed fix (WP-03).** One typed, versioned settings document owned by
+the Rune app, with explicit migrations:
+
+```
+ClientSettings { schema_version,
+  chat:       { default_provider, default_model },
+  sounds:     { turn_finished, quiet_when_viewing },
+  keymap:     Map<CommandId, Vec<Chord>>,
+  window:     { sidebar_width, sidebar_collapsed, terminal_dock_expanded },
+  updates:    { dismissed_version: Option<Version> },
+  per_daemon: Map<DaemonId, { pinned_workspaces, layout_preset_by_workspace, panes, last_chat_by_workspace }> }
+```
+
+`DaemonId` is an enum (`Local`, `Saved(id)`, `EnvPinned(addr)`), not a
+string prefix. Appearance is not in this file; it has one home, the
+daemon (§4).
+
+Also kept only in memory today, and lost on restart: composer drafts,
+scroll positions, unsaved editor drafts (keyed by a
+`realm:workspace:path` string that collides if a name contains a colon),
+new-chat context picks. Decide deliberately which of these to persist.
+
+## 3. Wire protocol
+
+All in `crates/core/src/archcar/protocol.rs` as mirrored by
+`desktop/src/bridge/protocol/`. A1 §3, §7b.
+
+| Format | Problem | Proposed fix | Owner |
+|---|---|---|---|
+| Layout presets: `layout_json` and `hidden_json` are JSON strings inside a JSON record | JSON inside JSON; the client parses twice and the daemon cannot validate. `hidden` can be derived from the tree. The client sends `created_at: ""` and `updated_at: ""` placeholders on save. The columns are `TEXT` in SQLite (`crates/core/src/storage.rs:610-611`). | A typed `LayoutNode` tree in the protocol. Drop `hidden`. Separate request and record types so a save carries no timestamps. | Daemon |
+| Settings travel as raw TOML text (`get_settings`, `save_settings`) | Every client must parse and edit TOML. Electron does it with regexes (§4). | Typed get and set per key or per section, with the source layer in the reply. | Daemon |
+| Four timestamp encodings | Epoch seconds as a string (most records), epoch seconds as a number (`provider_usage`), RFC 3339 (`AttentionQueue.generated_at`), milliseconds (`ProviderEventRecord.occurred_at_ms`). Clients sniff by magnitude (`lib/relativeTime.ts`). Several panels print the raw number. | One timestamp type on the wire. Until then, one decode per field at the boundary and one formatter. | Daemon; Rune app adapter |
+| Status and kind fields typed as `string` | `render_class`, `status`, `stream_state`, thread status, `ServiceStatus.manager`, provider `tier`, `SyncAction.kind`, usage `status`, `pull_request_checks`, MCP `client`, permission and approval `mode`. Real values are only in comments. Clients compare against word lists that differ from file to file. | Enums in the protocol with a catch-all variant, so new values do not break old clients. | Daemon; Rune app decodes into enums with `Unknown` now |
+| Approval mode `"default"` or `"bypassPermissions"` | The client reads back "any non-null string means on". | `enum ApprovalMode { Ask, Bypass }`. | Daemon |
+| Workspace diff scope | Wire union `"all" \| "uncommitted" \| {commit:{sha}}`, a second string form `"commit:<sha>"` for the select, a third for the label. | One enum with a display function. | Rune app |
+| Events carry ids only; every one triggers a re-read | Not wrong, but a chat refresh costs four requests (`get_chat_snapshot`, `get_chat_projection`, `list_provider_interactions`, `get_chat_plan`). | One combined chat-state request. | Daemon |
+| `spawn_session` does not return the session id | The terminal dock guesses which tab a `session_started` belongs to, first in first out. | Return the id, or accept a client correlation id. | Daemon |
+| Optimistic messages | The client invents negative ids from the clock and retires them by counting messages with equal text. | The client sends an id with `queue_chat_input`; the daemon echoes it. | Daemon |
+| Model catalogue | Generated into `desktop/src/lib/models.ts` from the repository-root `model-corpus.json` and compiled into the client, with a `[1m]` suffix convention parsed by string operations and a label table that disagrees with the generic rule. Agents come from the daemon; their models do not. Agent keys `"codex"`, `"claude"` and `"shell"` are hard-coded in several places, and one check is `key.includes("claude")`. | The daemon's agent registry returns models with labels and capabilities. | Daemon |
+| Provider-and-model select value `"${provider}:${model}"` | String concatenation as a key. | A struct. | Rune app |
+| Failure as a successful reply of type `error` | Every caller must remember to check; many fall through silently to empty data. | The Rune client returns `Result` from one place (WP-01). | Rune app |
+| Open sets (`SessionKind`, `ArchductorTarget.kind`) | Correctly open. Keep them open. | `Unknown(String)` variants. | Rune app |
+| Extra agents for a background task | Typed by the user as a comma-separated string. | A list picked from the daemon's agents. | Rune app |
+
+## 4. Settings TOML
+
+A5 §6.7, §7, §12(b).
+
+| Format | Problem | Proposed fix | Owner |
+|---|---|---|---|
+| Client-side TOML editing | `desktop/src/pages/settings/toml.ts` reads and writes keys with regexes and line splicing. It cannot read arrays, inline tables or multi-line strings. The key is interpolated into a regex unescaped. A second partial parser lives in `desktop/src/store/appearance.ts`. | `toml_edit` in the Rune app, or typed settings from core. Never regexes. | Rune app (WP-24) |
+| Repository default layout | Written through `set_project_default_preset`, read back by a regex over the TOML text. | A typed field in the settings reply. | Daemon |
+| `accent_color` | One string that is either a preset name or a hex color. Precedence against `colors.accent` is decided by scanning the source text. | `enum Accent { Preset(name), Custom(color) }`; one key. | Daemon and Rune app |
+| An inline `colors = {}` table | Valid TOML that the Electron form cannot handle, so it disables itself. | Goes away with a real parser. | Rune app |
+| Booleans and enums in the form | Tri-state strings `""`, `"true"`, `"false"`; `run_mode`, `default_visible_tab`, theme and density as free strings. | `Option<bool>` and enums. | Rune app |
+| Appearance stored per daemon | Theme and colors change when the user switches machine. A half-removed per-machine copy still exists in the prefs type. | Decide once: per machine or shared. Then one home. | Owner decision |
+| Keybindings | A string mini-language with aliases and three separators (`;`, newline, `,`). The settings row shows the internal alias as its description. | `Map<CommandId, Vec<Chord>>` with typed chords (§2). | Rune app (WP-03, WP-04) |
+
+## 5. Prose and display text used as data
+
+The client recovers structure from text meant for people. Each of these
+breaks when the wording changes. A3 §12(b), A4 §10(b).
+
+| What | How it is parsed today | Proposed fix | Owner |
+|---|---|---|---|
+| Pull request readiness (`get_pull_request_readiness`) | A prose document read with regexes: `State:`, `Review decision:`, `Merge state:`, a `Checks:` section with rows `name: status - detail`. `detail` is assumed to be a URL and opened. | `PullRequestReadiness { state, review_decision, merge_state, checks: [{ name, status, url }], attention: [...] }`. | Daemon |
+| Recent commits (`get_recent_commits`) | `git log --oneline --decorate` text, split on the first space, with a regex that cannot tell `(refs)` from a subject that starts with a parenthesis. | `[{ sha, short_sha, refs, subject }]`. | Daemon |
+| Processes (`get_workspace_processes`) | One preformatted text blob. | Typed rows. | Daemon |
+| Diff truncation | A prose line appended to the diff, detected as "prose after the last file" (`crates/core/src/archcar/server.rs:6791-6803`). Checkpoint compare has a real `truncated` flag that the client turns back into text. | `{ diff, truncated, limit_bytes }` on every diff reply. | Daemon |
+| Tool cards in chat | The verb comes from the first word of the card title; "capitalised or contains an underscore" means a tool name; `title === "Asked subagent"` is a type test; a 200-line shell tokenizer guesses whether a command is read-only. | The projection row carries `{ tool, verb, target, read_only }`. | Daemon |
+| Subagent reports | Found by the English marker "The report follows:". | A typed field. | Daemon |
+| Attachments in sent messages | `{name.ext}` markers found by regex with a hard-coded extension list. Two regexes that must agree already differ. The path is then guessed from the file name. | Messages carry structured attachment references. | Daemon |
+| Archductor watch digests | Parsed from `[Archductor watch]` prose; tone inferred from English phrases ("is waiting for input", "looks stalled"). | A structured digest in the message. | Daemon |
+| Current-chat context | Cut out of markdown with `/## Current chat\n\n([\s\S]*?)(?=\n## \|$)/`. | A dedicated field. | Daemon |
+| Summary authorship | Inferred from `source_refs` strings `"human:desktop"` and `"archductor:agent"`. | An `author` enum. | Daemon |
+| Hidden blocks in messages | Stripped by tag-name regex at render time. | The projection omits them. | Daemon |
+| Plan de-duplication | Exact comparison of body text. | Ids. | Daemon |
+| Todo status | A free string collapsed to "done or not"; `source === "context"` as a magic value. | Enums. | Daemon |
+| Check verdicts | Four different word lists in four files (`success\|passed\|passing\|pass`, `failing\|failed\|failure\|error`, `pending\|running\|queued`, …). | One `CheckVerdict` enum decoded once. | Daemon; Rune app adapter |
+| Install links | Keyed by the tool's display name. | Keyed by a tool id from the readiness reply. | Daemon |
+
+## 6. Errors as strings
+
+Behavior depends on matching the text of an error message. A1 §7b,
+A2 §13(b), A5 §12(b).
+
+| Match | Where it decides |
+|---|---|
+| `startsWith("no repository here has remote")` | Workspace import offers to clone |
+| `=== "stage at least one file before committing"` | Commit flow |
+| `startsWith("switched daemons")` | Daemon update polling |
+| Prefix "This conversation moved from daemon " | Transfer state |
+| `includes("mid-turn")` | Daemon update card shows "update anyway" |
+| `/unknown variant\|unknown request\|unsupported/i` | Treats the daemon as too old for a feature |
+| `includes("Full Disk Access")` | Shows the macOS file-access card |
+| `/signature\|not signed\|codesign/i` | Updater signature failure message |
+| `includes("Host key verification failed")` and other ssh stderr text | ssh transport errors |
+| `"archcar authentication failed"` | Tailscale probe |
+
+**Proposed fix.** The daemon's `error` reply gains a stable `code` beside
+`message`, and a capability list at connect time replaces the
+"unknown variant" test. In the Rune app, a typed error enum; substring
+matching survives only at the two boundaries that have no alternative (ssh
+stderr and the OS updater), each in one function with tests. Owner: daemon
+for codes and capabilities; Rune app for the enum (WP-01).
+
+The same messages are also shown to users unchanged, wrapped as
+"<Label> failed: <message>". User-facing text should come from the strings
+module, chosen by error code.
+
+## 7. The same logic in TypeScript and in Rust
+
+Each of these is a second (sometimes third) implementation that must
+agree with the first. In the Rune app they become calls into
+`archductor-core`. A1 §7d, A2 §13(d).
+
+| Logic | TypeScript | Rust |
+|---|---|---|
+| Socket and state paths, service-unit parsing, saved machines, remote config, ssh address parsing | `desktop/electron/archcar.ts` (the file says it is a port in a dozen comments) | `crates/core/src/paths.rs`, `crates/core/src/archcar/remote.rs` |
+| Tailscale peer discovery | `desktop/electron/tailscale.ts` | core |
+| File-access probing | `desktop/electron/fileAccess.ts` | core |
+| Workspace file listing with the same skip list and 400 cap | `desktop/electron/main.ts:80-131` | `crates/core/src/workspace.rs` |
+| Workspace transfer and import between two daemons (about 520 lines) | `desktop/src/store/actions.ts` | `crates/cli/src/main.rs` |
+| Pairing validation and listen-address parsing | `desktop/src/pages/settings/pairingReadiness.ts` and `desktop/electron/pairing.ts` (two copies) | daemon |
+| Version comparison | `desktop/electron/updater.ts` and `desktop/src/lib/update.ts` (two copies) | — |
+| Achievement tier names | Two places in `desktop/src/pages/Achievements.tsx` | core |
+| Accent table and appearance defaults | `desktop/src/store/appearance.ts`, `desktop/src/store/prefs.ts`, CSS | daemon defaults |
+
+The transfer and import flow is the one that needs real work: it lives in
+the CLI binary, not in core, so the app cannot call it today. WP-26
+proposes moving it into core.
+
+## 8. Daemon files seen but not read
+
+A search of `crates/` for state file names found these besides the ones
+above. They were not opened for this document, so no problem is claimed.
+Worth a look by whoever owns the daemon:
+
+- `update-check.json`, `auto-update.json` (daemon self-update state)
+- `archcar.log`, `archcar.service.log`, `pty-screens.log`
+- `endpoint.lock`, `tool-shell.pid`
+- SQLite `TEXT` columns that hold JSON: `payload_json`,
+  `normalized_payload_json`, `raw_json`, `item_json`, `choices_json`,
+  `questions_json`, `native_request_json`, `native_response_json`,
+  `resolution_json`, `checks_counts_json`
+  (`crates/core/src/storage.rs`). Storing provider payloads as JSON text
+  is reasonable; the only ones that leak to clients as JSON-in-JSON are
+  `layout_json` and `hidden_json` (§3).
+
+---
+
+# Part 2: Cleanup while porting (from the foundation)
 
 Problems found in the Electron app (`desktop/`) and in the daemon while
 building the Rune foundation. The Rune app must not carry them over

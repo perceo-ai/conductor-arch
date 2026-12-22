@@ -173,8 +173,8 @@ struct ChatsTabView: View {
     }
 
     private func rows(_ store: WorkspacesStore) -> [Row] {
-        let byName = Dictionary(uniqueKeysWithValues: store.workspaces.map { ($0.name, $0) })
-        let rows = store.chatThreads.flatMap { workspaceName, threads -> [Row] in
+        let byName = Dictionary(uniqueKeysWithValues: store.activeWorkspaces.map { ($0.name, $0) })
+        let rows = store.activeChatThreads.flatMap { workspaceName, threads -> [Row] in
             // Archductor chats live in a hidden `@…` workspace and have their
             // own section; never let them leak in as a workspace chat.
             guard !Archductor.isHiddenWorkspace(workspaceName),
