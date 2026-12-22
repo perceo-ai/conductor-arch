@@ -1,5 +1,21 @@
 # Progress
 
+## Rune Shared UI Kit (2026-12-22)
+
+- WP-02 of the Rune rewrite: `crates/rune-desktop/src/ui/` now has the shared
+  controls every screen uses: one menu (button and right-click), one select,
+  dialog, confirm and prompt, toasts, peek card, resizable split, segmented
+  control and tab strip, switch and toggle buttons, status pill, page header,
+  empty state, long-running action row, the full app icon set, Material file
+  icons and one relative-time formatter.
+- `app.overlays` is the single owner of what is open above the page, so Escape
+  closes only the top overlay and focus returns to what opened it.
+- The component gallery (`--scene gallery`, route `Gallery`, not in the
+  sidebar) shows and tests all of it. See `docs/rune/ARCHITECTURE.md`,
+  "Drawing".
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged and
+  the CLI is not affected.
+
 ## Rune Desktop Foundation (2026-12-22)
 
 - `crates/rune-desktop` (binary `archductor-rune`) is the start of the desktop
