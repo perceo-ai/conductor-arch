@@ -2,8 +2,8 @@
 
 /// Declares the screen modules and generates, from the one list:
 /// `Screens` (a field of state per screen), and the `view`, `title`,
-/// `on_enter`, `on_daemon_event`, `can_run` and `run_command` dispatchers the
-/// shell calls.
+/// `on_enter`, `on_daemon_event`, `on_resync`, `can_run` and `run_command`
+/// dispatchers the shell calls.
 macro_rules! registry {
     ($($name:ident),* $(,)?) => {
         $(pub mod $name;)*
@@ -70,6 +70,11 @@ macro_rules! registry {
                     return <$name::Registration as Screen>::run_command(app, command, tx);
                 }
             )*
+        }
+
+        /// Tell every screen that daemon events were missed.
+        pub fn on_resync(app: &mut AppState) {
+            $(<$name::Registration as Screen>::on_resync(app);)*
         }
 
         /// The names of the screens that claim `route`.

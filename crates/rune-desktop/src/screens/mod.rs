@@ -50,6 +50,11 @@ pub trait Screen {
 
     /// Run a command this screen said it [can run](Self::can_run).
     fn run_command(_app: &mut AppState, _command: CommandId, _tx: &mut Tx) {}
+
+    /// Announcements were missed: the event stream had a gap and has no
+    /// replay. Re-read whatever this screen keeps current from events.
+    /// Called for every screen, showing or not.
+    fn on_resync(_app: &mut AppState) {}
 }
 
 registry! {
