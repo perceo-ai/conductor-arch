@@ -2140,6 +2140,47 @@ are idle.
   Electron build. Reuse the secrets and the notarization proof.
 - On Linux the updater loads the host's `libssl` at run time.
 
+**Spike result (wave 1): go on macOS, conditional on Linux, untested on
+Windows.** Re-run it with `scripts/rune-update-spike.sh`; the app it drives
+is `crates/rune-desktop/examples/update_spike.rs`, which is also the
+smallest working wiring of `UpdaterService` into a Rune app.
+
+- macOS, proven: a real Rune window app at 0.0.1, signed with the
+  Developer ID, checked an Ed25519-signed feed, downloaded and verified
+  0.0.2, swapped its own `.app` and was relaunched at 0.0.2 by the
+  updater's helper. A feed signed with another key, a payload with one
+  byte changed, and a bundle signed by another team were each refused
+  with a readable message, and the old version stayed installed.
+- Linux, partly proven: `rune-update`'s own real-filesystem install,
+  rollback and AppImage-helper suites pass at our pinned revision on
+  native arm64 Linux. No Rune window app has been updated on Linux yet.
+  The AppImage path needs a real Type-2 AppImage that answers
+  `--version` with `<app slug> <version>`, and FUSE or extract-and-run.
+- Windows: nothing run. No Windows machine was available.
+- Not covered: notarization and the Gatekeeper assessment (the spike
+  turns it off; no notary credentials on the test machine), an install
+  in `/Applications`, deltas, `rune bundle`, and the Electron hand-off.
+
+What the full package must handle, found during the spike:
+
+- Release builds fetch over HTTPS only. Plain HTTP on loopback works in
+  debug builds only, so a local feed cannot test a release build.
+- The helper rolls back if the new version has not drawn a frame within
+  5 seconds. The spike measured 4.8 seconds on a heavily loaded machine.
+  Raise `SupervisorOptions::first_frame_timeout` through
+  `rune_update::apply::run_if_asked_with`.
+- `main` must call `rune_update::apply::run_if_asked` before anything
+  else: the updater relaunches the app's own binary as its install helper.
+- The helper stops other running copies of the app's binaries. List the
+  bundled daemon and CLI in `UpdaterConfig::excluded_sibling_binaries`,
+  and restart the daemon through its in-place handoff after the swap.
+- The updater keeps the highest feed `sequence` it has seen and refuses
+  lower ones. The release workflow must issue a rising sequence per
+  channel, and must keep the signing seed as a secret.
+- `rune-update-sign` builds with `cargo install --git ... rune-update
+  --bin rune-update-sign --features manifest-sign`. The macOS feed target
+  key is `darwin-aarch64`; a `.zip` made by `ditto` is a valid payload.
+
 **Cleanup while porting**
 - Version comparison is written twice (main process and renderer).
 - Signature failures are detected by

@@ -80,6 +80,9 @@ pub struct AccentTokens {
     pub on_fill: Rgba,
     /// A tinted background behind accent-coloured content.
     pub wash: Rgba,
+    /// Text and icons on `wash`. In light mode the fill itself is too pale
+    /// against its own tint, so this is a deeper shade of it.
+    pub on_wash: Rgba,
     /// A quieter wash, for hover.
     pub wash_soft: Rgba,
     /// The keyboard focus ring.
@@ -99,9 +102,24 @@ impl AccentTokens {
                 Mode::Light => ON_ACCENT_LIGHT,
             },
             wash: fill.with_alpha(0.14),
+            on_wash: match mode {
+                Mode::Dark => fill,
+                Mode::Light => fill.mix(ON_ACCENT_DARK, 0.3),
+            },
             wash_soft: fill.with_alpha(0.08),
             ring: fill.with_alpha(0.32),
             edge: fill.with_alpha(0.42),
+        }
+    }
+
+    /// Derive the tokens from a colour the person chose. It is used as
+    /// written in both modes, so the text on it is picked by contrast, not
+    /// by mode: a dark custom accent in dark mode still gets light text.
+    #[must_use]
+    pub fn custom(fill: Rgba, mode: Mode) -> Self {
+        Self {
+            on_fill: fill.readable(ON_ACCENT_DARK, ON_ACCENT_LIGHT),
+            ..Self::from_fill(fill, mode)
         }
     }
 }
@@ -119,6 +137,21 @@ mod tests {
                 let ratio = tokens.fill.contrast(tokens.on_fill);
                 assert!(ratio >= 4.5, "{accent:?} {mode:?}: {ratio:.2}:1");
             }
+        }
+    }
+
+    #[test]
+    fn a_custom_accent_gets_whichever_text_reads_on_it() {
+        use crate::theme::Rgba;
+        for fill in [
+            Rgba::rgb(16, 32, 64),
+            Rgba::rgb(240, 230, 140),
+            Rgba::rgb(200, 30, 30),
+            Rgba::rgb(40, 160, 90),
+        ] {
+            let tokens = AccentTokens::custom(fill, Mode::Dark);
+            let ratio = tokens.fill.contrast(tokens.on_fill);
+            assert!(ratio >= 4.5, "{fill:?}: {ratio:.2}:1");
         }
     }
 

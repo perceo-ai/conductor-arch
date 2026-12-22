@@ -12,6 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::Appearance;
 use super::keymap::Keymap;
 use super::view::{DaemonView, DaemonViews};
 use crate::daemon::DaemonId;
@@ -32,6 +33,10 @@ pub struct DevicePrefs {
     pub updates: UpdatePrefs,
     /// What is remembered per daemon. Read it with [`Self::view`].
     pub daemons: DaemonViews,
+    /// The look as last read from Archductor's background service. Not a
+    /// second home for it: only what the window opens in, so a light theme
+    /// does not start with a dark frame while the service answers.
+    pub last_appearance: Option<Appearance>,
 }
 
 impl Default for DevicePrefs {
@@ -44,6 +49,7 @@ impl Default for DevicePrefs {
             window: WindowPrefs::default(),
             updates: UpdatePrefs::default(),
             daemons: DaemonViews::default(),
+            last_appearance: None,
         }
     }
 }
@@ -204,7 +210,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn appearance_is_not_kept_here() {
+    fn appearance_is_remembered_but_not_owned() {
         let written = serde_json::to_value(changed_everywhere()).unwrap();
         let sections: Vec<&str> = written
             .as_object()
@@ -215,9 +221,16 @@ pub(super) mod tests {
         assert_eq!(
             sections,
             [
-                "chat", "daemons", "keymap", "sounds", "updates", "version", "window"
+                "chat",
+                "daemons",
+                "keymap",
+                "last_appearance",
+                "sounds",
+                "updates",
+                "version",
+                "window"
             ],
-            "theme, accent and density have one home: the daemon"
+            "the look has one home, the daemon: here is only the last one read"
         );
     }
 

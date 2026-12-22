@@ -7,6 +7,7 @@ use archductor_core::archductors::Archductor;
 use archductor_core::settings::{ViewSettings, repository_settings_from_toml};
 
 use super::error::DaemonError;
+use super::identity::DaemonId;
 use super::transport::Transport;
 use crate::expect_response;
 
@@ -51,18 +52,39 @@ pub fn read(transport: &dyn Transport) -> Result<Snapshot, DaemonError> {
     })
 }
 
-/// The look as the person saved it. This reads the settings *source*, not the
-/// effective settings: core fills unset fields with defaults no surface draws
-/// (see `docs/rune/CLEANUP.md`), and an unset accent must mean Champagne.
+/// The look as the person saved it on this computer. The look belongs to the
+/// screen in front of the person, so connecting to another machine does not
+/// repaint the app with that machine's choices.
+///
+/// This reads the settings *source*, not the effective settings: core fills
+/// unset fields with defaults no surface draws (see `docs/rune/CLEANUP.md`),
+/// and an unset accent must mean Champagne.
 fn read_view(transport: &dyn Transport) -> Option<ViewSettings> {
-    let response = transport
-        .send(ArchcarRequest::GetSettingsSource {
-            repository: None,
-            layer: None,
-        })
-        .ok()?;
+    let request = ArchcarRequest::GetSettingsSource {
+        repository: None,
+        layer: None,
+    };
+    let response = if look_is_on(transport) {
+        transport.send(request)
+    } else {
+        transport.pinned(&LOOK_OWNER).ok()?.send(request)
+    }
+    .ok()?;
     let toml =
         expect_response!(response, ArchcarResponse::SettingsSource { toml, .. } => toml).ok()?;
     let settings = repository_settings_from_toml(&toml).ok()?;
     Some(settings.customization.view)
 }
+
+/// The daemon whose saved look the app draws. An owner decision (PARITY 3.5,
+/// decision 8), kept in this one place: to follow the connected machine
+/// instead, make [`look_is_on`] answer `true`.
+const LOOK_OWNER: DaemonId = DaemonId::Local;
+
+/// Whether the selected daemon is already the one that owns the look.
+fn look_is_on(transport: &dyn Transport) -> bool {
+    transport.identity() == LOOK_OWNER
+}
+
+#[cfg(test)]
+mod tests;

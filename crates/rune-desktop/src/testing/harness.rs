@@ -11,7 +11,7 @@ use crate::app::{self, Launch};
 use crate::daemon::fake::FakeDaemon;
 use crate::settings::PrefsStore;
 use crate::state::{AppState, Route};
-use crate::theme::size;
+use crate::theme::{Rgba, size};
 use crate::update::{Msg, update};
 
 /// One sixtieth of a second: the step between settled frames.
@@ -236,6 +236,39 @@ impl Harness {
             "snapshot {name:?} is one flat colour: nothing was drawn"
         );
         snapshot::write(name, &pixels, size)
+    }
+
+    /// The colour drawn at a point, in points from the window's top left.
+    #[must_use]
+    pub fn pixel(&mut self, left: f32, top: f32) -> Rgba {
+        self.settle();
+        let (pixels, (width, height)) = snapshot::paint(&mut self.runtime);
+        let scale = self.runtime.env().scale;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let (column, line) = ((left * scale) as usize, (top * scale) as usize);
+        assert!(
+            column < width as usize && line < height as usize,
+            "({left}, {top}) is outside the {width}x{height} frame"
+        );
+        let start = (line * width as usize + column) * 4;
+        match pixels.get(start..).and_then(<[u8]>::first_chunk::<3>) {
+            Some(&pixel) => Rgba::from(pixel),
+            None => panic!("the frame is shorter than its size says"),
+        }
+    }
+
+    /// The family lists behind Rune's interface and code font slots.
+    #[must_use]
+    pub fn font_families(&self) -> (String, String) {
+        let (sans, mono) = self.runtime.font_families();
+        (sans.to_owned(), mono.to_owned())
+    }
+
+    /// Flip what the OS reports, as the person changing their system
+    /// appearance would.
+    pub fn set_system_dark(&mut self, dark: bool) {
+        self.runtime.set_system_dark(dark);
+        self.settle();
     }
 
     /// Fail unless everything a person can press has a role and a name, no

@@ -76,9 +76,9 @@ impl PrefsStore {
         };
         match read_document(&bytes) {
             Read::Usable { prefs, from } if from == PREFS_VERSION => {
-                self.loaded(prefs, LoadReport::Current)
+                self.loaded(*prefs, LoadReport::Current)
             }
-            Read::Usable { prefs, from } => self.loaded(prefs, LoadReport::Migrated { from }),
+            Read::Usable { prefs, from } => self.loaded(*prefs, LoadReport::Migrated { from }),
             Read::Newer { version } => Self::read_only(LoadReport::Newer { version }),
             Read::Damaged => match move_aside(&path) {
                 Ok(kept) => self.loaded(DevicePrefs::default(), LoadReport::Damaged { kept }),
@@ -103,7 +103,7 @@ impl PrefsStore {
 }
 
 enum Read {
-    Usable { prefs: DevicePrefs, from: u32 },
+    Usable { prefs: Box<DevicePrefs>, from: u32 },
     Newer { version: u32 },
     Damaged,
 }
@@ -121,7 +121,7 @@ fn read_document(bytes: &[u8]) -> Read {
     migrate::upgrade(&mut document, from);
     match serde_json::from_value::<DevicePrefs>(Value::Object(document)) {
         Ok(prefs) => Read::Usable {
-            prefs: prefs.repaired(),
+            prefs: Box::new(prefs.repaired()),
             from,
         },
         Err(_) => Read::Damaged,
