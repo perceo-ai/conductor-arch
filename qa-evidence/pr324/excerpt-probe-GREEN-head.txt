@@ -1,0 +1,8 @@
+### qa PROBE GREEN: head 2a879437 + same probe (run 51165371440 job 158021343247)
+HEAD is now at dbe22b9 qa probe (NOT FOR MERGE): PR #324 archived-workspace probes on head
+◇ Test qaProbe324RestoreUnhidesWithoutRelaunch() started.
+◇ Test qaProbe324WorkspaceListHidesArchived() started.
+✔ Test qaProbe324WorkspaceListHidesArchived() passed after 0.286 seconds.
+✔ Test qaProbe324RestoreUnhidesWithoutRelaunch() passed after 0.356 seconds.
+✔ Test run with 304 tests passed after 3.601 seconds.
+** BUILD SUCCEEDED **

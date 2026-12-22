@@ -1,0 +1,9 @@
+### qa PROBE RED: base 305a0d54 + probe (run 51165348993 job 158021198197)
+# step 6 Build ArchcarKit = success, step 7 Test ArchcarKit = failure, 'error: ' count = 0
+HEAD is now at c6b06c5 qa probe (NOT FOR MERGE): PR #324 archived-workspace probes on base
+✘ Test qaProbe324RestoreUnhidesWithoutRelaunch() recorded an issue at WorkspaceActionsTests.swift:281:5: Expectation failed: (workspaces.groups.first?.workspaces.map(\.name) → ["old-spike", "fix-auth"]) == ["fix-auth"]
+✘ Test qaProbe324WorkspaceListHidesArchived() recorded an issue at WorkspaceActionsTests.swift:257:5: Expectation failed: (workspaces.groups.first?.workspaces.map(\.name) → ["old-spike", "fix-auth"]) == ["fix-auth"]
+✘ Test qaProbe324WorkspaceListHidesArchived() recorded an issue at WorkspaceActionsTests.swift:258:5: Expectation failed: (workspaces.orphanedWorkspaces → [ArchcarKit.WorkspaceSummary(id: 10, name: "old-orphan", repositoryName: "gone", path: "/p", branch: "b", baseRef: "main", status: "archived", openTodos: 0, openTasks: 0, blockedTasks: 0, activeSessions: 0, awaitingInput: false, runRunning: false, changedFiles: 0, diffAdditions: 0, diffDeletions: 0, pullRequestNumber: nil, pullRequestState: nil, pullRequestURL: nil, branchAhead: nil, branchBehind: nil, updatedAt: "1")]).isEmpty → false
+✘ Test qaProbe324WorkspaceListHidesArchived() failed after 0.277 seconds with 2 issues.
+✘ Test qaProbe324RestoreUnhidesWithoutRelaunch() failed after 0.348 seconds with 1 issue.
+✘ Test run with 303 tests failed after 4.081 seconds with 3 issues.

@@ -1,0 +1,6 @@
+### iOS job, MERGED main ca7161e (run 51163618698 job 158015169066)
+HEAD is now at ca7161e fix(ios): hide archived workspaces from the phone's lists (#324)
+◇ Test listsHideArchivedWorkspacesAndTheirChats() started.
+✔ Test listsHideArchivedWorkspacesAndTheirChats() passed after 0.195 seconds.
+✔ Test run with 302 tests passed after 3.383 seconds.
+** BUILD SUCCEEDED **

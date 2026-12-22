@@ -1,0 +1,12 @@
+### iOS job, PR head 2a879437 (run 51160182975 job 158003453029)
+HEAD is now at a97ab86 Merge 2a87943702917ebb68718b4a8ff206c6d30920fc into 305a0d54a4c33ae9fdb734347b14ca506e4daaba
+##[group]Run cd ios/ArchcarKit && swift build
+cd ios/ArchcarKit && swift build
+##[group]Run cd ios/ArchcarKit && swift test
+cd ios/ArchcarKit && swift test
+◇ Test listsHideArchivedWorkspacesAndTheirChats() started.
+✔ Test listsHideArchivedWorkspacesAndTheirChats() passed after 0.187 seconds.
+✔ Test run with 302 tests passed after 3.171 seconds.
+xcodebuild -project Archductor.xcodeproj \
+    /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/xcodebuild -project Archductor.xcodeproj -scheme Archductor -destination "generic/platform=iOS Simulator" -configuration Debug build CODE_SIGNING_ALLOWED=NO
+** BUILD SUCCEEDED **
