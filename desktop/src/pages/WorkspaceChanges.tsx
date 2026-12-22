@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createResource, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup } from "solid-js";
 import { send } from "@/bridge/client";
 import { commitScopeSha, type DiffFileSummary, type WorkspaceChangeScope } from "@/bridge/protocol";
 import CompactSelect, { type CompactSelectOption } from "@/components/CompactSelect";
@@ -9,6 +9,7 @@ import { langFromPath } from "@/lib/highlight";
 import { materialFileIcon } from "@/lib/materialFileIcons";
 import { openCommitInCenter, openFileInCenter } from "./openFileBridge";
 import { refreshOnGitChange } from "@/store/gitRevision";
+import { changesCountStore } from "@/store/changesCount";
 
 // Changes views. The scope selector picks which set of changes the panel lists
 // — everything since the review base, uncommitted work, or one commit — and the
@@ -106,6 +107,8 @@ export function ChangesRows(props: {
   workspace: string;
   defaultScope?: WorkspaceChangeScope;
   openFile?: (path: string, scope: WorkspaceChangeScope) => void;
+  /** Drive the Changes tab badge with this list's length (the tab's own panel only). */
+  reportCount?: boolean;
 }) {
   const [scope, setScope] = createSignal<WorkspaceChangeScope>(props.defaultScope ?? "uncommitted");
 
@@ -118,6 +121,18 @@ export function ChangesRows(props: {
     () => props.workspace,
     async (ws) => (await readCommits(ws)) ?? [],
   );
+
+  // The tab badge counts what this list shows, in whatever mode it is in.
+  // Only a settled list for the current workspace is reported: during a
+  // workspace or mode switch `latest` still holds the previous list.
+  if (props.reportCount) {
+    createEffect(() => {
+      const ws = props.workspace;
+      if (changes.state !== "ready") return;
+      changesCountStore.report(ws, changes.latest?.length ?? 0);
+    });
+    createEffect(on(() => props.workspace, (ws) => onCleanup(() => changesCountStore.withdraw(ws))));
+  }
 
   // Re-read in place when the daemon says the worktree moved (an agent or
   // editor wrote a file, a commit landed) or the window regains focus. In
@@ -229,6 +244,7 @@ export default function ChangesTab(props: { workspace: string }) {
       <ChangesRows
         workspace={props.workspace}
         defaultScope="all"
+        reportCount
         openFile={(path, scope) => openFileInCenter(props.workspace, path, scope)}
       />
     </div>

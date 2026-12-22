@@ -15857,7 +15857,11 @@ default = true
         let temp = tempfile::tempdir().unwrap();
         let logs = temp.path().join("logs");
         let db_path = temp.path().join("state.db");
-        let _store = seeded_workspace_store(&db_path, &logs, temp.path());
+        let store = seeded_workspace_store(&db_path, &logs, temp.path());
+        let workspace = store.get_by_name("berlin").unwrap();
+        // Something real to find: the refresher only names workspaces whose
+        // facts moved.
+        std::fs::write(workspace.path.join("notes.txt"), "new\n").unwrap();
         let cache = GitFactCache::default();
         cache.publish("berlin", git_facts(0, 10_000));
         cache.mark_dirty("berlin");
