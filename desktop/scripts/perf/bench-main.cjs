@@ -10,9 +10,14 @@ const path = require("node:path");
 app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "archductor-bench-")));
 app.commandLine.appendSwitch("js-flags", "--expose-gc");
 app.whenReady().then(() => {
+  // ARCHDUCTOR_BENCH_OFFSCREEN=1 keeps the window off the side of the display:
+  // the renderer still paints and screenshots still work, but a smoke run does
+  // not throw a window over whatever the person is doing.
+  const offscreen = process.env.ARCHDUCTOR_BENCH_OFFSCREEN === "1";
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
+    ...(offscreen ? { x: -6000, y: 0, skipTaskbar: true } : {}),
     show: true,
     webPreferences: { contextIsolation: false, sandbox: false, backgroundThrottling: false },
   });

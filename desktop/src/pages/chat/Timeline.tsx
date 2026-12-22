@@ -257,6 +257,13 @@ export function Timeline(props: { threadId: number; workspace: string }) {
     if (el) scrollToInstant(scrollBottomTop(el));
   }
 
+  /**
+   * Index the anchor row sat at when it was captured. Rows landing above the
+   * reader move it; rows appended below do not, and that is the difference
+   * between re-placing the view and leaving it alone.
+   */
+  let lastAnchorIndex = -1;
+
   /** The row at the top of the viewport and how far into it the view starts. */
   function captureAnchor(): ScrollAnchor {
     if (followBottom) return { kind: "bottom" };
@@ -266,7 +273,9 @@ export function Timeline(props: { threadId: number; workspace: string }) {
     const off = offsets();
     const index = rowAt(off, Math.max(0, top));
     const row = items()[index];
-    return row ? { kind: "row", id: row.id, offset: top - off[index] } : lastAnchor;
+    if (!row) return lastAnchor;
+    lastAnchorIndex = index;
+    return { kind: "row", id: row.id, offset: top - off[index] };
   }
 
   let lastAnchor: ScrollAnchor = { kind: "bottom" };
@@ -339,8 +348,16 @@ export function Timeline(props: { threadId: number; workspace: string }) {
   onCleanup(() => saveAnchor(shownThread, lastAnchor));
 
   // New or changed rows: follow the bottom if the reader is there; otherwise
-  // keep the row they are reading where it is, even when rows arrived above it
-  // (a "Show earlier messages" page landing).
+  // keep the row they are reading where it is.
+  //
+  // Re-placing the view costs a scroll write computed from `offsets()`, and
+  // rows that have never been mounted are only *estimated* there — a page of
+  // code blocks and terminal output is worth far more than its estimate. A
+  // thread refreshes several times a second while an agent works, so doing
+  // that on every arrival threw the reader somewhere else (usually far
+  // towards the top) each time. It is only needed when rows landed *above*
+  // the reader and moved everything down; rows appended below leave the
+  // browser's own scroll position exactly where it was.
   createEffect(
     on(
       items,
@@ -355,32 +372,59 @@ export function Timeline(props: { threadId: number; workspace: string }) {
           queueMicrotask(pinBottom);
           return;
         }
-        if (list.length > 0 && lastAnchor.kind === "row") {
-          pendingAnchor = lastAnchor;
+        const anchor = lastAnchor;
+        if (list.length === 0 || anchor.kind !== "row") return;
+        // Where the reader's row sits now. Unchanged means the arrival was
+        // below them — the browser has already kept their position, and a
+        // scroll write here would only move them.
+        const at = list.findIndex((row) => row.id === anchor.id);
+        const arrivedAbove = at !== lastAnchorIndex;
+        if (arrivedAbove) {
+          pendingAnchor = anchor;
           applyAnchor();
+          return;
         }
+        // Nothing moved under the reader: just keep the mounted window over
+        // where they are looking.
+        scheduleRangeUpdate();
       },
       { defer: true },
     ),
   );
 
   let rangeFrame = 0;
-  function scheduleRangeUpdate() {
+  // Whether the pending frame may re-pin the bottom. Only growth does that —
+  // never a scroll the reader made, which is what they are trying to move.
+  let rangePin = false;
+  function scheduleRangeUpdate(pin = false) {
+    rangePin ||= pin;
     if (rangeFrame) return;
     rangeFrame = requestAnimationFrame(() => {
       rangeFrame = 0;
+      const pinning = rangePin;
+      rangePin = false;
       if (pendingAnchor) return;
       setRange(followBottom ? bottomRange() : rangeFromScroll());
-      if (followBottom) pinBottom();
+      if (followBottom && pinning) pinBottom();
       lastAnchor = captureAnchor();
       updateActiveRow();
     });
   }
 
+  /** Last scroll position seen, to tell the reader's direction. */
+  let lastScrollTop = 0;
+
   function onScroll() {
     const el = scrollRef;
     if (!el) return;
-    followBottom = isNearScrollBottom(el);
+    // Any move upwards unsticks the view, however small. Deciding this on
+    // "near the bottom" alone meant the 80px sticky zone swallowed every
+    // short scroll: the reader moved up a notch and was pulled straight back,
+    // which on a chat with less than a screen of scrollback is a chat that
+    // cannot be scrolled at all.
+    const movedUp = el.scrollTop < lastScrollTop - 1;
+    lastScrollTop = el.scrollTop;
+    followBottom = movedUp ? false : isNearScrollBottom(el);
     scheduleRangeUpdate();
   }
 
@@ -393,7 +437,7 @@ export function Timeline(props: { threadId: number; workspace: string }) {
       ? null
       : new ResizeObserver(() => {
           if (followBottom && !pendingAnchor) pinBottom();
-          scheduleRangeUpdate();
+          scheduleRangeUpdate(true);
         });
   // Each mounted row, so the virtual window knows its real height: streaming
   // text, an expanded tool card, an image that loads, wrapping after a resize.
@@ -414,8 +458,14 @@ export function Timeline(props: { threadId: number; workspace: string }) {
           }
           if (!changed) return;
           setHeightsVersion((v) => v + 1);
+          // Measuring a row changes the spacers around it, which moves content
+          // under the reader — but correcting for that with a scroll write is
+          // what makes the column snap from message to message. The browser's
+          // own scroll anchoring keeps the view steady without one. The only
+          // scroll this component writes while someone is reading is the pin
+          // to the bottom, and only for a reader who is already there.
           if (followBottom && !pendingAnchor) pinBottom();
-          scheduleRangeUpdate();
+          scheduleRangeUpdate(true);
         });
   onCleanup(() => {
     rowObserver?.disconnect();
