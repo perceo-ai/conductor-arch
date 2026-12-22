@@ -43,6 +43,7 @@ struct Inner {
     subscriptions: usize,
     unreachable: Option<String>,
     identity: DaemonId,
+    self_id: Option<String>,
     delay: Option<Duration>,
     switch_failure: Option<DaemonError>,
 }
@@ -128,6 +129,12 @@ impl FakeDaemon {
         self.lock().switch_failure = failure;
     }
 
+    /// Report this as the daemon's own id for itself. A fake reports none,
+    /// like a daemon too old to have one, until told otherwise.
+    pub fn set_self_id(&self, self_id: Option<&str>) {
+        self.lock().self_id = self_id.map(str::to_owned);
+    }
+
     /// Every request received so far, oldest first.
     #[must_use]
     pub fn requests(&self) -> Vec<ArchcarRequest> {
@@ -169,7 +176,7 @@ impl Transport for FakeDaemon {
         Ok(match request {
             ArchcarRequest::ListRepositories => ArchcarResponse::Repositories {
                 repositories: inner.inventory.repositories.clone(),
-                daemon_self_id: None,
+                daemon_self_id: inner.self_id.clone(),
             },
             ArchcarRequest::ListWorkspaces => ArchcarResponse::Workspaces {
                 workspaces: inner.inventory.workspaces.clone(),
