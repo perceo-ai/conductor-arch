@@ -65,6 +65,10 @@ pub mod size {
     pub const SIDEBAR_MAX: f32 = 420.0;
     /// The narrowest the main column may get.
     pub const CONTENT_MIN: f32 = 360.0;
+    /// The Changes panel beside the diff, until the workbench sizes panels.
+    pub const CHANGES_PANEL: f32 = 320.0;
+    /// The band naming each file in a diff.
+    pub const DIFF_FILE_HEADER: f32 = 34.0;
     pub const WINDOW_DEFAULT: (f32, f32) = (1280.0, 820.0);
     pub const WINDOW_MIN: (f32, f32) = (900.0, 560.0);
 }

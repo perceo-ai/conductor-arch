@@ -242,3 +242,270 @@ pub mod placeholder {
         format!("{screen} is coming to the new Archductor app.")
     }
 }
+
+/// The diff view, wherever it is shown.
+pub mod diff {
+    use crate::strings::count;
+
+    /// The whole diff, as a keyboard stop.
+    pub const VIEW: &str = "Diff";
+    pub const LIST: &str = "Changed lines by file";
+    pub const NO_NEWLINE: &str = "No newline at end of file";
+    pub const EXPAND_FILE: &str = "Show this file's changes";
+    pub const COLLAPSE_FILE: &str = "Hide this file's changes";
+    pub const COMMENT_LINE: &str = "Comment on this line";
+
+    pub const ADDED: &str = "Added";
+    pub const DELETED: &str = "Deleted";
+    pub const RENAMED: &str = "Renamed";
+    pub const COPIED: &str = "Copied";
+    pub const MODIFIED: &str = "Modified";
+
+    pub const BINARY_FILE: &str = "Binary file, not shown";
+    pub const MOVED_UNCHANGED: &str = "Moved without changes";
+    pub const MODE_CHANGED: &str = "Only the file's permissions changed";
+    pub const EMPTY_FILE: &str = "Empty file";
+    pub const NO_LINES_CHANGED: &str = "No lines changed";
+
+    pub const COPY_LINES: &str = "Copy lines";
+    pub const COPY_LINES_HELP: &str = "Copy the selected lines with their + and \u{2212} signs";
+    pub const CLEAR_SELECTION: &str = "Clear selection";
+
+    /// What a screen reader says for one line, so added and removed lines
+    /// are told apart without colour.
+    #[must_use]
+    pub fn added_line(number: u32, text: &str) -> String {
+        format!("Added, line {number}: {text}")
+    }
+
+    #[must_use]
+    pub fn removed_line(number: u32, text: &str) -> String {
+        format!("Removed, line {number}: {text}")
+    }
+
+    #[must_use]
+    pub fn unchanged_line(number: u32, text: &str) -> String {
+        format!("Unchanged, line {number}: {text}")
+    }
+
+    /// `3 added, 1 removed`.
+    #[must_use]
+    pub fn line_counts(added: usize, removed: usize) -> String {
+        format!("{added} added, {removed} removed")
+    }
+
+    /// A file header, read aloud.
+    #[must_use]
+    pub fn file_summary(
+        path: &str,
+        renamed_from: Option<&str>,
+        added: usize,
+        removed: usize,
+    ) -> String {
+        let counts = line_counts(added, removed);
+        match renamed_from {
+            Some(old) => format!("{path}, renamed from {old}, {counts}"),
+            None => format!("{path}, {counts}"),
+        }
+    }
+
+    #[must_use]
+    pub fn unchanged_lines(lines: u32) -> String {
+        count(lines as usize, "unchanged line", "unchanged lines")
+    }
+
+    #[must_use]
+    pub fn unchanged_lines_before(lines: u32, hunk: &str) -> String {
+        format!("{}, then {hunk}", unchanged_lines(lines))
+    }
+
+    #[must_use]
+    pub fn show_hidden_lines(lines: u32) -> String {
+        format!(
+            "Show {}",
+            count(lines as usize, "hidden line", "hidden lines")
+        )
+    }
+
+    #[must_use]
+    pub fn show_more_above(lines: u32) -> String {
+        format!(
+            "Show {} above",
+            count(lines as usize, "more line", "more lines")
+        )
+    }
+
+    #[must_use]
+    pub fn show_more_below(lines: u32) -> String {
+        format!(
+            "Show {} below",
+            count(lines as usize, "more line", "more lines")
+        )
+    }
+
+    #[must_use]
+    pub fn show_all_lines(lines: u32) -> String {
+        // Starts with the words on the button, so asking for it by what
+        // it shows finds it.
+        format!("{}, show all", unchanged_lines(lines))
+    }
+
+    #[must_use]
+    pub fn lines_selected(lines: usize) -> String {
+        count(lines, "line selected", "lines selected")
+    }
+
+    /// Shown above a diff the background service cut short.
+    #[must_use]
+    pub fn truncated(limit_bytes: u64) -> String {
+        format!(
+            "This diff is too large to show in full. Only the first {} is here; open the file to see the rest.",
+            super::bytes(limit_bytes)
+        )
+    }
+
+    /// Who made a commit and when: `Ada Example · Tue Dec 1 10:00:00 2026`.
+    #[must_use]
+    pub fn commit_byline(author: &str, date: &str) -> String {
+        match (author.is_empty(), date.is_empty()) {
+            (false, false) => format!("{author} \u{b7} {date}"),
+            (false, true) => author.to_owned(),
+            (true, _) => date.to_owned(),
+        }
+    }
+}
+
+/// The Changes panel of a workspace.
+pub mod changes {
+    use archductor_core::archcar::protocol::WorkspaceChangeScope;
+
+    use crate::domain::changes::{ChangedFile, LineCounts, Staging};
+    use crate::domain::commits::{Commit, short_sha};
+    use crate::strings::count;
+
+    pub const TITLE: &str = "Changes";
+    pub const FILES: &str = "Changed files";
+    pub const SCOPE: &str = "Which changes to list";
+    pub const ALL: &str = "All changes";
+    pub const UNCOMMITTED: &str = "Uncommitted changes";
+    pub const RECENT_COMMITS: &str = "Recent commits";
+    pub const OPEN_COMMIT: &str = "Open the whole commit";
+
+    pub const LOADING: &str = "Loading changes…";
+    pub const NONE_ON_BRANCH: &str = "No changes on this branch yet";
+    pub const NONE_UNCOMMITTED: &str = "Nothing uncommitted";
+    pub const NONE_IN_COMMIT: &str = "This commit changed no files";
+    pub const FAILED: &str = "Couldn't load the changes";
+
+    pub const BINARY: &str = "Binary";
+    pub const UNTRACKED: &str = "Untracked";
+    pub const STAGED: &str = "Staged";
+    pub const PARTLY_STAGED: &str = "Partly staged";
+
+    /// The one name for a scope: in the picker, on a file's diff, anywhere.
+    #[must_use]
+    pub fn scope(scope: &WorkspaceChangeScope) -> String {
+        match scope {
+            WorkspaceChangeScope::All => ALL.to_owned(),
+            WorkspaceChangeScope::Uncommitted => UNCOMMITTED.to_owned(),
+            WorkspaceChangeScope::Commit { sha } => commit(sha),
+        }
+    }
+
+    /// `Commit c7fec7f`.
+    #[must_use]
+    pub fn commit(sha: &str) -> String {
+        format!("Commit {}", short_sha(sha))
+    }
+
+    /// A commit in the scope picker: `c7fec7f Add jitter to retry backoff`.
+    #[must_use]
+    pub fn commit_option(commit: &Commit) -> String {
+        format!("{} {}", commit.short_sha(), commit.subject)
+            .trim()
+            .to_owned()
+    }
+
+    /// What the list says when the scope has no files.
+    #[must_use]
+    pub const fn none(scope: &WorkspaceChangeScope) -> &'static str {
+        match scope {
+            WorkspaceChangeScope::All => NONE_ON_BRANCH,
+            WorkspaceChangeScope::Uncommitted => NONE_UNCOMMITTED,
+            WorkspaceChangeScope::Commit { .. } => NONE_IN_COMMIT,
+        }
+    }
+
+    /// The label on a file that is not simply modified, if it needs one.
+    #[must_use]
+    pub const fn staging(staging: Staging) -> Option<&'static str> {
+        match staging {
+            Staging::Plain => None,
+            Staging::Untracked => Some(UNTRACKED),
+            Staging::Staged => Some(STAGED),
+            Staging::PartlyStaged => Some(PARTLY_STAGED),
+        }
+    }
+
+    /// Lines added to a file: `+3`.
+    #[must_use]
+    pub fn added(lines: usize) -> String {
+        format!("+{lines}")
+    }
+
+    /// Lines removed from a file: `−1`.
+    #[must_use]
+    pub fn removed(lines: usize) -> String {
+        format!("\u{2212}{lines}")
+    }
+
+    /// Everything a row says, as one sentence for screen readers and the
+    /// tooltip: `src/lib.rs, 3 added, 1 removed, untracked`.
+    #[must_use]
+    pub fn file_summary(file: &ChangedFile) -> String {
+        let counts = match file.counts {
+            LineCounts::Text { added, removed } => super::diff::line_counts(added, removed),
+            LineCounts::Binary => BINARY.to_lowercase(),
+        };
+        match staging(file.staging) {
+            Some(label) => format!("{}, {counts}, {}", file.path, label.to_lowercase()),
+            None => format!("{}, {counts}", file.path),
+        }
+    }
+
+    /// The count beside the title: `4 files`.
+    #[must_use]
+    pub fn file_count(files: usize) -> String {
+        count(files, "file", "files")
+    }
+}
+
+/// A file's diff or a whole commit, opened from the Changes panel.
+pub mod diff_viewer {
+    pub const LABEL: &str = "Diff";
+    pub const NOTHING_OPEN: &str = "No file open";
+    pub const NOTHING_OPEN_DETAIL: &str = "Choose a file in Changes to see what changed in it.";
+    pub const LOADING: &str = "Loading diff…";
+    pub const NO_DIFF: &str = "No changes to show";
+    pub const NO_DIFF_DETAIL: &str = "This file is the same on both sides of the comparison.";
+    pub const FAILED: &str = "Couldn't load this diff";
+    pub const CLOSE: &str = "Close";
+}
+
+/// A size in the largest unit that keeps it a small number: `200 KB`.
+#[must_use]
+pub fn bytes(bytes: u64) -> String {
+    const KB: u64 = 1000;
+    const MB: u64 = KB * 1000;
+    if bytes >= MB {
+        format!("{} MB", bytes / MB)
+    } else if bytes >= KB {
+        format!("{} KB", bytes / KB)
+    } else {
+        count(
+            usize::try_from(bytes).unwrap_or(usize::MAX),
+            "byte",
+            "bytes",
+        )
+    }
+}
