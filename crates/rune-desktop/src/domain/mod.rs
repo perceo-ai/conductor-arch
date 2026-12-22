@@ -7,7 +7,9 @@
 pub mod fuzzy;
 pub mod git_state;
 pub mod text;
+pub mod time;
 pub mod workspace;
 
 pub use git_state::{GitState, GitStateKind, Tone};
+pub use time::{Age, Date, parse_timestamp};
 pub use workspace::{Activity, Lifecycle, WorkspaceFacts};
