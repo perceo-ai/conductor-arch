@@ -97,19 +97,24 @@ export function isDisplayableTimelineItem(item: ArchcarProjectionItem): boolean 
 }
 
 /**
- * How many timeline rows are kept in the DOM.
+ * How many of a thread's newest top-level rows the renderer asks the daemon
+ * for, and therefore how far back a chat can be scrolled before
+ * "Show earlier messages" appears.
  *
- * Every row renders its body — assistant prose and user bubbles go through
- * `renderMarkdown` into `innerHTML` — so the cost of a chat was its whole
- * history, not what was on screen: a 4000-event thread mounted ~3200 rows and
- * scrolled at ~21fps. Chat is read from the bottom, so keeping a window of the
- * newest rows and extending it when the user scrolls back caps the DOM without
- * a measured virtual scroller (which variable-height markdown makes fragile).
+ * This used to also be the number of rows kept in the DOM, because every row
+ * renders its body (`renderMarkdown` into `innerHTML`) and a 4000-event thread
+ * mounting ~3200 rows scrolled at ~21fps. The timeline is now virtualized, so
+ * the DOM costs a viewport rather than a thread and no longer sets this
+ * number — what remains is the cost of fetching and holding the rows, which is
+ * why it is a window at all rather than the whole projection.
+ *
+ * 2,000 top-level rows is roughly 300-600 turns of a tool-heavy chat. See
+ * `desktop/scripts/perf/long-chat-bench.mjs` for the measurements behind it.
  */
-export const TIMELINE_WINDOW_SIZE = 150;
+export const TIMELINE_WINDOW_SIZE = 2000;
 
-/** How many older rows each scroll-back reveals. */
-export const TIMELINE_WINDOW_STEP = 150;
+/** How many older rows each "Show earlier messages" adds to the request. */
+export const TIMELINE_WINDOW_STEP = 2000;
 
 export interface TimelineWindow<T> {
   visible: T[];

@@ -11,6 +11,11 @@ vi.mock("@/bridge/client", () => ({ send: (...args: unknown[]) => send(...args) 
 vi.mock("@/store", () => ({
   chatStore: {
     slice: () => ({ session: session(), phase: { kind: "ready" }, messages: [], queue: [], planMode: false, approvalMode: false }),
+    // "never sends kill_session" clicks every button in the toolbar, so the
+    // writers behind the other toggles have to exist.
+    setPlanMode: vi.fn(),
+    setApprovalMode: vi.fn(),
+    setPhase: vi.fn(),
   },
   interactionsStore: { pending: () => null },
   actions: {},
@@ -31,20 +36,8 @@ function mount() {
   host = document.createElement("div");
   document.body.append(host);
   dispose = render(() => <Composer threadId={1} workspace="test" provider="claude" onChangeAgentModel={() => {}} />, host);
-  const stop = host.querySelector<HTMLButtonElement>("button[aria-label='Stop session']");
-  expect(stop).not.toBeNull();
-  return stop!;
+  return host;
 }
-
-const killed = {
-  type: "session_killed" as const,
-  session_id: 7,
-  pid: 4242,
-  processes: 2,
-  forced: false,
-  survivors: [] as number[],
-  already_exited: false,
-};
 
 beforeEach(() => {
   setSession(null);
@@ -58,71 +51,47 @@ afterEach(() => {
   host?.remove();
 });
 
-describe("Composer stop session", () => {
-  it("is disabled without a session and becomes available for an existing session", () => {
-    const stop = mount();
-    expect(stop.disabled).toBe(true);
-    expect(stop.style.opacity).toBe("0.5");
-    stop.click();
+describe("Composer toolbar", () => {
+  // Stopping an agent's session process is not something the user manages:
+  // the composer used to carry a "Stop session" control that called
+  // `kill_session`, which exposed session lifecycle as a user-facing concept.
+  it("offers no session control, for any session state", () => {
+    const el = mount();
+    const hasStop = () =>
+      [...el.querySelectorAll("button")].some((b) =>
+        /stop session|stopping/i.test(`${b.textContent} ${b.getAttribute("aria-label") ?? ""}`),
+      );
+    expect(hasStop()).toBe(false);
+    setSession({ session_id: 7, runtime_state: "waiting_for_input", ready: true });
+    expect(hasStop()).toBe(false);
+    setSession({ session_id: 7, runtime_state: "running", ready: false });
+    expect(hasStop()).toBe(false);
+  });
+
+  it("never sends kill_session", async () => {
+    setSession({ session_id: 7, runtime_state: "running", ready: false });
+    const el = mount();
+    for (const button of el.querySelectorAll("button")) button.click();
+    await Promise.resolve();
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "kill_session" }));
-    setSession({ session_id: 7, runtime_state: "waiting_for_input", ready: true });
-    expect(stop.disabled).toBe(false);
-    expect(stop.style.opacity).toBe("");
   });
 
-  it("prevents duplicate requests until the daemon confirms success", async () => {
+  // The timeline's generation loader is the one place a running turn is
+  // spelled out; the toolbar used to say it a second time.
+  it("shows no generating or starting chip while a turn runs", () => {
     setSession({ session_id: 7, runtime_state: "running", ready: false });
-    let resolveKill!: (value: typeof killed) => void;
-    send.mockImplementation((request) => request.type === "kill_session"
-      ? new Promise((resolve) => { resolveKill = resolve; })
-      : Promise.resolve({ type: "skills", skills: [] }));
-    const stop = mount();
-    stop.click();
-    stop.click();
-    expect(stop.disabled).toBe(true);
-    expect(send.mock.calls.filter(([request]) => request.type === "kill_session")).toEqual([[{ type: "kill_session", session_id: 7 }]]);
-    expect(pushToast).not.toHaveBeenCalled();
-    resolveKill(killed);
-    await vi.waitFor(() => expect(pushToast).toHaveBeenCalledWith("Session 7 stopped.", "info"));
-    expect(stop.disabled).toBe(false);
+    const el = mount();
+    expect(el.textContent).not.toMatch(/generating|starting/i);
   });
 
-  it.each([
-    [{ ...killed, already_exited: true }, "Session 7 had already exited.", "info"],
-    [{ ...killed, survivors: [99, 100] }, "Session 7 stopped, but processes from it are still running: pid 99, 100.", "error"],
-    [{ type: "error", message: "unknown session" }, "Could not stop the session: unknown session", "error"],
-    [{ type: "skills", skills: [] }, "Could not stop the session: unexpected response.", "error"],
-  ])("reports the daemon outcome %#", async (response, message, kind) => {
-    setSession({ session_id: 7, runtime_state: "waiting_for_input", ready: true });
-    send.mockImplementation((request) => Promise.resolve(request.type === "kill_session" ? response : { type: "skills", skills: [] }));
-    const stop = mount();
-    stop.click();
-    await vi.waitFor(() => {
-      if (kind === "error") expect(pushToast).toHaveBeenCalledWith(message, kind, 0);
-      else expect(pushToast).toHaveBeenCalledWith(message, kind);
-    });
-    expect(stop.disabled).toBe(false);
-  });
-
-  it("reports transport failures and permits retry", async () => {
-    setSession({ session_id: 7, runtime_state: "waiting_for_input", ready: true });
-    send.mockImplementation((request) => request.type === "kill_session"
-      ? Promise.reject(new Error("connection lost"))
-      : Promise.resolve({ type: "skills", skills: [] }));
-    const stop = mount();
-    stop.click();
-    await vi.waitFor(() => expect(pushToast).toHaveBeenCalledWith("Could not stop the session: connection lost", "error", 0));
-    expect(stop.disabled).toBe(false);
-  });
-
-  it("keeps Interrupt separate and does not report kill completion", async () => {
+  // What does remain: interrupting the running turn, in the send button's slot.
+  it("keeps interrupting the running turn on the send control", async () => {
     setSession({ session_id: 7, runtime_state: "running", ready: false });
-    mount();
-    const interrupt = host.querySelector<HTMLButtonElement>("button[title='Interrupt']");
+    const el = mount();
+    const interrupt = el.querySelector<HTMLButtonElement>("button[title='Interrupt']");
     expect(interrupt).not.toBeNull();
     interrupt!.click();
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: "interrupt_turn", session_id: 7 }));
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "kill_session" }));
-    expect(pushToast).not.toHaveBeenCalled();
   });
 });
