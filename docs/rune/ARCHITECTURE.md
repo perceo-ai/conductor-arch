@@ -295,8 +295,14 @@ Sentence case; Title Case only for product names; one word per thing
     keyed by its id** (`domain::WorkspaceId`, `domain::ChatId`), never by
     name and never by a built-up string. Ids survive a rename; names do not.
     `app.daemon.id()` is a `daemon::DaemonId` (`Local`, `Saved(id)`,
-    `EnvPinned(address)`), so two daemons never share a pin. Workspaces the
-    daemon no longer lists are forgotten for you.
+    `EnvPinned(address)`), so two daemons never share a pin.
+  - **You do not clean up.** After every current inventory read the shell
+    checks the view against the daemon (`settings/view/reconcile.rs`): an id
+    the daemon gave to another workspace, or another daemon behind the same
+    connection, drops what was remembered; a workspace that is only hidden
+    (a delete in progress) keeps it; one gone for 30 days is forgotten.
+    Validate what you read all the same: a remembered chat may have been
+    closed.
   - **To change what a saved field means**, bump `PREFS_VERSION` and add a
     step to `settings/migrate.rs`, with a test that reads a file of the old
     shape.
@@ -338,7 +344,7 @@ fn shows_achievements_and_opens_one() {
 | Harness call | Use |
 | --- | --- |
 | `Harness::new()`, `Harness::builder().light().size(w, h).route(r).daemon(d).start()` | Start the app. Add `.prefs(store)` to keep preferences in a file and test a restart. |
-| `app.daemon` | The `FakeDaemon`: `respond(..)` scripts answers, `update_inventory(..)` edits the lists, `requests()` shows what was asked, `set_unreachable(..)` takes it down, `set_id(..)` poses as another daemon. |
+| `app.daemon` | The `FakeDaemon`: `respond(..)` scripts answers, `update_inventory(..)` edits the lists, `requests()` shows what was asked, `set_unreachable(..)` takes it down, `set_id(..)` and `set_self_id(..)` pose as another daemon. |
 | `app.click(key)`, `app.type_into(key, text)`, `app.press(key, mods)` | Input. |
 | `app.dispatch(Msg)`, `app.change(\|state\| ..)` | Send a shell message; run a screen's `update`. |
 | `app.emit(event)` | Deliver a daemon event. |
