@@ -1,189 +1,239 @@
-//! What this app remembers on this device: one file, typed, versioned.
+//! What this app remembers on this device: one document, typed, versioned.
+//!
+//! It replaces the six browser-storage keys of the Electron app. Those lived
+//! in Chromium's storage, which this app cannot read, so nothing is imported:
+//! a person moving from the Electron app starts with these defaults.
+//! Everything the daemon stores (appearance, repositories, layouts) carries
+//! over untouched.
+//!
+//! To remember something new, add a field with a default to the section it
+//! belongs to. To change what an existing field means, bump
+//! [`PREFS_VERSION`] and add a step in `migrate.rs`.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::PathBuf;
-
-use archductor_core::paths::AppPaths;
 use serde::{Deserialize, Serialize};
 
+use super::keymap::Keymap;
+use super::view::{DaemonView, DaemonViews};
+use crate::daemon::DaemonId;
 use crate::theme::size;
 
-/// Bump when a field changes meaning, and migrate in [`DevicePrefs::migrate`].
-pub const PREFS_VERSION: u32 = 1;
+/// The shape of the document this build writes.
+pub const PREFS_VERSION: u32 = 2;
 
-const FILE_NAME: &str = "rune-desktop-prefs.json";
-
-/// Device-local preferences. Add a field here (with a serde default) rather
-/// than a new file.
+/// Device-local preferences.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DevicePrefs {
     pub version: u32,
-    pub sidebar_width: f32,
-    pub sidebar_open: bool,
-    /// Workspace names kept at the top of their repository.
-    pub pinned_workspaces: BTreeSet<String>,
-    /// Sidebar sections the person folded shut, by section key.
-    pub collapsed_sections: BTreeSet<String>,
+    pub chat: ChatPrefs,
+    pub sounds: SoundPrefs,
+    pub keymap: Keymap,
+    pub window: WindowPrefs,
+    pub updates: UpdatePrefs,
+    /// What is remembered per daemon. Read it with [`Self::view`].
+    pub daemons: DaemonViews,
 }
 
 impl Default for DevicePrefs {
     fn default() -> Self {
         Self {
             version: PREFS_VERSION,
-            sidebar_width: size::SIDEBAR_DEFAULT,
-            sidebar_open: true,
-            pinned_workspaces: BTreeSet::new(),
-            collapsed_sections: BTreeSet::new(),
+            chat: ChatPrefs::default(),
+            sounds: SoundPrefs::default(),
+            keymap: Keymap::default(),
+            window: WindowPrefs::default(),
+            updates: UpdatePrefs::default(),
+            daemons: DaemonViews::default(),
         }
     }
 }
 
 impl DevicePrefs {
-    /// Bring a file written by an older build up to date.
-    fn migrate(self) -> Self {
-        Self {
-            version: PREFS_VERSION,
-            sidebar_width: self
+    /// Pins, panes and last positions on `daemon`.
+    #[must_use]
+    pub fn view(&self, daemon: &DaemonId) -> &DaemonView {
+        self.daemons.of(daemon)
+    }
+
+    /// The same, to change it.
+    pub fn view_mut(&mut self, daemon: &DaemonId) -> &mut DaemonView {
+        self.daemons.of_mut(daemon)
+    }
+
+    /// Put every value a file could hold but the app could not use back in
+    /// range. A file is edited by hand, or written by a build with other
+    /// limits; neither may wedge the window.
+    #[must_use]
+    pub(super) fn repaired(mut self) -> Self {
+        self.version = PREFS_VERSION;
+        self.window.sidebar_width = if self.window.sidebar_width.is_finite() {
+            self.window
                 .sidebar_width
-                .clamp(size::SIDEBAR_MIN, size::SIDEBAR_MAX),
-            ..self
+                .clamp(size::SIDEBAR_MIN, size::SIDEBAR_MAX)
+        } else {
+            size::SIDEBAR_DEFAULT
+        };
+        self.daemons.tidy();
+        self
+    }
+}
+
+/// An agent and one of its models, such as Claude with a named model. Two
+/// fields, never one `"agent:model"` string.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelChoice {
+    /// The agent's key in the daemon's agent registry.
+    pub agent: String,
+    pub model: String,
+}
+
+/// How a new chat starts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ChatPrefs {
+    /// `None` until the person picks one: the app's own default applies.
+    pub default_model: Option<ModelChoice>,
+}
+
+/// Which sounds play.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundPrefs {
+    /// Play a sound when a chat stops generating.
+    pub turn_finished: bool,
+    /// ...but not for the chat on screen while the window has focus.
+    pub quiet_when_viewing: bool,
+}
+
+impl Default for SoundPrefs {
+    fn default() -> Self {
+        Self {
+            turn_finished: true,
+            quiet_when_viewing: false,
         }
     }
 }
 
-/// Why preferences could not be saved.
-#[derive(Debug, thiserror::Error)]
-pub enum PrefsError {
-    #[error("could not write {path}: {source}")]
-    Write {
-        path: String,
-        source: std::io::Error,
-    },
-    #[error("could not encode preferences: {0}")]
-    Encode(#[from] serde_json::Error),
+/// How the window is arranged.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowPrefs {
+    pub sidebar_width: f32,
+    pub sidebar_open: bool,
+    /// Open until the person closes it, so the terminal is not a secret.
+    pub terminal_dock_open: bool,
 }
 
-/// Where [`DevicePrefs`] are kept.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PrefsStore {
-    /// Nowhere: tests and headless renders, which must not read or write the
-    /// person's real preferences.
-    Memory,
-    File(PathBuf),
+impl Default for WindowPrefs {
+    fn default() -> Self {
+        Self {
+            sidebar_width: size::SIDEBAR_DEFAULT,
+            sidebar_open: true,
+            terminal_dock_open: true,
+        }
+    }
 }
 
-impl PrefsStore {
-    /// The real file, in Archductor's state directory.
-    #[must_use]
-    pub fn for_paths(paths: &AppPaths) -> Self {
-        Self::File(paths.state_dir.join(FILE_NAME))
-    }
+/// A released version of the app, as the update feed names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ReleaseVersion(pub String);
 
-    /// Read preferences, and get back the store to save them to.
-    ///
-    /// A missing or unreadable file is not an error: the app starts with
-    /// defaults. A file from a newer build is not understood, so this run
-    /// uses defaults and the returned store is [`Self::Memory`]: nothing this
-    /// build does may overwrite what the newer build saved.
-    #[must_use]
-    pub fn load(self) -> (DevicePrefs, Self) {
-        let Self::File(path) = &self else {
-            return (DevicePrefs::default(), self);
-        };
-        let saved = fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<DevicePrefs>(&bytes).ok());
-        match saved {
-            Some(prefs) if prefs.version > PREFS_VERSION => (DevicePrefs::default(), Self::Memory),
-            Some(prefs) => (prefs.migrate(), self),
-            None => (DevicePrefs::default(), self),
-        }
-    }
-
-    /// Write preferences, replacing the file in one step so a crash cannot
-    /// leave half a file.
-    ///
-    /// # Errors
-    /// [`PrefsError`] when the file cannot be encoded or written.
-    pub fn save(&self, prefs: &DevicePrefs) -> Result<(), PrefsError> {
-        let Self::File(path) = self else {
-            return Ok(());
-        };
-        let bytes = serde_json::to_vec_pretty(prefs)?;
-        let write_error = |source| PrefsError::Write {
-            path: path.display().to_string(),
-            source,
-        };
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(write_error)?;
-        }
-        let staging = path.with_extension("json.tmp");
-        fs::write(&staging, bytes).map_err(write_error)?;
-        fs::rename(&staging, path).map_err(write_error)
-    }
+/// What the person told the updater.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdatePrefs {
+    /// The update the person said no to. It is not offered again; the one
+    /// after it is.
+    pub dismissed_version: Option<ReleaseVersion>,
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{DevicePrefs, PREFS_VERSION, PrefsStore};
+pub(super) mod tests {
+    use rune::Chord;
+
+    use super::{DevicePrefs, ModelChoice, PREFS_VERSION, ReleaseVersion};
+    use crate::daemon::DaemonId;
+    use crate::domain::{ChatId, WorkspaceId};
+    use crate::settings::CommandId;
     use crate::theme::size;
 
-    fn scratch(name: &str) -> PrefsStore {
-        let dir =
-            std::env::temp_dir().join(format!("archductor-rune-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        PrefsStore::File(dir.join("prefs.json"))
-    }
-
-    #[test]
-    fn a_missing_file_means_defaults() {
-        assert_eq!(scratch("missing").load().0, DevicePrefs::default());
-        assert_eq!(PrefsStore::Memory.load().0, DevicePrefs::default());
-    }
-
-    #[test]
-    fn saved_preferences_are_read_back() {
-        let store = scratch("round-trip");
+    /// A document with every section changed from its default.
+    pub fn changed_everywhere() -> DevicePrefs {
         let mut prefs = DevicePrefs::default();
-        prefs.pinned_workspaces.insert("tokyo".to_owned());
-        prefs.sidebar_open = false;
-        store.save(&prefs).unwrap();
-        assert_eq!(store.load().0, prefs);
+        prefs.chat.default_model = Some(ModelChoice {
+            agent: "claude".into(),
+            model: "claude-sonnet-5-6".into(),
+        });
+        prefs.sounds.turn_finished = false;
+        prefs.sounds.quiet_when_viewing = true;
+        let chord: Chord = "mod+p".parse().unwrap();
+        prefs
+            .keymap
+            .bind(CommandId::new("open-palette").unwrap(), [chord]);
+        prefs.window.sidebar_width = size::SIDEBAR_MIN;
+        prefs.window.sidebar_open = false;
+        prefs.window.terminal_dock_open = false;
+        prefs.updates.dismissed_version = Some(ReleaseVersion("0.19.0".into()));
+        let devbox = prefs.view_mut(&DaemonId::Saved("devbox".into()));
+        devbox.toggle_pin(WorkspaceId(12));
+        devbox.last_chats.insert(WorkspaceId(12), ChatId(40));
+        prefs
+            .view_mut(&DaemonId::Local)
+            .toggle_section("repository-conductor".into());
+        prefs
     }
 
     #[test]
-    fn older_and_damaged_files_are_repaired_not_trusted() {
-        let store = scratch("repair");
-        let PrefsStore::File(path) = &store else {
-            unreachable!()
-        };
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, r#"{"version":0,"sidebar_width":9000.0}"#).unwrap();
-        let (loaded, kept) = store.clone().load();
-        assert_eq!(kept, store, "an older file is ours to rewrite");
-        assert_eq!(loaded.version, PREFS_VERSION);
-        assert!((loaded.sidebar_width - size::SIDEBAR_MAX).abs() < f32::EPSILON);
-        assert!(loaded.sidebar_open, "fields the file lacks take defaults");
-
-        std::fs::write(path, "not json").unwrap();
-        assert_eq!(store.clone().load().0, DevicePrefs::default());
+    fn every_section_survives_being_written_and_read() {
+        let prefs = changed_everywhere();
+        let written = serde_json::to_string_pretty(&prefs).unwrap();
+        let read: DevicePrefs = serde_json::from_str(&written).unwrap();
+        assert_eq!(read, prefs);
+        assert_ne!(read, DevicePrefs::default());
     }
 
     #[test]
-    fn a_file_from_a_newer_build_is_never_overwritten() {
-        let store = scratch("newer");
-        let PrefsStore::File(path) = &store else {
-            unreachable!()
-        };
-        let newer = r#"{"version":999,"sidebar_open":false,"added_later":[1,2]}"#;
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, newer).unwrap();
+    fn a_document_with_nothing_in_it_is_the_defaults() {
+        let read: DevicePrefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(read, DevicePrefs::default());
+        assert_eq!(read.version, PREFS_VERSION);
+        assert!(read.sounds.turn_finished);
+        assert!(read.window.terminal_dock_open);
+        assert!(read.view(&DaemonId::Local).is_empty());
+    }
 
-        let (prefs, store_for_this_run) = store.clone().load();
-        assert_eq!(prefs, DevicePrefs::default());
-        store_for_this_run.save(&prefs).unwrap();
-        assert_eq!(std::fs::read_to_string(path).unwrap(), newer);
+    #[test]
+    fn appearance_is_not_kept_here() {
+        let written = serde_json::to_value(changed_everywhere()).unwrap();
+        let sections: Vec<&str> = written
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            sections,
+            [
+                "chat", "daemons", "keymap", "sounds", "updates", "version", "window"
+            ],
+            "theme, accent and density have one home: the daemon"
+        );
+    }
+
+    #[test]
+    fn out_of_range_values_are_repaired() {
+        let mut prefs = DevicePrefs {
+            version: 0,
+            ..DevicePrefs::default()
+        };
+        prefs.window.sidebar_width = 9000.0;
+        let repaired = prefs.clone().repaired();
+        assert_eq!(repaired.version, PREFS_VERSION);
+        assert!((repaired.window.sidebar_width - size::SIDEBAR_MAX).abs() < f32::EPSILON);
+
+        prefs.window.sidebar_width = f32::NAN;
+        let repaired = prefs.repaired();
+        assert!((repaired.window.sidebar_width - size::SIDEBAR_DEFAULT).abs() < f32::EPSILON);
     }
 }

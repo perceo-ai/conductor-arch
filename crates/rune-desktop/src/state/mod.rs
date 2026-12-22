@@ -9,6 +9,7 @@ use rune_kit::shell::PaneState;
 use crate::daemon::Daemon;
 use crate::screens::Screens;
 use crate::settings::{Appearance, DevicePrefs, PrefsStore};
+use crate::strings;
 use crate::theme::size;
 
 pub use inventory::{Inventory, Load};
@@ -60,9 +61,10 @@ pub struct AppState {
 impl AppState {
     #[must_use]
     pub fn new(daemon: Daemon, prefs_store: PrefsStore) -> Self {
-        let (prefs, prefs_store) = prefs_store.load();
+        let loaded = prefs_store.load();
+        let (prefs, prefs_store) = (loaded.prefs, loaded.store);
         let sidebar =
-            PaneState::new(prefs.sidebar_width).range(size::SIDEBAR_MIN, size::SIDEBAR_MAX);
+            PaneState::new(prefs.window.sidebar_width).range(size::SIDEBAR_MIN, size::SIDEBAR_MAX);
         Self {
             daemon,
             connection: Connection::default(),
@@ -71,13 +73,13 @@ impl AppState {
             nav: Nav::default(),
             appearance: Appearance::default(),
             shell: ShellState {
-                sidebar: if prefs.sidebar_open {
+                sidebar: if prefs.window.sidebar_open {
                     sidebar
                 } else {
                     sidebar.collapsed()
                 },
                 filter: TextEdit::new(""),
-                notice: None,
+                notice: strings::prefs::load_problem(&loaded.report),
             },
             prefs,
             prefs_store,

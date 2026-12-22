@@ -9,7 +9,7 @@ use archductor_core::archcar::protocol::ArchcarEvent;
 use crate::daemon::DaemonError;
 use crate::daemon::inventory::{self, Snapshot};
 use crate::screens;
-use crate::settings::Appearance;
+use crate::settings::{Appearance, SaveOutcome};
 use crate::state::{AppState, Connection, Route};
 use crate::strings;
 
@@ -57,13 +57,11 @@ pub fn update(state: &mut AppState, msg: Msg) {
             save_prefs(state);
         }
         Msg::ToggleSection(key) => {
-            toggle(&mut state.prefs.collapsed_sections, key);
+            let daemon = state.daemon.id();
+            state.prefs.view_mut(&daemon).toggle_section(key);
             save_prefs(state);
         }
-        Msg::TogglePin(workspace) => {
-            toggle(&mut state.prefs.pinned_workspaces, workspace);
-            save_prefs(state);
-        }
+        Msg::TogglePin(workspace) => toggle_pin(state, &workspace),
         Msg::ClearFilter => state.shell.filter = rune::TextEdit::new(""),
         Msg::Refresh => refresh(state),
         Msg::Connected => {
@@ -83,23 +81,52 @@ fn navigate(state: &mut AppState, route: Route) {
     screens::on_enter(state);
 }
 
-fn toggle(set: &mut std::collections::BTreeSet<String>, key: String) {
-    if !set.remove(&key) {
-        set.insert(key);
-    }
+/// Pins are kept by workspace id, so a rename cannot lose one. A name the
+/// inventory does not know has nothing to pin.
+fn toggle_pin(state: &mut AppState, workspace: &str) {
+    let Some(id) = state.inventory.workspace(workspace).map(|facts| facts.id) else {
+        return;
+    };
+    let daemon = state.daemon.id();
+    state.prefs.view_mut(&daemon).toggle_pin(id);
+    save_prefs(state);
 }
 
-/// Write preferences now. Called after discrete changes and when the app
-/// quits. The sidebar pane is read here rather than tracked, because its
-/// grip and toggle change it without a message.
+/// Save preferences after a change. Returns at once: the file is written a
+/// moment later, off this thread, once however many changes arrive in that
+/// moment. A failure shows up as the shell's notice.
 pub fn save_prefs(state: &mut AppState) {
-    state.prefs.sidebar_open = state.shell.sidebar.is_open();
-    state.prefs.sidebar_width = state.shell.sidebar.width();
-    state.shell.notice = state
-        .prefs_store
-        .save(&state.prefs)
-        .err()
-        .map(|error| strings::shell::prefs_not_saved(&error.to_string()));
+    read_window_prefs(state);
+    let ui = state.daemon.clone();
+    state.prefs_store.save_soon(&state.prefs, move |outcome| {
+        ui.apply(move |state| show_save_outcome(state, outcome));
+    });
+}
+
+/// Save preferences before returning. For quitting, when "a moment later"
+/// never comes.
+pub fn flush_prefs(state: &mut AppState) {
+    read_window_prefs(state);
+    let outcome = state.prefs_store.save_now(&state.prefs);
+    show_save_outcome(state, outcome);
+}
+
+/// The sidebar pane is read when saving rather than tracked, because its
+/// grip and toggle change it without a message.
+fn read_window_prefs(state: &mut AppState) {
+    state.prefs.window.sidebar_open = state.shell.sidebar.is_open();
+    state.prefs.window.sidebar_width = state.shell.sidebar.width();
+}
+
+fn show_save_outcome(state: &mut AppState, outcome: SaveOutcome) {
+    match outcome {
+        SaveOutcome::Saved => {}
+        // The notice on screen was the failure this save just got past.
+        SaveOutcome::Recovered => state.shell.notice = None,
+        SaveOutcome::Failed(error) => {
+            state.shell.notice = Some(strings::prefs::not_saved(&error.to_string()));
+        }
+    }
 }
 
 /// Ask for a fresh inventory. Reads never overlap: a request that arrives
@@ -130,6 +157,7 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
             // that.
             if !state.sync.stale {
                 forget_missing_routes(state);
+                forget_missing_workspaces(state);
             }
         }
         Err(error) => {
@@ -154,6 +182,21 @@ fn forget_missing_routes(state: &mut AppState) {
     });
 }
 
+/// A deleted workspace must not leave a pin, a layout choice or a last chat
+/// behind. Only a read that is known to be current may decide one is gone.
+fn forget_missing_workspaces(state: &mut AppState) {
+    let live = state
+        .inventory
+        .workspaces()
+        .iter()
+        .map(|facts| facts.id)
+        .collect();
+    let daemon = state.daemon.id();
+    if state.prefs.daemons.retain_workspaces(&daemon, &live) {
+        save_prefs(state);
+    }
+}
+
 fn daemon_event(state: &mut AppState, event: &ArchcarEvent) {
     if let ArchcarEvent::WorkspaceRenamed {
         old_name, new_name, ..
@@ -161,10 +204,8 @@ fn daemon_event(state: &mut AppState, event: &ArchcarEvent) {
     {
         state.inventory.rename_workspace(old_name, new_name);
         state.nav.rename_workspace(old_name, new_name);
-        if state.prefs.pinned_workspaces.remove(old_name) {
-            state.prefs.pinned_workspaces.insert(new_name.clone());
-            save_prefs(state);
-        }
+        // Nothing to do for preferences: they are keyed by workspace id,
+        // which a rename does not change.
     }
     if changes_inventory(event) {
         refresh(state);

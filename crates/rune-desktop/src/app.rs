@@ -15,7 +15,7 @@ use crate::settings::PrefsStore;
 use crate::state::{AppState, Route};
 use crate::testing::fixtures;
 use crate::theme::{self, size};
-use crate::update::{Msg, save_prefs, update};
+use crate::update::{Msg, flush_prefs, update};
 use crate::{shell, strings};
 
 /// What the app runs against.
@@ -42,7 +42,7 @@ impl Launch {
         Self {
             transport: Arc::new(daemon.clone()),
             execution: Execution::Inline,
-            prefs: PrefsStore::Memory,
+            prefs: PrefsStore::memory(),
         }
     }
 }
@@ -85,7 +85,7 @@ pub fn build(launch: Launch) -> App<AppState> {
             traffic_lights: Some(size::TRAFFIC_LIGHTS),
             drag_regions: true,
         })
-        .on_quit(|state: &mut AppState, _: &mut Tx| save_prefs(state));
+        .on_quit(|state: &mut AppState, _: &mut Tx| flush_prefs(state));
     let ui = app.handle();
     app.init(move || {
         let daemon = Daemon::new(launch.transport, ui, launch.execution);
