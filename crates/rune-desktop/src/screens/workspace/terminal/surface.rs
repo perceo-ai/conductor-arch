@@ -7,6 +7,7 @@ use rune::{El, GridRow, KeyEvent, ScrollSpec, Tx, col, grid};
 
 use super::keys::{self, KeyAction, Platform};
 use super::limits::{MIN_COLS, MIN_ROWS};
+use super::screen::Screen;
 use super::state::{Dock, GridSize, Phase, Terminal, TerminalId};
 use super::update::{Msg, update};
 use super::view::tab_key;
@@ -83,26 +84,45 @@ pub fn view(ui: &Ui, workspace: &str, dock: &Dock, terminal: &Terminal) -> El {
     }
 }
 
+/// One line of a screen, laid out for the grid. It takes its colour from
+/// the grid, so a row outlives a change of theme.
+fn row(text: &str) -> Rc<GridRow> {
+    Rc::new(GridRow::new(
+        text.to_owned(),
+        Vec::new(),
+        typography::TERMINAL.into(),
+    ))
+}
+
+/// Every line of `screen` as grid rows. Built when the screen changes, not
+/// when it is drawn: a screen with full scrollback is thousands of rows.
+#[must_use]
+pub fn rows(screen: &Screen) -> Vec<Rc<GridRow>> {
+    screen.rows().map(row).collect()
+}
+
 fn screen(ui: &Ui, workspace: &str, dock: &Dock, terminal: &Terminal) -> El {
     let colors = ui.theme.terminal;
     let (cell_width, cell_height) = cell();
     let size = dock.size.unwrap_or(UNMEASURED);
-    let style: rune::TextStyle = typography::TERMINAL.into();
-    let line = |text: &str| Rc::new(GridRow::new(text.to_owned(), Vec::new(), style).color(colors.foreground.into()));
-    let mut rows: Vec<Rc<GridRow>> = terminal.screen.rows().map(line).collect();
+    let mut rows = terminal.drawn.clone();
     // A live terminal fills its area, as a terminal does, so a click anywhere
     // in it lands on the screen.
     if terminal.phase.is_live() {
-        while rows.len() < usize::from(size.rows) {
-            rows.push(line(""));
-        }
+        let blank = row("");
+        rows.resize(rows.len().max(usize::from(size.rows)), blank);
     }
     grid(size.cols, cell_width, cell_height, rows)
         .key(screen_key(terminal.id))
         .label(copy::terminal(terminal.number))
         .description(copy::LEAVE_HINT)
+        .color(colors.foreground.into())
         .focusable(true)
-        .focus_ring(size::FOCUS_RING, size::FOCUS_RING, ui.theme.accent.ring.into())
+        .focus_ring(
+            size::FOCUS_RING,
+            size::FOCUS_RING,
+            ui.theme.accent.ring.into(),
+        )
         .on_key(typed(workspace.to_owned(), terminal.id))
 }
 

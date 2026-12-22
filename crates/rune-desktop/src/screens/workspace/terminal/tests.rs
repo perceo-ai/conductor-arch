@@ -304,7 +304,7 @@ fn keys_typed_before_the_shell_starts_are_held_for_it() {
     harness.focus("terminal-0");
     harness.press(Key::Text("ls".to_owned()), Mods::NONE);
     harness.press(Key::Enter, Mods::NONE);
-    assert!(inputs(&shell).is_empty());
+    assert_eq!(inputs(&shell), [] as [&str; 0]);
     harness.emit(started(70));
     assert_eq!(inputs(&shell), ["ls\r"]);
 }
@@ -337,7 +337,7 @@ fn closing_a_running_terminal_asks_first_then_stops_its_shell() {
         Some("dock-keep-open"),
         "the safe answer has focus"
     );
-    assert!(kills(&shell).is_empty());
+    assert_eq!(kills(&shell), [] as [i64; 0]);
     harness.click("dock-keep-open");
     assert!(!harness.has("dock-confirm-close"));
     assert_eq!(harness.focused().as_deref(), Some("dock-tab-terminal-0"));
@@ -363,7 +363,7 @@ fn a_terminal_whose_shell_has_ended_closes_without_asking() {
     assert!(harness.has_text(&copy::exited(Some(2))));
     harness.click("dock-close-terminal-0");
     assert!(dock(&harness).terminals.is_empty());
-    assert!(kills(&shell).is_empty());
+    assert_eq!(kills(&shell), [] as [i64; 0]);
 }
 
 #[test]
@@ -373,7 +373,7 @@ fn a_shell_that_arrives_after_its_tab_closed_is_stopped() {
     harness.click("dock-new-terminal");
     harness.click("dock-close-terminal-0");
     harness.click("dock-confirm-close-yes");
-    assert!(kills(&shell).is_empty());
+    assert_eq!(kills(&shell), [] as [i64; 0]);
     harness.emit(started(70));
     assert_eq!(kills(&shell), [70]);
 }

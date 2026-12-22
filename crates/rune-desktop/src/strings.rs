@@ -328,7 +328,7 @@ pub mod terminal {
     pub const LOCAL_AND_CLOUD: &str = "This machine and cloud";
     pub const CLOUD_ONLY: &str = "Cloud only";
     pub const NOWHERE: &str = "Unavailable";
-    pub const STARTS_BY_DEFAULT: &str = "Starts with Start run";
+    pub const STARTS_BY_DEFAULT: &str = "The default script";
     pub const RUNS_HERE: &str = "Can run on this machine";
     pub const NOT_HERE: &str = "Cannot run on this machine";
 

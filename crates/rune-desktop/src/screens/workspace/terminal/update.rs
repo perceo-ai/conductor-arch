@@ -156,7 +156,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
                 tell_size(app, &workspace, id);
             }
         }
-        Msg::ScreenRead { session, result } => screen_read(app, session, result),
+        Msg::ScreenRead { session, result } => screen_read(app, session, &result),
         Msg::DismissNotice { workspace } => with_dock(app, &workspace, |dock| dock.notice = None),
         Msg::Console(msg) => console::update(app, msg),
     }

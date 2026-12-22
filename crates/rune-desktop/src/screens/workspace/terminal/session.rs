@@ -7,6 +7,7 @@ use archductor_core::archcar::protocol::{
 use archductor_core::session_kind::SessionKind;
 
 use super::state::{Attached, Phase, TerminalId};
+use super::surface;
 use super::update::{Msg, docks, update, with_dock};
 use crate::daemon::DaemonError;
 use crate::expect_response;
@@ -108,7 +109,7 @@ pub(super) fn read_screen(app: &mut AppState, session: i64) {
     });
 }
 
-pub(super) fn screen_read(app: &mut AppState, session: i64, result: Result<String, DaemonError>) {
+pub(super) fn screen_read(app: &mut AppState, session: i64, result: &Result<String, DaemonError>) {
     let Some((workspace, _)) = docks(app).find_session(session) else {
         return;
     };
@@ -118,8 +119,10 @@ pub(super) fn screen_read(app: &mut AppState, session: i64, result: Result<Strin
             terminal.sync.in_flight = false;
             again = std::mem::take(&mut terminal.sync.stale);
             // A failed read keeps the last screen: the next change retries.
-            if let Ok(snapshot) = &result {
-                terminal.screen.apply(snapshot);
+            if let Ok(snapshot) = result
+                && terminal.screen.apply(snapshot)
+            {
+                terminal.drawn = surface::rows(&terminal.screen);
             }
         }
     });

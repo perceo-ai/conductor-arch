@@ -1,7 +1,9 @@
 //! The dock's state: one [`Dock`] per workspace that has shown one.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
 
+use rune::GridRow;
 use rune_kit::AnsiLog;
 
 use super::input::InputQueue;
@@ -66,6 +68,9 @@ pub struct Terminal {
     /// The shell's session in the daemon, once it has started.
     pub session: Option<i64>,
     pub screen: Screen,
+    /// `screen`, laid out once per change for drawing. See
+    /// [`surface::rows`](super::surface::rows).
+    pub drawn: Vec<Rc<GridRow>>,
     pub sync: ScreenSync,
     pub input: InputQueue,
     pub phase: Phase,
@@ -196,9 +201,9 @@ impl Dock {
         }
         let id = TerminalId(self.next_id);
         self.next_id += 1;
-        let number = (1..)
-            .find(|number| self.terminals.iter().all(|open| open.number != *number))
-            .unwrap_or(1);
+        // At most `MAX_TERMINALS` numbers are taken, so one up to that is free.
+        let number = (1..=MAX_TERMINALS)
+            .find(|number| self.terminals.iter().all(|open| open.number != *number))?;
         let at = self
             .terminals
             .iter()
@@ -211,6 +216,7 @@ impl Dock {
                 number,
                 session: None,
                 screen: Screen::new(scrollback),
+                drawn: Vec::new(),
                 sync: ScreenSync::default(),
                 input: InputQueue::default(),
                 phase: Phase::Starting,
