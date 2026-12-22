@@ -10,6 +10,12 @@
 //! So: the live path never changes. When a write would take the file past
 //! `max_bytes` it is renamed to `<path>.1` (and `.1` to `.2`, up to `keep`,
 //! oldest discarded) and a fresh file takes its place.
+//!
+//! Another process can rotate the same path: a daemon opens its log before
+//! it waits out a rival daemon still serving the endpoint, and the rival may
+//! rotate meanwhile. The handle then points at an archive (or a deleted
+//! inode), so before each record the file checks that its handle is still
+//! the live path and reopens it when it is not.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -37,6 +43,9 @@ pub struct RotatingLogFile {
     max_bytes: u64,
     keep: u32,
     file: File,
+    /// The `(device, inode)` the handle was opened on, to notice the live
+    /// path being replaced underneath it.
+    identity: Option<(u64, u64)>,
     written: u64,
     /// Whether the last write ended a record, so the next one may rotate.
     /// A file reopened at startup starts at a boundary: the previous process
@@ -54,13 +63,14 @@ impl RotatingLogFile {
             fs::create_dir_all(parent)?;
         }
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
-        let written = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+        let meta = file.metadata().ok();
         Ok(Self {
             path,
             max_bytes: max_bytes.max(1),
             keep,
             file,
-            written,
+            identity: meta.as_ref().and_then(file_identity),
+            written: meta.map_or(0, |meta| meta.len()),
             at_record_start: true,
         })
     }
@@ -80,6 +90,35 @@ impl RotatingLogFile {
     /// record written.
     fn full_at_a_record_boundary(&self) -> bool {
         self.written >= self.max_bytes && self.at_record_start
+    }
+
+    /// Whether `path` no longer names the file this handle writes to: some
+    /// other process renamed or removed it (a rival daemon rotating it, say).
+    fn live_path_replaced(&self) -> bool {
+        let Some(held) = self.identity else {
+            return false;
+        };
+        match fs::metadata(&self.path) {
+            Ok(meta) => file_identity(&meta) != Some(held),
+            Err(err) => err.kind() == io::ErrorKind::NotFound,
+        }
+    }
+
+    /// Point the handle back at the live path, appending to whatever is
+    /// there now.
+    fn reopen(&mut self) -> io::Result<()> {
+        self.file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
+        self.adopt_metadata();
+        Ok(())
+    }
+
+    fn adopt_metadata(&mut self) {
+        let meta = self.file.metadata().ok();
+        self.identity = meta.as_ref().and_then(file_identity);
+        self.written = meta.map_or(0, |meta| meta.len());
     }
 
     fn rotate(&mut self) -> io::Result<()> {
@@ -106,7 +145,7 @@ impl RotatingLogFile {
             .truncate(self.keep == 0)
             .append(self.keep > 0)
             .open(&self.path)?;
-        self.written = self.file.metadata().map(|meta| meta.len()).unwrap_or(0);
+        self.adopt_metadata();
         self.at_record_start = true;
         Ok(())
     }
@@ -114,6 +153,10 @@ impl RotatingLogFile {
 
 impl Write for RotatingLogFile {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        // Only between records, so a record is never split across files.
+        if self.at_record_start && self.live_path_replaced() {
+            self.reopen()?;
+        }
         if self.full_at_a_record_boundary() {
             self.rotate()?;
         }
@@ -126,6 +169,19 @@ impl Write for RotatingLogFile {
     fn flush(&mut self) -> io::Result<()> {
         self.file.flush()
     }
+}
+
+#[cfg(unix)]
+fn file_identity(meta: &fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((meta.dev(), meta.ino()))
+}
+
+/// No stable file identity in std off Unix; Windows also refuses to rename a
+/// file another process holds open, so the live path cannot move under us.
+#[cfg(not(unix))]
+fn file_identity(_meta: &fs::Metadata) -> Option<(u64, u64)> {
+    None
 }
 
 #[cfg(test)]
@@ -230,6 +286,56 @@ mod tests {
         // A record bigger than the cap is never split across generations.
         assert_eq!(fs::read_to_string(&path).unwrap(), format!("{long}\n"));
         assert!(!archive_path(&path, 1).exists());
+    }
+
+    /// A daemon opens its log, then waits out a rival that still serves the
+    /// endpoint. The rival rotates the shared log meanwhile. Once the waiting
+    /// daemon takes over, its lines belong in the live file, not in the
+    /// archive its old handle now points at.
+    #[cfg(unix)]
+    #[test]
+    fn a_rival_rotating_the_log_does_not_strand_later_lines_in_an_archive() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("archcar.log");
+        let mut waiting = RotatingLogFile::open(&path, 1024, 2).unwrap();
+        write_line(&mut waiting, "waiting for the rival to exit");
+
+        // The rival fills and rotates the same path.
+        let mut rival = RotatingLogFile::open(&path, 10, 2).unwrap();
+        write_line(&mut rival, "rival line");
+        write_line(&mut rival, "rival last");
+        drop(rival);
+
+        write_line(&mut waiting, "took over the endpoint");
+
+        let live = fs::read_to_string(&path).unwrap();
+        assert!(
+            live.contains("took over the endpoint"),
+            "post-takeover line missing from the live log: {live:?}"
+        );
+        for index in 1..=2 {
+            let archive = fs::read_to_string(archive_path(&path, index)).unwrap_or_default();
+            assert!(
+                !archive.contains("took over the endpoint"),
+                "post-takeover line went to archive {index}: {archive:?}"
+            );
+        }
+    }
+
+    /// The live file deleted outright (by hand, or a log cleaner): later
+    /// lines recreate it instead of going into an unlinked inode.
+    #[cfg(unix)]
+    #[test]
+    fn a_deleted_live_file_is_recreated() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("archcar.log");
+        let mut log = RotatingLogFile::open(&path, 1024, 2).unwrap();
+        write_line(&mut log, "before");
+        fs::remove_file(&path).unwrap();
+
+        write_line(&mut log, "after");
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "after\n");
     }
 
     #[test]
