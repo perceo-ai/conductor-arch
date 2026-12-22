@@ -61,6 +61,10 @@ impl Screen for Registration {
         terminal::on_daemon_event(app, event);
     }
 
+    fn on_resync(app: &mut AppState) {
+        terminal::on_resync(app);
+    }
+
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         terminal::on_tick(app, now, tx)
     }

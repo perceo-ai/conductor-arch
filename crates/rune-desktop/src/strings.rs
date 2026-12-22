@@ -319,8 +319,7 @@ pub mod terminal {
     pub const RUN_OUTPUT: &str = "Run script output";
     pub const SCRIPTS: &str = "Configured run scripts";
     pub const DEFAULT_SCRIPT: &str = "Default";
-    pub const SETUP_HINT: &str =
-        "No setup script yet. An agent can write one from this prompt:";
+    pub const SETUP_HINT: &str = "No setup script yet. An agent can write one from this prompt:";
     pub const RUN_HINT: &str =
         "No run script output yet. An agent can write a run script from this prompt:";
     pub const NO_PROMPT: &str = "Nothing to show yet";

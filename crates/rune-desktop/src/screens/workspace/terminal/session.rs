@@ -128,6 +128,20 @@ pub(super) fn screen_read(app: &mut AppState, session: i64, result: Result<Strin
     }
 }
 
+/// Daemon events were missed, and a screen change may be among them: read
+/// every running shell's screen again.
+pub fn on_resync(app: &mut AppState) {
+    let sessions: Vec<i64> = docks(app)
+        .docks_mut()
+        .flat_map(|(_, dock)| &dock.terminals)
+        .filter(|terminal| terminal.phase == Phase::Running)
+        .filter_map(|terminal| terminal.session)
+        .collect();
+    for session in sessions {
+        read_screen(app, session);
+    }
+}
+
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
     match event {
         // A replayed session is one the daemon already had, not the answer
