@@ -1,0 +1,106 @@
+# qa evidence — PR #310, final head 1ab728f27342bf4b94cdff3f4394da1c27ac7c1f
+# Reviewer: qa (round 2). Round 1 verdict by a sibling qa run was on a476929e.
+# Method: the four diffed stylesheets + syntax.css were extracted at BASE
+# (main 312f16ee) and at HEAD (1ab728f) into two isolated dirs, served over
+# python3 -m http.server, and loaded by a harness that links
+#   theme.css -> base.css -> motion.css -> syntax.css
+# i.e. exactly desktop/src/index.tsx:4-8 plus lib/highlight.ts:2.
+# Markup is copied verbatim from ComposerParts.tsx:22-36 and
+# WindowControls.tsx:8-18. The code block is authentic highlight.js output
+# produced by the repo's own node_modules/highlight.js.
+# :hover is driven by CDP CSS.forcePseudoState on the real selector — no rule
+# was rewritten or retargeted. Theme is baked in at load time from ?theme=,
+# never mutated after paint, so the 0.14s colour transition cannot be sampled
+# mid-flight. Every number below is getComputedStyle out of that live cascade.
+
+=== CRITERION 1 — light failure banner (was the P1) ===
+element                         BASE              HEAD
+banner message text             #e8c4c4  1.60:1   #7a2626  9.85:1   on --el-2 #ffffff
+"Restart agent" label           #f0d4d4  1.39:1   #7a2626  9.85:1   on --el-4 #ffffff
+dismiss  mark                  #f0d4d4  1.39:1   #7a2626  9.85:1   (inherits, svg stroke=currentColor)
+alert icon                      #e07070  2.49:1   #b7362d  5.87:1   on #ffffff
+label on :hover fill            #f0d4d4 on #3a2222 | #7a2626 on #f8eaea  8.42:1
+  NOTE: on BASE the light-mode :hover fill was #3a2222 — a DARK BROWN box in
+  light mode. The head replaces it with --tint-neg over white (#f8eaea).
+  The card never named this; the fix covers it anyway.
+Both buttons are covered: .chat-error-banner-dismiss declares no colour of its
+own (charcoal/07-chat-plan.css:336-340), so it inherits .chat-error-banner-btn.
+
+=== CRITERION 2 — close mark on the fixed red hover fill (real forced :hover) ===
+BASE / light   #17171c on #b91c1c = 2.76:1   FAIL   (--fg-heading in light)
+HEAD / light   #ededef on #b91c1c = 5.53:1   PASS
+BASE / dark    #ededef on #b91c1c = 5.53:1   PASS
+HEAD / dark    #ededef on #b91c1c = 5.53:1   PASS   (unchanged)
+Cascade: .window-controls .chrome-button.close:hover is (0,4,0) and out-specifies
+.lc-theme-light .chrome-button:hover (0,3,0) at theme/19-light-panels.css:139,
+so the fixed foreground is the rule that actually wins in light mode.
+
+=== CRITERION 3 — light syntax palette, rendered ===
+token     BASE (old GitHub remap)      HEAD (new --syntax-* tokens)
+keyword   #cf222e  4.96:1          ->  #6b3fa0  6.84:1
+string    #0a3069 11.87:1          ->  #2f6b3a  5.92:1
+title     #8250df  4.67:1          ->  #1f5fa8  5.97:1
+number    #0550ae  7.04:1          ->  #8a5320  5.83:1
+comment   #6e7781  4.21:1          ->  #9a9aa4  2.58:1   (see chief note 1)
+(ratios on the light code surface --el-code #f6f6f8)
+Removed, not overridden: the 10 `.lc-theme-light .hljs-*` blocks in
+theme/18-light-chat.css:1-53 and `.lc-theme-light .hljs` in
+theme/17-light-surfaces.css are deleted from the tree. The two surviving
+`.lc-theme-light ... .hljs` selectors (17-light-surfaces.css:198,
+polish/08-light.css:231) set only the container's BASE colour and declare no
+token colour — confirmed by render: every token above resolves to --syntax-*.
+Light defines those tokens at polish/08-light.css:66-70, so the new rules have
+values to resolve to; this is what makes deleting the overrides safe.
+
+=== CRITERION 6 — dark unchanged ===
+The dark renders at BASE and HEAD are PIXEL-IDENTICAL:
+  base-312f16ee-dark.png  sha256 5775c54eb77ceb1079a1efbabf1ca289...
+  head-1ab728f-dark.png   sha256 5775c54eb77ceb1079a1efbabf1ca289...
+  ImageChops difference bbox: None
+The light pair differs, bbox (27, 52, 1153, 579) — i.e. only where intended.
+
+=== CRITERION 5 — red/green on the final commit, executed by the reviewer ===
+Splice: desktop/src/pages/settings/toml.ts reverted to its a476929 content
+(single variable: the single-quote fix only). Sentinel "TOML literal string: no
+escapes" 1 -> 0 confirmed before the run. Restore afterwards proved
+BYTE-IDENTICAL via git rev-parse HEAD:<path> == git hash-object <path>.
+
+RED (fix reverted), assertion-level, not compile-level:
+  x readTomlValue > unquotes a single-quoted TOML literal string
+      -> expected '\'Sage\'' to be 'Sage'
+  x QA PROBE > SINGLE-quoted TOML literal (fixed by 1ab728f)
+      -> expected [] to deeply equal [ 'Sage' ]        <- NO swatch highlighted
+  x QA PROBE > single-quoted literal with a trailing comment
+      -> expected [] to deeply equal [ 'Mauve' ]
+  (26 passed — the double-quoted control still passes, so the splice moved
+   exactly one behaviour)
+GREEN (head 1ab728f): 29/29, all six probe cases pass.
+
+My probe mounted the real AppearanceSettings component and asserted on
+.settings-swatch.active, so the RED is the user-visible claim ("no swatch is
+highlighted"), not just a string-level unit result.
+
+=== CRITERION 7 — verification, run locally by the reviewer on 1ab728f ===
+pnpm run typecheck            -> tsc --noEmit, exit 0, no output
+pnpm test                     -> Test Files 140 passed (140)
+                                 Tests 1318 passed (1318)
+cargo fmt --all -- --check    -> not run locally (no Rust in the diff); covered
+                                 by the green "Linux format" CI job on this sha
+CI corroboration, job 157390447126 on run 50981453806 (pull_request, 1ab728f):
+  $ tsc --noEmit
+  Test Files  140 passed (140)
+  Tests  1318 passed (1318)
+Count reconciles: 1317 at a476929 + 1 new single-quote test = 1318.
+
+=== CRITERION 8 — CI and the review bot on the FINAL sha ===
+check-runs aggregate on 1ab728f: total=24 notcompleted=0 nonsuccess=0
+  (polled to completion; "Linux GTK (fedora)" was in_progress for ~8 min)
+mergeable MERGEABLE / mergeStateStatus CLEAN / state OPEN / mergedAt null
+Ruleset main has strict_required_status_checks_policy: true, and
+compare main...1ab728f = ahead=3 behind=0, so the strict gate is satisfied.
+Live main tip 312f16ee == PR baseRefOid 312f16ee: base has not moved.
+Greptile re-reviewed THIS sha: check completed success 05:31:27Z, after the
+05:29:43Z push. Summary comment updated_at 05:31:29Z, footer
+"Reviews (3) - Last reviewed commit: 1ab728f27342...", headline regenerated to
+"no new blocking issues were found". It posted no new review comments.
+The one original P2 (r5011711634) carries the dev's reply r5012043040.
