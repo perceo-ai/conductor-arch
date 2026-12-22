@@ -71,7 +71,7 @@ runtime:
 | `connection` | Whether the daemon is reachable. |
 | `inventory` | Repositories, workspaces (as typed `WorkspaceFacts`) and Archductors, as last read. |
 | `nav` | The current `Route` and back/forward history. |
-| `appearance` | Mode, accent, density, as saved in the daemon. |
+| `appearance` | Mode, accent, density, the colours a person set, fonts and terminal options, as saved in the daemon. |
 | `prefs` | `DevicePrefs`: what this device remembers. |
 | `shell` | Sidebar pane, filter text, the notice line. |
 | `screens` | One field per screen: `app.screens.<name>` is that screen's `State`. |
@@ -204,7 +204,12 @@ at that revision: `crates/rune/README.md`, `crates/rune-kit`, `examples/`.
 `src/theme/` is the only place a colour, size, radius, duration or font value
 is written (`tests/quality/no_raw_literals.rs` enforces it). It was ported from the
 Electron tokens: dark and light, the five accents (Champagne default, Ivory,
-Sage, Steel, Mauve) or a custom colour, three densities.
+Sage, Steel, Mauve) or a custom colour, three densities, and the sixteen
+colours a person may set themselves.
+
+The shell builds one `Theme` per frame from `app.appearance` and what the
+computer reports (dark or light, reduced motion), so a change saved in the
+daemon, or a change to the system appearance, is drawn on the next frame.
 
 ```rust
 let theme = &ui.theme;
@@ -219,11 +224,36 @@ col()
 - Colours depend on mode and accent, so they are fields of `Theme`:
   `surface`, `text`, `border`, `overlay`, `status`, `tint`, `diff`, `syntax`,
   `code`, `shadow`, `accent`. `.into()` turns one into a Rune colour.
-- Scales do not: `theme::space`, `theme::radius`, `theme::size`,
-  `theme::motion`, `theme::typography`. What changes with density is in
-  `theme.density`.
+- Colours with one meaning each have their own group. Use these, not a
+  status colour that happens to look right: `theme.git` (where a branch
+  stands), `theme.tier` (achievement tiers), `theme.workspace` (Dashboard and
+  History status), `theme.ansi` (the 16 terminal colours; `ansi.indexed(n)`),
+  `theme.terminal` (the terminal's ground, text, cursor and selection).
+- Text on a tinted background has its own token: `accent.on_fill` on
+  `accent.fill`, `accent.on_wash` on `accent.wash`, `tint.x.foreground` on
+  `tint.x.background`. `theme::tests` holds every such pair to WCAG AA, in
+  both modes and all five accents; add your pair there when you add a token.
+- Spacing, radii and control sizes do not change: `theme::space`,
+  `theme::radius`, `theme::size`. What changes with density is in
+  `theme.density`; its rows also grow with a larger font size.
+- **Text styles** are the constants in `theme::typography` (`BODY`, `CODE`,
+  `TERMINAL`...). They are written at the default size and scaled to the
+  person's UI, code and terminal font sizes when they become a Rune style,
+  so `ui::label(.., typography::BODY, ..)` and `.font(typography::BODY.into())`
+  always follow the setting. Never build a `rune::TextStyle` yourself. The
+  font families sit behind Rune's sans and mono slots; the shell keeps them
+  in step with the setting.
+- **Motion** is `theme.motion`: durations in seconds (`instant`, `fast`,
+  `base`, `slow`, `stagger`, `cycle`), already zero when the system asks for
+  reduced motion. `theme.motion.tween(theme.motion.fast, Easing::Enter)`
+  makes a Rune animation. Before looping an indicator, check
+  `theme.motion.loops`; when it is `false`, draw the indicator still.
 - Missing a token? Add it to `src/theme/` with a name that says what it is
   for. Do not write the number in your view.
+
+To see every token, run `cargo test sheet`: it writes one token sheet per
+mode and accent, and one per density, to
+`target/rune-snapshots/tokens-*.png`.
 
 ## Talking to the daemon
 
@@ -308,9 +338,16 @@ Sentence case; Title Case only for product names; one word per thing
 
 ## Settings
 
-- **Appearance** (mode, accent, density) is saved by the daemon and shared
-  with every surface. Read `app.appearance`; change it by saving settings
-  through the daemon.
+- **Appearance** (mode, accent, density, colours, fonts, terminal scrollback)
+  is saved by this computer's daemon, in `[customization.view]`, and shared
+  with every surface. Another machine never brings its own look: when one is
+  selected, `daemon::inventory::read_view` still asks the local daemon
+  (`LOOK_OWNER`), and settings that write the look must do the same. `settings::Appearance` is the typed form: `ModePreference`,
+  `AccentChoice`, `Density`, `ColorOverrides` keyed by `ColorKey`, `Fonts`.
+  Read `app.appearance`; change it by saving settings through the daemon and
+  sending `Msg::Refresh`, which reads it back (the daemon has no
+  settings-changed event yet). `DevicePrefs::last_appearance` remembers the
+  last look read, only so the window opens in it.
 - **Device preferences** are `settings::DevicePrefs`: one typed, versioned
   JSON file in Archductor's state directory. To remember something on this
   device, add a field with a serde default, change it in an update function

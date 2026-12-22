@@ -19,11 +19,11 @@ there with a name that says what it is for, then use it.
 
 | Value | Where it lives |
 | --- | --- |
-| Colours | `Theme` fields: `theme.surface.panel`, `theme.text.label`, `theme.status.error`, `theme.accent.fill` |
+| Colours | `Theme` fields: `theme.surface.panel`, `theme.text.label`, `theme.status.error`, `theme.accent.fill`, `theme.git.ready`, `theme.tier.gold`, `theme.ansi` |
 | Spacing | `theme::space::{HAIR, XS, SM, MD, RAIL, LG, XL, PAGE, XXL}` |
 | Radii | `theme::radius::{XS, SM, MD, LG, PILL}` |
 | Control and chrome sizes | `theme::size::*`, and `theme.density.*` for what changes with density |
-| Durations and springs | `theme::motion::*` |
+| Durations and springs | `theme.motion.*` (already zero under reduced motion), `theme::Easing` |
 | Text styles | `theme::typography::{DISPLAY, TITLE, HEADING, BODY, SMALL, CAPTION, OVERLINE, CODE, ...}` |
 
 Enforced by `tests/quality/no_raw_literals.rs` (CI). It fails on:

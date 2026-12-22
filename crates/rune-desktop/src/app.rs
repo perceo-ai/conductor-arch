@@ -15,7 +15,7 @@ use crate::settings::PrefsStore;
 use crate::state::{AppState, Route};
 use crate::testing::fixtures;
 use crate::theme::{self, size};
-use crate::update::{Msg, save_prefs, update};
+use crate::update::{Msg, save_prefs, sync_fonts, update};
 use crate::{shell, strings};
 
 /// What the app runs against.
@@ -80,6 +80,7 @@ pub fn build(launch: Launch) -> App<AppState> {
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         on_key: Some(shell::on_key),
+        poll: Some(|state, _, tx| sync_fonts(state, tx)),
         ..AppSpec::without_init(strings::APP_NAME, size::WINDOW_DEFAULT, shell::view)
     };
     let app = App::new(spec)

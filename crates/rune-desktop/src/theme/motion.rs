@@ -1,0 +1,127 @@
+//! Motion tokens. Reduced motion is a property of the tokens, not a rule
+//! applied afterwards: a view reads `theme.motion` and gets durations that
+//! are already right for the person in front of it.
+//!
+//! Electron had two reduced-motion overrides with different values, and
+//! durations written as literals that only a `*` selector could catch.
+
+/// Durations in seconds, and whether indicators may loop.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Motion {
+    /// A press or toggle acknowledging itself.
+    pub instant: f32,
+    /// Hover and focus changes.
+    pub fast: f32,
+    /// Panels, rows and menus arriving.
+    pub base: f32,
+    /// Dialogs and page changes.
+    pub slow: f32,
+    /// The delay between staggered list items.
+    pub stagger: f32,
+    /// One cycle of a looping indicator.
+    pub cycle: f32,
+    pub cycle_fast: f32,
+    pub cycle_slow: f32,
+    /// Overshoot for the spring used on things that arrive, `0.0` for none.
+    pub bounce: f32,
+    /// Whether indicators animate at all. When `false`, draw them still:
+    /// "working" is then said by presence and a label, not by movement.
+    pub loops: bool,
+}
+
+impl Motion {
+    pub const STANDARD: Self = Self {
+        instant: 0.08,
+        fast: 0.14,
+        base: 0.22,
+        slow: 0.38,
+        stagger: 0.018,
+        cycle: 1.8,
+        cycle_fast: 1.2,
+        cycle_slow: 2.6,
+        bounce: 0.18,
+        loops: true,
+    };
+
+    /// What a person who asked their system to reduce motion gets: every
+    /// change lands at once, nothing staggers, bounces or loops. Cycle
+    /// lengths are kept so code that divides by one stays finite.
+    pub const REDUCED: Self = Self {
+        instant: 0.0,
+        fast: 0.0,
+        base: 0.0,
+        slow: 0.0,
+        stagger: 0.0,
+        bounce: 0.0,
+        loops: false,
+        ..Self::STANDARD
+    };
+
+    #[must_use]
+    pub const fn resolve(reduced: bool) -> Self {
+        if reduced {
+            Self::REDUCED
+        } else {
+            Self::STANDARD
+        }
+    }
+
+    /// The opacity a looping indicator holds when it may not loop.
+    pub const STILL_OPACITY: f32 = 0.55;
+}
+
+/// The three curves. Each has one job; do not pick by feel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Easing {
+    /// Something arriving: fast start, long settle.
+    Enter,
+    /// Something moving between two places it can rest.
+    Move,
+    /// A confirmation: overshoots once. Not for layout.
+    Confirm,
+}
+
+impl Easing {
+    /// The cubic-bezier control points, `(x1, y1, x2, y2)`.
+    #[must_use]
+    pub const fn control_points(self) -> (f32, f32, f32, f32) {
+        match self {
+            Self::Enter => (0.22, 1.0, 0.36, 1.0),
+            Self::Move => (0.4, 0.0, 0.2, 1.0),
+            Self::Confirm => (0.34, 1.56, 0.64, 1.0),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Motion;
+
+    #[test]
+    fn reduced_motion_has_no_duration_and_no_loops() {
+        let motion = Motion::resolve(true);
+        for duration in [
+            motion.instant,
+            motion.fast,
+            motion.base,
+            motion.slow,
+            motion.stagger,
+            motion.bounce,
+        ] {
+            assert!(duration.abs() < f32::EPSILON);
+        }
+        assert!(!motion.loops);
+        assert!(motion.cycle > 0.0, "a cycle length stays divisible");
+        assert_eq!(Motion::resolve(false), Motion::STANDARD);
+    }
+
+    #[test]
+    fn durations_are_ordered() {
+        let motion = Motion::STANDARD;
+        assert!(motion.instant < motion.fast);
+        assert!(motion.fast < motion.base);
+        assert!(motion.base < motion.slow);
+        assert!(motion.cycle_fast < motion.cycle);
+        assert!(motion.cycle < motion.cycle_slow);
+    }
+}
