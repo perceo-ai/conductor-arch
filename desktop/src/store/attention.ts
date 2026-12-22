@@ -10,11 +10,13 @@ import { workspacesStore } from "./workspaces";
 // so rows do not jump) and this store keeps its answer as-is: it never
 // re-sorts.
 //
-// `list_attention` is not cheap. It runs the same status sweep as `archductor
-// status` — per active workspace, several git subprocesses plus transcript
-// parsing — inside the daemon's request dispatch. So the store refetches only
-// while the page is open, and a burst of turn events costs one fetch: the first
-// event opens a trailing window and every event inside it rides along.
+// `list_attention` runs the same status sweep as `archductor status` inside
+// the daemon's request dispatch. The daemon now serves git facts and each
+// unchanged chat's transcript facts from memory, so a sweep costs milliseconds
+// rather than seconds, but it is still a sweep of the whole board. So the
+// store refetches only while the page is open, and a burst of turn events
+// costs one fetch: the first event opens a trailing window and every event
+// inside it rides along.
 
 /**
  * Sized from a measurement: against 30 workspaces the RPC took 10-14s on a
