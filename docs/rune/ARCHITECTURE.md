@@ -365,7 +365,8 @@ To see the whole app on your real daemon without opening a window, run
 `target/rune-snapshots/live.png`.
 
 Render dark and light, and **look at the PNGs**. CI uploads them as the
-`rune-desktop-snapshots` artifact. There are no golden-image comparisons yet;
+`rune-desktop-snapshots` artifact. Do not commit PNGs to the repository: put
+screenshots in the PR body as uploaded images, or leave them out. There are no golden-image comparisons yet;
 assert on the tree and on state.
 
 ## Naming
