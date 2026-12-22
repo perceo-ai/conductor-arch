@@ -275,9 +275,37 @@ Sentence case; Title Case only for product names; one word per thing
   with every surface. Read `app.appearance`; change it by saving settings
   through the daemon.
 - **Device preferences** are `settings::DevicePrefs`: one typed, versioned
-  JSON file in Archductor's state directory. To remember something on this
-  device, add a field with a serde default, change it in an update function
-  and call `update::save_prefs(app)`. Do not write another file.
+  JSON file in Archductor's state directory (`rune-desktop-prefs.json`, beside
+  the CLI's and the daemon's state). Do not write another file.
+
+  | Section | Holds |
+  | --- | --- |
+  | `prefs.chat` | The agent and model a new chat starts on. |
+  | `prefs.sounds` | Which sounds play. |
+  | `prefs.keymap` | Changed shortcuts: `CommandId` to `rune::Chord`s. Unchanged commands are absent. |
+  | `prefs.window` | Sidebar width and open state, terminal dock open state. |
+  | `prefs.updates` | The update the person dismissed. |
+  | `prefs.view(&app.daemon.id())` | Per daemon: pinned workspaces, folded sidebar sections, layout preset and last chat per workspace, open panes. |
+
+  - **To remember something**, add a field with a serde default to the
+    section it belongs to, change it in an update function and call
+    `update::save_prefs(app)`. That returns at once; the file is written a
+    moment later, off the UI thread, once for however many changes arrived.
+  - **Anything about a workspace or a chat goes in the per-daemon view,
+    keyed by its id** (`domain::WorkspaceId`, `domain::ChatId`), never by
+    name and never by a built-up string. Ids survive a rename; names do not.
+    `app.daemon.id()` is a `daemon::DaemonId` (`Local`, `Saved(id)`,
+    `EnvPinned(address)`), so two daemons never share a pin. Workspaces the
+    daemon no longer lists are forgotten for you.
+  - **To change what a saved field means**, bump `PREFS_VERSION` and add a
+    step to `settings/migrate.rs`, with a test that reads a file of the old
+    shape.
+  - A file that cannot be read is moved aside and the person is told; a file
+    from a newer build is left alone and nothing is written that run.
+  - Nothing is imported from the Electron app. Its preferences are in
+    Chromium's storage, which this app cannot read, so a person switching
+    over starts with defaults for these. Everything the daemon stores
+    carries over.
 
 ## Testing
 
@@ -309,8 +337,8 @@ fn shows_achievements_and_opens_one() {
 
 | Harness call | Use |
 | --- | --- |
-| `Harness::new()`, `Harness::builder().light().size(w, h).route(r).daemon(d).start()` | Start the app. |
-| `app.daemon` | The `FakeDaemon`: `respond(..)` scripts answers, `update_inventory(..)` edits the lists, `requests()` shows what was asked, `set_unreachable(..)` takes it down. |
+| `Harness::new()`, `Harness::builder().light().size(w, h).route(r).daemon(d).start()` | Start the app. Add `.prefs(store)` to keep preferences in a file and test a restart. |
+| `app.daemon` | The `FakeDaemon`: `respond(..)` scripts answers, `update_inventory(..)` edits the lists, `requests()` shows what was asked, `set_unreachable(..)` takes it down, `set_id(..)` poses as another daemon. |
 | `app.click(key)`, `app.type_into(key, text)`, `app.press(key, mods)` | Input. |
 | `app.dispatch(Msg)`, `app.change(\|state\| ..)` | Send a shell message; run a screen's `update`. |
 | `app.emit(event)` | Deliver a daemon event. |
