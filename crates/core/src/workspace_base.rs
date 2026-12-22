@@ -61,14 +61,15 @@ pub(crate) fn base_fetch_timeout() -> Duration {
 /// Rules, applied after a scoped fetch of the branch:
 /// - `refs/...` refs, tags and commit ids are taken as given (PR heads are
 ///   fetched by their caller).
-/// - No requested base, or a remote-qualified one (`origin/main`), resolves to
-///   `<remote>/<branch>`: a workspace starts from the remote's latest default
-///   branch whatever state local `main` is in.
-/// - A requested bare branch (`main`, `release`) resolves to
+/// - No requested base, a remote-qualified one (`origin/main`), or the default
+///   branch by name (`main`) resolves to `<remote>/<branch>`: a workspace
+///   starts from the remote's latest default branch whatever state local
+///   `main` is in — stale, or ahead with commits the remote lacks.
+/// - Another requested bare branch (`release`) resolves to
 ///   `<remote>/<branch>` when there is no local branch of that name or the
-///   remote one already contains it — a stale local `main` is never the start
-///   point. A local branch with commits the remote lacks is
-///   the user's own work, asked for by name, and is used as given.
+///   remote one already contains it. A local non-default branch with commits
+///   the remote lacks is the user's own work, asked for by name, and is used
+///   as given.
 /// - Without a reachable remote ref the requested name is used as given.
 pub(crate) fn resolve_create_base(
     root_path: &Path,
@@ -124,6 +125,7 @@ pub(crate) fn resolve_create_base(
     let use_remote = remote_known
         && (qualified
             || implicit
+            || is_default
             || !ref_exists(root_path, &local_branch_ref)
             || local_contained_in(root_path, &local_branch_ref, &tracking_ref));
     let chosen = if use_remote {

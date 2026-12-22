@@ -146,9 +146,12 @@ The branch starts from the remote's latest base, not your local copy of it.
 Right before creating the worktree, Archductor fetches just that branch from
 the remote (non-interactively, giving up after 20 seconds;
 `ARCHDUCTOR_BASE_FETCH_TIMEOUT_SECS` changes that) and branches from
-`origin/main`. Your local `main` is never moved. `--base main` also resolves to
-`origin/main` unless your local `main` has commits the remote lacks, in which
-case you asked for that work by name and get it. If the fetch fails — offline,
+`origin/main`. Your local `main` is never moved. `--base main` (or whatever
+the default branch is) also always resolves to `origin/main`, even when your
+local `main` has commits the remote lacks; to start from that local work, push
+it or pass another branch or a commit id that points at it. Other branches
+passed by name use the remote copy unless the local branch has commits the
+remote lacks. If the fetch fails — offline,
 auth, timeout — the workspace starts from the last-fetched `origin/main` and
 both the CLI and the app warn you that it may be behind; the warning is also on
 the workspace timeline.
