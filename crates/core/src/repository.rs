@@ -199,7 +199,7 @@ impl RepositoryStore {
     pub fn list(&self) -> Result<Vec<Repository>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, root_path, default_branch, remote_name, workspace_parent_path, created_at, updated_at
-             FROM repositories ORDER BY name",
+             FROM repositories WHERE kind <> 'archductor_home' ORDER BY name",
         )?;
         let repositories = stmt
             .query_map([], row_to_repository)?
@@ -296,9 +296,19 @@ impl RepositoryStore {
               remote_name TEXT NOT NULL DEFAULT 'origin',
               workspace_parent_path TEXT NOT NULL,
               created_at TEXT NOT NULL,
-              updated_at TEXT NOT NULL
+              updated_at TEXT NOT NULL,
+              kind TEXT NOT NULL DEFAULT 'git'
             );
             ",
+            )?;
+            // Listings filter on `kind` (the hidden Archductor home), and this
+            // store can be the first to open a database, so it adds the column
+            // itself rather than relying on the workspace migration.
+            crate::storage::ensure_column(
+                conn,
+                "repositories",
+                "kind",
+                "ALTER TABLE repositories ADD COLUMN kind TEXT NOT NULL DEFAULT 'git'",
             )?;
             Ok(())
         })?;

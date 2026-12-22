@@ -1,6 +1,7 @@
 import { createMemo, createResource, createSignal, For, Show } from "solid-js";
 import {
   nav,
+  archductorsStore,
   workspaceAwaitingAcknowledgement,
   workspacesStore,
   repositoriesStore,
@@ -33,6 +34,9 @@ import { runShellAction } from "@/lib/shellAction";
 import ClientSwitcher from "./ClientSwitcher";
 import PeekCard from "./PeekCard";
 import { RepositoryPeek, WorkspacePeek } from "./SidebarPeek";
+import type { Archductor } from "@/bridge/protocol";
+import { archductorMenuItems } from "./archductorMenu";
+import { archductorNeedsInput, archductorWorking } from "./ArchductorChips";
 import {
   parseKeybindingOverrides,
   shortcutForAction,
@@ -335,7 +339,8 @@ function workspaceShortcut(name: string): ShortcutAction | undefined {
 
 function WorkspaceRow(props: { name: string }) {
   const row = () => workspacesStore.row(props.name);
-  const selected = () => nav.selectedWorkspace() === props.name;
+  // The Archductor page is not this workspace's, even with it still selected underneath.
+  const selected = () => nav.selectedWorkspace() === props.name && nav.activePage() !== "archductor";
   const gitState = () => deriveWorkspacePrAction(workspacePrActionInput(row(), undefined));
   const hasDiffStats = () => ((row()?.additions ?? 0) > 0 || (row()?.deletions ?? 0) > 0);
   const activity = () => workspaceRowActivity(row() ?? {});
@@ -453,8 +458,9 @@ function ProjectAvatar(props: { repo: string }) {
   );
 }
 
-// Sidebar filter. Module-level so the project groups and the input share it
-// without threading a prop through every row.
+// Sidebar filter. Module-level so the project groups, the Archductor rows and
+// the input share it without threading a prop through every row. One box
+// filters both lists.
 const [workspaceFilter, setWorkspaceFilter] = createSignal("");
 
 /** Match on the workspace name and its branch — people search for either. */
@@ -465,6 +471,98 @@ function matchesFilter(name: string, query: string): boolean {
   return (
     fuzzyScore(trimmed, name) !== null ||
     (row?.branch ? fuzzyScore(trimmed, row.branch) !== null : false)
+  );
+}
+
+/** Archductors match the sidebar filter on their name. */
+function archductorMatchesFilter(archductor: Archductor, query: string): boolean {
+  const trimmed = query.trim();
+  return !trimmed || fuzzyScore(trimmed, archductor.name) !== null;
+}
+
+function ArchductorRow(props: { archductor: Archductor }) {
+  const selected = () =>
+    nav.activePage() === "archductor" && nav.selectedArchductor() === props.archductor.id;
+  const watching = () => props.archductor.targets.length;
+  const paused = () => props.archductor.watch_paused;
+  const items = () => archductorMenuItems(props.archductor);
+  return (
+    <button
+      class="workspace-row-shell arch-row"
+      classList={{
+        selected: selected(),
+        "arch-row-idle": watching() === 0,
+        "arch-row-paused": paused(),
+      }}
+      data-archductor-id={props.archductor.id}
+      onClick={() => nav.selectArchductor(props.archductor.id)}
+      onContextMenu={(e) => openContextMenu(e, items())}
+      onKeyDown={(e) => {
+        if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+          openContextMenuFromKeyboard(e, items());
+        }
+      }}
+    >
+      <span class="workspace-row-head">
+        <span class="arch-glyph">
+          <Icon name="radar" />
+        </span>
+        <span class="row-name" title={props.archductor.name}>
+          {props.archductor.name}
+        </span>
+        <Show when={archductorNeedsInput(props.archductor)}>
+          <span
+            class="workspace-row-indicator workspace-row-awaiting"
+            title="A monitored chat needs you"
+          >
+            <Icon name="alert" />
+          </span>
+        </Show>
+        <Show when={archductorWorking(props.archductor)}>
+          <span class="workspace-row-live" title="Working">
+            <span class="workspace-row-live-dot" />
+          </span>
+        </Show>
+        <Show
+          when={!paused()}
+          fallback={
+            <span class="arch-watch-count arch-watch-paused" title="Watch updates paused">
+              paused
+            </span>
+          }
+        >
+          <Show
+            when={watching() > 0}
+            fallback={
+              <span class="arch-watch-count" title="Not watching anything">
+                —
+              </span>
+            }
+          >
+            <span class="arch-watch-count" title={`Watching ${watching()}`}>
+              <Icon name="eye" />
+              {watching()}
+            </span>
+          </Show>
+        </Show>
+      </span>
+    </button>
+  );
+}
+
+function ArchductorSection() {
+  const shown = createMemo(() =>
+    archductorsStore.list().filter((archductor) => archductorMatchesFilter(archductor, workspaceFilter())),
+  );
+  return (
+    <div class="arch-section">
+      <Show
+        when={archductorsStore.list().length > 0}
+        fallback={<div class="arch-empty">No Archductors yet</div>}
+      >
+        <For each={shown()}>{(archductor) => <ArchductorRow archductor={archductor} />}</For>
+      </Show>
+    </div>
   );
 }
 
@@ -588,24 +686,13 @@ export default function Sidebar(props: { collapsed: boolean; onToggle: () => voi
         </button>
       </div>
 
-      <div class="projects-header">
-        <span class="title">Workspaces</span>
-        <button
-            class="ui-button-icon"
-            title="Add repository"
-            data-shortcut={keyHint("add-project")}
-            onClick={() => dialogs.open({ kind: "add-project" })}
-          >
-            <Icon name="plus" />
-          </button>
-      </div>
-
       <label class="workspace-search">
         {/* Was a document glyph, which read as "file" rather than "search". */}
         <Icon name="search" class="workspace-search-icon" />
         <input
           value={workspaceFilter()}
-          placeholder="Filter workspaces"
+          placeholder="Filter"
+          aria-label="Filter Archductors and workspaces"
           onInput={(e) => setWorkspaceFilter(e.currentTarget.value)}
         />
         <Show when={workspaceFilter()}>
@@ -618,6 +705,31 @@ export default function Sidebar(props: { collapsed: boolean; onToggle: () => voi
           </button>
         </Show>
       </label>
+
+      <div class="projects-header archductors-header">
+        <span class="title">Archductors</span>
+        <button
+          class="ui-button-icon"
+          title="New Archductor"
+          onClick={() => dialogs.open({ kind: "create-archductor" })}
+        >
+          <Icon name="plus" />
+        </button>
+      </div>
+      <ArchductorSection />
+
+      <div class="projects-header workspaces-header">
+        <span class="title">Workspaces</span>
+        <button
+            class="ui-button-icon"
+            title="Add repository"
+            data-shortcut={keyHint("add-project")}
+            onClick={() => dialogs.open({ kind: "add-project" })}
+          >
+            <Icon name="plus" />
+          </button>
+      </div>
+
 
       <div class="workspace-list">
         <Show

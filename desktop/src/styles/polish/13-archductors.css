@@ -1,0 +1,432 @@
+/* Archductors: the sidebar section, the Archductor page (top bar, monitoring
+ * strip, watch-digest cards) and its two dialogs (create, target picker).
+ *
+ * Imported last, the same position the owner-approved mockups' stylesheet
+ * had (it was appended after the built app's CSS). Colours are theme tokens
+ * only, so dark and light both follow the active theme. Rules are scoped to
+ * `.arch-*` classes; the few that touch shared classes (`.row-name`,
+ * `.modal-body`) do so through an `.arch-*` qualifier. */
+
+/* --- sidebar section --- */
+.arch-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 8px 6px;
+}
+.arch-row .row-name {
+  flex: 1;
+}
+.arch-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--lc-accent);
+  flex: none;
+}
+.arch-glyph .ui-icon {
+  width: 15px;
+  height: 15px;
+}
+.arch-watch-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--lc-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.arch-watch-count .ui-icon {
+  width: 12px;
+  height: 12px;
+}
+.arch-watch-paused {
+  font-style: italic;
+}
+.arch-row-idle .row-name,
+.arch-row-paused .row-name {
+  color: var(--lc-text-muted);
+}
+.arch-row-paused .arch-glyph {
+  color: var(--lc-text-muted);
+}
+.arch-empty {
+  padding: 4px 12px 6px;
+  color: var(--lc-text-muted);
+  font-size: 12px;
+}
+
+/* --- page top bar --- */
+.arch-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lc-text-strong);
+  white-space: nowrap;
+}
+.arch-title .arch-glyph .ui-icon {
+  width: 16px;
+  height: 16px;
+}
+.arch-title-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.arch-kind {
+  color: var(--lc-text-muted);
+  font-weight: 400;
+  font-size: 12px;
+}
+.arch-head-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--lc-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.arch-head-btn:hover {
+  background: var(--lc-hover-soft);
+}
+.arch-head-btn .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+
+/* --- monitoring strip --- */
+.arch-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--lc-border-subtle);
+  min-height: 44px;
+  flex-wrap: wrap;
+}
+.arch-strip-label {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--lc-text-muted);
+  margin-right: 4px;
+}
+.arch-strip-empty {
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}
+.arch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--lc-border);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--lc-text);
+  background: var(--lc-surface);
+  white-space: nowrap;
+}
+.arch-chip .arch-chip-scope {
+  color: var(--lc-text-muted);
+}
+.arch-chip .ui-icon {
+  width: 12px;
+  height: 12px;
+  color: var(--lc-text-muted);
+}
+.arch-chip-add {
+  border-style: dashed;
+  color: var(--lc-text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+.arch-chip-add:hover {
+  color: var(--lc-text);
+  background: var(--lc-hover-soft);
+}
+.arch-chip-state {
+  color: var(--lc-text-muted);
+  font-size: 11px;
+}
+.arch-paused-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  margin-left: auto;
+  border-radius: 999px;
+  background: var(--lc-surface-muted);
+  color: var(--lc-text-muted);
+  font-size: 11px;
+}
+.arch-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--lc-text-muted);
+}
+.arch-dot.ok {
+  background: var(--lc-success);
+}
+.arch-dot.warn {
+  background: var(--lc-warning);
+}
+.arch-dot.bad {
+  background: var(--lc-danger);
+}
+.arch-dot.done {
+  background: transparent;
+  border: 1.5px solid var(--lc-text-muted);
+  width: 6px;
+  height: 6px;
+}
+
+/* --- watch digest card --- */
+.arch-watch-row {
+  display: flex;
+  justify-content: center;
+  margin: 6px 0 14px;
+}
+.arch-watch-card {
+  width: 100%;
+  border: 1px solid var(--lc-border);
+  border-left: 2px solid var(--lc-accent);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: var(--lc-surface-muted);
+}
+.arch-watch-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--lc-text-muted);
+  margin-bottom: 6px;
+}
+.arch-watch-head .ui-icon {
+  width: 13px;
+  height: 13px;
+  color: var(--lc-accent);
+}
+.arch-watch-head b {
+  color: var(--lc-text);
+  font-weight: 600;
+}
+.arch-watch-card ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.arch-watch-card li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--lc-text);
+}
+.arch-watch-card li .muted {
+  color: var(--lc-text-muted);
+}
+.arch-watch-text {
+  font-size: 13px;
+  color: var(--lc-text);
+  white-space: pre-wrap;
+}
+
+/* --- dialogs --- */
+.modal-body.arch-wide {
+  width: 560px;
+  max-width: min(560px, calc(100vw - 32px));
+}
+.arch-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--lc-border);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+.arch-seg button {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  color: var(--lc-text-muted);
+  cursor: pointer;
+}
+.arch-seg button:hover {
+  color: var(--lc-text);
+}
+.arch-seg button.on {
+  background: var(--lc-surface-selected);
+  color: var(--lc-text-strong);
+}
+.arch-mini-targets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* --- target picker --- */
+.arch-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--lc-border);
+  border-radius: 8px;
+  padding: 7px 10px;
+  color: var(--lc-text-muted);
+  font-size: 13px;
+}
+.arch-picker-search .ui-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.arch-picker-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--lc-text);
+  font: inherit;
+  font-size: 13px;
+  padding: 0;
+}
+.arch-picker-search input::placeholder {
+  color: var(--lc-text-muted);
+}
+.arch-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 390px;
+  overflow-y: auto;
+  border: 1px solid var(--lc-border);
+  border-radius: 10px;
+  padding: 6px;
+}
+.arch-picker-empty {
+  padding: 14px 8px;
+  color: var(--lc-text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+.arch-pick-repo {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--lc-text-muted);
+  padding: 8px 8px 4px;
+}
+.arch-pick {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--lc-text);
+  text-align: left;
+  cursor: pointer;
+}
+.arch-pick:hover {
+  background: var(--lc-hover-soft);
+}
+.arch-pick.sub {
+  padding-left: 34px;
+}
+.arch-pick.on {
+  background: var(--lc-hover-soft);
+}
+.arch-pick.implied {
+  cursor: default;
+}
+.arch-pick .ui-icon {
+  width: 14px;
+  height: 14px;
+  color: var(--lc-text-muted);
+  flex: none;
+}
+.arch-pick .grow {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arch-pick .hint {
+  font-size: 11px;
+  color: var(--lc-text-muted);
+  white-space: nowrap;
+}
+.arch-box {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1.5px solid var(--lc-border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.arch-box.on {
+  background: var(--lc-accent);
+  border-color: var(--lc-accent);
+}
+.arch-pick .arch-box.on .ui-icon {
+  width: 11px;
+  height: 11px;
+  color: var(--lc-accent-fg);
+}
+.arch-box.implied {
+  background: transparent;
+  border-color: var(--lc-accent);
+}
+.arch-pick .arch-box.implied .ui-icon {
+  color: var(--lc-accent);
+  width: 11px;
+  height: 11px;
+}
+.arch-box.part::after {
+  content: "";
+  width: 7px;
+  height: 2px;
+  background: var(--lc-accent);
+  border-radius: 1px;
+}
+.arch-picker-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.arch-picker-foot .summary {
+  flex: 1;
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}

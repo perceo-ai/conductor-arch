@@ -811,6 +811,22 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         "review_notes",
         "ALTER TABLE tasks ADD COLUMN review_notes TEXT NOT NULL DEFAULT ''",
     )?;
+    // Archductors. The hidden home repository and workspace their chats live
+    // in are told apart by `kind`; every listing filters on it. The tables
+    // reference `chat_threads` and `workspaces`, so they come after both.
+    ensure_column(
+        conn,
+        "repositories",
+        "kind",
+        "ALTER TABLE repositories ADD COLUMN kind TEXT NOT NULL DEFAULT 'git'",
+    )?;
+    ensure_column(
+        conn,
+        "workspaces",
+        "kind",
+        "ALTER TABLE workspaces ADD COLUMN kind TEXT NOT NULL DEFAULT 'worktree'",
+    )?;
+    conn.execute_batch(crate::archductors::SCHEMA)?;
     // Set when the hidden naming request has been attached to a message for this
     // chat. Asking is a one-shot; inferring it from queue/message state races the
     // in-flight first message.
@@ -958,7 +974,12 @@ fn backfill_workspace_name_discoveries(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn ensure_column(conn: &Connection, table: &str, column: &str, alter_sql: &str) -> Result<()> {
+pub(crate) fn ensure_column(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    alter_sql: &str,
+) -> Result<()> {
     let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
     let names = stmt
         .query_map([], |row| row.get::<_, String>(1))?

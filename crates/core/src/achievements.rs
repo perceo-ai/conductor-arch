@@ -581,10 +581,13 @@ pub fn summarize(
 /// when a human opens the page, and a query against a table an older database
 /// does not have degrades to 0 instead of failing the whole summary.
 const METRIC_QUERIES: &[(&str, &str)] = &[
-    ("workspaces_created", "SELECT COUNT(*) FROM workspaces"),
+    (
+        "workspaces_created",
+        "SELECT COUNT(*) FROM workspaces WHERE kind <> 'archductor_home'",
+    ),
     (
         "workspaces_active",
-        "SELECT COUNT(*) FROM workspaces WHERE status <> 'archived'",
+        "SELECT COUNT(*) FROM workspaces WHERE status <> 'archived' AND kind <> 'archductor_home'",
     ),
     (
         "workspaces_archived",
@@ -594,7 +597,10 @@ const METRIC_QUERIES: &[(&str, &str)] = &[
         "failed_workspaces",
         "SELECT COUNT(*) FROM workspaces WHERE status LIKE '%failed%'",
     ),
-    ("repositories", "SELECT COUNT(*) FROM repositories"),
+    (
+        "repositories",
+        "SELECT COUNT(*) FROM repositories WHERE kind <> 'archductor_home'",
+    ),
     (
         "sessions_started",
         "SELECT COUNT(*) FROM processes WHERE kind = 'session'",

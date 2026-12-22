@@ -378,7 +378,7 @@ public final class ChatStore {
         case .chatThreadRenamed, .inventoryChanged:
             return .threads
         case .sessionSpawnQueued, .sessionScreenUpdated, .summaryUpdated, .taskUpdated,
-             .workspaceRenamed, .backgroundTaskUpdated, .unknown:
+             .workspaceRenamed, .backgroundTaskUpdated, .archductorsChanged, .unknown:
             return nil
         }
     }

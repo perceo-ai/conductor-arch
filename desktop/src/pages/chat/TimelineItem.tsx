@@ -12,6 +12,8 @@ import { ansiToHtml } from "@/lib/ansi";
 import { openableChipPath } from "@/lib/fileChip";
 import { openFileInCenter } from "@/pages/openFileBridge";
 import { TurnForkAction } from "./MessageActions";
+import { WatchCard } from "./WatchCard";
+import { parseWatchDigest } from "@/lib/archductorWatch";
 import {
   formatActionCount,
   formatReasoningText,
@@ -45,7 +47,13 @@ function UserBubble(props: {
   files: readonly string[];
   rowRef?: RowRef;
 }) {
+  // An Archductor's chat receives daemon-posted watch digests as user
+  // messages; they read as a compact card, not as something the person said.
+  const digest = () => parseWatchDigest(stripArchductorMetadata(props.body));
   return (
+    <Show
+      when={digest()}
+      fallback={
     <div class="chat-user-row" ref={props.rowRef} data-row-id={props.id}>
       <div
         class="chat-user-bubble markdown-body"
@@ -62,6 +70,10 @@ function UserBubble(props: {
         })}
       />
     </div>
+      }
+    >
+      {(parsed) => <WatchCard digest={parsed()} id={props.id} rowRef={props.rowRef} />}
+    </Show>
   );
 }
 

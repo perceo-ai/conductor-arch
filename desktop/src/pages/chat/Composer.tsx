@@ -74,6 +74,8 @@ export function Composer(props: {
   // for freshly created chats so existing chats keep their own model choice.
   seedModel?: string;
   onSeeded?: () => void;
+  /** The idle prompt in the input; the plan prompts still take precedence. */
+  placeholder?: string;
 }) {
   // The composer's document. `text()` is its visible form — the same string the
   // composer used to hold directly — so everything downstream of it is
@@ -661,7 +663,7 @@ export function Composer(props: {
                 ? "What should change in the plan?"
                 : planMode()
                   ? "Describe what to plan — the agent researches, then proposes"
-                  : "Ask to make changes, @mention files, run /commands"
+                  : (props.placeholder ?? "Ask to make changes, @mention files, run /commands")
             }
             onInput={(next, caret) => {
               setNodes(next);

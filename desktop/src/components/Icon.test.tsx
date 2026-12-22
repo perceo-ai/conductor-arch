@@ -26,7 +26,8 @@ const NAMES: IconName[] = [
   "file-text", "folder", "git-merge", "git-compare", "git-pull-request",
   "history", "layout-dashboard", "monitor", "panel-left", "panel-right",
   "paperclip", "pencil", "play", "plus", "refresh", "search", "circle-check",
-  "send", "sidebar", "settings", "square", "terminal", "wrench", "x",
+  "send", "sidebar", "settings", "square", "terminal", "wrench", "radar",
+  "eye", "message-circle", "check", "x",
 ];
 
 let dispose: (() => void) | undefined;

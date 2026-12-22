@@ -79,6 +79,8 @@ public enum ArchcarEvent: Sendable {
     case workspaceRenamed(oldName: String, newName: String)
     case chatThreadRenamed(threadID: Int64, title: String)
     case inventoryChanged(scope: String, workspace: String?, repository: String?)
+    /// An Archductor was created, renamed, deleted, retargeted or paused.
+    case archductorsChanged
     case unknown(type: String)
 
     public static let knownTypeNames: Set<String> = [
@@ -87,7 +89,8 @@ public enum ArchcarEvent: Sendable {
         "session_messages_updated", "chat_queue_updated", "chat_plan_updated",
         "session_exited", "session_error", "provider_interaction_requested",
         "provider_interaction_resolved", "background_task_updated", "summary_updated",
-        "task_updated", "workspace_renamed", "chat_thread_renamed", "inventory_changed"
+        "task_updated", "workspace_renamed", "chat_thread_renamed", "inventory_changed",
+        "archductors_changed"
     ]
 }
 
@@ -187,6 +190,8 @@ extension ArchcarEvent: Decodable {
                 scope: try c.decode(String.self, forKey: .scope),
                 workspace: try c.decodeIfPresent(String.self, forKey: .workspace),
                 repository: try c.decodeIfPresent(String.self, forKey: .repository))
+        case "archductors_changed":
+            self = .archductorsChanged
         case let other:
             self = .unknown(type: other)
         }

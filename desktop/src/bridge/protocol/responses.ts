@@ -1,5 +1,6 @@
 // Every response the daemon can send back, as one discriminated union.
 // --- Responses -------------------------------------------------------------
+import type { Archductor } from "./archductors";
 import type { BackgroundTask } from "./background";
 import type { ArchcarMessage, ChatSnapshot, QueuedArchcarInput } from "./chat";
 import type { AgentProviderSummary, AgentSkill, LayoutPresetRecord, SessionKind, SyncAction, SyncPlan, WorkflowRunSummary, WorkspaceGitAction } from "./common";
@@ -142,6 +143,8 @@ export type ArchcarResponse =
   | { type: "settings"; scope: string; toml: string }
   | { type: "achievements"; summary: AchievementsSummary }
   | { type: "attention"; queue: AttentionQueue }
+  | { type: "archductors"; archductors: Archductor[] }
+  | { type: "archductor"; archductor: Archductor }
   | { type: "layout_presets"; presets: LayoutPresetRecord[] }
   | { type: "layout_preset_saved"; preset: LayoutPresetRecord }
   | { type: "repository_branches"; repository: string; branches: string[] }
