@@ -4665,15 +4665,18 @@ impl WorkspaceStore {
     /// summaries, so they have to appear in its patch.
     pub fn unified_diff_against_base(&self, name: &str, path: Option<&Path>) -> Result<String> {
         let workspace = self.get_by_name(name)?;
-        let base_ref = workspace_base_ref(&workspace);
+        // The same base `all_file_change_summaries` lists against, so opening
+        // a listed file shows that file's own change rather than whatever the
+        // base has done since the branch forked.
+        let base_commit = workspace_diff_base_ref(&workspace);
         let mut diff = if let Some(path) = path {
             let path_value = path.to_string_lossy().to_string();
             git_worktree_diff_output(
                 &workspace.path,
-                &["diff", base_ref, "--", path_value.as_str()],
+                &["diff", &base_commit, "--", path_value.as_str()],
             )?
         } else {
-            git_worktree_diff_output(&workspace.path, &["diff", base_ref, "--"])?
+            git_worktree_diff_output(&workspace.path, &["diff", &base_commit, "--"])?
         };
         diff.push_str(&untracked_patch(&workspace.path, path)?);
         Ok(diff)
@@ -4917,20 +4920,23 @@ impl WorkspaceStore {
     /// already committed on the branch, folds an untracked directory into one
     /// entry, and counts Archductor's own `.context/` scaffolding. A badge
     /// reading "1" over a panel reading "No changes" was the result.
+    ///
+    /// Counts the same paths without building the summaries, since those
+    /// read every untracked file's content for line counts this throws away.
     pub fn listed_change_count(&self, name: &str) -> Result<usize> {
-        Ok(self.all_file_change_summaries(name)?.len())
+        let workspace = self.get_by_name(name)?;
+        let base_commit = workspace_diff_base_ref(&workspace);
+        let diff =
+            git_worktree_diff_output(&workspace.path, &["diff", "--numstat", &base_commit, "--"])?;
+        changed_path_count(&workspace.path, &parse_diff_numstat(&diff))
     }
 
     /// Summarizes all current branch, staged, unstaged, and untracked file changes.
     pub fn all_file_change_summaries(&self, name: &str) -> Result<Vec<DiffFileSummary>> {
         let workspace = self.get_by_name(name)?;
-        let base_ref = workspace_base_ref(&workspace);
-        // From where the branch forked, not the base's current tip: once the
-        // base moves on, diffing against its tip lists upstream's own commits
-        // as this branch's changes. Same base `branch_changed_files` and the
-        // +/- stats use, so the list, its count and the PR agree.
-        let base_commit =
-            workspace_merge_base_ref(&workspace, base_ref).unwrap_or_else(|| base_ref.to_owned());
+        // Same base `branch_changed_files` and the +/- stats use, so the
+        // list, its count, its patches and the PR agree.
+        let base_commit = workspace_diff_base_ref(&workspace);
         let diff =
             git_worktree_diff_output(&workspace.path, &["diff", "--numstat", &base_commit, "--"])?;
         file_change_summaries_from_numstat(&workspace.path, parse_diff_numstat(&diff))
@@ -12510,6 +12516,15 @@ fn workspace_base_ref(workspace: &Workspace) -> &str {
     }
 }
 
+/// The base commit everything in the Changes panel diffs against: the
+/// branch's fork point from its base ref, not the base ref's live tip. Once
+/// the base moves on, diffing against its tip would list — or patch — the
+/// base's own later commits as if this branch had written them.
+fn workspace_diff_base_ref(workspace: &Workspace) -> String {
+    let base_ref = workspace_base_ref(workspace);
+    workspace_merge_base_ref(workspace, base_ref).unwrap_or_else(|| base_ref.to_owned())
+}
+
 fn merge_diff_summaries(summaries: Vec<DiffFileSummary>) -> Vec<DiffFileSummary> {
     let mut merged = BTreeMap::<String, DiffFileSummary>::new();
     for summary in summaries {
@@ -12569,6 +12584,31 @@ fn file_change_summaries_from_numstat(
     }
     summaries.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(summaries)
+}
+
+/// How many files [`file_change_summaries_from_numstat`] would list, without
+/// paying its per-untracked-file content reads: every `--numstat` path plus
+/// any untracked path `git status` reports that isn't Archductor's own
+/// scaffolding. Safe on every status refresh because it never opens a
+/// worktree file, only reads `git` output.
+fn changed_path_count(
+    workspace_path: &Path,
+    numstat_summaries: &[DiffFileSummary],
+) -> Result<usize> {
+    let mut paths = numstat_summaries
+        .iter()
+        .map(|summary| summary.path.clone())
+        .collect::<BTreeSet<_>>();
+    let status = git_output(
+        workspace_path,
+        ["status", "--porcelain", "--untracked-files=all"],
+    )?;
+    paths.extend(
+        parse_untracked_status_paths(&status)
+            .into_iter()
+            .filter(|path| !is_conductor_context_path(path)),
+    );
+    Ok(paths.len())
 }
 
 fn apply_diff_file_status(summaries: &mut [DiffFileSummary], output: &str) {
@@ -19982,6 +20022,113 @@ CUSTOM_VALUE = "from-settings"
         assert_eq!(store.checks_summary("berlin").unwrap().changed_files, 0);
     }
 
+    /// Commits `content` to `README.md` on the branch, then advances `main`
+    /// (the registered repo root) with `upstream` in the same file.
+    fn diverge_readme_from_main(
+        workspace: &Workspace,
+        repo_path: &Path,
+        content: &str,
+        upstream: &str,
+    ) {
+        fs::write(workspace.path.join("README.md"), content).unwrap();
+        git_output(&workspace.path, ["add", "README.md"]);
+        commit_staged(&workspace.path, "branch edit");
+        fs::write(repo_path.join("README.md"), upstream).unwrap();
+        git_output(repo_path, ["add", "README.md"]);
+        commit_staged(repo_path, "main moved");
+    }
+
+    #[test]
+    fn base_diff_of_a_listed_file_ignores_later_base_commits() {
+        // The list diffed from the fork point, the patch from main's live
+        // tip: after main moved, opening a listed file showed upstream's
+        // edit mixed into this branch's.
+        let temp = tempfile::tempdir().unwrap();
+        let (store, workspace, repo_path) = demo_store_with_workspace(temp.path());
+        diverge_readme_from_main(
+            &workspace,
+            &repo_path,
+            "branch version\n",
+            "upstream version\n",
+        );
+
+        let listed: Vec<String> = store
+            .all_file_change_summaries("berlin")
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        assert_eq!(listed, vec!["README.md"]);
+
+        let patch = store
+            .unified_diff_against_base("berlin", Some(Path::new("README.md")))
+            .unwrap();
+        assert!(patch.contains("-demo"), "{patch}");
+        assert!(patch.contains("+branch version"), "{patch}");
+        assert!(!patch.contains("upstream version"), "{patch}");
+
+        let whole = store.unified_diff_against_base("berlin", None).unwrap();
+        assert!(!whole.contains("upstream version"), "{whole}");
+    }
+
+    #[test]
+    fn base_diff_of_a_listed_file_is_never_empty_after_base_converges() {
+        // Branch and main made the same edit independently: against main's
+        // tip there is nothing to show, so the panel listed the file and
+        // then opened it to "No diff".
+        let temp = tempfile::tempdir().unwrap();
+        let (store, workspace, repo_path) = demo_store_with_workspace(temp.path());
+        diverge_readme_from_main(&workspace, &repo_path, "converged\n", "converged\n");
+
+        let listed: Vec<String> = store
+            .all_file_change_summaries("berlin")
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        assert_eq!(listed, vec!["README.md"]);
+
+        let patch = store
+            .unified_diff_against_base("berlin", Some(Path::new("README.md")))
+            .unwrap();
+        assert!(patch.contains("-demo"), "{patch}");
+        assert!(patch.contains("+converged"), "{patch}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn changed_file_count_never_reads_untracked_content() {
+        // The count only needs paths; reading every untracked file for line
+        // counts it throws away cost two full reads per status refresh, and
+        // an unreadable file turned `checks`' count into `unwrap_or(0)`.
+        use std::os::unix::fs::PermissionsExt;
+
+        let uid = Command::new("id").arg("-u").output().unwrap();
+        if String::from_utf8_lossy(&uid.stdout).trim() == "0" {
+            eprintln!("skipping: root reads files regardless of permission bits");
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let (store, workspace, _repo) = demo_store_with_workspace(temp.path());
+        fs::write(workspace.path.join("draft.md"), "draft\n").unwrap();
+        let locked = workspace.path.join("locked.txt");
+        fs::write(&locked, "secret\n").unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(
+            fs::File::open(&locked).is_err(),
+            "the fixture must make content reads fail"
+        );
+
+        let count = store.listed_change_count("berlin");
+        let checks_count = store.checks_summary("berlin").map(|s| s.changed_files);
+        let facts_count = store.derive_git_facts("berlin", 1).map(|f| f.changed_files);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o644)).unwrap();
+
+        assert_eq!(count.unwrap(), 2);
+        assert_eq!(checks_count.unwrap(), 2);
+        assert_eq!(facts_count.unwrap(), 2);
+    }
+
     fn demo_store_with_workspace(temp: &Path) -> (WorkspaceStore, Workspace, PathBuf) {
         let repo_path = init_repo(temp.join("demo"));
         let db_path = temp.join("state.db");
@@ -25404,6 +25551,11 @@ general = "Keep changes focused."
             .args(["checkout", "main"])
             .status()
             .unwrap();
+        // On main after develop forked: inside this branch's history when its
+        // base is main, a change since the fork point when its base is develop.
+        fs::write(repo_path.join("main-only.txt"), "main only\n").unwrap();
+        git_output(&repo_path, ["add", "main-only.txt"]);
+        commit_staged(&repo_path, "main only");
         let db_path = temp.path().join("state.db");
 
         RepositoryStore::open(&db_path)
@@ -25454,15 +25606,21 @@ general = "Keep changes focused."
             .unified_diff_against_base("berlin", Some(Path::new("README.md")))
             .unwrap();
         assert!(main_diff.contains("-demo"));
+        assert!(!store
+            .unified_diff_against_base("berlin", None)
+            .unwrap()
+            .contains("main only"));
 
         let updated = store.set_workspace_base_ref("berlin", "develop").unwrap();
         assert_eq!(updated.base_ref, "develop");
-        let develop_diff = store
-            .unified_diff_against_base("berlin", Some(Path::new("README.md")))
-            .unwrap();
+        let develop_diff = store.unified_diff_against_base("berlin", None).unwrap();
 
-        assert!(develop_diff.contains("-develop"));
-        assert!(!develop_diff.contains("-demo"));
+        // Diffed from where the branch forked from develop, so main's commit
+        // since then is now a change, and develop's own later README edit is
+        // not one: this branch never wrote it.
+        assert!(develop_diff.contains("+main only"), "{develop_diff}");
+        assert!(develop_diff.contains("-demo"), "{develop_diff}");
+        assert!(!develop_diff.contains("develop"), "{develop_diff}");
         assert_eq!(
             store
                 .workspace_timeline("berlin", Some("base_ref.updated"))
