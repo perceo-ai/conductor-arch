@@ -102,6 +102,27 @@ pub fn raise_nofile_limit() -> FdLimitOutcome {
     FdLimitOutcome::Unchanged { soft: None }
 }
 
+/// The first thing every archcar daemon entrypoint does (the `archcar` binary
+/// and `archductor --archcar-serve`, which clients launch by default), before
+/// it opens anything. A refusal goes to stderr, the service log, since no
+/// logger exists yet; the outcome is returned for an entrypoint that logs it
+/// once its logger is up.
+pub fn raise_for_daemon() -> FdLimitOutcome {
+    let outcome = raise_nofile_limit();
+    if let FdLimitOutcome::Failed { soft } = outcome {
+        eprintln!("{}", failed_message(soft));
+    }
+    outcome
+}
+
+/// What a daemon says when it could not raise its limit.
+pub fn failed_message(soft: Option<u64>) -> String {
+    format!(
+        "archcar could not raise its open-file soft limit (still {soft:?}); \
+         agent spawns may fail with \"Too many open files\""
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
