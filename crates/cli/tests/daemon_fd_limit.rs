@@ -7,9 +7,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Each non-test `ArchcarServer::bind(` in the workspace sits in a function
-/// that called `fd_limit::raise_for_daemon()` first, so a daemon entrypoint
-/// added later cannot skip it unnoticed.
+/// Every `ArchcarServer::bind(` under `crates/*/src` sits in a function that
+/// called `fd_limit::raise_for_daemon()` first, so a daemon entrypoint added
+/// later cannot skip it unnoticed. None sits inside a `#[cfg(test)]` module
+/// today; one added there is flagged too rather than silently skipped.
 #[test]
 fn every_daemon_entrypoint_raises_the_open_file_limit_before_binding() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -21,8 +22,11 @@ fn every_daemon_entrypoint_raises_the_open_file_limit_before_binding() {
     let mut missing = Vec::new();
     for source in sources {
         let text = fs::read_to_string(&source).unwrap();
-        // Test modules sit at the end of a file; they bind servers freely.
-        let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+        // Test modules do NOT reliably sit at the end of a file (archcar's own
+        // server.rs has one 41% in), so scan the whole text. No
+        // ArchcarServer::bind( sits in a test module under crates/*/src today;
+        // one added later fails here loudly instead of going unchecked.
+        let code = text.as_str();
         for (at, _) in code.match_indices("ArchcarServer::bind(") {
             let function = code[..at].rfind("fn ").unwrap_or(0);
             let name = code[function..].split('(').next().unwrap_or_default();
