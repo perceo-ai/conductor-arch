@@ -111,13 +111,13 @@ mod tests {
         }
     }
 
-    fn pull_request(state: PullRequestState) -> Option<PullRequest> {
-        Some(PullRequest {
+    fn pull_request(state: PullRequestState) -> PullRequest {
+        PullRequest {
             number: 7,
             state,
             checks: CheckVerdict::Passed,
             counts: None,
-        })
+        }
     }
 
     const AGENT: Option<Activity> = Some(Activity {
@@ -133,7 +133,7 @@ mod tests {
     /// and the History state all come from the stage in the last column.
     #[test]
     fn every_workspace_state_maps_to_one_stage() {
-        let open = pull_request(PullRequestState::Open);
+        let open = Some(pull_request(PullRequestState::Open));
         let table: Vec<(&str, WorkspaceFacts, Option<Stage>)> = vec![
             ("nothing going on", facts(), Some(Stage::Ready)),
             (
@@ -181,7 +181,7 @@ mod tests {
             (
                 "a merged pull request is no longer in review",
                 WorkspaceFacts {
-                    pull_request: pull_request(PullRequestState::Merged),
+                    pull_request: Some(pull_request(PullRequestState::Merged)),
                     ..facts()
                 },
                 Some(Stage::Ready),
@@ -189,7 +189,7 @@ mod tests {
             (
                 "a closed pull request with an agent at work",
                 WorkspaceFacts {
-                    pull_request: pull_request(PullRequestState::Closed),
+                    pull_request: Some(pull_request(PullRequestState::Closed)),
                     activity: AGENT,
                     ..facts()
                 },
