@@ -4,25 +4,29 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::rc::Rc;
 
 use rune::{El, GrowthSpec, ScrollPos, ScrollSpec, Tx, col};
 use rune_kit::{Button, ButtonVariant};
 
 use super::super::chat_tabs::fork;
 use super::state::Chat;
-use super::{estimate, frame, keys, loader, rows};
+use super::rows::{self, Ctx, transcript};
+use super::{estimate, find, frame, keys, loader, prompts};
 use crate::state::AppState;
 use crate::strings::chat as copy;
-use crate::theme::{Theme, size, space};
+use crate::theme::{size, space};
 use crate::ui::Ui;
 
 fn chat(app: &AppState, thread_id: i64) -> Option<&Chat> {
     app.screens.workspace.chat.chat(thread_id)
 }
 
-/// The viewport: "Show earlier messages", the rows, then the loader.
+/// The viewport: "Show earlier messages", the rows, a plan waiting for
+/// approval, then the loader. `approve_keys` is the shortcut that approves
+/// a plan.
 #[must_use]
-pub fn view(ui: &Ui, chat: &Chat) -> El {
+pub fn view(ui: &Ui, chat: &Chat, approve_keys: Option<&str>) -> El {
     let thread_id = chat.thread_id;
     let mut column = col()
         .w_full()
@@ -32,7 +36,8 @@ pub fn view(ui: &Ui, chat: &Chat) -> El {
     if chat.withheld > 0 {
         column = column.child(show_earlier(ui, chat));
     }
-    column = column.child(rows(&ui.theme, chat));
+    column = column.child(self::rows(ui, chat));
+    column = column.children(prompts::plan_card(ui, chat, approve_keys));
     if let Some(loader) = loader::view(&ui.theme, chat.generation(), chat.slow_start) {
         column = column.child(loader);
     }
@@ -66,13 +71,16 @@ fn show_earlier(ui: &Ui, chat: &Chat) -> El {
         .child(button)
 }
 
-fn rows(theme: &Theme, chat: &Chat) -> El {
-    // The row builder outlives this frame's `Ui`, so it keeps its own copy.
-    let theme = *theme;
+fn rows(ui: &Ui, chat: &Chat) -> El {
+    // The row builder outlives this frame's `Ui`, so it keeps its own
+    // theme and kit.
+    let theme = ui.theme;
+    let kit = Rc::new(theme.kit());
     let thread_id = chat.thread_id;
-    col()
+    let list = col()
         .key(keys::rows(thread_id))
         .w_full()
+        .selection_group(true)
         .growth(GrowthSpec::default())
         .virtual_rows(
             chat.len(),
@@ -91,7 +99,16 @@ fn rows(theme: &Theme, chat: &Chat) -> El {
                     return rune::el();
                 };
                 let previous = index.checked_sub(1).and_then(|above| chat.row(above));
-                let drawn = rows::view(&theme, this, previous, chat.session.as_ref());
+                let ctx = Ctx { theme: &theme, kit: &kit, chat };
+                let drawn = rows::view(ctx, this, previous);
+                // WP-13: the match find in chat is on, or the one it left.
+                let drawn = if chat.find.is_current(&this.id) {
+                    find::mark(&theme, drawn)
+                } else if chat.find.is_landing(&this.id) {
+                    find::landing(drawn)
+                } else {
+                    drawn
+                };
                 // WP-12: the fork actions under the answer that ends a turn.
                 fork::attach(&theme, chat, index, drawn)
             },
@@ -105,5 +122,11 @@ fn rows(theme: &Theme, chat: &Chat) -> El {
         })
         .on_visible_rows(move |app: &mut AppState, visible: Range<usize>| {
             frame::visible_rows(app, thread_id, &visible)
-        })
+        });
+    match chat.cards.transcript() {
+        Some(texts) => list.virtual_document_copy(chat.keys_version, move |range| {
+            transcript::copied(&texts, range)
+        }),
+        None => list,
+    }
 }

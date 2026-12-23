@@ -34,3 +34,31 @@ pub const RAIL_PREVIEW_CHARS: usize = 140;
 
 /// How much of a row a screen reader hears before the row's own text.
 pub const ROW_LABEL_CHARS: usize = 80;
+
+/// Pictures up to this many bytes load as soon as their row is on screen;
+/// larger ones wait to be asked for.
+pub const IMAGE_AUTO_LOAD_BYTES: usize = 2 * 1024 * 1024;
+
+/// How often, in seconds, a picture that is still decoding is looked at
+/// again.
+pub const IMAGE_POLL: f64 = 0.05;
+
+/// A copy that spans more rows than this takes each row's source text and
+/// not the text as drawn, so the rows between need not be built.
+pub const COPY_FROM_SOURCE_ROWS: usize = 200;
+
+/// After a question or permission prompt takes keyboard focus, its
+/// shortcut keys are ignored for this many seconds. A key already on its
+/// way to whatever had focus must not answer a prompt nobody has read.
+pub const PROMPT_KEY_GRACE: f32 = 0.4;
+
+/// How long the find bar waits after a keystroke before it searches.
+pub const FIND_DEBOUNCE: f32 = 0.15;
+
+/// While the find bar is open and the chat is changing, the whole history
+/// is read again at most this often, in seconds.
+pub const FIND_RESCAN: f32 = 1.0;
+
+/// How many rows older than a match are asked for along with it, so the
+/// match is not the very first row on screen.
+pub const FIND_MARGIN: usize = 20;

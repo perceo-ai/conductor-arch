@@ -22,7 +22,8 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 archductor-core = { path = "../core" }
-# Pasted images and files travel to the daemon as base64 (WP-11 composer).
+# Pasted images and files travel to the daemon as base64 (WP-11 composer),
+# and pictures in a chat arrive as it (`screens::workspace::chat::cards`).
 base64 = "0.23"
 # Rune is pre-release: every Rune crate is pinned to the same `dev` rev.
 # Bump them together (docs/rune/ARCHITECTURE.md, "Bumping Rune").

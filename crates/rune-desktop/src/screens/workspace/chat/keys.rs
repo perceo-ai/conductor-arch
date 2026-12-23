@@ -31,3 +31,63 @@ pub fn rail(thread_id: i64) -> String {
 pub fn rail_tick(thread_id: i64, mark: usize) -> String {
     format!("chat-rail-{thread_id}-tick-{mark}")
 }
+
+/// A row's text, by row id.
+#[must_use]
+pub fn prose(id: &str) -> String {
+    format!("{}-text", row(id))
+}
+
+/// The button that opens and closes a card.
+#[must_use]
+pub fn card_toggle(id: &str) -> String {
+    format!("{}-toggle", row(id))
+}
+
+/// What an open card shows.
+#[must_use]
+pub fn card_body(id: &str) -> String {
+    format!("{}-body", row(id))
+}
+
+/// "Show earlier actions" in a subagent's card.
+#[must_use]
+pub fn earlier_actions(id: &str) -> String {
+    format!("{}-earlier", row(id))
+}
+
+/// One picture of a row.
+#[must_use]
+pub fn picture(id: &str, index: usize) -> String {
+    format!("{}-picture-{index}", row(id))
+}
+
+/// The banner holding a permission or a question.
+#[must_use]
+pub fn prompt(thread_id: i64) -> String {
+    format!("chat-prompt-{thread_id}")
+}
+
+/// The field for the reader's own answer to a question.
+#[must_use]
+pub fn prompt_other(thread_id: i64) -> String {
+    format!("chat-prompt-{thread_id}-other")
+}
+
+/// The card holding a plan that waits for approval.
+#[must_use]
+pub fn plan(thread_id: i64) -> String {
+    format!("chat-plan-{thread_id}")
+}
+
+/// The find bar of a chat.
+#[must_use]
+pub fn find(thread_id: i64) -> String {
+    format!("chat-find-{thread_id}")
+}
+
+/// The find bar's search field.
+#[must_use]
+pub fn find_input(thread_id: i64) -> String {
+    format!("chat-find-{thread_id}-input")
+}

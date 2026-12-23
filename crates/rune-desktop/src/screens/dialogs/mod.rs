@@ -18,9 +18,9 @@
 mod add_repository;
 mod agents;
 mod background_task;
-mod form;
+pub mod form;
 mod new_workspace;
-mod picker;
+pub mod picker;
 mod workspace_actions;
 
 #[cfg(test)]
@@ -38,7 +38,7 @@ use crate::ui::overlay::{self, Msg as Overlay};
 use crate::ui::toast::Toast;
 use crate::update;
 
-pub use agents::Agents;
+pub use agents::{Agents, load as load_agents};
 pub use form::Submit;
 
 /// A dialog to open, with what it is about.

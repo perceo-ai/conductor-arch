@@ -7,8 +7,6 @@
 
 #[macro_use]
 mod registry;
-#[macro_use]
-pub mod placeholder;
 
 use archductor_core::archcar::protocol::ArchcarEvent;
 use rune::{Cx, El, Tx};

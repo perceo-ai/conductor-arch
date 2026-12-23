@@ -53,6 +53,7 @@ use crate::ui::Ui;
 
 pub use fetch::Fetch;
 use review::is_showing;
+pub use chats::summary as chat_summary;
 pub use state::{ChatSummary, Chats, DropZone, PaneMenu, Restore, State};
 pub use update::{Msg, update};
 
@@ -132,6 +133,9 @@ impl Screen for Registration {
         {
             return true;
         }
+        if chat::can_run(app, chats::focused(app), command) {
+            return true;
+        }
         let Some(workspace) = app.nav.workspace() else {
             return false;
         };
@@ -148,6 +152,7 @@ impl Screen for Registration {
         workbench::commands::run(app, command);
         file_hooks::run_command(app, command);
         chat_tabs::run_command(app, command);
+        chat::run_command(app, chats::focused(app), command, tx);
         composer::run_command(app, command, tx);
         let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
             return;
@@ -162,7 +167,8 @@ impl Screen for Registration {
     }
 
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
-        chat::showing(app, &chats::on_screen(app));
+        // The Archductor page shows a chat too, through the same timeline.
+        chat::showing(app, &chats::drawn(app));
         composer::showing(app);
         let chat = chat::on_tick(app, now, tx);
         let chat = chat_tabs::on_tick(app, tx) || chat;
