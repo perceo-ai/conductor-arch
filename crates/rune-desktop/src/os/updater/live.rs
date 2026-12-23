@@ -50,6 +50,9 @@ pub struct Live {
     /// A failure is classified once, when it appears, and kept.
     failure: Option<(String, FailureKind)>,
     install: Option<Ticket>,
+    log: Log,
+    /// The stale feed of this check has been written to the log.
+    stale_noted: bool,
 }
 
 impl Live {
@@ -84,6 +87,8 @@ impl Live {
             step: None,
             failure: None,
             install: None,
+            log: log.clone(),
+            stale_noted: false,
         })
     }
 
@@ -136,6 +141,7 @@ impl Live {
         if !matches!(view, View::Error(_)) {
             self.failure = None;
         }
+        self.note_stale_feed(&view);
 
         let leave = self.service.take_handoff_quit().then(|| {
             if self.service.relaunches() {
@@ -158,6 +164,27 @@ impl Live {
             ),
         };
         (status, leave)
+    }
+
+    /// The updater answers a feed numbered below one it has accepted by
+    /// offering nothing, which is right: a server may hand out an old copy
+    /// of the feed for a while, and that is not worth a person's attention.
+    /// It is worth a line in the log, since it is also what replaying an old
+    /// release looks like.
+    fn note_stale_feed(&mut self, view: &View) {
+        match view {
+            View::Checking => self.stale_noted = false,
+            View::UpToDate if !self.stale_noted => {
+                if self.evidence.observed(Phase::Check, None).sequence_behind {
+                    self.stale_noted = true;
+                    self.log.write(
+                        Category::App,
+                        "updates: ignored a feed numbered below one already accepted",
+                    );
+                }
+            }
+            _ => {}
+        }
     }
 
     fn status(&mut self, view: View, progress: Option<Progress>) -> Status {

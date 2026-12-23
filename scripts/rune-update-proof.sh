@@ -11,7 +11,7 @@
 #   wrong-team        macOS: an app signed by someone else is refused
 #   install           the older version installs the newer one and starts it,
 #                     and the background service it started is still running
-#   older             a feed numbered below the one just accepted is refused
+#   older             a feed numbered below the one just accepted is ignored
 #
 # It never touches the published feed or the release key: the feed address
 # and the key are compiled into the two builds it makes, and those builds are
@@ -356,10 +356,17 @@ older_case() {
     [[ "$(grep -Fc "started $new" "$(app_log "$dir")")" -gt "$starts" ]] && break
     sleep 1
   done
-  if wait_for_log "$dir" "update refused (Older)" 180; then
-    report older ok "a feed numbered below the accepted one was refused"
+  # Ignored, not shouted about: a server can hand out a stale feed.
+  if wait_for_log "$dir" "ignored a feed numbered below one already accepted" 180; then
+    sleep 5
+    if grep -Fq "$newer" "$(app_log "$dir")"; then
+      report older FAILED "the app took up $newer from the older feed"
+      show_log install
+    else
+      report older ok "a feed numbered below the accepted one was ignored"
+    fi
   else
-    report older FAILED "the app never refused the older feed"
+    report older FAILED "the app never said it ignored the older feed"
     show_log install
   fi
   stop_everything

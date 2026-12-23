@@ -16,8 +16,10 @@ it. Work package WP-29; the plan it came from is in `PARITY.md`.
 - Settings > Advanced > App updates always shows where things stand and is
   the way back to an update whose toast was closed.
 - An update that fails a check is never installed and is said out loud,
-  once, with what to do: not signed by Archductor, damaged in transit, or
-  older than a release this copy has already seen.
+  once, with what to do: not signed by Archductor, or damaged in transit.
+- A feed older than one this copy has already accepted is ignored and
+  noted in the log. A server can hand out a stale copy for a while, and
+  that is not worth interrupting anyone for.
 - A copy that cannot replace itself (a Debian package; an app in a folder
   it may not write to) is offered "Download" instead of a restart.
 - A build from source does not update. Settings says so and still reports
@@ -101,7 +103,8 @@ macOS, Linux and Windows, builds the real app at two versions against a feed
 served on the machine and signed with a key made for the run. It checks that
 the older version installs the newer and starts it with the background
 service still running, and that a feed signed with another key, a changed
-download, an app from another team (macOS) and an older feed are refused.
+download and an app from another team (macOS) are refused, and that an
+older feed is ignored.
 It never uses the release key or a published feed. The test feed and key are
 compiled into the two throwaway builds.
 
