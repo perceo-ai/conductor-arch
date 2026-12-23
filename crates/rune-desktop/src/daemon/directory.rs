@@ -66,6 +66,13 @@ pub trait Directory: Send + Sync {
     /// [`DaemonError::UnknownMachine`] for an id that is not saved.
     fn forget(&self, id: &str) -> Result<(), DaemonError>;
 
+    /// Give a saved machine another name.
+    ///
+    /// # Errors
+    /// [`DaemonError::Invalid`] for a blank name and
+    /// [`DaemonError::UnknownMachine`] for an id that is not saved.
+    fn rename(&self, id: &str, name: &str) -> Result<(), DaemonError>;
+
     /// Machines on the person's Tailscale network that run Archductor.
     /// Empty when there is no Tailscale here: that is the usual case, not a
     /// failure.

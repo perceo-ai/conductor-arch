@@ -55,6 +55,13 @@ impl Presets {
     }
 
     fn answer(&self, request: &ArchcarRequest) -> Option<ArchcarResponse> {
+        // The terminal dock in the Terminal panel asks its own questions.
+        self.layouts(request).or_else(|| terminal::answer(request, terminal::SCREEN))
+    }
+
+    /// The answers about presets alone, for another package's fake daemon
+    /// that wants layout changes kept.
+    pub fn layouts(&self, request: &ArchcarRequest) -> Option<ArchcarResponse> {
         match request {
             ArchcarRequest::ListLayoutPresets => Some(ArchcarResponse::LayoutPresets { presets: self.saved() }),
             ArchcarRequest::SaveLayoutPreset { preset } => {
@@ -81,8 +88,7 @@ impl Presets {
                     .unwrap_or_default();
                 Some(ArchcarResponse::Settings { scope: repository.clone(), toml })
             }
-            // The terminal dock in the Terminal panel asks its own questions.
-            other => terminal::answer(other, terminal::SCREEN),
+            _ => None,
         }
     }
 
