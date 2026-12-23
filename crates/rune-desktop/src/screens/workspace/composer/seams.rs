@@ -18,12 +18,17 @@ use crate::update::save_prefs;
 /// another agent's model opens a new chat run by that agent, on that
 /// model, and shows it.
 pub fn open_chat_with(app: &mut AppState, from: &Target, agent: SessionKind, model: Option<String>) {
+    // An Archductor has one chat, run by the agent it was made with.
+    let Some(workspace) = from.workspace_id else {
+        crate::screens::archductor::agent_is_fixed(app, from.thread_id);
+        return;
+    };
     let request = ArchcarRequest::CreateChatThread {
         workspace: from.workspace.clone(),
         provider: agent.as_str().to_owned(),
         title: String::new(),
     };
-    let (workspace, origin) = (from.workspace_id, from.thread_id);
+    let origin = from.thread_id;
     app.daemon.request(request, move |app, response| {
         let created = response.and_then(|response| {
             expect_response!(response, ArchcarResponse::ChatThreadCreated { thread } => thread.id)

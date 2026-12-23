@@ -247,7 +247,7 @@ fn restart(app: &mut AppState, thread_id: i64) {
 /// Which composers are on screen, once a frame: a chat that just came on
 /// screen reads what its composer shows.
 pub fn showing(app: &mut AppState) {
-    let on_screen = chats::on_screen(app);
+    let on_screen = chats::drawn(app);
     if app.screens.workspace.composer.on_screen == on_screen {
         return;
     }
@@ -293,9 +293,11 @@ pub fn on_resync(app: &mut AppState) {
     }
 }
 
-/// The chat of the pane with focus.
+/// The chat of the pane with focus, or the one chat of the Archductor page.
 fn focused_chat(app: &AppState) -> Option<i64> {
-    let workspace = app.nav.workspace()?;
+    let Some(workspace) = app.nav.workspace() else {
+        return crate::screens::archductor::chat_on_screen(app);
+    };
     let facts = app.inventory.workspace(workspace)?;
     let lists = &app.screens.workspace.chats;
     chats::selected(app, lists.get(&facts.id)?, facts.id).map(|chat| chat.id.0)
