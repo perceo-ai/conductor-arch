@@ -17,6 +17,7 @@ pub mod scratch;
 mod snapshot;
 mod token_sheet;
 mod tree;
+mod windows;
 
 pub use crate::daemon::fake::{FakeDaemon, FakeInventory};
 pub use harness::{Harness, HarnessBuilder};

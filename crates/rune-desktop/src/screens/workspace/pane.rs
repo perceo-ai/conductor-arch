@@ -1,6 +1,6 @@
 //! One pane: a bar naming the workspace, and the workbench under it.
 
-use rune::{El, Tx, col, icon, row};
+use rune::{Cx, El, Tx, col, icon, row};
 use rune_kit::{Menu, MenuItem};
 
 use super::model::Pane;
@@ -20,7 +20,13 @@ fn send(msg: Msg) -> impl Fn(&mut AppState) + 'static {
 
 /// `zones` is the layer of drop targets to draw over the pane while a
 /// workspace is being dragged.
-pub fn view(app: &AppState, ui: &mut Ui, pane: &Pane<'_>, zones: Option<El>) -> El {
+pub fn view(
+    app: &AppState,
+    cx: &mut Cx<AppState>,
+    ui: &mut Ui,
+    pane: &Pane<'_>,
+    zones: Option<El>,
+) -> El {
     let index = pane.index;
     let title = text::workspace_title(&pane.facts.name);
     let direction = super::update::layout(app).direction;
@@ -38,7 +44,7 @@ pub fn view(app: &AppState, ui: &mut Ui, pane: &Pane<'_>, zones: Option<El>) -> 
         .min_h(0.0)
         .border_sides(sides, edge)
         .child(bar)
-        .child(workbench::view(app, ui, pane).grow(1.0).min_h(0.0));
+        .child(workbench::view(app, cx, ui, pane).grow(1.0).min_h(0.0));
     let body = match zones {
         Some(zones) => body.child(zones),
         None => body,
@@ -89,7 +95,10 @@ fn bar(app: &AppState, ui: &mut Ui, pane: &Pane<'_>, title: &str, direction: Spl
         .child(branch)
         .child(row().grow(1.0));
     // Only the pane with focus has a workbench to lay out.
-    let layout_menu = pane.focused.then(|| workbench::layout_menu(ui, pane)).flatten();
+    let layout_menu = pane
+        .focused
+        .then(|| workbench::layout_menu(app, ui, pane))
+        .flatten();
     let bar = match layout_menu {
         Some(menu) => bar.child(menu),
         None => bar,

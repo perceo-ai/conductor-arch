@@ -41,6 +41,7 @@ pub struct Dialog {
     description: Option<String>,
     width: DialogWidth,
     opener: Option<String>,
+    scrollable: bool,
     body: Vec<El>,
     footer: Vec<El>,
 }
@@ -54,6 +55,7 @@ impl Dialog {
             description: None,
             width: DialogWidth::Regular,
             opener: None,
+            scrollable: false,
             body: Vec::new(),
             footer: Vec::new(),
         }
@@ -77,6 +79,14 @@ impl Dialog {
     #[must_use]
     pub fn opener(mut self, key: &str) -> Self {
         self.opener = Some(key.to_owned());
+        self
+    }
+
+    /// Let the body scroll when it is taller than the window allows. The
+    /// title and the buttons stay where they are.
+    #[must_use]
+    pub const fn scrollable(mut self) -> Self {
+        self.scrollable = true;
         self
     }
 
@@ -104,6 +114,7 @@ impl Dialog {
             .modal(true)
             .width(self.width.points())
             .fit()
+            .body_scrollable(self.scrollable)
             // Our own close button: the kit's is smaller than a comfortable
             // target.
             .close_button(false)

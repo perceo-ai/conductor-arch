@@ -10,6 +10,7 @@
 //! - [`DaemonError`] is every way a call fails, typed.
 //! - [`machines`] is the saved machines and the selection the CLI shares.
 //! - [`inventory`] reads the lists the sidebar and most screens show.
+//! - [`layouts`] reads and writes layout presets.
 //! - [`events`] keeps the live event subscription open.
 //! - [`limits`] holds every timeout and size limit.
 //!
@@ -25,6 +26,7 @@ pub mod fake;
 mod handle;
 mod identity;
 pub mod inventory;
+pub mod layouts;
 pub mod limits;
 pub mod live;
 pub mod machines;
