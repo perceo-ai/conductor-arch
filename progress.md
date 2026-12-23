@@ -1,5 +1,40 @@
 # Progress
 
+## Rune Pull Request Strip and Checks Panel, WP-17 (2026-12-22)
+
+- WP-17 of the Rune rewrite: the workspace screen in `crates/rune-desktop` now
+  draws the pull request strip (state, number, check tally, and the one next
+  action), the Checks panel (review decision, pull request checks, workflow
+  runs) and the review button.
+- The buttons ask the agent in the workspace's chat; they do not run git. The
+  workspace screen runs WP-04's "Open pull request" and "Start review"
+  commands; merge, push, create and refresh stay WP-04's direct commands.
+- One checks summary per workspace is shared by the strip and the panel. It is
+  re-read on git and inventory events, every 10 seconds while a script runs and
+  every 60 otherwise, and only for the workspace on screen.
+- Stand-ins until their packages land: the workspace layout (WP-08/WP-10),
+  which chat is selected (WP-12), the default agent for a new chat (WP-11).
+  See `screens/workspace/pull_request/seams.rs`.
+- Nothing user-visible moved outside the Rune app: the Electron app in
+  `desktop/` is unchanged, and no daemon or CLI behaviour changed.
+## Rune Settings Shell, WP-24 (2026-12-22)
+
+- WP-24 of the Rune rewrite: the settings screen in `crates/rune-desktop` has
+  its section list, a search that finds rows and jumps to them, and three
+  built sections. General: default agent and model, the two sound switches,
+  shortcut rows that record keys. Repository behavior: the seventeen rows
+  over the daemon's layered TOML, with where each value comes from, a clear
+  button per row, prompt packs, and Save. Advanced: update check and the
+  recovery check.
+- Settings TOML is edited with `toml_edit` (`settings::SettingsSource`), so a
+  save changes only the edited keys and keeps comments and unknown keys.
+- Shortcut rows are drawn from `commands::COMMANDS` and rebind through
+  `commands::keymap`. Stand-in until its package lands: the update check
+  asks the daemon for the latest version; installing is WP-29. Appearance,
+  Machines, Agents and Usage are empty hosts for WP-25, WP-26 and WP-27.
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged,
+  and no daemon or CLI behavior changed.
+
 ## Rune Workspace Panes, WP-07 (2026-12-22)
 
 - The Rune app's workspace screen now has panes: one or two workspaces, split

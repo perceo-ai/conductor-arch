@@ -13,7 +13,7 @@ use rune::{El, col, icon, row};
 
 use super::chat as timeline;
 use super::model::{ChatLine, Pane};
-use super::terminal;
+use super::{pull_request, terminal};
 use crate::state::AppState;
 use crate::strings::workspace as copy;
 use crate::theme::{size, space, typography};
@@ -58,8 +58,12 @@ pub fn view(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
     let body = col().min_w(0.0);
     let body = match Extent::of(pane) {
         // The terminal dock is the one part of the workbench that is real.
+        // The pull request strip, the Checks panel (WP-17) and the terminal
+        // dock are the parts of the workbench that are real. The panel sits
+        // where WP-08's tabs will hold it.
         Extent::Full => body
-            .child(panels.child(self::panels(ui).key(format!("pane-panels-{id}"))))
+            .children(pull_request::strip::view(app, ui, &pane.facts.name))
+            .child(panels.child(checks(app, ui, pane).key(format!("pane-panels-{id}"))))
             .child(terminal::view(app, ui, &pane.facts.name)),
         Extent::ChatOnly => body.child(panels),
     };
@@ -97,13 +101,12 @@ fn chat(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
         .child(ui::label(detail, typography::SMALL, theme.text.label).wrap())
 }
 
-fn panels(ui: &Ui) -> El {
+fn checks(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
     let theme = &ui.theme;
     col()
         .w(size::PANE_PANELS)
-        .center()
-        .padding(space::XL)
+        .min_h(0.0)
         .fill(theme.surface.panel.into())
         .border_sides([0.0, 0.0, 0.0, size::BORDER], theme.border.hairline.into())
-        .child(ui::label(copy::PANELS_STAND_IN, typography::SMALL, theme.text.label).wrap())
+        .child(pull_request::checks_panel::view(app, ui, &pane.facts.name))
 }

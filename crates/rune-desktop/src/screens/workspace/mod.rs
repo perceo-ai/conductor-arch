@@ -17,6 +17,7 @@ mod model;
 mod open_in;
 mod pane;
 pub mod panes;
+pub mod pull_request;
 mod state;
 pub mod terminal;
 mod update;
@@ -29,6 +30,7 @@ mod tests;
 use archductor_core::archcar::protocol::ArchcarEvent;
 use rune::{Cx, El, Tx};
 
+use crate::commands::CommandId;
 use crate::domain::text;
 use crate::screens::Screen;
 use crate::state::{AppState, Route};
@@ -60,6 +62,7 @@ impl Screen for Registration {
     fn on_enter(app: &mut AppState) {
         update::enter(app);
         if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
+            pull_request::update(app, pull_request::Msg::Show(workspace.clone()));
             terminal::update(app, terminal::Msg::Show { workspace });
         }
     }
@@ -67,6 +70,7 @@ impl Screen for Registration {
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         update::on_daemon_event(app, event);
         chat::on_daemon_event(app, event);
+        pull_request::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
     }
 
@@ -77,13 +81,41 @@ impl Screen for Registration {
     fn on_resync(app: &mut AppState) {
         chats::reload(app);
         chat::on_resync(app);
+        pull_request::on_resync(app);
         terminal::on_resync(app);
+    }
+
+    fn can_run(app: &AppState, command: CommandId) -> bool {
+        let Some(workspace) = app.nav.workspace() else {
+            return false;
+        };
+        match command {
+            CommandId::OpenPullRequest => {
+                pull_request::model::pull_request_url(app, workspace).is_some()
+            }
+            CommandId::StartReview => app.inventory.workspace(workspace).is_some(),
+            _ => false,
+        }
+    }
+
+    fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
+        let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
+            return;
+        };
+        match command {
+            CommandId::OpenPullRequest => pull_request::open_in_browser(app, tx, &workspace),
+            CommandId::StartReview => {
+                pull_request::update(app, pull_request::Msg::Review(workspace));
+            }
+            _ => {}
+        }
     }
 
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         chat::showing(app, &chats::on_screen(app));
         let chat = chat::on_tick(app, now, tx);
+        let pull_request = pull_request::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);
-        chat || terminal
+        chat || pull_request || terminal
     }
 }
