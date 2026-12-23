@@ -4,10 +4,12 @@ use archductor_core::archcar::protocol::ArchcarRequest;
 use rune::{Key, Modifier, Mods};
 
 use crate::commands::{self, COMMANDS, CommandId};
+use crate::os::Platform;
 use crate::settings::{Keymap as Overrides, PrefsStore};
 use crate::state::Route;
-use crate::strings::{commands as command_copy, shortcuts as copy};
-use crate::testing::Harness;
+use crate::strings::{self, commands as command_copy, shortcuts as copy};
+use crate::testing::{Harness, fixtures};
+use crate::theme::{size, space};
 use crate::update::flush_prefs;
 
 const PRIMARY: Mods = Mods {
@@ -250,6 +252,91 @@ fn the_sidebar_comes_back_as_wide_and_as_folded_as_it_was_left() {
     again.click("sidebar-toggle");
     assert!(again.state().shell.sidebar.is_open());
     assert!(again.has("sidebar-search"), "and its rows are back");
+}
+
+#[test]
+fn back_forward_and_the_sidebar_toggle_sit_in_the_top_row_of_the_sidebar() {
+    let mut harness = on_workspace(fixtures::FIRST_WORKSPACE);
+    harness.change(|state| state.os.platform = Platform::MacOs);
+    harness.settle();
+    let sidebar = harness.state().shell.sidebar.width();
+    let rect =
+        |harness: &Harness, key: &str| harness.rect(key).unwrap_or_else(|| panic!("no {key}"));
+
+    // In Electron's order, at the end of the row the window buttons are in.
+    let [back, forward, toggle] =
+        ["nav-back", "nav-forward", "sidebar-toggle"].map(|key| rect(&harness, key));
+    let row = rect(&harness, "sidebar-titlebar");
+    assert!(
+        row[1].abs() < 0.5,
+        "the row is the top of the window: {row:?}"
+    );
+    for [left, top, wide, tall] in [back, forward, toggle] {
+        assert!(
+            left >= 0.0 && left + wide <= sidebar,
+            "inside the sidebar: {left} {wide}"
+        );
+        assert!(
+            top >= row[1] && top + tall <= row[1] + row[3],
+            "inside its top row: {top} {tall}"
+        );
+    }
+    assert!(back[0] + back[2] <= forward[0] && forward[0] + forward[2] <= toggle[0]);
+    assert!(
+        (toggle[0] + toggle[2] - (sidebar - space::RAIL)).abs() < 1.0,
+        "the toggle ends at the sidebar's inset: {toggle:?}"
+    );
+
+    // The main pane has no bar of its own above the workspace's: that one
+    // is the top of the window.
+    assert!(
+        !harness.has("toolbar"),
+        "no toolbar while the sidebar is docked"
+    );
+    let id = harness
+        .state()
+        .inventory
+        .workspace(fixtures::FIRST_WORKSPACE)
+        .unwrap()
+        .id;
+    let title = rect(&harness, &format!("pane-title-{}", id.0));
+    assert!(
+        title[1] + title[3] <= size::PANE_BAR,
+        "the workspace's name is in the first row of the window: {title:?}"
+    );
+    assert!(harness.snapshot("titlebar-row-in-sidebar").exists());
+    harness.assert_accessible();
+
+    // Folded, there is no sidebar row: the buttons move to a toolbar in the
+    // main pane, clear of where the window buttons are.
+    harness.click("sidebar-toggle");
+    harness.advance(1.0);
+    assert!(!harness.state().shell.sidebar.is_open());
+    assert!(harness.has("toolbar"));
+    let [toggle, back, forward] =
+        ["sidebar-toggle", "nav-back", "nav-forward"].map(|key| rect(&harness, key));
+    assert!(toggle[0] + toggle[2] <= back[0] && back[0] + back[2] <= forward[0]);
+    let tree = harness.tree();
+    assert!(
+        tree.find_role("button", strings::shell::SHOW_SIDEBAR)
+            .is_some()
+    );
+    assert!(harness.snapshot("titlebar-row-folded").exists());
+    harness.assert_accessible();
+    harness.click("sidebar-toggle");
+    assert!(harness.state().shell.sidebar.is_open());
+}
+
+#[test]
+fn windows_and_linux_keep_a_toolbar_for_their_window_buttons() {
+    let mut harness = on_workspace(fixtures::FIRST_WORKSPACE);
+    harness.change(|state| state.os.platform = Platform::Linux);
+    harness.settle();
+    let sidebar = harness.state().shell.sidebar.width();
+    assert!(harness.has("toolbar") && harness.has("window-controls"));
+    let [left, _, wide, _] = harness.rect("nav-back").expect("the back button");
+    assert!(left + wide <= sidebar, "Back is still in the sidebar's row");
+    harness.assert_accessible();
 }
 
 #[test]
