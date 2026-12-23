@@ -25,6 +25,12 @@ pub const MACHINE: &str = "Machine";
 pub const AGENTS: &str = "Agents";
 pub const USAGE: &str = "Usage";
 
+/// Several names as a list: "Claude, Codex".
+#[must_use]
+pub fn names(names: &[String]) -> String {
+    names.join(", ")
+}
+
 /// The one refresh verb.
 pub const REFRESH: &str = "Refresh";
 pub const LOADING: &str = "Loading…";

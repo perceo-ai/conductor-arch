@@ -7,6 +7,7 @@ use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use super::fetched::{Fetched, fetch};
 use crate::expect_response;
 use crate::state::AppState;
+use crate::strings::host_setup as copy;
 
 /// The agents the connected machine knows, as `(key, name)`.
 #[derive(Debug, Default)]
@@ -37,10 +38,8 @@ impl Names {
     /// Several names as a list: "Claude, Codex".
     #[must_use]
     pub fn display_all(&self, keys: &[String]) -> String {
-        keys.iter()
-            .map(|key| self.display(key))
-            .collect::<Vec<_>>()
-            .join(", ")
+        let names: Vec<String> = keys.iter().map(|key| self.display(key)).collect();
+        copy::names(&names)
     }
 }
 

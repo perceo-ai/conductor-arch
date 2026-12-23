@@ -147,9 +147,10 @@ fn listen_field(ui: &Ui, edit: &TextEdit) -> El {
         Ok(Some(Reach::ThisComputer)) => Some(copy::LISTEN_LOCAL),
         Ok(Some(Reach::Network)) => Some(copy::LISTEN_NETWORK),
     };
+    let example = copy::listen_placeholder();
     let input = TextInput::new(edit)
         .label(copy::LISTEN_LABEL)
-        .placeholder(copy::LISTEN_PLACEHOLDER)
+        .placeholder(example.as_str())
         .width(None)
         .invalid(choice.is_err())
         .on_edit(|app: &mut AppState| -> &mut TextEdit {
@@ -167,7 +168,7 @@ fn listen_field(ui: &Ui, edit: &TextEdit) -> El {
         .gap(space::SM)
         .child(field)
         .children(hint.map(|hint| card::note(ui, hint).key("service-listen-hint")))
-        .child(card::note(ui, copy::listen_help()))
+        .child(card::note(ui, &copy::listen_help()))
 }
 
 /// The tool check's rows: each tool, whether it is needed, where it stands.
