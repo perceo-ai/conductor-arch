@@ -10,7 +10,7 @@ use super::{COMMANDS, CommandId};
 use crate::settings::{Keymap as Overrides, PrefsStore};
 use crate::state::Route;
 use crate::testing::Harness;
-use crate::update::Msg;
+use crate::update::{Msg, flush_prefs};
 
 /// The primary modifier: Command on macOS, Ctrl elsewhere.
 const PRIMARY: Mods = Mods {
@@ -141,6 +141,8 @@ fn a_rebound_shortcut_takes_effect_and_survives_a_restart() {
     harness.press(Key::Command('u'), PRIMARY_SHIFT);
     assert!(!harness.state().shell.sidebar.is_open(), "new keys work");
 
+    // Quit, which is what writes the debounced save to disk.
+    harness.change(flush_prefs);
     let saved = store.clone().load().prefs.keymap;
     let id = CommandId::ToggleSidebar.saved().unwrap();
     assert_eq!(saved.chords(&id), Some([chord("mod+shift+u")].as_slice()));
@@ -153,6 +155,7 @@ fn a_rebound_shortcut_takes_effect_and_survives_a_restart() {
     restarted.change_with(|app, tx| keymap::reset(app, tx, CommandId::ToggleSidebar));
     restarted.press(Key::Command('b'), PRIMARY);
     assert!(!restarted.state().shell.sidebar.is_open());
+    restarted.change(flush_prefs);
     assert!(store.clone().load().prefs.keymap.is_default());
     if let Some(path) = store.path() {
         let _ = std::fs::remove_file(path);

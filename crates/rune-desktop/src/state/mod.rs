@@ -10,7 +10,7 @@ use crate::commands::CommandId;
 use crate::daemon::Daemon;
 use crate::os::Os;
 use crate::screens::Screens;
-use crate::settings::{Appearance, DevicePrefs, Fonts, PrefsStore};
+use crate::settings::{Appearance, DevicePrefs, Fonts, Loaded, PrefsStore};
 use crate::shell::{palette, shortcuts};
 use crate::strings;
 use crate::theme::size;
@@ -76,8 +76,7 @@ pub struct AppState {
 
 impl AppState {
     #[must_use]
-    pub fn new(daemon: Daemon, prefs_store: PrefsStore, os: Os) -> Self {
-        let loaded = prefs_store.load();
+    pub fn new(daemon: Daemon, loaded: Loaded, os: Os) -> Self {
         let (prefs, prefs_store) = (loaded.prefs, loaded.store);
         let sidebar =
             PaneState::new(prefs.window.sidebar_width).range(size::SIDEBAR_MIN, size::SIDEBAR_MAX);
