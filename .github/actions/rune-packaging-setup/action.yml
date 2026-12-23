@@ -23,7 +23,7 @@ runs:
         sudo apt-get install -y --no-install-recommends \
           pkg-config git libxkbcommon-dev libwayland-dev \
           fuse libfuse2t64 desktop-file-utils file \
-          xvfb libxkbcommon-x11-0 libxcb1 libx11-xcb1
+          xvfb xauth libxkbcommon-x11-0 libxcb1 libx11-xcb1
 
     - name: Install appimagetool
       if: runner.os == 'Linux'
