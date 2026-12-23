@@ -2281,7 +2281,12 @@ What the full package must handle, found during the spike:
 - CLI parity check for every user-visible flow that has a CLI
   equivalent.
 - Update `docs/manual-testing-checklist.md`, `progress.md` and
-  `CLAUDE.md` for the new desktop surface; plan removal of `desktop/`.
+  `CLAUDE.md` for the new desktop surface.
+- **Owner decision (2026-12-22): don't delete the Electron app.** Move
+  `desktop/` to `archive/desktop/` with `git mv` (history kept), drop it
+  from active CI and release jobs, and leave it buildable by hand as a
+  reference while users migrate. Deleting it later is a separate owner
+  decision.
 
 **Read** this file, `docs/rune/CLEANUP.md`, `docs/rune/QUALITY.md`.
 
@@ -2317,7 +2322,8 @@ What the full package must handle, found during the spike:
 - Remove what is left of the old names: `lc-` prefixes, "GTK parity"
   comments, `CommandCenter`, `WorkspaceTabs`.
 - Confirm the six `localStorage` keys, `clients.json` handling in
-  TypeScript and the Electron-only file lister are gone with `desktop/`.
+  TypeScript and the Electron-only file lister are no longer reachable
+  from active code once `desktop/` moves to `archive/desktop/`.
 
 ---
 
