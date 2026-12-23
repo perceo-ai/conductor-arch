@@ -104,6 +104,10 @@ pub mod size {
     /// How far an arrow key moves a resize handle, and with Shift held.
     pub const RESIZE_STEP: f32 = 10.0;
     pub const RESIZE_STEP_COARSE: f32 = 40.0;
+    /// The list inside a picker: about six rows before it scrolls.
+    pub const PICKER_HEIGHT: f32 = 236.0;
+    /// The names column of a summary, so the values line up.
+    pub const SUMMARY_LABEL: f32 = 96.0;
     /// One file icon in the gallery grid.
     pub const SWATCH: f32 = 148.0;
     /// The widest a column of cards or prose grows before it stops.

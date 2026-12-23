@@ -1,16 +1,14 @@
 //! Where the Changes panel and the diff viewer sit inside a pane.
 //!
-//! A stand-in for the workbench's layout: Changes takes the panels column
-//! beside the chat, and a diff, once opened, takes the chat's place until
-//! it is closed.
-//! replace with WP-08 workbench (split tree, tabs, presets); the two panels
-//! themselves do not change when it lands.
+//! Changes is a workbench panel (`workbench::registry`). The diff viewer has
+//! no panel of its own in the layout, so a diff, once opened, takes the
+//! chat's place until it is closed: an interim choice, for the owner and the
+//! workbench to settle.
 
 use rune::El;
 
 use super::{changes, diff_viewer};
 use crate::state::AppState;
-use crate::theme::size;
 use crate::ui::Ui;
 
 /// The diff viewer, when this workspace has a file or commit open.
@@ -22,12 +20,9 @@ pub fn center(app: &AppState, ui: &mut Ui, workspace: &str) -> Option<El> {
         .then(|| diff_viewer::view(app, ui, workspace))
 }
 
-/// The Changes panel, as the column beside the chat.
-pub fn side(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
-    let edge = ui.theme.border.hairline.into();
-    changes::view(app, ui, workspace)
-        .w(size::PANE_PANELS)
-        .border_sides([0.0, 0.0, 0.0, size::BORDER], edge)
+/// The Changes panel, as the body of its workbench panel.
+pub fn changes(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
+    changes::view(app, ui, workspace).w_full()
 }
 
 /// Whether `workspace` is the one whose panels are on screen: the pane with

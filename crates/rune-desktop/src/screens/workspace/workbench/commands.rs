@@ -1,0 +1,61 @@
+//! The commands the workbench answers for: the shortcuts, palette entries
+//! and menu items that show a panel or change the layout.
+
+use super::model::PanelId;
+use super::state;
+use super::update::{Msg, update};
+use crate::commands::CommandId;
+use crate::screens::workspace::terminal;
+use crate::state::AppState;
+
+/// The panel a "show" command brings on screen.
+const fn revealed(command: CommandId) -> Option<PanelId> {
+    match command {
+        CommandId::ShowChanges => Some(PanelId::Changes),
+        CommandId::ShowFiles => Some(PanelId::Files),
+        CommandId::ShowChecks => Some(PanelId::Checks),
+        CommandId::ShowSummary => Some(PanelId::Summary),
+        _ => None,
+    }
+}
+
+#[must_use]
+pub fn can_run(app: &AppState, command: CommandId) -> bool {
+    match command {
+        CommandId::EditLayout
+        | CommandId::NextPanel
+        | CommandId::PreviousPanel
+        | CommandId::ToggleTerminal => true,
+        CommandId::ToggleRightPanel => state::active(app).layout.side_leaf().is_some(),
+        other => revealed(other).is_some(),
+    }
+}
+
+pub fn run(app: &mut AppState, command: CommandId) {
+    let msg = match command {
+        CommandId::EditLayout => Msg::Edit(!app.screens.workspace.workbench.editing()),
+        CommandId::NextPanel => Msg::Cycle { forward: true },
+        CommandId::PreviousPanel => Msg::Cycle { forward: false },
+        CommandId::ToggleRightPanel => Msg::ToggleSide,
+        CommandId::ToggleTerminal => return toggle_terminal(app),
+        other => match revealed(other) {
+            Some(panel) => Msg::Reveal(panel),
+            None => return,
+        },
+    };
+    update(app, msg);
+}
+
+/// Bring the terminal on screen when it is hidden, collapsed or folded to
+/// its bar; fold it to its bar when it is showing.
+fn toggle_terminal(app: &mut AppState) {
+    let showing = state::active(app)
+        .layout
+        .leaf_of(PanelId::Terminal)
+        .is_some_and(|leaf| !leaf.collapsed && leaf.active_panel() == Some(PanelId::Terminal));
+    let open = app.prefs.window.terminal_dock_open;
+    if !showing {
+        update(app, Msg::Reveal(PanelId::Terminal));
+    }
+    terminal::update(app, terminal::Msg::SetExpanded(!(showing && open)));
+}
