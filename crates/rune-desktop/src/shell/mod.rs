@@ -10,6 +10,8 @@ pub mod palette;
 pub mod shortcuts;
 pub mod sidebar;
 #[cfg(test)]
+mod sweep_tests;
+#[cfg(test)]
 mod tests;
 mod view;
 
