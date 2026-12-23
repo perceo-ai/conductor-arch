@@ -1,0 +1,23 @@
+//! The file tab: one file from the workspace, as its changes (Diff), its
+//! text (Edit) or its rendered form (Preview), with its review comments.
+//!
+//! One file is open per workspace; opening another replaces it. An unsaved
+//! edit is never lost by that: it is set aside and comes back when the file
+//! is opened again.
+
+mod comments;
+mod disk;
+mod editor;
+mod preview;
+mod review;
+pub mod seams;
+mod state;
+mod update;
+mod view;
+
+pub use state::{Comments, Editor, Mode, OpenFile, SaveState, State, TextLoad};
+pub use update::{Msg, update};
+pub use view::{FOCUS_KEY, view};
+
+#[cfg(test)]
+mod tests;

@@ -72,6 +72,9 @@ pub mod prefs {
 pub mod os;
 pub mod window;
 
+// The Files panel and the file tab (WP-16).
+pub mod files;
+
 /// The connection to a machine's background service.
 ///
 /// One word per thing: the computer in front of the person is "this

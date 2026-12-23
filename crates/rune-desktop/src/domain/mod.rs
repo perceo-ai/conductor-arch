@@ -7,9 +7,11 @@
 pub mod fuzzy;
 pub mod git_state;
 pub mod ids;
+pub mod language;
 pub mod text;
 pub mod time;
 pub mod workspace;
+pub mod workspace_file;
 
 pub use git_state::{GitState, GitStateKind, Tone};
 pub use ids::{ChatId, LayoutPresetId, WorkspaceId};
