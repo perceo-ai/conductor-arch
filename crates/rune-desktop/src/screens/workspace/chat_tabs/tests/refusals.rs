@@ -8,8 +8,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use archductor_core::archcar::protocol::{ArchcarChatThread, ArchcarRequest, ArchcarResponse};
 
 use super::super::closed_menu;
-use super::{TALKED, WORKSPACE, open, shown, thread};
+use super::{TALKED, WORKSPACE, daemon, open, shown, thread};
+use crate::state::Route;
 use crate::strings::chat_tabs as copy;
+use crate::testing::{Harness, fixtures};
 
 fn two() -> Vec<ArchcarChatThread> {
     vec![thread(TALKED, "Retry queue"), thread(8, "Flaky sync test")]
@@ -36,18 +38,26 @@ fn a_chat_that_cannot_be_made_says_so() {
     assert_eq!(shown(&harness), Some(TALKED));
 }
 
-/// Chat tabs, "Reopen closed chats menu": a list that cannot be read says
-/// so and offers to read it again.
+/// Chat tabs, "Reopen closed chats menu": a list that has never been read
+/// and cannot be says so, and offers to read it again. (A list read once
+/// stays on show when a later read fails.)
 #[test]
 fn closed_chats_that_cannot_be_read_say_so_and_can_be_read_again() {
-    let (mut harness, _chats) = open(two());
-    harness.click("chat-tab-close-8");
+    let closed = ArchcarChatThread {
+        status: "closed".to_owned(),
+        ..thread(8, "Flaky sync test")
+    };
+    let (daemon, _chats) = daemon(vec![thread(TALKED, "Retry queue"), closed]);
     let failing = Arc::new(AtomicBool::new(true));
     let fails = Arc::clone(&failing);
-    harness.daemon.respond(move |request| {
+    daemon.respond(move |request| {
         let asked = matches!(request, ArchcarRequest::ListClosedChatThreads { .. });
         (asked && fails.load(Ordering::SeqCst)).then(refused)
     });
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    let route = Route::Workspace { name };
+    let mut harness = Harness::builder().daemon(daemon).route(route).start();
+
     let menu = closed_menu::key(WORKSPACE);
     harness.click(&format!("{menu}-trigger"));
     assert!(harness.has_text(copy::CLOSED_FAILED), "{:?}", harness.texts());
