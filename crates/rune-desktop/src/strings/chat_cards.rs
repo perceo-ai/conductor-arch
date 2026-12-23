@@ -1,8 +1,8 @@
 //! Chat rows and cards: what each row says about itself.
 
+use crate::domain::chat::card::Verb;
 use crate::domain::chat::card::todo::State as TodoState;
 use crate::domain::chat::card::watch::Tone;
-use crate::domain::chat::card::Verb;
 
 pub const SHOW_DETAILS: &str = "Show details";
 pub const HIDE_DETAILS: &str = "Hide details";
