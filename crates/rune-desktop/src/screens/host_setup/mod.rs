@@ -108,10 +108,10 @@ pub fn load(app: &mut AppState) {
     }
 }
 
-/// The app's frame hook for this screen: the readiness check behind the
+/// This screen's turn at the start of each frame: the readiness check behind the
 /// setup gate, and the waits that follow an update or a permission change.
 /// Returns whether anything a person can see changed.
-pub fn poll(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+fn poll(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let readiness = readiness::poll(app, clock, tx);
     let update = daemon_update::poll(app, clock, tx);
     readiness || update
@@ -141,6 +141,10 @@ impl Screen for Registration {
 
     fn on_enter(app: &mut AppState) {
         load(app);
+    }
+
+    fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+        poll(app, now, tx)
     }
 
     fn on_resync(app: &mut AppState) {
