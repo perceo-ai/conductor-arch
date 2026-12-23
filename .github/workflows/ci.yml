@@ -986,7 +986,8 @@ jobs:
     needs: [preflight]
     if: needs.preflight.outputs.run_rune == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 45m: the 1500+-test suite alone runs ~26-29m; 30m left under a minute of headroom
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: crates/rune-desktop
