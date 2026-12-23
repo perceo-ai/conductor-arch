@@ -100,6 +100,14 @@ pub fn update(app: &mut AppState, msg: Msg) {
     }
 }
 
+/// The diff view is coming back on screen after being away: a workspace
+/// returned to, or the file tab back on its Diff view. It takes a new place
+/// in the tree, so the kit draws its rows afresh and does not reuse ones it
+/// drew before the view went away.
+pub fn came_back(app: &mut AppState, workspace: &str) {
+    app.screens.workspace.diff_viewer.viewer_mut(workspace).shown += 1;
+}
+
 fn open(app: &mut AppState, workspace: &str, target: Target) {
     let viewer = app.screens.workspace.diff_viewer.viewer_mut(workspace);
     if viewer.target.as_ref() == Some(&target) {
