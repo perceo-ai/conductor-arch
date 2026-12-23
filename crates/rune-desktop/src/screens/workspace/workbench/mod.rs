@@ -28,8 +28,6 @@ mod update;
 mod view;
 
 #[cfg(test)]
-mod render_tests;
-#[cfg(test)]
 pub(super) mod tests;
 
 pub use state::{State, active, workspace};

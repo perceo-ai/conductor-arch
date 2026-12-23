@@ -414,7 +414,7 @@ fn saved_presets_load_from_the_daemon_and_a_broken_one_says_so() {
     assert!(!harness.has("panel-terminal"));
     send(&mut harness, Msg::Select(LayoutPresetId(presets::CODE.to_owned())));
     assert_eq!(layout(&harness), presets::code_layout());
-    assert_eq!(status(&harness).as_deref(), Some(copy::RESET_DONE));
+    assert_eq!(status(&harness).as_deref(), Some(copy::reset_done(copy::PRESET_CODE).as_str()));
 }
 
 #[test]

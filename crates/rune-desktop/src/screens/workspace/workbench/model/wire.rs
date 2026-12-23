@@ -63,7 +63,7 @@ enum WireDirection {
 fn whole_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
     let number = f64::deserialize(deserializer)?;
     if !number.is_finite() {
-        return Err(serde::de::Error::custom("not a finite number"));
+        return Err(serde::de::Error::custom("non-finite"));
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     Ok(number.max(0.0) as usize)

@@ -71,7 +71,6 @@ fn rail(ui: &Ui, leaf: &Leaf) -> El {
     });
     col()
         .w(limits::COLLAPSED_RAIL)
-        .h_full()
         .items_center()
         .gap(space::XS)
         .py(space::SM)

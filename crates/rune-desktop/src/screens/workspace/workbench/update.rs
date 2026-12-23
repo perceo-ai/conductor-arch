@@ -215,7 +215,7 @@ fn select(app: &mut AppState, id: &LayoutPresetId) {
         edit.snapshot = preset.layout;
     }
     let done = if id.0 == presets::CODE {
-        copy::RESET_DONE.to_owned()
+        copy::reset_done(copy::PRESET_CODE)
     } else {
         copy::selected(&preset.name)
     };

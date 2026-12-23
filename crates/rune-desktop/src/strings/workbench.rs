@@ -26,7 +26,7 @@ pub const CONTEXT: &str = "Context";
 /// What a screen reader calls a group's row of tabs.
 pub const PANELS: &str = "Workbench panels";
 /// The badge on the checks tab while the run script is running.
-pub const RUNNING: &str = "run";
+pub const RUNNING: &str = "Running";
 
 /// What a tab with a badge is called: both, as both are on screen.
 #[must_use]
@@ -43,7 +43,11 @@ pub const RENAME: &str = "Rename…";
 pub const DELETE: &str = "Delete…";
 pub const SET_DEFAULT: &str = "Set as repository default";
 pub const HIDDEN_PANELS: &str = "Hidden panels";
-pub const RESET: &str = "Reset to Code";
+/// The menu item that goes back to the built-in layout called `name`.
+#[must_use]
+pub fn reset_to(name: &str) -> String {
+    format!("Reset to {name}")
+}
 pub const COLLAPSE_SIDE: &str = "Collapse side panel";
 pub const EXPAND_SIDE: &str = "Expand side panel";
 
@@ -77,8 +81,11 @@ pub const TRY_AGAIN: &str = "Try again";
 pub const NOT_DELETED: &str = "Layout could not be deleted";
 pub const NOT_LOADED: &str = "Saved layouts could not be loaded";
 pub const REVERTED: &str = "Layout changes reverted.";
-pub const RESET_DONE: &str = "Layout reset to Code.";
-pub const EDITING_ON: &str = "Editing layout. Press Escape when done.";
+#[must_use]
+pub fn reset_done(name: &str) -> String {
+    format!("Layout reset to {name}.")
+}
+pub const EDITING_ON: &str = "Editing layout. Escape finishes.";
 pub const EDITING_OFF: &str = "Finished editing layout.";
 
 /// A name made unlike its namesakes: `Code (edited) 2`.

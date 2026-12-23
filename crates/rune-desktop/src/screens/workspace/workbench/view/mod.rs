@@ -7,6 +7,8 @@ mod leaf;
 pub mod menu;
 mod moves;
 mod tabs;
+#[cfg(test)]
+mod tests;
 mod tree;
 
 use rune::{Cx, El, Key, KeyEvent, Tx, col};

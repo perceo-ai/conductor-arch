@@ -2,10 +2,10 @@
 //! mode, a drag in progress, collapsed groups and the compact pane, each
 //! with its element tree checked.
 
-use super::model::drop::Rect;
-use super::model::{PanelId, presets};
-use super::tests::{Presets, open_with, send};
-use super::{Mode, Msg, active};
+use super::super::model::drop::Rect;
+use super::super::model::{PanelId, presets};
+use super::super::tests::{Presets, open_with, send};
+use super::super::{Mode, Msg, active};
 use crate::domain::LayoutPresetId;
 use crate::testing::Harness;
 

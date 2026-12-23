@@ -88,7 +88,7 @@ fn entries(app: &AppState) -> Vec<Entry> {
     entries.push(
         Item::new(
             "reset",
-            copy::RESET,
+            &copy::reset_to(copy::PRESET_CODE),
             send(Msg::Select(crate::domain::LayoutPresetId(super::super::model::presets::CODE.to_owned()))),
         )
         .icon(&icons::REFRESH)
@@ -103,8 +103,8 @@ pub fn button(app: &AppState, ui: &mut Ui) -> El {
     let name = copy::layout_button(&active.name);
     let trigger = Button::new(&active.name)
         .variant(ButtonVariant::Ghost)
-        .leading(icon(&icons::LAYOUT_DASHBOARD, size::ICON))
-        .trailing(icon(&icons::CHEVRON_DOWN, size::ICON_SM))
+        .leading(icon(&icons::LAYOUT_DASHBOARD, size::ICON).color(ui.theme.text.label.into()))
+        .trailing(icon(&icons::CHEVRON_DOWN, size::ICON_SM).color(ui.theme.text.faint.into()))
         .help(&name)
         .build(&ui.kit)
         .label(name);

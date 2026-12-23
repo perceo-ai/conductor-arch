@@ -35,7 +35,7 @@ pub fn view(app: &AppState, ui: &mut Ui, layout: &Layout) -> El {
     } else {
         let trigger = Button::new(copy::ADD_PANEL)
             .variant(ButtonVariant::Ghost)
-            .leading(icon(&icons::PLUS, size::ICON))
+            .leading(icon(&icons::PLUS, size::ICON).color(ui.theme.text.label.into()))
             .build(&ui.kit);
         let menu = hidden.into_iter().fold(Menu::new("add-panel", copy::ADD_PANEL), |menu, panel| {
             menu.entry(

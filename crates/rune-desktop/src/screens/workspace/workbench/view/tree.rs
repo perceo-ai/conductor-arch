@@ -34,6 +34,19 @@ fn split(frame: &Frame, app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, spli
         return node(frame, app, cx, ui, side, false);
     }
     let direction = split.direction;
+    // Collapsed groups standing as a rail stack down it, each as tall as
+    // its buttons.
+    if rail && split.first.all_collapsed() && split.second.all_collapsed() {
+        let first = node(frame, app, cx, ui, &split.first, true);
+        let second = node(frame, app, cx, ui, &split.second, true);
+        let line = el().fill(ui.theme.border.hairline.into()).h(size::BORDER).w_full();
+        return col()
+            .w(limits::COLLAPSED_RAIL)
+            .child(first)
+            .child(line)
+            .child(second)
+            .key(format!("split-{}", split.id));
+    }
     let (first_share, second_share) = match sizing::shares(&split.first, &split.second, direction, false) {
         // The terminal dock folded to its bar gives the room back.
         (Share::Ratio, Share::Ratio) => match (folded_dock(app, &split.first, direction), folded_dock(app, &split.second, direction)) {
