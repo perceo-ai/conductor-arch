@@ -147,7 +147,10 @@ impl Screen for Registration {
     }
 
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
-        chat::showing(app, &chats::on_screen(app));
+        // The Archductor page shows a chat too, through the same timeline.
+        let mut on_screen = chats::on_screen(app);
+        on_screen.extend(crate::screens::archductor::chat_on_screen(app));
+        chat::showing(app, &on_screen);
         let chat = chat::on_tick(app, now, tx);
         let pull_request = pull_request::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);

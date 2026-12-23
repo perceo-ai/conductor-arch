@@ -58,6 +58,11 @@ fn prose(body: &str, style: crate::theme::TextStyle, color: crate::theme::Rgba) 
 }
 
 fn user(theme: &Theme, this: &Row) -> El {
+    // A watch update the background service posted into an Archductor's
+    // chat is a card, not something the reader said (WP-23).
+    if let Some(card) = crate::screens::archductor::watch_card::view(theme, &this.body) {
+        return card;
+    }
     let bubble = el()
         .max_w(size::CHAT_BUBBLE)
         .px(space::LG)
