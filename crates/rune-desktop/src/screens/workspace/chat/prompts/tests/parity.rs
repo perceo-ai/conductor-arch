@@ -1,6 +1,6 @@
 //! The parity sweep (WP-30A): prompt behavior in PARITY.md §1.4 that the
 //! package's own tests did not drive. Each test names the row it proves in
-//! `docs/rune/checklist/chat.md`.
+//! `docs/rune/WP-30-CHECKLIST.md`.
 
 use archductor_core::archcar::harness_contract::{
     ProviderInteractionKind, ProviderInteractionResolution,
@@ -31,6 +31,17 @@ fn a_question_with_no_choices_is_allowed_or_denied() {
     assert_eq!(
         chat.answers(),
         [("ask-1".to_owned(), ProviderInteractionResolution::Deny { reason: None })]
+    );
+}
+
+/// Interactions: "allow for session" is its own answer, not "allow".
+#[test]
+fn allowing_for_the_session_says_so_to_the_daemon() {
+    let (chat, mut harness) = asked(permission("ask-1"));
+    harness.click(&format!("chat-prompt-{THREAD}-allow-session"));
+    assert_eq!(
+        chat.answers(),
+        [("ask-1".to_owned(), ProviderInteractionResolution::ApproveForSession)]
     );
 }
 

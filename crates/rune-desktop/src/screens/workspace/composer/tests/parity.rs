@@ -1,6 +1,6 @@
 //! The parity sweep (WP-30A): composer behavior in PARITY.md §1.4 that the
 //! package's own tests did not drive. Each test names the row it proves in
-//! `docs/rune/checklist/chat.md`.
+//! `docs/rune/WP-30-CHECKLIST.md`.
 
 use archductor_core::archcar::protocol::{
     ArchcarChatThread, ArchcarEvent, ArchcarInputDelivery, ArchcarRequest, ArchcarResponse,

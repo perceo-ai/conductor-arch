@@ -1,6 +1,6 @@
 //! The parity sweep (WP-30A): busy-state behavior in PARITY.md §1.4 that
 //! the package's own tests did not drive through the app. Each test names
-//! the row it proves in `docs/rune/checklist/chat.md`.
+//! the row it proves in `docs/rune/WP-30-CHECKLIST.md`.
 
 use super::{PARKED, WORKING, chat, chimes, finish_turn, mark, open};
 use crate::domain::alerts::Mark;
