@@ -112,3 +112,22 @@ fn a_pane_without_focus_reads_only_the_group_holding_its_chat() {
     harness.dispatch(crate::update::Msg::Resync);
     assert_eq!(asked(&harness, timeline_for_first), 0, "nor re-read on its news");
 }
+
+#[test]
+fn a_pane_without_focus_is_read_again_when_the_screen_comes_back() {
+    let mut harness = split_with_bare_first();
+    harness.dispatch(crate::update::Msg::Navigate(crate::state::Route::Settings));
+    let away = asked(&harness, timeline_for_first);
+    harness.emit(ArchcarEvent::WorkspaceGitChanged {
+        workspace: fixtures::FIRST_WORKSPACE.to_owned(),
+    });
+    assert_eq!(asked(&harness, timeline_for_first), away, "not while the screen is away");
+    harness.dispatch(crate::update::Msg::Back);
+    assert_eq!(harness.state().nav.workspace(), Some(fixtures::SECOND_WORKSPACE));
+    assert!(update::layout(harness.state()).workspaces.len() > 1, "the split came back");
+    assert_eq!(
+        asked(&harness, timeline_for_first),
+        away + 1,
+        "the pane without focus may be out of date too"
+    );
+}
