@@ -195,13 +195,42 @@ These cut across every screen. The lead (slice E) owns them.
 | Manual smoke: Windows | todo | | |
 | Manual smoke: Linux X11 | todo | | |
 | Manual smoke: Linux Wayland | todo | | |
-| CLI parity: every user-visible flow with a CLI equivalent, outside settings and hosts | todo | | |
+| CLI parity: every user-visible flow with a CLI equivalent, outside settings and hosts | todo | [CLI parity findings](#cli-parity-findings) | Read through and three copies fixed; the open rows there need issues and an owner decision before this is done |
 | CLI parity: settings and hosts (slice D) | todo | | |
 | Docs: `docs/manual-testing-checklist.md`, `progress.md` and `CLAUDE.md` describe the Rune app | todo | | |
 | Old names gone: `lc-` prefixes, "GTK parity" comments, `CommandCenter`, `WorkspaceTabs` | todo | | |
 | Side-by-side dev build: "Archductor Rune Dev" with its own bundle id and app-data folder, the same daemon, and no auto-update to or from the production channel; a CI workflow or script produces a signed macOS build | todo | | Starts only when every row above is done and every lane is green |
 | Owner dogfooding: the coordinator installs the dev build next to the Electron app; every gap the owner reports is fixed or has an issue | todo | | |
 | Switch-over: `desktop/` moved to `archive/desktop/`, out of active CI and release jobs; v1.0.0 release changes | todo | | A draft pull request only, until the owner gives an explicit go-ahead |
+
+## CLI parity findings
+
+From reading the CLI (`crates/cli`) beside the Rune app for every flow both
+have, outside settings and hosts. "Shared" means both get the words or the
+rule from `crates/core` or from the daemon's answer.
+
+| Flow | Finding | State |
+|---|---|---|
+| Check tally on a workspace row | The sidebar kept a hand copy of core's `PullRequestCheckCounts::label` | Fixed: it calls core. `src/strings/sidebar.rs::check_states_carry_their_counts` |
+| Task statuses, context kinds | Copied from core's `TASK_STATUSES` and `CONTEXT_KINDS` with nothing comparing them | Fixed: `src/domain/work_items.rs::the_statuses_offered_are_the_ones_core_and_the_cli_accept`, `src/domain/context.rs::the_kinds_offered_are_the_ones_core_and_the_cli_accept` |
+| Repository list, attention ranking, achievements, change scopes, workflow run outcomes, background task statuses | Shared | Nothing to do |
+| Stage words (Needs you, Running, Review, Ready, Archived) | Only the app derives them (`domain/stage.rs`); the CLI prints `active` or `archived` and the agent's raw state | Open: move the rule to core and have the CLI use it. Needs an issue |
+| Git and pull request state words on a row | Only the app derives them (`domain/git_state.rs`); `pr view` prints the raw state | Open, same as above |
+| Attention tiers | Ranking is shared; the three tiers and their cut points are the app's | Open: tiers belong in core |
+| Workspace list filter | `workspace list --active` keeps `status == "active"`; the app also shows statuses it does not know | Open: one rule in core |
+| Archive | The app archives through the daemon, which stops the workspace's agent sessions first; `archductor workspace archive` calls the store and does not | Open: a CLI bug, not the app's. Needs an issue |
+| "History" | The app's History lists workspaces; `archductor history` lists local chat sessions | Open: same word, two things. Owner to pick a name |
+| Diff default scope | The app opens on All changes; `archcar workspace-changes` defaults to Uncommitted; `archductor diff` shows unstaged only | Open: pick one default |
+| Built-in layout presets | The app draws its own Code, Wide, Review and Watch; `archductor layout show` prints core's, which differ | Open: slice B, row 1.3.08 |
+| Creating a workspace from the Dashboard | The buttons still point people at the CLI | Open: slice C, rows 1.6.01 and 1.3.13 |
+| Raw words in CLI output (`[in_progress]`, `updates=paused`, `opening_pr`, `awaiting_input` and `awaiting-input`) | The app says these in sentence case from its strings; the CLI prints the daemon's words | Open: a CLI follow-up, no change to the app |
+
+Only in the CLI: `workspace discard` and delete with `--keep-worktree` or
+`--keep-branch`, `todo done`, creating and deleting tasks, deleting a
+summary, `run-check` and `check-log`, resolving review threads. Only in the
+app: pinning, reordering the queue, deleting a checkpoint, saving a layout
+preset, running setup again. The Electron app had the same split, so none
+of these is a parity failure.
 
 ## Manual checks
 

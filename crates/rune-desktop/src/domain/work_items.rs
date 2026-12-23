@@ -190,6 +190,16 @@ pub fn merge(tasks: &[Task], todos: &[Todo]) -> Vec<WorkItem> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_statuses_offered_are_the_ones_core_and_the_cli_accept() {
+        let offered: Vec<&str> = TaskStatus::CHOICES.iter().map(TaskStatus::wire).collect();
+        assert_eq!(offered, archductor_core::workspace_intel::TASK_STATUSES);
+        for status in archductor_core::workspace_intel::TASK_STATUSES {
+            assert_eq!(TaskStatus::parse(status).wire(), status);
+            assert!(!matches!(TaskStatus::parse(status), TaskStatus::Unknown(_)));
+        }
+    }
+
     fn task(id: i64, status: &str) -> Task {
         Task {
             id,
