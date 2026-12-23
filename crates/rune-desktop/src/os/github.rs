@@ -234,22 +234,13 @@ pub fn owner_avatar(host: &Host, root: &Path, remote: &str) -> Option<String> {
 /// The most an avatar may weigh. GitHub's are a few kilobytes at this size.
 const AVATAR_LIMIT: u64 = 512 * 1024;
 
-/// Where the avatar of the account that owns a repository is. `remote_url`
-/// is the repository's remote as the daemon reports it; without one, the
-/// repository at `root` on this computer is asked. `None` when there is no
-/// remote or it is not on GitHub.
+/// Where the avatar of the account that owns a repository is, from the
+/// repository's remote as the daemon reports it. `None` when the remote is
+/// not on GitHub.
 #[must_use]
-pub fn avatar_url(
-    host: &Host,
-    remote_url: Option<&str>,
-    root: Option<&Path>,
-    remote: &str,
-) -> Option<String> {
-    match remote_url {
-        Some(url) => github_owner(url.trim())
-            .map(|owner| sized_avatar(&format!("https://github.com/{owner}.png"))),
-        None => owner_avatar(host, root?, remote),
-    }
+pub fn avatar_url(remote_url: &str) -> Option<String> {
+    github_owner(remote_url.trim())
+        .map(|owner| sized_avatar(&format!("https://github.com/{owner}.png")))
 }
 
 /// The picture at an address [`avatar_url`] gave, as the bytes of an image
@@ -390,24 +381,13 @@ mod tests {
     }
 
     #[test]
-    fn the_avatar_address_prefers_the_remote_the_daemon_reports() {
+    fn the_avatar_address_comes_from_the_remote_the_daemon_reports() {
         let host = Host::scripted();
         assert_eq!(
-            super::avatar_url(
-                &host,
-                Some("git@github.com:ada/engine.git\n"),
-                None,
-                "origin"
-            )
-            .as_deref(),
+            super::avatar_url("git@github.com:ada/engine.git\n").as_deref(),
             Some("https://github.com/ada.png?size=64")
         );
-        assert_eq!(
-            super::avatar_url(&host, Some("https://gitlab.com/ada/engine"), None, "origin"),
-            None
-        );
-        assert!(host.calls().is_empty(), "a known remote needs no git call");
-        assert_eq!(super::avatar_url(&host, None, None, "origin"), None);
+        assert_eq!(super::avatar_url("https://gitlab.com/ada/engine"), None);
 
         host.serve("https://github.com/ada.png?size=64", &[7; 16]);
         assert_eq!(

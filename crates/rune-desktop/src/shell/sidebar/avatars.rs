@@ -2,8 +2,8 @@
 //! GitHub account that owns it, as Electron drew it.
 //!
 //! The account comes from the repository's remote, as the daemon reports
-//! it, so it is known for a repository on another machine too. Without one,
-//! a repository on this computer is asked with `git`. The picture is
+//! it, so it is known for a repository on another machine too, and nothing
+//! is asked of `git` here. The picture is
 //! fetched once for each repository and remote, off the UI thread, and
 //! decoded off it too. Until it is here, and for a repository that is not
 //! on GitHub or cannot be reached, the heading shows the repository's first
@@ -14,7 +14,6 @@
 //! read often, and a computer that is offline would be asked every time.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use rune::{Image, ImageCache};
@@ -88,48 +87,55 @@ impl Avatars {
     }
 }
 
-/// A repository whose picture is wanted.
+/// A repository whose picture is being fetched.
 struct Wanted {
     name: String,
     remote_url: Option<String>,
-    /// Where it is on this computer; `None` when the daemon is elsewhere.
-    root: Option<PathBuf>,
-    remote_name: String,
+    /// Where its owner's picture is.
+    picture: String,
 }
 
 /// Ask for the picture of every repository that has not been asked about,
 /// and forget the repositories that are gone. Runs after each inventory
-/// read.
+/// read. The daemon reports each repository's remote, so nothing is asked
+/// of git here, and a repository with no GitHub remote keeps its letter
+/// without any work.
 pub fn load(app: &mut AppState) {
-    let local = app.daemon.identity().is_local();
     let known = &mut app.shell.avatars.by_repository;
     let listed = app.inventory.repositories();
     known.retain(|name, _| listed.iter().any(|repository| repository.name == *name));
-    let wanted: Vec<Wanted> = listed
-        .iter()
-        .filter(|repository| {
-            known
-                .get(&repository.name)
-                .is_none_or(|entry| entry.remote != repository.remote_url)
-        })
-        .map(|repository| Wanted {
-            name: repository.name.clone(),
-            remote_url: repository.remote_url.clone(),
-            root: local.then(|| PathBuf::from(&repository.root_path)),
-            remote_name: repository.remote_name.clone(),
-        })
-        .collect();
-    if wanted.is_empty() {
-        return;
-    }
-    for repository in &wanted {
+    let mut wanted = Vec::new();
+    for repository in listed {
+        if known
+            .get(&repository.name)
+            .is_some_and(|entry| entry.remote == repository.remote_url)
+        {
+            continue;
+        }
+        let picture = repository
+            .remote_url
+            .as_deref()
+            .and_then(github::avatar_url);
         known.insert(
             repository.name.clone(),
             Entry {
                 remote: repository.remote_url.clone(),
-                avatar: Avatar::Fetching,
+                avatar: match picture {
+                    Some(_) => Avatar::Fetching,
+                    None => Avatar::Missing,
+                },
             },
         );
+        if let Some(picture) = picture {
+            wanted.push(Wanted {
+                name: repository.name.clone(),
+                remote_url: repository.remote_url.clone(),
+                picture,
+            });
+        }
+    }
+    if wanted.is_empty() {
+        return;
     }
     os::run(
         app,
@@ -139,18 +145,10 @@ pub fn load(app: &mut AppState) {
             wanted
                 .into_iter()
                 .map(|repository| {
-                    let url = github::avatar_url(
-                        host,
-                        repository.remote_url.as_deref(),
-                        repository.root.as_deref(),
-                        &repository.remote_name,
-                    );
-                    let bytes = url.and_then(|url| {
-                        fetched
-                            .entry(url)
-                            .or_insert_with_key(|url| github::fetch_avatar(host, url))
-                            .clone()
-                    });
+                    let bytes = fetched
+                        .entry(repository.picture)
+                        .or_insert_with_key(|url| github::fetch_avatar(host, url))
+                        .clone();
                     (repository.name, repository.remote_url, bytes)
                 })
                 .collect::<Vec<_>>()
