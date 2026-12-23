@@ -2,6 +2,7 @@
 
 mod bench;
 mod cards;
+mod parity;
 mod scroll;
 
 use archductor_core::archcar::protocol::{

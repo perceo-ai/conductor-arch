@@ -2,6 +2,8 @@
 //! the harness against a fake daemon. The rules themselves are table-tested
 //! in `domain::chat::busy` and `domain::alerts`.
 
+mod parity;
+
 use archductor_core::archcar::harness_contract::ProviderInteractionKind;
 use archductor_core::archcar::protocol::ArchcarEvent;
 use archductor_core::background_tasks::BackgroundTask;
