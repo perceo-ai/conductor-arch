@@ -319,3 +319,14 @@ the Electron or daemon side is still to do. Add what you find while porting.
 | 34 | `desktop.log` grows without bound and takes any string as a category. | `desktop/electron/main.ts` | Rotation and a category enum. | Rune: `os::log` writes `logs/rune-desktop.log`, 1 MiB per file, three old files kept. |
 | 35 | Two exported functions named `workspaceFilePath` that convert in opposite directions. | `desktop/src/lib/externalLinks.ts`, `desktop/src/lib/openWith.ts` | Two names. | Rune: `os::links::workspace_file` (link to relative path) and `os::open::absolute_path` (relative path to absolute). |
 | 36 | Editor names live in the renderer and their commands in the main process; a missing editor fails as "Open in VS Code failed: spawn code ENOENT". | `desktop/src/lib/workspaceOpenApps.ts`, `desktop/electron/main.ts` | One typed table; errors that say what to do. | Rune: `os::editors`. On macOS an editor installed without its launcher is started through its app bundle. |
+
+## Sidebar (WP-06)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 37 | The sidebar was one 1,160-line component holding the list, the machine switcher, every menu and every dialog's state. | `desktop/src/components/Sidebar.tsx` | One file per part. | Rune: `shell/sidebar/` — `model` (what is listed), `rows`, `repository`, `machine`, `menus`, `peeks`, `ask` (questions), `update` (requests). |
+| 38 | A repository row folds on a click but has no role and no keyboard action; its menu is right-click only. | `desktop/src/components/Sidebar.tsx` | A button role, and a way in from the keyboard. | Rune: the heading is a button that says expanded or collapsed; two buttons on it are Tab stops (new workspace, and the repository menu, which can also fold the group). |
+| 39 | Menu items put an ellipsis on some actions that act at once and leave it off some that open a dialog. | Sidebar and workspace menus | Ellipsis only when the item opens a dialog. | Rune: `strings/sidebar_menus.rs` states the rule and follows it. |
+| 40 | The switcher says "Pinned by ARCHDUCTOR_ARCHCAR_REMOTE" when the app was started for one machine. | `desktop/src/components/Sidebar.tsx` | Say what it means for the person. | Rune: "Archductor was started for this machine only, so it can't switch to another". |
+| 41 | The sidebar's resize grip cannot be a Tab stop: rune-kit draws it 6 points wide, which fails the 24-point target audit once it is focusable. The width is pointer-only. | rune-kit `SplitView` grip | A wider hit area for the grip in rune-kit, then `grip_tab_stop(true)` with the theme's resize steps. | Open. |
+| 42 | Workspace actions (rename, duplicate, archive, delete) are also wanted from History and the dashboard, which each built their own in Electron. | `desktop/src/components/` | One set of menu entries. | Rune: `shell::sidebar::menus` is public for this; moving it under `ui` or `commands` is for whoever needs it second. |
