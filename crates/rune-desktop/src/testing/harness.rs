@@ -528,6 +528,8 @@ mod live {
     fn a_real_daemon_fills_the_sidebar() {
         let scratch = Scratch::new("live-app");
         let paths = scratch.paths();
+        // Raise the open file limit first, as every daemon entrypoint does.
+        archductor_core::fd_limit::raise_for_daemon();
         let server = ArchcarServer::bind(paths.clone())
             .unwrap_or_else(|error| panic!("the daemon did not start: {error:#}"));
         std::thread::spawn(move || server.serve());
