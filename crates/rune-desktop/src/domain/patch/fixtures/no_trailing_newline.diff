@@ -1,0 +1,12 @@
+diff --git a/retry.toml b/retry.toml
+index 0008209..e761dc0 100644
+--- a/retry.toml
++++ b/retry.toml
+@@ -1,3 +1,4 @@
+ [retry]
+ base_ms = 100
+-max_ms = 1000
+\ No newline at end of file
++max_ms = 2000
++jitter = 0.2
+\ No newline at end of file

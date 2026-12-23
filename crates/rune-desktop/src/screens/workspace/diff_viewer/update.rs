@@ -1,0 +1,192 @@
+use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse, WorkspaceChangeScope};
+
+use super::super::{Fetch, is_showing};
+use super::Target;
+use crate::daemon::DaemonError;
+use crate::domain::patch::Patch;
+use crate::expect_response;
+use crate::state::AppState;
+
+#[derive(Debug, Clone)]
+pub enum Msg {
+    OpenFile {
+        workspace: String,
+        path: String,
+        scope: WorkspaceChangeScope,
+    },
+    OpenCommit {
+        workspace: String,
+        sha: String,
+    },
+    Close(String),
+    /// Read again after a failure, from the "Try again" button.
+    Retry(String),
+    /// The daemon says the workspace's files or commits moved.
+    GitChanged(String),
+    Loaded {
+        workspace: String,
+        target: Target,
+        result: Result<String, DaemonError>,
+    },
+    /// Someone unfolded unchanged lines in the file at this index, and the
+    /// view needs the file's whole text to show them.
+    FetchText {
+        workspace: String,
+        file: usize,
+    },
+    TextLoaded {
+        workspace: String,
+        target: Target,
+        file: usize,
+        result: Result<String, DaemonError>,
+    },
+}
+
+pub fn update(app: &mut AppState, msg: Msg) {
+    match msg {
+        Msg::OpenFile {
+            workspace,
+            path,
+            scope,
+        } => open(app, &workspace, Target::File { path, scope }),
+        Msg::OpenCommit { workspace, sha } => open(app, &workspace, Target::Commit { sha }),
+        Msg::Close(workspace) => {
+            let viewer = app.screens.workspace.diff_viewer.viewer_mut(&workspace);
+            viewer.target = None;
+            viewer.pane.clear();
+        }
+        Msg::Retry(workspace) => {
+            app.screens.workspace.diff_viewer.viewer_mut(&workspace).load = Fetch::Loading;
+            read(app, &workspace);
+        }
+        Msg::GitChanged(workspace) => {
+            // A commit never changes; a file's diff does, under the reader.
+            let viewer = app.screens.workspace.diff_viewer.viewer(&workspace);
+            if viewer.open_file().is_some() && is_showing(app, &workspace) {
+                read(app, &workspace);
+            }
+        }
+        Msg::Loaded {
+            workspace,
+            target,
+            result,
+        } => {
+            let viewer = app.screens.workspace.diff_viewer.viewer_mut(&workspace);
+            // An answer for something the person has since left.
+            if viewer.target.as_ref() != Some(&target) {
+                return;
+            }
+            let result = result.map(|text| viewer.pane.show(Patch::parse(&text)));
+            viewer.load.settle(result.map_err(|error| error.to_string()));
+        }
+        Msg::FetchText { workspace, file } => fetch_text(app, &workspace, file),
+        Msg::TextLoaded {
+            workspace,
+            target,
+            file,
+            result,
+        } => {
+            let viewer = app.screens.workspace.diff_viewer.viewer_mut(&workspace);
+            if viewer.target.as_ref() != Some(&target) {
+                return;
+            }
+            match result {
+                Ok(text) => viewer.pane.attach_text(file, &text),
+                Err(_) => viewer.pane.text_unavailable(file),
+            }
+        }
+    }
+}
+
+fn open(app: &mut AppState, workspace: &str, target: Target) {
+    let viewer = app.screens.workspace.diff_viewer.viewer_mut(workspace);
+    if viewer.target.as_ref() == Some(&target) {
+        return;
+    }
+    viewer.target = Some(target);
+    viewer.load = Fetch::Loading;
+    viewer.pane.clear();
+    read(app, workspace);
+}
+
+fn read(app: &mut AppState, workspace: &str) {
+    let Some(target) = app
+        .screens
+        .workspace
+        .diff_viewer
+        .viewer(workspace)
+        .target
+        .clone()
+    else {
+        return;
+    };
+    let workspace = workspace.to_owned();
+    let request = match &target {
+        Target::File { path, scope } => ArchcarRequest::GetWorkspaceDiff {
+            workspace: workspace.clone(),
+            path: Some(path.clone()),
+            scope: scope.clone(),
+        },
+        Target::Commit { sha } => ArchcarRequest::GetCommitDiff {
+            workspace: workspace.clone(),
+            commit: sha.clone(),
+            path: None,
+        },
+    };
+    app.daemon.request(request, move |app, response| {
+        let result = response.and_then(|response| match response {
+            ArchcarResponse::WorkspaceDiff { diff, .. }
+            | ArchcarResponse::CommitDiff { diff, .. } => Ok(diff),
+            ArchcarResponse::Error { message } => Err(DaemonError::Refused(message)),
+            _ => Err(DaemonError::UnexpectedResponse),
+        });
+        update(
+            app,
+            Msg::Loaded {
+                workspace,
+                target,
+                result,
+            },
+        );
+    });
+}
+
+/// Read a file's whole text so its folded lines can open. Only the working
+/// tree can be read, so this works where the diff's new side *is* the
+/// working tree: all changes and uncommitted changes. A commit's folds stay
+/// closed.
+fn fetch_text(app: &mut AppState, workspace: &str, file: usize) {
+    let viewer = app.screens.workspace.diff_viewer.viewer_mut(workspace);
+    let target = viewer.target.clone();
+    let readable = matches!(
+        &target,
+        Some(Target::File {
+            scope: WorkspaceChangeScope::All | WorkspaceChangeScope::Uncommitted,
+            ..
+        })
+    );
+    let path = viewer.pane.path(file).map(str::to_owned);
+    let (Some(target), Some(path), true) = (target, path, readable) else {
+        viewer.pane.text_unavailable(file);
+        return;
+    };
+    let request = ArchcarRequest::ReadWorkspaceFile {
+        workspace: workspace.to_owned(),
+        path,
+    };
+    let workspace = workspace.to_owned();
+    app.daemon.request(request, move |app, response| {
+        let result = response.and_then(|response| {
+            expect_response!(response, ArchcarResponse::WorkspaceFileContent { content, .. } => content)
+        });
+        update(
+            app,
+            Msg::TextLoaded {
+                workspace,
+                target,
+                file,
+                result,
+            },
+        );
+    });
+}

@@ -65,6 +65,8 @@ pub mod size {
     pub const SIDEBAR_MAX: f32 = 420.0;
     /// The narrowest the main column may get.
     pub const CONTENT_MIN: f32 = 360.0;
+    /// The band naming each file in a diff.
+    pub const DIFF_FILE_HEADER: f32 = 34.0;
     /// The bar across the top of a workspace pane.
     pub const PANE_BAR: f32 = 38.0;
     /// How many times wider than its neighbour the workspace pane with focus
@@ -108,6 +110,14 @@ pub mod size {
     pub const SUMMARY_LABEL: f32 = 96.0;
     /// One file icon in the gallery grid.
     pub const SWATCH: f32 = 148.0;
+    /// How far each level of the Files tree steps in.
+    pub const TREE_INDENT: f32 = 14.0;
+    /// The tallest the review comment list grows before it scrolls.
+    pub const COMMENTS_MAX: f32 = 180.0;
+    /// The line-number box of the comment form, and the place column.
+    pub const COMMENT_PLACE: f32 = 84.0;
+    /// The widest a line of Markdown prose runs.
+    pub const PROSE_MAX: f32 = 760.0;
     /// The widest a column of cards or prose grows before it stops.
     pub const READABLE: f32 = 760.0;
     /// The name column of a name-and-value fact row.

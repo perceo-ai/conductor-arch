@@ -6,6 +6,7 @@
 
 mod async_action;
 pub mod dialog;
+pub mod diff;
 mod diff_stat;
 mod empty_state;
 mod file_icons;
@@ -21,6 +22,7 @@ mod segmented;
 mod select;
 mod stage;
 mod status_pill;
+mod syntax;
 mod text;
 mod time;
 pub mod toast;
@@ -44,6 +46,7 @@ pub use segmented::Segments;
 pub use select::{Select, SelectLook};
 pub use stage::{stage_color, stage_dot};
 pub use status_pill::{StatusTone, status_pill, status_pill_with};
+pub use syntax::syntax_theme;
 pub use text::label;
 pub use time::timestamp;
 pub use toggle::{icon_toggle, switch, toggle_button};

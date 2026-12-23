@@ -168,6 +168,22 @@
 - Not built: files and chats in the palette (nothing can open them yet), theme
   commands (WP-05), and live enabling of menu-bar items.
 
+## Rune Shared UI Kit (2026-12-22)
+
+- WP-02 of the Rune rewrite: `crates/rune-desktop/src/ui/` now has the shared
+  controls every screen uses: one menu (button and right-click), one select,
+  dialog, confirm and prompt, toasts, peek card, resizable split, segmented
+  control and tab strip, switch and toggle buttons, status pill, page header,
+  empty state, long-running action row, the full app icon set, Material file
+  icons and one relative-time formatter.
+- `app.overlays` is the single owner of what is open above the page, so Escape
+  closes only the top overlay and focus returns to what opened it.
+- The component gallery (`--scene gallery`, route `Gallery`, not in the
+  sidebar) shows and tests all of it. See `docs/rune/ARCHITECTURE.md`,
+  "Drawing".
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged and
+  the CLI is not affected.
+
 ## Rune Updater Spike, WP-29 (2026-12-22)
 
 - `rune-update` really installs and relaunches on macOS: a Rune window app
