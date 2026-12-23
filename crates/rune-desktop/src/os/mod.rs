@@ -20,6 +20,7 @@
 pub mod alerts;
 pub mod crash;
 pub mod editors;
+pub mod flavor;
 pub mod github;
 pub mod host;
 pub mod links;

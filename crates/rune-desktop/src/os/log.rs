@@ -22,6 +22,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use archductor_core::paths::AppPaths;
 
+use super::flavor::Flavor;
+
 /// The live log's file name, inside Archductor's log directory.
 const FILE_NAME: &str = "rune-desktop.log";
 /// The size at which the live file is rotated out.
@@ -79,7 +81,7 @@ impl Log {
     /// The real log file, in Archductor's log directory.
     #[must_use]
     pub fn for_paths(paths: &AppPaths) -> Self {
-        Self::file(paths.logs_dir.join(FILE_NAME))
+        Self::file(Flavor::CURRENT.logs_dir(paths).join(FILE_NAME))
     }
 
     /// A log at `path`.
