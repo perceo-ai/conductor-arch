@@ -214,9 +214,10 @@ agree with the first. In the Rune app they become calls into
 | Achievement tier names | Two places in `desktop/src/pages/Achievements.tsx` | core |
 | Accent table and appearance defaults | `desktop/src/store/appearance.ts`, `desktop/src/store/prefs.ts`, CSS | daemon defaults |
 
-The transfer and import flow is the one that needs real work: it lives in
-the CLI binary, not in core, so the app cannot call it today. WP-26
-proposes moving it into core.
+The transfer and import flow was the one that needed real work: it lived in
+the CLI binary, not in core, so the app could not call it. WP-26 moved it to
+`archductor_core::archcar::transfer`; the CLI and the Rune app both call it.
+The TypeScript copy stays until the Electron app is removed.
 
 ## 8. Daemon files seen but not read
 

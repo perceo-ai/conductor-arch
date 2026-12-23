@@ -5,7 +5,7 @@ use rune::{Current, Cx, El, ScrollSpec, Tx, col, row};
 use rune_kit::TextInput;
 use rune_kit::shell::SidebarRow;
 
-use super::{Msg, Section, advanced, general, hosted, repository, search, send, update};
+use super::{Msg, Section, advanced, general, hosted, machines, repository, search, send, update};
 use crate::state::AppState;
 use crate::strings::settings as copy;
 use crate::theme::{size, space};
@@ -112,7 +112,8 @@ fn section(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, section: Section)
         Section::General => general::view(app, ui),
         Section::Repository => repository::view(app, cx, ui),
         Section::Advanced => advanced::view(app, ui),
-        Section::Appearance | Section::Machines | Section::Agents | Section::Usage => col()
+        Section::Machines => machines::page(app, ui),
+        Section::Appearance | Section::Agents | Section::Usage => col()
             .w_full()
             .gap(space::XL)
             .child(PageHeader::new(section.title()).build(ui))

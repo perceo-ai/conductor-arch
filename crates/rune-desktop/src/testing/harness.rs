@@ -98,12 +98,9 @@ impl HarnessBuilder {
 pub struct Harness {
     pub daemon: FakeDaemon,
     pub(super) runtime: Runtime<AppState>,
-<<<<<<< HEAD
-=======
     /// Where the pointer is holding a drag, between `drag_start` and
     /// `drag_end`.
     held: Option<(f32, f32)>,
->>>>>>> origin/main
 }
 
 impl Harness {
