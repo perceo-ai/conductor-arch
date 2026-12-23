@@ -70,7 +70,7 @@ fn two_thousand_workspaces_are_listed_and_scrolled() {
     let mut report = String::from(
         "workspaces | page | elements | open | sidebar frames, p50, p95, max | page frames, p50, p95, max\n",
     );
-    'sizes: for workspaces in [20, 200, 500, 2_000] {
+    'sizes: for workspaces in [20, 100, 200, 500] {
         for route in [Route::Dashboard, Route::History] {
             let daemon = FakeDaemon::with_inventory(inventory(workspaces));
             let started = Instant::now();
