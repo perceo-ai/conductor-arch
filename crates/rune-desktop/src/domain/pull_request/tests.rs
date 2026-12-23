@@ -33,13 +33,13 @@ fn facts() -> WorkspaceFacts {
     }
 }
 
-fn pull_request(state: PullRequestState, checks: CheckVerdict) -> Option<PullRequest> {
-    Some(PullRequest {
+fn pull_request(state: PullRequestState, checks: CheckVerdict) -> PullRequest {
+    PullRequest {
         number: 7,
         state,
         checks,
         counts: None,
-    })
+    }
 }
 
 /// A checks summary with nothing going on. Shared with the screen's tests.
@@ -100,7 +100,7 @@ impl Case {
     }
 
     fn open(mut self, verdict: CheckVerdict) -> Self {
-        self.pull_request = pull_request(PullRequestState::Open, verdict);
+        self.pull_request = Some(pull_request(PullRequestState::Open, verdict));
         self
     }
 }
@@ -139,12 +139,12 @@ fn the_action_table() {
         },
         Case::new("nothing at all", git(GitStateKind::NoChanges), None),
         Case {
-            pull_request: pull_request(PullRequestState::Merged, CheckVerdict::Failed),
+            pull_request: Some(pull_request(PullRequestState::Merged, CheckVerdict::Failed)),
             changed_files: 3,
             ..Case::new("merged", git(GitStateKind::Merged), Some(Action::Review))
         },
         Case {
-            pull_request: pull_request(PullRequestState::Closed, CheckVerdict::Passed),
+            pull_request: Some(pull_request(PullRequestState::Closed, CheckVerdict::Passed)),
             ..Case::new("closed", git(GitStateKind::Closed), Some(Action::Review))
         },
         Case {
@@ -248,7 +248,7 @@ fn every_action_has_a_prompt_and_four_share_one() {
 fn the_summary_wins_over_the_workspace_record() {
     // The record still says failing; the summary has the newer rollup.
     let facts = WorkspaceFacts {
-        pull_request: pull_request(PullRequestState::Open, CheckVerdict::Failed),
+        pull_request: Some(pull_request(PullRequestState::Open, CheckVerdict::Failed)),
         ..facts()
     };
     let counts = PullRequestCheckCounts {
@@ -271,7 +271,7 @@ fn the_summary_wins_over_the_workspace_record() {
 #[test]
 fn a_running_local_check_is_a_verdict_and_a_finished_one_is_not() {
     let facts = WorkspaceFacts {
-        pull_request: pull_request(PullRequestState::Open, CheckVerdict::Passed),
+        pull_request: Some(pull_request(PullRequestState::Open, CheckVerdict::Passed)),
         ..facts()
     };
     let running = checks(|summary| summary.check_status = Some("running".into()));
@@ -322,7 +322,7 @@ fn a_conflict_hides_the_tally_and_only_counts_on_an_open_pull_request() {
         });
     });
     let open = WorkspaceFacts {
-        pull_request: pull_request(PullRequestState::Open, CheckVerdict::Passed),
+        pull_request: Some(pull_request(PullRequestState::Open, CheckVerdict::Passed)),
         ..facts()
     };
     let strip = Strip::of(&open, None, Some(&conflicting));
@@ -347,7 +347,7 @@ fn syncing_is_for_open_pull_requests_and_branches_with_work() {
         (PullRequestState::Closed, false),
     ] {
         let facts = WorkspaceFacts {
-            pull_request: pull_request(state, CheckVerdict::Unknown),
+            pull_request: Some(pull_request(state, CheckVerdict::Unknown)),
             ..facts()
         };
         assert_eq!(worth_syncing(&facts), expected, "{state:?}");
@@ -424,7 +424,7 @@ fn the_readiness_report_is_read_into_typed_checks() {
 fn a_report_without_checks_or_a_decision_reads_as_empty() {
     let readiness = Readiness::parse("Review decision: UNKNOWN\n\nChecks:\n- none\n");
     assert_eq!(readiness.review, ReviewDecision::Undecided);
-    assert!(readiness.checks.is_empty());
+    assert_eq!(readiness.checks, []);
     assert_eq!(Readiness::parse("").review, ReviewDecision::Undecided);
     assert_eq!(
         Readiness::parse("Review decision: DISMISSED_BY_BOT").review,

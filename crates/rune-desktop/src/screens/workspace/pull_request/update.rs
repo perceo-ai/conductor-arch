@@ -138,7 +138,7 @@ pub(super) fn sync_with_github(app: &mut AppState, workspace: &str) {
         return;
     }
     entry.github_sync.in_flight = true;
-    entry.synced_for = Some(pull_request);
+    entry.synced_for = pull_request;
     let name = workspace.to_owned();
     let request = ArchcarRequest::RefreshPullRequest {
         workspace: name.clone(),

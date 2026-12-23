@@ -76,10 +76,10 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
 /// No pull request, and every list came back with nothing in it.
 fn nothing_to_show(entry: &Entry, has_pull_request: bool) -> bool {
     let panel = &entry.panel;
-    let settled = |loading: bool, problem: &Option<String>| !loading && problem.is_none();
+    let settled = |loading: bool, problem: Option<&String>| !loading && problem.is_none();
     !has_pull_request
-        && settled(panel.runs.loading, &panel.runs.problem)
-        && settled(panel.configured.loading, &panel.configured.problem)
+        && settled(panel.runs.loading, panel.runs.problem.as_ref())
+        && settled(panel.configured.loading, panel.configured.problem.as_ref())
         && panel.runs.value.as_ref().is_none_or(|runs| runs.runs.is_empty())
         && panel.configured.value.as_ref().is_none_or(Vec::is_empty)
 }

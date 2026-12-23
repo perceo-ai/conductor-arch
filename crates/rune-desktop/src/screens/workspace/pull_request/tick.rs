@@ -37,7 +37,7 @@ pub fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         return false;
     };
     let (summary_read, github_sync) = (entry.summary_read, entry.github_sync);
-    let synced_for_this = entry.synced_for == Some(pull_request);
+    let synced_for_this = entry.synced_for == pull_request;
     let busy = entry.summary.is_some_and(|summary| summary.busy);
 
     let mut next: Option<f64> = None;

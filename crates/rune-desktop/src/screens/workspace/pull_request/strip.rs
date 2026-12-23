@@ -16,6 +16,7 @@ use crate::ui::{self, Ui, icons};
 
 /// The strip for `workspace`. Nothing for a workspace the daemon no longer
 /// lists.
+#[must_use]
 pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> Option<El> {
     let strip = model::strip(app, workspace)?;
     let asking = model::entry(app, workspace).and_then(|entry| entry.asking);

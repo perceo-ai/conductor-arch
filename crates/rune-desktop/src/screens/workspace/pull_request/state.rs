@@ -80,9 +80,10 @@ pub struct Entry {
     pub summary: Option<ChecksSummary>,
     pub(super) summary_read: Repeating,
     pub(super) github_sync: Repeating,
-    /// The pull request the last GitHub sync was for, so a new pull request
-    /// is asked about at once instead of at the next tick.
-    pub(super) synced_for: Option<Option<i64>>,
+    /// The pull request the last GitHub sync was for (`None` for a branch
+    /// without one), so a new pull request is asked about at once instead
+    /// of at the next tick. Means nothing before the first sync.
+    pub(super) synced_for: Option<i64>,
     /// A request to the agent is on its way. One at a time: two would race
     /// to create the same chat.
     pub asking: Option<Asking>,
