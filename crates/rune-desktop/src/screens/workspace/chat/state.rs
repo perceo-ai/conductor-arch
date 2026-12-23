@@ -91,6 +91,9 @@ pub struct Chat {
     pub slow_start: bool,
     /// What the reader has opened, and the pictures fetched.
     pub cards: Cards,
+    /// The ask on show: its answers so far, and whether one is being sent.
+    pub prompt: super::prompts::State,
+    pub find: super::find::State,
     newest_message: i64,
     next_local_id: u64,
 }

@@ -15,6 +15,7 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         ArchcarEvent::SessionMessagesUpdated { thread_id }
         | ArchcarEvent::ChatQueueUpdated { thread_id } => {
             if let Some(chat) = state.chats.get_mut(thread_id) {
+                chat.find.rows_changed();
                 chat.sync.request();
             }
         }
@@ -93,6 +94,7 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
 
 fn flush(state: &mut State, thread_id: i64) {
     if let Some(chat) = state.chats.get_mut(&thread_id) {
+        chat.find.rows_changed();
         chat.sync.flush();
     }
 }

@@ -4,7 +4,6 @@
 //! reading the chat again. Four requests per read is what the protocol
 //! offers today; CLEANUP.md §3 asks the daemon for one.
 
-use archductor_core::archcar::harness_contract::ProviderInteractionKind;
 use archductor_core::archcar::protocol::{
     ArchcarChatLiveSession, ArchcarRequest, ArchcarResponse, QueuedArchcarInput,
 };
@@ -12,7 +11,7 @@ use archductor_core::provider_interactions::ProviderInteractionRecord;
 
 use crate::daemon::{DaemonError, Transport};
 use crate::domain::chat::rail::{self, Mark};
-use crate::domain::chat::{Approval, Plan, SessionFacts, Timeline};
+use crate::domain::chat::{Approval, AskKind, Plan, SessionFacts, Timeline};
 use crate::expect_response;
 
 /// The wire value of the role of a message the reader sent.
@@ -42,7 +41,7 @@ pub struct Pulled {
 /// Whether `interaction` is a plan waiting for approval.
 #[must_use]
 pub fn is_plan(interaction: &ProviderInteractionRecord) -> bool {
-    interaction.kind == ProviderInteractionKind::PlanApproval
+    AskKind::of(interaction) == AskKind::Plan
 }
 
 /// Read chat `thread_id`, asking for its newest `limit` top-level rows.

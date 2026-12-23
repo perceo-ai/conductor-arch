@@ -5,7 +5,7 @@ use rune_kit::Button;
 
 use super::state::{Chat, Load};
 use super::update::{Msg, update};
-use super::{list, rail};
+use super::{find, list, prompts, rail};
 use crate::state::AppState;
 use crate::strings::chat as copy;
 use crate::theme::{space, typography};
@@ -29,20 +29,29 @@ pub fn view(app: &AppState, ui: &Ui, thread_id: i64) -> El {
             copy::EMPTY_DETAIL,
         )
         .key("chat-empty"),
-        Load::Pending | Load::Ready => timeline(ui, chat),
+        Load::Pending | Load::Ready => timeline(app, ui, chat),
     }
 }
 
-fn timeline(ui: &Ui, chat: &Chat) -> El {
+fn timeline(app: &AppState, ui: &Ui, chat: &Chat) -> El {
+    let approve_keys = prompts::approve_keys(app);
     let mut pane = row()
-        .key(format!("chat-{}", chat.thread_id))
         .w_full()
         .h_full()
-        .child(list::view(ui, chat));
+        .child(list::view(ui, chat, approve_keys.as_deref()));
     if let Some(rail) = rail::view(&ui.theme, chat) {
         pane = pane.child(rail);
     }
-    pane
+    // The find bar sits over the rows and an ask under them: answering it
+    // is the next thing the reader does, so it is nearest the composer.
+    col()
+        .key(format!("chat-{}", chat.thread_id))
+        .w_full()
+        .h_full()
+        .children(find::view(ui, chat))
+        // The rows take what the bar and the banner leave.
+        .child(col().w_full().grow(1.0).min_h(0.0).child(pane))
+        .children(prompts::banner(ui, chat))
 }
 
 fn loading(ui: &Ui) -> El {

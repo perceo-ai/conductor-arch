@@ -141,8 +141,8 @@ pub fn showing(app: &mut AppState, blank: Vec<(WorkspaceId, ChatId)>) {
     }
     let before = std::mem::replace(&mut state(app).shown, blank.clone());
     let mut read = BTreeSet::new();
-    for shown in &blank {
-        if !before.contains(shown) && read.insert(shown.0) {
+    for shown in blank {
+        if !before.contains(&shown) && read.insert(shown.0) {
             load(app, shown.0);
         }
     }

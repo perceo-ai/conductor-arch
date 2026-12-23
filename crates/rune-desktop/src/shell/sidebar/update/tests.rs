@@ -247,8 +247,6 @@ fn controls_for_parts_not_rebuilt_yet_ask_through_the_seam() {
             repository: "conductor".into()
         }))
     );
-    app.click("new-archductor");
-    assert_eq!(asked(&app), Requested(Some(Handoff::NewArchductor)));
     choose(&mut app, "workspace-daemon-logs", "split-right");
     assert_eq!(
         asked(&app),

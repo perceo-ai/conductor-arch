@@ -20,8 +20,8 @@ pub const CONFIRM_CLOSING_A_WORKING_CHAT: bool = true;
 #[must_use]
 pub fn new_chat_agent(app: &AppState, workspace: WorkspaceId) -> String {
     let remembered = app.prefs.chat.default_model.as_ref();
-    remembered.map(|choice| choice.agent.clone()).unwrap_or_else(|| {
+    remembered.map_or_else(|| {
         model::selected(app, workspace)
             .map_or_else(|| FALLBACK_AGENT.to_owned(), |chat| chat.agent.to_string())
-    })
+    }, |choice| choice.agent.clone())
 }

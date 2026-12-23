@@ -10,9 +10,15 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use archductor_core::archcar::harness_contract::{
+    InteractionOption, InteractionQuestion, ProviderInteractionKind, ProviderInteractionResolution,
+};
 use archductor_core::archcar::protocol::{
     ArchcarChatLiveSession, ArchcarChatSnapshot, ArchcarChatThread, ArchcarEvent,
     ArchcarProjectionItem, ArchcarRequest, ArchcarResponse,
+};
+use archductor_core::provider_interactions::{
+    ProviderInteractionRecord, ProviderInteractionStatus,
 };
 use archductor_core::session_state::AgentSessionState;
 use archductor_core::workspace::ChatMessageRecord;
@@ -41,12 +47,74 @@ pub fn item(id: &str, class: &str, body: &str) -> ArchcarProjectionItem {
     }
 }
 
+/// A pending ask of `kind` in chat `thread_id` of `workspace`.
+#[must_use]
+pub fn interaction(
+    id: &str,
+    workspace: &str,
+    thread_id: i64,
+    kind: ProviderInteractionKind,
+    title: &str,
+    detail: &str,
+) -> ProviderInteractionRecord {
+    ProviderInteractionRecord {
+        id: id.to_owned(),
+        provider_key: "claude".to_owned(),
+        workspace: workspace.to_owned(),
+        thread_id,
+        session_id: thread_id + 1_000,
+        native_session_id: None,
+        native_id: id.to_owned(),
+        kind,
+        title: title.to_owned(),
+        detail: detail.to_owned(),
+        questions: Vec::new(),
+        auto_resolution_ms: None,
+        plan_path: None,
+        native_request: serde_json::Value::Null,
+        request_fingerprint: id.to_owned(),
+        status: ProviderInteractionStatus::Pending,
+        resolution: None,
+        native_response: None,
+        error: None,
+        created_at: WHEN.to_owned(),
+        resolved_at: None,
+        consumed_at: None,
+    }
+}
+
+/// A question with the given option labels, each described as "About
+/// <label>".
+#[must_use]
+pub fn question(id: &str, text: &str, options: &[&str]) -> InteractionQuestion {
+    InteractionQuestion {
+        id: id.to_owned(),
+        header: String::new(),
+        question: text.to_owned(),
+        options: options
+            .iter()
+            .map(|label| InteractionOption {
+                label: (*label).to_owned(),
+                description: format!("About {label}"),
+            })
+            .collect(),
+        allow_other: false,
+        multi_select: false,
+    }
+}
+
 struct Inner {
     workspace: String,
     thread_id: i64,
     items: Vec<ArchcarProjectionItem>,
     messages: Vec<ChatMessageRecord>,
     session: Option<ArchcarChatLiveSession>,
+    /// Asks waiting for an answer.
+    asks: Vec<ProviderInteractionRecord>,
+    /// Every answer given, in order.
+    answers: Vec<(String, ProviderInteractionResolution)>,
+    /// When set, answers are refused with this reason.
+    refusal: Option<String>,
 }
 
 /// Cheap to clone; clones share one chat.
@@ -66,6 +134,9 @@ impl FakeChat {
                 items: Vec::new(),
                 messages: Vec::new(),
                 session: None,
+                asks: Vec::new(),
+                answers: Vec::new(),
+                refusal: None,
             })),
         }
     }
@@ -178,6 +249,25 @@ impl FakeChat {
         });
     }
 
+    /// The agent asks something. Returns the event the daemon sends.
+    pub fn ask(&self, record: ProviderInteractionRecord) -> ArchcarEvent {
+        self.lock().asks.push(record.clone());
+        ArchcarEvent::ProviderInteractionRequested {
+            interaction: record,
+        }
+    }
+
+    /// Every answer the app has sent, as `(ask id, answer)`.
+    #[must_use]
+    pub fn answers(&self) -> Vec<(String, ProviderInteractionResolution)> {
+        self.lock().answers.clone()
+    }
+
+    /// Refuse every answer from now on, saying `reason`.
+    pub fn refuse_answers(&self, reason: &str) {
+        self.lock().refusal = Some(reason.to_owned());
+    }
+
     /// The event the daemon sends when this chat's rows change.
     #[must_use]
     pub fn updated(&self) -> ArchcarEvent {
@@ -206,7 +296,7 @@ impl FakeChat {
     }
 
     fn answer(&self, request: &ArchcarRequest) -> Option<ArchcarResponse> {
-        let inner = self.lock();
+        let mut inner = self.lock();
         let mine = inner.thread_id;
         match request {
             ArchcarRequest::ListChatThreads { workspace } if *workspace == inner.workspace => {
@@ -259,8 +349,26 @@ impl FakeChat {
                 thread_id: Some(thread_id),
                 ..
             } if *thread_id == mine => Some(ArchcarResponse::ProviderInteractions {
-                interactions: Vec::new(),
+                interactions: inner.asks.clone(),
             }),
+            ArchcarRequest::ResolveProviderInteraction {
+                interaction_id,
+                resolution,
+            } => {
+                let at = inner
+                    .asks
+                    .iter()
+                    .position(|ask| ask.id == *interaction_id)?;
+                if let Some(message) = inner.refusal.clone() {
+                    return Some(ArchcarResponse::Error { message });
+                }
+                let mut interaction = inner.asks.remove(at);
+                interaction.resolution = Some(resolution.clone());
+                inner
+                    .answers
+                    .push((interaction_id.clone(), resolution.clone()));
+                Some(ArchcarResponse::ProviderInteraction { interaction })
+            }
             ArchcarRequest::GetChatPlan { thread_id } if *thread_id == mine => {
                 Some(ArchcarResponse::ChatPlan {
                     thread_id: mine,

@@ -130,7 +130,11 @@ fn pulled(app: &mut AppState, thread_id: i64, result: Result<Pulled, DaemonError
     };
     chat.sync.finished();
     match result {
-        Ok(pulled) => chat.apply(pulled),
+        Ok(pulled) => {
+            chat.apply(pulled);
+            super::prompts::read(chat);
+            super::find::read(chat);
+        }
         Err(error) => {
             chat.scroll.release_hold();
             // Rows already on screen are worth more than an error page.

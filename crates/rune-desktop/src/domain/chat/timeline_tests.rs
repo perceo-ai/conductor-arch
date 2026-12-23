@@ -194,7 +194,7 @@ fn asking_one_row_agrees_with_listing_every_turn_end() {
     for idle in [false, true] {
         for leading in [false, true] {
             let listed = turn_ends(&rows, idle, leading);
-            let asked: Vec<usize> = (0..rows.len() + 1)
+            let asked: Vec<usize> = (0..=rows.len())
                 .filter(|index| ends_turn(&rows, *index, idle, leading))
                 .collect();
             assert_eq!(asked, listed, "idle {idle}, leading {leading}");

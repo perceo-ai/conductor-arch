@@ -46,3 +46,19 @@ pub const IMAGE_POLL: f64 = 0.05;
 /// A copy that spans more rows than this takes each row's source text and
 /// not the text as drawn, so the rows between need not be built.
 pub const COPY_FROM_SOURCE_ROWS: usize = 200;
+
+/// After a question or permission prompt takes keyboard focus, its
+/// shortcut keys are ignored for this many seconds. A key already on its
+/// way to whatever had focus must not answer a prompt nobody has read.
+pub const PROMPT_KEY_GRACE: f32 = 0.4;
+
+/// How long the find bar waits after a keystroke before it searches.
+pub const FIND_DEBOUNCE: f32 = 0.15;
+
+/// While the find bar is open and the chat is changing, the whole history
+/// is read again at most this often, in seconds.
+pub const FIND_RESCAN: f32 = 1.0;
+
+/// How many rows older than a match are asked for along with it, so the
+/// match is not the very first row on screen.
+pub const FIND_MARGIN: usize = 20;

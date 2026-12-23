@@ -2290,6 +2290,16 @@ What the full package must handle, found during the spike:
 **Needs** every other package.
 
 **Done when**
+- **Owner requirement (2026-12-22): full automated parity tests before
+  switch-over.** Every Part 1 row has at least one automated test
+  (headless `testing::Harness` interaction test, snapshot, or daemon
+  round-trip test) that exercises the behavior, not just renders it.
+  Rows that cannot be automated (screen readers, real-window
+  performance, OS integration) carry a written manual check with a
+  recorded result. The whole suite runs in CI on every platform lane
+  and is green: `cargo fmt --check`, `cargo clippy --all-targets
+  -D warnings`, `cargo test`. The wave 2 "merge without CI" mode ends
+  here; nothing in WP-30 merges on a red lane.
 - A checklist with one row per Part 1 row is committed, each with a
   result and a link to the test or snapshot that proves it.
 - No open item is silently dropped: each failure has an issue.

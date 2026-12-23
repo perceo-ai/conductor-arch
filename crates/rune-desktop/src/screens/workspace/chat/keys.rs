@@ -61,3 +61,33 @@ pub fn earlier_actions(id: &str) -> String {
 pub fn picture(id: &str, index: usize) -> String {
     format!("{}-picture-{index}", row(id))
 }
+
+/// The banner holding a permission or a question.
+#[must_use]
+pub fn prompt(thread_id: i64) -> String {
+    format!("chat-prompt-{thread_id}")
+}
+
+/// The field for the reader's own answer to a question.
+#[must_use]
+pub fn prompt_other(thread_id: i64) -> String {
+    format!("chat-prompt-{thread_id}-other")
+}
+
+/// The card holding a plan that waits for approval.
+#[must_use]
+pub fn plan(thread_id: i64) -> String {
+    format!("chat-plan-{thread_id}")
+}
+
+/// The find bar of a chat.
+#[must_use]
+pub fn find(thread_id: i64) -> String {
+    format!("chat-find-{thread_id}")
+}
+
+/// The find bar's search field.
+#[must_use]
+pub fn find_input(thread_id: i64) -> String {
+    format!("chat-find-{thread_id}-input")
+}
