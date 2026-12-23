@@ -489,3 +489,27 @@ fn copying_across_rows_copies_what_they_say() {
     assert!(copied.contains("notes.md"), "{copied}");
     assert!(!copied.contains("**"), "{copied}");
 }
+
+/// File chips (WP-30A sweep): a name that no file in the workspace has
+/// opens nothing and says so.
+#[test]
+fn a_file_name_nothing_in_the_workspace_has_says_so() {
+    let chat = messages();
+    let daemon = chat.daemon();
+    daemon.respond(|request| {
+        let ArchcarRequest::ListWorkspaceFiles { workspace } = request else {
+            return None;
+        };
+        Some(ArchcarResponse::WorkspaceFiles {
+            workspace: workspace.clone(),
+            files: vec!["src/main.rs".to_owned()],
+        })
+    });
+    let mut harness = start(&daemon, false);
+    harness.click_role("link", "notes.md");
+    harness.settle();
+    let tabs = &harness.state().screens.workspace.file_tab;
+    assert!(tabs.tab(fixtures::FIRST_WORKSPACE).open.is_none());
+    let toasts = harness.state().overlays.toasts.messages().join("|");
+    assert!(toasts.contains(&card_copy::file_not_found("notes.md")), "{toasts}");
+}
