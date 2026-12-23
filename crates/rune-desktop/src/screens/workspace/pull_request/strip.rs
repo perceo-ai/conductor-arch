@@ -2,12 +2,11 @@
 //! the one thing to do next.
 
 use rune::{El, LiveRegion, Tx, icon, row};
-use rune_kit::{Button, ButtonVariant, Spinner};
+use rune_kit::{Button, ButtonVariant};
 
 use super::state::Asking;
 use super::update::{Msg, open_in_browser, update};
 use super::model;
-use crate::domain::GitStateKind;
 use crate::domain::pull_request::{Action, Standing, Strip};
 use crate::state::AppState;
 use crate::strings::pull_request as copy;
@@ -61,12 +60,6 @@ fn glyph(ui: &Ui, strip: &Strip) -> El {
     let theme = &ui.theme;
     let drawn = match strip.standing {
         Standing::Conflict => icon(&icons::ALERT, size::ICON).color(theme.git.failing.into()),
-        // The one state that is work in flight. It turns only when motion
-        // is allowed; otherwise the still glyph says the same.
-        Standing::Git(GitStateKind::ChecksRunning) if theme.motion.loops => Spinner::new()
-            .size(size::ICON)
-            .color(theme.git.running.into())
-            .build(&ui.kit),
         Standing::Git(kind) => ui::git_glyph(theme, kind),
     };
     drawn.label(copy::title(strip)).key("pull-request-glyph")

@@ -1,7 +1,6 @@
 //! One line of the Checks panel: a check or a workflow run and how it went.
 
 use rune::{El, Icon, Tx, icon, row};
-use rune_kit::Spinner;
 
 use crate::domain::pull_request::Outcome;
 use crate::os;
@@ -71,12 +70,6 @@ pub fn note(ui: &Ui, text: &str, key: &'static str) -> El {
 fn glyph(ui: &Ui, outcome: Outcome) -> El {
     let theme = &ui.theme;
     let tint = color(theme, outcome);
-    if outcome == Outcome::Running && theme.motion.loops {
-        return Spinner::new()
-            .size(size::ICON)
-            .color(tint.into())
-            .build(&ui.kit);
-    }
     icon(shape(outcome), size::ICON).color(tint.into())
 }
 

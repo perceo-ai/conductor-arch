@@ -312,11 +312,15 @@ fn every_state_draws_its_action_in_both_themes() {
         // The glyph carries the state in words.
         let glyph = tree.find("pull-request-glyph").expect("the state glyph");
         assert!(glyph.name.as_deref().is_some_and(|name| !name.is_empty()), "{name}");
+        // Fold the terminal dock away: these pictures are of the strip and
+        // the panel.
+        dark.click("dock-toggle");
         assert!(dark.snapshot(&format!("pull-request-{name}-dark")).exists());
         dark.dump_tree(&format!("pull-request-{name}"));
         dark.assert_accessible();
 
         let mut light = bench.builder().light().start();
+        light.click("dock-toggle");
         assert!(light.snapshot(&format!("pull-request-{name}-light")).exists());
         light.assert_accessible();
     }
@@ -560,6 +564,7 @@ fn asking_shows_in_the_button_until_the_request_lands() {
         let review = tree.find("review-button").expect("the review button");
         assert!(review.has_state("disabled"));
         assert_eq!(review.description.as_deref(), Some(copy::ALREADY_ASKING));
+        harness.click("dock-toggle");
         assert!(harness.snapshot(&format!("pull-request-asking-{mode}")).exists());
         harness.assert_accessible();
     }
