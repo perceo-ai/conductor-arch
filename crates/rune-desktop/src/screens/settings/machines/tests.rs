@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use archductor_core::archcar::transfer::scripted::{ScriptedDaemon, repository};
-use rune::TextEdit;
+use rune::{Key, Mods, TextEdit};
 
 use super::state::{Flow, Stage};
 use super::{ADD_DIALOG, FLOW_DIALOG};
@@ -168,6 +168,50 @@ fn switching_selects_the_machine_and_forgetting_it_comes_back_here() {
     assert!(harness.has("machine-studio"));
     assert!(harness.has("machine-in-use-local"));
     assert!(says(&harness, &copy::forgot("Devbox")));
+}
+
+#[test]
+fn renaming_changes_what_a_machine_is_called_and_nothing_else() {
+    let home = three_machines();
+    home.set_identity(devbox_id());
+    let mut harness = settings(&home, true);
+    assert_eq!(harness.state().daemon.label(), "Devbox");
+
+    harness.click("machine-rename-devbox");
+    assert!(says(&harness, &copy::rename_title("Devbox")));
+    harness.snapshot("machines-rename-dark");
+    harness.assert_accessible();
+    harness.click("prompt-cancel");
+    assert!(says(&harness, "Devbox"), "cancelling keeps the name");
+
+    // The name starts selected, so typing replaces it.
+    harness.click("machine-rename-devbox");
+    harness.press(Key::Text("Build box".to_owned()), Mods::default());
+    harness.click("prompt-confirm");
+    assert!(says(&harness, "Build box"), "{:?}", harness.texts());
+    assert!(says(&harness, &copy::renamed("Build box")));
+    // Still the machine in use, at the same address, under its new name.
+    assert_eq!(home.identity(), devbox_id());
+    assert_eq!(harness.state().daemon.identity(), devbox_id());
+    assert_eq!(harness.state().daemon.label(), "Build box");
+    assert!(harness.has("machine-in-use-devbox"));
+    assert!(says(&harness, "devbox:7420"));
+    assert!(harness.has("machine-studio"));
+}
+
+#[test]
+fn this_computer_has_no_name_to_change_and_a_pinned_window_renames_nothing() {
+    let home = three_machines();
+    let harness = settings(&home, true);
+    assert!(harness.has("machine-local"));
+    assert!(!harness.has("machine-rename-local"));
+    assert!(harness.has("machine-rename-studio"));
+
+    home.set_identity(DaemonId::EnvPinned("devbox:7420".to_owned()));
+    let harness = settings(&home, true);
+    let tree = harness.tree();
+    let rename = tree.find("machine-rename-studio").expect("the rename button");
+    assert!(rename.has_state("disabled"), "renaming is off under a pin");
 }
 
 #[test]

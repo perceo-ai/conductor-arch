@@ -161,6 +161,22 @@ impl Directory for FakeDaemon {
         Ok(())
     }
 
+    fn rename(&self, id: &str, name: &str) -> Result<(), DaemonError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(DaemonError::Invalid(strings::connection::NAME_NEEDED));
+        }
+        let mut inner = self.lock();
+        let saved = inner
+            .book
+            .saved
+            .iter_mut()
+            .find(|(machine, _)| machine.id == id);
+        let (machine, _) = saved.ok_or(DaemonError::UnknownMachine)?;
+        name.clone_into(&mut machine.label);
+        Ok(())
+    }
+
     fn nearby(&self) -> Result<Vec<Nearby>, DaemonError> {
         Ok(self.lock().book.nearby.clone())
     }
