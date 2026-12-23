@@ -10,7 +10,7 @@ use rune::{Cx, El, Icon, col, icon, row};
 use super::model::{PanelId, PanelKind, limits};
 use crate::domain::WorkspaceFacts;
 use crate::screens::workspace::model::{ChatLine, Pane};
-use crate::screens::workspace::{chat as timeline, pull_request, review, terminal};
+use crate::screens::workspace::{chat as timeline, composer, pull_request, review, terminal};
 use crate::state::AppState;
 use crate::strings::workbench as copy;
 use crate::strings::workspace as pane_copy;
@@ -111,8 +111,8 @@ pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui,
 
 /// The chat the pane's workspace was left on (WP-09 draws the timeline),
 /// or why there is none.
-fn chat(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
-    let theme = &ui.theme;
+fn chat(app: &AppState, ui: &mut Ui, pane: &Pane<'_>) -> El {
+    let theme = ui.theme;
     let id = pane.facts.id.0;
     let (title, detail) = match pane.chat {
         ChatLine::Showing(chat) => {
@@ -124,6 +124,8 @@ fn chat(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
                 .py(space::SM)
                 .key(format!("pane-chat-{id}"));
             let rows = timeline::view(app, ui, chat.id.0).grow(1.0).min_h(0.0);
+            // WP-11: what the person says next, under what has been said.
+            let composer = composer::view(app, ui, chat.id.0);
             return col()
                 .w_full()
                 .h_full()
@@ -131,7 +133,8 @@ fn chat(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
                 .min_h(0.0)
                 .clip_rounded(0.0)
                 .child(title)
-                .child(rows);
+                .child(rows)
+                .child(composer);
         }
         ChatLine::Loading => (pane_copy::CHATS_LOADING, ""),
         ChatLine::Failed(reason) => (pane_copy::CHATS_FAILED, reason),

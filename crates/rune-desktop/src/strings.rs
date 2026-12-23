@@ -12,11 +12,14 @@
 //! file changes when a screen is added.
 
 pub mod achievements;
+pub mod alerts;
+pub mod appearance;
 pub mod attention;
 pub mod changes;
 pub mod chat;
 pub mod checkpoints;
 pub mod commands;
+pub mod composer;
 pub mod connection;
 pub mod context;
 pub mod dashboard;

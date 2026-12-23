@@ -60,20 +60,32 @@ pub fn read(transport: &dyn Transport) -> Result<Snapshot, DaemonError> {
 /// unset fields with defaults no surface draws (see `docs/rune/CLEANUP.md`),
 /// and an unset accent must mean Champagne.
 fn read_view(transport: &dyn Transport) -> Option<ViewSettings> {
-    let request = ArchcarRequest::GetSettingsSource {
-        repository: None,
-        layer: None,
-    };
-    let response = if look_is_on(transport) {
-        transport.send(request)
-    } else {
-        transport.pinned(&LOOK_OWNER).ok()?.send(request)
-    }
+    let toml = ask_look_owner(transport, |owner| {
+        let response = owner.send(ArchcarRequest::GetSettingsSource {
+            repository: None,
+            layer: None,
+        })?;
+        expect_response!(response, ArchcarResponse::SettingsSource { toml, .. } => toml)
+    })
     .ok()?;
-    let toml =
-        expect_response!(response, ArchcarResponse::SettingsSource { toml, .. } => toml).ok()?;
     let settings = repository_settings_from_toml(&toml).ok()?;
     Some(settings.customization.view)
+}
+
+/// Ask the daemon that owns the look. Settings reads and saves the look
+/// through this, so it writes where [`read`] reads.
+///
+/// # Errors
+/// When the owner cannot be reached, or whatever `ask` returns.
+pub fn ask_look_owner<T>(
+    transport: &dyn Transport,
+    ask: impl FnOnce(&dyn Transport) -> Result<T, DaemonError>,
+) -> Result<T, DaemonError> {
+    if look_is_on(transport) {
+        ask(transport)
+    } else {
+        ask(transport.pinned(&LOOK_OWNER)?.as_ref())
+    }
 }
 
 /// The daemon whose saved look the app draws. An owner decision (PARITY 3.5,

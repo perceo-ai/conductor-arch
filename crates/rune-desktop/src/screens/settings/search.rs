@@ -7,7 +7,7 @@
 use rune::{El, col};
 use rune_kit::shell::SidebarRow;
 
-use super::{Section, advanced, general, jump, repository};
+use super::{Section, advanced, appearance, general, jump, repository};
 use crate::strings::settings as copy;
 use crate::theme::{space, typography};
 use crate::ui::{Ui, empty_state, icons, label};
@@ -49,7 +49,8 @@ pub fn index() -> Vec<Entry> {
             Section::General => entries.extend(general::entries()),
             Section::Repository => entries.extend(repository::entries()),
             Section::Advanced => entries.extend(advanced::entries()),
-            Section::Appearance | Section::Machines | Section::Agents | Section::Usage => {}
+            Section::Appearance => entries.extend(appearance::entries()),
+            Section::Machines | Section::Agents | Section::Usage => {}
         }
     }
     entries

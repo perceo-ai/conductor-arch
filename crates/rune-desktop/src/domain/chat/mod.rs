@@ -8,6 +8,7 @@
 //! - [`row`]: the row model. Start here if you draw rows.
 //! - [`timeline`]: turning one projection into the rows to show.
 //! - [`generation`]: whether the agent is producing output.
+//! - [`busy`]: whether the chat as a whole is working, and when it stops.
 //! - [`rail`]: the index of the reader's own messages.
 //! - [`text`]: what part of a message body a person should see.
 //! - [`ask`]: what a pending question, permission or plan is.
@@ -16,6 +17,8 @@
 //! - [`tunables`]: every number that tunes how a chat behaves.
 
 pub mod ask;
+pub mod busy;
+pub mod effort;
 pub mod generation;
 pub mod rail;
 pub mod row;
@@ -26,6 +29,7 @@ pub mod timeline;
 pub mod tunables;
 
 pub use ask::AskKind;
+pub use effort::Effort;
 pub use generation::{Generation, SessionFacts, generation};
 pub use row::{Row, RowImage, RowKind, RowOrigin, RowShape, RowStatus, Speaker, StreamState};
 pub use thread::{Approval, Plan, ThreadFacts};

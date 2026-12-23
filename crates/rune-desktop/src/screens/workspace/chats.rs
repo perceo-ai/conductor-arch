@@ -6,9 +6,12 @@
 
 use archductor_core::archcar::protocol::{ArchcarChatThread, ArchcarRequest, ArchcarResponse};
 
+use archductor_core::session_kind::SessionKind;
+
 use super::state::{ChatSummary, Chats};
 use super::update::layout;
 use crate::daemon::DaemonError;
+use crate::domain::chat::Effort;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::expect_response;
 use crate::state::{AppState, Load};
@@ -81,6 +84,10 @@ fn loaded(
                 .map(|thread| ChatSummary {
                     id: ChatId(thread.id),
                     title: thread.title,
+                    agent: SessionKind::new(&thread.provider),
+                    model: thread.model,
+                    effort: thread.effort_mode.as_deref().and_then(Effort::from_wire),
+                    fast: thread.fast_mode,
                 })
                 .collect();
             chats.load = Load::Ready;
@@ -156,6 +163,18 @@ pub fn renamed(app: &mut AppState, chat: ChatId, title: &str) {
         for thread in &mut chats.threads {
             if thread.id == chat {
                 title.clone_into(&mut thread.title);
+            }
+        }
+    }
+}
+
+/// The daemon accepted a change to how `chat` runs: show it ahead of the
+/// next read.
+pub fn changed(app: &mut AppState, chat: ChatId, change: impl Fn(&mut ChatSummary)) {
+    for chats in app.screens.workspace.chats.values_mut() {
+        for thread in &mut chats.threads {
+            if thread.id == chat {
+                change(thread);
             }
         }
     }

@@ -449,13 +449,73 @@ Row numbers here may collide with rows other packages add in parallel; renumber 
 | 60 | Message roles, thread statuses and approval modes are bare strings (`"user"`, `"closed"`, `"default"`, `"bypassPermissions"`). | `ChatMessageRecord`, `ArchcarChatThread`, `ArchcarChatSnapshot` | Enums in the protocol. | Open (core). Rune: each is named once, in `chat/pull.rs` and `domain/chat/thread.rs`. |
 | 61 | Chat events carry ids only, so every token of a streaming answer costs a whole re-read of the chat. | `SessionMessagesUpdated` | Send the changed rows, or a cursor to read from. | Open (daemon). Rune: `chat/sync.rs` holds reads to one at a time, 250 ms apart. |
 
+## Composer (found while building WP-11)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 62 | How full a chat's context is rides on `ArchcarMessage`, which only `get_session_messages` returns: a client that draws from the snapshot and projection has to read every message again for one number. | `ArchcarMessage.context_usage`; `desktop/src/pages/chat/Composer.tsx` | Put the newest figure on `ArchcarChatSnapshot` (or the live session). | Open (daemon). Rune: `composer/sources.rs` reads it when a chat comes on screen and when a turn ends, not on every change. |
+| 63 | Model, effort and fast mode can only be set on a live session (`set_session_*`), so a choice made before the first message has nowhere to go. Electron kept it in the component and never sent it. | `protocol.rs`; `Composer.tsx:186-210` | Let the chat thread take them (`SetChatModel { thread_id }`), as it already takes plan and approval mode. | Open (daemon). Rune: `composer/controls.rs` keeps the choice as owed and sends it when a session starts. |
+| 64 | Whether an agent can be told to ask before each tool is not in the agent registry; Electron tested `provider === "claude"`. | `AgentProviderSummary`; `desktop/src/pages/chat/approvalMode.ts` | A capability on the registry row. | Open (core). Rune: one function, `composer::model::can_ask_first`. |
+| 65 | A pasted attachment's kind is a bare string (`"image"`, `"file"`), and both saves answer `chat_paste_saved`. | `SaveChatAttachment` in `protocol.rs` | An enum for the kind. | Open (core). Rune: `composer/paste.rs` has the enum and names each word once. |
+| 66 | A sent message keeps its files as `{name}` markers in the visible text, which the timeline turns back into chips by guessing the path from the name. | `visible_input`; `desktop/src/lib/fileChip.ts` | Send attachments as fields beside the text (see 59). | Open (daemon). Rune: the composer keeps typed chips until it sends and writes the two forms in `composer/document.rs`, the only place. |
+| 67 | The effort words (`low`, `medium`, `high`) are free strings on the wire and a list compiled into each client. | `SetSessionEffort`, `ArchcarChatThread.effort_mode` | An enum in the protocol, or per-model choices from the registry. | Open (core). Rune: `domain::chat::Effort`. |
+
+## Busy state, sound and notifications (WP-14)
+
+Not numbered, so parallel packages do not collide on the next number.
+
+- **Notification wording lived three times** (`desktop/src/lib/eventNotifications.ts`,
+  `crates/core/src/notifications.rs`, iOS). Rune does not add a fourth: it
+  calls core's `event_notification_in` with what it knows about the chat, so
+  a banner and a push read alike. Open: delete the TypeScript copy with the
+  Electron app (WP-30).
+- **"Thread 42" as a title.** Core still falls back to the chat's number when
+  it knows neither workspace nor title. Rune never lets it: with nothing
+  known it files the notification under the product's name. Open (core): the
+  same fallback for pushes.
+- **A chat's workspace cannot be asked for.** `turn_completed` and
+  `session_error` carry a chat id only, and no request maps a chat to its
+  workspace. Rune learns it from `session_started` and from open panes, then
+  reads that workspace's chat list for the title and model. Open (daemon):
+  put `workspace` and the chat title on the events that notify.
+- **An ask from an Archductor names its hidden workspace.**
+  `ProviderInteractionRecord.workspace` is the home workspace, and core lets
+  it win over the caller's context. Rune blanks it before building the
+  wording. Open (core): prefer the caller's context for Archductor chats.
+- **The notification id was built and dropped** by Electron's main process.
+  Rune posts with it, so a repeat replaces the banner, and carries the chat
+  id as user info (`os::alerts::CHAT_KEY`) for whoever adds click-through.
+- **No switch for system notifications in the app.** Unchanged and flagged:
+  the operating system's own setting is the only one. Rune notifications are
+  silent, because the app has its own sound for a finished chat; Electron's
+  played the system sound as well.
+- **Do-not-disturb was GNOME-only, by shelling out to `gsettings`.** Rune asks
+  `rune-notify`: Windows and Linux answer, macOS answers only once the person
+  has let the app read their focus status. Not knowing plays the sound.
+- **Chime volume `0.6` was written in two places.** One constant,
+  `os::alerts::CHIME_VOLUME`.
+- **Only chats the app has opened are kept current**, so a turn ending in a
+  workspace nobody opened would have been silent. `workspace::alerts` reads
+  such a chat once (one row) when the daemon says a turn ended in it. Open
+  (daemon): say on `turn_completed` whether subagents are still running, and
+  the read goes away.
+
+## Appearance settings (WP-25)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 62 | The accent is one choice kept in two keys: `accent_color` (a preset's name, or a hex color) and `colors.accent`. Which one wins was decided by scanning the file's text, and a custom accent only drew in Electron when both were written. | `[customization.view]`; `desktop/src/store/appearance.ts` (`hasSavedAccent`, `resolveAccentColor`) | One key holding `preset:<name>` or a color, read as an enum in core. | Rune: read once into one choice (`screens/settings/appearance/draft.rs`), written to both keys so Electron and the CLI agree. Core still open. |
+| 63 | Appearance defaults were written a second time in TypeScript, only so the form had something to show, with a comment that they "must not drift" from the stylesheet. Hover and border defaults were `rgba()` strings the form's own validation refused. | `DEFAULT_APPEARANCE` in `desktop/src/store/appearance.ts` | Show the token in force. | Rune: an empty field shows the theme's current value as its placeholder (`ColorKey::current`). |
+| 64 | A change on the Appearance page was only drawn after Save, and a font size outside 9 to 32 or a scrollback outside 100 to 100,000 was saved as typed and clamped silently when read. | `desktop/src/pages/settings/AppearanceSettings.tsx` | Preview; refuse with a message. | Rune: the app is drawn in the draft while Settings is open, Discard or leaving puts the saved look back, and an out-of-range number or a bad color is refused on its row. |
+| 65 | `colors = { .. }` written as an inline table switched the whole color form off. | `hasInlineColorsTable` in `desktop/src/store/appearance.ts` | A real TOML editor. | Rune: `settings::SettingsSource` edits it in place. |
+
 ## Agent prompts, plan review, find in chat (WP-13)
 
 | # | Problem | Where | Proposed fix | Status |
 | --- | --- | --- | --- | --- |
-| 62 | A pending plan and the answer it was lifted from are the same text stored twice, with nothing linking them, so every client hides the answer by comparing bodies. | `ProviderInteractionRecord`; `domain/chat/timeline.rs` (`drop_plan_source`) | The plan's record names the projection row it came from. | Open (daemon). Rune: the comparison stays in one function, shared by the timeline and the search index. |
-| 63 | The banner printed the wire enum with underscores swapped for spaces ("user question"); permissions said "Allow", plans "Approve", the composer toggle "Ask"; "Approve & build" was the only ampersand in the app. | `desktop/src/pages/chat/Interactions.tsx` | Real labels, one vocabulary. | Rune: a permission is allowed or denied, a plan is approved, a question is answered; the words are in `strings::prompts`. The composer's toggle (WP-11) should read "Ask before acting". Electron unchanged. |
-| 64 | The banner had no role, never took focus, and swallowed a failed answer; its keys only worked once focus was already inside, and permissions had none. | `Interactions.tsx` | An alert that takes focus, with keys, that says when an answer did not go through. | Rune: `chat/prompts`. Keys are ignored for 0.4 s after the banner takes focus, so a key meant for the composer cannot answer it. Electron unchanged. |
-| 65 | Find searched only the rows already fetched and widened the window 2,000 rows per read until it stalled, on the UI thread; snippets were computed and never shown; the bar was one global flag, so it opened in both panes. | `desktop/src/lib/chatSearch.ts`, `Timeline.tsx` | Search the stored history. | Rune: `domain::chat::search` indexes the whole projection off the UI thread, one read per search session; the bar belongs to one chat and shows the text around the match. A daemon-side search (`SearchChat { thread_id, query }` returning row ids and offsets) would avoid sending the whole projection; open. |
-| 66 | A match inside a collapsed card or a nested row is outlined on its top-level row but not opened. | `Timeline.tsx` | Open the card and scroll to the nested row. | Open: needs WP-10's cards. Rune marks the top-level row and shows the matched text in the bar meanwhile. |
-| 67 | A permission error was recognised by `message.includes("Full Disk Access")`. | `desktop/src/components/PermissionCard.tsx` | A typed refusal from the daemon. | Rune: the file-access card (WP-27, `host_setup/readiness/file_access.rs`) reads the daemon's `file_access` probes and never the message. |
+| 68 | A pending plan and the answer it was lifted from are the same text stored twice, with nothing linking them, so every client hides the answer by comparing bodies. | `ProviderInteractionRecord`; `domain/chat/timeline.rs` (`drop_plan_source`) | The plan's record names the projection row it came from. | Open (daemon). Rune: the comparison stays in one function, shared by the timeline and the search index. |
+| 69 | The banner printed the wire enum with underscores swapped for spaces ("user question"); permissions said "Allow", plans "Approve", the composer toggle "Ask"; "Approve & build" was the only ampersand in the app. | `desktop/src/pages/chat/Interactions.tsx` | Real labels, one vocabulary. | Rune: a permission is allowed or denied, a plan is approved, a question is answered; the words are in `strings::prompts`. The composer's toggle (WP-11) should read "Ask before acting". Electron unchanged. |
+| 70 | The banner had no role, never took focus, and swallowed a failed answer; its keys only worked once focus was already inside, and permissions had none. | `Interactions.tsx` | An alert that takes focus, with keys, that says when an answer did not go through. | Rune: `chat/prompts`. Keys are ignored for 0.4 s after the banner takes focus, so a key meant for the composer cannot answer it. Electron unchanged. |
+| 71 | Find searched only the rows already fetched and widened the window 2,000 rows per read until it stalled, on the UI thread; snippets were computed and never shown; the bar was one global flag, so it opened in both panes. | `desktop/src/lib/chatSearch.ts`, `Timeline.tsx` | Search the stored history. | Rune: `domain::chat::search` indexes the whole projection off the UI thread, one read per search session; the bar belongs to one chat and shows the text around the match. A daemon-side search (`SearchChat { thread_id, query }` returning row ids and offsets) would avoid sending the whole projection; open. |
+| 72 | A match inside a collapsed card or a nested row is outlined on its top-level row but not opened. | `Timeline.tsx` | Open the card and scroll to the nested row. | Open: needs WP-10's cards. Rune marks the top-level row and shows the matched text in the bar meanwhile. |
+| 73 | A permission error was recognised by `message.includes("Full Disk Access")`. | `desktop/src/components/PermissionCard.tsx` | A typed refusal from the daemon. | Rune: the file-access card (WP-27, `host_setup/readiness/file_access.rs`) reads the daemon's `file_access` probes and never the message. |

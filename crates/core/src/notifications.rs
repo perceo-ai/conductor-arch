@@ -187,8 +187,10 @@ pub fn event_notification(event: &ArchcarEvent) -> Option<EventNotification> {
     event_notification_in(event, NotificationContext::default())
 }
 
-/// Builds the notification for `event` in `context`.
-fn event_notification_in(
+/// Builds the notification for `event` in `context`: what a surface that
+/// already knows the chat (the desktop app) passes in, and what the daemon
+/// looks up for a push. One wording for every surface built in Rust.
+pub fn event_notification_in(
     event: &ArchcarEvent,
     context: NotificationContext<'_>,
 ) -> Option<EventNotification> {

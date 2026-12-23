@@ -5,7 +5,7 @@
 use super::keys;
 use super::pull::Pulled;
 use super::scroll::Anchor;
-use super::state::{Load, State};
+use super::state::{Load, Phase, State};
 use crate::daemon::DaemonError;
 use crate::domain::chat::tunables::WINDOW_STEP;
 use crate::domain::chat::rail;
@@ -43,6 +43,10 @@ pub enum Msg {
     StepMark { thread_id: i64, step: MarkStep },
     /// The reader sent `text`: show it before the daemon shows it back.
     Sent { thread_id: i64, text: String },
+    /// The composer learned where the chat's agent session stands.
+    Phase { thread_id: i64, phase: Phase },
+    /// Something the composer asked for changed the chat: read it again.
+    Refresh { thread_id: i64 },
 }
 
 pub(super) const fn chats(app: &mut AppState) -> &mut State {
@@ -84,6 +88,16 @@ pub fn update(app: &mut AppState, msg: Msg) {
         }
         Msg::Sent { thread_id, text } => {
             chats(app).show(thread_id).add_pending(&text);
+        }
+        Msg::Phase { thread_id, phase } => {
+            if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
+                chat.phase = phase;
+            }
+        }
+        Msg::Refresh { thread_id } => {
+            if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
+                chat.sync.flush();
+            }
         }
     }
 }

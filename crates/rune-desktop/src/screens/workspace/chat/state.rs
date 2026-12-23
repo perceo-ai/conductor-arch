@@ -11,7 +11,7 @@ use super::sync::Sync;
 use crate::domain::chat::rail::Mark;
 use crate::domain::chat::tunables::WINDOW_SIZE;
 use crate::domain::chat::{
-    Approval, Generation, Plan, Row, SessionFacts, generation, text,
+    Approval, Generation, Plan, Row, SessionFacts, busy, generation, text,
 };
 
 /// How many chats keep their rows in memory. Older ones keep their place
@@ -146,6 +146,24 @@ impl Chat {
         )
     }
 
+    /// What decides whether the chat as a whole is working.
+    #[must_use]
+    pub fn busy_facts(&self) -> busy::Facts {
+        busy::Facts {
+            session: self.session,
+            launching: self.phase == Phase::Launching,
+            blocked_on_user: !self.interactions.is_empty(),
+            active_subagents: self.active_subagents,
+        }
+    }
+
+    /// Whether what the chat holds is current: read, with nothing newer on
+    /// its way.
+    #[must_use]
+    pub fn settled(&self) -> bool {
+        self.load == Load::Ready && self.sync.settled()
+    }
+
     /// A plan is waiting for approval, so the chat is not a new one even
     /// when it has no rows.
     #[must_use]
@@ -255,6 +273,11 @@ impl State {
     #[must_use]
     pub fn chat(&self, thread_id: i64) -> Option<&Chat> {
         self.chats.get(&thread_id)
+    }
+
+    /// Every chat the app has opened, in no particular order.
+    pub fn iter(&self) -> impl Iterator<Item = &Chat> {
+        self.chats.values()
     }
 
     /// The chat for `thread_id`, created on first use, marked as the most

@@ -146,8 +146,18 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, pane: &Pane<'_>)
         .key("workbench");
     // Only the pane with focus has panels beside its chat.
     let body = match Extent::of(pane) {
-        Extent::Full => col().min_w(0.0).min_h(0.0).child(body).key(format!("pane-panels-{id}")),
+        // Each wrapper passes the pane's height on: without `grow` a column is
+        // as tall as what is in it, and a short chat would end mid-window.
+        Extent::Full => col()
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(body.grow(1.0))
+            .key(format!("pane-panels-{id}")),
         Extent::ChatOnly => body,
     };
-    col().min_w(0.0).min_h(0.0).child(body).key(format!("pane-workbench-{id}"))
+    col()
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(body.grow(1.0))
+        .key(format!("pane-workbench-{id}"))
 }
