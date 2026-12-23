@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use super::ask;
 use super::handoff::{self, Handoff};
 use super::update::{Msg, send};
 use crate::daemon::DaemonId;
@@ -29,6 +30,8 @@ pub fn workspace(app: &AppState, name: &str) -> Vec<Entry> {
     let route = Route::Workspace {
         name: name.to_owned(),
     };
+    // Dialogs opened from here give focus back to the row.
+    let opener = ask::workspace_key(name);
     let mut entries: Vec<Entry> =
         vec![Item::new("open", copy::OPEN, shell::send(shell::Msg::Navigate(route))).into()];
     entries.extend(splits(name));
@@ -49,7 +52,7 @@ pub fn workspace(app: &AppState, name: &str) -> Vec<Entry> {
         .icon(&icons::PENCIL)
         .into(),
     ]);
-    entries.extend(places(app, name));
+    entries.extend(places(app, name, &opener));
     entries.extend([
         Entry::Separator,
         Item::new(
@@ -66,7 +69,7 @@ pub fn workspace(app: &AppState, name: &str) -> Vec<Entry> {
         .destructive()
         .into(),
         Entry::Separator,
-        more_actions(name),
+        more_actions(name, &opener),
     ]);
     entries
 }
@@ -99,8 +102,9 @@ pub fn splits(name: &str) -> Vec<Entry> {
 
 /// Where a workspace can be copied or taken: a duplicate, the file manager
 /// and editors, and other machines. Empty when the workspace is gone.
+/// `opener` is the key the duplicate prompt gives focus back to.
 #[must_use]
-pub fn places(app: &AppState, name: &str) -> Vec<Entry> {
+pub fn places(app: &AppState, name: &str, opener: &str) -> Vec<Entry> {
     let Some(facts) = app.inventory.workspace(name) else {
         return Vec::new();
     };
@@ -108,7 +112,10 @@ pub fn places(app: &AppState, name: &str) -> Vec<Entry> {
         Item::new(
             "duplicate",
             copy::DUPLICATE,
-            send(Msg::AskDuplicate(name.to_owned())),
+            send(Msg::AskDuplicate {
+                workspace: name.to_owned(),
+                opener: opener.to_owned(),
+            }),
         )
         .into(),
     ];
@@ -117,14 +124,16 @@ pub fn places(app: &AppState, name: &str) -> Vec<Entry> {
     entries
 }
 
-/// "More actions…", which opens the Workspace actions dialog.
+/// "More actions…", which opens the Workspace actions dialog. `opener` is
+/// the key the dialog gives focus back to.
 #[must_use]
-pub fn more_actions(name: &str) -> Entry {
+pub fn more_actions(name: &str, opener: &str) -> Entry {
     Item::new(
         "more",
         copy::MORE_ACTIONS,
         handoff::ask(Handoff::WorkspaceActions {
             workspace: name.to_owned(),
+            opener: opener.to_owned(),
         }),
     )
     .into()

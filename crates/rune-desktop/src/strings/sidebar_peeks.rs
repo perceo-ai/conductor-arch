@@ -12,6 +12,7 @@ pub const MACHINE_PINNED: &str =
 pub const MACHINE_DETAILS: &str = "Machine details";
 pub const CONNECTION: &str = "Connection";
 pub const ON_THIS_COMPUTER: &str = "Archductor's background service on this computer";
+pub const CONNECTION_UNKNOWN: &str = "Address unknown";
 pub const PLACE: &str = "Where";
 pub const THIS_COMPUTER: &str = "This computer";
 pub const REMOTE_MACHINE: &str = "Another machine";
@@ -32,6 +33,17 @@ pub const DEFAULT_BRANCH: &str = "Default branch";
 pub const WORKSPACES: &str = "Workspaces";
 pub const REMOTE: &str = "Remote";
 pub const FOLDER: &str = "Folder";
+
+/// The menu item for a machine found on Tailscale and not saved yet. It
+/// opens the add-machine dialog, filled in.
+#[must_use]
+pub fn connect_nearby(machine: &str, needs_token: bool) -> String {
+    if needs_token {
+        format!("Connect {machine} (Tailscale, needs its access token)…")
+    } else {
+        format!("Connect {machine} (Tailscale)…")
+    }
+}
 
 /// What a screen reader calls the machine switcher.
 #[must_use]

@@ -250,6 +250,13 @@ pub mod advanced {
         format!("You have version {version}.")
     }
 
+    /// The same line when this copy does not update itself: the version,
+    /// then why.
+    #[must_use]
+    pub fn version_and_why(version: &str, why: &str) -> String {
+        format!("{} {why}", self::version(version))
+    }
+
     /// A newer version exists.
     #[must_use]
     pub fn available(version: &str) -> String {

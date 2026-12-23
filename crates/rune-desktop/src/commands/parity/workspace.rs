@@ -118,7 +118,7 @@ fn copy_link_copies_the_pull_request_or_else_the_folder() {
 }
 
 #[test]
-fn open_workspace_in_opens_the_panes_menu_when_it_has_one() {
+fn open_workspace_in_opens_the_panes_menu_with_or_without_a_pull_request() {
     let mut harness = on("daemon-logs");
     let id = harness
         .state()
@@ -135,9 +135,23 @@ fn open_workspace_in_opens_the_panes_menu_when_it_has_one() {
     harness.press(Key::Escape, Mods::NONE);
     assert_eq!(harness.state().screens.workspace.menu, None);
 
-    // No pull request, so the top bar draws no menu to open.
-    let harness = on("payments-audit");
-    assert!(!available(harness.state(), Id::OpenWorkspaceIn));
+    // With no pull request the menu still lists the file manager and each
+    // editor, as the Electron app's did, so the shortcut still opens it.
+    let mut harness = on("payments-audit");
+    let id = harness
+        .state()
+        .inventory
+        .workspace("payments-audit")
+        .map(|workspace| workspace.id)
+        .unwrap();
+    assert!(available(harness.state(), Id::OpenWorkspaceIn));
+    harness.press(Key::Command('o'), MOD_SHIFT);
+    assert_eq!(
+        harness.state().screens.workspace.menu,
+        Some(PaneMenu::OpenIn(id))
+    );
+    assert!(harness.has(&format!("pane-open-{}-folder-0", id.0)));
+    assert!(!harness.has(&format!("pane-open-{}-pull-request", id.0)));
 }
 
 #[test]

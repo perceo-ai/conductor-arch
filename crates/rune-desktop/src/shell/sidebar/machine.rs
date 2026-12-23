@@ -7,6 +7,7 @@ use rune_kit::{Button, ButtonVariant};
 use super::handoff::{self, Handoff};
 use super::peeks;
 use crate::daemon::DaemonId;
+use crate::screens::settings::machines;
 use crate::state::{AppState, Route};
 use crate::strings::connection::THIS_COMPUTER;
 use crate::strings::sidebar_peeks as copy;
@@ -79,12 +80,30 @@ fn entries(app: &AppState) -> Vec<Entry> {
         .checked(current == id)
         .into()
     });
+    // Machines found on Tailscale and not saved yet, as the add dialog
+    // lists them.
+    let nearby = state
+        .nearby
+        .iter()
+        .enumerate()
+        .filter(|(_, found)| !found.saved)
+        .map(|(index, found)| {
+            let connect = machines::Msg::Connect(found.clone());
+            Item::new(
+                &format!("nearby-{index}"),
+                &copy::connect_nearby(&found.name, found.needs_token),
+                machines::send(connect),
+            )
+            .icon(&icons::PLUS)
+            .into()
+        });
     let problem = state
         .machines_problem
         .as_ref()
         .map(|_| Entry::Heading(copy::MACHINES_UNREADABLE.to_owned()));
     std::iter::once(local.into())
         .chain(saved)
+        .chain(nearby)
         .chain(problem)
         .chain([
             Entry::Separator,

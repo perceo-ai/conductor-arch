@@ -118,7 +118,9 @@ pub fn available(app: &AppState, id: CommandId) -> bool {
         | Id::GoToSettings
         | Id::ToggleSidebar
         | Id::FilterSidebar
-        | Id::NewArchductor => true,
+        | Id::NewArchductor
+        | Id::SwitchTheme
+        | Id::NextAccent => true,
         Id::NavigateBack => app.nav.can_go_back(),
         Id::NavigateForward => app.nav.can_go_forward(),
         Id::NextWorkspace | Id::PreviousWorkspace => !workspace_order(app).is_empty(),
@@ -161,6 +163,8 @@ fn perform(app: &mut AppState, tx: &mut Tx, id: CommandId) {
             // No opener: the palette or the menu bar asked, and both are gone.
             archductor::update(app, archductor::Msg::OpenCreate { opener: None });
         }
+        Id::SwitchTheme => screens::settings::next_theme(app),
+        Id::NextAccent => screens::settings::next_accent(app),
         Id::FilterSidebar => {
             if !app.shell.sidebar.is_open() {
                 update(app, Msg::ToggleSidebar);

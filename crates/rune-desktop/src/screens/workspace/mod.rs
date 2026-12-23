@@ -52,6 +52,7 @@ use crate::state::{AppState, Route};
 use crate::ui::Ui;
 
 pub use fetch::Fetch;
+pub use open_in::has_menu as has_open_menu;
 use review::is_showing;
 pub use chats::summary as chat_summary;
 pub use state::{ChatSummary, Chats, DropZone, PaneMenu, Restore, State};
@@ -88,6 +89,7 @@ impl Screen for Registration {
         update::enter(app);
         review::enter(app);
         if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
+            diff_viewer::came_back(app, &workspace);
             panels::update(app, panels::Msg::Show(workspace.clone()));
             pull_request::update(app, pull_request::Msg::Show(workspace.clone()));
             terminal::update(app, terminal::Msg::Show { workspace });
