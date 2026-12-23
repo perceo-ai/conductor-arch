@@ -204,12 +204,12 @@ fn arrow_keys_move_through_the_rows() {
         harness.focused().as_deref(),
         Some("workspace-payments-retry")
     );
-    harness.press(Key::ArrowDown, Mods::default());
+    harness.press(Key::Down, Mods::NONE);
     assert_eq!(
         harness.focused().as_deref(),
         Some("workspace-sidebar-polish")
     );
-    harness.press(Key::ArrowUp, Mods::default());
+    harness.press(Key::Up, Mods::NONE);
     assert_eq!(
         harness.focused().as_deref(),
         Some("workspace-payments-retry")
