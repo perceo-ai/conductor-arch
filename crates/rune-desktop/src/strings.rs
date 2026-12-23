@@ -28,6 +28,7 @@ pub mod terminal;
 pub mod time;
 pub mod toast;
 pub mod window;
+pub mod workspace;
 pub mod workspaces;
 
 /// The product.
