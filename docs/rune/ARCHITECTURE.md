@@ -54,7 +54,7 @@ src/
   domain/       what the daemon's records mean, as typed values
   settings/     Appearance (from the daemon) and DevicePrefs (one local file)
   theme/        every design token
-  strings.rs    every word a person reads
+  strings.rs    every word a person reads, one file per screen in strings/
   ui/           shared components
   shell/        window frame: sidebar, toolbar, app-wide keys
   screens/      one folder per screen + the registry
@@ -172,7 +172,8 @@ Every route already has a screen folder holding a placeholder. To build one:
 
 2. Write `state.rs` (`#[derive(Default)] pub struct State`), `update.rs`,
    `view.rs`, `tests.rs`, and `model.rs` if the view needs derived data.
-3. Add `pub mod <name>` to `src/strings.rs` for your copy.
+3. Put your copy in `src/strings/<name>.rs` and add one `pub mod <name>;`
+   line to the sorted list in `src/strings.rs`.
 
 That is all: your screen's state is `app.screens.<name>`, and the shell
 already routes to it. **A brand-new screen** (a route that does not exist yet)
@@ -227,6 +228,7 @@ one of these wired the way a screen wires it; copy from there.
 | App icon | `ui::icons::NAME` (Lucide outlines; add a glyph there, never inline SVG) |
 | File or folder icon | `ui::file_icon(path)`, `ui::folder_icon(path, open)` (Material icon theme, `assets/file-icons/`) |
 | Workspace git state | `ui::git_glyph` |
+
 | Where a workspace stands | `domain::Stage::of(facts)`: the one classifier. `ui::stage_dot`, `ui::stage_color`; the words are `strings::workspaces::stage` |
 | Lines added and removed | `ui::diff_stat(ui, additions, deletions)` |
 | A workspace's menu (open, pin, rename, archive, restore, delete) | `ui::workspace_menu::context(row, key, name)` on the row and `ui::workspace_menu::button(app, ui, key, name)` beside it |
@@ -363,6 +365,14 @@ pub fn update(app: &mut AppState, msg: Msg) {
   screen. If your screen keeps something current from events, re-read it
   there. `Msg::Resync` does the same on demand (window focus).
 - Never block in a view or an update function.
+- **Keeping what you read:** hold it in a `state::Resource<T>`. It keeps
+  the last good value through a failed read, stops reads overlapping
+  (`begin`), and tells you when one more is owed (`finish`). Do not write
+  the in-flight flag by hand.
+- **Waiting on the clock** (a debounce, a poll, a cache going stale):
+  update functions have no clock. Keep the wait in a `state::Deadline`, ask
+  for it with `.set(seconds)`, and step it in `Screen::on_tick`, the frame
+  hook every screen gets. Name the seconds; no bare numbers.
 
 ### Which machine
 
@@ -427,7 +437,8 @@ Rules:
 
 ## Strings
 
-Every word a person reads is in `src/strings.rs`, in your screen's module:
+Every word a person reads is under `src/strings/`, in your screen's own
+file (`src/strings.rs` only lists the modules and holds what all share):
 constants for fixed copy, small functions for copy with values in it.
 Sentence case; Title Case only for product names; one word per thing
 (workspace, repository, chat, pull request). `tests/quality/copy_style.rs` and
@@ -483,6 +494,23 @@ Sentence case; Title Case only for product names; one word per thing
     Chromium's storage, which this app cannot read, so a person switching
     over starts with defaults for these. Everything the daemon stores
     carries over.
+
+### The settings screen
+
+`screens/settings/` draws the section list, the search field and the open
+section. To add a section, add a `Section` variant and an arm in
+`view::section`. To add a row:
+
+- Draw it with `row::SettingRow`, and give the control the row's title as
+  its label. A test checks that every row's control carries its title.
+- List it in the section's `entries()`, so search finds it and can scroll
+  to it.
+
+Repository behavior is a table (`repository/table.rs`): a new setting the
+daemon keeps in its TOML is one new entry there, and the page, search and
+save follow. Layer text is read and changed through
+`settings::SettingsSource`, never as strings. Edits stay on the page until
+Save, which reads the layer again and changes only the edited keys.
 
 ## Testing
 

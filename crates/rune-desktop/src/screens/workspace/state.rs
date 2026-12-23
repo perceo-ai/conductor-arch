@@ -69,6 +69,8 @@ pub struct State {
     pub menu: Option<PaneMenu>,
     /// The drop zone a dragged workspace is over.
     pub drop_hover: Option<DropZone>,
+    /// The pull request strip and Checks panel, per workspace.
+    pub pull_request: super::pull_request::State,
     /// The terminal dock of the workspace with focus.
     pub terminal: terminal::State,
     /// Layout presets, edit mode and the panel drag of the pane with focus.
