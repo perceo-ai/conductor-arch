@@ -115,7 +115,8 @@ pub fn build(launch: Launch) -> App<AppState> {
             let overlays = ui::overlay::poll(state, clock, tx);
             let screens = screens::on_tick(state, clock, tx);
             let updates = os::updater::poll(state, tx);
-            fonts || overlays || screens || updates
+            let avatars = shell::sidebar::poll_avatars(state);
+            fonts || overlays || screens || updates || avatars
         }),
         ..AppSpec::without_init(Flavor::CURRENT.name, size::WINDOW_DEFAULT, shell::view)
     };

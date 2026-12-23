@@ -57,6 +57,8 @@ pub struct ShellState {
     pub hints: bool,
     /// A command waiting for the person to confirm it.
     pub confirming: Option<CommandId>,
+    /// The pictures beside the sidebar's repositories.
+    pub avatars: crate::shell::sidebar::Avatars,
 }
 
 /// Everything the app knows. One instance, owned by the Rune runtime.
@@ -117,6 +119,7 @@ impl AppState {
                 shortcuts: shortcuts::State::default(),
                 hints: false,
                 confirming: None,
+                avatars: crate::shell::sidebar::Avatars::default(),
             },
             overlays: Overlays::default(),
             prefs,

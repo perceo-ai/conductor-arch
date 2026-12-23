@@ -244,6 +244,7 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
             state.inventory.set_repositories(snapshot.repositories);
             state.inventory.set_workspaces(snapshot.workspaces);
             state.inventory.set_archductors(snapshot.archductors);
+            crate::shell::sidebar::load_avatars(state);
             if let Some(view) = snapshot.view {
                 set_appearance(state, Appearance::from_view(&view));
             }
