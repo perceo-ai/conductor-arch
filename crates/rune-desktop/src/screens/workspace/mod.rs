@@ -102,14 +102,6 @@ impl Screen for Registration {
         }
     }
 
-    fn can_run(app: &AppState, command: CommandId) -> bool {
-        workbench::commands::can_run(app, command)
-    }
-
-    fn run_command(app: &mut AppState, command: CommandId, _: &mut Tx) {
-        workbench::commands::run(app, command);
-    }
-
     fn on_resync(app: &mut AppState) {
         chats::reload(app);
         panels::on_resync(app);
@@ -121,7 +113,7 @@ impl Screen for Registration {
     }
 
     fn can_run(app: &AppState, command: CommandId) -> bool {
-        if file_hooks::can_run(app, command) {
+        if workbench::commands::can_run(app, command) || file_hooks::can_run(app, command) {
             return true;
         }
         let Some(workspace) = app.nav.workspace() else {
@@ -137,6 +129,7 @@ impl Screen for Registration {
     }
 
     fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
+        workbench::commands::run(app, command);
         file_hooks::run_command(app, command);
         let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
             return;
