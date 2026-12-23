@@ -9,6 +9,10 @@
 //!
 //! Screens add a `pub mod <screen>` here for their own copy.
 
+pub mod dashboard;
+pub mod history;
+pub mod workspaces;
+
 /// The product.
 pub const APP_NAME: &str = "Archductor";
 
