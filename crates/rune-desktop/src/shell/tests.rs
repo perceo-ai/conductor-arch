@@ -91,6 +91,37 @@ fn holding_alt_shows_hints_and_letting_go_hides_them() {
 }
 
 #[test]
+fn holding_alt_on_a_workspace_shows_the_shortcut_of_each_tab_that_has_one() {
+    let mut harness = on_workspace("daemon-logs");
+    assert!(!harness.has("hint-view-show-changes"));
+    hold_alt(&mut harness, true);
+    assert!(harness.snapshot("hints-workbench-dark").exists());
+    let tree = harness.dump_tree("hints-workbench");
+    for (command, name) in [
+        (CommandId::ShowChanges, command_copy::SHOW_CHANGES),
+        (CommandId::ShowFiles, command_copy::SHOW_FILES),
+        (CommandId::ShowChecks, command_copy::SHOW_CHECKS),
+        (CommandId::ShowSummary, command_copy::SHOW_SUMMARY),
+        (CommandId::ToggleTerminal, command_copy::TOGGLE_TERMINAL),
+    ] {
+        let key = format!("hint-{}", command.id());
+        let hint = tree.find(&key).unwrap_or_else(|| panic!("no {key}"));
+        assert!(hint.name.as_deref().unwrap().starts_with(name), "{hint:?}");
+        // A hint with nothing to sit beside is laid out with no size.
+        assert!(hint.bounds[2] > 0.0, "{key} is not on screen: {hint:?}");
+    }
+    // A panel with no shortcut has no hint, and nor does a page with no tabs.
+    assert!(tree.find("hint-view-show-todos").is_none());
+    harness.assert_accessible();
+    hold_alt(&mut harness, false);
+    assert!(!harness.has("hint-view-show-changes"));
+
+    let mut elsewhere = Harness::new();
+    hold_alt(&mut elsewhere, true);
+    assert!(!elsewhere.has("hint-view-show-changes"));
+}
+
+#[test]
 fn merging_asks_first_and_only_then_asks_the_daemon() {
     let mut harness = on_workspace("daemon-logs");
     let merges = |harness: &Harness| {
