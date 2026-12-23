@@ -12,6 +12,7 @@
 pub mod chat;
 pub mod fixtures;
 mod harness;
+mod input;
 pub mod scratch;
 mod snapshot;
 mod token_sheet;

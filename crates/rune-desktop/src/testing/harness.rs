@@ -100,7 +100,7 @@ impl HarnessBuilder {
 /// script its answers, and read back what the app asked for.
 pub struct Harness {
     pub daemon: FakeDaemon,
-    runtime: Runtime<AppState>,
+    pub(super) runtime: Runtime<AppState>,
     /// A test has scrolled with the wheel: see [`Harness::settle`].
     reader_scrolled: bool,
 }

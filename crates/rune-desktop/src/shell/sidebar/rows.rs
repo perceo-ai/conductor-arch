@@ -22,7 +22,7 @@ pub fn page(ui: &Ui, current: &Route, route: Route, label: &str, icon: &'static 
         Route::History => "page-history",
         Route::Settings => "page-settings",
         Route::Achievements => "page-achievements",
-        Route::Workspace { .. } | Route::Archductor { .. } => "page-other",
+        Route::Workspace { .. } | Route::Archductor { .. } | Route::Gallery => "page-other",
     };
     SidebarRow::new(label)
         .icon(icon)
