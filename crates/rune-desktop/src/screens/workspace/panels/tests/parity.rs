@@ -883,14 +883,14 @@ fn compare_asks_for_that_checkpoint_shows_its_lines_and_a_refusal_says_why() {
 #[test]
 fn backing_out_of_delete_keeps_the_checkpoint_and_confirming_names_it_to_the_daemon() {
     let (mut harness, store) = open(Store::busy(), Panel::Checkpoints, true);
-    harness.change(|app| checkpoints::update(app, WORKSPACE, checkpoints::Msg::AskDelete(2)));
+    harness.click("checkpoint-2-delete");
     assert!(prompt_is_open(&harness));
     harness.press(Key::Escape, Mods::default());
     assert_eq!(asked(&harness, deletes), 0);
     assert!(harness.has("checkpoint-2"));
     assert_eq!(lock(&store).checkpoints.len(), 2);
 
-    harness.change(|app| checkpoints::update(app, WORKSPACE, checkpoints::Msg::AskDelete(2)));
+    harness.click("checkpoint-2-delete");
     harness.click("prompt-confirm");
     assert!(harness.daemon.requests().iter().any(|request| matches!(
         request,

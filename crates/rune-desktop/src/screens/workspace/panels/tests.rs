@@ -36,6 +36,14 @@ pub fn open(store: Store, panel: Panel, dark: bool) -> (Harness, Shared) {
             .lists(request)
             .or_else(|| store.runtime(request))
             .or_else(|| store.intel(request))
+            // Showing a hidden panel edits the layout, which is saved.
+            // Unanswered, the save fails and its toast covers the panel.
+            .or_else(|| match request {
+                ArchcarRequest::SaveLayoutPreset { preset } => {
+                    Some(ArchcarResponse::LayoutPresetSaved { preset: preset.clone() })
+                }
+                _ => None,
+            })
     });
     let builder = Harness::builder().daemon(daemon).size(1280.0, 800.0);
     let builder = if dark { builder } else { builder.light() };
