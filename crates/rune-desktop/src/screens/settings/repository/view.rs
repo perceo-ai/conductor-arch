@@ -7,7 +7,8 @@ use rune_kit::{Button, ButtonVariant, TextInput};
 use super::draft::{Draft, Origin, Sources};
 use super::table::{Group, Kind, ROWS, Row};
 use super::{Layer, Msg, PACK_ROW, SCOPE_KEY, Scope, State, Target, field, update};
-use crate::screens::settings::row::{SettingRow, group};
+
+use crate::screens::settings::row::{self, SettingRow, group};
 use crate::screens::settings::{Loaded, Msg as Settings, send};
 use crate::settings::{SettingValue, Stored};
 use crate::state::AppState;
@@ -28,8 +29,8 @@ pub fn view(app: &AppState, _: &mut Cx<AppState>, ui: &mut Ui) -> El {
     let page = col()
         .w_full()
         .gap(space::XL)
-        .child(header(state, ui))
-        .child(scope(app, ui));
+        .child(header(state, ui).key("repository-header"))
+        .child(scope(app, ui).key("repository-target"));
     match &state.sources {
         Loaded::Loading => page.child(
             label(page::LOADING, typography::SMALL, ui.theme.text.label)
@@ -47,22 +48,28 @@ pub fn view(app: &AppState, _: &mut Cx<AppState>, ui: &mut Ui) -> El {
                     EmptyState::new(&icons::ALERT, copy::LOAD_FAILED, reason)
                         .action(retry)
                         .build(ui),
-                ),
+                )
+                .key("repository-failed"),
             )
         }
         Loaded::Ready(sources) => {
             let page = match packs(app, ui) {
-                Some(packs) => page.child(packs),
+                Some(packs) => page.child(packs.key("repository-packs")),
                 None => page,
             };
-            Group::ALL.into_iter().fold(page, |page, heading| {
-                let rows = ROWS
-                    .iter()
-                    .filter(|row| row.group == heading)
-                    .map(|row| setting(app, ui, sources, row))
-                    .collect();
-                page.child(group(ui, heading.title(), rows))
-            })
+            Group::ALL
+                .into_iter()
+                .enumerate()
+                .fold(page, |page, (index, heading)| {
+                    let rows = ROWS
+                        .iter()
+                        .filter(|row| row.group == heading)
+                        .map(|row| setting(app, ui, sources, row))
+                        .collect();
+                    page.child(
+                        group(ui, heading.title(), rows).key(format!("repository-group-{index}")),
+                    )
+                })
         }
     }
 }
@@ -282,7 +289,7 @@ fn setting(app: &AppState, ui: &mut Ui, sources: &Sources, row: &'static Row) ->
         }
         Kind::Flag => {
             let on = in_force == Some(SettingValue::Flag(true));
-            ui::switch(
+            row::switch(
                 ui,
                 &format!("switch-{}", row.id),
                 row.title,

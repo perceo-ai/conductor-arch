@@ -32,8 +32,10 @@ pub use draft::{Edits, Sources};
 pub use view::view;
 
 pub const PACK_ROW: &str = "prompt-pack";
-/// The key of the scope picker, which confirmations return focus to.
+/// The key of the scope picker.
 pub const SCOPE_KEY: &str = "repository-scope";
+/// Its button, which confirmations return focus to.
+const SCOPE_TRIGGER: &str = "repository-scope-trigger";
 
 /// Whose settings are being edited.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -178,7 +180,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
                     move |app| update(app, Msg::Switch(target.clone())),
                 )
                 .destructive()
-                .opener(SCOPE_KEY),
+                .opener(SCOPE_TRIGGER),
             );
         }
         Msg::Switch(target) => {

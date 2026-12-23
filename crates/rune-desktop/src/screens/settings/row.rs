@@ -8,7 +8,9 @@
 //! label ties them for a screen reader.
 
 use rune::{El, col, row};
+use rune_kit::Switch;
 
+use crate::state::AppState;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{StatusTone, Ui, label, status_pill};
 
@@ -135,6 +137,24 @@ impl SettingRow {
             built
         }
     }
+}
+
+/// A switch for a row. The row's title is its name; it is not drawn a
+/// second time beside the switch.
+pub fn switch(
+    ui: &Ui,
+    key: &str,
+    title: &str,
+    on: bool,
+    on_toggle: impl Fn(&mut AppState) + 'static,
+) -> El {
+    Switch::new(on)
+        .key(key)
+        .label(title)
+        .hide_label()
+        .on_toggle(on_toggle)
+        .build(&ui.kit)
+        .h(size::ICON_BUTTON)
 }
 
 /// A titled group of rows.

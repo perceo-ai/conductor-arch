@@ -1,6 +1,8 @@
 //! Repository behavior: edit, save, and what is written to the file.
 
-use super::fake::{Files, GLOBAL, SHARED, conductor, daemon, settings};
+use super::fake::{
+    Files, GLOBAL, SHARED, click, conductor, daemon, reveal, settings, type_into,
+};
 use crate::screens::settings::repository::{Layer, Msg as Repository, Target};
 use crate::screens::settings::{Msg, Section, update};
 use crate::state::Route;
@@ -14,7 +16,7 @@ fn a_repository_setting_is_saved_and_its_source_label_follows() {
         let mut harness = settings(dark, &files);
         files.write(Some("conductor"), "repository", SHARED);
         harness.click(Section::Repository.key());
-        harness.click("repository-scope");
+        click(&mut harness, "repository-scope-trigger");
         harness.click("repository-scope-option-repository:conductor");
         assert_eq!(
             harness.state().screens.settings.repository.target,
@@ -29,10 +31,11 @@ fn a_repository_setting_is_saved_and_its_source_label_follows() {
         };
         assert_eq!(label(&harness).as_deref(), Some(copy::repository::FROM_GLOBAL));
 
-        harness.type_into("field-base-branch", "develop");
+        type_into(&mut harness, "field-base-branch", "develop");
         assert_eq!(label(&harness).as_deref(), Some(copy::repository::NOT_SAVED));
-        harness.click("repository-save");
+        click(&mut harness, "repository-save");
         assert_eq!(label(&harness).as_deref(), Some(copy::repository::SET_HERE));
+        reveal(&mut harness, "setting-base-branch");
         harness.snapshot(&format!("settings-repository-override-{mode}"));
 
         // Only that key was written: the comment, the other table and the
@@ -54,10 +57,10 @@ fn saving_keeps_a_change_made_elsewhere_in_the_meantime() {
     let files = Files::default();
     let mut harness = settings(true, &files);
     harness.click(Section::Repository.key());
-    harness.type_into("field-lint-command", "make lint");
+    type_into(&mut harness, "field-lint-command", "make lint");
     // Someone edits the file by hand while the page is open.
     files.write(None, "global", &GLOBAL.replace("make test", "make check"));
-    harness.click("repository-save");
+    click(&mut harness, "repository-save");
     let saved = files.read(None, "global");
     assert!(saved.contains("test = \"make check\" # the slow one"), "{saved}");
     assert!(saved.contains("lint = \"make lint\""), "{saved}");
@@ -68,11 +71,11 @@ fn saving_keeps_a_change_made_elsewhere_in_the_meantime() {
 fn leaving_unsaved_changes_asks_first() {
     let mut harness = settings(true, &Files::default());
     harness.click(Section::Repository.key());
-    harness.type_into("field-base-branch", "trunk");
-    harness.click("switch-archive-on-merge");
+    type_into(&mut harness, "field-base-branch", "trunk");
+    click(&mut harness, "switch-archive-on-merge");
     assert_eq!(harness.state().screens.settings.repository.changed(), 2);
 
-    harness.click("repository-scope");
+    click(&mut harness, "repository-scope-trigger");
     harness.click("repository-scope-option-repository:conductor");
     assert_eq!(
         harness.state().screens.settings.repository.target,
@@ -91,14 +94,14 @@ fn a_number_row_refuses_words_and_clearing_a_row_unsets_it() {
     let files = Files::default();
     let mut harness = settings(true, &files);
     harness.click(Section::Repository.key());
-    harness.type_into("field-ports", "ten");
+    type_into(&mut harness, "field-ports", "ten");
     assert!(harness.has_text(copy::repository::NOT_A_NUMBER));
-    harness.click("repository-save");
+    click(&mut harness, "repository-save");
     assert_eq!(files.read(None, "global"), GLOBAL, "nothing is written");
-    harness.click("repository-discard");
+    click(&mut harness, "repository-discard");
 
-    harness.click("setting-base-branch-clear");
-    harness.click("repository-save");
+    click(&mut harness, "setting-base-branch-clear");
+    click(&mut harness, "repository-save");
     assert!(!files.read(None, "global").contains("base_branch"));
 }
 
@@ -128,6 +131,6 @@ fn a_failed_load_offers_a_retry_and_nothing_to_edit() {
     assert!(!harness.has("field-base-branch"));
     harness.snapshot("settings-repository-failed-dark");
     files.write(None, "global", GLOBAL);
-    harness.click("repository-retry");
+    click(&mut harness, "repository-retry");
     assert!(harness.has("field-base-branch"));
 }

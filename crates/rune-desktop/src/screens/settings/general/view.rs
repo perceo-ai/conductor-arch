@@ -5,13 +5,13 @@ use rune_kit::{Button, ButtonVariant};
 
 use super::{AGENT_ROW, MODEL_ROW, Msg, QUIET_ROW, TURN_SOUND_ROW, shortcuts};
 use crate::domain::models;
-use crate::screens::settings::row::{SettingRow, group};
+use crate::screens::settings::row::{self, SettingRow, group};
 use crate::screens::settings::{Loaded, Msg as Settings, send, update};
 use crate::state::AppState;
 use crate::strings::settings as page;
 use crate::strings::settings::general as copy;
 use crate::theme::{space, typography};
-use crate::ui::{self, PageHeader, Select, Ui, label};
+use crate::ui::{PageHeader, Select, Ui, label};
 
 fn say(msg: Msg) -> impl Fn(&mut AppState) + Clone + 'static {
     send(Settings::General(msg))
@@ -93,7 +93,7 @@ fn sounds(app: &AppState, ui: &Ui) -> Vec<El> {
             .found(found == Some(TURN_SOUND_ROW))
             .build(
                 ui,
-                ui::switch(
+                row::switch(
                     ui,
                     "switch-turn-sound",
                     copy::TURN_SOUND,
@@ -110,7 +110,7 @@ fn sounds(app: &AppState, ui: &Ui) -> Vec<El> {
                 .found(found == Some(QUIET_ROW))
                 .build(
                     ui,
-                    ui::switch(
+                    row::switch(
                         ui,
                         "switch-quiet",
                         copy::QUIET,

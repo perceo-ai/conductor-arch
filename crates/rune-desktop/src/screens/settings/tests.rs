@@ -80,16 +80,21 @@ fn every_control_is_named_after_its_row() {
             .walk()
             .filter(|node| {
                 node.role == "group"
-                    && node.key.as_deref().is_some_and(|key| key.starts_with("setting-"))
+                    && node.key.as_deref().is_some_and(|key| {
+                        // The pill beside a title is keyed after its row.
+                        key.starts_with("setting-") && !key.ends_with("-source")
+                    })
             })
             .collect();
         assert!(rows.len() > 5, "{section:?} shows its rows");
         for row in rows {
             let title = row.name.as_deref().expect("a row has a title");
+            // The control itself, or for a set of choices the group around
+            // them, carries the title.
             let named = row.walk().any(|node| {
                 !std::ptr::eq(node, row)
-                    && node.can("focus")
                     && node.name.as_deref() == Some(title)
+                    && node.walk().any(|inner| inner.can("focus"))
             });
             assert!(named, "the control in {title:?} carries the row's title");
         }
@@ -176,7 +181,7 @@ fn a_shortcut_is_rebound_refused_when_taken_and_reset() {
 #[test]
 fn choosing_an_agent_sets_its_default_model() {
     let mut harness = settings(true, &Files::default());
-    harness.click("default-agent");
+    harness.click("default-agent-trigger");
     harness.click("default-agent-option-claude");
     let choice = harness
         .state()
@@ -186,7 +191,7 @@ fn choosing_an_agent_sets_its_default_model() {
         .clone()
         .expect("a default is remembered");
     assert_eq!(choice.agent, "claude");
-    assert!(harness.has("default-model"));
+    assert!(harness.has("default-model-trigger"));
     harness.click("switch-turn-sound");
     assert!(!harness.has("switch-quiet"), "the second switch goes with the first");
 }

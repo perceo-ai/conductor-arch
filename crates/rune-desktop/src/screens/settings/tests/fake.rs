@@ -125,3 +125,22 @@ pub fn conductor(layer: Layer) -> Target {
         layer,
     }
 }
+
+/// Bring the element with this key into view. Rows low on a long page are
+/// off screen until scrolled to.
+pub fn reveal(harness: &mut Harness, key: &str) {
+    let wanted = key.to_owned();
+    harness.change_with(move |_, tx| tx.scroll_into_view(wanted));
+}
+
+/// Bring the element with this key into view, then click it.
+pub fn click(harness: &mut Harness, key: &str) {
+    reveal(harness, key);
+    harness.click(key);
+}
+
+/// The same, then type.
+pub fn type_into(harness: &mut Harness, key: &str, text: &str) {
+    reveal(harness, key);
+    harness.type_into(key, text);
+}

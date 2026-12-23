@@ -156,7 +156,7 @@ fn row(app: &AppState, ui: &Ui, command: &'static Command) -> Option<El> {
         .is_some_and(|saved| app.prefs.keymap.chords(&saved).is_some());
     let built = if changed {
         built.note(StatusTone::Active, copy::CHANGED).trailing(
-            ui::icon_button(&icons::RESTORE, &copy::reset(command.label))
+            ui::icon_button(&icons::HISTORY, &copy::reset(command.label))
                 .on_press(move |app: &mut AppState, tx: &mut Tx| reset(app, tx, command))
                 .build(&ui.kit)
                 .key(format!("shortcut-{id}-reset")),
