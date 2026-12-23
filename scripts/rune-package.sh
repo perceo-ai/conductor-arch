@@ -73,16 +73,18 @@ cp "$app" "$stage/$slug$exe"
 cp "$sidecars/archcar$exe" "$sidecars/archductor$exe" "$stage/"
 chmod +x "$stage/$slug$exe" "$stage/archcar$exe" "$stage/archductor$exe"
 
+# Paths are relative to the scratch folder, where the tool runs: a Windows
+# shell rewrites an absolute path inside `from:to` into something else.
 arguments=(
   bundle
-  --bin-path "$stage/$slug$exe"
+  --bin-path "$slug$exe"
   --name "$app_name"
   --id "$app_id"
   --version "$version"
   --icon "$icon"
   --copyright "Copyright © Perceo"
-  --resource "$stage/archcar$exe:${inside}archcar$exe"
-  --resource "$stage/archductor$exe:${inside}archductor$exe"
+  --resource "archcar$exe:${inside}archcar$exe"
+  --resource "archductor$exe:${inside}archductor$exe"
   --format "$formats"
   --out-dir "$out"
 )

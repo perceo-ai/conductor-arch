@@ -238,7 +238,29 @@ report() { # case, verdict, detail
   [[ "$2" == ok ]] || failures=$((failures + 1))
 }
 
+running() { # what is running that this script started, for a failure report
+  if [[ "$os" == windows ]]; then
+    tasklist //FO CSV //NH | grep -i "archductor\|archcar" || true
+  else
+    pgrep -fl "archductor|archcar" || true
+  fi
+}
+
+# How many copies of the app have a window's worth of process: one, after an
+# update, not the old and the new side by side.
+app_count() {
+  if [[ "$os" == windows ]]; then
+    tasklist //FI "IMAGENAME eq $slug.exe" //FO CSV //NH | grep -ic "$slug" || true
+  elif [[ "$os" == linux ]]; then
+    pgrep -fc "/usr/bin/$slug" || true
+  else
+    pgrep -fc "Contents/MacOS/$slug" || true
+  fi
+}
+
 show_log() {
+  echo "--- running now ---"
+  running
   echo "--- the app's log for $1 ---"
   cat "$(app_log "$work/case-$1")" 2>/dev/null || echo "(no log)"
   echo "--- what the app printed ---"
@@ -295,8 +317,16 @@ install_case() {
     after="$(daemon_pid || true)"
     local now
     now="$(installed_version)"
+    # Let the helper finish: it starts the new version before the old one
+    # has gone.
+    sleep 15
+    local copies
+    copies="$(app_count)"
     if [[ "$now" != "$new" ]]; then
       report install FAILED "$new started, but $now is installed"
+    elif [[ "$copies" != 1 ]]; then
+      report install FAILED "$copies copies of the app are running after the update"
+      show_log install
     elif [[ -z "$before" || "$before" != "$after" ]]; then
       report install FAILED "the background service did not survive (was '$before', now '$after')"
     else
@@ -317,8 +347,15 @@ older_case() {
     return
   fi
   stop_everything
+  sleep 5
   set_feed older
+  local starts
+  starts="$(grep -Fc "started $new" "$(app_log "$dir")")"
   launch "$dir"
+  for _ in $(seq 60); do
+    [[ "$(grep -Fc "started $new" "$(app_log "$dir")")" -gt "$starts" ]] && break
+    sleep 1
+  done
   if wait_for_log "$dir" "update refused (Older)" 180; then
     report older ok "a feed numbered below the accepted one was refused"
   else
