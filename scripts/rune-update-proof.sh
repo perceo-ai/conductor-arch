@@ -140,8 +140,24 @@ server=$!
 
 # --- running the app ----------------------------------------------------------
 
+# What this script started, and nothing else: on a person's own machine a
+# real Archductor and its background service may be running, and they are
+# not this script's to stop. On macOS and Windows everything it starts runs
+# from the scratch folder. An AppImage runs from where it is mounted, so on
+# Linux the app and its service are found by that.
+ours() { # pkill or pgrep arguments... -> runs it over each pattern
+  local tool="$1" status=1
+  shift
+  local pattern
+  for pattern in "$work/case-" $([[ "$os" == linux ]] && echo "/tmp/.mount_.*/usr/"); do
+    if "$tool" "$@" -f "$pattern" 2>/dev/null; then status=0; fi
+  done
+  return "$status"
+}
+
 stop_everything() {
   if [[ "$os" == windows ]]; then
+    # A build machine: nothing else here has these names.
     taskkill //F //IM "$slug.exe" >/dev/null 2>&1 || true
     taskkill //F //IM archcar.exe >/dev/null 2>&1 || true
     return
@@ -150,12 +166,9 @@ stop_everything() {
   # find the last one's background service still on its way out.
   local signal
   for signal in TERM KILL; do
-    pkill "-$signal" -f "$work/case-" 2>/dev/null || true
-    # An AppImage runs from where it is mounted, not from where it is.
-    pkill "-$signal" -f "/usr/bin/$slug" 2>/dev/null || true
-    pkill "-$signal" -x archcar 2>/dev/null || true
+    ours pkill "-$signal" || true
     for _ in $(seq 10); do
-      pgrep -x archcar >/dev/null || pgrep -f "$work/case-" >/dev/null || return 0
+      ours pgrep >/dev/null || return 0
       sleep 1
     done
   done
@@ -240,8 +253,10 @@ wait_for_log() { # case folder, text, seconds
 daemon_pid() {
   if [[ "$os" == windows ]]; then
     tasklist //FI "IMAGENAME eq archcar.exe" //FO CSV //NH | tr -d '"\r' | cut -d, -f2 | head -n 1
+  elif [[ "$os" == linux ]]; then
+    pgrep -f "/tmp/.mount_.*/archcar" | head -n 1
   else
-    pgrep -x archcar | head -n 1
+    pgrep -f "$work/case-.*/archcar" | head -n 1
   fi
 }
 
@@ -255,7 +270,7 @@ running() { # what is running that this script started, for a failure report
   if [[ "$os" == windows ]]; then
     tasklist //FO CSV //NH | grep -i "archductor\|archcar" || true
   else
-    pgrep -fl "archductor|archcar" || true
+    ours pgrep -l || true
   fi
 }
 
@@ -265,9 +280,9 @@ app_count() {
   if [[ "$os" == windows ]]; then
     tasklist //FI "IMAGENAME eq $slug.exe" //FO CSV //NH | grep -ic "$slug" || true
   elif [[ "$os" == linux ]]; then
-    pgrep -fc "/usr/bin/$slug" || true
+    { pgrep -f "/tmp/.mount_.*/usr/bin/$slug" || true; } | wc -l | tr -d ' '
   else
-    pgrep -fc "Contents/MacOS/$slug" || true
+    { pgrep -f "$work/case-.*Contents/MacOS/$slug" || true; } | wc -l | tr -d ' '
   fi
 }
 
