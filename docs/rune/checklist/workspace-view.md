@@ -109,7 +109,7 @@ Not one of the WP-30B rows. These behaviours were checked with the workspace pan
 | Open menu entries are disabled, with the reason, under a remote machine | pass | `src/screens/workspace/tests/parity_panes.rs::on_another_machine_the_open_menu_turns_off_what_needs_this_computer`<br>`src/os/tests.rs::local_actions_are_disabled_and_explained_on_a_remote_machine` | Fixed in WP-30B: entries that need this computer are disabled, with the reason, on a remote machine |
 | "Open pull request" entry when the workspace has one | pass | `src/screens/workspace/tests.rs::a_pull_request_can_be_opened_from_the_bar` |  |
 | "Open pull request" still works under a remote machine | pass | `src/screens/workspace/tests/parity_panes.rs::a_pull_request_still_opens_in_the_browser_on_another_machine` |  |
-| Open menu opens from its shortcut, in the focused pane | fail | none | Owned by slice 30C (sidebar and commands); `CommandId::OpenWorkspaceIn` |
+| Open menu opens from its shortcut, in the focused pane | pass | `src/commands/parity/workspace.rs::open_workspace_in_opens_the_panes_menu_with_or_without_a_pull_request` | The shortcut is on whenever the menu is drawn: with a folder to open, or a pull request |
 | Right-panel toggle, in the focused pane only, with a label that says which way it goes | pass | `src/screens/workspace/workbench/tests.rs::collapsing_a_group_is_this_windows_business_and_is_not_saved`<br>`src/screens/workspace/tests/parity_panes.rs::only_the_pane_with_focus_has_the_layout_controls` |  |
 | Right-panel toggle from its shortcut | pass | `src/screens/workspace/tests/parity_panes.rs::the_right_panel_command_folds_and_unfolds_the_side_panel` | Fixed in WP-30B: workbench commands no longer run twice |
 | Pane grip and close only when split | pass | `src/screens/workspace/tests.rs::one_pane_names_its_workspace_and_branch`<br>`src/screens/workspace/tests.rs::a_second_workspace_opens_in_a_split_and_takes_focus_and_the_workbench` |  |
@@ -118,7 +118,7 @@ Not one of the WP-30B rows. These behaviours were checked with the workspace pan
 | Close button closes its pane and is named for it | pass | `src/screens/workspace/tests/parity_panes.rs::the_close_button_names_its_pane_and_works_from_the_keyboard`<br>`src/screens/workspace/tests.rs::closing_a_pane_leaves_the_other_and_closing_the_last_leaves_the_page` | Label is "Close the <Name> pane" (Electron: "Close <Name> pane") |
 | Close has a keyboard equivalent | pass | `src/screens/workspace/tests/parity_panes.rs::the_close_button_names_its_pane_and_works_from_the_keyboard`<br>`src/screens/workspace/tests.rs::the_grip_menu_does_what_dragging_does_from_the_keyboard` |  |
 | Layout presets load for the focused pane's repository and apply for its workspace | pass | `src/screens/workspace/workbench/tests.rs::the_repository_default_applies_until_the_workspace_has_a_choice_of_its_own`<br>`src/screens/workspace/workbench/tests.rs::saved_presets_load_from_the_daemon_and_a_broken_one_says_so` | WP-08's area; listed because §3.3 names it |
-| The workspace root is the target of the focus-workspace shortcut | fail | none | Owned by slice 30C (sidebar and commands); `CommandId::FocusWorkspace` |
+| The workspace root is the target of the focus-workspace shortcut | pass | `src/commands/parity/workspace.rs::focus_workspace_moves_the_keyboard_from_the_sidebar_into_the_pane` | Added by slice 30C |
 
 ## 1.3.08 Workbench layout
 
