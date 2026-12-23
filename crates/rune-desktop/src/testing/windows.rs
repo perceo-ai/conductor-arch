@@ -77,6 +77,10 @@ impl Harness {
                 key: pressed,
                 mods: Mods::default(),
             });
+            // A key waits in the window's queue until its next frame. Run
+            // that frame here, so what the key did (closing the window, say)
+            // has happened by the time this returns.
+            window.frame(FRAME);
         });
     }
 
