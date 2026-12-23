@@ -29,6 +29,11 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> Option<El> {
     let theme = &ui.theme;
     let standing = copy::standing(&strip);
 
+    let tally = tally(ui, &strip);
+    let title = ui::label(&copy::title(&strip), typography::CAPTION, ink(theme, strip.standing.tone())).truncate();
+    // Beside a tally the words keep their width and the tally is cut short
+    // instead: where things stand matters more than the count behind it.
+    let title = if tally.is_some() { title.shrink_by(0.0) } else { title };
     let words = row()
         .items_center()
         .gap(space::SM)
@@ -37,12 +42,8 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> Option<El> {
         .min_w(0.0)
         .child(glyph(ui, &strip))
         .children(number(app, ui, workspace, &strip))
-        .child(
-            ui::label(&copy::title(&strip), typography::CAPTION, ink(theme, strip.standing.tone()))
-                .truncate()
-                .key("pull-request-title"),
-        )
-        .children(tally(ui, &strip))
+        .child(title.key("pull-request-title"))
+        .children(tally)
         // One sentence for a screen reader, said again when it changes.
         .role("status")
         .label(standing)
@@ -111,6 +112,7 @@ fn tally(ui: &Ui, strip: &Strip) -> Option<El> {
     Some(
         ui::label(&tally, typography::CAPTION, ui.theme.text.label)
             .truncate()
+            .min_w(0.0)
             .key("pull-request-tally"),
     )
 }
