@@ -97,7 +97,7 @@ impl HarnessBuilder {
 /// script its answers, and read back what the app asked for.
 pub struct Harness {
     pub daemon: FakeDaemon,
-    runtime: Runtime<AppState>,
+    pub(super) runtime: Runtime<AppState>,
     /// Where the pointer is holding a drag, between `drag_start` and
     /// `drag_end`.
     held: Option<(f32, f32)>,

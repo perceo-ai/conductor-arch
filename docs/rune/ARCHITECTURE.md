@@ -199,12 +199,51 @@ A screen's view gets `ui: &mut Ui` (`src/ui/mod.rs`):
   `.build(&ui.kit).key("retry")`.
 - `ui.overlays` — menus, popovers, dialogs: `.build(&ui.kit, &mut ui.overlays)`.
 
-Use a kit component when there is one; it already has the role, label, focus
-ring and keyboard behaviour. Build from `rune::{row, col, el, text, icon}` only
-for what the kit lacks, and put anything a second screen could use in
-`src/ui/`. Today that holds `ui::label` (themed text), `ui::icon_button`,
-`ui::empty_state`, `ui::git_glyph` and the icon set `ui::icons` (Lucide
-outlines; add a glyph there, never inline SVG).
+Use a shared component from `src/ui/` when there is one, a kit component when
+there is not, and build from `rune::{row, col, el, text, icon}` only for what
+both lack. Anything a second screen could use goes in `src/ui/`. The component
+gallery (`src/screens/gallery/`, `cargo run -- --scene gallery`) shows every
+one of these wired the way a screen wires it; copy from there.
+
+| Need | Use |
+| --- | --- |
+| Text | `ui::label(text, typography::BODY, theme.text.body)` |
+| Icon-only button | `ui::icon_button(&icons::PLUS, label)`, `ui::danger_icon_button`, `ui::icon_toggle` |
+| On/off | `ui::switch`, `ui::toggle_button` |
+| One of a few | `ui::Segments::new(..)` (segmented control), `ui::Segments::tabs(..)` (tab strip) |
+| One of many | `ui::Select::new(key, label).choices(..).current(..).build(app, ui, on_choose)` |
+| Menu on a button | `ui::menu::Menu::new(key, label).entry(Item::new(..)).build(app, ui, trigger)` |
+| Menu on right-click | `ui::menu::context(row, row_key, label, \|app\| entries)` |
+| Form in a dialog | `ui::dialog::Dialog::new(key, title)..build(app, ui)`, opened with `overlay::Msg::OpenDialog` |
+| "Are you sure?" / "Name it" | `overlay::ask(app, Prompt::confirm(..))`, `Prompt::input(..)`; `.destructive()` for anything that discards |
+| Tell the person something | `overlay::toast(app, Toast::success(..))`; errors get `Toast::error(..).detail(reason)` |
+| More about a row on hover | `ui::PeekCard::new(key, label).build(app, ui, row, \|ui\| card)` |
+| Two resizable panes | `ui::Split::columns(key, label, ratio)..build(ui, first, second, on_change)` |
+| Status word | `ui::status_pill(ui, StatusTone::Warning, text)` |
+| Page title and actions | `ui::PageHeader::new(title).detail(..).action(..).build(ui)` |
+| Nothing to show | `ui::empty_state(..)`, or `ui::EmptyState::new(..).action(button)` |
+| A daemon action that takes a while | `ui::AsyncRow` with an `ui::AsyncAction` in your state |
+| "5m ago" | `ui::timestamp(ui, value)`; the words are `strings::time::relative` |
+| App icon | `ui::icons::NAME` (Lucide outlines; add a glyph there, never inline SVG) |
+| File or folder icon | `ui::file_icon(path)`, `ui::folder_icon(path, open)` (Material icon theme, `assets/file-icons/`) |
+| Workspace git state | `ui::git_glyph` |
+| Where a workspace stands | `domain::Stage::of(facts)`: the one classifier. `ui::stage_dot`, `ui::stage_color`; the words are `strings::workspaces::stage` |
+| Lines added and removed | `ui::diff_stat(ui, additions, deletions)` |
+| A workspace's menu (open, pin, rename, archive, restore, delete) | `ui::workspace_menu::context(row, key, name)` on the row and `ui::workspace_menu::button(app, ui, key, name)` beside it |
+
+### Overlays
+
+`app.overlays` (`src/ui/overlay/`) owns everything that draws above the page:
+a stack of open menus, selects and dialogs, the toasts, and the one peek card.
+Because there is one stack, Escape closes only the top overlay, a press
+outside closes a menu, and focus goes back to what opened it. Screens do not
+keep their own "is this menu open" booleans: open state is
+`app.overlays.is_open(key)`, changed by sending an `overlay::Msg` through
+`overlay::update`. The context menu, prompts and toasts are drawn by
+`overlay::host`, which the shell calls after the screen; a screen's own menus,
+selects and dialogs are drawn where the screen builds them. Toast and peek
+timers run from `overlay::poll`, the app's per-frame hook. Their durations are
+`theme::motion` tokens.
 
 Rune facts that bite:
 
@@ -483,6 +522,9 @@ fn shows_achievements_and_opens_one() {
 | `app.dispatch(Msg)`, `app.change(\|state\| ..)` | Send a shell message; run a screen's `update`. |
 | `app.emit(event)` | Deliver a daemon event. |
 | `app.state()`, `app.has(key)`, `app.has_text(s)`, `app.tree()` | Assert. |
+| `app.secondary_click(key)`, `app.hover(key)`, `app.click_at(x, y)`, `app.wheel_at(x, y, d)`, `app.click_role(role, name)` | Pointer input for menus, peek cards and outside presses. |
+| `app.focused()`, `app.focus_by_role(role, name)` | Where keyboard focus is; move it. |
+| `app.advance(seconds)` | Let time pass on the app clock: toasts expiring, hover delays. |
 | `app.snapshot(name)`, `app.dump_tree(name)` | Write a PNG; write the element tree. |
 | `app.assert_accessible()` | Fail on pressable elements with no role or name, duplicate keys, or audit issues. |
 
