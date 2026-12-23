@@ -128,18 +128,15 @@ impl SettingsSource {
             SettingValue::Integer(number) => Value::from(number),
             SettingValue::Flag(flag) => Value::from(flag),
         };
-        match table.get_mut(key.key) {
-            Some(Item::Value(current)) => {
-                *next.decor_mut() = current.decor().clone();
-                *current = next;
-            }
-            _ => {
-                table.insert(key.key, Item::Value(next));
-                // A key added to `{ .. }` takes over the space before the
-                // closing brace; set the commas and spaces straight.
-                if inline {
-                    table.fmt();
-                }
+        if let Some(Item::Value(current)) = table.get_mut(key.key) {
+            *next.decor_mut() = current.decor().clone();
+            *current = next;
+        } else {
+            table.insert(key.key, Item::Value(next));
+            // A key added to `{ .. }` takes over the space before the
+            // closing brace; set the commas and spaces straight.
+            if inline {
+                table.fmt();
             }
         }
         Ok(())
