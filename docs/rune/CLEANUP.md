@@ -459,3 +459,43 @@ Row numbers here may collide with rows other packages add in parallel; renumber 
 | 65 | A pasted attachment's kind is a bare string (`"image"`, `"file"`), and both saves answer `chat_paste_saved`. | `SaveChatAttachment` in `protocol.rs` | An enum for the kind. | Open (core). Rune: `composer/paste.rs` has the enum and names each word once. |
 | 66 | A sent message keeps its files as `{name}` markers in the visible text, which the timeline turns back into chips by guessing the path from the name. | `visible_input`; `desktop/src/lib/fileChip.ts` | Send attachments as fields beside the text (see 59). | Open (daemon). Rune: the composer keeps typed chips until it sends and writes the two forms in `composer/document.rs`, the only place. |
 | 67 | The effort words (`low`, `medium`, `high`) are free strings on the wire and a list compiled into each client. | `SetSessionEffort`, `ArchcarChatThread.effort_mode` | An enum in the protocol, or per-model choices from the registry. | Open (core). Rune: `domain::chat::Effort`. |
+
+## Busy state, sound and notifications (WP-14)
+
+Not numbered, so parallel packages do not collide on the next number.
+
+- **Notification wording lived three times** (`desktop/src/lib/eventNotifications.ts`,
+  `crates/core/src/notifications.rs`, iOS). Rune does not add a fourth: it
+  calls core's `event_notification_in` with what it knows about the chat, so
+  a banner and a push read alike. Open: delete the TypeScript copy with the
+  Electron app (WP-30).
+- **"Thread 42" as a title.** Core still falls back to the chat's number when
+  it knows neither workspace nor title. Rune never lets it: with nothing
+  known it files the notification under the product's name. Open (core): the
+  same fallback for pushes.
+- **A chat's workspace cannot be asked for.** `turn_completed` and
+  `session_error` carry a chat id only, and no request maps a chat to its
+  workspace. Rune learns it from `session_started` and from open panes, then
+  reads that workspace's chat list for the title and model. Open (daemon):
+  put `workspace` and the chat title on the events that notify.
+- **An ask from an Archductor names its hidden workspace.**
+  `ProviderInteractionRecord.workspace` is the home workspace, and core lets
+  it win over the caller's context. Rune blanks it before building the
+  wording. Open (core): prefer the caller's context for Archductor chats.
+- **The notification id was built and dropped** by Electron's main process.
+  Rune posts with it, so a repeat replaces the banner, and carries the chat
+  id as user info (`os::alerts::CHAT_KEY`) for whoever adds click-through.
+- **No switch for system notifications in the app.** Unchanged and flagged:
+  the operating system's own setting is the only one. Rune notifications are
+  silent, because the app has its own sound for a finished chat; Electron's
+  played the system sound as well.
+- **Do-not-disturb was GNOME-only, by shelling out to `gsettings`.** Rune asks
+  `rune-notify`: Windows and Linux answer, macOS answers only once the person
+  has let the app read their focus status. Not knowing plays the sound.
+- **Chime volume `0.6` was written in two places.** One constant,
+  `os::alerts::CHIME_VOLUME`.
+- **Only chats the app has opened are kept current**, so a turn ending in a
+  workspace nobody opened would have been silent. `workspace::alerts` reads
+  such a chat once (one row) when the daemon says a turn ended in it. Open
+  (daemon): say on `turn_completed` whether subagents are still running, and
+  the read goes away.

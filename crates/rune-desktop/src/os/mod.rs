@@ -10,11 +10,14 @@
 //! - [`host`]: running programs, real or scripted for tests (`system` is
 //!   the real half).
 //! - [`log`]: the app's log file.
+//! - [`alerts`]: system notifications, the finished-chat sound, and
+//!   do-not-disturb.
 //! - [`crash`]: what happens when the app panics.
 //!
 //! Electron had all of this in one 1,032-line `main.ts` around module-level
 //! variables. Here the only state is [`Os`], one field of `AppState`.
 
+pub mod alerts;
 pub mod crash;
 pub mod editors;
 pub mod github;
@@ -30,6 +33,7 @@ use archductor_core::paths::AppPaths;
 
 use crate::state::AppState;
 
+pub use alerts::Alerts;
 pub use host::Host;
 pub use log::{Category, Log};
 pub use platform::{Platform, WindowControls};
@@ -38,6 +42,8 @@ pub use platform::{Platform, WindowControls};
 pub struct Os {
     pub host: Host,
     pub log: Log,
+    /// Notifications and sounds, real or recorded.
+    pub alerts: Alerts,
     /// The platform to behave as. Always [`Platform::CURRENT`] in the running
     /// app; a test sets another to draw that platform's window frame.
     pub platform: Platform,
@@ -50,20 +56,21 @@ impl Os {
     /// The real computer, logging to Archductor's log directory.
     #[must_use]
     pub fn system(paths: &AppPaths) -> Self {
-        Self::new(Host::system(), Log::for_paths(paths))
+        Self::new(Host::system(), Log::for_paths(paths), Alerts::System)
     }
 
     /// Nothing real: a scripted host and a log kept in memory. For tests and
     /// headless renders, which must not start programs or write files.
     #[must_use]
     pub fn scripted() -> Self {
-        Self::new(Host::scripted(), Log::memory())
+        Self::new(Host::scripted(), Log::memory(), Alerts::scripted())
     }
 
-    fn new(host: Host, log: Log) -> Self {
+    fn new(host: Host, log: Log, alerts: Alerts) -> Self {
         Self {
             host,
             log,
+            alerts,
             platform: Platform::CURRENT,
             window_focused: true,
         }

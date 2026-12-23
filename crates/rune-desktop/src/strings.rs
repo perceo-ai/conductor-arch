@@ -12,6 +12,7 @@
 //! file changes when a screen is added.
 
 pub mod achievements;
+pub mod alerts;
 pub mod attention;
 pub mod changes;
 pub mod chat;
