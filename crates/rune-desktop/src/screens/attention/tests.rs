@@ -172,13 +172,7 @@ fn a_failed_refresh_keeps_the_list_under_a_banner() {
         let banner = tree.find("attention-error").unwrap();
         assert_eq!(banner.role, "alert");
         assert_eq!(banner.name.as_deref(), Some(copy::REFRESH_FAILED));
-        assert!(
-            app.texts()
-                .iter()
-                .any(|text| text.contains("Still showing the list from 5m ago.")),
-            "{:?}",
-            app.texts()
-        );
+        assert!(app.has_text("Still showing the list from 5m ago."));
         app.snapshot(&format!("attention-stale-{mode}"));
         app.assert_accessible();
 
@@ -237,7 +231,7 @@ fn tiers_are_headed_groups_named_in_words() {
         let list = group.walk().find(|node| node.role == "list").unwrap();
         let items = list
             .walk()
-            .filter(|node| node.role == "listitem")
+            .filter(|node| node.role == "list-item")
             .count();
         assert_eq!(items, rows, "{key}");
     }

@@ -59,14 +59,18 @@ pub fn view(app: &AppState, ui: &Ui) -> El {
 
 /// The last read failed. Whatever was read before stays on show under this.
 fn banner(ui: &Ui, error: &DaemonError, still_showing: Option<String>) -> El {
-    let reason = error.to_string();
-    let description = match still_showing {
-        Some(still_showing) => format!("{reason} {still_showing}"),
-        None => reason,
-    };
-    Callout::danger()
+    let callout = Callout::danger()
         .title(copy::REFRESH_FAILED)
-        .description(description)
+        .description(error.to_string());
+    let callout = match still_showing {
+        Some(still_showing) => callout.child(
+            label(&still_showing, typography::SMALL, ui.theme.text.body)
+                .wrap()
+                .key("attention-still-showing"),
+        ),
+        None => callout,
+    };
+    callout
         .role("alert")
         .action(
             Button::new(copy::TRY_AGAIN)

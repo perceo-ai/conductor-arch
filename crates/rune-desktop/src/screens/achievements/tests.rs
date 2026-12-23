@@ -191,7 +191,7 @@ fn the_tree_has_a_heading_per_category_and_says_each_tier_in_words() {
     }
 
     let bar = tree.find("achievement-parallel-progress").unwrap();
-    assert_eq!(bar.role, "progressbar");
+    assert_eq!(bar.role, "progress-indicator");
     assert_eq!(bar.name.as_deref(), Some("Many hands progress"));
     assert_eq!(bar.value.as_deref(), Some("12,480 / 32,000"));
     assert!(app.has_text("4,200 · maxed"));

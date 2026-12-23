@@ -65,15 +65,19 @@ pub fn view(app: &AppState, ui: &Ui) -> El {
 
 /// The last read failed. A summary read before stays on show under this.
 fn banner(ui: &Ui, error: &DaemonError, still_showing: bool) -> El {
-    let reason = error.to_string();
-    let description = if still_showing {
-        format!("{reason} {}", copy::STILL_SHOWING)
-    } else {
-        reason
-    };
-    Callout::danger()
+    let callout = Callout::danger()
         .title(copy::LOAD_FAILED)
-        .description(description)
+        .description(error.to_string());
+    let callout = if still_showing {
+        callout.child(
+            label(copy::STILL_SHOWING, typography::SMALL, ui.theme.text.body)
+                .wrap()
+                .key("achievements-still-showing"),
+        )
+    } else {
+        callout
+    };
+    callout
         .role("alert")
         .action(
             Button::new(copy::TRY_AGAIN)
@@ -166,7 +170,7 @@ fn discovery(ui: &Ui, discovery: &DiscoverySummary) -> El {
                 .help(copy::DISCOVERED)
         } else {
             Badge::new(copy::undiscovered(&entry.name))
-                .variant(BadgeVariant::Subtle)
+                .variant(BadgeVariant::Neutral)
                 .non_live()
                 .a11y_label(copy::NOT_DISCOVERED)
                 .build(&ui.kit)
