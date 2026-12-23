@@ -2,7 +2,7 @@
 //! the one thing to do next.
 
 use rune::{El, LiveRegion, Tx, icon, row};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune_kit::{Button, ButtonVariant};
 
 use super::state::Asking;
 use super::update::{Msg, open_in_browser, update};
@@ -99,7 +99,6 @@ fn number(app: &AppState, ui: &Ui, workspace: &str, strip: &Strip) -> Option<El>
     Some(
         Button::new(text)
             .variant(ButtonVariant::Outline)
-            .control_size(ControlSize::Small)
             .help(copy::OPEN_IN_BROWSER)
             .on_press(move |app: &mut AppState, tx: &mut Tx| open_in_browser(app, tx, &name))
             .build(&ui.kit)
@@ -146,8 +145,5 @@ fn button(ui: &Ui, workspace: &str, strip: &Strip, asking: Option<Asking>) -> El
                 .on_press(move |app: &mut AppState| update(app, Msg::Act(name.clone())))
         }
     };
-    built
-        .control_size(ControlSize::Small)
-        .build(&ui.kit)
-        .key("pull-request-action")
+    built.build(&ui.kit).key("pull-request-action")
 }

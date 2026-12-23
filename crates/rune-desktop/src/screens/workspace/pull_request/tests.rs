@@ -352,9 +352,10 @@ fn every_state_draws_its_action_in_both_themes() {
             assert!((part[1] + part[3] / 2.0 - middle).abs() < 1.0, "{name}: {key} is centred in the band: {part:?}");
             assert!(part[1] >= strip[1] && part[1] + part[3] <= strip[1] + strip[3], "{name}: {key} fits the band");
         }
-        // A small button, the height of the tabs' own, not a full control.
+        // The button is the height of an icon button, Electron's 24 px: the
+        // smallest a target may be, and well inside the band.
         let action = button.bounds;
-        assert!(action[3] < size::CONTROL, "{name}: {action:?}");
+        assert!((action[3] - size::ICON_BUTTON).abs() < 0.5, "{name}: {action:?}");
         // Fold the terminal dock away: these pictures are of the strip and
         // the panel.
         dark.click("dock-toggle");
