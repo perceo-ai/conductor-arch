@@ -504,22 +504,42 @@ mod live {
 
     use super::{FRAME, snapshot};
     use crate::app::{self, Launch};
-    use crate::daemon::Execution;
+    use std::sync::Arc;
+
+    use archductor_core::archcar::server::ArchcarServer;
+
+    use crate::daemon::live::LiveTransport;
+    use crate::daemon::{Bounded, Execution, Limits};
+    use crate::os::Os;
     use crate::settings::PrefsStore;
     use crate::state::{Connection, Load};
+    use crate::testing::scratch::Scratch;
     use crate::theme::size;
 
-    /// The whole app against the daemon this machine is really running,
-    /// with no window: `cargo test -- --ignored live_daemon`. Read-only (it
-    /// lists the inventory and reads settings), and it writes
-    /// `target/rune-snapshots/live.png` for a person to look at.
+    /// The whole app against a real daemon, with no window. The daemon is
+    /// core's own server, started in this process on scratch directories, so
+    /// the test needs nothing installed and touches nothing of the person's.
+    /// It writes `target/rune-snapshots/live.png` for a person to look at.
+    ///
+    /// The daemon reads `ARCHDUCTOR_ARCHCAR_LISTEN` like any other. A shell
+    /// that has it set to a port in use (an Archductor agent session does)
+    /// must unset it for this test.
     #[test]
-    #[ignore = "needs a running archcar daemon"]
-    fn live_daemon_fills_the_sidebar() {
+    fn a_real_daemon_fills_the_sidebar() {
+        let scratch = Scratch::new("live-app");
+        let paths = scratch.paths();
+        let server = ArchcarServer::bind(paths.clone())
+            .unwrap_or_else(|error| panic!("the daemon did not start: {error:#}"));
+        std::thread::spawn(move || server.serve());
+        let transport = Bounded::new(
+            Arc::new(LiveTransport::local(paths)),
+            Limits::LIVE.request_timeout,
+        );
         let launch = Launch {
+            transport: Arc::new(transport),
             execution: Execution::Inline,
             prefs: PrefsStore::memory(),
-            ..Launch::live()
+            os: Os::scripted(),
         };
         let mut runtime =
             app::build(launch).headless_runtime(size::WINDOW_DEFAULT, Env::new(true, 1.0));

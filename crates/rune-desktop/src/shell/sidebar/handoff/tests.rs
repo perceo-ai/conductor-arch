@@ -55,6 +55,15 @@ fn more_actions_opens_the_workspace_actions_dialog_for_that_row() {
 }
 
 #[test]
+fn duplicating_from_the_sidebar_still_returns_focus_to_the_row() {
+    let mut app = Harness::new();
+    choose(&mut app, "workspace-daemon-logs", "duplicate");
+    assert!(app.has("prompt-input"));
+    app.press(Key::Escape, Mods::NONE);
+    assert_eq!(app.focused().as_deref(), Some("workspace-daemon-logs"));
+}
+
+#[test]
 fn the_machine_switcher_opens_the_add_machine_dialog() {
     let mut app = Harness::new();
     app.click("machine-switcher-trigger");

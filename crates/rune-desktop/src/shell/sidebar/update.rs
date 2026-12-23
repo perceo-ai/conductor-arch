@@ -16,7 +16,7 @@ use crate::update as shell;
 pub enum Msg {
     AskRename(String),
     Rename { workspace: String, new_name: String },
-    AskDuplicate(String),
+    AskDuplicate { workspace: String, opener: String },
     Duplicate { workspace: String, new_name: String },
     AskArchive(String),
     Archive(String),
@@ -44,7 +44,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
             workspace,
             new_name,
         } => rename(app, workspace, new_name),
-        Msg::AskDuplicate(workspace) => ask::duplicate(app, &workspace),
+        Msg::AskDuplicate { workspace, opener } => ask::duplicate(app, &workspace, &opener),
         Msg::Duplicate {
             workspace,
             new_name,
