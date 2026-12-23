@@ -169,6 +169,7 @@ impl Screen for Registration {
         let alerts = alerts::on_tick(app);
         let pull_request = pull_request::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);
-        chat || alerts || pull_request || terminal
+        let panels = panels::on_tick(app);
+        chat || alerts || pull_request || terminal || panels
     }
 }

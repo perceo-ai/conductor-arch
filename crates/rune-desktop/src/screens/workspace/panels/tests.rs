@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
 
-use super::{Msg, Panel, update};
+use super::Panel;
+use crate::screens::workspace::workbench::{self, model::PanelId};
 use crate::state::Route;
-use crate::strings::panels as copy;
 use crate::testing::{FakeDaemon, Harness, Node, fixtures};
 
 mod answers;
@@ -39,7 +39,7 @@ pub fn open(store: Store, panel: Panel, dark: bool) -> (Harness, Shared) {
     let builder = Harness::builder().daemon(daemon).size(1280.0, 800.0);
     let builder = if dark { builder } else { builder.light() };
     let mut harness = builder.start();
-    // The stand-in for "the chat this workspace has open" reads the device's
+    // "The chat this workspace has open" reads the device's
     // remembered chat.
     harness.change(|app| {
         let daemon = app.daemon.identity();
@@ -59,16 +59,28 @@ pub fn open(store: Store, panel: Panel, dark: bool) -> (Harness, Shared) {
     (harness, store)
 }
 
+/// Put `panel` on screen and take the other five off it, so a test sees
+/// one panel's reads and nothing else's.
 pub fn pick(harness: &mut Harness, panel: Panel) {
     harness.change(|app| {
-        update(
-            app,
-            Msg::Pick {
-                workspace: WORKSPACE.to_owned(),
-                panel,
-            },
-        );
+        for other in Panel::ALL {
+            if other != panel {
+                workbench::update(app, workbench::Msg::Hide(place(other)));
+            }
+        }
+        workbench::update(app, workbench::Msg::Reveal(place(panel)));
     });
+}
+
+const fn place(panel: Panel) -> PanelId {
+    match panel {
+        Panel::Summary => PanelId::Summary,
+        Panel::Todos => PanelId::Todos,
+        Panel::Checkpoints => PanelId::Checkpoints,
+        Panel::Processes => PanelId::Processes,
+        Panel::Timeline => PanelId::Timeline,
+        Panel::Context => PanelId::Context,
+    }
 }
 
 /// Make every request matching `fails` be refused, until `recovered` is set.
@@ -102,21 +114,18 @@ pub fn snapshots(store: fn() -> Store, panel: Panel, name: &str) {
 }
 
 #[test]
-fn the_tab_strip_names_all_six_panels_and_switches_between_them() {
+fn the_workbench_draws_each_of_the_six_and_a_panel_reads_when_it_comes_on_screen() {
     let (mut harness, _) = open(Store::busy(), Panel::Summary, true);
-    let tree = harness.dump_tree("panels-host");
-    let tabs = tree.walk().find(|node| node.role == "tab-list").expect("the tab strip");
-    assert_eq!(tabs.name.as_deref(), Some(copy::TABS));
-    for (index, panel) in Panel::ALL.iter().enumerate() {
-        let tab = tree.find(&format!("workspace-panel-tabs-{index}")).expect("a tab");
-        assert_eq!(tab.role, "tab");
-        assert_eq!(tab.name.as_deref(), Some(panel.title()));
-    }
     assert!(harness.has("panel-summary"));
-    harness.click("workspace-panel-tabs-1");
-    assert_eq!(harness.state().screens.workspace.panels.of(WORKSPACE).active, Panel::Todos);
+    assert!(!harness.has("todo-1"));
+    pick(&mut harness, Panel::Todos);
+    assert_eq!(harness.state().screens.workspace.panels.of(WORKSPACE).shown, vec![Panel::Todos]);
     assert!(harness.has("panel-todos"));
-    assert!(harness.has("todo-1"), "the panel read its list when it was chosen");
+    assert!(harness.has("todo-1"), "the panel read its list when it was shown");
+    for panel in Panel::ALL {
+        pick(&mut harness, panel);
+        assert_eq!(harness.state().screens.workspace.panels.of(WORKSPACE).shown, vec![panel]);
+    }
     harness.assert_accessible();
 }
 
@@ -168,7 +177,7 @@ fn a_rename_carries_the_panels_to_the_new_name() {
         new_name: "payments-backoff".to_owned(),
     });
     let panels = harness.state().screens.workspace.panels.of("payments-backoff");
-    assert_eq!(panels.active, Panel::Todos);
+    assert_eq!(panels.shown, vec![Panel::Todos]);
     assert_eq!(panels.todos.draft.text, "half typed");
     assert!(harness.has("todo-1"));
 }
