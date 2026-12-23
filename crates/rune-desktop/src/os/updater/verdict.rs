@@ -173,6 +173,24 @@ impl WatchedFeed {
     }
 }
 
+impl WatchedFeed {
+    /// Whether `outcome` offers a download with no signature at all. The
+    /// updater refuses it, since the app requires one, but does so without
+    /// asking the signature check, so nothing else would note that the
+    /// refusal was about trust and not about reaching the server.
+    fn is_unsigned(outcome: &FeedOutcome) -> bool {
+        let FeedOutcome::Available(candidate) = outcome else {
+            return false;
+        };
+        candidate.offer.payload.as_ref().is_some_and(|payload| {
+            payload
+                .signature
+                .as_deref()
+                .is_none_or(|signature| signature.trim().is_empty())
+        })
+    }
+}
+
 impl Feed for WatchedFeed {
     fn id(&self) -> &str {
         self.inner.id()
@@ -185,6 +203,9 @@ impl Feed for WatchedFeed {
             Ok(found) => {
                 if self.is_behind(found) {
                     self.evidence.sequence_behind.store(true, Ordering::Release);
+                }
+                if Self::is_unsigned(found) {
+                    self.evidence.feed_refused.store(true, Ordering::Release);
                 }
             }
             Err(error) => match error.kind() {
