@@ -108,31 +108,6 @@ pub const fn asked(action: Action) -> &'static str {
 
 pub const ASKED_REVIEW: &str = "Asked the agent to review this branch";
 
-/// Acting from a shortcut, without the agent.
-pub mod direct {
-    pub const MERGE_CONFIRM: &str = "Merge";
-    pub const MERGE_MESSAGE: &str =
-        "This merges the pull request on GitHub now, without asking the agent.";
-    pub const MERGED: &str = "Pull request merged";
-    pub const NOT_MERGED: &str = "The pull request could not be merged";
-    pub const NO_PULL_REQUEST: &str = "This workspace has no pull request to merge";
-
-    pub const PUSH_TITLE: &str = "Push this branch?";
-    pub const PUSH_CONFIRM: &str = "Push";
-    pub const PUSHED: &str = "Branch pushed";
-    pub const NOT_PUSHED: &str = "The branch could not be pushed";
-
-    #[must_use]
-    pub fn merge_title(pull_request: i64) -> String {
-        format!("Merge pull request #{pull_request}?")
-    }
-
-    #[must_use]
-    pub fn push_message(branch: &str) -> String {
-        format!("This pushes {branch} to its remote now, without asking the agent.")
-    }
-}
-
 /// The Checks panel.
 pub mod checks {
     use super::{Outcome, ReviewDecision};

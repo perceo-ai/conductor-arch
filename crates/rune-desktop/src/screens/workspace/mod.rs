@@ -11,6 +11,7 @@ mod tests;
 use archductor_core::archcar::protocol::ArchcarEvent;
 use rune::{Cx, El, Tx, col, row};
 
+use crate::commands::CommandId;
 use crate::domain::text;
 use crate::screens::{Screen, placeholder};
 use crate::state::{AppState, Route};
@@ -84,6 +85,32 @@ impl Screen for Registration {
     fn on_resync(app: &mut AppState) {
         pull_request::on_resync(app);
         terminal::on_resync(app);
+    }
+
+    fn can_run(app: &AppState, command: CommandId) -> bool {
+        let Some(workspace) = app.nav.workspace() else {
+            return false;
+        };
+        match command {
+            CommandId::OpenPullRequest => {
+                pull_request::model::pull_request_url(app, workspace).is_some()
+            }
+            CommandId::StartReview => app.inventory.workspace(workspace).is_some(),
+            _ => false,
+        }
+    }
+
+    fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
+        let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
+            return;
+        };
+        match command {
+            CommandId::OpenPullRequest => pull_request::open_in_browser(app, tx, &workspace),
+            CommandId::StartReview => {
+                pull_request::update(app, pull_request::Msg::Review(workspace));
+            }
+            _ => {}
+        }
     }
 
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {

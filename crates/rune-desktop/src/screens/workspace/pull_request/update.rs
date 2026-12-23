@@ -9,7 +9,7 @@ use rune::Tx;
 
 use super::agent::{self, Queued};
 use super::state::{Asking, Entry, State};
-use super::{direct, model, panel, seams};
+use super::{model, panel, seams};
 use crate::daemon::DaemonError;
 use crate::domain::pull_request::ChecksSummary;
 use crate::expect_response;
@@ -28,10 +28,6 @@ pub enum Msg {
     Review(String),
     /// Read the Checks panel's lists again.
     ReloadPanel(String),
-    /// Merge on GitHub now, without the agent. For the shortcut; asks first.
-    MergeNow(String),
-    /// Push now, without the agent. For the shortcut; asks first.
-    PushNow(String),
 }
 
 pub fn update(app: &mut AppState, msg: Msg) {
@@ -48,8 +44,6 @@ pub fn update(app: &mut AppState, msg: Msg) {
         }
         Msg::Review(workspace) => ask(app, workspace, Asking::Review),
         Msg::ReloadPanel(workspace) => panel::load(app, &workspace),
-        Msg::MergeNow(workspace) => direct::confirm_merge(app, workspace),
-        Msg::PushNow(workspace) => direct::confirm_push(app, workspace),
     }
 }
 

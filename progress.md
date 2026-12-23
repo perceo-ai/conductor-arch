@@ -7,8 +7,8 @@
   action), the Checks panel (review decision, pull request checks, workflow
   runs) and the review button.
 - The buttons ask the agent in the workspace's chat; they do not run git. The
-  merge and push shortcuts (`Msg::MergeNow`, `Msg::PushNow`) act directly and
-  ask first. WP-04 binds them.
+  workspace screen runs WP-04's "Open pull request" and "Start review"
+  commands; merge, push, create and refresh stay WP-04's direct commands.
 - One checks summary per workspace is shared by the strip and the panel. It is
   re-read on git and inventory events, every 10 seconds while a script runs and
   every 60 otherwise, and only for the workspace on screen.

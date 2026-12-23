@@ -10,7 +10,6 @@ use archductor_core::archcar::protocol::{
 use archductor_core::github_actions::{WorkflowRun, WorkflowRunSummary};
 use archductor_core::github_pr::PullRequestCheckCounts;
 
-use super::update::{Msg, update};
 use crate::domain::pull_request::tests::{REPORT, wire};
 use crate::state::Route;
 use crate::strings::pull_request as copy;
@@ -510,18 +509,30 @@ fn a_list_that_cannot_be_read_says_why_and_offers_another_try() {
 }
 
 #[test]
-fn merging_from_the_shortcut_asks_first() {
-    let bench = Bench::new().pull_request("open", "passing", counts(12, 0, 0));
+fn the_commands_open_the_pull_request_and_start_a_review() {
+    use crate::commands::CommandId;
+    use crate::screens::Screen;
+    use crate::screens::workspace::Registration;
+
+    let bench = Bench::new();
     let mut harness = bench.open();
-    harness.change(|app| update(app, Msg::MergeNow(WORKSPACE.to_owned())));
-    let merges = |bench: &Bench| {
-        bench.asked(|request| matches!(request, ArchcarRequest::MergePullRequest { .. }))
-    };
-    assert_eq!(merges(&bench), 0);
-    assert!(harness.has_text(&copy::direct::merge_title(57)));
-    harness.click_role("button", copy::direct::MERGE_CONFIRM);
-    assert_eq!(merges(&bench), 1);
-    assert!(harness.has_text(copy::direct::MERGED));
+    assert!(!Registration::can_run(harness.state(), CommandId::OpenPullRequest));
+    assert!(Registration::can_run(harness.state(), CommandId::StartReview));
+    harness.change_with(|app, tx| Registration::run_command(app, CommandId::StartReview, tx));
+    assert_eq!(
+        bench.asked(|request| matches!(
+            request,
+            ArchcarRequest::QueueChatInput {
+                kind: ArchcarInputKind::ReviewPrompt,
+                ..
+            }
+        )),
+        1
+    );
+
+    let bench = Bench::new().pull_request("open", "passing", counts(12, 0, 0));
+    let harness = bench.open();
+    assert!(Registration::can_run(harness.state(), CommandId::OpenPullRequest));
 }
 
 #[test]
