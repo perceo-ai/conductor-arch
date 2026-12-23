@@ -328,3 +328,5 @@ pub mod placeholder {
         format!("{screen} is coming to the new Archductor app.")
     }
 }
+
+pub mod terminal;
