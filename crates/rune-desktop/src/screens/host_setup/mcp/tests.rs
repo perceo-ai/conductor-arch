@@ -225,3 +225,16 @@ fn an_agent_that_refuses_is_named_with_what_it_said() {
     assert!(harness.has_text(&copy::did_not_take("Codex", "config.toml is read-only")));
     harness.snapshot("host-setup-mcp-refused-dark");
 }
+
+#[test]
+fn a_machine_with_no_agent_installed_says_so_and_offers_nothing_to_register() {
+    let harness = with(
+        vec![client("claude", false, false), client("codex", false, false)],
+        true,
+    );
+    assert!(harness.has("mcp-none"));
+    assert!(harness.has_text(copy::NO_AGENTS));
+    assert!(!harness.has("mcp-all-button"), "nothing to register with");
+    assert!(!harness.has("mcp-claude-button"));
+    assert!(sets(&harness).is_empty());
+}

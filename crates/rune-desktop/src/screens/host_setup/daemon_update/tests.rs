@@ -308,3 +308,59 @@ fn a_failed_update_says_why() {
     assert!(!state.agents_busy);
     harness.snapshot("host-setup-update-failed-dark");
 }
+
+#[test]
+fn the_card_says_in_a_sentence_why_there_is_nothing_to_press() {
+    let says = |harness: &Harness, text: &str| {
+        harness.texts().iter().any(|have| have.contains(text))
+    };
+
+    // A newer version is on disk and waits for a restart.
+    let pending = UpdateStatus {
+        restart_pending: true,
+        on_disk_version: Some(NEW.to_owned()),
+        ..status(OLD, NEW)
+    };
+    let harness = open(pending, OnApply::Restarts, true);
+    assert!(says(&harness, &copy::restart_pending(Some(NEW))), "{:?}", harness.texts());
+
+    // A build from source does not update itself.
+    let development = UpdateStatus {
+        channel: InstallChannel::Development,
+        ..status(OLD, NEW)
+    };
+    let harness = open(development, OnApply::Restarts, true);
+    assert!(says(&harness, copy::DEVELOPMENT), "{:?}", harness.texts());
+
+    // Installed another way: the machine's own advice, word for word.
+    let advice = "Run `brew upgrade archductor` to update.";
+    let managed = UpdateStatus {
+        can_self_update: false,
+        guidance: Some(advice.to_owned()),
+        ..status(OLD, NEW)
+    };
+    let harness = open(managed, OnApply::Restarts, true);
+    assert!(says(&harness, advice), "{:?}", harness.texts());
+    assert!(!says(&harness, copy::MANAGED));
+    assert!(!harness.has("update-auto"), "no switch for what it cannot do");
+
+    // The same with no advice: say only that it is not done from here.
+    let silent = UpdateStatus {
+        can_self_update: false,
+        guidance: None,
+        ..status(OLD, NEW)
+    };
+    let harness = open(silent, OnApply::Restarts, true);
+    assert!(says(&harness, copy::MANAGED), "{:?}", harness.texts());
+
+    // Never checked: no version is made up.
+    let unchecked = UpdateStatus {
+        latest_version: None,
+        checked_at: None,
+        update_available: false,
+        ..status(OLD, OLD)
+    };
+    let harness = open(unchecked, OnApply::Restarts, true);
+    assert!(says(&harness, copy::NOT_CHECKED), "{:?}", harness.texts());
+    assert!(harness.has("update-facts"));
+}
