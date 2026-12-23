@@ -25,6 +25,10 @@ pub struct Viewer {
     /// `pane`.
     pub load: Fetch<()>,
     pub pane: DiffPane,
+    /// How many diffs this viewer has been asked to show. The view gives
+    /// each one its own place in the tree, so rows drawn for one diff are
+    /// never taken for another's.
+    pub shown: u64,
 }
 
 impl Viewer {
