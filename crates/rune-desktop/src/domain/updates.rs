@@ -291,7 +291,7 @@ mod tests {
         assert!(!agents_idle(&[archived]));
     }
 
-    fn offer<'a>(ready: &'a Ready) -> Offer<'a> {
+    fn offer(ready: &Ready) -> Offer<'_> {
         Offer {
             ready: Some(ready),
             inventory_loaded: true,

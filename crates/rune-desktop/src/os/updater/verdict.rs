@@ -83,6 +83,8 @@ impl Evidence {
 }
 
 /// A snapshot of [`Evidence`], plain data so the rule can be tested.
+// Four separate observations, each true or false on its own.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Observed {
     pub phase: Phase,
@@ -164,7 +166,7 @@ impl WatchedFeed {
         let Some(offered) = candidate.offer.sequence else {
             return false;
         };
-        self.store.load().ok().is_some_and(|data| {
+        self.store.load().is_ok_and(|data| {
             data.sequence_for_channel(&self.channel, &self.channel)
                 .is_some_and(|seen| offered < seen.last_sequence)
         })

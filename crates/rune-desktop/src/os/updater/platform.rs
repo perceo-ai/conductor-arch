@@ -4,7 +4,7 @@
 //! | Install | Update |
 //! | --- | --- |
 //! | macOS `.app` | Downloads the zip, checks it, swaps the bundle, relaunches. |
-//! | Linux AppImage | Downloads the AppImage, checks it, replaces the file, relaunches. |
+//! | Linux `AppImage` | Downloads the `AppImage`, checks it, replaces the file, relaunches. |
 //! | Linux `.deb` | The package manager owns the files: the person is sent to the download. |
 //! | Windows folder | Downloads the zip, checks it, swaps the folder, relaunches. |
 //!
@@ -64,7 +64,9 @@ pub fn config() -> Option<UpdaterConfig> {
 
 /// Where the updater keeps downloads and its own record. Each system's
 /// default, named here so the store can be opened before the backend is.
+// The same signature on every system; only this one cannot fail.
 #[cfg(target_os = "macos")]
+#[allow(clippy::unnecessary_wraps)]
 fn updates_dir(config: &UpdaterConfig) -> Option<PathBuf> {
     Some(rune_update::macos::receipt::default_updates_dir(
         &config.bundle_id,

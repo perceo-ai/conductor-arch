@@ -78,7 +78,7 @@ fn toast_button(harness: &Harness, suffix: &str) -> String {
 fn a_ready_update_is_offered_once_nothing_is_running() {
     for (dark, mode) in [(true, "dark"), (false, "light")] {
         let mut harness = app(dark, 0);
-        assert!(messages(&harness).is_empty());
+        assert_eq!(messages(&harness), Vec::<String>::new());
         script(&mut harness, ready(Delivery::Restart));
         assert_eq!(messages(&harness), [copy::ready(NEXT)]);
         assert!(harness.has_text(copy::RESTART));
@@ -97,7 +97,11 @@ fn a_ready_update_is_offered_once_nothing_is_running() {
 fn the_prompt_waits_while_an_agent_is_working() {
     let mut harness = app(true, 1);
     script(&mut harness, ready(Delivery::Restart));
-    assert!(messages(&harness).is_empty(), "an agent is working");
+    assert_eq!(
+        messages(&harness),
+        Vec::<String>::new(),
+        "an agent is working"
+    );
     // The agent finishes: the next reading of the workspaces offers it.
     harness.daemon.set_inventory(inventory(0));
     harness.dispatch(crate::update::Msg::Refresh);
@@ -117,8 +121,8 @@ fn restart_to_update_installs_and_closing_is_not_now_for_that_version() {
     script(&mut harness, ready(Delivery::Restart));
     let close = toast_button(&harness, "-close");
     harness.click(&close);
-    assert!(messages(&harness).is_empty());
-    assert!(harness.state().os.updater.calls().is_empty());
+    assert_eq!(messages(&harness), Vec::<String>::new());
+    assert_eq!(harness.state().os.updater.calls(), Vec::<Call>::new());
     let dismissed = harness.state().prefs.updates.dismissed_version.clone();
     assert_eq!(dismissed, Some(ReleaseVersion(NEXT.to_owned())));
 
@@ -127,7 +131,7 @@ fn restart_to_update_installs_and_closing_is_not_now_for_that_version() {
     let mut harness = app(true, 0);
     harness.change(|state| state.prefs.updates.dismissed_version = dismissed);
     script(&mut harness, ready(Delivery::Restart));
-    assert!(messages(&harness).is_empty());
+    assert_eq!(messages(&harness), Vec::<String>::new());
     let newer = Status::Ready(Ready {
         version: version("10.0.0"),
         delivery: Delivery::Restart,
@@ -144,7 +148,7 @@ fn restart_is_refused_when_an_agent_started_after_the_prompt() {
     harness.dispatch(crate::update::Msg::Refresh);
     let action = toast_button(&harness, "-action");
     harness.click(&action);
-    assert!(harness.state().os.updater.calls().is_empty());
+    assert_eq!(harness.state().os.updater.calls(), Vec::<Call>::new());
     assert!(messages(&harness).contains(&copy::AGENTS_WORKING.to_owned()));
 }
 
@@ -186,7 +190,7 @@ fn a_refused_update_says_so_once_and_offers_nothing() {
 fn a_check_that_could_not_reach_the_feed_is_quiet() {
     let mut harness = app(true, 0);
     script(&mut harness, refused(FailureKind::CheckFailed));
-    assert!(messages(&harness).is_empty());
+    assert_eq!(messages(&harness), Vec::<String>::new());
 }
 
 #[test]
