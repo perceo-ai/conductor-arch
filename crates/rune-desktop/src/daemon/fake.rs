@@ -20,9 +20,12 @@ use archductor_core::archcar::protocol::{
 };
 use archductor_core::archductors::Archductor;
 
+use super::directory::Directory;
 use super::error::DaemonError;
 use super::identity::DaemonId;
 use super::transport::Transport;
+
+mod machines;
 
 type Responder = Box<dyn Fn(&ArchcarRequest) -> Option<ArchcarResponse> + Send>;
 
@@ -46,6 +49,7 @@ struct Inner {
     self_id: Option<String>,
     delay: Option<Duration>,
     switch_failure: Option<DaemonError>,
+    book: machines::Book,
 }
 
 /// Cheap to clone; clones share one daemon.
@@ -154,8 +158,9 @@ impl FakeDaemon {
     }
 }
 
-impl Transport for FakeDaemon {
-    fn exchange(&self, request: ArchcarRequest) -> Result<ArchcarResponse, DaemonError> {
+impl FakeDaemon {
+    /// This fake's own answer, whichever machine is selected.
+    fn answer(&self, request: ArchcarRequest) -> Result<ArchcarResponse, DaemonError> {
         let delay = self.lock().delay;
         if let Some(delay) = delay {
             std::thread::sleep(delay);
@@ -190,7 +195,7 @@ impl Transport for FakeDaemon {
         })
     }
 
-    fn subscribe(&self) -> Result<Receiver<ArchcarEvent>, DaemonError> {
+    fn open_stream(&self) -> Result<Receiver<ArchcarEvent>, DaemonError> {
         let mut inner = self.lock();
         if let Some(reason) = &inner.unreachable {
             return Err(DaemonError::Unreachable(reason.clone()));
@@ -200,6 +205,22 @@ impl Transport for FakeDaemon {
         inner.subscriptions += 1;
         Ok(receiver)
     }
+}
+
+impl Transport for FakeDaemon {
+    fn exchange(&self, request: ArchcarRequest) -> Result<ArchcarResponse, DaemonError> {
+        match self.selected_peer() {
+            Some(peer) => peer.exchange(request),
+            None => self.answer(request),
+        }
+    }
+
+    fn subscribe(&self) -> Result<Receiver<ArchcarEvent>, DaemonError> {
+        match self.selected_peer() {
+            Some(peer) => peer.subscribe(),
+            None => self.open_stream(),
+        }
+    }
 
     fn identity(&self) -> DaemonId {
         self.lock().identity.clone()
@@ -208,14 +229,13 @@ impl Transport for FakeDaemon {
     fn label(&self) -> String {
         match self.identity() {
             DaemonId::Local => crate::strings::connection::THIS_MACHINE.to_owned(),
-            DaemonId::Saved(name) | DaemonId::EnvPinned(name) => name,
+            DaemonId::Saved(id) => self.saved_label(&id).unwrap_or(id),
+            DaemonId::EnvPinned(address) => address,
         }
     }
 
-    /// The fake is every machine at once: a pinned wire reaches the same
-    /// answers.
-    fn pinned(&self, _daemon: &DaemonId) -> Result<Arc<dyn Transport>, DaemonError> {
-        Ok(Arc::new(self.clone()))
+    fn pinned(&self, daemon: &DaemonId) -> Result<Arc<dyn Transport>, DaemonError> {
+        Ok(self.wire_to(daemon))
     }
 
     fn select(&self, daemon: &DaemonId) -> Result<(), DaemonError> {
@@ -228,5 +248,9 @@ impl Transport for FakeDaemon {
         }
         inner.identity = daemon.clone();
         Ok(())
+    }
+
+    fn directory(&self) -> &dyn Directory {
+        self
     }
 }

@@ -125,22 +125,35 @@ impl Daemon {
         work: impl FnOnce(&dyn Transport) -> Result<T, DaemonError> + Send + 'static,
         apply: impl FnOnce(&mut AppState, Result<T, DaemonError>) + Send + 'static,
     ) {
+        let started = self.epoch();
+        self.run_pinned(work, move |state, outcome| {
+            let current = state.daemon.epoch() == started;
+            apply(
+                state,
+                if current {
+                    outcome
+                } else {
+                    Err(DaemonError::Superseded)
+                },
+            );
+        });
+    }
+
+    /// Like [`Daemon::run`], for work that names its own machines with
+    /// [`Transport::pinned`] and so means the same thing whichever machine
+    /// the app shows by the time it ends: copying or moving a workspace
+    /// between two of them. `apply` always gets what `work` returned, and
+    /// must not assume the screen that started it is still there.
+    pub fn run_pinned<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&dyn Transport) -> T + Send + 'static,
+        apply: impl FnOnce(&mut AppState, T) + Send + 'static,
+    ) {
         let transport = self.transport();
         let ui = self.clone();
-        let started = self.epoch();
         let job = move || {
             let outcome = work(transport.as_ref());
-            ui.apply(move |state| {
-                let current = state.daemon.epoch() == started;
-                apply(
-                    state,
-                    if current {
-                        outcome
-                    } else {
-                        Err(DaemonError::Superseded)
-                    },
-                );
-            });
+            ui.apply(move |state| apply(state, outcome));
         };
         match self.execution {
             Execution::Inline => job(),

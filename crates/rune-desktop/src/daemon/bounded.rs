@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
 
+use super::directory::Directory;
 use super::error::DaemonError;
 use super::identity::DaemonId;
 use super::transport::Transport;
@@ -68,6 +69,10 @@ impl Transport for Bounded {
 
     fn select(&self, daemon: &DaemonId) -> Result<(), DaemonError> {
         self.inner.select(daemon)
+    }
+
+    fn directory(&self) -> &dyn Directory {
+        self.inner.directory()
     }
 }
 
