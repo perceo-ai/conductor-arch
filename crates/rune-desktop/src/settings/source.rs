@@ -106,6 +106,7 @@ impl SettingsSource {
     /// [`SourceError::NotATable`] when a name on the way is a plain value.
     pub fn set(&mut self, key: &SettingKey, value: SettingValue) -> Result<(), SourceError> {
         let mut table: &mut dyn TableLike = self.document.as_table_mut();
+        let mut inline = false;
         for (depth, name) in key.tables.iter().enumerate() {
             if table.get(name).is_none() {
                 let mut created = Table::new();
@@ -114,9 +115,12 @@ impl SettingsSource {
                 created.set_implicit(depth + 1 < key.tables.len());
                 table.insert(name, Item::Table(created));
             }
-            table = table
+            let next = table
                 .get_mut(name)
-                .and_then(Item::as_table_like_mut)
+                .ok_or_else(|| SourceError::NotATable((*name).to_owned()))?;
+            inline = next.is_inline_table();
+            table = next
+                .as_table_like_mut()
                 .ok_or_else(|| SourceError::NotATable((*name).to_owned()))?;
         }
         let mut next = match value {
@@ -131,6 +135,11 @@ impl SettingsSource {
             }
             _ => {
                 table.insert(key.key, Item::Value(next));
+                // A key added to `{ .. }` takes over the space before the
+                // closing brace; set the commas and spaces straight.
+                if inline {
+                    table.fmt();
+                }
             }
         }
         Ok(())
@@ -280,6 +289,18 @@ unknown_key = { nested = [1, 2, 3] }
             .set(&ARCHIVE_ON_MERGE, SettingValue::Flag(false))
             .unwrap();
         assert_eq!(inline.text(), "git = { archive_on_merge = false }\n");
+
+        inline
+            .set(
+                &SettingKey::new(&["git"], "delete_branch_on_archive"),
+                SettingValue::Flag(true),
+            )
+            .unwrap();
+        assert_eq!(
+            inline.text(),
+            "git = { archive_on_merge = false, delete_branch_on_archive = true }\n",
+            "a new key joins the inline table with its commas in place"
+        );
 
         let dotted = source("customization.workspace_defaults.base_branch = \"develop\"\n");
         assert_eq!(
