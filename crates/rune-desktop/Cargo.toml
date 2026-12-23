@@ -22,6 +22,9 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 archductor-core = { path = "../core" }
+# Pictures in a chat arrive as base64 text (`screens::workspace::chat::cards`).
+# The version core already uses.
+base64 = "0.23"
 # Rune is pre-release: every Rune crate is pinned to the same `dev` rev.
 # Bump them together (docs/rune/ARCHITECTURE.md, "Bumping Rune").
 # `native-file-dialog`: the folder picker (`os::window::pick_folder`).

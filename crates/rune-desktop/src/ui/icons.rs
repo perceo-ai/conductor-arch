@@ -312,6 +312,17 @@ outline!(
     r#"<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>"#
 );
 
+outline!(
+    IMAGE,
+    "image",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>"#
+);
+outline!(
+    LIST_CHECKS,
+    "list-checks",
+    r#"<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>"#
+);
+
 /// Every icon, in name order: for the component gallery and for tests.
 /// `tests/quality/icons_listed.rs` fails when one above is missing here.
 pub static ALL: &[&Icon] = &[
@@ -355,7 +366,9 @@ pub static ALL: &[&Icon] = &[
     &GIT_PULL_REQUEST,
     &GRIP_VERTICAL,
     &HISTORY,
+    &IMAGE,
     &LAYOUT_DASHBOARD,
+    &LIST_CHECKS,
     &LOADER_CIRCLE,
     &MESSAGE_CIRCLE,
     &MINUS,

@@ -132,6 +132,14 @@ impl FakeChat {
         });
     }
 
+    /// Add `item` as given: a row with a status, a parent or images, which
+    /// [`Self::push`] cannot say. Its sequence is set to its place.
+    pub fn push_item(&self, item: ArchcarProjectionItem) {
+        let mut inner = self.lock();
+        let sequence = u64::try_from(inner.items.len() + 1).unwrap_or(u64::MAX);
+        inner.items.push(ArchcarProjectionItem { sequence, ..item });
+    }
+
     /// The reader says `text`.
     pub fn user(&self, text: &str) {
         {
@@ -238,10 +246,11 @@ impl FakeChat {
                     && items
                         .first()
                         .is_some_and(|first| first.render_class != "user_chat");
+                let nested = inner.items.iter().filter(|item| item.parent_id.is_some()).count();
                 Some(ArchcarResponse::ChatProjection {
                     thread_id: mine,
                     items,
-                    total_top_level: total,
+                    total_top_level: total - nested,
                     active_subagent_count: 0,
                     leading_user_turn,
                 })

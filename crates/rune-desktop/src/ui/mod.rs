@@ -4,6 +4,7 @@
 //! Views receive a [`Ui`] and pass it down. It carries the resolved theme, the
 //! rune-kit `Kit` drawn in that theme, and the overlay layer.
 
+pub mod ansi;
 mod async_action;
 pub mod dialog;
 pub mod diff;
@@ -46,7 +47,7 @@ pub use segmented::Segments;
 pub use select::{Select, SelectLook};
 pub use stage::{stage_color, stage_dot};
 pub use status_pill::{StatusTone, status_pill, status_pill_with};
-pub use syntax::syntax_theme;
+pub use syntax::{syntax_theme, syntax_theme_in};
 pub use text::label;
 pub use time::timestamp;
 pub use toggle::{icon_toggle, switch, toggle_button};

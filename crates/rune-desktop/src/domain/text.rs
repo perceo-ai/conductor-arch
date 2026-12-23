@@ -26,6 +26,15 @@ pub fn monogram(name: &str) -> String {
         .map_or_else(|| "?".to_owned(), |c| c.to_uppercase().collect())
 }
 
+/// The last part of a path: `src/a.rs` is `a.rs`. Both separators count,
+/// and a trailing one is ignored.
+#[must_use]
+pub fn base_name(path: &str) -> &str {
+    path.rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{monogram, workspace_title};
