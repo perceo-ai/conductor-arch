@@ -55,7 +55,7 @@ Results:
 |---|---|---|
 | 1.2 Daemon selection | Pass | `daemon/machines/tests.rs`: `an_environment_pin_outranks_the_saved_selection`, `the_app_follows_a_selection_the_cli_made`, `a_machine_that_does_not_answer_is_not_selected` |
 | 1.2 Saved clients | Pass | `daemon/machines/tests.rs`: `saving_validates_and_never_duplicates_an_address`, `rename_and_forget_work_by_id_and_forgetting_the_selected_one_goes_home`, `summaries_carry_no_token`, `a_damaged_file_is_reported_and_left_alone`. `daemon/live/machines_tests.rs` (real TCP listener, core's own file) |
-| 1.2 Tailscale discovery | Pass | `screens/settings/machines/tests.rs`: `the_add_dialog_renders_light_and_hides_the_token_for_ssh` (the found machines in the dialog). The discovery itself is core's `archcar::tailscale`, with its own tests in `crates/core`; a real tailnet: Manual M2 |
+| 1.2 Tailscale discovery | Pass | `screens/settings/machines/tests.rs`: `adding_a_machine_verifies_it_before_saving_then_switches_to_it` (the machines found are listed, one is picked, a saved one offers nothing to press). The discovery itself is core's `archcar::tailscale`, with its own tests in `crates/core`; a real tailnet: Manual M2 |
 | 1.2 Phone pairing QR | Changed | `screens/host_setup/pairing/tests.rs`: `the_token_never_reaches_a_tree_a_dump_a_debug_print_or_the_log`, `the_pairing_window_shows_the_code_and_closes_with_escape_or_its_button`, `a_code_on_show_is_drawn_again_when_the_token_is_replaced`. `screens/host_setup/pairing/code.rs`, `reach.rs`, `access.rs` (seven) |
 | 1.2 macOS file access | Pass | `screens/host_setup/readiness/tests.rs`: `the_file_access_gate_can_be_put_off_for_this_run`, `coming_back_from_settings_restarts_the_service_and_checks_again`, `a_restart_that_fails_says_so_and_can_be_retried`, `opening_settings_that_fails_says_so`. The real privacy pane: Manual M3 |
 | 1.3 Client switcher | Pass | `shell/sidebar/machine/tests.rs`, all five tests |
@@ -120,6 +120,20 @@ PARITY.md §3.5. The owner has not signed this list off yet.
   them under Machines, Agents and Usage, reads them when the section
   opens, and finds them in search.
 
+- **"First tab shown" offered two values the daemon refuses.** Electron
+  offers Changes, Files, Intel and Terminal, and the Rune table copied
+  them. The daemon accepts chats, changes, review, checks, todos,
+  processes, terminal and checkpoints, so choosing Files or Intel made
+  Save fail. The row now offers the eight accepted
+  values. Caught by `every_value_a_row_writes_is_one_the_cli_and_the_daemon_read`.
+- **Switching machine from Settings → Machines dropped the person on
+  General.** A switch starts every screen over; the settings screen came
+  back on its first section, so the list they had just pressed in was
+  gone. It now comes back on the section it was on. Two WP-26 tests were
+  failing on this
+  (`switching_selects_the_machine_and_forgetting_it_comes_back_here`,
+  `adding_a_machine_verifies_it_before_saving_then_switches_to_it`).
+
 ## Manual checks
 
 These cannot run headless. **None has been run for this pull request**: each
@@ -136,9 +150,25 @@ recorded here as not run so that nobody reads them as passed.
 
 ## Cleanup lists
 
-The "Cleanup while porting" items of WP-24 to WP-27 are recorded as fixed
-in `docs/rune/CLEANUP.md` by those packages. One was left open and is
-closed here: the stand-in for the settings sections (`settings/hosted.rs`)
+The "Cleanup while porting" lists of WP-24 to WP-27 and the settings and
+hosts items of appendix A5 §12 were checked item by item against the Rune
+code: 51 items, 41 fixed. The ten that are not, none of them copied
+silently:
+
+| Item | Where it stands | Why it is left |
+|---|---|---|
+| WP-26: refusals and transfer state found by message prefix | The app matches on core's typed `TransferError` only. Inside core, `archcar/transfer/target.rs` and `resume.rs` still read two daemon messages by prefix, as named constants | Needs typed refusals from the daemon: a daemon change, out of scope for a parity package |
+| WP-27: control flow on "mid-turn" | One function, `host_setup/daemon_update/adapter.rs`, still looks for the phrase in the refusal | Same: the daemon sends no typed reason. `CLEANUP.md` records the follow-up |
+| A5 §12: control flow on error text | `daemon/error.rs` sorts SSH failures by what `ssh` printed | `ssh` gives nothing else to go on |
+| WP-27: install links keyed by display name | Agents are keyed by provider key. The GitHub row is still recognised by its name, in one place (`readiness/links.rs`) | The daemon gives that row no key. `CLEANUP.md` records the follow-up |
+| WP-27: `resets_at` decoded at the boundary | Typed and clamped where it arrives, but still seconds as an integer rather than a shared time type | No shared time type exists yet; every other timestamp is a string |
+| WP-27: one refresh verb | Seven verbs became four, each with its own meaning: "Refresh" reads again, "Try again" follows a failure, "Check again" runs the readiness checks, "Check now" runs the recovery check | Owner's call whether four is one too many |
+| WP-26: "Forget" for a machine, "Remove" elsewhere | Kept: forgetting a machine removes nothing from that machine | Owner's call, as PARITY.md says |
+| WP-26: tokens in plain text in `clients.json` | Unchanged. UI code never reads a token back | The CLI and the Electron app read the same file; changes with them. `CLEANUP.md` §1 |
+| A5 §12: focus when a settings section opens | Opening a section moves no focus | Not decided: moving it would take a keyboard user out of the list they are walking |
+| A5 §12: the pairing window is announced | The window takes focus and its close button is focused. No test proves a screen reader announces it | Manual check M5 |
+
+Closed here: the stand-in for the settings sections (`settings/hosted.rs`)
 is gone. `Route::HostSetup` remains as a page of the same cards for
 `--scene host-setup` and the cards' own tests; nothing in the app links to
 it.
