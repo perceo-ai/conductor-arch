@@ -170,7 +170,7 @@ fn a_key_already_on_its_way_does_not_answer_a_prompt_nobody_has_read() {
         chat.prompt.armed = false;
     });
     key(&mut harness, "1");
-    assert!(chat.answers().is_empty());
+    assert_eq!(chat.answers().len(), 0);
     arm(&mut harness);
     harness.change(|state| {
         let chat = state.screens.workspace.chat.chats.get_mut(&THREAD).unwrap();
@@ -352,7 +352,7 @@ fn an_answer_the_daemon_refuses_says_so_and_can_be_sent_again() {
     let (chat, mut harness) = asked(permission("ask-1"));
     chat.refuse_answers("the agent session has ended");
     harness.click(&format!("chat-prompt-{THREAD}-deny"));
-    assert!(chat.answers().is_empty());
+    assert_eq!(chat.answers().len(), 0);
     let error = format!("chat-prompt-{THREAD}-error");
     let tree = harness.tree();
     assert_eq!(tree.find(&error).expect("the reason").role, "alert");

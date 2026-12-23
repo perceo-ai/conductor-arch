@@ -285,7 +285,7 @@ fn the_markdown_fixture_draws_every_construct() {
     let rest: String = MARKDOWN
         .lines()
         .filter(|line| !line.starts_with("- ["))
-        .map(|line| format!("{line}\n"))
+        .flat_map(|line| [line, "\n"])
         .collect();
     let chat = self::chat();
     chat.agent(&rest);
@@ -327,7 +327,7 @@ fn a_card_names_its_expander_says_its_status_and_keeps_the_readers_choice() {
     };
     assert_eq!(said(building), [copy::RUNNING]);
     assert_eq!(said(linted), [copy::FAILED]);
-    assert!(said(tested).is_empty());
+    assert_eq!(said(tested).len(), 0);
 
     toggle(&mut harness, tested);
     assert!(harness.has(&keys::card_body(tested)));

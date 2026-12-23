@@ -9,6 +9,15 @@ use crate::domain::chat::search::{Index, Match};
 use crate::domain::chat::tunables::FIND_RESCAN;
 use crate::state::Deadline;
 
+/// Whether what was read of a chat still matches the chat.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Freshness {
+    #[default]
+    Current,
+    /// The chat has changed since.
+    Stale,
+}
+
 #[derive(Default)]
 pub struct State {
     pub open: bool,
@@ -22,8 +31,8 @@ pub struct State {
     pub(super) current_row: Option<String>,
     /// The chat's whole history, as last read. Dropped when the bar closes.
     pub(super) index: Option<Arc<Index>>,
-    /// The chat has changed since `index` was read.
-    pub(super) stale: bool,
+    /// Whether `index` is still the chat as it stands.
+    pub(super) index_is: Freshness,
     /// A search is running off the UI thread.
     pub(super) searching: bool,
     /// The wait between the last keystroke and the search.
@@ -59,7 +68,7 @@ impl State {
     /// is behind. With the bar open, read it again before long.
     pub fn rows_changed(&mut self) {
         if self.index.is_some() {
-            self.stale = true;
+            self.index_is = Freshness::Stale;
             self.rescan.set_once(FIND_RESCAN);
         }
     }

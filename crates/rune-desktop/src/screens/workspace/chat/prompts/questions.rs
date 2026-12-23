@@ -131,8 +131,8 @@ fn foot(
         }
     };
 
-    let own = match wizard.other.get(index).filter(|_| question.allow_other) {
-        Some(edit) => TextInput::new(edit)
+    let own = if let Some(edit) = wizard.other.get(index).filter(|_| question.allow_other) {
+        TextInput::new(edit)
             .label(copy::OTHER_LABEL)
             .placeholder(copy::OTHER_PLACEHOLDER)
             .width(None)
@@ -144,15 +144,14 @@ fn foot(
             .build(&ui.kit)
             .key(keys::prompt_other(thread_id))
             .grow(1.0)
-            .min_w(0.0),
-        None => {
+            .min_w(0.0)
+    } else {
             let hint = if question.multi_select {
                 copy::PICK_SEVERAL
             } else {
                 copy::PICK_ONE
             };
             ui::label(hint, typography::SMALL, theme.text.faint).grow(1.0)
-        }
     };
     let mut go = Button::new(if last { copy::SUBMIT } else { copy::NEXT })
         .variant(ButtonVariant::Contrast)
