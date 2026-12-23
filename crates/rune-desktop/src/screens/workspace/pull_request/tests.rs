@@ -13,7 +13,8 @@ use archductor_core::github_actions::{WorkflowRun, WorkflowRunSummary};
 use archductor_core::github_pr::PullRequestCheckCounts;
 
 use crate::domain::pull_request::tests::{REPORT, wire};
-use crate::screens::workspace::workbench::{self, model::PanelId};
+use crate::screens::workspace::workbench::{self, model::PanelId, model::limits};
+use crate::theme::size;
 use crate::state::Route;
 use crate::strings::pull_request as copy;
 use crate::testing::{FakeDaemon, Harness, HarnessBuilder, fixtures};
@@ -333,6 +334,27 @@ fn every_state_draws_its_action_in_both_themes() {
         // The glyph carries the state in words.
         let glyph = tree.find("pull-request-glyph").expect("the state glyph");
         assert!(glyph.name.as_deref().is_some_and(|name| !name.is_empty()), "{name}");
+        // The strip is its whole band: it starts where its group does and
+        // ends on the line above the tabs under it, with its row centred.
+        // Any room left over showed as a gap between the two.
+        let strip = tree.find("pull-request-strip").expect("the strip").bounds;
+        let band = tree.find("leaf-code-2").expect("the strip's group").bounds;
+        let tabs = tree.find("tabs-code-3").expect("the tab bar under it").bounds;
+        assert!((strip[1] - band[1]).abs() < 0.5 && (strip[3] - band[3]).abs() < 0.5, "{name}: {strip:?} in {band:?}");
+        assert!((strip[3] - limits::STRIP_HEIGHT).abs() < 0.5, "{name}: {strip:?}");
+        assert!(
+            (tabs[1] - (strip[1] + strip[3] + size::BORDER)).abs() < 0.5,
+            "{name}: only a hairline between the strip and the tabs: {strip:?} {tabs:?}"
+        );
+        let middle = strip[1] + strip[3] / 2.0;
+        for key in ["pull-request-glyph", "pull-request-title", "pull-request-action"] {
+            let part = tree.find(key).unwrap_or_else(|| panic!("{name}: no {key}")).bounds;
+            assert!((part[1] + part[3] / 2.0 - middle).abs() < 1.0, "{name}: {key} is centred in the band: {part:?}");
+            assert!(part[1] >= strip[1] && part[1] + part[3] <= strip[1] + strip[3], "{name}: {key} fits the band");
+        }
+        // A small button, the height of the tabs' own, not a full control.
+        let action = button.bounds;
+        assert!(action[3] < size::CONTROL, "{name}: {action:?}");
         // Fold the terminal dock away: these pictures are of the strip and
         // the panel.
         dark.click("dock-toggle");
