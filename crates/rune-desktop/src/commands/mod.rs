@@ -99,6 +99,11 @@ command_ids! {
     ShowFiles => "view-show-files",
     ShowChecks => "view-show-checks",
     ShowSummary => "view-show-summary",
+    ShowTodos => "view-show-todos",
+    ShowCheckpoints => "view-show-checkpoints",
+    ShowProcesses => "view-show-processes",
+    ShowTimeline => "view-show-timeline",
+    ShowContext => "view-show-context",
     FocusWorkspace => "view-focus-workspace",
 
     AddRepository => "repository-add",

@@ -296,3 +296,34 @@ fn new_archductor_is_a_command_that_opens_its_dialog() {
         harness.keys()
     );
 }
+
+#[test]
+fn every_side_panel_can_be_shown_from_the_palette_on_a_workspace() {
+    let mut harness = on_a_workspace_with_files();
+    for (typed, command) in [
+        ("show todos", CommandId::ShowTodos),
+        ("show checkpoints", CommandId::ShowCheckpoints),
+        ("show processes", CommandId::ShowProcesses),
+        ("show timeline", CommandId::ShowTimeline),
+        ("show context", CommandId::ShowContext),
+    ] {
+        harness.press(Key::Command('k'), PRIMARY);
+        type_text(&mut harness, typed);
+        let model = Model::build(harness.state());
+        let first = model.entries.first().unwrap();
+        assert_eq!(first.target, Target::Command(command), "{typed}");
+        harness.press(Key::Enter, Mods::NONE);
+        assert!(!harness.state().shell.palette.open);
+    }
+    assert!(
+        harness.has("panel-context"),
+        "the last one asked for is showing"
+    );
+
+    // Away from a workspace there is no panel to show.
+    harness.dispatch(Msg::Navigate(Route::Dashboard));
+    assert!(!crate::commands::available(
+        harness.state(),
+        CommandId::ShowTodos
+    ));
+}

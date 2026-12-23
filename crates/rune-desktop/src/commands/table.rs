@@ -134,6 +134,11 @@ pub const COMMANDS: &[Command] = &[
     row!(ShowFiles, View, SHOW_FILES, "mod+alt+f"),
     row!(ShowChecks, View, SHOW_CHECKS, "mod+shift+alt+c"),
     row!(ShowSummary, View, SHOW_SUMMARY, "mod+alt+n"),
+    row!(ShowTodos, View, SHOW_TODOS, ""),
+    row!(ShowCheckpoints, View, SHOW_CHECKPOINTS, ""),
+    row!(ShowProcesses, View, SHOW_PROCESSES, ""),
+    row!(ShowTimeline, View, SHOW_TIMELINE, ""),
+    row!(ShowContext, View, SHOW_CONTEXT, ""),
     row!(FocusWorkspace, View, FOCUS_WORKSPACE, "mod+alt+l"),
     row!(NewWorkspace, Workspace, NEW_WORKSPACE, "mod+n, mod+shift+n"),
     row!(

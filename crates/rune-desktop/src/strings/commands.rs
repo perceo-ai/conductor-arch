@@ -45,6 +45,11 @@ pub const SHOW_CHANGES: &str = "Show changes";
 pub const SHOW_FILES: &str = "Show files";
 pub const SHOW_CHECKS: &str = "Show checks";
 pub const SHOW_SUMMARY: &str = "Show summary";
+pub const SHOW_TODOS: &str = "Show todos";
+pub const SHOW_CHECKPOINTS: &str = "Show checkpoints";
+pub const SHOW_PROCESSES: &str = "Show processes";
+pub const SHOW_TIMELINE: &str = "Show timeline";
+pub const SHOW_CONTEXT: &str = "Show context";
 pub const FOCUS_WORKSPACE: &str = "Focus workspace";
 
 pub const NEW_WORKSPACE: &str = "New workspace";
