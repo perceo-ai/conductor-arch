@@ -48,6 +48,29 @@ impl Listing {
         }
         self.tree = tree;
     }
+
+    /// The first `limit` file paths, top to bottom, whether or not their
+    /// folders are open. The palette searches these.
+    pub fn paths(&self, limit: usize) -> Vec<String> {
+        let tree = &self.tree;
+        let mut paths = Vec::new();
+        let mut pending: Vec<String> = tree.children(None).map(str::to_owned).collect();
+        pending.reverse();
+        while let Some(id) = pending.pop() {
+            if paths.len() >= limit {
+                break;
+            }
+            if tree.is_branch(&id) {
+                let mut inside: Vec<String> =
+                    tree.children(Some(&id)).map(str::to_owned).collect();
+                inside.reverse();
+                pending.append(&mut inside);
+            } else {
+                paths.push(id);
+            }
+        }
+        paths
+    }
 }
 
 /// Every folder starts closed. Folders sort before files, and names sort as

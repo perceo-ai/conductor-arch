@@ -102,6 +102,7 @@ command_ids! {
     FocusWorkspace => "view-focus-workspace",
 
     AddRepository => "repository-add",
+    NewArchductor => "archductor-new",
     NewWorkspace => "workspace-new",
     WorkspaceActions => "workspace-actions",
     ArchiveWorkspace => "workspace-archive",

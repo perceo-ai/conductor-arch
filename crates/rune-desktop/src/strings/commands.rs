@@ -14,6 +14,7 @@ pub const OPEN_PALETTE: &str = "Command palette";
 pub const SHOW_SHORTCUTS: &str = "Keyboard shortcuts";
 pub const GO_TO_SETTINGS: &str = "Settings";
 pub const ADD_REPOSITORY: &str = "Add repository";
+pub const NEW_ARCHDUCTOR: &str = "New Archductor";
 
 pub const NAVIGATE_BACK: &str = "Back";
 pub const NAVIGATE_FORWARD: &str = "Forward";

@@ -99,6 +99,7 @@ pub const COMMANDS: &[Command] = &[
     row!(ShowShortcuts, General, SHOW_SHORTCUTS, "mod+/"),
     row!(GoToSettings, General, GO_TO_SETTINGS, "mod+comma"),
     row!(AddRepository, General, ADD_REPOSITORY, "mod+alt+a"),
+    row!(NewArchductor, General, NEW_ARCHDUCTOR, ""),
     // Back and forward share their keys with indenting in a code editor.
     row!(NavigateBack, Go, NAVIGATE_BACK, "mod+[").not_while_typing(),
     row!(NavigateForward, Go, NAVIGATE_FORWARD, "mod+]").not_while_typing(),
