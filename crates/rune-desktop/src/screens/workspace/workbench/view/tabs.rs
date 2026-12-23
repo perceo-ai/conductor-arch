@@ -1,6 +1,6 @@
 //! A group's tab bar: one tab per panel, and the group's own controls.
 
-use rune::{El, FocusGroupAxis, FocusGroupMove, Tx, el, icon, row};
+use rune::{El, FocusGroupAxis, FocusGroupMove, Tx, icon, row};
 
 use super::super::model::{Leaf, PanelId, limits};
 use super::super::registry;
@@ -44,11 +44,21 @@ pub fn view(frame: &Frame, app: &AppState, ui: &mut Ui, leaf: &Leaf, collapsed: 
             }
         })
         .key(format!("tablist-{}", leaf.id));
-    // In edit mode the empty stretch of the bar drags the panel on show.
-    let spare = el().grow(1.0).h_full().key(format!("tabs-spare-{}", leaf.id));
-    let spare = match showing.or(leaf.active_panel()).filter(|_| frame.editing) {
-        Some(panel) => drag::source(spare, panel),
-        None => spare,
+    // The tabs take the room the group's buttons leave, and scroll sideways
+    // when there are more than fit, so the buttons are never pushed out of
+    // the group. In edit mode the empty stretch drags the panel on show.
+    let tabs = row()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .h_full()
+        .items_center()
+        .scroll_x()
+        .child(list)
+        .key(format!("tabs-spare-{}", leaf.id));
+    let tabs = match showing.or(leaf.active_panel()).filter(|_| frame.editing) {
+        Some(panel) => drag::source(tabs, panel),
+        None => tabs,
     };
     let bar = row()
         .w_full()
@@ -56,8 +66,7 @@ pub fn view(frame: &Frame, app: &AppState, ui: &mut Ui, leaf: &Leaf, collapsed: 
         .items_center()
         .gap(space::XS)
         .px(space::SM)
-        .child(list)
-        .child(spare);
+        .child(tabs);
     let bar = match showing.or(leaf.active_panel()).filter(|_| frame.editing) {
         Some(panel) => bar.child(moves::button(app, ui, frame.layout, leaf, panel)),
         None => bar,

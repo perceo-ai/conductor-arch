@@ -802,6 +802,8 @@ Every `changed` row above, by section. Each line gives what Electron did, then w
 
 - 1.5.08 Review button: Electron drew it in the tab bar of the group holding Changes. Rune draws it in the Checks panel's header: the tab bar is full at the default width and the button was cut off there. No owner decision on record.
 
+- 1.3.08 Workbench layout: the built-in layouts. Rune draws the four layouts the Electron app shipped (proved by `src/screens/workspace/workbench/tests/parity.rs::each_built_in_layout_has_the_shape_and_the_hidden_panels_electron_shipped`). The daemon's own built-ins, which `archductor layout show wide` prints, have a different Wide and Review (`crates/core/src/layout_presets.rs`). The CLI and the desktop app disagreed in Electron too. Open for the owner: which set is the real one.
+
 ## Manual checks
 
 Every `manual` row above, with the steps or the result recorded for it.

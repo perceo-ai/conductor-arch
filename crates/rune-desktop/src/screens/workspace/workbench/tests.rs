@@ -432,7 +432,8 @@ fn a_save_that_fails_keeps_the_layout_and_offers_to_try_again() {
     assert_eq!(wire::read(&presets.saved()[0].layout_json).layout, presets::code_layout());
 
     presets.refuse_saves(false);
-    harness.click_role("button", copy::TRY_AGAIN);
+    // The Changes panel has a button of the same name; this is the toast's.
+    harness.click("toast-1-action");
     assert_eq!(wire::read(&presets.saved()[0].layout_json).layout, layout(&harness));
 }
 

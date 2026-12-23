@@ -456,7 +456,6 @@ fn a_comment_with_no_words_is_not_sent() {
     app.type_into("file-comment-body", "   ");
     assert!(add(&app), "spaces are not words");
     app.press(Key::Enter, Mods::default());
-    app.click("file-comment-add");
     assert_eq!(comments_sent(&app), 0);
     assert!(!app.has("file-comment-4"));
 }

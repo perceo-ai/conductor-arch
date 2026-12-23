@@ -559,6 +559,7 @@ fn asking_shows_in_the_button_until_the_request_lands() {
     for (dark, mode) in [(true, "dark"), (false, "light")] {
         let builder = if dark { bench.builder() } else { bench.builder().light() };
         let mut harness = builder.start();
+        harness.click("tab-checks");
         harness.change(|app| {
             let state = &mut app.screens.workspace.pull_request;
             state.ensure(WORKSPACE).asking =
