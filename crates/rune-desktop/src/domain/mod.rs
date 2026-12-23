@@ -4,6 +4,7 @@
 //! `pull_request_state`, `pull_request_checks`). They are parsed into enums
 //! here, once, so no view compares strings. See `docs/rune/CLEANUP.md`.
 
+pub mod archductor_watch;
 pub mod background_task;
 pub mod changes;
 pub mod chat;

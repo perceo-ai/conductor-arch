@@ -12,6 +12,7 @@
 //! file changes when a screen is added.
 
 pub mod achievements;
+pub mod archductor;
 pub mod attention;
 pub mod changes;
 pub mod chat;
@@ -32,7 +33,6 @@ pub mod machines;
 pub mod os;
 pub mod palette;
 pub mod panels;
-pub mod placeholder;
 pub mod prefs;
 pub mod processes;
 pub mod pull_request;
