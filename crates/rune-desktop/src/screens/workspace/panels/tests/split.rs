@@ -4,24 +4,23 @@
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
 
 use super::{Store, asked, open};
-use crate::domain::LayoutPresetId;
+use crate::domain::{LayoutPresetId, WorkspaceId};
 use crate::screens::workspace::panels::{self, Panel};
-use crate::screens::workspace::workbench::model::{PanelId, Preset, presets};
+use crate::screens::workspace::workbench::model::{Layout, PanelId, Preset, presets};
 use crate::screens::workspace::{self, update};
 use crate::settings::SplitDirection;
 use crate::testing::{Harness, fixtures};
 
-const BARE: &str = "custom-bare-timeline";
+const BARE: &str = "custom-split-timeline";
 
 fn timeline_for_first(request: &ArchcarRequest) -> bool {
     matches!(request, ArchcarRequest::ListWorkspaceTimeline { workspace } if workspace == fixtures::FIRST_WORKSPACE)
 }
 
 /// The first workspace in the pane without focus, the second beside it
-/// with focus. The first then takes a layout with no chat and the Timeline
-/// on show, so its pane draws the Timeline while unfocused. A pane's key
-/// names its workspace's id, not its place.
-fn split_with_bare_first() -> Harness {
+/// with focus. The first then takes `layout`, saved as a preset. Returns
+/// the first's id: a pane's key names its workspace's id, not its place.
+fn split_with_first_on(layout: Layout) -> (Harness, WorkspaceId) {
     let (mut harness, _) = open(Store::busy(), Panel::Summary, true);
     harness.change(|app| {
         let (name, direction) = (fixtures::SECOND_WORKSPACE.to_owned(), SplitDirection::Right);
@@ -33,15 +32,10 @@ fn split_with_bare_first() -> Harness {
     assert_ne!(unfocused, panes.focused, "the first workspace lost focus to the split");
     assert_eq!(harness.state().nav.workspace(), Some(fixtures::SECOND_WORKSPACE));
     assert!(asked(&harness, timeline_for_first) == 0, "nothing has drawn the first's Timeline yet");
-
-    let mut layout = presets::code_layout();
-    assert!(layout.remove_panel(PanelId::Chat));
-    assert!(layout.add_panel(PanelId::Timeline, None));
-    layout.activate_panel(PanelId::Timeline);
     harness.change(|app| {
         app.screens.workspace.workbench.presets.push(Preset {
             id: LayoutPresetId(BARE.to_owned()),
-            name: "No chat".to_owned(),
+            name: "Custom".to_owned(),
             builtin: false,
             layout,
         });
@@ -50,6 +44,17 @@ fn split_with_bare_first() -> Harness {
         // What the screen's tick does each frame.
         panels::sync(app);
     });
+    (harness, first)
+}
+
+/// [`split_with_first_on`] a layout with no chat and the Timeline on show,
+/// so the first's pane draws the Timeline while unfocused.
+fn split_with_bare_first() -> Harness {
+    let mut layout = presets::code_layout();
+    assert!(layout.remove_panel(PanelId::Chat));
+    assert!(layout.add_panel(PanelId::Timeline, None));
+    layout.activate_panel(PanelId::Timeline);
+    let (harness, first) = split_with_first_on(layout);
     let tree = harness.tree();
     let pane = tree
         .find(&format!("pane-workbench-{}", first.0))
@@ -78,4 +83,32 @@ fn a_panel_in_the_pane_without_focus_rereads_on_its_workspaces_news() {
     assert_eq!(asked(&harness, timeline_for_first), before + 1, "the unfocused pane stays live");
     harness.dispatch(crate::update::Msg::Resync);
     assert_eq!(asked(&harness, timeline_for_first), before + 2, "a gap in events re-reads it too");
+}
+
+#[test]
+fn a_pane_without_focus_reads_only_the_group_holding_its_chat() {
+    // The Timeline beside the chat, in a group of its own: the pane without
+    // focus draws only the chat's group, so the Timeline is not on show.
+    let mut layout = presets::code_layout();
+    let beside = layout.leaf_of(PanelId::Summary).expect("the inspector").id.clone();
+    assert!(layout.add_panel(PanelId::Timeline, Some(&beside)));
+    layout.activate_panel(PanelId::Timeline);
+    let chat = layout.leaf_of(PanelId::Chat).map(|leaf| leaf.id.clone());
+    assert_ne!(chat, Some(beside), "the Timeline does not share the chat's group");
+    let (mut harness, first) = split_with_first_on(layout);
+    let tree = harness.tree();
+    let pane = tree
+        .find(&format!("pane-workbench-{}", first.0))
+        .expect("the pane without focus");
+    assert!(pane.find("panel-chat").is_some(), "the unfocused pane draws its chat");
+    assert!(pane.find("panel-timeline").is_none(), "and nothing beside it");
+
+    assert_eq!(asked(&harness, timeline_for_first), 0, "a panel nobody sees is not read");
+    let shown = &harness.state().screens.workspace.panels.of(fixtures::FIRST_WORKSPACE).shown;
+    assert!(shown.is_empty(), "nothing of the first's is on show: {shown:?}");
+    harness.emit(ArchcarEvent::WorkspaceGitChanged {
+        workspace: fixtures::FIRST_WORKSPACE.to_owned(),
+    });
+    harness.dispatch(crate::update::Msg::Resync);
+    assert_eq!(asked(&harness, timeline_for_first), 0, "nor re-read on its news");
 }
