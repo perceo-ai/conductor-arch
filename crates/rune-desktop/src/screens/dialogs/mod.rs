@@ -65,10 +65,10 @@ impl Dialog {
 
 /// The form behind the open dialog.
 enum Form {
-    AddRepository(add_repository::Form),
+    AddRepository(Box<add_repository::Form>),
     NewWorkspace(Box<new_workspace::Form>),
     WorkspaceActions(Box<workspace_actions::Form>),
-    BackgroundTask(background_task::Form),
+    BackgroundTask(Box<background_task::Form>),
 }
 
 impl Form {
@@ -118,25 +118,25 @@ pub fn open(app: &mut AppState, dialog: Dialog, opener: Option<&str>) {
     state.serial += 1;
     state.opener = opener.map(str::to_owned);
     let key = dialog.key();
-    state.form = Some(match &dialog {
-        Dialog::AddRepository => Form::AddRepository(add_repository::Form::default()),
-        Dialog::NewWorkspace { repository } => {
-            Form::NewWorkspace(Box::new(new_workspace::Form::new(repository)))
-        }
-        Dialog::WorkspaceActions { workspace } => {
-            Form::WorkspaceActions(Box::new(workspace_actions::Form::new(workspace)))
-        }
-        Dialog::BackgroundTask { repository } => {
-            Form::BackgroundTask(background_task::Form::new(repository))
-        }
-    });
+    // The form, and what to fetch for it once it is on screen.
+    let (form, on_open): (Form, fn(&mut AppState)) = match dialog {
+        Dialog::AddRepository => (Form::AddRepository(Box::default()), |_| {}),
+        Dialog::NewWorkspace { repository } => (
+            Form::NewWorkspace(Box::new(new_workspace::Form::new(&repository))),
+            new_workspace::on_open,
+        ),
+        Dialog::WorkspaceActions { workspace } => (
+            Form::WorkspaceActions(Box::new(workspace_actions::Form::new(&workspace))),
+            workspace_actions::on_open,
+        ),
+        Dialog::BackgroundTask { repository } => (
+            Form::BackgroundTask(Box::new(background_task::Form::new(&repository))),
+            agents::load,
+        ),
+    };
+    state.form = Some(form);
     overlay::update(app, Overlay::OpenDialog(key.to_owned()));
-    match dialog {
-        Dialog::AddRepository => {}
-        Dialog::NewWorkspace { .. } => new_workspace::on_open(app),
-        Dialog::WorkspaceActions { .. } => workspace_actions::on_open(app),
-        Dialog::BackgroundTask { .. } => agents::load(app),
-    }
+    on_open(app);
 }
 
 /// Close whichever of these dialogs is open and forget its form.

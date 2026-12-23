@@ -127,7 +127,7 @@ impl Screen for Registration {
                 pull_request::model::pull_request_url(app, workspace).is_some()
             }
             CommandId::StartReview => app.inventory.workspace(workspace).is_some(),
-            _ => false,
+            _ => workbench::commands::can_run(app, command),
         }
     }
 
@@ -142,7 +142,7 @@ impl Screen for Registration {
             CommandId::StartReview => {
                 pull_request::update(app, pull_request::Msg::Review(workspace));
             }
-            _ => {}
+            _ => workbench::commands::run(app, command),
         }
     }
 

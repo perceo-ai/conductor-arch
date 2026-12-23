@@ -134,6 +134,9 @@ impl<'a> TextField<'a> {
 
 /// A labelled box for several lines of text: a task or a prompt. Return adds
 /// a line here, as it does anywhere people write prose.
+// One argument per thing a caller says about its field; a builder for two
+// callers would be more code than it saves.
+#[allow(clippy::too_many_arguments)]
 pub fn text_area(
     ui: &Ui,
     key: &str,
