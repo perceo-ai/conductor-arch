@@ -111,7 +111,16 @@ pub fn accepts_unasked() -> bool {
 /// feed, and the released app must never be installed over it.
 #[must_use]
 pub fn updates_itself() -> bool {
-    Flavor::CURRENT.updates && (update_check::is_release_build() || is_test_build())
+    looks_for_updates(
+        Flavor::CURRENT,
+        update_check::is_release_build() || is_test_build(),
+    )
+}
+
+/// `stamped` is whether the build was made by the release workflow or for
+/// the update test. A flavor that does not update is not swayed by it.
+const fn looks_for_updates(flavor: Flavor, stamped: bool) -> bool {
+    flavor.updates && stamped
 }
 
 /// This build's version, the one the release workflow stamped.
@@ -176,7 +185,7 @@ fn parse_key(hex: &str) -> Option<[u8; 32]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BUNDLE_ID, updates_itself};
+    use super::{BUNDLE_ID, looks_for_updates};
     use super::{
         CHECK_EVERY, FEED_ASSET, FIRST_CHECK, FIRST_FRAME_TIMEOUT, KEEP_RUNNING, RELEASE_KEY,
         feed_url, parse_key, version_banner,
@@ -195,10 +204,10 @@ mod tests {
 
     #[test]
     fn a_build_that_must_not_update_never_looks() {
-        if !Flavor::CURRENT.updates {
-            assert!(!updates_itself());
+        for stamped in [false, true] {
+            assert!(!looks_for_updates(Flavor::DEV, stamped));
+            assert_eq!(looks_for_updates(Flavor::RELEASE, stamped), stamped);
         }
-        assert!(!Flavor::DEV.updates);
     }
 
     #[test]

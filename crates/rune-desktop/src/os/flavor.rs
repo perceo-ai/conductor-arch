@@ -95,8 +95,7 @@ mod tests {
         let (release, dev) = (Flavor::RELEASE, Flavor::DEV);
         assert_ne!(dev.name, release.name);
         assert_ne!(dev.id, release.id);
-        assert!(release.updates);
-        assert!(!dev.updates);
+        assert_ne!(dev.updates, release.updates);
 
         let state = dev.state_dir(&paths);
         let logs = dev.logs_dir(&paths);
