@@ -236,5 +236,5 @@ fn a_machine_with_no_agent_installed_says_so_and_offers_nothing_to_register() {
     assert!(harness.has_text(copy::NO_AGENTS));
     assert!(!harness.has("mcp-all-button"), "nothing to register with");
     assert!(!harness.has("mcp-claude-button"));
-    assert!(sets(&harness).is_empty());
+    assert_eq!(sets(&harness), Vec::new(), "nothing is sent");
 }
