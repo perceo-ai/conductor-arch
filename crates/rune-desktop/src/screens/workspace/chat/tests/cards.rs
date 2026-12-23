@@ -282,11 +282,12 @@ fn the_markdown_fixture_draws_every_construct() {
     // Rune's audit calls its own read-only task box an interactive
     // check-box that cannot be focused (CLEANUP.md), so the audit runs on
     // the fixture without the two task lines.
-    let rest: String = MARKDOWN
+    let rest = MARKDOWN
         .lines()
         .filter(|line| !line.starts_with("- ["))
-        .map(|line| format!("{line}\n"))
-        .collect();
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
     let chat = self::chat();
     chat.agent(&rest);
     open_in(&chat, builder(false)).assert_accessible();
@@ -327,7 +328,7 @@ fn a_card_names_its_expander_says_its_status_and_keeps_the_readers_choice() {
     };
     assert_eq!(said(building), [copy::RUNNING]);
     assert_eq!(said(linted), [copy::FAILED]);
-    assert!(said(tested).is_empty());
+    assert_eq!(said(tested), Vec::<String>::new());
 
     toggle(&mut harness, tested);
     assert!(harness.has(&keys::card_body(tested)));

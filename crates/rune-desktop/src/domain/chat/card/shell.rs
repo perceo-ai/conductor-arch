@@ -251,12 +251,11 @@ fn path_in(token: &str) -> Option<&str> {
         .char_indices()
         .filter(|(index, c)| *c == '.' && *index > 0)
         .map(|(index, _)| index)
-        .filter(|dot| {
+        .rfind(|dot| {
             name.get(dot + 1..)
                 .and_then(|tail| tail.chars().next())
                 .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '+' | '-'))
-        })
-        .next_back()?;
+        })?;
     let tail = name.get(dot + 1..)?;
     let tail_end = tail.find(['.', '@']).unwrap_or(tail.len());
     name.get(..dot + 1 + tail_end)
