@@ -1,4 +1,4 @@
-//! The sidebar, driven through the harness against the fake daemon.
+//! What the sidebar lists, and how it follows the daemon.
 
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
 

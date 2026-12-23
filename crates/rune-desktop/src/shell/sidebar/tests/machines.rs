@@ -1,0 +1,98 @@
+//! The machine switcher.
+
+use crate::daemon::machines::Machine;
+use crate::daemon::{DaemonError, DaemonId};
+use crate::shell::sidebar::handoff::{Handoff, Requested};
+use crate::state::Route;
+use crate::strings::sidebar_peeks as copy;
+use crate::testing::{FakeDaemon, Harness, fixtures};
+
+fn studio() -> Machine {
+    Machine {
+        id: "studio".into(),
+        label: "Studio".into(),
+        address: "studio.example:7420".into(),
+        parsed: None,
+    }
+}
+
+fn with_machines() -> FakeDaemon {
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    daemon.set_machines(vec![studio()]);
+    daemon
+}
+
+#[test]
+fn the_switcher_lists_machines_and_switches() {
+    let mut app = Harness::builder().daemon(with_machines()).start();
+    app.click("machine-switcher-trigger");
+    let tree = app.tree();
+    let local = tree.find("machine-switcher-local").unwrap();
+    assert!(local.has_state("checked"), "{local:?}");
+    let saved = tree.find("machine-switcher-saved-studio").unwrap();
+    assert_eq!(saved.name.as_deref(), Some("Studio"));
+    assert!(!saved.has_state("checked"));
+    app.snapshot("sidebar-machines-dark");
+    app.assert_accessible();
+
+    app.click("machine-switcher-saved-studio");
+    assert_eq!(
+        app.state().daemon.identity(),
+        DaemonId::Saved("studio".into())
+    );
+    assert_eq!(app.state().daemon.label(), "Studio");
+    let button = app.tree().find("machine-switcher-button").cloned().unwrap();
+    assert_eq!(
+        button.name.as_deref(),
+        Some(copy::machine_button("Studio").as_str())
+    );
+}
+
+#[test]
+fn the_switcher_leads_to_adding_and_managing_machines() {
+    let mut app = Harness::builder().daemon(with_machines()).start();
+    app.click("machine-switcher-trigger");
+    app.click("machine-switcher-manage");
+    assert_eq!(*app.state().nav.current(), Route::Settings);
+    app.click("machine-switcher-trigger");
+    app.click("machine-switcher-add");
+    assert_eq!(
+        app.state().shell.sidebar_state.requested,
+        Requested(Some(Handoff::AddMachine))
+    );
+}
+
+#[test]
+fn a_list_that_cannot_be_read_says_so() {
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    daemon.fail_machines(Some(DaemonError::Unreachable("no such file".into())));
+    let mut app = Harness::builder().daemon(daemon).start();
+    app.click("machine-switcher-trigger");
+    assert!(app.has_text(copy::MACHINES_UNREADABLE));
+    assert!(app.has("machine-switcher-local"));
+}
+
+#[test]
+fn an_app_started_for_one_machine_offers_no_switch() {
+    let daemon = with_machines();
+    daemon.set_identity(DaemonId::EnvPinned("10.0.0.5:7420".into()));
+    let app = Harness::builder().daemon(daemon).start();
+    assert!(!app.has("machine-switcher-trigger"));
+    let pinned = app.tree().find("machine-pinned").cloned().unwrap();
+    assert_eq!(pinned.description.as_deref(), Some(copy::MACHINE_PINNED));
+    app.assert_accessible();
+}
+
+#[test]
+fn a_workspace_can_be_sent_to_another_machine() {
+    let mut app = Harness::builder().daemon(with_machines()).start();
+    app.secondary_click("workspace-daemon-logs");
+    app.click("context-menu-transfer-studio");
+    assert_eq!(
+        app.state().shell.sidebar_state.requested,
+        Requested(Some(Handoff::Transfer {
+            workspace: "daemon-logs".into(),
+            machine: "studio".into(),
+        }))
+    );
+}

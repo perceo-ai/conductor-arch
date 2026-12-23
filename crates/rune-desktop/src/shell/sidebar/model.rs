@@ -27,8 +27,11 @@ pub struct ArchductorRow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceRow {
+    /// Stable through a rename: what a pin is kept by.
+    pub id: WorkspaceId,
     /// The identifier, as the daemon knows it.
     pub name: String,
+    pub branch: String,
     /// The display form of `name`.
     pub title: String,
     pub git: GitState,
@@ -44,6 +47,10 @@ pub struct WorkspaceRow {
 pub struct RepositoryGroup {
     pub name: String,
     pub monogram: String,
+    /// Whether the daemon lists this repository. A workspace can outlive
+    /// its repository's record; it is still shown, under a group that
+    /// offers nothing to do to the repository.
+    pub listed: bool,
     pub rows: Vec<WorkspaceRow>,
 }
 
@@ -141,20 +148,41 @@ fn archductor_rows(input: SidebarInput<'_>, filter: &str) -> Vec<ArchductorRow> 
 }
 
 fn repository_groups(input: SidebarInput<'_>, filter: &str) -> Vec<RepositoryGroup> {
+    let listed = input.inventory.repositories();
+    let group = |name: &str, listed: bool| {
+        let rows = workspace_rows(input, name, filter);
+        // While filtering, a repository with no matching workspace is noise;
+        // one the daemon does not list is only there for its rows.
+        ((filter.is_empty() && listed) || !rows.is_empty()).then(|| RepositoryGroup {
+            name: name.to_owned(),
+            monogram: text::monogram(name),
+            listed,
+            rows,
+        })
+    };
+    let known = listed
+        .iter()
+        .filter_map(|repository| group(&repository.name, true));
+    known
+        .chain(unlisted_repositories(input).filter_map(|name| group(name, false)))
+        .collect()
+}
+
+/// Repositories that still have a workspace in the sidebar but no record of
+/// their own, in the order their workspaces appear. Their rows stay
+/// reachable, and keep their place in next/previous and the numbered slots.
+fn unlisted_repositories<'a>(input: SidebarInput<'a>) -> impl Iterator<Item = &'a str> {
+    let listed = input.inventory.repositories();
+    let mut seen = BTreeSet::new();
     input
         .inventory
-        .repositories()
+        .workspaces()
         .iter()
-        .filter_map(|repository| {
-            let rows = workspace_rows(input, &repository.name, filter);
-            // While filtering, a repository with no matching workspace is noise.
-            (filter.is_empty() || !rows.is_empty()).then(|| RepositoryGroup {
-                name: repository.name.clone(),
-                monogram: text::monogram(&repository.name),
-                rows,
-            })
+        .filter(|facts| Lifecycle::in_sidebar(facts.lifecycle))
+        .map(|facts| facts.repository.as_str())
+        .filter(move |name| {
+            !listed.iter().any(|repository| repository.name == *name) && seen.insert(*name)
         })
-        .collect()
 }
 
 fn workspace_rows(input: SidebarInput<'_>, repository: &str, filter: &str) -> Vec<WorkspaceRow> {
@@ -169,7 +197,9 @@ fn workspace_rows(input: SidebarInput<'_>, repository: &str, filter: &str) -> Ve
         .iter()
         .filter(listed)
         .map(|facts| WorkspaceRow {
+            id: facts.id,
             name: facts.name.clone(),
+            branch: facts.branch.clone(),
             title: text::workspace_title(&facts.name),
             git: GitState::of(facts),
             pinned: input.pinned.contains(&facts.id),
@@ -190,123 +220,4 @@ fn workspace_rows(input: SidebarInput<'_>, repository: &str, filter: &str) -> Ve
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
-    use super::{Empty, SidebarInput, SidebarModel, Watch};
-    use crate::state::inventory::Inventory;
-    use crate::state::nav::Route;
-    use crate::testing::fixtures;
-
-    fn loaded() -> Inventory {
-        let fixture = fixtures::inventory();
-        let mut inventory = Inventory::default();
-        inventory.set_repositories(fixture.repositories);
-        inventory.set_workspaces(fixture.workspaces);
-        inventory.set_archductors(fixture.archductors);
-        inventory
-    }
-
-    fn build(inventory: &Inventory, route: &Route, filter: &str, pinned: &[&str]) -> SidebarModel {
-        let pinned: BTreeSet<_> = pinned
-            .iter()
-            .filter_map(|name| inventory.workspace(name))
-            .map(|facts| facts.id)
-            .collect();
-        SidebarModel::build(SidebarInput {
-            inventory,
-            route,
-            filter,
-            pinned: &pinned,
-        })
-    }
-
-    #[test]
-    fn nothing_loaded_yet_is_loading_not_empty() {
-        let model = build(&Inventory::default(), &Route::Dashboard, "", &[]);
-        assert_eq!(model.workspaces_empty, Some(Empty::Loading));
-        assert_eq!(model.archductors_empty, Some(Empty::Loading));
-    }
-
-    #[test]
-    fn groups_follow_the_daemon_order_and_skip_archived() {
-        let inventory = loaded();
-        let model = build(&inventory, &Route::Dashboard, "", &[]);
-        let names: Vec<&str> = model
-            .groups
-            .iter()
-            .map(|group| group.name.as_str())
-            .collect();
-        assert_eq!(names, ["conductor", "storefront"]);
-        let order: Vec<&str> = model.workspace_order().collect();
-        assert_eq!(
-            order,
-            [
-                "payments-retry",
-                "sidebar-polish",
-                "daemon-logs",
-                "fix-flaky-sync",
-                "old-experiment",
-                "checkout-copy",
-                "payments-audit"
-            ]
-        );
-        assert_eq!(model.workspaces_empty, None);
-    }
-
-    #[test]
-    fn pinned_workspaces_lead_their_repository() {
-        let inventory = loaded();
-        let model = build(&inventory, &Route::Dashboard, "", &["fix-flaky-sync"]);
-        let first = model
-            .groups
-            .first()
-            .and_then(|group| group.rows.first())
-            .unwrap();
-        assert_eq!(first.name, "fix-flaky-sync");
-        assert!(first.pinned);
-    }
-
-    #[test]
-    fn the_filter_matches_names_and_branches_and_drops_empty_groups() {
-        let inventory = loaded();
-        let model = build(&inventory, &Route::Dashboard, "  copy ", &[]);
-        assert_eq!(model.groups.len(), 1);
-        assert_eq!(
-            model.workspace_order().collect::<Vec<_>>(),
-            ["checkout-copy"]
-        );
-        assert_eq!(model.archductors_empty, Some(Empty::Filtered));
-
-        let none = build(&inventory, &Route::Dashboard, "zzzz", &[]);
-        assert_eq!(none.workspaces_empty, Some(Empty::Filtered));
-    }
-
-    #[test]
-    fn rows_carry_selection_and_watch_state() {
-        let inventory = loaded();
-        let route = Route::Archductor { id: 2 };
-        let model = build(&inventory, &route, "", &[]);
-        let [watching, paused] = model.archductors.as_slice() else {
-            panic!("two Archductors expected: {:?}", model.archductors);
-        };
-        assert_eq!(watching.watch, Watch::Targets(2));
-        assert!(
-            watching.needs_input,
-            "it watches a workspace that is waiting"
-        );
-        assert!(!watching.selected);
-        assert_eq!(paused.watch, Watch::Paused);
-        assert!(paused.selected);
-    }
-
-    #[test]
-    fn an_empty_daemon_has_no_repositories_rather_than_no_matches() {
-        let mut inventory = Inventory::default();
-        inventory.set_repositories(Vec::new());
-        inventory.set_workspaces(Vec::new());
-        let model = build(&inventory, &Route::Dashboard, "", &[]);
-        assert_eq!(model.workspaces_empty, Some(Empty::None));
-        assert_eq!(model.archductors_empty, Some(Empty::None));
-    }
-}
+mod tests;
