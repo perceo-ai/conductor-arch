@@ -44,6 +44,12 @@ pub mod size {
     pub const CONTROL: f32 = 30.0;
     /// An icon-only button.
     pub const ICON_BUTTON: f32 = 24.0;
+    /// The tallest a composer's queue grows before it scrolls.
+    pub const COMPOSER_QUEUE_MAX: f32 = 200.0;
+    /// The tallest a mention menu grows before it scrolls.
+    pub const MENTION_MENU_MAX: f32 = 220.0;
+    /// How wide a mention menu is.
+    pub const MENTION_MENU: f32 = 420.0;
     /// A glyph inside a row or button.
     pub const ICON: f32 = 14.0;
     /// A small status glyph.

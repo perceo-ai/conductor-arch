@@ -1,0 +1,190 @@
+//! What the composer of one chat shows, worked out from state.
+
+use archductor_core::archcar::harness_contract::ProviderInteractionKind;
+use archductor_core::session_kind::SessionKind;
+
+use super::mention::{self, Choice, Kind};
+use super::state::{Agent, DraftKey};
+use crate::domain::chat::{Effort, Generation, SessionFacts};
+use crate::domain::models;
+use crate::domain::{ChatId, WorkspaceId};
+use crate::screens::workspace::chat::Phase;
+use crate::state::AppState;
+
+/// The chat a composer writes to, and where it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Target {
+    pub thread_id: i64,
+    pub workspace_id: WorkspaceId,
+    pub workspace: String,
+    pub agent: SessionKind,
+    /// The live agent session, when there is one.
+    pub session: Option<SessionFacts>,
+    pub model: Option<String>,
+    pub effort: Effort,
+    pub fast: bool,
+}
+
+/// Find chat `thread_id` among the chats of the open panes.
+#[must_use]
+pub fn target(app: &AppState, thread_id: i64) -> Option<Target> {
+    let lists = &app.screens.workspace.chats;
+    let (workspace_id, summary) = lists.iter().find_map(|(workspace, chats)| {
+        let mut threads = chats.threads.iter();
+        Some((*workspace, threads.find(|thread| thread.id == ChatId(thread_id))?))
+    })?;
+    let mut listed = app.inventory.workspaces().iter();
+    let workspace = listed.find(|facts| facts.id == workspace_id)?.name.clone();
+    let chat = app.screens.workspace.chat.chat(thread_id);
+    let owed = app.screens.workspace.composer.chat(thread_id).map(|chat| &chat.owed);
+    let agent = summary.agent;
+    let model = owed
+        .and_then(|owed| owed.model.clone())
+        .or_else(|| summary.model.clone())
+        .or_else(|| models::default_model(agent.as_str()).map(|model| model.id.clone()));
+    Some(Target {
+        thread_id,
+        workspace_id,
+        workspace,
+        agent,
+        session: chat.and_then(|chat| chat.session),
+        model,
+        effort: owed
+            .and_then(|owed| owed.effort)
+            .or(summary.effort)
+            .unwrap_or_default(),
+        fast: owed.and_then(|owed| owed.fast).unwrap_or(summary.fast),
+    })
+}
+
+/// The draft of chat `thread_id` on the machine in use.
+#[must_use]
+pub fn draft_key(app: &AppState, thread_id: i64) -> DraftKey {
+    (app.daemon.identity(), thread_id)
+}
+
+/// Whether there is anything in the input of chat `thread_id` to send.
+#[must_use]
+pub fn can_send(app: &AppState, thread_id: i64) -> bool {
+    let composer = &app.screens.workspace.composer;
+    !composer.draft(&draft_key(app, thread_id)).is_blank()
+}
+
+/// Whether a turn is running in chat `thread_id` that could be stopped.
+#[must_use]
+pub fn can_stop(app: &AppState, thread_id: i64) -> bool {
+    let chat = app.screens.workspace.chat.chat(thread_id);
+    chat.is_some_and(|chat| chat.session.is_some() && chat.generation() == Generation::Generating)
+}
+
+/// The plan waiting for approval, by the id of its request. While there is
+/// one, what is typed next is what to change in it.
+#[must_use]
+pub fn pending_plan(app: &AppState, thread_id: i64) -> Option<String> {
+    let chat = app.screens.workspace.chat.chat(thread_id)?;
+    let mut waiting = chat.interactions.iter();
+    waiting
+        .find(|interaction| interaction.kind == ProviderInteractionKind::PlanApproval)
+        .map(|interaction| interaction.id.clone())
+}
+
+/// Whether the banner has anything to say about the agent session.
+#[must_use]
+pub fn session_failure(app: &AppState, thread_id: i64) -> Option<&str> {
+    match &app.screens.workspace.chat.chat(thread_id)?.phase {
+        Phase::Failed(message) => Some(message),
+        Phase::Ready | Phase::Launching => None,
+    }
+}
+
+/// An open mention menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Menu {
+    pub kind: Kind,
+    pub choices: Vec<Choice>,
+    pub cursor: usize,
+    /// The mention the pick replaces, as bytes of the draft's text.
+    pub range: std::ops::Range<usize>,
+}
+
+/// The mention menu of `target`'s composer, when it has anything to offer.
+#[must_use]
+pub fn menu(app: &AppState, target: &Target) -> Option<Menu> {
+    let composer = &app.screens.workspace.composer;
+    let state = composer.chat(target.thread_id);
+    if state.is_some_and(|state| state.menu_dismissed) {
+        return None;
+    }
+    let trigger = composer.draft(&draft_key(app, target.thread_id)).trigger()?;
+    let choices = match trigger.kind {
+        Kind::File => {
+            let paths = composer.files.get(&target.workspace)?.value()?;
+            mention::files(paths, &trigger.query)
+        }
+        Kind::Command => mention::commands(
+            composer.skills.value()?,
+            target.agent.as_str(),
+            &trigger.query,
+        ),
+    };
+    if choices.is_empty() {
+        return None;
+    }
+    let cursor = state.map_or(0, |state| state.menu_cursor).min(choices.len() - 1);
+    Some(Menu {
+        kind: trigger.kind,
+        choices,
+        cursor,
+        range: trigger.range,
+    })
+}
+
+/// One row of the agent and model list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelOption {
+    pub agent: SessionKind,
+    /// `None` for an agent that offers no choice of model.
+    pub model: Option<String>,
+    pub agent_name: String,
+    pub model_name: Option<String>,
+}
+
+/// Every agent and model a chat could run: the daemon's agents, each with
+/// the models the catalogue lists for it. Until the daemon has answered,
+/// the chat's own agent.
+#[must_use]
+pub fn model_options(app: &AppState, target: &Target) -> Vec<ModelOption> {
+    let own = [Agent {
+        kind: target.agent,
+        name: target.agent.display_name().to_owned(),
+    }];
+    let listed = app.screens.workspace.composer.agents.value();
+    let agents = listed.map_or(&own[..], Vec::as_slice);
+    let mut options = Vec::new();
+    for agent in agents {
+        let offered = models::models(agent.kind.as_str());
+        if offered.is_empty() {
+            options.push(ModelOption {
+                agent: agent.kind,
+                model: None,
+                agent_name: agent.name.clone(),
+                model_name: None,
+            });
+        }
+        options.extend(offered.iter().map(|model| ModelOption {
+            agent: agent.kind,
+            model: Some(model.id.clone()),
+            agent_name: agent.name.clone(),
+            model_name: Some(model.label.clone()),
+        }));
+    }
+    options
+}
+
+/// Whether `agent` can be told to ask before each tool. The daemon's
+/// registry does not say, so this is the one agent known to
+/// (`docs/rune/CLEANUP.md`, "Composer").
+#[must_use]
+pub fn can_ask_first(agent: SessionKind) -> bool {
+    agent == SessionKind::CLAUDE
+}

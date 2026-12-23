@@ -130,7 +130,10 @@ fn machine_changed(state: &mut AppState, daemon: DaemonId, label: String) {
     }
     state.inventory = Inventory::default();
     state.sync = InventorySync::default();
+    // Unsent messages are kept per machine and outlive the switch.
+    let drafts = state.screens.workspace.composer.take_drafts();
     state.screens = Screens::default();
+    state.screens.workspace.composer.put_drafts(drafts);
     state.nav = Nav::default();
     state.connection = Connection::Connecting;
     state.shell.notice = None;
