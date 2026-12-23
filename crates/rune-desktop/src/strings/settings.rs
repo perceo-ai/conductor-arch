@@ -164,10 +164,14 @@ pub mod repository {
     pub const PORTS_EXAMPLE: &str = "Such as 10";
     pub const FIRST_TAB: &str = "First tab shown";
     pub const FIRST_TAB_DETAIL: &str = "The side panel tab a workspace opens on.";
+    pub const TAB_CHATS: &str = "Chats";
     pub const TAB_CHANGES: &str = "Changes";
-    pub const TAB_FILES: &str = "Files";
-    pub const TAB_INTEL: &str = "Intel";
+    pub const TAB_REVIEW: &str = "Review";
+    pub const TAB_CHECKS: &str = "Checks";
+    pub const TAB_TODOS: &str = "Todos";
+    pub const TAB_PROCESSES: &str = "Processes";
     pub const TAB_TERMINAL: &str = "Terminal";
+    pub const TAB_CHECKPOINTS: &str = "Checkpoints";
 
     pub const DELETE_BRANCH: &str = "Delete the branch when archiving";
     pub const DELETE_BRANCH_DETAIL: &str = "Archiving a workspace also deletes its local branch.";

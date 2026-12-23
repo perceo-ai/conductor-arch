@@ -63,11 +63,17 @@ const RUN_MODES: &[Choice] = &[
     Choice { value: "nonconcurrent", label: copy::RUN_ONE },
 ];
 
+/// The tabs the daemon accepts here. The previous app offered "files" and
+/// "intel", which the daemon refuses, so choosing either made Save fail.
 const TABS: &[Choice] = &[
+    Choice { value: "chats", label: copy::TAB_CHATS },
     Choice { value: "changes", label: copy::TAB_CHANGES },
-    Choice { value: "files", label: copy::TAB_FILES },
-    Choice { value: "intel", label: copy::TAB_INTEL },
+    Choice { value: "review", label: copy::TAB_REVIEW },
+    Choice { value: "checks", label: copy::TAB_CHECKS },
+    Choice { value: "todos", label: copy::TAB_TODOS },
+    Choice { value: "processes", label: copy::TAB_PROCESSES },
     Choice { value: "terminal", label: copy::TAB_TERMINAL },
+    Choice { value: "checkpoints", label: copy::TAB_CHECKPOINTS },
 ];
 
 const PROMPTS: &[&str] = &["prompts"];
