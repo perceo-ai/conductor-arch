@@ -45,7 +45,9 @@ fn timeline(ui: &Ui, chat: &Chat) -> El {
     pane
 }
 
-fn loading(ui: &Ui) -> El {
+/// The pane while a chat, or the list of chats, is being read.
+#[must_use]
+pub fn loading(ui: &Ui) -> El {
     col()
         .key("chat-loading")
         .w_full()

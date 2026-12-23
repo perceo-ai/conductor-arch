@@ -1,6 +1,6 @@
 //! The workspace pane. For now it is the selected chat alone.
 
-use rune::El;
+use rune::{El, col};
 
 use super::chat::{self, Load};
 use crate::state::AppState;
@@ -11,15 +11,26 @@ pub fn view(app: &AppState, ui: &Ui) -> El {
     let chats = &app.screens.workspace.chat;
     let threads = app.nav.workspace().and_then(|name| chats.threads(name));
     // `stand-in`: replace with WP-12 chat tabs, which choose the chat.
-    match threads.and_then(|threads| threads.selected) {
-        Some(thread_id) => chat::view(app, ui, thread_id),
-        None if threads.is_some_and(|threads| threads.load == Load::Ready) => ui::empty_state(
-            ui,
-            &icons::CIRCLE_DASHED,
-            copy::NO_CHAT_TITLE,
-            copy::NO_CHAT_DETAIL,
-        )
-        .key("workspace-no-chat"),
-        None => chat::view(app, ui, 0),
-    }
+    let pane = match (threads.and_then(|threads| threads.selected), threads) {
+        (Some(thread_id), _) => chat::view(app, ui, thread_id),
+        (None, Some(threads)) => match &threads.load {
+            Load::Pending => chat::loading(ui),
+            Load::Ready => ui::empty_state(
+                ui,
+                &icons::CIRCLE_DASHED,
+                copy::NO_CHAT_TITLE,
+                copy::NO_CHAT_DETAIL,
+            )
+            .key("workspace-no-chat"),
+            Load::Failed(reason) => ui::empty_state(
+                ui,
+                &icons::CIRCLE_DASHED,
+                copy::LOAD_FAILED_TITLE,
+                &copy::load_failed_detail(reason),
+            )
+            .key("workspace-chats-failed"),
+        },
+        (None, None) => chat::loading(ui),
+    };
+    col().key("workspace-screen").w_full().h_full().child(pane)
 }

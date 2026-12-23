@@ -39,3 +39,12 @@ fn a_workspace_with_no_chat_says_so() {
     assert!(harness.snapshot("workspace-no-chat-dark").exists());
     harness.assert_accessible();
 }
+
+#[test]
+fn a_workspace_whose_chats_cannot_be_listed_says_so() {
+    // The plain fake daemon has no answer for the list of chats.
+    let harness = Harness::builder().route(route()).start();
+    assert!(harness.has("workspace-chats-failed"), "{:?}", harness.keys());
+    assert!(harness.has_text(copy::LOAD_FAILED_TITLE));
+    harness.assert_accessible();
+}
