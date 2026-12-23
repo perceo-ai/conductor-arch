@@ -9,7 +9,7 @@ use archductor_core::archcar::protocol::ArchcarEvent;
 use super::{DaemonView, PrefsStore};
 use crate::daemon::DaemonId;
 use crate::domain::{ChatId, LayoutPresetId, WorkspaceId};
-use crate::state::AppState;
+use crate::state::{AppState, Route};
 use crate::strings;
 use crate::testing::{FakeDaemon, Harness, fixtures};
 use crate::update::{Msg, flush_prefs, save_prefs};
@@ -286,6 +286,75 @@ fn another_daemon_behind_the_same_connection_starts_clean() {
     let app = app_on(&path, &daemon);
     assert!(local(&app).is_empty());
     assert!(leads_the_sidebar(&app, fixtures::FIRST_WORKSPACE));
+}
+
+#[test]
+fn another_daemon_behind_the_same_connection_does_not_reopen_the_old_panes() {
+    let path = scratch("replaced-panes");
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    daemon.set_self_id(Some("first"));
+    let logs = Route::Workspace {
+        name: "daemon-logs".to_owned(),
+    };
+    let mut app = app_on(&path, &daemon);
+    app.dispatch(Msg::Navigate(logs.clone()));
+    quit(app);
+
+    let app = app_on(&path, &daemon);
+    assert_eq!(
+        *app.state().nav.current(),
+        logs,
+        "the same daemon: back where it was"
+    );
+    quit(app);
+
+    // The workspaces answer before the daemon says which daemon it is, and
+    // this one has the same ids in the same folders. The pane put back on
+    // the strength of that is closed again once it has named itself.
+    daemon.set_self_id(Some("second"));
+    let app = app_on(&path, &daemon);
+    assert_eq!(*app.state().nav.current(), Route::default());
+    assert_eq!(local(&app).panes.workspaces, Vec::<WorkspaceId>::new());
+    quit(app);
+
+    // The same, when the workspace is renamed between the pane coming back
+    // and the daemon naming itself: it is the same workspace by another
+    // name, and still not somewhere the person went.
+    let mut app = app_on(&path, &daemon);
+    app.dispatch(Msg::Navigate(logs.clone()));
+    quit(app);
+    let mut app = app_on(&path, &daemon);
+    assert_eq!(*app.state().nav.current(), logs);
+    // As it stands while the repositories have yet to answer.
+    app.change(|state| state.screens.workspace.reopened = Some(DAEMON_LOGS));
+    rename(&daemon, "daemon-logs", "daemon-journal");
+    daemon.set_self_id(Some("third"));
+    app.emit(ArchcarEvent::WorkspaceRenamed {
+        old_name: "daemon-logs".to_owned(),
+        new_name: "daemon-journal".to_owned(),
+    });
+    assert_eq!(*app.state().nav.current(), Route::default());
+}
+
+#[test]
+fn a_daemon_replaced_long_after_the_panes_came_back_leaves_the_person_where_they_are() {
+    let path = scratch("replaced-later");
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    daemon.set_self_id(Some("first"));
+    let logs = Route::Workspace {
+        name: "daemon-logs".to_owned(),
+    };
+    let mut app = app_on(&path, &daemon);
+    app.dispatch(Msg::Navigate(logs.clone()));
+    quit(app);
+    // Reopened, and the daemon has since said it is the one remembered.
+    let mut app = app_on(&path, &daemon);
+    assert_eq!(app.state().screens.workspace.reopened, None);
+
+    daemon.set_self_id(Some("second"));
+    app.dispatch(Msg::Refresh);
+    assert_eq!(*app.state().nav.current(), logs, "they are looking at it");
+    assert!(local(&app).pinned_workspaces.is_empty());
 }
 
 #[test]

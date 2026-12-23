@@ -113,3 +113,32 @@ fn a_repository_default_is_asked_for_once_while_its_answer_is_out() {
     assert_eq!(defaults(&harness), before + 1);
     assert!(harness.state().screens.workspace.workbench.defaults_asked.is_empty());
 }
+
+#[test]
+fn a_default_asked_for_before_a_gap_is_not_the_one_believed() {
+    let (mut harness, presets) = open();
+    let repository = super::super::workspace(harness.state()).map(|facts| facts.repository.clone());
+    let repository = repository.expect("the workspace on show");
+    harness.change(|app| {
+        app.screens.workspace.workbench.defaults.clear();
+        app.daemon.park();
+    });
+    // The read goes out, then the event stream drops and comes back, and
+    // the read sent on coming back is the second one held.
+    send(&mut harness, Msg::Enter);
+    harness.change(super::super::resync);
+    send(&mut harness, Msg::Enter);
+
+    // The older read lands first. Whatever it says, it is not kept.
+    assert!(harness.state().daemon.release_oldest());
+    harness.settle();
+    let defaults = |harness: &Harness| harness.state().screens.workspace.workbench.defaults.clone();
+    assert!(!defaults(&harness).contains_key(&repository), "the answer from before the gap");
+
+    // Another app chose a default during the gap; the newer read sees it.
+    presets.set_default(&repository, super::presets::WATCH);
+    while harness.state().daemon.release_oldest() {}
+    harness.settle();
+    let kept = defaults(&harness).get(&repository).cloned().flatten();
+    assert_eq!(kept.map(|id| id.0).as_deref(), Some(super::presets::WATCH));
+}
