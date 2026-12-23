@@ -8,7 +8,8 @@
 //! - [`State`] is what the workbench remembers; [`update`] with a [`Msg`] is
 //!   the only thing that changes it. `sync` keeps presets in step with the
 //!   daemon.
-//! - [`view`] draws it, full or compact; [`menu_button`] is the layout menu
+//! - [`view`] draws a pane's workbench, whole for the pane with focus and
+//!   the chat alone for the other; [`layout_menu`] is the layout controls
 //!   for a pane's top bar.
 //! - [`seams`] holds the stand-ins for packages that have not landed and
 //!   the owner decisions this package took a side on.
@@ -33,5 +34,4 @@ pub(super) mod tests;
 pub use state::{State, active, workspace};
 pub use sync::resync;
 pub use update::{Msg, send, update};
-pub use view::menu::button as menu_button;
-pub use view::{Mode, view};
+pub use view::{Extent, layout_menu, view};

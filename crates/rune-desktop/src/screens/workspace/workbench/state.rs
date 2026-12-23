@@ -124,8 +124,17 @@ pub fn repository_default(app: &AppState) -> Option<&LayoutPresetId> {
 /// naming a preset that is gone falls through to the next.
 #[must_use]
 pub fn active(app: &AppState) -> &Preset {
+    active_for(app, workspace(app))
+}
+
+/// The preset `workspace` is drawn in, whichever pane it is in.
+#[must_use]
+pub fn active_for<'a>(app: &'a AppState, workspace: Option<&WorkspaceFacts>) -> &'a Preset {
     let state = &app.screens.workspace.workbench;
-    let remembered = workspace(app).and_then(|facts| {
+    let default = workspace
+        .and_then(|facts| state.defaults.get(&facts.repository))
+        .and_then(Option::as_ref);
+    let remembered = workspace.and_then(|facts| {
         app.prefs
             .view(&app.daemon.identity())
             .layout_presets
@@ -133,7 +142,7 @@ pub fn active(app: &AppState) -> &Preset {
     });
     remembered
         .and_then(|id| state.preset(id))
-        .or_else(|| repository_default(app).and_then(|id| state.preset(id)))
+        .or_else(|| default.and_then(|id| state.preset(id)))
         .or_else(|| state.presets.first())
         .unwrap_or(&FALLBACK)
 }

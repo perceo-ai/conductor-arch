@@ -1,60 +1,73 @@
-//! The workspace screen: a bar with the layout controls, over the workbench.
-//!
-//! STAND-IN(WP-07 panes and navigation): WP-07 owns the pane top bar (chat
-//! tabs, the pane controls) and decides which pane has focus. Until it
-//! lands this draws one pane with a bar of its own; WP-07 replaces
-//! [`bar`] with its top bar, places `workbench::menu_button` in it, and
-//! passes `Mode::Compact` for a pane without focus.
+//! Draws the workspace screen: a notice, one pane, or two.
 
-use rune::{Cx, El, col, el, row};
+use rune::{Cx, El, col, row};
 
-use super::workbench::{self, Msg};
+use super::model::{self, Pane, Showing};
+use super::{drop_zones, pane};
+use crate::domain::{WorkspaceDrag, text};
+use crate::settings::SplitDirection;
 use crate::state::AppState;
-use crate::strings::workbench as copy;
-use crate::theme::{size, space, typography};
-use crate::ui::{self, Ui, icons, label};
+use crate::strings::{connection, workspace as copy};
+use crate::theme::size;
+use crate::ui::{self, Ui, icons};
 
 pub fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
-    let bar = bar(app, ui);
-    col()
-        .w_full()
-        .h_full()
-        .child(bar)
-        .child(workbench::view(app, cx, ui, app.screens.workspace.pane).grow(1.0).min_h(0.0))
-        .key("workspace")
+    match model::build(app) {
+        Showing::Loading => ui::empty_state(ui, &icons::CIRCLE_DASHED, copy::LOADING, "")
+            .key("workspace-loading"),
+        Showing::Unreachable(reason) => ui::empty_state(
+            ui,
+            &icons::ALERT_CIRCLE,
+            connection::UNREACHABLE_TITLE,
+            reason,
+        )
+        .key("workspace-unreachable"),
+        Showing::Archived(facts) => ui::empty_state(
+            ui,
+            &icons::HISTORY,
+            &copy::archived_title(&text::workspace_title(&facts.name)),
+            copy::ARCHIVED_DETAIL,
+        )
+        .key("workspace-archived"),
+        Showing::Panes { panes, direction } => {
+            let dragged = dragged_workspace(cx);
+            let hover = app.screens.workspace.drop_hover;
+            let frame = match direction {
+                SplitDirection::Right => row(),
+                SplitDirection::Down => col(),
+            };
+            panes
+                .iter()
+                .fold(frame, |frame, shown| {
+                    let zones = dragged
+                        .as_deref()
+                        .filter(|name| *name != shown.facts.name)
+                        .map(|_| drop_zones::view(ui, shown, hover));
+                    let drawn = pane::view(app, cx, ui, shown, zones);
+                    frame.child(sized(drawn, shown, direction))
+                })
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .key("workspace-panes")
+        }
+    }
 }
 
-fn bar(app: &AppState, ui: &mut Ui) -> El {
-    let theme = ui.theme;
-    let layout = &workbench::active(app).layout;
-    let status = app.screens.workspace.workbench.status.as_deref().unwrap_or_default();
-    let bar = row()
-        .w_full()
-        .items_center()
-        .gap(space::MD)
-        .px(space::MD)
-        .py(space::XS)
-        .child(workbench::menu_button(app, ui))
-        .child(el().grow(1.0))
-        // What the last layout command did. A live region, so a screen
-        // reader says it without moving focus.
-        .child(
-            label(status, typography::SMALL, theme.text.faint)
-                .truncate()
-                .role("status")
-                .live_region(rune::LiveRegion::Polite)
-                .key("layout-status"),
-        );
-    let bar = match layout.side_leaf() {
-        Some(side) => {
-            let name = if side.collapsed { copy::EXPAND_SIDE } else { copy::COLLAPSE_SIDE };
-            bar.child(
-                ui::icon_toggle(ui, &icons::PANEL_RIGHT, name, !side.collapsed, workbench::send(Msg::ToggleSide))
-                    .key("toggle-side"),
-            )
-        }
-        None => bar,
+/// Side by side, the pane with focus is the wider one: it carries the whole
+/// workbench while the other shows a chat. Stacked panes share the height
+/// evenly.
+fn sized(drawn: El, pane: &Pane<'_>, direction: SplitDirection) -> El {
+    let share = match direction {
+        SplitDirection::Right if pane.split && pane.focused => size::PANE_FOCUS_SHARE,
+        SplitDirection::Right | SplitDirection::Down => 1.0,
     };
-    bar.border_sides([0.0, 0.0, size::BORDER, 0.0], theme.border.hairline.into())
-        .key("workspace-bar")
+    drawn.grow(share).min_w(0.0).min_h(0.0)
+}
+
+/// The workspace being dragged over the window, if one is.
+fn dragged_workspace(cx: &Cx<AppState>) -> Option<String> {
+    let drag = cx.active_app_drag()?;
+    let workspace = drag.payload().downcast_ref::<WorkspaceDrag>()?;
+    Some(workspace.name.clone())
 }

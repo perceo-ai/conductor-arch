@@ -1,9 +1,24 @@
-//! A workspace: its chats, diff, files and terminal, arranged by the
-//! workbench. The workbench and the terminal dock are built; the other
-//! panels are stand-ins until their work packages land (see
-//! `workbench::registry`).
+//! The workspace screen: one or two panes, each showing one workspace.
+//!
+//! This folder owns the panes themselves: which workspaces are on screen,
+//! which pane has focus, the bar across the top of each, and putting it all
+//! back after a restart or a switch of machine. What goes *inside* a pane
+//! (the workbench of chat, diff, files and terminal) belongs to other work
+//! packages and is drawn by `workbench/`, which arranges the panels; the
+//! terminal dock, in `terminal/`, is the first panel to be real.
+//!
+//! Other code opens workspaces through [`Msg`]: `Msg::OpenInSplit` for "open
+//! beside what is showing", and plain `update::Msg::Navigate` for "open here".
 
+mod chats;
+mod drop_zones;
+mod model;
+mod open_in;
+mod pane;
+pub mod panes;
+mod state;
 pub mod terminal;
+mod update;
 mod view;
 pub mod workbench;
 
@@ -19,17 +34,8 @@ use crate::screens::Screen;
 use crate::state::{AppState, Route};
 use crate::ui::Ui;
 
-/// What the workspace screen keeps between visits. One field per part of
-/// it.
-#[derive(Default)]
-pub struct State {
-    pub terminal: terminal::State,
-    pub workbench: workbench::State,
-    /// STAND-IN(WP-07 panes and navigation): whether this pane shows its
-    /// whole workbench or the chat column alone. WP-07 decides this per
-    /// pane, from which one has focus; until then there is one pane, full.
-    pub pane: workbench::Mode,
-}
+pub use state::{ChatSummary, Chats, DropZone, PaneMenu, Restore, State};
+pub use update::{Msg, update};
 
 pub struct Registration;
 
@@ -52,6 +58,7 @@ impl Screen for Registration {
     }
 
     fn on_enter(app: &mut AppState) {
+        update::enter(app);
         if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
             terminal::update(app, terminal::Msg::Show { workspace });
         }
@@ -59,7 +66,12 @@ impl Screen for Registration {
     }
 
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
+        update::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
+    }
+
+    fn on_inventory(app: &mut AppState) {
+        update::on_inventory(app);
         // The inventory may have just named the workspace on show, and with
         // it the repository whose default layout applies.
         if Self::handles(app.nav.current()) {
@@ -76,6 +88,7 @@ impl Screen for Registration {
     }
 
     fn on_resync(app: &mut AppState) {
+        chats::reload(app);
         terminal::on_resync(app);
         workbench::resync(app);
     }

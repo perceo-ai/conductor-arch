@@ -94,7 +94,7 @@ fn tab(frame: &Frame, ui: &Ui, panel: PanelId, selected: bool) -> El {
         .radius(radius::SM)
         .child(icon(registry::glyph(panel), size::ICON_SM).color(ink.into()))
         .child(label(title, style, ink));
-    let badge = frame.workspace.and_then(|facts| registry::badge(panel, facts));
+    let badge = registry::badge(panel, frame.pane.facts);
     let name = badge.as_deref().map_or_else(|| title.to_owned(), |badge| copy::tab_with_badge(title, badge));
     let face = match badge {
         Some(count) => face.child(label(&count, typography::MICRO, theme.text.faint).key(format!("badge-{}", panel.id()))),

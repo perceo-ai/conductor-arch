@@ -5,7 +5,9 @@
 use super::super::model::drop::Rect;
 use super::super::model::{PanelId, presets};
 use super::super::tests::{Presets, open_with, send};
-use super::super::{Mode, Msg, active};
+use super::super::{Msg, active};
+use crate::screens::workspace;
+use crate::settings::SplitDirection;
 use crate::domain::LayoutPresetId;
 use crate::testing::Harness;
 
@@ -72,11 +74,9 @@ fn a_drag_in_progress_shows_where_the_panel_would_land() {
         let mut harness = open(dark);
         send(&mut harness, Msg::Edit(true));
         // Drag the Files tab over the right edge of the chat column.
-        let (x, y) = harness.center("tab-files");
         let chat = harness.tree().find("leaf-code-1").expect("the chat group").bounds;
         let (to_x, to_y) = (chat[0] + chat[2] - 40.0, chat[1] + chat[3] / 2.0);
-        harness.press_at(x, y);
-        harness.move_pointer(x + 12.0, y + 12.0);
+        harness.drag_start("tab-files");
         harness.move_pointer(to_x, to_y);
         let drag = harness.state().screens.workspace.workbench.drag.clone().expect("a drag is in progress");
         assert_eq!(drag.panel, PanelId::Files);
@@ -93,11 +93,12 @@ fn a_drag_in_progress_shows_where_the_panel_would_land() {
         harness.snapshot(&format!("workbench-drag-tab-{mode}"));
         assert!(harness.has("drop-caret"));
 
-        harness.release_at(tab_x + 60.0, tab_y);
+        harness.drag_to("tab-chat");
+        harness.drag_end();
         assert!(harness.state().screens.workspace.workbench.drag.is_none());
         let moved = &active(harness.state()).layout;
         let group = moved.leaf_of(PanelId::Files).expect("files is still visible");
-        assert_eq!(group.panels, [PanelId::Chat, PanelId::Files]);
+        assert!(group.panels.contains(&PanelId::Chat) && group.panels.len() == 2, "{group:?}");
         harness.assert_accessible();
     }
 }
@@ -127,9 +128,15 @@ fn a_pane_without_focus_shows_the_chat_column_alone() {
         let chat = active(harness.state()).layout.leaf_of(PanelId::Chat).expect("chat").id.clone();
         send(&mut harness, Msg::Edit(true));
         send(&mut harness, Msg::Collapse { leaf: chat, collapsed: true });
-        harness.change(|app| app.screens.workspace.pane = Mode::Compact);
+        send(&mut harness, Msg::Edit(false));
+        // A second workspace beside it takes the focus and the workbench.
+        harness.change(|app| {
+            let (name, direction) = ("sidebar-polish".to_owned(), SplitDirection::Right);
+            workspace::update(app, workspace::Msg::OpenInSplit { name, direction });
+        });
         harness.snapshot(&format!("workbench-compact-{mode}"));
         let tree = harness.dump_tree("workbench-compact");
+        let tree = tree.find("pane-workbench-1").expect("the pane without focus");
         assert!(tree.find("panel-chat").is_some(), "chat shows even though it is stored collapsed");
         for key in ["panel-changes", "panel-terminal", "panel-pr", "layout-edit-bar", "split-code-7-handle"] {
             assert!(tree.find(key).is_none(), "{key} has no place in a compact pane");

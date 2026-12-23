@@ -25,7 +25,8 @@ pub fn crate_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Every `.rs` file under `src/`, except files that are tests throughout.
+/// Every `.rs` file under `src/`, except files that are tests throughout:
+/// a `tests.rs`, and the files of a `tests/` folder beside one.
 pub fn sources() -> Vec<Source> {
     let mut files = Vec::new();
     collect(&crate_root().join("src"), &mut files);
@@ -33,6 +34,7 @@ pub fn sources() -> Vec<Source> {
     files
         .into_iter()
         .filter(|path| path.file_name().is_none_or(|name| name != "tests.rs"))
+        .filter(|path| path.components().all(|part| part.as_os_str() != "tests"))
         .map(|path| {
             let text = fs::read_to_string(&path).unwrap();
             Source {

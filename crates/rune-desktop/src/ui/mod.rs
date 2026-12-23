@@ -6,6 +6,7 @@
 
 mod async_action;
 pub mod dialog;
+mod diff_stat;
 mod empty_state;
 mod file_icons;
 mod git_glyph;
@@ -18,11 +19,13 @@ pub mod prompt;
 mod resize;
 mod segmented;
 mod select;
+mod stage;
 mod status_pill;
 mod text;
 mod time;
 pub mod toast;
 mod toggle;
+pub mod workspace_menu;
 
 use rune::El;
 use rune_kit::{IconButton, IconButtonVariant, Kit};
@@ -30,6 +33,7 @@ use rune_kit::{IconButton, IconButtonVariant, Kit};
 use crate::theme::{Theme, typography};
 
 pub use async_action::{AsyncAction, AsyncRow};
+pub use diff_stat::diff_stat;
 pub use empty_state::{EmptyState, empty_state};
 pub use file_icons::{file_icon, folder_icon};
 pub use git_glyph::git_glyph;
@@ -38,6 +42,7 @@ pub use peek::{Peek, PeekCard};
 pub use resize::Split;
 pub use segmented::Segments;
 pub use select::{Select, SelectLook};
+pub use stage::{stage_color, stage_dot};
 pub use status_pill::{StatusTone, status_pill, status_pill_with};
 pub use text::label;
 pub use time::timestamp;

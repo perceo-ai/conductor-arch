@@ -29,7 +29,7 @@ pub fn view(frame: &Frame, app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, l
         group
     };
     let group = match leaf.active_panel() {
-        Some(panel) if !collapsed => group.child(body(app, cx, ui, panel, has_bar)),
+        Some(panel) if !collapsed => group.child(body(frame, app, cx, ui, panel, has_bar)),
         _ => group,
     };
     group.key(key(leaf))
@@ -37,13 +37,13 @@ pub fn view(frame: &Frame, app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, l
 
 /// The body of the panel showing. Only that one is drawn: a panel under
 /// another tab costs nothing.
-fn body(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, panel: PanelId, has_bar: bool) -> El {
+fn body(frame: &Frame, app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, panel: PanelId, has_bar: bool) -> El {
     let title = registry::title(panel);
     let body = col()
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(registry::body(panel, app, cx, ui))
+        .child(registry::body(panel, app, cx, ui, frame.pane))
         .label(title);
     // Under a tab bar it is that tab's panel; alone it is a region of its
     // own.
