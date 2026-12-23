@@ -1,11 +1,12 @@
 //! What the workbench remembers while the app runs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::model::drop::Rect;
 use super::model::{Drop, Layout, PanelId, Preset, presets};
 use crate::domain::{LayoutPresetId, WorkspaceFacts};
-use crate::state::AppState;
+use crate::daemon::DaemonError;
+use crate::state::{AppState, Deadline};
 
 /// An edit session: what the layout was when it began, to go back to.
 #[derive(Debug, Clone, PartialEq)]
@@ -61,8 +62,18 @@ pub struct State {
     /// as this window shows it.
     pub presets: Vec<Preset>,
     pub catalog: Catalog,
+    /// The wait before the saved presets are asked for again, after a read
+    /// the daemon was too slow or too far away to answer.
+    pub retry: Deadline,
+    /// How many such reads have missed in a row.
+    pub misses: u32,
+    /// The failure the person was last told of, so the same one is not said
+    /// on every visit. `None` once a read succeeds.
+    pub told: Option<DaemonError>,
     /// Each repository's default preset, once read; `None` when it has none.
     pub defaults: BTreeMap<String, Option<LayoutPresetId>>,
+    /// The repositories whose default is being read right now.
+    pub defaults_asked: BTreeSet<String>,
     pub edit: Option<Edit>,
     pub drag: Option<Drag>,
     pub saving: Saving,
@@ -78,7 +89,11 @@ impl Default for State {
         Self {
             presets: presets::builtins(),
             catalog: Catalog::default(),
+            retry: Deadline::default(),
+            misses: 0,
+            told: None,
             defaults: BTreeMap::new(),
+            defaults_asked: BTreeSet::new(),
             edit: None,
             drag: None,
             saving: Saving::default(),

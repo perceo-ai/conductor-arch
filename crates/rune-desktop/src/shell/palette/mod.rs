@@ -70,9 +70,18 @@ impl State {
 
 /// Open the palette with an empty query, or close it when it is open.
 pub fn toggle(app: &mut AppState, tx: &mut Tx) {
+    if app.shell.palette.open {
+        app.shell.palette.open = false;
+    } else {
+        open(app, tx);
+    }
+}
+
+/// Open the palette with an empty query and the caret in its field. Open
+/// already, it stays as it is.
+pub fn open(app: &mut AppState, tx: &mut Tx) {
     let palette = &mut app.shell.palette;
     if palette.open {
-        palette.open = false;
         return;
     }
     palette.query = TextEdit::default();

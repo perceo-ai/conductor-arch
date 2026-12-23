@@ -17,7 +17,7 @@ use crate::provider_adapters::claude_stream::assistant_tool_calls;
 use crate::provider_events::{ProviderEventKind, ProviderEventPhase, ProviderEventRecord};
 use crate::provider_projection::{
     drop_echoed_user_messages, provider_chat_projection_from_records,
-    provider_projection_canonical_id, provider_projection_item_is_relevant_chat_event,
+    provider_projection_canonical_id, provider_projection_item_is_relevant_transcript_event,
     ProjectionRenderClass, ProviderProjectionItem, ProviderProjectionStatus,
 };
 
@@ -167,7 +167,7 @@ pub fn build_chat_transcript(
     // from 2,469 ms to 517 ms for one 8,021-event thread).
     let items = drop_echoed_user_messages(provider_chat_projection_from_records(records))
         .into_iter()
-        .filter(provider_projection_item_is_relevant_chat_event)
+        .filter(provider_projection_item_is_relevant_transcript_event)
         .collect::<Vec<_>>();
     let ids = items
         .iter()

@@ -4,7 +4,6 @@ pub mod inventory;
 pub mod nav;
 pub mod resource;
 
-use rune::TextEdit;
 use rune_kit::shell::PaneState;
 
 use crate::commands::CommandId;
@@ -44,7 +43,6 @@ pub struct InventorySync {
 /// State of the window frame itself.
 pub struct ShellState {
     pub sidebar: PaneState,
-    pub filter: TextEdit,
     /// A problem to show at the foot of the sidebar, written for people.
     pub notice: Option<String>,
     /// What the sidebar keeps of its own (WP-06).
@@ -110,7 +108,6 @@ impl AppState {
                 } else {
                     sidebar.collapsed()
                 },
-                filter: TextEdit::new(""),
                 notice: strings::prefs::load_problem(&loaded.report),
                 sidebar_state: crate::shell::sidebar::State::default(),
                 palette: palette::State::default(),

@@ -76,6 +76,9 @@ pub struct WorkspaceStatusColors {
     pub blocked: Rgba,
     /// An agent session or run script is active.
     pub running: Rgba,
+    /// The spinner on a workspace's row while an agent or a script is at
+    /// work in it.
+    pub working: Rgba,
     /// A pull request is open.
     pub review: Rgba,
     /// There are uncommitted changes.
@@ -94,6 +97,7 @@ impl WorkspaceStatusColors {
         Self {
             blocked: status.warning,
             running: status.success,
+            working: status.warning,
             review: git.running,
             changes: git.no_pull_request,
             idle: text.label,

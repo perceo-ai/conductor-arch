@@ -25,8 +25,6 @@ pub enum Msg {
     /// Fold or unfold a sidebar section, by its key.
     ToggleSection(String),
     TogglePin(String),
-    /// Empty the sidebar filter.
-    ClearFilter,
     /// Re-read the inventory from the daemon.
     Refresh,
     /// The event stream is open.
@@ -74,7 +72,6 @@ pub fn update(state: &mut AppState, msg: Msg) {
             save_prefs(state);
         }
         Msg::TogglePin(workspace) => toggle_pin(state, &workspace),
-        Msg::ClearFilter => state.shell.filter = rune::TextEdit::new(""),
         Msg::Refresh => refresh(state),
         Msg::Connected => connected(state),
         Msg::Disconnected(reason) => state.connection = Connection::Lost(reason),
