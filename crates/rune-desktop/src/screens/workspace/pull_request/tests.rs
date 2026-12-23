@@ -84,7 +84,7 @@ impl Bench {
             chats: vec![chat(11, "shell"), chat(12, "claude"), chat(13, "codex")],
         }));
         let heard = Arc::clone(&said);
-        daemon.respond(move |request| Some(answer(request, &heard.lock().unwrap())));
+        daemon.respond(move |request| answer(request, &heard.lock().unwrap()));
         Self { daemon, said }
     }
 
@@ -149,8 +149,9 @@ impl Bench {
     }
 }
 
-fn answer(request: &ArchcarRequest, said: &Said) -> ArchcarResponse {
-    match request {
+/// `None` leaves the request to the fake daemon's own inventory.
+fn answer(request: &ArchcarRequest, said: &Said) -> Option<ArchcarResponse> {
+    Some(match request {
         ArchcarRequest::GetChecksSummary { workspace } => ArchcarResponse::ChecksSummary {
             workspace: workspace.clone(),
             summary: said.summary.clone(),
@@ -190,8 +191,11 @@ fn answer(request: &ArchcarRequest, said: &Said) -> ArchcarResponse {
             prompt: PROMPT.to_owned(),
             visible_input: "Shown in chat".to_owned(),
         },
-        _ => ArchcarResponse::Ack,
-    }
+        ArchcarRequest::EnsureChatThreadSession { .. }
+        | ArchcarRequest::QueueChatInput { .. }
+        | ArchcarRequest::RefreshPullRequest { .. } => ArchcarResponse::Ack,
+        _ => return None,
+    })
 }
 
 /// Every state of the action table, as the daemon would report it.
@@ -205,23 +209,26 @@ fn states() -> Vec<(&'static str, Bench)> {
             "no-pull-request",
             Bench::new()
                 .saying(|said| {
-                    said.summary.source_branch_ahead = 2;
-                    said.summary.branch_ahead = Some(0);
+                    said.summary.changed_files = 3;
                     said.configured = vec![ArchcarConfiguredCheck {
                         key: "test".to_owned(),
                         label: "Unit tests".to_owned(),
                         command: "make test".to_owned(),
                     }];
-                }),
-        ),
-        (
-            "uncommitted",
-            Bench::new()
-                .saying(|said| said.summary.changed_files = 3)
+                })
                 .record(|workspace| {
                     workspace.changed_files = 3;
                     workspace.diff_additions = 40;
                     workspace.diff_deletions = 2;
+                }),
+        ),
+        (
+            "uncommitted",
+            open("passing", counts(12, 0, 0))
+                .saying(|said| said.summary.changed_files = 1)
+                .record(|workspace| {
+                    workspace.changed_files = 1;
+                    workspace.diff_additions = 6;
                 }),
         ),
         (
@@ -450,7 +457,7 @@ fn a_git_change_reads_the_summary_for_the_workspace_on_screen_only() {
         workspace: "daemon-logs".to_owned(),
     });
     assert_eq!(summaries(&bench), before);
-    bench.say(|said| said.summary.changed_files = 2);
+    bench.say(|said| said.summary.branch_ahead = Some(2));
     harness.emit(ArchcarEvent::WorkspaceGitChanged {
         workspace: WORKSPACE.to_owned(),
     });
