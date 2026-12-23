@@ -104,6 +104,8 @@ if [[ "$os" == macos ]]; then
     if [[ -n "${APPLE_NOTARY_PROFILE:-}" ]]; then
       arguments+=(--notarize)
     fi
+  else
+    arguments+=(--sign-identity -)
   fi
 fi
 

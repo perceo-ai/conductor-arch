@@ -14,8 +14,9 @@
 #   MACOS_APPLE_APP_SPECIFIC_PASSWORD its app-specific password
 #   MACOS_APPLE_TEAM_ID               the team
 #
-# Writes APPLE_SIGN_IDENTITY and APPLE_NOTARY_PROFILE to $GITHUB_ENV for the
-# steps after it (scripts/rune-package.sh reads both).
+# Its step outputs, `identity` and `notary_profile`, are what
+# scripts/rune-package.sh reads as APPLE_SIGN_IDENTITY and
+# APPLE_NOTARY_PROFILE.
 set -euo pipefail
 
 : "${MACOS_CERT_P12_BASE64:?signing needs the MACOS_CERT_P12_BASE64 secret}"
@@ -23,7 +24,7 @@ set -euo pipefail
 : "${MACOS_APPLE_ID:?notarizing needs the APPLE_ID secret}"
 : "${MACOS_APPLE_APP_SPECIFIC_PASSWORD:?notarizing needs the APPLE_APP_SPECIFIC_PASSWORD secret}"
 : "${MACOS_APPLE_TEAM_ID:?notarizing needs the APPLE_TEAM_ID secret}"
-: "${RUNNER_TEMP:?run this in a GitHub Actions step}" "${GITHUB_ENV:?}"
+: "${RUNNER_TEMP:?run this in a GitHub Actions step}" "${GITHUB_OUTPUT:?}"
 
 keychain="$RUNNER_TEMP/rune-signing.keychain-db"
 certificate="$RUNNER_TEMP/rune-signing.p12"
@@ -59,7 +60,7 @@ xcrun notarytool store-credentials "$profile" --apple-id "$MACOS_APPLE_ID" \
   --team-id "$MACOS_APPLE_TEAM_ID" --password "$MACOS_APPLE_APP_SPECIFIC_PASSWORD" >/dev/null
 
 {
-  echo "APPLE_SIGN_IDENTITY=$identity"
-  echo "APPLE_NOTARY_PROFILE=$profile"
-} >>"$GITHUB_ENV"
+  echo "identity=$identity"
+  echo "notary_profile=$profile"
+} >>"$GITHUB_OUTPUT"
 echo "ready to sign as: $identity"

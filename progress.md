@@ -1,5 +1,29 @@
 # Progress
 
+## Rune App Updater, Packaging and Signing, WP-29 (2026-12-22)
+
+- WP-29 of the Rune rewrite. The Rune app updates itself from a signed
+  feed: a check 10 seconds after launch and every 6 hours, a background
+  download, and a "Restart to update" toast that only goes up when no agent
+  or run script is live. Closing it is "not now" for that version.
+  Settings > Advanced shows the state and is the way back to it.
+- An update is installed only if its feed entry is signed with the release
+  key compiled into the app, the feed's sequence has not gone down, the
+  download matches its digest and, on macOS, the app is signed by
+  Archductor's team. A refusal says which of those it was.
+- Packaging is `rune bundle` through `scripts/rune-package.sh`: a signed,
+  notarized app, zip and dmg on macOS; an AppImage and a deb on Linux; a
+  zip and a setup program on Windows, with the daemon and CLI inside.
+- `Rune Desktop Release` builds, signs and packages all three and signs the
+  feed. It is started by hand and attaches to a release only when asked to;
+  a `v*` tag still publishes the Electron app until the switch-over.
+- `Rune Update Proof` runs the real app through an N to N+1 update on each
+  system against a feed served on the runner with a throwaway key.
+- Not done: the Electron app does not hand off to the Rune app by itself
+  (the manual step is written down); no rpm; Linux gives a new version only
+  5 seconds to draw before rolling back. The CLI and the Electron app are
+  unchanged. Details and open decisions: `docs/rune/UPDATES.md`.
+
 ## Rune Chat Rows and Cards, WP-10 (2026-12-22)
 
 - WP-10 of the Rune rewrite, in `crates/rune-desktop` only. The chat
@@ -238,10 +262,8 @@
 - `rune-update` really installs and relaunches on macOS: a Rune window app
   signed with the Developer ID updated itself from 0.0.1 to 0.0.2 from an
   Ed25519-signed feed, and refused a wrong key, a tampered payload and another
-  team's bundle. Re-run with `scripts/rune-update-spike.sh`.
-- Linux is only proven at the level of `rune-update`'s own install suites
-  (native arm64); Windows is untested. Notarized builds, the Electron hand-off
-  and the real app's wiring are wave 3. Details: `docs/rune/PARITY.md`, WP-29.
+  team's bundle. The spike's script and example app are gone; the real app
+  and `scripts/rune-update-proof.sh` replaced them (see the WP-29 entry).
 
 ## Attention And Achievements Load Time (2026-12-22)
 

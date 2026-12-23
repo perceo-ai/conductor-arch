@@ -2,13 +2,21 @@ name: Rune packaging setup
 description: >
   What a job needs before it can package the Rune desktop app: both Rust
   toolchains, the system libraries, appimagetool on Linux, and the two Rune
-  tools at the app's pinned revision (scripts/rune-tools.sh). Sets RUNE_TOOLS
-  and, on Linux, APPIMAGETOOL for the steps after it.
+  tools at the app's pinned revision (scripts/rune-tools.sh). Its outputs are
+  the paths the packaging scripts read as RUNE_TOOLS and APPIMAGETOOL.
 
 inputs:
   cache-key:
     description: Names this job's build cache, so debug and release builds do not share one.
     required: true
+
+outputs:
+  tools:
+    description: The folder holding the Rune tools, for RUNE_TOOLS.
+    value: ${{ steps.tools.outputs.path }}
+  appimagetool:
+    description: Path to appimagetool on Linux, for APPIMAGETOOL. Empty elsewhere.
+    value: ${{ steps.appimagetool.outputs.path }}
 
 runs:
   using: composite
@@ -26,6 +34,7 @@ runs:
           xvfb xauth libxkbcommon-x11-0 libxcb1 libx11-xcb1
 
     - name: Install appimagetool
+      id: appimagetool
       if: runner.os == 'Linux'
       shell: bash
       env:
@@ -37,7 +46,7 @@ runs:
         curl -fsSL --retry 3 -o "$tool" "$TOOL_URL"
         echo "$TOOL_SHA256  $tool" | sha256sum --check --quiet
         chmod +x "$tool"
-        echo "APPIMAGETOOL=$tool" >> "$GITHUB_ENV"
+        echo "path=$tool" >> "$GITHUB_OUTPUT"
 
     # Two workspaces, two pinned toolchains: the repository's, for the
     # background service and the command line tool, and the app's own.
@@ -62,8 +71,9 @@ runs:
           ${{ runner.os }}-rune-packaging-${{ inputs.cache-key }}-
 
     - name: Install the Rune tools
+      id: tools
       shell: bash
       run: |
         set -euo pipefail
         scripts/rune-tools.sh "$PWD/rune-tools"
-        echo "RUNE_TOOLS=$PWD/rune-tools" >> "$GITHUB_ENV"
+        echo "path=$PWD/rune-tools" >> "$GITHUB_OUTPUT"

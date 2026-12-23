@@ -51,7 +51,9 @@ case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*) os=windows exe=".exe" payload="$slug-windows-x86_64.zip" ;;
   *) echo "unsupported system: $(uname -s)" >&2; exit 2 ;;
 esac
-cases="${PROOF_CASES:-wrong-key tampered-payload $([[ $os == macos ]] && echo wrong-team) install older}"
+team_case=""
+if [[ "$os" == macos ]]; then team_case="wrong-team"; fi
+cases="${PROOF_CASES:-wrong-key tampered-payload $team_case install older}"
 if [[ "$os" == macos && -z "${APPLE_SIGN_IDENTITY:-}" ]]; then
   echo "macOS needs APPLE_SIGN_IDENTITY: the app refuses updates from any other team" >&2
   exit 2

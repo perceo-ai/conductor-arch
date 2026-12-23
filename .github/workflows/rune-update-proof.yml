@@ -52,12 +52,14 @@ jobs:
           persist-credentials: false
 
       - name: Packaging setup
+        id: setup
         uses: ./.github/actions/rune-packaging-setup
         with:
           cache-key: proof
 
       # Only this step sees the signing secrets.
       - name: Signing setup (macOS)
+        id: signing
         if: runner.os == 'macOS'
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
@@ -69,6 +71,10 @@ jobs:
 
       - name: Prove the update
         env:
+          RUNE_TOOLS: ${{ steps.setup.outputs.tools }}
+          APPIMAGETOOL: ${{ steps.setup.outputs.appimagetool }}
+          APPLE_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+          APPLE_NOTARY_PROFILE: ${{ steps.signing.outputs.notary_profile }}
           PROOF_WORK: ${{ runner.temp }}/rune-update-proof
         run: |
           set -euo pipefail

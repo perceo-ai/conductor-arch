@@ -97,6 +97,7 @@ jobs:
           persist-credentials: false
 
       - name: Packaging setup
+        id: setup
         uses: ./.github/actions/rune-packaging-setup
         with:
           cache-key: release
@@ -111,6 +112,7 @@ jobs:
       # After the builds, so the signing secrets are never in the environment
       # of a build script.
       - name: Signing setup (macOS)
+        id: signing
         if: runner.os == 'macOS'
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
@@ -122,6 +124,10 @@ jobs:
 
       - name: Package
         env:
+          RUNE_TOOLS: ${{ steps.setup.outputs.tools }}
+          APPIMAGETOOL: ${{ steps.setup.outputs.appimagetool }}
+          APPLE_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+          APPLE_NOTARY_PROFILE: ${{ steps.signing.outputs.notary_profile }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
@@ -183,6 +189,7 @@ jobs:
           persist-credentials: false
 
       - name: Packaging setup
+        id: setup
         uses: ./.github/actions/rune-packaging-setup
         with:
           cache-key: feed
@@ -208,6 +215,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
           REPOSITORY: ${{ github.repository }}
+          RUNE_TOOLS: ${{ steps.setup.outputs.tools }}
         run: |
           set -euo pipefail
           : "${RUNE_UPDATE_SIGNING_KEY:?the RUNE_UPDATE_SIGNING_KEY secret is not set}"
