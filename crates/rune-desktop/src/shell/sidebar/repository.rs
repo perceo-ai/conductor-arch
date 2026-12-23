@@ -8,10 +8,10 @@
 
 use std::collections::BTreeSet;
 
-use rune::{El, Tx, col, row};
-use rune_kit::shell::SidebarHeader;
+use rune::{El, row};
 
 use super::handoff::{self, Handoff};
+use super::heading::{self, Heading, Level};
 use super::model::RepositoryGroup;
 use super::{menus, peeks, rows};
 use crate::state::AppState;
@@ -20,7 +20,6 @@ use crate::strings::{sidebar_menus, sidebar_peeks};
 use crate::theme::space;
 use crate::ui::menu::{Menu, context};
 use crate::ui::{self, PeekCard, Ui, icons};
-use crate::update::{Msg, update};
 
 /// The key of a repository's group, as saved in `collapsed_sections`.
 pub fn key(repository: &str) -> String {
@@ -41,41 +40,30 @@ pub fn section(
     let key = key(&group.name);
     let folded = collapsed.contains(&key);
     let heading = heading(app, ui, group, &key, folded);
-    let section = col()
-        .role("group")
-        .label(group.name.clone())
-        .w_full()
-        .gap(space::HAIR)
-        .motion(ui.kit.motion.disclosure)
-        .child(heading.sticky_top(0.0));
-    let section = if folded {
-        section
+    let rows = if folded {
+        Vec::new()
     } else {
-        group.rows.iter().fold(section, |section, workspace| {
-            section.child(rows::workspace(app, ui, workspace))
-        })
+        group
+            .rows
+            .iter()
+            .map(|workspace| rows::workspace(app, ui, workspace))
+            .collect()
     };
-    section.key(key)
+    heading::group(ui, &group.name, Level::Repository, heading, rows).key(key)
 }
 
 fn heading(app: &AppState, ui: &mut Ui, group: &RepositoryGroup, key: &str, folded: bool) -> El {
-    let toggled = key.to_owned();
-    let header = SidebarHeader::new(group.name.clone())
-        .count(group.rows.len())
-        .collapsed(folded)
-        .on_toggle(move |state: &mut AppState, _: &mut Tx| {
-            update(state, Msg::ToggleSection(toggled.clone()));
-        });
+    let header = Heading::new(&group.name, Level::Repository).folds(key, folded);
     // A workspace whose repository the daemon no longer lists is still
     // shown, but there is nothing to do to the repository itself.
     if !group.listed {
-        return header.build(&ui.kit).key(format!("{key}-heading"));
+        return header.build(ui).key(format!("{key}-heading"));
     }
     let header = header.action(actions(app, ui, group, key, folded));
     let heading_key = format!("{key}-heading");
     let (name, section) = (group.name.clone(), key.to_owned());
     let built = context(
-        header.build(&ui.kit),
+        header.build(ui),
         &format!("{key}-menu-button"),
         sidebar_menus::REPOSITORY_MENU,
         move |app| menus::repository(app, &name, &section, folded),

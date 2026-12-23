@@ -156,6 +156,11 @@ pub const OVERLINE: TextStyle = TextStyle {
     uppercase: true,
     ..sans(11.0, Weight::Semibold)
 };
+/// The sidebar's list, largest first: a section heading ("Workspaces"),
+/// a repository's heading under it, and a row, which is set in the kit's
+/// body style ([`BODY`]'s size, regular weight).
+pub const SIDEBAR_SECTION: TextStyle = sans(BASE_SIZE, Weight::Semibold);
+pub const SIDEBAR_REPOSITORY: TextStyle = sans(11.0, Weight::Semibold);
 /// The smallest legible text: keyboard hints.
 pub const MICRO: TextStyle = sans(10.0, Weight::Medium);
 /// Code blocks, diffs and the editor.
@@ -170,7 +175,7 @@ pub const TERMINAL: TextStyle = TextStyle {
 };
 
 /// Every named style, for the token sheet and the tests.
-pub const ALL: [(&str, TextStyle); 14] = [
+pub const ALL: [(&str, TextStyle); 16] = [
     ("DISPLAY", DISPLAY),
     ("TITLE", TITLE),
     ("HEADING", HEADING),
@@ -181,6 +186,8 @@ pub const ALL: [(&str, TextStyle); 14] = [
     ("CAPTION", CAPTION),
     ("CAPTION_STRONG", CAPTION_STRONG),
     ("OVERLINE", OVERLINE),
+    ("SIDEBAR_SECTION", SIDEBAR_SECTION),
+    ("SIDEBAR_REPOSITORY", SIDEBAR_REPOSITORY),
     ("MICRO", MICRO),
     ("CODE", CODE),
     ("CODE_SMALL", CODE_SMALL),

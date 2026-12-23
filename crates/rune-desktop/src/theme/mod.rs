@@ -35,7 +35,7 @@ pub use palette::{
     Palette, Shadow, ShadowLayer, Shadows, StatusColors, Surfaces, SyntaxColors, TextColors,
     TierHues, Tint, Tints,
 };
-pub use scale::{Density, DensityScale, radius, size, space, timing};
+pub use scale::{Density, DensityScale, radius, sidebar, size, space, timing};
 pub use typography::{Family, TextStyle, TypeScale, Weight};
 
 /// Dark or light, after "follow the system" has been resolved.

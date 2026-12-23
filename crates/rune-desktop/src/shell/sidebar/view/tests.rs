@@ -8,7 +8,7 @@ use crate::state::Route;
 use crate::strings::sidebar_peeks as peek_copy;
 use crate::strings::{shell as shell_copy, sidebar as copy};
 use crate::testing::{FakeDaemon, Harness, fixtures};
-use crate::theme::size;
+use crate::theme::{sidebar as room, size, typography};
 use crate::update::Msg;
 
 /// Run `scene` in the dark and in the light, and keep a picture of each as
@@ -235,4 +235,71 @@ fn the_grip_is_named_and_the_width_stays_within_the_one_pair_of_limits() {
         (narrowest - size::SIDEBAR_MIN).abs() < f32::EPSILON,
         "and at the other: {narrowest}"
     );
+}
+
+#[test]
+fn headings_stand_in_levels_a_section_over_a_repository_over_its_rows() {
+    let harness = Harness::new();
+    // Type: a section is set larger than a repository.
+    let title = |heading: &str| {
+        harness
+            .rect_in(heading, "heading-title")
+            .unwrap_or_else(|| panic!("{heading} has no title"))
+    };
+    let section = title("workspaces-heading");
+    let repository = title("repository-conductor-heading");
+    assert!(
+        section[3] > repository[3],
+        "a section's line is {} tall, a repository's {}",
+        section[3],
+        repository[3]
+    );
+    assert!(typography::SIDEBAR_SECTION.size > typography::SIDEBAR_REPOSITORY.size);
+    assert!(
+        (title("archductors-heading")[3] - section[3]).abs() < 0.01,
+        "both sections are set alike"
+    );
+
+    // Room: a section stands clear of what is above it and close to what
+    // it heads.
+    let bottom = |key: &str| {
+        let [_, top, _, height] = harness.rect(key).unwrap();
+        top + height
+    };
+    let top = |key: &str| harness.rect(key).unwrap()[1];
+    let above = top("workspaces-heading") - bottom("archductors");
+    let below = top("repository-conductor-heading") - bottom("workspaces-heading");
+    assert!(
+        (above - room::SECTION_ABOVE).abs() < 0.01,
+        "{above} above a section"
+    );
+    assert!(above > below, "{above} above a section, {below} under it");
+    let between = top("repository-storefront-heading") - bottom("repository-conductor");
+    assert!(
+        (between - room::REPOSITORY_ABOVE).abs() < 0.01 && between < above,
+        "{between} above a repository, {above} above a section"
+    );
+}
+
+#[test]
+fn headings_carry_no_count() {
+    let harness = Harness::new();
+    assert!(!harness.has("count"), "{:?}", harness.keys());
+    let tree = harness.tree();
+    for key in [
+        "archductors-heading",
+        "workspaces-heading",
+        "repository-conductor-heading",
+        "repository-storefront-heading",
+    ] {
+        let heading = tree.find(key).unwrap_or_else(|| panic!("{key} missing"));
+        assert!(
+            heading
+                .description
+                .as_deref()
+                .unwrap_or_default()
+                .is_empty(),
+            "{heading:?}"
+        );
+    }
 }
