@@ -57,7 +57,7 @@ impl Saved {
             && custom.is_empty()
             && Rgba::from_hex(&accent_color).is_some()
         {
-            *custom = accent_color.clone();
+            custom.clone_from(&accent_color);
         }
         Self {
             mode: ModePreference::from_name(&shown(source.read(&table::THEME))).unwrap_or_default(),
