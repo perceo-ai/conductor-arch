@@ -174,7 +174,7 @@ fn opening_the_app_on_an_idle_chat_is_silent() {
     let mut app = open(&chat);
     app.dispatch(ShellMsg::Resync);
     app.settle();
-    assert!(calls(&app).is_empty());
+    assert_eq!(calls(&app), []);
 }
 
 #[test]
