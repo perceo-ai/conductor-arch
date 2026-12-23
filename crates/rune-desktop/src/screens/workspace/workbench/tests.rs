@@ -7,7 +7,7 @@ use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use archductor_core::layout_presets::LayoutPreset as Record;
 use rune::{Key, Mods};
 
-use super::model::{Layout, Node, PanelId, Preset, presets, wire};
+use super::model::{Layout, Leaf, Node, PanelId, Preset, presets, wire};
 use super::{Msg, active, update};
 use crate::daemon::fake::FakeDaemon;
 use crate::domain::{LayoutPresetId, WorkspaceId};
@@ -297,7 +297,7 @@ fn a_panel_is_hidden_from_its_tab_and_restored_from_the_layout_menu() {
     assert_eq!(show.name.as_deref(), Some(copy::show(copy::FILES).as_str()));
     harness.click("layout-menu-show-files");
     let restored = layout(&harness);
-    assert_eq!(restored.leaf_of(PanelId::Files).and_then(|leaf| leaf.active_panel()), Some(PanelId::Files));
+    assert_eq!(restored.leaf_of(PanelId::Files).and_then(Leaf::active_panel), Some(PanelId::Files));
     assert!(harness.tree().find("tab-files").is_some_and(|tab| tab.has_state("selected")));
     assert!(harness.has("panel-files"));
     assert_eq!(status(&harness), Some(copy::shown(copy::FILES)));
@@ -314,16 +314,16 @@ fn tabs_switch_by_click_and_by_arrow_key_without_touching_the_preset() {
     assert_eq!(badge.name.as_deref(), Some("4"));
 
     harness.click("tab-summary");
-    assert_eq!(layout(&harness).leaf_of(PanelId::Summary).and_then(|leaf| leaf.active_panel()), Some(PanelId::Summary));
+    assert_eq!(layout(&harness).leaf_of(PanelId::Summary).and_then(Leaf::active_panel), Some(PanelId::Summary));
     assert!(harness.has("panel-summary") && !harness.has("panel-changes"), "only the showing panel is drawn");
     press(&mut harness, Key::Right);
-    assert_eq!(layout(&harness).leaf_of(PanelId::Files).and_then(|leaf| leaf.active_panel()), Some(PanelId::Files));
+    assert_eq!(layout(&harness).leaf_of(PanelId::Files).and_then(Leaf::active_panel), Some(PanelId::Files));
     assert_eq!(harness.focused().as_deref(), Some("tab-files"));
 
     send(&mut harness, Msg::Cycle { forward: true });
     send(&mut harness, Msg::Cycle { forward: false });
     assert_eq!(active_id(&harness), presets::CODE, "showing a tab is not an edit");
-    assert!(presets.saved().is_empty());
+    assert_eq!(presets.saved(), Vec::new());
 }
 
 #[test]
@@ -365,7 +365,7 @@ fn saving_renaming_and_deleting_a_preset_go_through_the_daemon() {
     press(&mut harness, Key::Enter);
     let copy_name = copy::copy_of(copy::PRESET_CODE);
     assert_eq!(active(harness.state()).name, copy_name);
-    assert_eq!(presets.saved().iter().map(|record| record.name.clone()).collect::<Vec<_>>(), [copy_name.clone()]);
+    assert_eq!(presets.saved().iter().map(|record| record.name.clone()).collect::<Vec<_>>(), std::slice::from_ref(&copy_name));
     let id = active_id(&harness);
     assert!(id.starts_with("custom-"), "{id}");
 
@@ -383,7 +383,7 @@ fn saving_renaming_and_deleting_a_preset_go_through_the_daemon() {
     let dialog = tree.walk().find(|node| node.role == "alertdialog" || node.role == "alert-dialog" || node.role == "dialog").expect("a confirmation");
     assert_eq!(dialog.name.as_deref(), Some(copy::delete_title("Pairing").as_str()));
     harness.click("prompt-confirm");
-    assert!(presets.saved().is_empty());
+    assert_eq!(presets.saved(), Vec::new());
     assert_eq!(active_id(&harness), presets::CODE, "back to Code");
     assert_eq!(status(&harness), Some(copy::deleted("Pairing")));
 }

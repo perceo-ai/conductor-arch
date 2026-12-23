@@ -1,7 +1,7 @@
 //! Every change to the workbench, in one `match`.
 
 use super::model::drop::{self, LeafRect};
-use super::model::{Layout, Move, PanelId, Preset, presets};
+use super::model::{Layout, Leaf, Move, PanelId, Preset, presets};
 use super::state::{self, Drag, Edit, Target};
 use super::{registry, seams, sync};
 use crate::domain::LayoutPresetId;
@@ -374,7 +374,7 @@ fn cycle(app: &mut AppState, forward: bool) {
         .leaves()
         .into_iter()
         .find(|leaf| !leaf.collapsed)
-        .and_then(|leaf| leaf.active_panel());
+        .and_then(Leaf::active_panel);
     let at = current
         .and_then(|current| panels.iter().position(|panel| *panel == current))
         .unwrap_or(0);

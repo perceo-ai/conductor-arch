@@ -106,14 +106,14 @@ pub fn resolve(leaves: &[LeafRect], x: f32, y: f32) -> Option<Drop> {
     let outside_x = hit.rect.w >= MIN_SPLIT_AXIS && near_x < EDGE_FRACTION;
     let outside_y = body_height >= MIN_SPLIT_AXIS && near_y < EDGE_FRACTION;
     let half = 0.5;
-    Some(drop(match (outside_x, outside_y) {
-        (false, false) => Place::Tab(hit.tabs.len()),
-        (true, false) => Place::Edge(if across < half { Edge::Left } else { Edge::Right }),
-        (false, true) => Place::Edge(if down < half { Edge::Top } else { Edge::Bottom }),
-        (true, true) if near_x <= near_y => {
-            Place::Edge(if across < half { Edge::Left } else { Edge::Right })
-        }
-        (true, true) => Place::Edge(if down < half { Edge::Top } else { Edge::Bottom }),
+    // In a corner, the nearer edge wins.
+    let sideways = outside_x && (!outside_y || near_x <= near_y);
+    Some(drop(if sideways {
+        Place::Edge(if across < half { Edge::Left } else { Edge::Right })
+    } else if outside_y {
+        Place::Edge(if down < half { Edge::Top } else { Edge::Bottom })
+    } else {
+        Place::Tab(hit.tabs.len())
     }))
 }
 

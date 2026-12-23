@@ -6,7 +6,7 @@ use super::limits::MIN_RATIO;
 use super::ops::Move;
 use super::presets::{self, Preset};
 use super::sizing::{self, Share};
-use super::tree::{Direction, Display, Layout, Node};
+use super::tree::{Direction, Display, Layout, Leaf, Node};
 use super::wire;
 use super::{Drop, Edge, PanelId, Place};
 
@@ -40,17 +40,18 @@ fn problems(layout: &Layout) -> Vec<String> {
     if leaves.iter().all(|leaf| leaf.collapsed) {
         found.push("no leaf is open".to_owned());
     }
-    fn ratios(node: &Node, found: &mut Vec<String>) {
-        if let Node::Split(split) = node {
-            if !(MIN_RATIO..=1.0 - MIN_RATIO).contains(&split.ratio) {
-                found.push(format!("split {} has ratio {}", split.id, split.ratio));
-            }
-            ratios(&split.first, found);
-            ratios(&split.second, found);
-        }
-    }
     ratios(&layout.root, &mut found);
     found
+}
+
+fn ratios(node: &Node, found: &mut Vec<String>) {
+    if let Node::Split(split) = node {
+        if !(MIN_RATIO..=1.0 - MIN_RATIO).contains(&split.ratio) {
+            found.push(format!("split {} has ratio {}", split.id, split.ratio));
+        }
+        ratios(&split.first, found);
+        ratios(&split.second, found);
+    }
 }
 
 fn assert_valid(layout: &Layout, after: &str) {
@@ -86,7 +87,7 @@ fn the_built_in_layouts_are_valid_and_stable() {
     assert_eq!(presets::builtins(), builtins, "the same tree every time, ids included");
     let code = code();
     assert_eq!(code.visible().len(), 7);
-    assert_eq!(code.leaf_of(PanelId::Changes).and_then(|leaf| leaf.active_panel()), Some(PanelId::Changes));
+    assert_eq!(code.leaf_of(PanelId::Changes).and_then(Leaf::active_panel), Some(PanelId::Changes));
     assert_eq!(code.leaf_of(PanelId::Pr).map(|leaf| leaf.display), Some(Display::Compact));
 }
 
@@ -145,10 +146,10 @@ fn showing_a_panel_joins_the_fullest_tab_group_and_leaves_its_tab_alone() {
 fn activating_selects_the_tab_shows_a_hidden_panel_and_opens_its_leaf() {
     let mut layout = code();
     assert!(layout.activate_panel(PanelId::Files));
-    assert_eq!(layout.leaf_of(PanelId::Files).and_then(|leaf| leaf.active_panel()), Some(PanelId::Files));
+    assert_eq!(layout.leaf_of(PanelId::Files).and_then(Leaf::active_panel), Some(PanelId::Files));
     assert!(!layout.activate_panel(PanelId::Files), "already showing");
     assert!(layout.activate_panel(PanelId::Processes), "a hidden panel is shown");
-    assert_eq!(layout.leaf_of(PanelId::Processes).and_then(|leaf| leaf.active_panel()), Some(PanelId::Processes));
+    assert_eq!(layout.leaf_of(PanelId::Processes).and_then(Leaf::active_panel), Some(PanelId::Processes));
     let terminal = leaf_of(&layout, PanelId::Terminal);
     layout.set_collapsed(&terminal, true);
     assert!(layout.activate_panel(PanelId::Terminal));

@@ -96,7 +96,7 @@ pub fn read(json: &str) -> Loaded {
         return fallback();
     }
     let mut seen = Vec::new();
-    let Some(Some(root)) = node_from(wire.root, &mut seen) else {
+    let Some(Kept::Node(root)) = node_from(wire.root, &mut seen) else {
         return fallback();
     };
     let mut layout = Layout { root };
@@ -108,8 +108,15 @@ pub fn read(json: &str) -> Loaded {
     }
 }
 
-/// `None` for a malformed node, `Some(None)` for one with nothing left in it.
-fn node_from(wire: WireNode, seen: &mut Vec<PanelId>) -> Option<Option<Node>> {
+/// What reading a well-formed node leaves.
+enum Kept {
+    Node(Node),
+    /// None of its panels are known, or all are already placed.
+    Nothing,
+}
+
+/// `None` for a malformed node.
+fn node_from(wire: WireNode, seen: &mut Vec<PanelId>) -> Option<Kept> {
     match wire {
         WireNode::Leaf {
             id,
@@ -128,9 +135,9 @@ fn node_from(wire: WireNode, seen: &mut Vec<PanelId>) -> Option<Option<Node>> {
                 })
                 .collect();
             if panels.is_empty() {
-                return Some(None);
+                return Some(Kept::Nothing);
             }
-            Some(Some(Node::Leaf(Leaf {
+            Some(Kept::Node(Node::Leaf(Leaf {
                 id,
                 active: active.min(panels.len() - 1),
                 panels,
@@ -151,7 +158,7 @@ fn node_from(wire: WireNode, seen: &mut Vec<PanelId>) -> Option<Option<Node>> {
             let first = node_from(first, seen)?;
             let second = node_from(second, seen)?;
             Some(match (first, second) {
-                (Some(first), Some(second)) => Some(Node::Split(Box::new(Split {
+                (Kept::Node(first), Kept::Node(second)) => Kept::Node(Node::Split(Box::new(Split {
                     id,
                     direction: match direction {
                         WireDirection::Row => Direction::Row,
@@ -161,7 +168,7 @@ fn node_from(wire: WireNode, seen: &mut Vec<PanelId>) -> Option<Option<Node>> {
                     second,
                     ratio: clamp_ratio(ratio),
                 }))),
-                (first, second) => first.or(second),
+                (Kept::Nothing, other) | (other, Kept::Nothing) => other,
             })
         }
     }
