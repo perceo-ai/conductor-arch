@@ -22,6 +22,7 @@ use archductor_core::archductors::Archductor;
 
 use super::error::DaemonError;
 use super::identity::DaemonId;
+use super::machines::Machine;
 use super::transport::Transport;
 
 type Responder = Box<dyn Fn(&ArchcarRequest) -> Option<ArchcarResponse> + Send>;
@@ -46,6 +47,8 @@ struct Inner {
     self_id: Option<String>,
     delay: Option<Duration>,
     switch_failure: Option<DaemonError>,
+    machines: Vec<Machine>,
+    machines_failure: Option<DaemonError>,
 }
 
 /// Cheap to clone; clones share one daemon.
@@ -129,6 +132,17 @@ impl FakeDaemon {
         self.lock().switch_failure = failure;
     }
 
+    /// The machines saved on this computer, as the machine switcher lists
+    /// them.
+    pub fn set_machines(&self, machines: Vec<Machine>) {
+        self.lock().machines = machines;
+    }
+
+    /// Make reading the saved machines fail this way, or `None` to recover.
+    pub fn fail_machines(&self, failure: Option<DaemonError>) {
+        self.lock().machines_failure = failure;
+    }
+
     /// Report this as the daemon's own id for itself. A fake reports none,
     /// like a daemon too old to have one, until told otherwise.
     pub fn set_self_id(&self, self_id: Option<&str>) {
@@ -208,7 +222,20 @@ impl Transport for FakeDaemon {
     fn label(&self) -> String {
         match self.identity() {
             DaemonId::Local => crate::strings::connection::THIS_MACHINE.to_owned(),
-            DaemonId::Saved(name) | DaemonId::EnvPinned(name) => name,
+            DaemonId::Saved(id) => {
+                let inner = self.lock();
+                let saved = inner.machines.iter().find(|machine| machine.id == id);
+                saved.map_or(id, |machine| machine.label.clone())
+            }
+            DaemonId::EnvPinned(address) => address,
+        }
+    }
+
+    fn machines(&self) -> Result<Vec<Machine>, DaemonError> {
+        let inner = self.lock();
+        match &inner.machines_failure {
+            Some(failure) => Err(failure.clone()),
+            None => Ok(inner.machines.clone()),
         }
     }
 

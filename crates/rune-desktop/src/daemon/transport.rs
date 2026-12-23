@@ -8,6 +8,7 @@ use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarRe
 
 use super::error::{DaemonError, refusal};
 use super::identity::DaemonId;
+use super::machines::Machine;
 
 /// One connection target. `send` is a blocking round trip and `subscribe`
 /// opens the event stream; both are called off the UI thread.
@@ -44,6 +45,16 @@ pub trait Transport: Send + Sync + 'static {
 
     /// What to call that daemon in the UI: "This machine" or its saved name.
     fn label(&self) -> String;
+
+    /// The machines saved on this computer, without their tokens: what the
+    /// machine switcher lists beside this computer. A wire that keeps no
+    /// list has none.
+    ///
+    /// # Errors
+    /// [`DaemonError::Storage`] when the saved list cannot be read.
+    fn machines(&self) -> Result<Vec<Machine>, DaemonError> {
+        Ok(Vec::new())
+    }
 
     /// A wire that always reaches `daemon`, whatever is selected later. For
     /// work that spans two machines, or must not follow a switch.

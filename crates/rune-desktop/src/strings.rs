@@ -28,6 +28,8 @@ pub mod pull_request;
 pub mod shell;
 pub mod shortcuts;
 pub mod sidebar;
+pub mod sidebar_menus;
+pub mod sidebar_peeks;
 pub mod terminal;
 pub mod time;
 pub mod toast;
