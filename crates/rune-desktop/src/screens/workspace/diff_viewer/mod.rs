@@ -9,7 +9,7 @@ mod update;
 mod view;
 
 pub use state::{State, Target, Viewer};
-pub use update::{Msg, update};
+pub use update::{Msg, came_back, update};
 pub use view::{body, view};
 
 #[cfg(test)]
