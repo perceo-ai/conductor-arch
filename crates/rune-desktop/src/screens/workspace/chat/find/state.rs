@@ -9,6 +9,8 @@ use crate::domain::chat::search::{Index, Match};
 use crate::domain::chat::tunables::FIND_RESCAN;
 use crate::state::Deadline;
 
+// Four flags that change on their own: none of them rules another out.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Default)]
 pub struct State {
     pub open: bool,
