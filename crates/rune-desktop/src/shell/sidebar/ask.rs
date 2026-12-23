@@ -37,7 +37,8 @@ pub fn rename(app: &mut AppState, workspace: &str) {
     overlay::ask(app, prompt);
 }
 
-pub fn duplicate(app: &mut AppState, workspace: &str) {
+/// `opener` is the key that asked, which gets focus back.
+pub fn duplicate(app: &mut AppState, workspace: &str, opener: &str) {
     let from = workspace.to_owned();
     let prompt = Prompt::input(
         copy::DUPLICATE_TITLE,
@@ -55,7 +56,7 @@ pub fn duplicate(app: &mut AppState, workspace: &str) {
             );
         },
     )
-    .opener(&workspace_key(workspace));
+    .opener(opener);
     overlay::ask(app, prompt);
 }
 
