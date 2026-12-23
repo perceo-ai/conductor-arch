@@ -198,3 +198,31 @@ fn a_chat_that_changes_is_searched_again() {
     assert_eq!(place(&harness), (Some(0), 2));
     assert_eq!(current_row(&harness).as_deref(), Some("item-6"));
 }
+
+/// Find in chat (WP-30A sweep): a match in a row nested under a card lands
+/// on the card, which is the row the list can show.
+#[test]
+fn a_match_in_a_nested_row_lands_on_the_card_that_holds_it() {
+    use archductor_core::archcar::protocol::ArchcarProjectionItem;
+
+    use crate::testing::chat::item;
+
+    let chat = chat(2, 0);
+    let parent = format!("item-{}", chat.len() + 1);
+    chat.push_item(ArchcarProjectionItem {
+        title: "Agent Audit the retry path".to_owned(),
+        ..item(&parent, "tool_card", "")
+    });
+    let child = format!("item-{}", chat.len() + 1);
+    chat.push_item(ArchcarProjectionItem {
+        title: "rg -n zygote crates/".to_owned(),
+        parent_id: Some(parent.clone()),
+        ..item(&child, "command_card", "")
+    });
+    let mut harness = open(&chat);
+    harness.keep_scroll();
+    open_find(&mut harness);
+    search(&mut harness, "zygote");
+    assert_eq!(place(&harness).1, 1, "one row matches");
+    assert_eq!(current_row(&harness).as_deref(), Some(parent.as_str()));
+}

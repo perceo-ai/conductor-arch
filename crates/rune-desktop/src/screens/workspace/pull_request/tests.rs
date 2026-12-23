@@ -11,6 +11,7 @@ use archductor_core::github_actions::{WorkflowRun, WorkflowRunSummary};
 use archductor_core::github_pr::PullRequestCheckCounts;
 
 use crate::domain::pull_request::tests::{REPORT, wire};
+use crate::screens::workspace::workbench::{self, model::PanelId};
 use crate::state::Route;
 use crate::strings::pull_request as copy;
 use crate::testing::{FakeDaemon, Harness, HarnessBuilder, fixtures};
@@ -140,6 +141,14 @@ impl Bench {
         self.builder().start()
     }
 
+    /// Open with the Checks panel on show: it shares its group with other
+    /// tabs and is not the one in front.
+    fn open_checks(&self) -> Harness {
+        let mut harness = self.open();
+        show_checks(&mut harness);
+        harness
+    }
+
     fn asked(&self, wanted: impl Fn(&ArchcarRequest) -> bool) -> usize {
         self.daemon
             .requests()
@@ -147,6 +156,10 @@ impl Bench {
             .filter(|request| wanted(request))
             .count()
     }
+}
+
+fn show_checks(harness: &mut Harness) {
+    harness.change(|app| workbench::update(app, workbench::Msg::Activate(PanelId::Checks)));
 }
 
 /// `None` leaves the request to the fake daemon's own inventory.
@@ -380,11 +393,12 @@ fn a_workspace_with_no_agent_chat_gets_one_made_for_the_request() {
         .saying(|said| said.chats = vec![chat(11, "shell")]);
     let mut harness = bench.open();
     harness.click("pull-request-action");
-    let made = bench.daemon.requests().into_iter().find_map(|request| match request {
-        ArchcarRequest::CreateChatThread { title, .. } => Some(title),
-        _ => None,
+    // The workspace view makes its own first chat ("New chat") when it finds
+    // no agent chat; the request still gets one under its own name.
+    let made = bench.asked(|request| {
+        matches!(request, ArchcarRequest::CreateChatThread { title, .. } if title == copy::GIT_CHAT)
     });
-    assert_eq!(made.as_deref(), Some(copy::GIT_CHAT));
+    assert_eq!(made, 1);
     assert_eq!(
         bench.asked(|request| matches!(request, ArchcarRequest::QueueChatInput { thread_id: 99, .. })),
         1
@@ -394,7 +408,7 @@ fn a_workspace_with_no_agent_chat_gets_one_made_for_the_request() {
 #[test]
 fn the_review_button_queues_a_review_prompt() {
     let bench = Bench::new().saying(|said| said.summary.source_branch_ahead = 1);
-    let mut harness = bench.open();
+    let mut harness = bench.open_checks();
     let tree = harness.tree();
     let button = tree.find("review-button").expect("the review button");
     assert_eq!(button.name.as_deref(), Some(copy::REVIEW));
@@ -507,7 +521,7 @@ fn a_list_that_cannot_be_read_says_why_and_offers_another_try() {
             }
         })
     });
-    let mut harness = bench.open();
+    let mut harness = bench.open_checks();
     assert!(harness.has_text(copy::checks::RUNS_NOT_LOADED));
     assert!(harness.has("runs-failed-retry"));
     let before = bench.asked(|request| matches!(request, ArchcarRequest::ListWorkflowRuns { .. }));
@@ -552,6 +566,7 @@ fn asking_shows_in_the_button_until_the_request_lands() {
     for (dark, mode) in [(true, "dark"), (false, "light")] {
         let builder = if dark { bench.builder() } else { bench.builder().light() };
         let mut harness = builder.start();
+        show_checks(&mut harness);
         harness.change(|app| {
             let state = &mut app.screens.workspace.pull_request;
             state.ensure(WORKSPACE).asking =

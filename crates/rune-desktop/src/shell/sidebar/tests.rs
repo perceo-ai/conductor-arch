@@ -354,6 +354,9 @@ pub(super) fn changes(harness: &Harness) -> Vec<ArchcarRequest> {
                     | ArchcarRequest::ListWorkspaces
                     | ArchcarRequest::ListArchductors {}
                     | ArchcarRequest::GetSettingsSource { .. }
+                    // Read at startup by the dashboard and the setup gate.
+                    | ArchcarRequest::ListBackgroundTasks { .. }
+                    | ArchcarRequest::GetSetupReadiness { .. }
             )
         })
         .collect()

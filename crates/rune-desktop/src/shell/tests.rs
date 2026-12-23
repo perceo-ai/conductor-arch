@@ -4,10 +4,11 @@ use archductor_core::archcar::protocol::ArchcarRequest;
 use rune::{Key, Modifier, Mods};
 
 use crate::commands::{self, COMMANDS, CommandId};
-use crate::settings::Keymap as Overrides;
+use crate::settings::{Keymap as Overrides, PrefsStore};
 use crate::state::Route;
 use crate::strings::{commands as command_copy, shortcuts as copy};
 use crate::testing::Harness;
+use crate::update::flush_prefs;
 
 const PRIMARY: Mods = Mods {
     cmd: true,
@@ -180,4 +181,93 @@ fn the_menu_bar_lists_every_command_under_a_menu() {
             command.id
         );
     }
+}
+
+fn prefs_file(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!(
+        "archductor-rune-shell-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder.join("prefs.json")
+}
+
+#[test]
+fn the_sidebar_comes_back_as_wide_and_as_folded_as_it_was_left() {
+    let path = prefs_file("sidebar");
+    let start = || {
+        Harness::builder()
+            .prefs(PrefsStore::file_without_timer(path.clone()))
+            .start()
+    };
+    let mut harness = start();
+    assert!(harness.state().shell.sidebar.is_open());
+    harness.change(|state| state.shell.sidebar.set_width(300.0));
+    harness.click("sidebar-toggle");
+    assert!(
+        !harness.state().shell.sidebar.is_open(),
+        "the button folds it"
+    );
+    harness.change(flush_prefs);
+    drop(harness);
+
+    let mut again = start();
+    let sidebar = &again.state().shell.sidebar;
+    assert!(!sidebar.is_open(), "still folded");
+    assert!((sidebar.width() - 300.0).abs() < f32::EPSILON);
+    again.click("sidebar-toggle");
+    assert!(again.state().shell.sidebar.is_open());
+    assert!(again.has("sidebar-filter"), "and its rows are back");
+}
+
+#[test]
+fn the_back_and_forward_buttons_walk_the_pages_visited() {
+    let mut harness = Harness::new();
+    harness.click("page-history");
+    harness.click("page-attention");
+    assert_eq!(*harness.state().nav.current(), Route::Attention);
+    harness.click("nav-back");
+    assert_eq!(*harness.state().nav.current(), Route::History);
+    harness.click("nav-back");
+    assert_eq!(*harness.state().nav.current(), Route::Dashboard);
+    harness.click("nav-forward");
+    harness.click("nav-forward");
+    assert_eq!(*harness.state().nav.current(), Route::Attention);
+
+    // Going somewhere new from the middle drops what was ahead.
+    harness.click("nav-back");
+    harness.click("page-achievements");
+    harness.click("nav-forward");
+    assert_eq!(*harness.state().nav.current(), Route::Achievements);
+}
+
+#[test]
+fn a_question_with_a_text_field_sends_nothing_when_escaped_or_cancelled() {
+    let renames = |harness: &Harness| {
+        harness
+            .daemon
+            .requests()
+            .iter()
+            .filter(|request| matches!(request, ArchcarRequest::RenameWorkspace { .. }))
+            .count()
+    };
+    let mut harness = Harness::new();
+    harness.secondary_click("workspace-daemon-logs");
+    harness.click("context-menu-rename");
+    assert!(harness.has("prompt-input"));
+    harness.press(Key::Escape, Mods::NONE);
+    assert!(!harness.has("prompt-input"), "Escape closes it");
+
+    harness.secondary_click("workspace-daemon-logs");
+    harness.click("context-menu-rename");
+    harness.click("prompt-cancel");
+    assert!(!harness.has("prompt-input"), "so does Cancel");
+    assert_eq!(renames(&harness), 0);
+
+    // Confirming with the name unchanged is not a rename either.
+    harness.secondary_click("workspace-daemon-logs");
+    harness.click("context-menu-rename");
+    harness.press(Key::Enter, Mods::NONE);
+    assert_eq!(renames(&harness), 0);
 }

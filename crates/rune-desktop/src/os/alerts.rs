@@ -17,12 +17,8 @@ use rune::{AudioClip, AudioClipPlayer};
 use super::log::{Category, Log};
 use crate::daemon::spawn_or_run;
 use crate::domain::alerts::Disturb;
-use crate::strings;
 
-/// What the system knows the app as: the bundle identifier on macOS, the
-/// application user model id on Windows, the desktop entry on Linux. The
-/// same as the Electron app's, so its notification settings carry over.
-const APP_ID: &str = "ai.perceo.archductor";
+use super::flavor::Flavor;
 
 /// The sound a finished chat makes. Uncompressed, which Rune plays with no
 /// decoder.
@@ -149,7 +145,7 @@ fn lock(script: &Mutex<Script>) -> std::sync::MutexGuard<'_, Script> {
 /// Windows files notifications under this identity, and shows none without
 /// it.
 pub fn register(log: &Log) {
-    let identity = rune_notify::Identity::new(APP_ID, strings::APP_NAME);
+    let identity = rune_notify::Identity::new(Flavor::CURRENT.id, Flavor::CURRENT.name);
     if let Err(reason) = rune_notify::register(&identity) {
         log.write(
             Category::Error,

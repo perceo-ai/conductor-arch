@@ -3,9 +3,12 @@
 //! and the things a person does. Repository behavior is in
 //! `tests/repository.rs`.
 
+mod advanced;
 mod appearance;
 mod fake;
+mod general;
 mod repository;
+mod repository_rows;
 
 use rune::{Mods, PhysicalKeyCode};
 
