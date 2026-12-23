@@ -122,6 +122,7 @@ pub(in crate::screens::workspace) fn show_diff(app: &mut AppState, workspace: &s
         path: file.path.clone(),
         scope: file.scope.clone(),
     };
+    diff_viewer::came_back(app, workspace);
     diff_viewer::update(app, open);
 }
 

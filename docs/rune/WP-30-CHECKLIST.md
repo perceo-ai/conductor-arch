@@ -417,9 +417,8 @@ Every `fail` row and every bug the sweep found that is not fixed yet.
 
 | ID | Issue | Summary |
 |---|---|---|
+| 1.5.03 | [#433](https://github.com/perceo-ai/conductor-arch/issues/433) | Pressing Add comment when the form cannot be sent, while the diff shows, trips a debug assertion in Rune's paint cache. The test asks with Enter instead; debug builds only |
 | 1.4.15 | Not filed | Pressing a file chip inside the composer opens the file, but no test presses one: the harness cannot press a chip inside an input. Needs a harness addition or a manual check |
-| 1.4.02 | [#433](https://github.com/perceo-ai/conductor-arch/issues/433) | Switching workspace with a file's diff on show trips a debug assertion in Rune's paint cache; the test is ignored |
-| 1.5.03 | [#433](https://github.com/perceo-ai/conductor-arch/issues/433) | Pressing Add comment with a bad line number while the diff shows trips the same assertion; the test is ignored |
 | 1.4.09 | Not filed (CLEANUP.md #81) | The diff card in a chat is a fenced `diff` block: no per-file or per-hunk folding and no word-level marks, which Electron's card had |
 | 1.4.14 | Not filed (CLEANUP.md #78) | A find match inside a closed card or nested row outlines the top-level row but does not open it. Electron did the same |
 | 1.2.14 | Not filed (CLEANUP.md, busy state) | No switch for system notifications in the app. Same as Electron |
