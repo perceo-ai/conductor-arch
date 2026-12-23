@@ -1,7 +1,10 @@
 //! Panels in a split: the pane without focus reads and re-reads its own
 //! workspace's panels the way the focused one does.
 
-use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
 
 use super::{Store, asked, open};
 use crate::domain::{LayoutPresetId, WorkspaceId};
@@ -130,4 +133,45 @@ fn a_pane_without_focus_is_read_again_when_the_screen_comes_back() {
         away + 1,
         "the pane without focus may be out of date too"
     );
+}
+
+#[test]
+fn a_read_from_before_leaving_does_not_replace_the_one_made_on_return() {
+    let mut harness = split_with_bare_first();
+    let now = Store::busy().timeline;
+    assert!(now.len() > 1, "the busy store has a timeline to cut short");
+    // Whichever Timeline read is answered first sees the workspace as it is
+    // now; one answered after it carries what was there before.
+    let answered = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&answered);
+    harness.daemon.respond(move |request| {
+        if !timeline_for_first(request) {
+            return None;
+        }
+        let mut events = now.clone();
+        if count.fetch_add(1, Ordering::SeqCst) > 0 {
+            events.truncate(1);
+        }
+        Some(ArchcarResponse::WorkspaceTimeline {
+            workspace: fixtures::FIRST_WORKSPACE.to_owned(),
+            events,
+        })
+    });
+    let daemon = harness.state().daemon.clone();
+    daemon.park();
+    // The unfocused pane's Timeline starts a read, and the person opens
+    // Settings before it answers.
+    harness.emit(ArchcarEvent::WorkspaceGitChanged {
+        workspace: fixtures::FIRST_WORKSPACE.to_owned(),
+    });
+    harness.dispatch(crate::update::Msg::Navigate(crate::state::Route::Settings));
+    harness.dispatch(crate::update::Msg::Back);
+    // Newest first: the read made on return lands before the earlier one.
+    while daemon.release_newest() {
+        harness.settle();
+    }
+    assert_eq!(answered.load(Ordering::SeqCst), 2, "one read before leaving, one on return");
+    let panels = harness.state().screens.workspace.panels.of(fixtures::FIRST_WORKSPACE);
+    let events = panels.timeline.events.value().expect("the Timeline has its events");
+    assert_eq!(events.len(), Store::busy().timeline.len(), "the read made on return stays");
 }

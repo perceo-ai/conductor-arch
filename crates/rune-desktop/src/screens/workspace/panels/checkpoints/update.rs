@@ -2,7 +2,7 @@ use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use archductor_core::workspace::Checkpoint;
 use rune::TextEdit;
 
-use super::super::{Resource, read};
+use super::super::{Resource, Ticket, read};
 use super::{Comparison, Diff, State, title};
 use crate::daemon::DaemonError;
 use crate::expect_response;
@@ -22,6 +22,8 @@ pub enum Msg {
     Compare(i64),
     Compared {
         checkpoint: i64,
+        /// Which read of the comparison this answers.
+        ticket: Ticket,
         result: Result<(String, bool), DaemonError>,
     },
     /// Ask before restoring: it discards work.
@@ -55,14 +57,20 @@ pub fn update(app: &mut AppState, workspace: &str, msg: Msg) {
             finish(app, workspace, done, copy::not_created);
         }
         Msg::Compare(checkpoint) => compare(app, workspace, checkpoint),
-        Msg::Compared { checkpoint, result } => {
+        Msg::Compared {
+            checkpoint,
+            ticket,
+            result,
+        } => {
             // An answer for a comparison the person has closed is dropped.
             if let Some(state) = state_mut(app, workspace)
                 && let Some(open) = &mut state.comparison
                 && open.checkpoint == checkpoint
             {
-                open.diff
-                    .settle(result.map(|(text, truncated)| Diff { text, truncated }));
+                open.diff.settle(
+                    ticket,
+                    result.map(|(text, truncated)| Diff { text, truncated }),
+                );
             }
         }
         Msg::AskRestore(checkpoint) => ask_restore(app, workspace, checkpoint),
@@ -186,11 +194,10 @@ fn compare(app: &mut AppState, workspace: &str, checkpoint: i64) {
 }
 
 fn read_comparison(app: &mut AppState, workspace: &str, checkpoint: i64) {
-    if let Some(state) = state_mut(app, workspace)
-        && let Some(open) = &mut state.comparison
-    {
-        open.diff.begin();
-    }
+    let Some(open) = state_mut(app, workspace).and_then(|state| state.comparison.as_mut()) else {
+        return;
+    };
+    let ticket = open.diff.begin();
     let request = ArchcarRequest::CompareCheckpoint {
         workspace: workspace.to_owned(),
         checkpoint_id: checkpoint,
@@ -203,7 +210,15 @@ fn read_comparison(app: &mut AppState, workspace: &str, checkpoint: i64) {
                 ArchcarResponse::CheckpointDiff { diff, truncated, .. } => (diff, truncated)
             )
         });
-        update(app, &workspace, Msg::Compared { checkpoint, result });
+        update(
+            app,
+            &workspace,
+            Msg::Compared {
+                checkpoint,
+                ticket,
+                result,
+            },
+        );
     });
 }
 

@@ -196,3 +196,48 @@ fn a_list_that_cannot_be_read_says_why_and_offers_another_try() {
         harness.assert_accessible();
     }
 }
+
+#[test]
+fn a_comparison_closed_and_reopened_keeps_the_answer_read_on_reopening() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use archductor_core::archcar::protocol::ArchcarResponse;
+
+    let (mut harness, _) = open(Store::busy(), Panel::Checkpoints, true);
+    // Whichever comparison is answered first sees the workspace as it is
+    // now; one answered after it carries what it was before.
+    let answered = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&answered);
+    harness.daemon.respond(move |request| match request {
+        ArchcarRequest::CompareCheckpoint {
+            workspace,
+            checkpoint_id,
+        } => {
+            let diff = if count.fetch_add(1, Ordering::SeqCst) == 0 { "fresh" } else { "stale" };
+            Some(ArchcarResponse::CheckpointDiff {
+                workspace: workspace.clone(),
+                checkpoint_id: *checkpoint_id,
+                diff: diff.to_owned(),
+                truncated: false,
+            })
+        }
+        _ => None,
+    });
+    let daemon = harness.state().daemon.clone();
+    daemon.park();
+    // Opened, closed before it answers, and opened again.
+    for _ in 0..3 {
+        harness.click("checkpoint-1-compare");
+    }
+    // Newest first: the reopened comparison is answered before the first.
+    while daemon.release_newest() {
+        harness.settle();
+    }
+    assert_eq!(answered.load(Ordering::SeqCst), 2, "one read per opening");
+    let state = &harness.state().screens.workspace.panels.of(WORKSPACE).checkpoints;
+    let open = state.comparison.as_ref().expect("the comparison is open");
+    assert_eq!(open.checkpoint, 1);
+    let diff = open.diff.value().expect("the comparison has its diff");
+    assert_eq!(diff.text, "fresh", "the answer read on reopening stays");
+}

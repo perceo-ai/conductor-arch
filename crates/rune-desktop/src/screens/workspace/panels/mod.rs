@@ -27,7 +27,7 @@ use super::workbench::{self, model::PanelId};
 use crate::state::AppState;
 use crate::strings::panels as copy;
 
-pub use resource::{Read, Resource, read};
+pub use resource::{Read, Resource, Ticket, read};
 
 /// One of the panels.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

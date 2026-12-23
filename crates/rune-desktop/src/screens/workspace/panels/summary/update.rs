@@ -162,32 +162,26 @@ fn load(app: &mut AppState, workspace: &str) {
         return;
     };
     state.chat_id = chat;
-    // A read still out is for the chat on show before; its answer is not
-    // taken, whether or not a new one goes out.
-    state.chat_read = state.chat_read.wrapping_add(1);
     let Some(chat) = chat else {
+        // A read still out is for the chat on show before.
+        state.chat.cancel();
         return;
     };
-    let ticket = state.chat_read;
-    state.chat.begin();
-    let request = ArchcarRequest::GetContextBriefing {
-        workspace: name(),
-        thread_id: Some(chat.0),
-    };
-    let workspace = name();
-    app.daemon.request(request, move |app, response| {
-        let Some(state) = state_mut(app, &workspace) else {
-            return;
-        };
-        if state.chat_read != ticket {
-            return;
-        }
-        state.chat.settle(response.and_then(|response| {
+    // A new read overtakes one still out for the chat on show before.
+    read(
+        app,
+        workspace,
+        ArchcarRequest::GetContextBriefing {
+            workspace: name(),
+            thread_id: Some(chat.0),
+        },
+        |panels| &mut panels.summary.chat,
+        |response| {
             expect_response!(response, ArchcarResponse::ContextBriefing { briefing } => {
                 current_chat_section(&briefing.body_markdown)
             })
-        }));
-    });
+        },
+    );
 }
 
 /// Send a request that changes something, once: a second press while the

@@ -40,9 +40,6 @@ pub struct State {
     pub chat: Resource<Option<String>>,
     /// The chat `chat` was read for.
     pub chat_id: Option<ChatId>,
-    /// Counts the reads of `chat`. Only the latest one's answer is taken:
-    /// an earlier one can land after it and is about a chat since left.
-    pub chat_read: u64,
     /// The text being edited, while the editor is open. Typing never
     /// changes the saved summary, and a refresh never changes this.
     pub editor: Option<TextEdit>,
