@@ -1,0 +1,141 @@
+//! The chats of the workspaces in panes, and which one each pane shows.
+//!
+//! Only as much as a pane needs to come back on the chat it was left on. The
+//! chat tabs and the timeline are other work packages; they read
+//! [`selected`] and send `Msg::SelectChat`.
+
+use archductor_core::archcar::protocol::{ArchcarChatThread, ArchcarRequest, ArchcarResponse};
+
+use super::state::{ChatSummary, Chats};
+use super::update::layout;
+use crate::daemon::DaemonError;
+use crate::domain::{ChatId, WorkspaceId};
+use crate::expect_response;
+use crate::state::{AppState, Load};
+use crate::update::save_prefs;
+
+/// Bring the lists in line with the panes: forget a closed pane's chats and
+/// read the chats of a pane that has none yet.
+pub fn sync(app: &mut AppState) {
+    let open = layout(app).workspaces.clone();
+    let chats = &mut app.screens.workspace.chats;
+    chats.retain(|workspace, _| open.contains(workspace));
+    let missing: Vec<WorkspaceId> = open
+        .into_iter()
+        .filter(|workspace| !chats.contains_key(workspace))
+        .collect();
+    for workspace in missing {
+        read(app, workspace);
+    }
+}
+
+/// Forget a closed pane's chats and read every open pane's again.
+pub fn reload(app: &mut AppState) {
+    let open = layout(app).workspaces.clone();
+    let chats = &mut app.screens.workspace.chats;
+    chats.retain(|workspace, _| open.contains(workspace));
+    for workspace in open {
+        read(app, workspace);
+    }
+}
+
+fn read(app: &mut AppState, workspace: WorkspaceId) {
+    let mut listed = app.inventory.workspaces().iter();
+    let Some(name) = listed.find_map(|facts| (facts.id == workspace).then(|| facts.name.clone()))
+    else {
+        return;
+    };
+    let chats = app.screens.workspace.chats.entry(workspace).or_default();
+    chats.asked += 1;
+    let asked = chats.asked;
+    let request = ArchcarRequest::ListChatThreads { workspace: name };
+    app.daemon.request(request, move |app, response| {
+        let threads = response.and_then(|response| {
+            expect_response!(response, ArchcarResponse::ChatThreads { threads, .. } => threads)
+        });
+        loaded(app, workspace, asked, threads);
+    });
+}
+
+fn loaded(
+    app: &mut AppState,
+    workspace: WorkspaceId,
+    asked: u64,
+    threads: Result<Vec<ArchcarChatThread>, DaemonError>,
+) {
+    // The pane closed while the daemon was answering.
+    let Some(chats) = app.screens.workspace.chats.get_mut(&workspace) else {
+        return;
+    };
+    // A newer read is on its way; this answer is already out of date.
+    if chats.asked != asked {
+        return;
+    }
+    match threads {
+        // An answer from the machine the app has left: nothing happened.
+        Err(DaemonError::Superseded) => {}
+        Err(error) => chats.load = Load::Failed(error.to_string()),
+        Ok(threads) => {
+            chats.threads = threads
+                .into_iter()
+                .map(|thread| ChatSummary {
+                    id: ChatId(thread.id),
+                    title: thread.title,
+                })
+                .collect();
+            chats.load = Load::Ready;
+            forget_closed_chat(app, workspace);
+        }
+    }
+}
+
+/// A remembered chat may have been closed since, here or from another
+/// surface. It is not a chat any more, so it is not remembered either.
+fn forget_closed_chat(app: &mut AppState, workspace: WorkspaceId) {
+    let daemon = app.daemon.identity();
+    let Some(remembered) = app.prefs.view(&daemon).last_chats.get(&workspace) else {
+        return;
+    };
+    if find(app, workspace, *remembered).is_none() {
+        app.prefs.view_mut(&daemon).last_chats.remove(&workspace);
+        save_prefs(app);
+    }
+}
+
+fn find(app: &AppState, workspace: WorkspaceId, chat: ChatId) -> Option<&ChatSummary> {
+    let chats = app.screens.workspace.chats.get(&workspace)?;
+    chats.threads.iter().find(|thread| thread.id == chat)
+}
+
+/// Show `chat` in its workspace's pane and remember it. A chat the workspace
+/// does not have is ignored.
+pub fn select(app: &mut AppState, workspace: WorkspaceId, chat: ChatId) {
+    if find(app, workspace, chat).is_none() {
+        return;
+    }
+    let daemon = app.daemon.identity();
+    let remembered = &mut app.prefs.view_mut(&daemon).last_chats;
+    if remembered.insert(workspace, chat) != Some(chat) {
+        save_prefs(app);
+    }
+}
+
+/// The chat a workspace's pane shows: the one it was left on, or its first.
+#[must_use]
+pub fn selected<'a>(app: &'a AppState, chats: &'a Chats, workspace: WorkspaceId) -> Option<&'a ChatSummary> {
+    let remembered = app.prefs.view(&app.daemon.identity()).last_chats.get(&workspace);
+    remembered
+        .and_then(|chat| chats.threads.iter().find(|thread| thread.id == *chat))
+        .or_else(|| chats.threads.first())
+}
+
+/// Follow a chat's new title ahead of the next read.
+pub fn renamed(app: &mut AppState, chat: ChatId, title: &str) {
+    for chats in app.screens.workspace.chats.values_mut() {
+        for thread in &mut chats.threads {
+            if thread.id == chat {
+                title.clone_into(&mut thread.title);
+            }
+        }
+    }
+}
