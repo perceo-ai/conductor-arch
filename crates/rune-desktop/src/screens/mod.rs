@@ -54,6 +54,7 @@ registry! {
     workspace,
     archductor,
     gallery,
+    dialogs,
 }
 
 #[cfg(test)]
