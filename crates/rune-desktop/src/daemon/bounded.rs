@@ -12,6 +12,7 @@ use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarRe
 
 use super::error::DaemonError;
 use super::identity::DaemonId;
+use super::machines::Machine;
 use super::transport::Transport;
 
 /// A transport whose round trips give up after `timeout`.
@@ -59,6 +60,10 @@ impl Transport for Bounded {
 
     fn label(&self) -> String {
         self.inner.label()
+    }
+
+    fn machines(&self) -> Result<Vec<Machine>, DaemonError> {
+        self.inner.machines()
     }
 
     fn pinned(&self, daemon: &DaemonId) -> Result<Arc<dyn Transport>, DaemonError> {
