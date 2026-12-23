@@ -5,6 +5,7 @@
 
 mod appearance;
 mod fake;
+mod general;
 mod repository;
 mod repository_rows;
 
