@@ -9,7 +9,7 @@ use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarRe
 use archductor_core::workspace::DiffFileSummary;
 
 use crate::state::Route;
-use crate::strings::{changes as copy, diff as diff_copy, diff_viewer as viewer_copy};
+use crate::strings::{changes as copy, diff as diff_copy};
 use crate::testing::{FakeDaemon, Harness, fixtures};
 
 pub(in crate::screens::workspace) const WORKSPACE: &str = fixtures::FIRST_WORKSPACE;
@@ -199,8 +199,8 @@ fn changes_lists_files_with_labelled_counts() {
         app.state().screens.workspace.changes.listed_count(WORKSPACE),
         Some(5)
     );
-    assert!(app.has("diff-viewer-empty"));
-    assert!(app.has_text(viewer_copy::NOTHING_OPEN));
+    // No diff is open until a file is picked: the chat keeps its place.
+    assert!(!app.has("diff"));
     app.assert_accessible();
     app.snapshot("changes-all-dark");
     start(true).snapshot("changes-all-light");
