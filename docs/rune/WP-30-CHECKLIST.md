@@ -140,10 +140,10 @@ Packages WP-01 to WP-03, WP-05, WP-28, WP-29. 24 rows.
 
 | ID | Part 1 row | Package | Result | Proof | Notes |
 |---|---|---|---|---|---|
-| 1.2.01 | Main window | WP-28 | todo | | |
-| 1.2.02 | Drag regions | WP-28 | todo | | |
-| 1.2.03 | Keeps running hidden | WP-28 | todo | | |
-| 1.2.04 | Lifecycle | WP-28 | todo | | |
+| 1.2.01 | Main window | WP-28 | changed | `src/os/window_tests.rs::the_window_opens_at_the_size_the_old_app_did_and_holds_together_at_its_smallest`<br>`src/os/tests.rs::caption_buttons_act_on_the_window`<br>`src/os/tests.rs::the_maximize_button_says_restore_once_maximized`<br>`src/os/tests.rs::macos_keeps_its_own_window_buttons` | On Windows and Linux the drawn window buttons sit at the end of the toolbar, not at the top left. The system holding the window to its smallest size, and showing it only when ready, are in the manual smoke matrix |
+| 1.2.02 | Drag regions | WP-28 | changed | `src/os/window_tests.rs::the_toolbar_drags_the_window_and_its_buttons_do_not` | One 38 pt toolbar across the window is the handle, in place of the 52 px sidebar band and the 46 px top bar. Settings has no header band of its own |
+| 1.2.03 | Keeps running hidden | WP-28 | pass | `src/os/window_tests.rs::a_window_that_is_not_in_front_keeps_up_with_the_daemon` | A window that is minimized or fully hidden, where a system may slow timers, is in the manual smoke matrix |
+| 1.2.04 | Lifecycle | WP-28 | pass | `src/os/window_tests.rs::quitting_saves_what_this_device_remembers_and_asks_nothing_of_the_daemon` | macOS staying alive with no window and the others quitting with the last one are Rune's defaults; in the manual smoke matrix |
 | 1.2.05 | Focus signal | WP-28 | pass | `src/os/tests.rs::coming_back_to_the_window_re_reads_the_inventory`<br>`src/screens/workspace/tests.rs::coming_back_to_the_window_reads_everything_again` | Archductors come with the inventory read. Git revisions on focus have no test of their own yet |
 | 1.2.06 | Daemon sidecar | WP-01 | changed | `src/daemon/sidecar.rs::the_login_path_is_searched_in_order`<br>`src/daemon/sidecar.rs::only_a_leading_serve_flag_asks_for_the_daemon`<br>`src/daemon/error.rs::a_dead_local_endpoint_depends_on_who_owns_it`<br>`../core/src/service.rs::only_an_installed_launchd_or_systemd_unit_owns_the_default_endpoint`<br>`../core/src/service.rs::a_client_under_the_same_inherited_state_home_waits_for_the_service`<br>`../core/src/service.rs::the_service_path_finds_tools_a_bare_launchd_path_would_miss`<br>`../core/src/service.rs::an_explicit_missing_archcar_path_is_rejected` | Core's client finds, starts and waits for the daemon, as it does for the CLI; the app answers core's serve flag by becoming `archcar` instead of spawning it detached. A start with no daemon running, in the packaged app, is in the manual smoke matrix |
 | 1.2.07 | Transports | WP-01 | pass | `src/daemon/live/tests.rs::a_request_gets_its_reply_at_the_endpoint_core_names`<br>`src/daemon/live/machines_tests.rs::a_machine_is_saved_only_once_it_answers_and_where_the_cli_reads_it`<br>`src/daemon/error.rs::ssh_failures_are_told_apart_by_what_ssh_printed` | Unix socket and token TCP are round trips. Windows loopback TCP and the SSH proxy are core's code, tested in `crates/core`; SSH end to end is in the manual smoke matrix. The token test was flaky on Linux until #393 |
@@ -270,6 +270,8 @@ Everything marked `changed` above, in one list for the owner to agree to.
 
 | ID | Electron | Rune | Why | Owner agreed |
 |---|---|---|---|---|
+| 1.2.01 | Windows and Linux: drawn minimize, maximize and close at the top left | At the end of the toolbar, where those systems put them | Platform convention | |
+| 1.2.02 | Drag by the sidebar's top band, the workspace top bar or the Settings header | Drag by the one toolbar across the top of the window | One title bar on every page | |
 | 1.2.08 | The event stream reconnects every 500 ms, forever | Waits 500 ms, then doubles up to 15 s | A machine that is off is not asked twice a second for hours | |
 | 1.2.17 | A link with an unknown scheme does nothing | It does nothing and a notice says the link was not opened | A click that does nothing reads as a bug | |
 | 1.2.21 | `desktop.log`, growing without bound, one line per request, event and UI action | `logs/rune-desktop.log`, rotated at 1 MiB, 3 files kept; window, open and error entries | CLEANUP.md §1: unbounded file, free-text categories | |
