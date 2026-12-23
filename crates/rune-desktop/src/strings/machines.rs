@@ -19,6 +19,8 @@ pub const IN_USE: &str = "In use";
 pub const SWITCH: &str = "Switch";
 pub const SWITCHING: &str = "Switching…";
 pub const FORGET: &str = "Forget";
+pub const RENAME: &str = "Rename";
+pub const RENAME_FIELD: &str = "Name";
 pub const ADD: &str = "Add machine…";
 pub const LOADING: &str = "Reading your saved machines…";
 pub const NONE_TITLE: &str = "No other machines yet";
@@ -79,6 +81,16 @@ pub fn pinned(address: &str) -> String {
 #[must_use]
 pub fn forget_title(name: &str) -> String {
     format!("Forget {name}?")
+}
+
+#[must_use]
+pub fn rename_title(name: &str) -> String {
+    format!("Rename {name}")
+}
+
+#[must_use]
+pub fn renamed(name: &str) -> String {
+    format!("Renamed to {name}")
 }
 
 #[must_use]

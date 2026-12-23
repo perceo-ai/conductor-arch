@@ -6,6 +6,7 @@ use super::state::{Adding, Form};
 use super::{ADD_DIALOG, state_mut};
 use crate::daemon::machines::Machines;
 use crate::daemon::{DaemonError, DaemonId, MachineAddress, Nearby, NewMachine};
+use crate::screens::settings;
 use crate::state::{AppState, Load, Route};
 use crate::strings::{connection, machines as copy};
 use crate::ui::overlay::{self, Msg as Overlay};
@@ -25,6 +26,8 @@ pub enum Msg {
     /// Connect to what the form says, save it and switch to it.
     Add,
     Switch(DaemonId),
+    /// Ask for a saved machine's new name.
+    AskRename(String),
     /// Ask before forgetting a saved machine.
     AskForget(String),
 }
@@ -41,6 +44,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::UseNearby(index) => use_nearby(app, index),
         Msg::Add => add(app),
         Msg::Switch(daemon) => switch(app, daemon),
+        Msg::AskRename(id) => ask_rename(app, &id),
         Msg::AskForget(id) => ask_forget(app, &id),
     }
 }
@@ -88,9 +92,13 @@ fn switch(app: &mut AppState, daemon: DaemonId) {
 /// the shell starts over; someone who was looking at settings stays there.
 fn changed(app: &mut AppState, daemon: DaemonId, label: String) {
     let in_settings = matches!(app.nav.current(), Route::Settings);
+    // Starting over forgets which section was open; it is put back, so the
+    // row that was just pressed is still on screen saying "In use".
+    let section = app.screens.settings.section;
     shell::update(app, shell::Msg::MachineChanged { daemon, label });
     if in_settings {
         shell::update(app, shell::Msg::Navigate(Route::Settings));
+        settings::update(app, settings::Msg::Show(section));
     }
 }
 
@@ -181,6 +189,51 @@ fn sentence(text: &str) -> String {
     } else {
         format!("{text}.")
     }
+}
+
+fn ask_rename(app: &mut AppState, id: &str) {
+    let Some(machines) = &state_mut(app).machines else {
+        return;
+    };
+    let Some(machine) = machines.saved.iter().find(|machine| machine.id == id) else {
+        return;
+    };
+    let id = id.to_owned();
+    let opener = super::view::rename_key(&id);
+    let prompt = Prompt::input(
+        &copy::rename_title(&machine.label),
+        copy::RENAME_FIELD,
+        &machine.label,
+        copy::RENAME,
+        move |app, name| rename(app, &id, name),
+    )
+    .opener(&opener);
+    overlay::ask(app, prompt);
+}
+
+/// Save the new name. The machine, its address and what is in use stay as
+/// they are; only what it is called changes.
+fn rename(app: &mut AppState, id: &str, name: String) {
+    let id = id.to_owned();
+    app.daemon.clone().run(
+        move |transport| {
+            let directory = transport.directory();
+            directory.rename(&id, &name)?;
+            Ok((directory.machines()?, transport.label(), name))
+        },
+        |app, outcome| match outcome {
+            Ok((machines, label, name)) => {
+                overlay::toast(app, Toast::success(&copy::renamed(&name)));
+                let daemon = machines.selected.clone();
+                show(app, Ok(machines));
+                // Not a switch: the same machine, under the name the rest
+                // of the app now shows for it.
+                shell::update(app, shell::Msg::MachineChanged { daemon, label });
+            }
+            Err(DaemonError::Superseded) => {}
+            Err(error) => overlay::toast(app, Toast::error(&sentence(&error.to_string()))),
+        },
+    );
 }
 
 fn ask_forget(app: &mut AppState, id: &str) {

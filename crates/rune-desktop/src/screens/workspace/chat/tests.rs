@@ -453,3 +453,6 @@ fn a_chat_that_cannot_be_read_says_so_and_can_be_retried() {
     assert!(harness.has(&keys::scroll(other)), "{:?}", harness.keys());
     harness.assert_accessible();
 }
+
+mod running;
+mod wiring;
