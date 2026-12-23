@@ -107,8 +107,8 @@ mod tests {
 
     #[test]
     fn an_agent_without_models_and_an_unknown_model_are_not_errors() {
-        assert!(models("shell").is_empty());
-        assert!(models("an agent from a newer build").is_empty());
+        assert_eq!(models("shell"), []);
+        assert_eq!(models("an agent from a newer build"), []);
         assert!(default_model("shell").is_none());
         assert_eq!(label("claude", "claude-next-9"), "claude-next-9");
         assert_ne!(label("claude", CLAUDE_DEFAULT_MODEL), CLAUDE_DEFAULT_MODEL);

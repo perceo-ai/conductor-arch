@@ -33,7 +33,7 @@ pub struct State {
     pub recovery: AsyncAction,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub enum Msg {
     CheckForUpdates,
     Recover,

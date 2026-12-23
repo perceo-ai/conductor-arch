@@ -112,7 +112,7 @@ fn search_finds_a_row_and_jumps_to_it() {
         let state = &harness.state().screens.settings;
         assert_eq!(state.section, Section::Repository);
         assert_eq!(state.found, Some("base-branch"));
-        assert!(state.search.text.is_empty());
+        assert_eq!(state.search.text, "");
         assert!(harness.has(&row::key("base-branch")));
         harness.snapshot(&format!("settings-search-jumped-{mode}"));
         harness.assert_accessible();

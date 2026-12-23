@@ -24,10 +24,13 @@ const EFFECTIVE: &str = "[scripts]\nrun_mode = \"concurrent\"\n\n\
 
 /// The settings files the fake daemon holds, by repository and layer.
 #[derive(Clone, Default)]
-pub struct Files(Arc<Mutex<HashMap<(Option<String>, String), String>>>);
+pub struct Files(Arc<Mutex<HashMap<Slot, String>>>);
+
+/// A repository (or none, for every repository) and a layer.
+type Slot = (Option<String>, String);
 
 impl Files {
-    fn slot(repository: Option<&String>, layer: Option<&String>) -> (Option<String>, String) {
+    fn slot(repository: Option<&String>, layer: Option<&String>) -> Slot {
         let layer = match repository {
             Some(_) => layer.cloned().unwrap_or_else(|| "repository".to_owned()),
             None => "global".to_owned(),
