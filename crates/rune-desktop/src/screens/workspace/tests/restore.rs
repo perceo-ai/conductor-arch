@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use archductor_core::archcar::protocol::ArchcarRequest;
+
 use super::{LOGS, PAYMENTS, POLISH, daemon, panes, route, split, workspace};
 use crate::daemon::DaemonId;
 use crate::domain::{ChatId, WorkspaceId};
@@ -171,4 +173,54 @@ fn each_machine_gets_its_own_panes_back() {
 
     app.dispatch(ShellMsg::SwitchMachine(devbox));
     assert_eq!(panes(&app), (vec![3], 0));
+}
+
+#[test]
+fn a_request_from_before_the_person_moved_on_does_not_take_them_back() {
+    let path = scratch("moved-on");
+    let daemon = daemon();
+    daemon.set_unreachable(Some("connection refused"));
+    let mut app = app_on(&path, &daemon);
+    split(&mut app, POLISH, SplitDirection::Right);
+    app.dispatch(ShellMsg::Navigate(workspace(LOGS)));
+
+    daemon.set_unreachable(None);
+    app.dispatch(ShellMsg::Refresh);
+    assert_eq!(route(&app), Some(LOGS), "where they went last");
+    assert_eq!(panes(&app), (vec![3], 0));
+}
+
+#[test]
+fn the_restored_workspace_gets_its_terminal_dock_loaded() {
+    let path = scratch("dock");
+    let daemon = daemon();
+    leave_a_split_open(&path, &daemon);
+    let asked_for_scripts = |daemon: &FakeDaemon| {
+        let asked = daemon.requests().into_iter();
+        asked
+            .filter(|request| matches!(request, ArchcarRequest::GetWorkspaceScriptPrompt { .. }))
+            .count()
+    };
+    let before = asked_for_scripts(&daemon);
+    let app = app_on(&path, &daemon);
+    assert!(route(&app).is_some());
+    assert!(asked_for_scripts(&daemon) > before);
+}
+
+#[test]
+fn another_daemon_with_a_workspace_of_the_same_name_shows_it() {
+    let path = scratch("same-name");
+    let daemon = daemon();
+    daemon.set_self_id(Some("first"));
+    let mut app = app_on(&path, &daemon);
+    app.dispatch(ShellMsg::Navigate(workspace(PAYMENTS)));
+    assert_eq!(panes(&app), (vec![1], 0));
+
+    // The same connection, answered by a different daemon: what was
+    // remembered belongs to the old one and is forgotten.
+    daemon.set_self_id(Some("another-daemon"));
+    app.dispatch(ShellMsg::Refresh);
+    assert_eq!(route(&app), Some(PAYMENTS));
+    assert_eq!(panes(&app), (vec![1], 0), "shown, not left loading");
+    assert!(app.has("workspace-panes"));
 }

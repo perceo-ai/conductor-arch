@@ -45,25 +45,32 @@ fn read(app: &mut AppState, workspace: WorkspaceId) {
     else {
         return;
     };
-    app.screens.workspace.chats.entry(workspace).or_default();
+    let chats = app.screens.workspace.chats.entry(workspace).or_default();
+    chats.asked += 1;
+    let asked = chats.asked;
     let request = ArchcarRequest::ListChatThreads { workspace: name };
     app.daemon.request(request, move |app, response| {
         let threads = response.and_then(|response| {
             expect_response!(response, ArchcarResponse::ChatThreads { threads, .. } => threads)
         });
-        loaded(app, workspace, threads);
+        loaded(app, workspace, asked, threads);
     });
 }
 
 fn loaded(
     app: &mut AppState,
     workspace: WorkspaceId,
+    asked: u64,
     threads: Result<Vec<ArchcarChatThread>, DaemonError>,
 ) {
     // The pane closed while the daemon was answering.
     let Some(chats) = app.screens.workspace.chats.get_mut(&workspace) else {
         return;
     };
+    // A newer read is on its way; this answer is already out of date.
+    if chats.asked != asked {
+        return;
+    }
     match threads {
         // An answer from the machine the app has left: nothing happened.
         Err(DaemonError::Superseded) => {}

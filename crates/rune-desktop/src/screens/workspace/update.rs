@@ -76,7 +76,7 @@ impl Msg {
 pub fn update(app: &mut AppState, msg: Msg) {
     let state = &mut app.screens.workspace;
     if state.restore == Restore::Owed && msg.opens_a_workspace() {
-        state.waiting.push(msg);
+        state.waiting.push((msg, app.nav.current().clone()));
         return;
     }
     match msg {
@@ -229,8 +229,14 @@ pub fn on_inventory(app: &mut AppState) {
     let state = &mut app.screens.workspace;
     if std::mem::replace(&mut state.restore, Restore::Done) == Restore::Owed {
         restore(app);
-    } else if closed {
-        follow_focus(app);
+    } else {
+        // The route may name a workspace no pane shows: the panes were
+        // forgotten because another daemon now answers on this connection,
+        // and it has a workspace of the same name. Show it.
+        enter(app);
+        if closed {
+            follow_focus(app);
+        }
     }
     // Every fresh read of the inventory (a daemon event, a reconnect, the
     // window coming back) is also when the chat lists may have moved on.
@@ -248,7 +254,9 @@ pub fn on_inventory(app: &mut AppState) {
 /// - still where the app opened: it goes to the workspace that had focus, so
 ///   the app reopens where it was closed.
 ///
-/// Then anything asked for meanwhile that could not be done yet is done.
+/// Then anything asked for meanwhile that could not be done yet is done,
+/// unless the person has gone somewhere else since asking: where they are
+/// now is the later wish, and an older request must not take them away.
 fn restore(app: &mut AppState) {
     if app.nav.workspace().is_some() {
         enter(app);
@@ -257,9 +265,14 @@ fn restore(app: &mut AppState) {
     {
         let name = name.to_owned();
         app.nav.replace(Route::Workspace { name });
+        // Arriving, as far as the rest of the screen is concerned.
+        screens::on_enter(app);
     }
-    for msg in std::mem::take(&mut app.screens.workspace.waiting) {
-        update(app, msg);
+    let here = app.nav.current().clone();
+    for (msg, asked_at) in std::mem::take(&mut app.screens.workspace.waiting) {
+        if asked_at == here {
+            update(app, msg);
+        }
     }
 }
 

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use super::terminal;
 use super::update::Msg;
 use crate::domain::{ChatId, WorkspaceId};
-use crate::state::Load;
+use crate::state::{Load, Route};
 
 /// Whether the panes the person left open have been put back yet.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -33,6 +33,9 @@ pub struct ChatSummary {
 pub struct Chats {
     pub load: Load,
     pub threads: Vec<ChatSummary>,
+    /// Counts the reads asked for. Only the answer to the latest is kept, so
+    /// a slow old answer cannot replace a newer list.
+    pub asked: u64,
 }
 
 /// A menu in a pane's top bar.
@@ -56,9 +59,10 @@ pub enum DropZone {
 #[derive(Default)]
 pub struct State {
     pub restore: Restore,
-    /// What the person asked to open while the restore was owed. It runs once
-    /// the panes are back, on top of them.
-    pub waiting: Vec<Msg>,
+    /// What the person asked to open while the restore was owed, each with
+    /// where they were when they asked. It runs once the panes are back, on
+    /// top of them, unless they have gone somewhere else since.
+    pub waiting: Vec<(Msg, Route)>,
     /// Chats of the workspaces in panes, by workspace.
     pub chats: BTreeMap<WorkspaceId, Chats>,
     /// The top-bar menu that is open, if one is.
