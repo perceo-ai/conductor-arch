@@ -10,12 +10,12 @@ use rune::{App, AppSpec, Chrome, Tx, WindowHandle};
 
 use crate::daemon::fake::FakeDaemon;
 use crate::daemon::live::LiveTransport;
-use crate::daemon::{Daemon, Execution, Transport, events};
+use crate::daemon::{Bounded, Daemon, Execution, Limits, Transport, events};
 use crate::settings::PrefsStore;
 use crate::state::{AppState, Route};
 use crate::testing::fixtures;
 use crate::theme::{self, size};
-use crate::update::{Msg, save_prefs, update};
+use crate::update::{Msg, flush_prefs, poll, update};
 use crate::{shell, strings};
 
 /// What the app runs against.
@@ -30,7 +30,10 @@ impl Launch {
     #[must_use]
     pub fn live() -> Self {
         Self {
-            transport: Arc::new(LiveTransport::from_env()),
+            transport: Arc::new(Bounded::new(
+                Arc::new(LiveTransport::from_env()),
+                Limits::LIVE.request_timeout,
+            )),
             execution: Execution::Threaded,
             prefs: PrefsStore::for_paths(&AppPaths::from_env()),
         }
@@ -42,7 +45,7 @@ impl Launch {
         Self {
             transport: Arc::new(daemon.clone()),
             execution: Execution::Inline,
-            prefs: PrefsStore::Memory,
+            prefs: PrefsStore::memory(),
         }
     }
 }
@@ -77,7 +80,7 @@ pub fn build(launch: Launch) -> App<AppState> {
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         on_key: Some(shell::on_key),
-        poll: Some(crate::update::poll),
+        poll: Some(poll),
         ..AppSpec::without_init(strings::APP_NAME, size::WINDOW_DEFAULT, shell::view)
     };
     let app = App::new(spec)
@@ -86,7 +89,7 @@ pub fn build(launch: Launch) -> App<AppState> {
             traffic_lights: Some(size::TRAFFIC_LIGHTS),
             drag_regions: true,
         })
-        .on_quit(|state: &mut AppState, _: &mut Tx| save_prefs(state));
+        .on_quit(|state: &mut AppState, _: &mut Tx| flush_prefs(state));
     let ui = app.handle();
     app.init(move || {
         let daemon = Daemon::new(launch.transport, ui, launch.execution);

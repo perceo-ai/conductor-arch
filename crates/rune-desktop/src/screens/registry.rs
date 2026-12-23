@@ -2,7 +2,7 @@
 
 /// Declares the screen modules and generates, from the one list:
 /// `Screens` (a field of state per screen), and the `view`, `title`,
-/// `on_enter`, `on_daemon_event`, `on_resume` and `on_poll` dispatchers the
+/// `on_enter`, `on_daemon_event`, `on_resync` and `on_poll` dispatchers the
 /// shell calls.
 macro_rules! registry {
     ($($name:ident),* $(,)?) => {
@@ -51,9 +51,9 @@ macro_rules! registry {
             $(<$name::Registration as Screen>::on_daemon_event(app, event);)*
         }
 
-        /// Tell every screen that events may have been missed.
-        pub fn on_resume(app: &mut AppState) {
-            $(<$name::Registration as Screen>::on_resume(app);)*
+        /// Tell every screen that daemon events were missed.
+        pub fn on_resync(app: &mut AppState) {
+            $(<$name::Registration as Screen>::on_resync(app);)*
         }
 
         /// Give every screen the start of a frame. True when any changed

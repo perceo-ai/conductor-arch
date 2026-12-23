@@ -54,8 +54,8 @@ impl Screen for Registration {
         chat::on_daemon_event(app, event);
     }
 
-    fn on_resume(app: &mut AppState) {
-        chat::on_resume(app);
+    fn on_resync(app: &mut AppState) {
+        chat::on_resync(app);
     }
 
     fn on_poll(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {

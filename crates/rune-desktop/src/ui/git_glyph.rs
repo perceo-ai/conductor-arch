@@ -3,13 +3,13 @@
 use rune::{El, Icon, icon};
 
 use super::icons;
-use crate::domain::{GitStateKind, Tone};
+use crate::domain::GitStateKind;
 use crate::theme::{Rgba, Theme, size};
 
-/// The icon for a git state, in the colour of its tone.
+/// The icon for a git state, in that state's colour.
 #[must_use]
-pub fn git_glyph(theme: &Theme, kind: GitStateKind, tone: Tone) -> El {
-    icon(glyph(kind), size::ICON).color(tone_color(theme, tone).into())
+pub fn git_glyph(theme: &Theme, kind: GitStateKind) -> El {
+    icon(glyph(kind), size::ICON).color(color(theme, kind).into())
 }
 
 const fn glyph(kind: GitStateKind) -> &'static Icon {
@@ -28,12 +28,16 @@ const fn glyph(kind: GitStateKind) -> &'static Icon {
     }
 }
 
-const fn tone_color(theme: &Theme, tone: Tone) -> Rgba {
-    match tone {
-        Tone::Muted => theme.text.faint,
-        Tone::Pending => theme.status.warning,
-        Tone::Failed => theme.status.error,
-        Tone::Ready => theme.status.success,
-        Tone::Merged => theme.tint.info.foreground,
+const fn color(theme: &Theme, kind: GitStateKind) -> Rgba {
+    let git = theme.git;
+    match kind {
+        GitStateKind::NoChanges | GitStateKind::ChecksUnknown | GitStateKind::Closed => git.idle,
+        GitStateKind::NoPullRequest => git.no_pull_request,
+        GitStateKind::Uncommitted | GitStateKind::Unpushed => git.local,
+        GitStateKind::ChecksRunning => git.running,
+        GitStateKind::ChecksFailed => git.failing,
+        GitStateKind::BehindBase => git.behind,
+        GitStateKind::Ready => git.ready,
+        GitStateKind::Merged => git.merged,
     }
 }

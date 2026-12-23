@@ -6,6 +6,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod copy_style;
+mod daemon_uses_core;
 mod no_raw_literals;
 mod screens_have_tests;
 mod support;

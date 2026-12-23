@@ -18,13 +18,14 @@ use crate::update::{Msg, send, update};
 const ARCHDUCTORS_KEY: &str = "archductors";
 
 pub fn view(app: &AppState, ui: &Ui) -> El {
+    let remembered = app.prefs.view(&app.daemon.identity());
     let model = SidebarModel::build(SidebarInput {
         inventory: &app.inventory,
         route: app.nav.current(),
         filter: &app.shell.filter.text,
-        pinned: &app.prefs.pinned_workspaces,
+        pinned: &remembered.pinned_workspaces,
     });
-    let collapsed = &app.prefs.collapsed_sections;
+    let collapsed = &remembered.collapsed_sections;
     let route = app.nav.current();
     let sidebar = Sidebar::new()
         .label(copy::LABEL)
@@ -186,7 +187,10 @@ const fn workspaces_note(reason: Empty) -> &'static str {
 /// The one line at the foot of the sidebar when something needs saying.
 fn notice(app: &AppState) -> Option<String> {
     match &app.connection {
-        Connection::Lost(_) => Some(strings::connection::LOST.to_owned()),
+        Connection::Lost(_) if app.daemon.identity().is_local() => {
+            Some(strings::connection::LOST.to_owned())
+        }
+        Connection::Lost(_) => Some(strings::connection::reconnecting_to(&app.daemon.label())),
         Connection::Connecting | Connection::Connected => app.shell.notice.clone(),
     }
 }

@@ -123,7 +123,7 @@ impl FakeChat {
     pub fn push(&self, class: &str, title: &str, body: &str) -> String {
         let mut inner = self.lock();
         let id = format!("item-{}", inner.items.len() + 1);
-        let sequence = inner.items.len() as u64 + 1;
+        let sequence = u64::try_from(inner.items.len() + 1).unwrap_or(u64::MAX);
         inner.items.push(ArchcarProjectionItem {
             title: title.to_owned(),
             sequence,
@@ -136,7 +136,7 @@ impl FakeChat {
     pub fn user(&self, text: &str) -> String {
         {
             let mut inner = self.lock();
-            let id = inner.messages.len() as i64 + 1;
+            let id = i64::try_from(inner.messages.len() + 1).unwrap_or(i64::MAX);
             let thread_id = inner.thread_id;
             inner.messages.push(ChatMessageRecord {
                 id,

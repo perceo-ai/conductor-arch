@@ -107,7 +107,7 @@ fn flush(state: &mut State, thread_id: i64) {
 }
 
 /// Events may have been missed: read every chat that is holding rows.
-pub fn on_resume(app: &mut AppState) {
+pub fn on_resync(app: &mut AppState) {
     for chat in chats(app).chats.values_mut() {
         if chat.load != Load::Pending {
             chat.sync.flush();

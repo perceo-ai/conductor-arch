@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::domain::{Activity, GitState, Lifecycle, WorkspaceFacts, fuzzy, text};
+use crate::domain::{Activity, GitState, Lifecycle, WorkspaceFacts, WorkspaceId, fuzzy, text};
 use crate::state::inventory::{Inventory, Load};
 use crate::state::nav::Route;
 
@@ -75,7 +75,7 @@ pub struct SidebarInput<'a> {
     pub inventory: &'a Inventory,
     pub route: &'a Route,
     pub filter: &'a str,
-    pub pinned: &'a BTreeSet<String>,
+    pub pinned: &'a BTreeSet<WorkspaceId>,
 }
 
 impl SidebarModel {
@@ -172,7 +172,7 @@ fn workspace_rows(input: SidebarInput<'_>, repository: &str, filter: &str) -> Ve
             name: facts.name.clone(),
             title: text::workspace_title(&facts.name),
             git: GitState::of(facts),
-            pinned: input.pinned.contains(&facts.name),
+            pinned: input.pinned.contains(&facts.id),
             awaiting_input: facts.awaiting_input,
             activity: facts.activity,
             additions: facts.additions,
@@ -208,7 +208,11 @@ mod tests {
     }
 
     fn build(inventory: &Inventory, route: &Route, filter: &str, pinned: &[&str]) -> SidebarModel {
-        let pinned: BTreeSet<String> = pinned.iter().map(|name| (*name).to_owned()).collect();
+        let pinned: BTreeSet<_> = pinned
+            .iter()
+            .filter_map(|name| inventory.workspace(name))
+            .map(|facts| facts.id)
+            .collect();
         SidebarModel::build(SidebarInput {
             inventory,
             route,

@@ -39,9 +39,10 @@ pub trait Screen {
     /// not this screen is showing, so its state stays current.
     fn on_daemon_event(_app: &mut AppState, _event: &ArchcarEvent) {}
 
-    /// The window regained focus or the event stream reconnected, so events
-    /// may have been missed. Re-read what the screen keeps current.
-    fn on_resume(_app: &mut AppState) {}
+    /// Announcements were missed: the event stream had a gap and has no
+    /// replay. Re-read whatever this screen keeps current from events.
+    /// Called for every screen, showing or not.
+    fn on_resync(_app: &mut AppState) {}
 
     /// The start of a frame, with the window's clock in seconds. For work
     /// that waits on time (a rate limit, a delayed hint) or needs the

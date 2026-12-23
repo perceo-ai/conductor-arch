@@ -6,11 +6,12 @@
 
 use archductor_core::archcar::protocol::ArchcarEvent;
 
-use crate::daemon::DaemonError;
 use crate::daemon::inventory::{self, Snapshot};
-use crate::screens;
-use crate::settings::Appearance;
-use crate::state::{AppState, Connection, Route};
+use crate::daemon::{DaemonError, DaemonId};
+use crate::domain::WorkspaceId;
+use crate::screens::{self, Screens};
+use crate::settings::{Appearance, SaveOutcome, Sighting};
+use crate::state::{AppState, Connection, Inventory, InventorySync, Nav, Route};
 use crate::strings;
 
 /// Something that happened at the level of the whole window.
@@ -34,8 +35,17 @@ pub enum Msg {
     Disconnected(Option<String>),
     /// The daemon announced something.
     Daemon(Box<ArchcarEvent>),
-    /// The window became the active one again.
-    WindowFocused,
+    /// Announcements may have been missed (the window was away, the event
+    /// stream had a gap): re-read everything on show.
+    Resync,
+    /// The person chose another machine. Nothing changes until it answers.
+    SwitchMachine(DaemonId),
+    /// The selected machine is now this one, by the person's choice here or
+    /// through the CLI. Everything on show belongs to the old one.
+    MachineChanged {
+        daemon: DaemonId,
+        label: String,
+    },
 }
 
 /// A press handler that sends `msg`: `.on_press(send(Msg::Back))`.
@@ -59,32 +69,81 @@ pub fn update(state: &mut AppState, msg: Msg) {
             save_prefs(state);
         }
         Msg::ToggleSection(key) => {
-            toggle(&mut state.prefs.collapsed_sections, key);
+            let daemon = state.daemon.identity();
+            state.prefs.view_mut(&daemon).toggle_section(key);
             save_prefs(state);
         }
-        Msg::TogglePin(workspace) => {
-            toggle(&mut state.prefs.pinned_workspaces, workspace);
-            save_prefs(state);
-        }
+        Msg::TogglePin(workspace) => toggle_pin(state, &workspace),
         Msg::ClearFilter => state.shell.filter = rune::TextEdit::new(""),
         Msg::Refresh => refresh(state),
-        Msg::Connected => {
-            state.connection = Connection::Connected;
-            refresh(state);
-            screens::on_resume(state);
-        }
-        Msg::WindowFocused => {
-            refresh(state);
-            screens::on_resume(state);
-        }
+        Msg::Connected => connected(state),
         Msg::Disconnected(reason) => state.connection = Connection::Lost(reason),
         Msg::Daemon(event) => daemon_event(state, &event),
+        Msg::Resync => resync(state),
+        Msg::SwitchMachine(daemon) => switch_machine(state, daemon),
+        Msg::MachineChanged { daemon, label } => machine_changed(state, daemon, label),
     }
 }
 
-/// The app's per-frame hook: hands the frame's clock and `Tx` to the screens.
+/// The app's per-frame hook: keeps the fonts in step with the settings and
+/// hands the frame's clock and `Tx` to the screens. True when either
+/// changed something the view reads.
 pub fn poll(state: &mut AppState, clock: f64, tx: &mut rune::Tx) -> bool {
-    screens::on_poll(state, clock, tx)
+    let fonts = sync_fonts(state, tx);
+    screens::on_poll(state, clock, tx) || fonts
+}
+
+/// The event stream is open. The stream has no replay, so if it was down,
+/// whatever was announced meanwhile is gone and only re-reading recovers it.
+fn connected(state: &mut AppState) {
+    let had_gap = matches!(state.connection, Connection::Lost(_));
+    state.connection = Connection::Connected;
+    if had_gap {
+        resync(state);
+    } else {
+        refresh(state);
+    }
+}
+
+fn resync(state: &mut AppState) {
+    refresh(state);
+    screens::on_resync(state);
+}
+
+/// Ask the target to become the selection. The answer comes back as
+/// [`Msg::MachineChanged`], or as a notice saying why nothing changed.
+fn switch_machine(state: &mut AppState, daemon: DaemonId) {
+    state.daemon.clone().run(
+        move |transport| {
+            transport.select(&daemon)?;
+            Ok((daemon, transport.label()))
+        },
+        |state, outcome| match outcome {
+            Ok((daemon, label)) => update(state, Msg::MachineChanged { daemon, label }),
+            // The event stream noticed the switch first; it is already done.
+            Err(DaemonError::Superseded) => {}
+            Err(error) => {
+                state.shell.notice = Some(strings::connection::switch_failed(&error.to_string()));
+            }
+        },
+    );
+}
+
+/// Start over on another machine. Its workspaces, chats and settings are
+/// different ones, so nothing on show survives, and answers still in flight
+/// are dropped by the new epoch.
+fn machine_changed(state: &mut AppState, daemon: DaemonId, label: String) {
+    if !state.daemon.adopt(daemon, label) {
+        return;
+    }
+    state.inventory = Inventory::default();
+    state.sync = InventorySync::default();
+    state.screens = Screens::default();
+    state.nav = Nav::default();
+    state.connection = Connection::Connecting;
+    state.shell.notice = None;
+    refresh(state);
+    screens::on_enter(state);
 }
 
 fn navigate(state: &mut AppState, route: Route) {
@@ -95,23 +154,62 @@ fn navigate(state: &mut AppState, route: Route) {
     screens::on_enter(state);
 }
 
-fn toggle(set: &mut std::collections::BTreeSet<String>, key: String) {
-    if !set.remove(&key) {
-        set.insert(key);
-    }
+/// Pins are kept by workspace id, so a rename cannot lose one. A name the
+/// inventory does not know has nothing to pin.
+fn toggle_pin(state: &mut AppState, workspace: &str) {
+    let Some(id) = state.inventory.workspace(workspace).map(|facts| facts.id) else {
+        return;
+    };
+    let daemon = state.daemon.identity();
+    state.prefs.view_mut(&daemon).toggle_pin(id);
+    save_prefs(state);
 }
 
-/// Write preferences now. Called after discrete changes and when the app
-/// quits. The sidebar pane is read here rather than tracked, because its
-/// grip and toggle change it without a message.
+/// Save preferences after a change. Returns at once: the file is written a
+/// moment later, off this thread, once however many changes arrive in that
+/// moment. A failure shows up as the shell's notice.
 pub fn save_prefs(state: &mut AppState) {
-    state.prefs.sidebar_open = state.shell.sidebar.is_open();
-    state.prefs.sidebar_width = state.shell.sidebar.width();
-    state.shell.notice = state
-        .prefs_store
-        .save(&state.prefs)
-        .err()
-        .map(|error| strings::shell::prefs_not_saved(&error.to_string()));
+    read_prefs_from_the_window(state);
+    let ui = state.daemon.clone();
+    state.prefs_store.save_soon(&state.prefs, move |outcome| {
+        ui.apply(move |state| show_save_outcome(state, outcome));
+    });
+}
+
+/// Save preferences before returning. For quitting, when "a moment later"
+/// never comes.
+pub fn flush_prefs(state: &mut AppState) {
+    read_prefs_from_the_window(state);
+    let outcome = state.prefs_store.save_now(&state.prefs);
+    show_save_outcome(state, outcome);
+}
+
+/// What is saved but not tracked message by message. The sidebar pane is
+/// read here because its grip and toggle change it without a message. And
+/// each workspace something was just remembered about gets its folder noted,
+/// so its id can be told from the same id on a later workspace.
+fn read_prefs_from_the_window(state: &mut AppState) {
+    state.prefs.window.sidebar_open = state.shell.sidebar.is_open();
+    state.prefs.window.sidebar_width = state.shell.sidebar.width();
+    let listed = state.inventory.workspaces();
+    state
+        .prefs
+        .daemons
+        .learn(&state.daemon.identity(), |workspace| {
+            let facts = listed.iter().find(|facts| facts.id == workspace)?;
+            Some(facts.path.as_str())
+        });
+}
+
+fn show_save_outcome(state: &mut AppState, outcome: SaveOutcome) {
+    match outcome {
+        SaveOutcome::Saved => {}
+        // The notice on screen was the failure this save just got past.
+        SaveOutcome::Recovered => state.shell.notice = None,
+        SaveOutcome::Failed(error) => {
+            state.shell.notice = Some(strings::prefs::not_saved(&error.to_string()));
+        }
+    }
 }
 
 /// Ask for a fresh inventory. Reads never overlap: a request that arrives
@@ -126,14 +224,27 @@ fn refresh(state: &mut AppState) {
 }
 
 fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) {
+    // A read from the machine the app has left. A new one is already under
+    // way for the machine it is on, so this one changes nothing.
+    if matches!(result, Err(DaemonError::Superseded)) {
+        return;
+    }
     state.sync.in_flight = false;
     match result {
         Ok(snapshot) => {
+            let seen = Sighting::now(
+                snapshot.daemon_self_id,
+                snapshot
+                    .workspaces
+                    .iter()
+                    .map(|workspace| (WorkspaceId(workspace.id), workspace.path.clone()))
+                    .collect(),
+            );
             state.inventory.set_repositories(snapshot.repositories);
             state.inventory.set_workspaces(snapshot.workspaces);
             state.inventory.set_archductors(snapshot.archductors);
             if let Some(view) = snapshot.view {
-                state.appearance = Appearance::from_view(&view);
+                set_appearance(state, Appearance::from_view(&view));
             }
             state.connection = Connection::Connected;
             // Something changed while this read was in flight, so it may
@@ -142,10 +253,11 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
             // that.
             if !state.sync.stale {
                 forget_missing_routes(state);
+                reconcile_prefs(state, &seen);
             }
         }
         Err(error) => {
-            if matches!(error, DaemonError::Unreachable(_)) {
+            if error.is_outage() {
                 state.connection = Connection::Lost(Some(error.to_string()));
             }
             state.inventory.fail(error.to_string());
@@ -154,6 +266,31 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
     if std::mem::take(&mut state.sync.stale) {
         refresh(state);
     }
+}
+
+/// Use a look read from the daemon: the next frame draws in it. It is also
+/// remembered on this device, so the next launch opens in it.
+fn set_appearance(state: &mut AppState, appearance: Appearance) {
+    if state.appearance == appearance {
+        return;
+    }
+    state.prefs.last_appearance = Some(appearance.clone());
+    state.appearance = appearance;
+    save_prefs(state);
+}
+
+/// Put the chosen font families behind Rune's text slots when they differ
+/// from the ones in use. Runs at the start of every frame; returns whether
+/// anything changed. Sizes need no step here: styles are scaled when drawn.
+fn sync_fonts(state: &mut AppState, tx: &mut rune::Tx) -> bool {
+    let fonts = &state.appearance.fonts;
+    if state.fonts_in_use.as_ref() == Some(fonts) {
+        return false;
+    }
+    let (sans, mono) = fonts.slots();
+    tx.set_font_families(sans, mono);
+    state.fonts_in_use = Some(fonts.clone());
+    true
 }
 
 /// A deleted workspace or Archductor must not stay on screen or in history.
@@ -166,6 +303,17 @@ fn forget_missing_routes(state: &mut AppState) {
     });
 }
 
+/// Check what is remembered about this daemon against what it just said: a
+/// workspace id given to another workspace, or another daemon behind the
+/// same connection, must not inherit a pin, a layout choice or a last chat.
+/// Only a read that is known to be current may decide.
+fn reconcile_prefs(state: &mut AppState, seen: &Sighting) {
+    let daemon = state.daemon.identity();
+    if state.prefs.daemons.reconcile(&daemon, seen) {
+        save_prefs(state);
+    }
+}
+
 fn daemon_event(state: &mut AppState, event: &ArchcarEvent) {
     if let ArchcarEvent::WorkspaceRenamed {
         old_name, new_name, ..
@@ -173,10 +321,8 @@ fn daemon_event(state: &mut AppState, event: &ArchcarEvent) {
     {
         state.inventory.rename_workspace(old_name, new_name);
         state.nav.rename_workspace(old_name, new_name);
-        if state.prefs.pinned_workspaces.remove(old_name) {
-            state.prefs.pinned_workspaces.insert(new_name.clone());
-            save_prefs(state);
-        }
+        // Nothing to do for preferences: they are keyed by workspace id,
+        // which a rename does not change.
     }
     if changes_inventory(event) {
         refresh(state);

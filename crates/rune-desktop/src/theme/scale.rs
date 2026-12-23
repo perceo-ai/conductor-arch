@@ -1,4 +1,4 @@
-//! Mode-independent scales: spacing, radii, control sizes and motion.
+//! Mode-independent scales: spacing, radii and control sizes.
 //!
 //! Electron's stylesheet had no spacing scale (137 uses of `8px`, 126 of
 //! `6px`, 51 of `5px`, 30 of `7px`, ...). The Rune app uses this one; a screen
@@ -96,37 +96,6 @@ pub mod size {
     pub const WINDOW_MIN: (f32, f32) = (900.0, 560.0);
 }
 
-/// Durations, in seconds, and the easing they pair with.
-pub mod motion {
-    /// A press or toggle acknowledging itself.
-    pub const INSTANT: f32 = 0.08;
-    /// Hover and focus changes.
-    pub const FAST: f32 = 0.14;
-    /// Panels, rows and menus arriving.
-    pub const BASE: f32 = 0.22;
-    /// Dialogs and page changes.
-    pub const SLOW: f32 = 0.38;
-    /// The delay between staggered list items.
-    pub const STAGGER: f32 = 0.018;
-    /// One cycle of a looping indicator.
-    pub const LOOP: f32 = 1.8;
-    pub const LOOP_FAST: f32 = 1.2;
-    pub const LOOP_SLOW: f32 = 2.6;
-    /// The generation loader's wave: `(fraction of the loop, opacity)`. One
-    /// crest per loop, with a long quiet tail so the crest reads as moving.
-    pub const LOADER_WAVE: &[(f32, f32)] = &[(0.0, 0.22), (0.18, 1.0), (0.5, 0.22), (1.0, 0.22)];
-    /// A loader dot's opacity when motion is reduced.
-    pub const LOADER_STILL: f32 = 0.55;
-    /// How much of one loop is spread across the loader's grid. At `1.0`
-    /// the first and last dots are in phase and the wave disappears.
-    pub const LOADER_SPREAD: f32 = 0.62;
-    /// Row-to-row phase offset, as a share of the column step. `0.0` gives
-    /// vertical bars marching sideways; more tilts the crest.
-    pub const LOADER_SKEW: f32 = 0.55;
-    /// Overshoot for the spring used on things that arrive, `0.0` for none.
-    pub const BOUNCE: f32 = 0.18;
-}
-
 /// How much room rows and controls take. Compact is the default.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
@@ -142,6 +111,8 @@ pub enum Density {
 /// The measurements that change with [`Density`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DensityScale {
+    /// Which density these measurements are for.
+    pub density: Density,
     /// The height of a sidebar or list row.
     pub row: f32,
     /// The height of a sidebar navigation button.
@@ -154,11 +125,50 @@ pub struct DensityScale {
     pub page_padding: (f32, f32),
 }
 
+impl DensityScale {
+    /// The same measurements with room for larger text: what holds a line of
+    /// text grows with it, padding does not. Smaller text keeps the rows, so
+    /// they stay easy to hit.
+    #[must_use]
+    pub const fn for_text(self, scale: f32) -> Self {
+        let grow = if scale > 1.0 { scale } else { 1.0 };
+        let base = self.density.scale();
+        Self {
+            row: base.row * grow,
+            nav_row: base.nav_row * grow,
+            section_header: base.section_header * grow,
+            ..base
+        }
+    }
+}
+
 impl Density {
+    pub const ALL: [Self; 3] = [Self::Compact, Self::Cozy, Self::Comfortable];
+
+    /// The value stored in settings.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Cozy => "cozy",
+            Self::Comfortable => "comfortable",
+        }
+    }
+
+    /// The density a saved value names, case-insensitively.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        let name = name.trim();
+        Self::ALL
+            .into_iter()
+            .find(|density| density.name().eq_ignore_ascii_case(name))
+    }
+
     #[must_use]
     pub const fn scale(self) -> DensityScale {
         match self {
             Self::Compact => DensityScale {
+                density: self,
                 row: 26.0,
                 nav_row: 26.0,
                 section_header: 26.0,
@@ -166,6 +176,7 @@ impl Density {
                 page_padding: (22.0, 18.0),
             },
             Self::Cozy => DensityScale {
+                density: self,
                 row: 30.0,
                 nav_row: 30.0,
                 section_header: 28.0,
@@ -173,6 +184,7 @@ impl Density {
                 page_padding: (22.0, 22.0),
             },
             Self::Comfortable => DensityScale {
+                density: self,
                 row: 40.0,
                 nav_row: 40.0,
                 section_header: 32.0,

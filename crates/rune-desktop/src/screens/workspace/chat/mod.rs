@@ -32,7 +32,7 @@ mod bench;
 mod tests;
 
 pub use state::{Chat, Load, Phase, State, Threads};
-pub use events::{on_daemon_event, on_resume};
+pub use events::{on_daemon_event, on_resync};
 pub use frame::on_poll;
 pub use update::{MarkStep, Msg, update};
 pub use view::view;

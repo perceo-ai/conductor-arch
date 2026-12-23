@@ -253,21 +253,33 @@ fn each_chat_remembers_where_it_was_read() {
     assert!((back - second_at).abs() <= NEAR, "{second_at} -> {back}");
 }
 
+/// PARITY.md, WP-09 "Done when": fifty updates inside the 250 ms window are
+/// two reads, one at once for the first and one when the window closes.
 #[test]
-fn a_burst_of_fifty_updates_is_one_read() {
+fn a_burst_of_fifty_updates_is_one_read_at_once_and_one_trailing() {
     let chat = conversation(4);
     let mut harness = open(&chat);
     harness.advance(0.5);
     let before = chat.reads(&harness.daemon);
-    chat.agent("One more answer");
-    let event = chat.updated();
-    harness.change(|state| {
-        for _ in 0..50 {
-            crate::update::update(state, ShellMsg::Daemon(Box::new(event.clone())));
-        }
-    });
-    assert_eq!(chat.reads(&harness.daemon), before + 1);
-    assert!(harness.has_text("One more answer"), "{:?}", harness.texts());
+    let burst = |harness: &mut Harness, events: usize| {
+        let event = chat.updated();
+        harness.change(|state| {
+            for _ in 0..events {
+                crate::update::update(state, ShellMsg::Daemon(Box::new(event.clone())));
+            }
+        });
+    };
+
+    chat.agent("The first of the burst");
+    burst(&mut harness, 1);
+    assert_eq!(chat.reads(&harness.daemon), before + 1, "the first reads at once");
+    assert!(harness.has_text("The first of the burst"));
+
+    chat.agent("The last of the burst");
+    burst(&mut harness, 49);
+    harness.advance(0.5);
+    assert_eq!(chat.reads(&harness.daemon), before + 2, "the rest share one read");
+    assert!(harness.has_text("The last of the burst"), "{:?}", harness.texts());
 }
 
 #[test]
