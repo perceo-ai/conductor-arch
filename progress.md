@@ -1,5 +1,18 @@
 # Progress
 
+## Rune Workspace Panes, WP-07 (2026-12-22)
+
+- The Rune app's workspace screen now has panes: one or two workspaces, split
+  right or down, opened from the sidebar by click or drag, with a top bar per
+  pane. Back and forward walk routes; pane focus changes add no history.
+- Panes and the last chat per workspace are restored on launch and on a
+  machine switch, once the first current inventory read is in; workspaces that
+  are gone are dropped.
+- Stand-ins until their packages land: the workbench and chat body (WP-08,
+  WP-09), the sidebar's "open in split" menu entry (WP-06), and the pane's
+  "open in" menu beyond the pull request (WP-28's `os` module).
+- Rune only. The Electron app and the CLI are unchanged.
+
 ## Rune Updater Spike, WP-29 (2026-12-22)
 
 - `rune-update` really installs and relaunches on macOS: a Rune window app
