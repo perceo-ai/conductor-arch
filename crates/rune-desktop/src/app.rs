@@ -68,6 +68,9 @@ const SCENES: &[Scene] = &[
         let id = fixtures::FIRST_ARCHDUCTOR;
         update(state, Msg::Navigate(Route::Archductor { id }));
     }),
+    ("history", |state| {
+        update(state, Msg::Navigate(Route::History));
+    }),
     ("settings", |state| {
         update(state, Msg::Navigate(Route::Settings));
     }),
