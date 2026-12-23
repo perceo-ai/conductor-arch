@@ -6,8 +6,8 @@ use super::state::{Adding, Form};
 use super::{ADD_DIALOG, state_mut};
 use crate::daemon::machines::Machines;
 use crate::daemon::{DaemonError, DaemonId, MachineAddress, Nearby, NewMachine};
-use crate::state::{AppState, Load};
-use crate::strings::machines as copy;
+use crate::state::{AppState, Load, Route};
+use crate::strings::{connection, machines as copy};
 use crate::ui::overlay::{self, Msg as Overlay};
 use crate::ui::prompt::Prompt;
 use crate::ui::toast::Toast;
@@ -40,7 +40,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::OpenAdd => open_add(app),
         Msg::UseNearby(index) => use_nearby(app, index),
         Msg::Add => add(app),
-        Msg::Switch(daemon) => shell::update(app, shell::Msg::SwitchMachine(daemon)),
+        Msg::Switch(daemon) => switch(app, daemon),
         Msg::AskForget(id) => ask_forget(app, &id),
     }
 }
@@ -48,7 +48,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
 fn load(app: &mut AppState) {
     app.daemon.clone().run(
         |transport| transport.directory().machines(),
-        |app, outcome| show(app, outcome),
+        show,
     );
 }
 
@@ -62,6 +62,35 @@ fn show(app: &mut AppState, outcome: Result<Machines, DaemonError>) {
         // The app is on another machine now, and has read the list again.
         Err(DaemonError::Superseded) => {}
         Err(error) => state.load = Load::Failed(error.to_string()),
+    }
+}
+
+/// Ask `daemon` to become the selection. Nothing changes until it answers.
+fn switch(app: &mut AppState, daemon: DaemonId) {
+    app.daemon.clone().run(
+        move |transport| {
+            transport.select(&daemon)?;
+            Ok((daemon, transport.label()))
+        },
+        |app, outcome| match outcome {
+            Ok((daemon, label)) => changed(app, daemon, label),
+            // The switch already happened and was noticed first.
+            Err(DaemonError::Superseded) => {}
+            Err(error) => {
+                let reason = connection::switch_failed(&error.to_string());
+                overlay::toast(app, Toast::error(&reason));
+            }
+        },
+    );
+}
+
+/// The selection moved. Everything on show belonged to the old machine and
+/// the shell starts over; someone who was looking at settings stays there.
+fn changed(app: &mut AppState, daemon: DaemonId, label: String) {
+    let in_settings = matches!(app.nav.current(), Route::Settings);
+    shell::update(app, shell::Msg::MachineChanged { daemon, label });
+    if in_settings {
+        shell::update(app, shell::Msg::Navigate(Route::Settings));
     }
 }
 
@@ -131,7 +160,7 @@ fn added(app: &mut AppState, outcome: Result<(DaemonId, String), DaemonError>) {
         Ok((daemon, label)) => {
             overlay::update(app, Overlay::Close(ADD_DIALOG.to_owned()));
             overlay::toast(app, Toast::success(&copy::added(&label)));
-            shell::update(app, shell::Msg::MachineChanged { daemon, label });
+            changed(app, daemon, label);
         }
         // The switch already happened and was noticed first.
         Err(DaemonError::Superseded) => {
@@ -197,7 +226,7 @@ fn forget(app: &mut AppState, id: &str, name: &str) {
                     overlay::toast(app, Toast::success(&copy::forgot(&name)));
                     let daemon = machines.selected.clone();
                     show(app, Ok(machines));
-                    shell::update(app, shell::Msg::MachineChanged { daemon, label });
+                    changed(app, daemon, label);
                 }
                 Err(DaemonError::Superseded) => {}
                 Err(error) => overlay::toast(app, Toast::error(&sentence(&error.to_string()))),

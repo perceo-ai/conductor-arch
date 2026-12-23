@@ -92,12 +92,22 @@ impl FakeDaemon {
     /// the fake is every machine at once and the wire reaches itself.
     pub(super) fn wire_to(&self, daemon: &DaemonId) -> Arc<dyn Transport> {
         let inner = self.lock();
+        let pinned = |answers: Self, label: String| -> Arc<dyn Transport> {
+            Arc::new(Pinned {
+                answers,
+                owner: self.clone(),
+                daemon: daemon.clone(),
+                label,
+            })
+        };
         match daemon {
             DaemonId::Saved(id) => match inner.book.behind(id) {
-                Some(peer) => Arc::new(peer),
+                Some(peer) => pinned(peer, inner.book.label(id).unwrap_or_else(|| id.clone())),
                 None => Arc::new(self.clone()),
             },
-            DaemonId::Local if inner.book.has_peers() => Arc::new(Home(self.clone())),
+            DaemonId::Local if inner.book.has_peers() => {
+                pinned(self.clone(), strings::connection::THIS_MACHINE.to_owned())
+            }
             DaemonId::Local | DaemonId::EnvPinned(_) => Arc::new(self.clone()),
         }
     }
@@ -156,35 +166,43 @@ impl Directory for FakeDaemon {
     }
 }
 
-/// This computer's own fake, whatever machine is selected on it.
-struct Home(FakeDaemon);
+/// One machine's fake, whatever machine is selected on the fake that handed
+/// this out.
+struct Pinned {
+    /// The fake whose own answers this wire reaches.
+    answers: FakeDaemon,
+    /// The fake that keeps the saved machines and the selection.
+    owner: FakeDaemon,
+    daemon: DaemonId,
+    label: String,
+}
 
-impl Transport for Home {
+impl Transport for Pinned {
     fn exchange(&self, request: ArchcarRequest) -> Result<ArchcarResponse, DaemonError> {
-        self.0.answer(request)
+        self.answers.answer(request)
     }
 
     fn subscribe(&self) -> Result<Receiver<ArchcarEvent>, DaemonError> {
-        self.0.open_stream()
+        self.answers.open_stream()
     }
 
     fn identity(&self) -> DaemonId {
-        DaemonId::Local
+        self.daemon.clone()
     }
 
     fn label(&self) -> String {
-        strings::connection::THIS_MACHINE.to_owned()
+        self.label.clone()
     }
 
     fn pinned(&self, daemon: &DaemonId) -> Result<Arc<dyn Transport>, DaemonError> {
-        self.0.pinned(daemon)
+        self.owner.pinned(daemon)
     }
 
     fn select(&self, daemon: &DaemonId) -> Result<(), DaemonError> {
-        self.0.select(daemon)
+        self.owner.select(daemon)
     }
 
     fn directory(&self) -> &dyn Directory {
-        &self.0
+        &self.owner
     }
 }
