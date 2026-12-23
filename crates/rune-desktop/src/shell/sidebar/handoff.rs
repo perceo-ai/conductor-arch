@@ -21,13 +21,13 @@ pub enum SplitSide {
 /// Something the sidebar asks another part of the app to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Handoff {
-    /// The add-repository dialog (WP-23).
+    /// The add-repository dialog (WP-20).
     AddRepository,
-    /// The new-workspace dialog, for this repository (WP-23).
+    /// The new-workspace dialog, for this repository (WP-20).
     NewWorkspace { repository: String },
-    /// The new-Archductor dialog (WP-20).
+    /// The new-Archductor dialog (WP-23).
     NewArchductor,
-    /// The target editor of this Archductor (WP-20).
+    /// The target editor of this Archductor (WP-23).
     EditTargets { archductor: i64 },
     /// The add-machine dialog (WP-26).
     AddMachine,
