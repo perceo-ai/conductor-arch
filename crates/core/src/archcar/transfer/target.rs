@@ -163,7 +163,7 @@ pub(super) fn clone_repository(
             message,
         }),
         response => {
-            observe(Event::Reply(Box::new(response)));
+            observe(Event::Reply(response));
             Ok(())
         }
     }

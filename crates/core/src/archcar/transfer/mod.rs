@@ -149,7 +149,7 @@ pub enum Event {
         machine: Option<String>,
     },
     /// A daemon's reply worth showing as it came: the clone, the import.
-    Reply(Box<ArchcarResponse>),
+    Reply(ArchcarResponse),
     Created {
         workspace: String,
         machine: String,
@@ -392,7 +392,7 @@ pub fn import(spec: Import<'_>, observe: Observer<'_>) -> Result<Imported> {
         }
         other => return Err(TransferError::unexpected("importing the workspace", other)),
     };
-    observe(Event::Reply(Box::new(reply)));
+    observe(Event::Reply(reply));
     Ok(imported)
 }
 

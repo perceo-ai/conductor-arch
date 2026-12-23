@@ -6651,7 +6651,7 @@ fn print_transfer_event(event: transfer::Event) {
             dest,
             machine: None,
         } => println!("cloning {url} into {dest}"),
-        Event::Reply(response) => print_archcar_response(*response),
+        Event::Reply(response) => print_archcar_response(response),
         Event::Created {
             workspace,
             machine,
