@@ -133,6 +133,56 @@ code_font = "Menlo"
 }
 
 #[test]
+fn the_terminal_has_its_own_font_and_size() {
+    let settings = r#"
+[customization.view]
+code_font = "Menlo"
+terminal_font = "Monaco"
+terminal_font_size = 15
+"#;
+    let (daemon, _) = daemon_with_settings(settings);
+    let app = Harness::builder().daemon(daemon).start();
+    let (_, code) = app.font_families();
+    assert!(code.starts_with("Menlo"), "code keeps its own font: {code}");
+
+    let terminal: rune::TextStyle = typography::TERMINAL.into();
+    assert!(
+        (terminal.size - 15.0).abs() < 1e-4,
+        "terminal text is drawn at its own size"
+    );
+    let family = typography::active().terminal_family;
+    assert!(
+        family.is_some_and(|family| family.starts_with("Monaco")),
+        "terminal text is drawn in its own font: {family:?}"
+    );
+    let code: rune::TextStyle = typography::CODE.into();
+    assert!(
+        (code.size - terminal.size).abs() > 1.0,
+        "and code text does not follow it"
+    );
+}
+
+#[test]
+fn the_app_does_not_overrule_a_computer_set_to_reduce_motion() {
+    let mut app = Harness::new();
+    assert!(!app.runtime().reduced_motion());
+    app.runtime().set_system_reduced_motion(true);
+    app.advance(0.1);
+    assert!(
+        app.runtime().reduced_motion(),
+        "what the window draws with follows the computer"
+    );
+    let system = System {
+        dark: true,
+        reduced_motion: true,
+    };
+    let motion = app.state().appearance.theme(system).motion;
+    assert!(!motion.loops, "and nothing loops");
+    app.snapshot("appearance-reduced-motion");
+    app.assert_accessible();
+}
+
+#[test]
 fn settings_the_daemon_cannot_serve_keep_the_current_look() {
     let (daemon, saved) = daemon_with_settings("[customization.view]\ntheme = \"light\"\n");
     let mut app = Harness::builder().daemon(daemon).start();
