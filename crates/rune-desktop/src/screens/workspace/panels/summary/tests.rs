@@ -1,9 +1,13 @@
-use archductor_core::archcar::protocol::ArchcarRequest;
+use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
+use archductor_core::session_kind::SessionKind;
+use archductor_core::workspace_intel::ContextBriefing;
 use rune::{Key, Mods};
 
 use super::super::Panel;
 use super::super::tests::{CHAT, Store, WORKSPACE, asked, field_name, lock, open, refuse, snapshots};
+use crate::domain::ChatId;
 use crate::domain::context::PERSON_SOURCE_REF;
+use crate::screens::workspace::{ChatSummary, chat_tabs};
 use crate::strings::summary as copy;
 use crate::ui::AsyncAction;
 
@@ -193,4 +197,62 @@ fn with_no_chat_open_the_panel_says_so_and_asks_for_no_briefing() {
     super::super::tests::pick(&mut harness, Panel::Summary);
     assert!(harness.has_text(copy::NO_CHAT));
     assert_eq!(asked(&harness, briefings), before);
+}
+
+#[test]
+fn a_late_briefing_for_a_chat_left_behind_does_not_replace_the_current_ones() {
+    let (mut harness, _) = open(Store::busy(), Panel::Summary, true);
+    harness.daemon.respond(|request| match request {
+        ArchcarRequest::GetContextBriefing {
+            workspace,
+            thread_id,
+        } => Some(ArchcarResponse::ContextBriefing {
+            briefing: ContextBriefing {
+                workspace: workspace.clone(),
+                thread_id: *thread_id,
+                body_markdown: format!("## Current chat\n\nChat {}.", thread_id.unwrap_or_default()),
+                summary_ids: Vec::new(),
+                task_ids: Vec::new(),
+            },
+        }),
+        _ => None,
+    });
+    let workspace = harness
+        .state()
+        .inventory
+        .workspace(WORKSPACE)
+        .map(|facts| facts.id)
+        .expect("the workspace");
+    let (first, second) = (ChatId(8), ChatId(9));
+    let daemon = harness.state().daemon.clone();
+    daemon.park();
+    for chat in [first, second] {
+        harness.change(move |app| {
+            let chats = app.screens.workspace.chats.entry(workspace).or_default();
+            chats.threads = [CHAT, first, second]
+                .into_iter()
+                .map(|id| ChatSummary {
+                    id,
+                    title: String::new(),
+                    agent: SessionKind::new("claude"),
+                    model: None,
+                    effort: None,
+                    fast: false,
+                })
+                .collect();
+            chat_tabs::update(app, chat_tabs::Msg::Select { workspace, chat });
+            super::super::sync(app);
+        });
+    }
+    // Newest first: the second chat's briefing lands before the first's.
+    while daemon.release_newest() {
+        harness.settle();
+    }
+    let summary = &harness.state().screens.workspace.panels.of(WORKSPACE).summary;
+    assert_eq!(summary.chat_id, Some(second));
+    assert_eq!(
+        summary.chat.value().cloned().flatten().as_deref(),
+        Some(format!("Chat {}.", second.0).as_str()),
+        "the chat on show keeps its own context"
+    );
 }

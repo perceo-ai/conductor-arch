@@ -3,13 +3,16 @@
 
 mod parity;
 
-use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
+use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, WorkspaceChangeScope};
 use rune::{Key, Mods};
 
 use super::super::file_tests::{
-    DUMP, LEGACY, LOGO, README, RETRY, WORKSPACE, asked, open, start, start_with,
+    DUMP, LEGACY, LOGO, OTHER_WORKSPACE, README, RETRY, WORKSPACE, asked, open, start, start_with,
 };
-use super::{Mode, OpenFile};
+use super::{Mode, Msg, OpenFile};
+use crate::screens::workspace::file_tab;
+use crate::state::Route;
+use crate::update::Msg as ShellMsg;
 use crate::domain::workspace_file::FileRefusal;
 use crate::strings::files as copy;
 use crate::testing::Harness;
@@ -304,4 +307,65 @@ fn a_comment_can_be_added_on_a_line_or_on_the_whole_file() {
     });
     assert!(sent);
     app.snapshot("file-comments-dark");
+}
+
+fn open_in(app: &mut Harness, path: &str, scope: WorkspaceChangeScope) {
+    let path = path.to_owned();
+    app.change(move |state| {
+        file_tab::update(
+            state,
+            Msg::OpenIn {
+                workspace: WORKSPACE.to_owned(),
+                path,
+                scope,
+            },
+        );
+    });
+}
+
+fn diffs(app: &Harness) -> usize {
+    asked(app, |request| {
+        matches!(request, ArchcarRequest::GetWorkspaceDiff { .. })
+    })
+}
+
+#[test]
+fn choosing_an_open_file_in_changes_shows_its_diff_in_the_same_scope() {
+    let (mut app, _) = start();
+    for view in [EDIT_TAB, PREVIEW_TAB] {
+        open(&mut app, README);
+        app.click(view);
+        assert_ne!(file(&app).mode, Mode::Diff);
+        let scope = file(&app).scope.clone();
+        open_in(&mut app, README, scope);
+        assert_eq!(file(&app).mode, Mode::Diff, "from {view}");
+        assert!(app.has("diff-viewer-no-diff"), "the diff view is on show");
+    }
+}
+
+#[test]
+fn opening_an_open_file_again_keeps_its_view() {
+    let (mut app, _) = start();
+    open(&mut app, README);
+    app.click(PREVIEW_TAB);
+    open(&mut app, README);
+    assert_eq!(file(&app).mode, Mode::Preview);
+}
+
+#[test]
+fn a_diff_left_behind_is_read_again_on_return() {
+    let (mut app, _) = start();
+    open(&mut app, RETRY);
+    assert_eq!(file(&app).mode, Mode::Diff);
+    app.dispatch(ShellMsg::Navigate(Route::Workspace {
+        name: OTHER_WORKSPACE.to_owned(),
+    }));
+    let away = diffs(&app);
+    file_changed(&mut app);
+    assert_eq!(diffs(&app), away, "not while it is off screen");
+    app.dispatch(ShellMsg::Navigate(Route::Workspace {
+        name: WORKSPACE.to_owned(),
+    }));
+    assert_eq!(diffs(&app), away + 1, "the patch it shows may be out of date");
+    assert!(app.has("diff"));
 }

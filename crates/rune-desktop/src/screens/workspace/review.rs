@@ -36,10 +36,12 @@ pub fn is_showing(app: &AppState, workspace: &str) -> bool {
     app.nav.workspace() == Some(workspace)
 }
 
-/// The workspace on screen is being shown, or shown again.
+/// The workspace on screen is being shown, or shown again. Its git news
+/// was not followed while it was away, so an open file's diff is read again.
 pub fn enter(app: &mut AppState) {
     if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
-        changes::update(app, changes::Msg::Show(workspace));
+        changes::update(app, changes::Msg::Show(workspace.clone()));
+        diff_viewer::update(app, diff_viewer::Msg::GitChanged(workspace));
     }
 }
 

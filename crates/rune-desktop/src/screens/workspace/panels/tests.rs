@@ -180,3 +180,22 @@ fn a_rename_carries_the_panels_to_the_new_name() {
     assert_eq!(panels.todos.draft.text, "half typed");
     assert!(harness.has("todo-1"));
 }
+
+#[test]
+fn panels_left_showing_are_read_again_on_return() {
+    let (mut harness, _) = open(Store::busy(), Panel::Timeline, true);
+    let timeline = |request: &ArchcarRequest| matches!(request, ArchcarRequest::ListWorkspaceTimeline { .. });
+    harness.dispatch(crate::update::Msg::Navigate(Route::Workspace {
+        name: fixtures::SECOND_WORKSPACE.to_owned(),
+    }));
+    let away = asked(&harness, timeline);
+    harness.emit(ArchcarEvent::WorkspaceGitChanged {
+        workspace: WORKSPACE.to_owned(),
+    });
+    assert_eq!(asked(&harness, timeline), away, "not while it is off screen");
+    harness.dispatch(crate::update::Msg::Navigate(Route::Workspace {
+        name: WORKSPACE.to_owned(),
+    }));
+    assert!(harness.state().screens.workspace.panels.of(WORKSPACE).shown.contains(&Panel::Timeline));
+    assert_eq!(asked(&harness, timeline), away + 1, "what it shows may be out of date");
+}
