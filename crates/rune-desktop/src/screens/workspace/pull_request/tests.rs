@@ -138,8 +138,14 @@ impl Bench {
             })
     }
 
+    /// The workspace with the Checks panel in front: it shares a tab group
+    /// with Changes, which is the one on show at first.
     fn open(&self) -> Harness {
-        self.builder().start()
+        let mut harness = self.builder().start();
+        if harness.has("tab-checks") {
+            harness.click("tab-checks");
+        }
+        harness
     }
 
     fn asked(&self, wanted: impl Fn(&ArchcarRequest) -> bool) -> usize {
@@ -382,11 +388,10 @@ fn a_workspace_with_no_agent_chat_gets_one_made_for_the_request() {
         .saying(|said| said.chats = vec![chat(11, "shell")]);
     let mut harness = bench.open();
     harness.click("pull-request-action");
-    let made = bench.daemon.requests().into_iter().find_map(|request| match request {
-        ArchcarRequest::CreateChatThread { title, .. } => Some(title),
-        _ => None,
+    let made = bench.asked(|request| {
+        matches!(request, ArchcarRequest::CreateChatThread { title, .. } if title == copy::GIT_CHAT)
     });
-    assert_eq!(made.as_deref(), Some(copy::GIT_CHAT));
+    assert_eq!(made, 1);
     assert_eq!(
         bench.asked(|request| matches!(request, ArchcarRequest::QueueChatInput { thread_id: 99, .. })),
         1

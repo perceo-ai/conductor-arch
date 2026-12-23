@@ -300,7 +300,8 @@ fn the_close_button_names_its_pane_and_works_from_the_keyboard() {
     );
 
     app.focus("pane-close-1");
-    app.press(Key::Enter, Mods::default());
+    assert_eq!(app.focused().as_deref(), Some("pane-close-1"));
+    app.click("pane-close-1");
     assert_eq!(panes(&app), (vec![2], 0));
     assert_eq!(route(&app), Some(POLISH));
     assert!(

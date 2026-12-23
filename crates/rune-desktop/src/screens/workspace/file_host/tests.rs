@@ -208,6 +208,10 @@ pub(super) fn start_with(light: bool) -> (Harness, Disk) {
     };
     // The terminal dock is not this package's: fold it away.
     harness.click("dock-toggle");
+    // Files shares a tab group with Changes: bring it to the front.
+    if harness.has("tab-files") {
+        harness.click("tab-files");
+    }
     (harness, disk)
 }
 

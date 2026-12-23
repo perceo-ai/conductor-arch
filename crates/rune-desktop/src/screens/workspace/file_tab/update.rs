@@ -77,16 +77,16 @@ pub enum Msg {
     },
 }
 
-fn open(app: &mut AppState, workspace: String, path: String, scope: WorkspaceChangeScope) {
+fn open(app: &mut AppState, workspace: &str, path: &str, scope: WorkspaceChangeScope) {
     // WP-12: a file opened again comes back in front of the chat.
-    super::super::chat_tabs::file_opened(app, &workspace);
+    super::super::chat_tabs::file_opened(app, workspace);
     // The file tab lives in the chat panel. Wherever a file is opened from,
     // that panel comes on show if it was folded away or hidden. The
     // workbench is the one for the pane with focus.
-    if app.nav.workspace() == Some(workspace.as_str()) {
+    if app.nav.workspace() == Some(workspace) {
         workbench::update(app, workbench::Msg::Reveal(PanelId::Chat));
     }
-    let tab = app.screens.workspace.file_tab.tab_mut(&workspace);
+    let tab = app.screens.workspace.file_tab.tab_mut(workspace);
     match &mut tab.open {
         // The same file again: it keeps its view and its edit. Asked for
         // in another scope, it shows those changes.
@@ -97,15 +97,15 @@ fn open(app: &mut AppState, workspace: String, path: String, scope: WorkspaceCha
             }
         }
         _ => {
-            tab.open(&path, scope);
-            review::read_comments(app, &workspace, &path);
+            tab.open(path, scope);
+            review::read_comments(app, workspace, path);
         }
     }
     // A commit that was in front gives way to the file just asked for.
-    if super::super::review::commit_open(app, &workspace) {
-        diff_viewer::update(app, diff_viewer::Msg::Close(workspace.clone()));
+    if super::super::review::commit_open(app, workspace) {
+        diff_viewer::update(app, diff_viewer::Msg::Close(workspace.to_owned()));
     }
-    show_diff(app, &workspace);
+    show_diff(app, workspace);
 }
 
 /// Have the diff view show the open file's changes, when Diff is the view
@@ -127,12 +127,12 @@ pub(in crate::screens::workspace) fn show_diff(app: &mut AppState, workspace: &s
 
 pub fn update(app: &mut AppState, msg: Msg) {
     match msg {
-        Msg::Open { workspace, path } => open(app, workspace, path, WorkspaceChangeScope::All),
+        Msg::Open { workspace, path } => open(app, &workspace, &path, WorkspaceChangeScope::All),
         Msg::OpenIn {
             workspace,
             path,
             scope,
-        } => open(app, workspace, path, scope),
+        } => open(app, &workspace, &path, scope),
         Msg::Close(workspace) => {
             app.screens.workspace.file_tab.tab_mut(&workspace).close();
             // The diff was this file's; a commit on show is not.

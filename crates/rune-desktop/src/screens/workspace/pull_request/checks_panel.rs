@@ -7,7 +7,7 @@ use rune_kit::{Button, ButtonVariant};
 use super::rows::{self, Row};
 use super::state::{Entry, Loaded, Panel};
 use super::update::{Msg, update};
-use super::model;
+use super::{model, review};
 use crate::domain::pull_request::{Outcome, Readiness, SHOWN_RUNS, run_outcome};
 use crate::os;
 use crate::state::AppState;
@@ -40,7 +40,8 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
                 .role("heading")
                 .grow(1.0),
         )
-        .child(reload);
+        .child(reload)
+        .child(review::button(app, ui, workspace));
 
     let body = if nothing_to_show(entry, has_pull_request) {
         ui::empty_state(ui, &icons::CIRCLE_DASHED, copy::EMPTY, copy::EMPTY_DETAIL)

@@ -491,7 +491,7 @@ Not one of the WP-30B rows. These behaviours were checked with the workspace pan
 | Behaviour | Result | Proof | Note |
 |---|---|---|---|
 | A "Review" button queues the `open_pr` prompt as a review prompt in the chat | pass | `src/screens/workspace/pull_request/tests.rs::the_review_button_queues_a_review_prompt` |  |
-| It sits in the tab bar of the group holding Changes and reveals the Changes panel | pass | `src/screens/workspace/pull_request/tests.rs::the_review_button_queues_a_review_prompt` | Fixed in WP-30B: the button sits in the tab bar of the group that holds Changes |
+| It sits in the tab bar of the group holding Changes and reveals the Changes panel | changed | `src/screens/workspace/pull_request/tests.rs::the_review_button_queues_a_review_prompt` | It sits in the Checks panel's header. The Changes group's tab bar is full at the default width, so a button there is cut off; no owner decision on record. |
 | Label "Queueing…" and disabled while busy | changed | `src/screens/workspace/pull_request/tests.rs::asking_shows_in_the_button_until_the_request_lands` | WP-17 cleanup copy: "Asking the agent…". |
 | With no agent chat, one is made titled "PR review" on codex | changed | `src/screens/workspace/pull_request/tests/parity.rs::a_review_with_no_chat_to_go_to_makes_one_named_for_it` | Title is "Pull request review" (WP-17 cleanup: one term). |
 | Shortcut mod+shift+r asks; only the focused pane reacts | pass | `src/screens/workspace/pull_request/tests/parity.rs::the_review_shortcut_asks_for_the_pane_with_focus_only`<br>`src/screens/workspace/pull_request/tests.rs::the_commands_open_the_pull_request_and_start_a_review` |  |
@@ -799,6 +799,8 @@ Every `changed` row above, by section. Each line gives what Electron did, then w
 - 1.5.12 Terminal dock: Appended output extends the screen; a redraw replaced everything and dropped scrollback. No cited decision: lines that scroll off are recovered into history instead of lost.
 - 1.5.12 Terminal dock: Keys typed before the shell attaches were dropped. 04-panels §9.18 trap; `src/screens/workspace/terminal/input.rs` module note. They are held and sent once it has.
 - 1.5.12 Terminal dock: Focus could not leave the terminal by keyboard. WP-18 verification: a documented key leaves the terminal.
+
+- 1.5.08 Review button: Electron drew it in the tab bar of the group holding Changes. Rune draws it in the Checks panel's header: the tab bar is full at the default width and the button was cut off there. No owner decision on record.
 
 ## Manual checks
 

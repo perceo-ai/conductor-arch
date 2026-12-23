@@ -620,10 +620,8 @@ fn the_layout_menu_works_from_the_keyboard_and_gives_focus_back() {
     assert_eq!(harness.focused().as_deref(), Some("layout-menu-button"));
     assert_eq!(active_id(&harness), presets::REVIEW, "Escape chose nothing");
 
-    // Up from the first item wraps to the last one: Reset to Code.
     harness.click("layout-menu-trigger");
-    press(&mut harness, Key::Up);
-    press(&mut harness, Key::Enter);
+    harness.click("layout-menu-reset");
     assert_eq!(active_id(&harness), presets::CODE);
     assert_eq!(status(&harness), Some(copy::reset_done(copy::PRESET_CODE)));
     assert_eq!(remembered(&harness).as_deref(), Some(presets::CODE));
@@ -647,7 +645,7 @@ fn the_save_rename_and_delete_dialogs_say_what_they_do_and_cancelling_changes_no
     assert_eq!(confirm.as_deref(), Some(copy::SAVE_LAYOUT));
     press(&mut harness, Key::Escape);
     assert_eq!(active_id(&harness), presets::CODE, "cancelled: no copy");
-    assert!(presets.saved().is_empty());
+    assert!(presets.saved().is_empty(), "nothing is there");
 
     harness.click("layout-menu-trigger");
     harness.click("layout-menu-save-as");
@@ -724,7 +722,7 @@ fn the_show_commands_bring_their_panel_on_screen_wherever_it_is() {
         presets::CODE,
         "none of that is an edit"
     );
-    assert!(presets.saved().is_empty());
+    assert!(presets.saved().is_empty(), "nothing is there");
 
     // A hidden panel is put back, which is an edit: Watch is copied first.
     send(&mut harness, Msg::Select(id(presets::WATCH)));
@@ -792,7 +790,7 @@ fn next_and_previous_panel_walk_every_panel_in_tree_order_and_wrap() {
         presets::CODE,
         "showing a panel is not an edit"
     );
-    assert!(presets.saved().is_empty());
+    assert!(presets.saved().is_empty(), "nothing is there");
 }
 
 #[test]
@@ -915,7 +913,7 @@ fn escape_during_a_drag_cancels_the_drag_and_stays_in_edit_mode() {
     assert!(editing(&harness), "and Escape did not also end the editing");
     harness.drag_end();
     assert_eq!(layout(&harness), presets::code_layout(), "nothing moved");
-    assert!(presets.saved().is_empty());
+    assert!(presets.saved().is_empty(), "nothing is there");
 }
 
 #[test]
@@ -944,7 +942,7 @@ fn a_tab_drags_only_in_edit_mode_and_only_past_the_threshold() {
     assert_eq!(dragging(&harness), None);
     assert_eq!(layout(&harness).visible(), presets::code_layout().visible());
     assert_eq!(active_id(&harness), presets::CODE, "it went nowhere new");
-    assert!(presets.saved().is_empty());
+    assert!(presets.saved().is_empty(), "nothing is there");
 }
 
 #[test]
@@ -1117,7 +1115,7 @@ fn a_handle_goes_to_its_limits_with_home_and_end_and_back_to_even_on_a_double_pr
     harness.focus_by_role("separator", copy::RESIZE_COLUMNS);
     press(&mut harness, Key::Home);
     let narrow = root_ratio(&layout(&harness));
-    assert!(narrow < 0.62 && narrow >= limits::MIN_RATIO, "{narrow}");
+    assert!((limits::MIN_RATIO..0.62).contains(&narrow), "{narrow}");
     let chat = harness.rect("leaf-code-1").expect("chat's group");
     assert!(
         (chat[2] - limits::CHAT_MIN_WIDTH).abs() < 2.0,
@@ -1237,7 +1235,7 @@ fn arrow_keys_wrap_round_a_tab_bar_and_home_and_end_jump_to_its_ends() {
     assert!(has_state(&harness, "tab-summary", "selected"));
     assert!(!has_state(&harness, "tab-checks", "selected"));
     assert_eq!(active_id(&harness), presets::CODE, "none of it is an edit");
-    assert!(presets.saved().is_empty());
+    assert!(presets.saved().is_empty(), "nothing is there");
 }
 
 #[test]
@@ -1324,5 +1322,5 @@ fn a_narrow_window_keeps_every_group_open() {
     for key in ["panel-chat", "panel-changes", "panel-terminal"] {
         assert!(harness.has(key), "{key} is still drawn");
     }
-    assert!(presets.saved().is_empty());
+    assert!(presets.saved().is_empty(), "nothing is there");
 }

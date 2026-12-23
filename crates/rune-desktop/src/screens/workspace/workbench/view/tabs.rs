@@ -8,7 +8,6 @@ use super::super::update::{Msg, send, update};
 use super::{Frame, drag, moves};
 use crate::state::AppState;
 use crate::strings::workbench as copy;
-use crate::screens::workspace::pull_request;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Ui, icons, label, menu};
 
@@ -59,13 +58,6 @@ pub fn view(frame: &Frame, app: &AppState, ui: &mut Ui, leaf: &Leaf, collapsed: 
         .px(space::SM)
         .child(list)
         .child(spare);
-    // The review button rides with the Changes panel, whichever group holds
-    // it.
-    let bar = if leaf.panels.contains(&PanelId::Changes) {
-        bar.child(pull_request::review::button(app, ui, &frame.pane.facts.name))
-    } else {
-        bar
-    };
     let bar = match showing.or(leaf.active_panel()).filter(|_| frame.editing) {
         Some(panel) => bar.child(moves::button(app, ui, frame.layout, leaf, panel)),
         None => bar,

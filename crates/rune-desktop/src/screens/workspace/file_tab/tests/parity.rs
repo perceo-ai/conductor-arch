@@ -441,7 +441,7 @@ fn enter_in_the_comment_box_adds_the_comment() {
     assert!(app.has("file-comment-4"));
     assert!(app.has_text(&copy::line(3)));
     assert!(file(&app).comments.line.text.is_empty(), "both fields are cleared");
-    assert!(file(&app).comments.body.text.is_empty());
+    assert!(file(&app).comments.body.text.is_empty(), "nothing is there");
 }
 
 #[test]
@@ -489,7 +489,7 @@ fn each_comment_says_whether_it_is_open_or_resolved() {
     let tree = app.tree();
     for key in ["file-comment-1", "file-comment-2"] {
         let row = tree.find(key).unwrap_or_else(|| panic!("{key} is listed"));
-        assert_eq!(row.role, "listitem");
+        assert_eq!(row.role, "list-item");
     }
     // One of the file's two comments is resolved and one is open.
     let shown = app.texts();

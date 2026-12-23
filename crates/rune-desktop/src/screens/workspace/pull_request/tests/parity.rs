@@ -249,28 +249,25 @@ fn each_of_the_fourteen_branches_shows_its_title_and_asks_for_its_prompt() {
             "{name}"
         );
         let button = action_button(&harness);
-        match action {
-            Some((label, prompt)) => {
-                assert_eq!(button.name.as_deref(), Some(label), "{name}");
-                assert!(!button.has_state("disabled"), "{name}");
-                harness.click("pull-request-action");
-                assert_eq!(
-                    prompts(&bench),
-                    [(WORKSPACE.to_owned(), prompt, Some(12))],
-                    "{name}"
-                );
-                assert_eq!(
-                    queued(&bench),
-                    [(12, ArchcarInputKind::ControlCommand)],
-                    "{name}"
-                );
-            }
-            None => {
-                assert!(button.has_state("disabled"), "{name}");
-                harness.change(|app| update(app, Msg::Act(WORKSPACE.to_owned())));
-                assert!(prompts(&bench).is_empty(), "{name}");
-                assert!(queued(&bench).is_empty(), "{name}");
-            }
+        if let Some((label, prompt)) = action {
+            assert_eq!(button.name.as_deref(), Some(label), "{name}");
+            assert!(!button.has_state("disabled"), "{name}");
+            harness.click("pull-request-action");
+            assert_eq!(
+                prompts(&bench),
+                [(WORKSPACE.to_owned(), prompt, Some(12))],
+                "{name}"
+            );
+            assert_eq!(
+                queued(&bench),
+                [(12, ArchcarInputKind::ControlCommand)],
+                "{name}"
+            );
+        } else {
+            assert!(button.has_state("disabled"), "{name}");
+            harness.change(|app| update(app, Msg::Act(WORKSPACE.to_owned())));
+            assert!(prompts(&bench).is_empty(), "{name}");
+            assert!(queued(&bench).is_empty(), "{name}");
         }
     }
 }
@@ -339,16 +336,13 @@ fn the_tally_counts_what_ran_and_shows_only_for_a_standing_about_checks() {
     for (bench, title, tally) in cases {
         let harness = bench.open();
         let standing = name_of(&harness, "pull-request-standing");
-        match tally {
-            Some(tally) => {
-                assert_eq!(standing, Some(format!("{title} \u{b7} {tally}")));
-                assert!(harness.has("pull-request-tally"), "{title}");
-                assert!(harness.has_text(tally), "{title}");
-            }
-            None => {
-                assert_eq!(standing.as_deref(), Some(title));
-                assert!(!harness.has("pull-request-tally"), "{title}");
-            }
+        if let Some(tally) = tally {
+            assert_eq!(standing, Some(format!("{title} \u{b7} {tally}")));
+            assert!(harness.has("pull-request-tally"), "{title}");
+            assert!(harness.has_text(tally), "{title}");
+        } else {
+            assert_eq!(standing.as_deref(), Some(title));
+            assert!(!harness.has("pull-request-tally"), "{title}");
         }
     }
 }
@@ -578,8 +572,8 @@ fn a_second_request_is_not_made_while_one_is_on_its_way() {
 
     harness.change(|app| update(app, Msg::Act(WORKSPACE.to_owned())));
     harness.change(|app| update(app, Msg::Review(WORKSPACE.to_owned())));
-    assert!(prompts(&bench).is_empty());
-    assert!(queued(&bench).is_empty());
+    assert!(prompts(&bench).is_empty(), "nothing is there");
+    assert!(queued(&bench).is_empty(), "nothing is there");
 }
 
 #[test]
@@ -616,7 +610,7 @@ fn a_review_that_cannot_be_asked_for_says_so_and_frees_the_button() {
     let mut harness = bench.open();
     harness.click("review-button");
     assert!(harness.has_text(copy::NOT_ASKED));
-    assert!(queued(&bench).is_empty());
+    assert!(queued(&bench).is_empty(), "nothing is there");
     let entry = harness
         .state()
         .screens

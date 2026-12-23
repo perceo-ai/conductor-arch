@@ -30,6 +30,9 @@ const REFUSAL: &str = "the database is locked";
 /// Tall enough that nothing in a panel is scrolled out of reach of a click.
 const TALL: f32 = 1600.0;
 
+/// Picks out the request a case is about.
+type Wanted = fn(&ArchcarRequest) -> bool;
+
 fn lists_summaries(request: &ArchcarRequest) -> bool {
     matches!(request, ArchcarRequest::ListSummaries { .. })
 }
@@ -142,7 +145,9 @@ fn set(harness: &mut Harness, change: impl FnOnce(&mut Panels)) {
 
 /// Put every panel back to before its first read, asking the daemon nothing.
 fn forget(panels: &mut Panels) {
-    panels.summary = summary::State::default();
+    // The chat the summary was read for stays, or the next tick reads it again.
+    let chat_id = panels.summary.chat_id;
+    panels.summary = summary::State { chat_id, ..summary::State::default() };
     panels.todos = todos::State::default();
     panels.checkpoints = checkpoints::State::default();
     panels.processes = processes::State::default();
@@ -609,7 +614,7 @@ fn a_branch_with_no_summary_work_or_overlaps_says_so_and_leaves_overlaps_out() {
 #[test]
 fn news_of_the_summary_rereads_all_the_panel_shows_and_a_failed_reread_keeps_it() {
     let (mut harness, _) = open(Store::busy(), Panel::Summary, true);
-    let reads: [(&str, fn(&ArchcarRequest) -> bool); 5] = [
+    let reads: [(&str, Wanted); 5] = [
         ("summaries", lists_summaries),
         ("tasks", lists_tasks),
         ("todos", lists_todos),
@@ -1111,7 +1116,7 @@ fn every_panel_says_it_is_loading_until_its_first_answer() {
 
 #[test]
 fn a_first_read_that_fails_says_why_and_can_be_tried_again() {
-    let cases: [(Panel, fn(&ArchcarRequest) -> bool, &str); 8] = [
+    let cases: [(Panel, Wanted, &str); 8] = [
         (Panel::Summary, lists_summaries, "summary-failed"),
         (Panel::Summary, lists_tasks, "summary-work-failed"),
         (Panel::Summary, briefings, "summary-chat-failed"),
