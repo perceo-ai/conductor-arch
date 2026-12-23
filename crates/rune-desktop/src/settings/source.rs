@@ -234,11 +234,12 @@ unknown_key = { nested = [1, 2, 3] }
     fn a_new_key_joins_its_table_and_a_new_table_gets_one_header() {
         let mut source = source(WRITTEN);
         source
-            .set(&SettingKey::new(&["git"], "delete_branch_on_archive"), SettingValue::Flag(true))
+            .set(
+                &SettingKey::new(&["git"], "delete_branch_on_archive"),
+                SettingValue::Flag(true),
+            )
             .unwrap();
-        source
-            .set(&PORT_BLOCK, SettingValue::Integer(20))
-            .unwrap();
+        source.set(&PORT_BLOCK, SettingValue::Integer(20)).unwrap();
         let text = source.text();
         assert!(text.starts_with("# Team settings. Ask before changing.\n"));
         assert!(text.contains("archive_on_merge = false\ndelete_branch_on_archive = true\n"));

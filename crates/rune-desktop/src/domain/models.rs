@@ -88,7 +88,10 @@ mod tests {
     #[test]
     fn the_catalogue_matches_core() {
         for agent in [CODEX_PROVIDER, CLAUDE_PROVIDER] {
-            let ids: Vec<&str> = models(agent).iter().map(|model| model.id.as_str()).collect();
+            let ids: Vec<&str> = models(agent)
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect();
             assert_eq!(ids, model_choices_for_provider(agent), "{agent}");
             assert!(models(agent).iter().all(|model| !model.label.is_empty()));
         }
