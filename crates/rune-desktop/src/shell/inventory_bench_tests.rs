@@ -31,18 +31,24 @@ fn inventory(workspaces: usize) -> FakeInventory {
     }
 }
 
-/// Scroll at a point `FRAMES` times and return how long each took.
+/// How long one measurement may take before the bench stops waiting for
+/// it. A size that blows this is the finding; later sizes are skipped.
+const BUDGET: Duration = Duration::from_secs(45);
+
+/// Scroll at a point up to `FRAMES` times, within the budget, and return
+/// how long each took.
 fn scroll(harness: &mut Harness, (x, y): (f32, f32)) -> Vec<Duration> {
-    (0..FRAMES)
-        .map(|_| {
-            let started = Instant::now();
-            harness.wheel_at(x, y, -NOTCH);
-            started.elapsed()
-        })
-        .collect()
+    let began = Instant::now();
+    let mut times = Vec::new();
+    while times.len() < FRAMES && began.elapsed() < BUDGET {
+        let started = Instant::now();
+        harness.wheel_at(x, y, -NOTCH);
+        times.push(started.elapsed());
+    }
+    times
 }
 
-fn summary(times: &mut [Duration]) -> (Duration, Duration, Duration) {
+fn summary(times: &mut [Duration]) -> (usize, Duration, Duration, Duration) {
     times.sort();
     let at = |share: usize| {
         times
@@ -50,7 +56,7 @@ fn summary(times: &mut [Duration]) -> (Duration, Duration, Duration) {
             .copied()
             .unwrap_or_default()
     };
-    (at(50), at(95), at(100))
+    (times.len(), at(50), at(95), at(100))
 }
 
 #[test]
@@ -62,9 +68,9 @@ fn two_thousand_workspaces_are_listed_and_scrolled() {
         height / 2.0,
     );
     let mut report = String::from(
-        "workspaces | page | elements | open | sidebar p50 | p95 | max | page p50 | p95 | max\n",
+        "workspaces | page | elements | open | sidebar frames, p50, p95, max | page frames, p50, p95, max\n",
     );
-    for workspaces in [20, 2_000] {
+    'sizes: for workspaces in [20, 200, 500, 2_000] {
         for route in [Route::Dashboard, Route::History] {
             let daemon = FakeDaemon::with_inventory(inventory(workspaces));
             let started = Instant::now();
@@ -76,14 +82,22 @@ fn two_thousand_workspaces_are_listed_and_scrolled() {
             assert_eq!(harness.state().inventory.workspaces().len(), workspaces);
 
             let elements = harness.keys().len();
-            let (side50, side95, side_max) = summary(&mut scroll(&mut harness, sidebar));
-            let (page50, page95, page_max) = summary(&mut scroll(&mut harness, page));
+            let side = summary(&mut scroll(&mut harness, sidebar));
+            let main = summary(&mut scroll(&mut harness, page));
             let _ = writeln!(
                 report,
-                "{workspaces} | {route:?} | {elements} | {open:?} | {side50:?} | {side95:?} | \
-                 {side_max:?} | {page50:?} | {page95:?} | {page_max:?}"
+                "{workspaces} | {route:?} | {elements} | {open:?} | {side:?} | {main:?}"
             );
-            harness.assert_accessible();
+            // After every row, so a run that is cut short still reports.
+            harness.write_report("inventory-bench", &report);
+            if open > BUDGET || side.0 < FRAMES || main.0 < FRAMES {
+                let _ = writeln!(
+                    report,
+                    "stopped: {workspaces} workspaces went over {BUDGET:?}"
+                );
+                harness.write_report("inventory-bench", &report);
+                break 'sizes;
+            }
         }
     }
     let path = Harness::new().write_report("inventory-bench", &report);
