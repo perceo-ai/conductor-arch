@@ -7,7 +7,29 @@
 //! - One word per thing: "workspace", "repository", "chat", "pull request".
 //! - No developer jargon: no RPC names, no enum names, no raw error codes.
 //!
-//! Screens add a `pub mod <screen>` here for their own copy.
+//! Each screen keeps its copy in its own file, `strings/<screen>.rs`, and adds
+//! one `pub mod <screen>;` line to the sorted list below. Nothing else in this
+//! file changes when a screen is added.
+
+pub mod commands;
+pub mod connection;
+pub mod dashboard;
+pub mod dialog;
+pub mod gallery;
+pub mod history;
+pub mod os;
+pub mod palette;
+pub mod placeholder;
+pub mod prefs;
+pub mod shell;
+pub mod shortcuts;
+pub mod sidebar;
+pub mod terminal;
+pub mod time;
+pub mod toast;
+pub mod window;
+pub mod workspace;
+pub mod workspaces;
 
 /// The product.
 pub const APP_NAME: &str = "Archductor";
@@ -17,6 +39,7 @@ pub const APP_NAME: &str = "Archductor";
 pub fn count(n: usize, singular: &str, plural: &str) -> String {
     format!("{n} {}", if n == 1 { singular } else { plural })
 }
+<<<<<<< HEAD
 
 /// The window chrome and anything not owned by one screen.
 pub mod shell {
@@ -700,3 +723,5 @@ pub mod gallery {
 }
 
 pub mod terminal;
+=======
+>>>>>>> origin/main
