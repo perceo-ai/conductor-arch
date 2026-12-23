@@ -38,7 +38,8 @@ cargo run -- --snap out.png --scene workspace --theme light --size 1280x820 --se
 cargo run -- --tree tree.json --settle
 ```
 
-Scenes (`workspace`, `archductor`, `settings`, `filtered`) are listed in
+Scenes (`workspace`, `split`, `split-down`, `archductor`, `settings`,
+`filtered`) are listed in
 `src/app.rs`. Add one when your screen has a state worth looking at.
 
 ## Layout
@@ -103,9 +104,28 @@ Rules:
 `Archductor { id }`. Go somewhere with `Msg::Navigate(route)`; `Msg::Back` and
 `Msg::Forward` walk the history (also Cmd+[ and Cmd+]).
 
-A route says *which screen*; where you are *inside* a screen (the open chat
-tab, the selected file) is that screen's state. The workspace screen owns its
-tabs and panels in `app.screens.workspace`, keyed by workspace name.
+A route says *which screen*; where you are *inside* a screen (the open chat,
+the selected file) is that screen's state.
+
+The workspace screen shows up to two **panes**, each one workspace. Which
+workspaces are open, which pane has focus and how they are split is
+`prefs.view(&daemon_id).panes`, a `PaneLayout` keyed by workspace id, and that
+is the only place it lives: it is what gets restored, and a rename needs no
+fix-up. Change it through `screens::workspace::Msg` (`OpenInSplit`,
+`OpenInPane`, `FocusPane`, `ClosePane`, `SwapPanes`, `SetDirection`), never by
+writing the layout yourself. One rule ties it to the route:
+`Route::Workspace { name }` is always the workspace in the focused pane.
+
+- `Msg::Navigate` to a workspace shows it in the focused pane, or focuses the
+  pane that already has it. It adds a history entry.
+- Moving focus between panes, or closing one, calls `Nav::replace`: the route
+  follows the focus without adding history, so Back never just hops panes.
+- Closing the last pane replaces the route with the dashboard.
+
+Panes are restored once per machine, on the first *current* inventory read
+(`Screen::on_inventory`), never from cached lists: a workspace that no longer
+exists is dropped, and anything that tries to open a workspace before then is
+queued and replayed.
 
 When the daemon renames or deletes a workspace, `update` re-points or drops
 the affected routes for you.
@@ -497,6 +517,8 @@ fn shows_achievements_and_opens_one() {
 | `Harness::new()`, `Harness::builder().light().size(w, h).route(r).daemon(d).start()` | Start the app. Add `.prefs(store)` to keep preferences in a file and test a restart. |
 | `app.daemon` | The `FakeDaemon`: `respond(..)` scripts answers, `update_inventory(..)` edits the lists, `requests()` shows what was asked, `set_unreachable(..)` takes it down, `set_delay(..)` makes it slow, `drop_streams()` cuts the event stream, `set_identity(..)` and `refuse_switch(..)` play another machine, `set_self_id(..)` plays another daemon behind the same connection. |
 | `app.click(key)`, `app.type_into(key, text)`, `app.press(key, mods)` | Input. |
+| `app.drag_start(key)`, `app.drag_to(key)`, `app.drag_end()` | Drag one element onto another; drop targets only exist between start and end. |
+| `app.set_window_focused(bool)` | The window losing or gaining the OS focus. |
 | `app.dispatch(Msg)`, `app.change(\|state\| ..)` | Send a shell message; run a screen's `update`. |
 | `app.emit(event)` | Deliver a daemon event. |
 | `app.state()`, `app.has(key)`, `app.has_text(s)`, `app.tree()` | Assert. |
