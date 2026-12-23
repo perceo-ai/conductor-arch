@@ -20,6 +20,7 @@ pub mod context;
 pub mod dashboard;
 pub mod dialog;
 pub mod dialogs;
+pub mod files;
 pub mod gallery;
 pub mod history;
 pub mod host_setup;
