@@ -250,6 +250,7 @@ impl FakeChat {
     }
 
     /// The agent asks something. Returns the event the daemon sends.
+    #[must_use]
     pub fn ask(&self, record: ProviderInteractionRecord) -> ArchcarEvent {
         self.lock().asks.push(record.clone());
         ArchcarEvent::ProviderInteractionRequested {
@@ -336,7 +337,11 @@ impl FakeChat {
                     && items
                         .first()
                         .is_some_and(|first| first.render_class != "user_chat");
-                let nested = inner.items.iter().filter(|item| item.parent_id.is_some()).count();
+                let nested = inner
+                    .items
+                    .iter()
+                    .filter(|item| item.parent_id.is_some())
+                    .count();
                 Some(ArchcarResponse::ChatProjection {
                     thread_id: mine,
                     items,
