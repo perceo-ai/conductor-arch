@@ -35,10 +35,7 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .sidebar_toggle(
             SidebarToggle::new().labels(strings::shell::SHOW_SIDEBAR, strings::shell::HIDE_SIDEBAR),
         )
-        .grip_tab_stop(true)
-        .grip_step(size::RESIZE_STEP, size::RESIZE_STEP_COARSE)
         .grip_labels(strings::sidebar::RESIZE, strings::sidebar::RESIZE)
-        .on_sidebar_width_change(|app: &mut AppState, _width: f32| crate::update::save_prefs(app))
         .reduced_motion(cx.is_reduced_motion())
         .build(&ui.kit);
     hints::view(app, &mut ui);

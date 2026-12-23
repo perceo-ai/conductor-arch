@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use rune::{Key, Mods};
+
 use archductor_core::archcar::protocol::ArchcarRequest;
 
 use super::{agreeable, changes, rows_of};
@@ -83,7 +85,8 @@ fn renaming_updates_the_row_and_keeps_its_pin() {
         changes(&app).is_empty(),
         "nothing is sent before the answer"
     );
-    app.type_into("prompt-input", "daemon-journal");
+    // The current name starts selected, so typing replaces it.
+    app.press(Key::Text("daemon-journal".into()), Mods::default());
     rename_in_the_daemon(&daemon, "daemon-logs", "daemon-journal");
     app.click("prompt-confirm");
 
@@ -172,7 +175,8 @@ fn a_refusal_is_said_and_changes_nothing() {
     // The plain fake has no answer for a rename: it refuses.
     let mut app = Harness::new();
     choose(&mut app, "workspace-daemon-logs", "rename");
-    app.type_into("prompt-input", "daemon-journal");
+    // The current name starts selected, so typing replaces it.
+    app.press(Key::Text("daemon-journal".into()), Mods::default());
     app.click("prompt-confirm");
     assert!(
         app.state()

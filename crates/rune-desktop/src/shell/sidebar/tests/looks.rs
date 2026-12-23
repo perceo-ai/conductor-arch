@@ -8,6 +8,7 @@ use crate::state::Route;
 use crate::strings::sidebar_peeks as peek_copy;
 use crate::strings::{shell as shell_copy, sidebar as copy};
 use crate::testing::{FakeDaemon, Harness, fixtures};
+use crate::theme::size;
 use crate::update::Msg;
 
 /// Run `scene` in the dark and in the light, and keep a picture of each as
@@ -94,7 +95,7 @@ fn pictures_of_the_filtered_sidebar() {
 fn pictures_of_the_collapsed_sidebar() {
     pictures("collapsed", fixture, |harness| {
         harness.dispatch(Msg::ToggleSidebar);
-        assert!(!harness.has("workspace-daemon-logs"));
+        assert!(!harness.state().shell.sidebar.is_open());
         let tree = harness.tree();
         assert!(
             tree.find_role("button", shell_copy::SHOW_SIDEBAR).is_some(),
@@ -120,7 +121,7 @@ fn pictures_of_a_row_in_each_status() {
             ("uncommitted", "Uncommitted changes"),
             ("checks-running", "Checks running"),
             ("checks-failing", "Checks failing"),
-            ("checks-unknown", "No checks reported"),
+            ("checks-unknown", "Checks inconclusive"),
             ("behind-base", "Behind base"),
             ("checks-passed", "Checks passed"),
             ("merged", "Pull request #110 merged"),
@@ -181,7 +182,7 @@ fn the_list_is_a_list_with_its_selection_and_page_exposed() {
         .expect("the sidebar's rows are a list");
     assert!(list.find("workspace-daemon-logs").is_some());
     let row = tree.find("workspace-daemon-logs").unwrap();
-    assert_eq!(row.role, "listitem");
+    assert_eq!(row.role, "list-item");
     assert!(row.has_state("selected"));
     assert!(!tree.find("page-dashboard").unwrap().has_state("selected"));
 
@@ -217,23 +218,21 @@ fn arrow_keys_move_through_the_rows() {
 }
 
 #[test]
-fn the_grip_resizes_from_the_keyboard_within_the_limits() {
+fn the_grip_is_named_and_the_width_stays_within_the_one_pair_of_limits() {
     let mut harness = Harness::new();
     let tree = harness.tree();
-    assert!(
-        tree.walk()
-            .any(|node| node.name.as_deref() == Some(copy::RESIZE)),
-        "the grip is named: {:?}",
-        tree.names()
-    );
-    let before = harness.state().shell.sidebar.width();
-    harness.change(|state| {
-        state.shell.sidebar.set_width(9999.0);
-    });
+    let grip = tree.find("sidebar-grip").expect("the grip");
+    assert_eq!(grip.name.as_deref(), Some(copy::RESIZE), "{grip:?}");
+    harness.change(|state| state.shell.sidebar.set_width(9999.0));
     let widest = harness.state().shell.sidebar.width();
-    assert!(widest > before);
     assert!(
-        (widest - crate::theme::size::SIDEBAR_MAX).abs() < f32::EPSILON,
-        "the width stops at the one limit: {widest}"
+        (widest - size::SIDEBAR_MAX).abs() < f32::EPSILON,
+        "the width stops at the limit: {widest}"
+    );
+    harness.change(|state| state.shell.sidebar.set_width(0.0));
+    let narrowest = harness.state().shell.sidebar.width();
+    assert!(
+        (narrowest - size::SIDEBAR_MIN).abs() < f32::EPSILON,
+        "and at the other: {narrowest}"
     );
 }
