@@ -13,6 +13,7 @@
 pub mod changes;
 pub mod chat;
 mod chats;
+pub mod composer;
 pub mod diff_viewer;
 mod drop_zones;
 mod fetch;
@@ -88,6 +89,7 @@ impl Screen for Registration {
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         update::on_daemon_event(app, event);
         chat::on_daemon_event(app, event);
+        composer::on_daemon_event(app, event);
         panels::on_daemon_event(app, event);
         pull_request::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
@@ -107,6 +109,7 @@ impl Screen for Registration {
     fn on_resync(app: &mut AppState) {
         chats::reload(app);
         chat::on_resync(app);
+        composer::on_resync(app);
         panels::on_resync(app);
         pull_request::on_resync(app);
         terminal::on_resync(app);
@@ -116,7 +119,10 @@ impl Screen for Registration {
     }
 
     fn can_run(app: &AppState, command: CommandId) -> bool {
-        if workbench::commands::can_run(app, command) || file_hooks::can_run(app, command) {
+        if workbench::commands::can_run(app, command)
+            || file_hooks::can_run(app, command)
+            || composer::can_run(app, command)
+        {
             return true;
         }
         let Some(workspace) = app.nav.workspace() else {
@@ -134,6 +140,7 @@ impl Screen for Registration {
     fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
         workbench::commands::run(app, command);
         file_hooks::run_command(app, command);
+        composer::run_command(app, command, tx);
         let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
             return;
         };
@@ -148,6 +155,7 @@ impl Screen for Registration {
 
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         chat::showing(app, &chats::on_screen(app));
+        composer::showing(app);
         let chat = chat::on_tick(app, now, tx);
         let pull_request = pull_request::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);

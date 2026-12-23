@@ -63,6 +63,17 @@ impl Approval {
             Some(_) => Self::Other,
         }
     }
+
+    /// The word the daemon takes for this mode. `None` for the two that are
+    /// not something to ask for.
+    #[must_use]
+    pub const fn wire(self) -> Option<&'static str> {
+        match self {
+            Self::Ask => Some(ASK),
+            Self::Unattended => Some(UNATTENDED),
+            Self::Unset | Self::Other => None,
+        }
+    }
 }
 
 /// The plan a chat is working from.

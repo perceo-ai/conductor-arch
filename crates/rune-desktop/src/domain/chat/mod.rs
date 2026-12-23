@@ -13,6 +13,7 @@
 //! - [`thread`]: a chat as a workspace lists it.
 //! - [`tunables`]: every number that tunes how a chat behaves.
 
+pub mod effort;
 pub mod generation;
 pub mod rail;
 pub mod row;
@@ -21,6 +22,7 @@ pub mod thread;
 pub mod timeline;
 pub mod tunables;
 
+pub use effort::Effort;
 pub use generation::{Generation, SessionFacts, generation};
 pub use row::{Row, RowImage, RowKind, RowOrigin, RowShape, RowStatus, Speaker, StreamState};
 pub use thread::{Approval, Plan, ThreadFacts};

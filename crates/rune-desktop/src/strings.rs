@@ -17,6 +17,7 @@ pub mod changes;
 pub mod chat;
 pub mod checkpoints;
 pub mod commands;
+pub mod composer;
 pub mod connection;
 pub mod context;
 pub mod dashboard;
