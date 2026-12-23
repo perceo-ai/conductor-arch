@@ -5,8 +5,10 @@
 
 mod appearance;
 mod fake;
+mod general;
 mod hosts;
 mod repository;
+mod repository_rows;
 
 use rune::{Mods, PhysicalKeyCode};
 

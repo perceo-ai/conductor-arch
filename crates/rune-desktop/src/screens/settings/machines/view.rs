@@ -17,6 +17,11 @@ pub(super) fn forget_key(id: &str) -> String {
     format!("machine-forget-{id}")
 }
 
+/// The key of the Rename button for a saved machine.
+pub(super) fn rename_key(id: &str) -> String {
+    format!("machine-rename-{id}")
+}
+
 pub fn section(app: &AppState, ui: &Ui) -> El {
     let theme = &ui.theme;
     let state = &app.screens.settings.machines;
@@ -109,13 +114,20 @@ fn list(app: &AppState, ui: &Ui, machines: &Machines) -> El {
             .on_press(send(Msg::AskForget(machine.id.clone())))
             .build(&ui.kit)
             .key(forget_key(&machine.id));
+        let rename = Button::new(copy::RENAME)
+            .variant(ButtonVariant::Ghost)
+            .help(copy::rename_title(&machine.label))
+            .disabled(locked)
+            .on_press(send(Msg::AskRename(machine.id.clone())))
+            .build(&ui.kit)
+            .key(rename_key(&machine.id));
         rows.child(machine_row(
             ui,
             &machine.id,
             &machine.label,
             &machine.address,
             standing(ui, machines, &daemon, &machine.label, locked),
-            Some(forget),
+            Some(row().items_center().gap(space::MD).child(rename).child(forget)),
         ))
     });
     if machines.saved.is_empty() {

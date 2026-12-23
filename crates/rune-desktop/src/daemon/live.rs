@@ -187,6 +187,10 @@ impl Directory for LiveTransport {
         machines::forget(&self.paths, id)
     }
 
+    fn rename(&self, id: &str, name: &str) -> Result<(), DaemonError> {
+        machines::rename(&self.paths, id, name)
+    }
+
     fn nearby(&self) -> Result<Vec<Nearby>, DaemonError> {
         let saved: Vec<String> = machines::list(&self.paths)?
             .saved
