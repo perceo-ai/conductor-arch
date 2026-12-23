@@ -1,14 +1,17 @@
 //! The kinds of row the sidebar draws.
 
-use rune::{El, Icon, Tx};
+use rune::{El, Icon, Tx, icon, row};
 use rune_kit::shell::{RowStatus, SidebarRow};
 
 use super::model::{ArchductorRow, Watch, WorkspaceRow};
+use super::{ask, menus, peeks};
 use crate::domain::WorkspaceDrag;
 use crate::state::{AppState, Route};
 use crate::strings::sidebar as copy;
-use crate::theme::{space, typography};
-use crate::ui::{self, Ui, icons};
+use crate::strings::{sidebar_menus, sidebar_peeks};
+use crate::theme::{size, space, typography};
+use crate::ui::menu::context;
+use crate::ui::{self, PeekCard, Ui, icons};
 use crate::update::{Msg, update};
 
 fn go(route: Route) -> impl Fn(&mut AppState, &mut Tx) + 'static {
@@ -52,22 +55,29 @@ pub fn archductor(ui: &Ui, row: &ArchductorRow) -> El {
     let built = match row.watch {
         Watch::Paused => built.detail(copy::WATCH_PAUSED),
         Watch::Nothing => built,
-        Watch::Targets(count) => built.detail(count.to_string()),
+        Watch::Targets(count) => built
+            .detail(count.to_string())
+            .trailing(mark(&icons::EYE, ui.theme.text.faint)),
     };
     let built = if row.needs_input {
         built.status(RowStatus::Attention)
     } else {
         built
     };
-    built
+    let key = ask::archductor_key(row.id);
+    let id = row.id;
+    let built = built
         .build(&ui.kit)
         .description(summary.clone())
-        .help(summary)
-        .key(format!("archductor-{}", row.id))
+        .help(summary);
+    context(built, &key, sidebar_menus::ARCHDUCTOR_MENU, move |app| {
+        menus::archductor(app, id)
+    })
+    .key(key)
 }
 
-pub fn workspace(ui: &Ui, row: &WorkspaceRow) -> El {
-    let summary = copy::workspace_summary(row.git, row.awaiting_input, row.activity);
+pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
+    let summary = copy::workspace_summary(row.git, row.pinned, row.awaiting_input, row.activity);
     let built = SidebarRow::new(&row.title)
         .avatar(ui::git_glyph(&ui.theme, row.git.kind))
         .height(ui.theme.density.row)
@@ -75,10 +85,9 @@ pub fn workspace(ui: &Ui, row: &WorkspaceRow) -> El {
         .on_select(go(Route::Workspace {
             name: row.name.clone(),
         }));
-    let built = if row.additions + row.deletions > 0 {
-        built.detail(copy::diff_stat(row.additions, row.deletions))
-    } else {
-        built
+    let built = match marks(ui, row) {
+        Some(marks) => built.trailing(marks),
+        None => built,
     };
     let built = if row.awaiting_input {
         built.status(RowStatus::Attention)
@@ -87,16 +96,62 @@ pub fn workspace(ui: &Ui, row: &WorkspaceRow) -> El {
     } else {
         built
     };
-    built
+    let key = ask::workspace_key(&row.name);
+    let name = row.name.clone();
+    // No tooltip here: the peek card says the same and more, and the two
+    // would open on top of each other.
+    let built = built
         .build(&ui.kit)
-        .description(summary.clone())
-        .help(summary)
+        .description(summary)
         // Dropped on a workspace pane, it opens there or beside it.
         .drag_payload(WorkspaceDrag {
             name: row.name.clone(),
         })
-        .drag_preview_label(row.title.clone())
-        .key(format!("workspace-{}", row.name))
+        .drag_preview_label(row.title.clone());
+    let built = context(built, &key, sidebar_menus::WORKSPACE_MENU, move |app| {
+        menus::workspace(app, &name)
+    })
+    .key(key.clone());
+    PeekCard::new(&format!("peek-{key}"), sidebar_peeks::WORKSPACE_DETAILS)
+        .anchor(&key)
+        .build(app, ui, built, |ui| peeks::workspace(app, ui, &row.name))
+}
+
+/// What sits at the end of a workspace row, before its status dot: the pin,
+/// and how much it changes. Decoration only; the row's description says the
+/// same in words.
+fn marks(ui: &Ui, workspace: &WorkspaceRow) -> Option<El> {
+    let theme = &ui.theme;
+    let pin = workspace
+        .pinned
+        .then(|| mark(&icons::ARROW_UP, theme.text.faint));
+    let changed = workspace.additions + workspace.deletions > 0;
+    let stat = |text: String, color| ui::label(&text, typography::CODE_SMALL, color);
+    let added = changed.then(|| {
+        stat(
+            copy::additions(workspace.additions),
+            theme.diff.added.accent,
+        )
+    });
+    let removed = changed.then(|| {
+        stat(
+            copy::deletions(workspace.deletions),
+            theme.diff.removed.accent,
+        )
+    });
+    let parts: Vec<El> = pin.into_iter().chain(added).chain(removed).collect();
+    (!parts.is_empty()).then(|| {
+        row()
+            .items_center()
+            .gap(space::XS)
+            .children(parts)
+            .a11y_hidden()
+            .key("marks")
+    })
+}
+
+fn mark(glyph: &'static Icon, color: crate::theme::Rgba) -> El {
+    icon(glyph, size::ICON_SM).color(color.into()).a11y_hidden()
 }
 
 /// A quiet line where a list would be: loading, empty, or filtered away.
