@@ -210,7 +210,7 @@ mod tests {
         close(&mut panes, 0);
         assert_eq!(focused(&panes), None);
         close(&mut panes, 0);
-        assert!(panes.workspaces.is_empty());
+        assert_eq!(panes.workspaces, Vec::<WorkspaceId>::new());
     }
 
     #[test]

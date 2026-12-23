@@ -65,9 +65,11 @@ const SCENES: &[Scene] = &[
         let name = fixtures::FIRST_WORKSPACE.to_owned();
         update(state, Msg::Navigate(Route::Workspace { name }));
     }),
-    ("split", |state| split_scene(state, SplitDirection::Right)),
+    ("split", |state| {
+        split_scene(state, SplitDirection::Right);
+    }),
     ("split-down", |state| {
-        split_scene(state, SplitDirection::Down)
+        split_scene(state, SplitDirection::Down);
     }),
     ("archductor", |state| {
         let id = fixtures::FIRST_ARCHDUCTOR;

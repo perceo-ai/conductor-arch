@@ -64,8 +64,8 @@ pub fn build(app: &AppState) -> Showing<'_> {
         .iter()
         .enumerate()
         .filter_map(|(index, id)| {
-            let listed = app.inventory.workspaces().iter();
-            let facts = listed.filter(|facts| facts.id == *id).next()?;
+            let mut listed = app.inventory.workspaces().iter();
+            let facts = listed.find(|facts| facts.id == *id)?;
             let summary = app.inventory.workspace_summary(&facts.name);
             Some(Pane {
                 index,
