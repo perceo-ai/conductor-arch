@@ -13,7 +13,7 @@
 use rune::{El, col, icon, row};
 
 use super::model::{ChatLine, Pane};
-use super::{review, terminal};
+use super::{pull_request, review, terminal};
 use crate::state::AppState;
 use crate::strings::workspace as copy;
 use crate::theme::{size, space, typography};
@@ -62,9 +62,17 @@ pub fn view(app: &AppState, ui: &mut Ui, pane: &Pane<'_>) -> El {
     let panels = row().min_w(0.0).min_h(0.0).grow(1.0).child(center);
     let body = col().min_w(0.0);
     let body = if full {
-        // The Changes panel and the terminal dock are real.
-        let side = review::side(app, ui, name).key(format!("pane-panels-{id}"));
-        body.child(panels.child(side))
+        // The pull request strip and the Checks panel (WP-17), the Changes
+        // panel (WP-15) and the terminal dock are the parts of the workbench
+        // that are real. The panels sit side by side where WP-08's tabs will
+        // hold them.
+        let side = row()
+            .min_h(0.0)
+            .child(review::side(app, ui, name))
+            .child(checks(app, ui, pane))
+            .key(format!("pane-panels-{id}"));
+        body.children(pull_request::strip::view(app, ui, name))
+            .child(panels.child(side))
             .child(terminal::view(app, ui, name))
     } else {
         body.child(panels)
@@ -90,4 +98,14 @@ fn chat(ui: &Ui, pane: &Pane<'_>) -> El {
                 .key(format!("pane-chat-{}", pane.facts.id.0)),
         )
         .child(ui::label(detail, typography::SMALL, theme.text.label).wrap())
+}
+
+fn checks(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
+    let theme = &ui.theme;
+    col()
+        .w(size::PANE_PANELS)
+        .min_h(0.0)
+        .fill(theme.surface.panel.into())
+        .border_sides([0.0, 0.0, 0.0, size::BORDER], theme.border.hairline.into())
+        .child(pull_request::checks_panel::view(app, ui, &pane.facts.name))
 }
