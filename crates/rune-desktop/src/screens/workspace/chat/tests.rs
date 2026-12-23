@@ -103,7 +103,8 @@ fn renders_every_state_dark_and_light() {
         };
         let empty = FakeChat::new(fixtures::FIRST_WORKSPACE, THREAD);
         let mut harness = open_in(&empty, builder());
-        assert!(harness.has("chat-empty"));
+        // WP-12: a chat with nothing said shows the new-chat intro.
+        assert!(harness.has(&format!("chat-intro-{THREAD}")), "{:?}", harness.keys());
         assert!(harness.snapshot(&format!("chat-empty-{mode}")).exists());
 
         let short = conversation(2);
