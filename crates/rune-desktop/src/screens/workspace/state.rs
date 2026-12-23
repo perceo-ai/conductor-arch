@@ -10,6 +10,7 @@ use archductor_core::session_kind::SessionKind;
 
 use super::{changes, chat_tabs, diff_viewer, file_tab, files, panels, terminal, workbench};
 use super::update::Msg;
+use crate::domain::chat::Effort;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::state::{Load, Route};
 
@@ -30,6 +31,10 @@ pub struct ChatSummary {
     pub title: String,
     /// Which agent the chat runs. An open set: never match on its name.
     pub agent: SessionKind,
+    /// The model the chat was last told to use, when it was told.
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+    pub fast: bool,
 }
 
 /// The chats of one open workspace.
@@ -64,6 +69,8 @@ pub enum DropZone {
 pub struct State {
     /// The chat timelines (WP-09).
     pub chat: super::chat::State,
+    /// The composer under each timeline (WP-11).
+    pub composer: super::composer::State,
     /// Which chats finished unseen, and the edge detector behind that
     /// (WP-14).
     pub alerts: super::alerts::State,

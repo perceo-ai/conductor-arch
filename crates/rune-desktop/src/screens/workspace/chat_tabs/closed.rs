@@ -83,6 +83,9 @@ fn reopened(app: &mut AppState, workspace: WorkspaceId, chat: &ThreadFacts) {
         id,
         title: chat.title.clone(),
         agent: chat.agent,
+        model: chat.model.clone(),
+        effort: chat.effort,
+        fast: chat.fast,
     };
     chats::add(app, workspace, summary);
     show(app, workspace, id);

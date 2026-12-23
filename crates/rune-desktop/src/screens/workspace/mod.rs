@@ -15,6 +15,7 @@ pub mod changes;
 pub mod chat;
 pub mod chat_tabs;
 mod chats;
+pub mod composer;
 pub mod diff_viewer;
 mod drop_zones;
 mod fetch;
@@ -91,6 +92,7 @@ impl Screen for Registration {
         update::on_daemon_event(app, event);
         chat::on_daemon_event(app, event);
         chat_tabs::on_daemon_event(app, event);
+        composer::on_daemon_event(app, event);
         alerts::on_daemon_event(app, event);
         panels::on_daemon_event(app, event);
         pull_request::on_daemon_event(app, event);
@@ -113,6 +115,7 @@ impl Screen for Registration {
         chats::reload(app);
         chat::on_resync(app);
         chat_tabs::on_resync(app);
+        composer::on_resync(app);
         panels::on_resync(app);
         pull_request::on_resync(app);
         terminal::on_resync(app);
@@ -125,6 +128,7 @@ impl Screen for Registration {
         if workbench::commands::can_run(app, command)
             || file_hooks::can_run(app, command)
             || chat_tabs::can_run(app, command)
+            || composer::can_run(app, command)
         {
             return true;
         }
@@ -144,6 +148,7 @@ impl Screen for Registration {
         workbench::commands::run(app, command);
         file_hooks::run_command(app, command);
         chat_tabs::run_command(app, command);
+        composer::run_command(app, command, tx);
         let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
             return;
         };
@@ -158,6 +163,7 @@ impl Screen for Registration {
 
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         chat::showing(app, &chats::on_screen(app));
+        composer::showing(app);
         let chat = chat::on_tick(app, now, tx);
         let chat = chat_tabs::on_tick(app, tx) || chat;
         let alerts = alerts::on_tick(app);

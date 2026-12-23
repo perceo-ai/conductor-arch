@@ -10,7 +10,7 @@ use archductor_core::session_kind::SessionKind;
 use super::super::{ChatSummary, chats, file_tab};
 use super::{closed, model, seams};
 use crate::daemon::DaemonError;
-use crate::domain::chat::Generation;
+use crate::domain::chat::{Effort, Generation};
 use crate::domain::{ChatId, WorkspaceId};
 use crate::expect_response;
 use crate::state::{AppState, Load};
@@ -100,6 +100,9 @@ pub(super) fn adopt(app: &mut AppState, workspace: WorkspaceId, thread: ArchcarC
         id: ChatId(thread.id),
         title: thread.title,
         agent: SessionKind::new(&thread.provider),
+        effort: thread.effort_mode.as_deref().and_then(Effort::from_wire),
+        model: thread.model,
+        fast: thread.fast_mode,
     };
     let id = chat.id;
     chats::add(app, workspace, chat);

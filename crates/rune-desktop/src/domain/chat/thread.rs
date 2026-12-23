@@ -4,6 +4,8 @@
 use archductor_core::archcar::protocol::ArchcarChatThread;
 use archductor_core::session_kind::SessionKind;
 
+use super::effort::Effort;
+
 /// The wire value of the one thread status this app acts on.
 const CLOSED: &str = "closed";
 /// The wire values of the two approval modes.
@@ -21,6 +23,10 @@ pub struct ThreadFacts {
     pub open: bool,
     /// When the chat was closed, as the daemon sent it.
     pub closed_at: Option<String>,
+    /// The model the chat was last told to use, when it was told.
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+    pub fast: bool,
 }
 
 impl ThreadFacts {
@@ -40,6 +46,9 @@ impl From<ArchcarChatThread> for ThreadFacts {
             agent: SessionKind::new(&thread.provider),
             open: thread.status != CLOSED,
             closed_at: thread.archived_at,
+            model: thread.model,
+            effort: thread.effort_mode.as_deref().and_then(Effort::from_wire),
+            fast: thread.fast_mode,
         }
     }
 }
@@ -64,6 +73,17 @@ impl Approval {
             Some(ASK) => Self::Ask,
             Some(UNATTENDED) => Self::Unattended,
             Some(_) => Self::Other,
+        }
+    }
+
+    /// The word the daemon takes for this mode. `None` for the two that are
+    /// not something to ask for.
+    #[must_use]
+    pub const fn wire(self) -> Option<&'static str> {
+        match self {
+            Self::Ask => Some(ASK),
+            Self::Unattended => Some(UNATTENDED),
+            Self::Unset | Self::Other => None,
         }
     }
 }

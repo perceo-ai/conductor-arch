@@ -449,15 +449,26 @@ Row numbers here may collide with rows other packages add in parallel; renumber 
 | 60 | Message roles, thread statuses and approval modes are bare strings (`"user"`, `"closed"`, `"default"`, `"bypassPermissions"`). | `ChatMessageRecord`, `ArchcarChatThread`, `ArchcarChatSnapshot` | Enums in the protocol. | Open (core). Rune: each is named once, in `chat/pull.rs` and `domain/chat/thread.rs`. |
 | 61 | Chat events carry ids only, so every token of a streaming answer costs a whole re-read of the chat. | `SessionMessagesUpdated` | Send the changed rows, or a cursor to read from. | Open (daemon). Rune: `chat/sync.rs` holds reads to one at a time, 250 ms apart. |
 
+## Composer (found while building WP-11)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 62 | How full a chat's context is rides on `ArchcarMessage`, which only `get_session_messages` returns: a client that draws from the snapshot and projection has to read every message again for one number. | `ArchcarMessage.context_usage`; `desktop/src/pages/chat/Composer.tsx` | Put the newest figure on `ArchcarChatSnapshot` (or the live session). | Open (daemon). Rune: `composer/sources.rs` reads it when a chat comes on screen and when a turn ends, not on every change. |
+| 63 | Model, effort and fast mode can only be set on a live session (`set_session_*`), so a choice made before the first message has nowhere to go. Electron kept it in the component and never sent it. | `protocol.rs`; `Composer.tsx:186-210` | Let the chat thread take them (`SetChatModel { thread_id }`), as it already takes plan and approval mode. | Open (daemon). Rune: `composer/controls.rs` keeps the choice as owed and sends it when a session starts. |
+| 64 | Whether an agent can be told to ask before each tool is not in the agent registry; Electron tested `provider === "claude"`. | `AgentProviderSummary`; `desktop/src/pages/chat/approvalMode.ts` | A capability on the registry row. | Open (core). Rune: one function, `composer::model::can_ask_first`. |
+| 65 | A pasted attachment's kind is a bare string (`"image"`, `"file"`), and both saves answer `chat_paste_saved`. | `SaveChatAttachment` in `protocol.rs` | An enum for the kind. | Open (core). Rune: `composer/paste.rs` has the enum and names each word once. |
+| 66 | A sent message keeps its files as `{name}` markers in the visible text, which the timeline turns back into chips by guessing the path from the name. | `visible_input`; `desktop/src/lib/fileChip.ts` | Send attachments as fields beside the text (see 59). | Open (daemon). Rune: the composer keeps typed chips until it sends and writes the two forms in `composer/document.rs`, the only place. |
+| 67 | The effort words (`low`, `medium`, `high`) are free strings on the wire and a list compiled into each client. | `SetSessionEffort`, `ArchcarChatThread.effort_mode` | An enum in the protocol, or per-model choices from the registry. | Open (core). Rune: `domain::chat::Effort`. |
+
 ## Chat tabs (found while building WP-12)
 
 | # | Problem | Where | Proposed fix | Status |
 | --- | --- | --- | --- | --- |
-| 62 | Listing a workspace's chats returns terminals and closed chats too, so every client filters the list itself. Electron wrote the filter three times. | `list_chat_threads` | The daemon lists what a chat pane shows, or takes a filter. | Open (core). Rune: filtered once, in `screens/workspace/chats.rs`, by `ThreadFacts::is_chat`. |
-| 63 | Nothing is announced when a chat is opened, closed or reopened. A chat closed from the CLI stays on screen until the next read. | daemon events | `chat_thread_opened`, `chat_thread_closed`. | Open (core). Rune: the list is read again on session events, on every inventory read and when the window comes back. |
-| 64 | The placeholder title of a new chat is a string each client sends and then recognises by comparing text. | `create_chat_thread { title }` | The title is optional; an unnamed chat has none. | Open (core). Rune: one constant, `strings::chat_tabs::NEW_CHAT`, compared in `domain::chat::tab::own_title`. |
-| 65 | A message sent with attached context carries it as a text prefix the agent reads, and `{label}` markers in the visible text. | `domain/chat/context.rs` (was `lib/newChatContext.ts`) | A typed attachment list on the send request, so the CLI can attach the same things. | Open (core). Rune: built in one module, ready to move. |
-| 66 | Closing a chat leaves its agent session running with no way to see it short of reopening the chat. | `close_chat_thread` | Decide: stop the session, or keep it and say so. | Open (owner). Rune: asks first when the agent is working, and says it keeps going. |
+| 68 | Listing a workspace's chats returns terminals and closed chats too, so every client filters the list itself. Electron wrote the filter three times. | `list_chat_threads` | The daemon lists what a chat pane shows, or takes a filter. | Open (core). Rune: filtered once, in `screens/workspace/chats.rs`, by `ThreadFacts::is_chat`. |
+| 69 | Nothing is announced when a chat is opened, closed or reopened. A chat closed from the CLI stays on screen until the next read. | daemon events | `chat_thread_opened`, `chat_thread_closed`. | Open (core). Rune: the list is read again on session events, on every inventory read and when the window comes back. |
+| 70 | The placeholder title of a new chat is a string each client sends and then recognises by comparing text. | `create_chat_thread { title }` | The title is optional; an unnamed chat has none. | Open (core). Rune: one constant, `strings::chat_tabs::NEW_CHAT`, compared in `domain::chat::tab::own_title`. |
+| 71 | A message sent with attached context carries it as a text prefix the agent reads, and `{label}` markers in the visible text. | `domain/chat/context.rs` (was `lib/newChatContext.ts`) | A typed attachment list on the send request, so the CLI can attach the same things. | Open (core). Rune: built in one module, ready to move. |
+| 72 | Closing a chat leaves its agent session running with no way to see it short of reopening the chat. | `close_chat_thread` | Decide: stop the session, or keep it and say so. | Open (owner). Rune: asks first when the agent is working, and says it keeps going. |
 
 ## Busy state, sound and notifications (WP-14)
 
@@ -498,3 +509,12 @@ Not numbered, so parallel packages do not collide on the next number.
   such a chat once (one row) when the daemon says a turn ended in it. Open
   (daemon): say on `turn_completed` whether subagents are still running, and
   the read goes away.
+
+## Appearance settings (WP-25)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 62 | The accent is one choice kept in two keys: `accent_color` (a preset's name, or a hex color) and `colors.accent`. Which one wins was decided by scanning the file's text, and a custom accent only drew in Electron when both were written. | `[customization.view]`; `desktop/src/store/appearance.ts` (`hasSavedAccent`, `resolveAccentColor`) | One key holding `preset:<name>` or a color, read as an enum in core. | Rune: read once into one choice (`screens/settings/appearance/draft.rs`), written to both keys so Electron and the CLI agree. Core still open. |
+| 63 | Appearance defaults were written a second time in TypeScript, only so the form had something to show, with a comment that they "must not drift" from the stylesheet. Hover and border defaults were `rgba()` strings the form's own validation refused. | `DEFAULT_APPEARANCE` in `desktop/src/store/appearance.ts` | Show the token in force. | Rune: an empty field shows the theme's current value as its placeholder (`ColorKey::current`). |
+| 64 | A change on the Appearance page was only drawn after Save, and a font size outside 9 to 32 or a scrollback outside 100 to 100,000 was saved as typed and clamped silently when read. | `desktop/src/pages/settings/AppearanceSettings.tsx` | Preview; refuse with a message. | Rune: the app is drawn in the draft while Settings is open, Discard or leaving puts the saved look back, and an out-of-range number or a bad color is refused on its row. |
+| 65 | `colors = { .. }` written as an inline table switched the whole color form off. | `hasInlineColorsTable` in `desktop/src/store/appearance.ts` | A real TOML editor. | Rune: `settings::SettingsSource` edits it in place. |

@@ -113,6 +113,9 @@ fn loaded(
                     id: ChatId(thread.id),
                     title: thread.title,
                     agent: thread.agent,
+                    model: thread.model,
+                    effort: thread.effort,
+                    fast: thread.fast,
                 })
                 .collect();
             chats.load = Load::Ready;
@@ -180,6 +183,18 @@ pub fn renamed(app: &mut AppState, chat: ChatId, title: &str) {
         for thread in &mut chats.threads {
             if thread.id == chat {
                 title.clone_into(&mut thread.title);
+            }
+        }
+    }
+}
+
+/// The daemon accepted a change to how `chat` runs: show it ahead of the
+/// next read.
+pub fn changed(app: &mut AppState, chat: ChatId, change: impl Fn(&mut ChatSummary)) {
+    for chats in app.screens.workspace.chats.values_mut() {
+        for thread in &mut chats.threads {
+            if thread.id == chat {
+                change(thread);
             }
         }
     }

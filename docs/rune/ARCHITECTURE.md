@@ -462,7 +462,8 @@ Sentence case; Title Case only for product names; one word per thing
   is saved by this computer's daemon, in `[customization.view]`, and shared
   with every surface. Another machine never brings its own look: when one is
   selected, `daemon::inventory::read_view` still asks the local daemon
-  (`LOOK_OWNER`), and settings that write the look must do the same. `settings::Appearance` is the typed form: `ModePreference`,
+  (`LOOK_OWNER`), and settings that write the look do the same, through
+  `daemon::inventory::ask_look_owner`. `settings::Appearance` is the typed form: `ModePreference`,
   `AccentChoice`, `Density`, `ColorOverrides` keyed by `ColorKey`, `Fonts`.
   Read `app.appearance`; change it by saving settings through the daemon and
   sending `Msg::Refresh`, which reads it back (the daemon has no

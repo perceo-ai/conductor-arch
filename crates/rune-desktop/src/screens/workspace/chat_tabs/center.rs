@@ -5,7 +5,7 @@ use rune::{El, col};
 use rune_kit::Button;
 
 use super::super::model::{ChatLine, Pane};
-use super::super::{chat as timeline, file_tab, review};
+use super::super::{chat as timeline, composer, file_tab, review};
 use super::update::{Msg, update};
 use super::{intro, model, strip};
 use crate::state::AppState;
@@ -36,14 +36,26 @@ pub fn view(app: &AppState, ui: &mut Ui, pane: &Pane<'_>) -> El {
         .child(body.grow(1.0).min_h(0.0))
 }
 
-fn chat(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
+fn chat(app: &AppState, ui: &mut Ui, pane: &Pane<'_>) -> El {
     let workspace = pane.facts.id;
     let tabs = &app.screens.workspace.chat_tabs;
     match pane.chat {
-        ChatLine::Showing(chat) if model::is_blank(app, chat.id) => {
-            intro::view(app, ui, pane, chat.id)
+        ChatLine::Showing(chat) => {
+            let said = if model::is_blank(app, chat.id) {
+                intro::view(app, ui, pane, chat.id)
+            } else {
+                timeline::view(app, ui, chat.id.0)
+            };
+            // WP-11: what the person says next, under what has been said.
+            let composer = composer::view(app, ui, chat.id.0);
+            col()
+                .w_full()
+                .h_full()
+                .min_w(0.0)
+                .min_h(0.0)
+                .child(said.grow(1.0).min_h(0.0))
+                .child(composer)
         }
-        ChatLine::Showing(chat) => timeline::view(app, ui, chat.id.0),
         ChatLine::Loading => notice(ui, pane, pane_copy::CHATS_LOADING, "", None),
         ChatLine::Failed(reason) => notice(ui, pane, pane_copy::CHATS_FAILED, reason, None),
         ChatLine::None if tabs.starting.contains(&workspace) => {
