@@ -549,3 +549,4 @@ pub mod gallery {
         format!("Renamed to {name}")
     }
 }
+pub mod terminal;
