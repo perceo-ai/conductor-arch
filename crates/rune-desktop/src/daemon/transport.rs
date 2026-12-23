@@ -78,7 +78,7 @@ pub trait Transport: Send + Sync + 'static {
 
 /// Unwrap the one response variant a request is answered with.
 ///
-/// ```ignore
+/// ```text
 /// let workspaces = expect_response!(
 ///     transport.send(ArchcarRequest::ListWorkspaces)?,
 ///     ArchcarResponse::Workspaces { workspaces } => workspaces

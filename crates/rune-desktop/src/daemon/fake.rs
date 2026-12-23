@@ -1,7 +1,7 @@
 //! A daemon that lives in the test: canned answers, a record of what was
 //! asked, and events pushed on demand. No socket, no process, no SQLite.
 //!
-//! ```ignore
+//! ```text
 //! let daemon = FakeDaemon::new();
 //! daemon.set_inventory(fixtures::inventory());
 //! daemon.respond(|request| match request {
