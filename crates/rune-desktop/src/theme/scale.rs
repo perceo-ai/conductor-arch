@@ -82,6 +82,17 @@ pub mod size {
     pub const RESIZE_STEP_COARSE: f32 = 40.0;
     /// One file icon in the gallery grid.
     pub const SWATCH: f32 = 148.0;
+    /// The Files panel beside the file tab.
+    pub const FILES_PANEL: f32 = 280.0;
+    /// How far each level of a tree steps in.
+    pub const TREE_INDENT: f32 = 14.0;
+    /// The tallest a file's comment list grows before it scrolls.
+    pub const COMMENTS_MAX: f32 = 180.0;
+    /// The column that says where a comment points, and the box that takes
+    /// a line number.
+    pub const COMMENT_PLACE: f32 = 84.0;
+    /// The widest a rendered document's text column gets.
+    pub const PROSE_MAX: f32 = 760.0;
 }
 
 /// How long things wait, in seconds. These are reading and resting times,
