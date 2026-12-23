@@ -1,9 +1,8 @@
 //! What a pane shows under its top bar.
 //!
-//! SEAM(WP-08, WP-09): this is a stand-in, except for the terminal dock
-//! (`terminal/`), which is real. The workbench (the layout tree of chat,
-//! diff, files and terminal panels) is WP-08, and the chat inside it is
-//! WP-09. Replace the body of [`view`] with the real workbench, and return
+//! SEAM(WP-08): this is a stand-in, except for the chat timeline (`chat/`)
+//! and the terminal dock (`terminal/`), which are real. The workbench (the
+//! layout tree of chat, diff, files and terminal panels) is WP-08. Replace the body of [`view`] with the real workbench, and return
 //! the layout menu from [`layout_menu`]; nothing else in this folder changes.
 //!
 //! What the stand-in keeps true: the pane with focus gets the full workbench
@@ -12,11 +11,10 @@
 
 use rune::{El, col, icon, row};
 
-use super::chat::{self as timeline, Load};
+use super::chat as timeline;
 use super::model::{ChatLine, Pane};
 use super::terminal;
 use crate::state::AppState;
-use crate::strings::chat as chat_copy;
 use crate::strings::workspace as copy;
 use crate::theme::{size, space, typography};
 use crate::ui::{self, Ui, icons};
@@ -69,35 +67,23 @@ pub fn view(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
 }
 
 fn chat(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
-    // The timeline (WP-09) draws once it has read this workspace's chats;
-    // until then, and for a pane it has not opened, the stand-in shows.
-    // `stand-in`: replace with WP-12 chat tabs, which choose the chat.
-    if let Some(threads) = app.screens.workspace.chat.threads(&pane.facts.name) {
-        return match (threads.selected, &threads.load) {
-            (Some(thread_id), _) => timeline::view(app, ui, thread_id),
-            (None, Load::Pending) => timeline::loading(ui),
-            (None, Load::Ready) => ui::empty_state(
-                ui,
-                &icons::CIRCLE_DASHED,
-                chat_copy::NO_CHAT_TITLE,
-                chat_copy::NO_CHAT_DETAIL,
-            )
-            .key("workspace-no-chat"),
-            (None, Load::Failed(reason)) => ui::empty_state(
-                ui,
-                &icons::CIRCLE_DASHED,
-                chat_copy::LOAD_FAILED_TITLE,
-                &chat_copy::load_failed_detail(reason),
-            )
-            .key("workspace-chats-failed"),
-        };
-    }
     let theme = &ui.theme;
+    let id = pane.facts.id.0;
     let (title, detail) = match pane.chat {
+        ChatLine::Showing(chat) => {
+            // `stand-in`: replace with WP-12 chat tabs. Until then one line
+            // says which chat the timeline under it is.
+            let title = ui::label(&chat.title, typography::SMALL_STRONG, theme.text.label)
+                .truncate()
+                .px(space::PAGE)
+                .py(space::SM)
+                .key(format!("pane-chat-{id}"));
+            let rows = timeline::view(app, ui, chat.id.0).grow(1.0).min_h(0.0);
+            return col().child(title).child(rows);
+        }
         ChatLine::Loading => (copy::CHATS_LOADING, ""),
         ChatLine::Failed(reason) => (copy::CHATS_FAILED, reason),
         ChatLine::None => (copy::NO_CHATS, copy::NO_CHATS_DETAIL),
-        ChatLine::Showing(chat) => (chat.title.as_str(), copy::CHAT_STAND_IN),
     };
     col()
         .center()
@@ -106,7 +92,7 @@ fn chat(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
         .child(icon(&icons::CIRCLE_DASHED, size::ICON_LARGE).color(theme.text.faint.into()))
         .child(
             ui::label(title, typography::HEADING, theme.text.heading)
-                .key(format!("pane-chat-{}", pane.facts.id.0)),
+                .key(format!("pane-chat-{id}")),
         )
         .child(ui::label(detail, typography::SMALL, theme.text.label).wrap())
 }

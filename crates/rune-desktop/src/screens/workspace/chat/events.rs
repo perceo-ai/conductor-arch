@@ -87,15 +87,6 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
                 };
             }
         }
-        ArchcarEvent::ChatThreadRenamed { thread_id, title } => {
-            let listed = state.threads.values_mut().flat_map(|threads| &mut threads.list);
-            for thread in listed.filter(|thread| thread.id == *thread_id) {
-                thread.title.clone_from(title);
-            }
-        }
-        ArchcarEvent::WorkspaceRenamed {
-            old_name, new_name, ..
-        } => state.rename_workspace(old_name, new_name),
         _ => {}
     }
 }

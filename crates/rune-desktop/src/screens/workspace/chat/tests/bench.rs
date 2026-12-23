@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use super::keys;
-use super::tests::{THREAD, open, position};
+use super::super::{Chat, keys};
+use super::{THREAD, open, position};
 use crate::testing::chat::FakeChat;
 use crate::testing::{Harness, fixtures};
 
@@ -32,7 +32,7 @@ fn scroll(turns: usize) -> (usize, usize, Vec<Duration>) {
         }
     });
     harness.advance(0.3);
-    let held = harness.state().screens.workspace.chat.chat(THREAD).map_or(0, super::Chat::len);
+    let held = harness.state().screens.workspace.chat.chat(THREAD).map_or(0, Chat::len);
     let mut most = mounted(&harness);
     let mut times = harness.timed_wheel(&keys::scroll(THREAD), -220.0, FRAMES / 2);
     most = most.max(mounted(&harness));

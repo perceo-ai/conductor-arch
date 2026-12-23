@@ -2,16 +2,13 @@
 //! announces) and `frame` (scrolling and timed work) these are the only
 //! writers of chat state.
 
-use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
-
 use super::keys;
 use super::pull::Pulled;
 use super::scroll::Anchor;
 use super::state::{Load, State};
 use crate::daemon::DaemonError;
 use crate::domain::chat::tunables::WINDOW_STEP;
-use crate::domain::chat::{ThreadFacts, rail};
-use crate::expect_response;
+use crate::domain::chat::rail;
 use crate::state::AppState;
 
 /// A step along the reader's own messages.
@@ -26,16 +23,7 @@ pub enum MarkStep {
 /// Something that happened to a chat.
 #[derive(Debug, Clone)]
 pub enum Msg {
-    /// A workspace came on screen: list its chats and show one.
-    Open { workspace: String },
-    /// The daemon listed a workspace's chats.
-    Listed {
-        workspace: String,
-        result: Result<Vec<ThreadFacts>, DaemonError>,
-    },
-    /// Show this chat in its workspace's pane.
-    Select { workspace: String, thread_id: i64 },
-    /// Show a chat outside a workspace pane, such as an Archductor's.
+    /// A chat is coming on screen: read it and put the reader back.
     Show { thread_id: i64 },
     /// One read of a chat came back.
     Pulled {
@@ -64,18 +52,6 @@ pub(super) const fn chats(app: &mut AppState) -> &mut State {
 /// Apply `msg`.
 pub fn update(app: &mut AppState, msg: Msg) {
     match msg {
-        Msg::Open { workspace } => open(app, workspace),
-        Msg::Listed { workspace, result } => listed(app, &workspace, result),
-        Msg::Select {
-            workspace,
-            thread_id,
-        } => {
-            let threads = chats(app).threads.entry(workspace).or_default();
-            if threads.selected != Some(thread_id) {
-                threads.selected = Some(thread_id);
-                show(app, thread_id);
-            }
-        }
         Msg::Show { thread_id } => show(app, thread_id),
         Msg::Pulled { thread_id, result } => pulled(app, thread_id, *result),
         Msg::ShowEarlier { thread_id, anchor } => {
@@ -112,50 +88,18 @@ pub fn update(app: &mut AppState, msg: Msg) {
     }
 }
 
-fn open(app: &mut AppState, workspace: String) {
-    let remembered = chats(app)
-        .threads
-        .entry(workspace.clone())
-        .or_default()
-        .selected;
-    if let Some(thread_id) = remembered {
-        show(app, thread_id);
-    }
-    let request = ArchcarRequest::ListChatThreads {
-        workspace: workspace.clone(),
-    };
-    app.daemon.clone().request(request, move |app, response| {
-        let result = response.and_then(|response| {
-            expect_response!(
-                response,
-                ArchcarResponse::ChatThreads { threads, .. } => threads
-            )
-        });
-        let result = result.map(|threads| threads.into_iter().map(ThreadFacts::from).collect());
-        update(app, Msg::Listed { workspace, result });
-    });
-}
-
-fn listed(app: &mut AppState, workspace: &str, result: Result<Vec<ThreadFacts>, DaemonError>) {
-    let threads = chats(app).threads.entry(workspace.to_owned()).or_default();
-    let list = match result {
-        Ok(list) => list,
-        Err(error) => {
-            threads.load = Load::Failed(error.to_string());
-            return;
-        }
-    };
-    threads.load = Load::Ready;
-    threads.list = list.into_iter().filter(ThreadFacts::is_chat).collect();
-    let still_listed = threads
-        .selected
-        .filter(|selected| threads.list.iter().any(|thread| thread.id == *selected));
-    if still_listed.is_some() {
+/// Which chats are on screen this frame, by id. Whoever lays the screen out
+/// says so once a frame; a chat that was not on screen the frame before is
+/// read and has its reader put back where they were.
+pub fn showing(app: &mut AppState, on_screen: &[i64]) {
+    if chats(app).on_screen == on_screen {
         return;
     }
-    threads.selected = threads.list.first().map(|thread| thread.id);
-    if let Some(thread_id) = threads.selected {
-        show(app, thread_id);
+    let before = std::mem::replace(&mut chats(app).on_screen, on_screen.to_vec());
+    for thread_id in on_screen {
+        if !before.contains(thread_id) {
+            show(app, *thread_id);
+        }
     }
 }
 

@@ -147,8 +147,6 @@ pub mod chat {
     pub const LOG_LABEL: &str = "Chat messages";
     pub const EMPTY_TITLE: &str = "No messages yet";
     pub const EMPTY_DETAIL: &str = "Send a message to start the chat.";
-    pub const NO_CHAT_TITLE: &str = "No chat here yet";
-    pub const NO_CHAT_DETAIL: &str = "Start a chat to work in this workspace.";
     pub const LOADING: &str = "Loading chat…";
     pub const LOAD_FAILED_TITLE: &str = "This chat could not be loaded";
     pub const RETRY: &str = "Try again";
@@ -459,7 +457,6 @@ pub mod workspace {
     pub const NO_CHATS: &str = "No chats yet";
     pub const NO_CHATS_DETAIL: &str = "Start one to give an agent something to do.";
     /// Stand-in copy, gone when the chat timeline lands.
-    pub const CHAT_STAND_IN: &str = "The chat is coming to the new Archductor app.";
     /// Stand-in copy, gone when the workbench lands.
     pub const PANELS_STAND_IN: &str = "Changes, files and the terminal go here.";
 

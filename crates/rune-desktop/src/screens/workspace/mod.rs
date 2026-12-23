@@ -60,12 +60,6 @@ impl Screen for Registration {
     fn on_enter(app: &mut AppState) {
         update::enter(app);
         if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
-            chat::update(
-                app,
-                chat::Msg::Open {
-                    workspace: workspace.clone(),
-                },
-            );
             terminal::update(app, terminal::Msg::Show { workspace });
         }
     }
@@ -87,7 +81,8 @@ impl Screen for Registration {
     }
 
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
-        let chat = chat::on_poll(app, now, tx);
+        chat::showing(app, &chats::on_screen(app));
+        let chat = chat::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);
         chat || terminal
     }

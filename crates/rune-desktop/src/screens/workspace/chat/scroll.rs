@@ -211,7 +211,3 @@ impl Scroll {
         !self.moves.is_empty()
     }
 }
-
-#[cfg(test)]
-#[path = "scroll_tests.rs"]
-mod tests;

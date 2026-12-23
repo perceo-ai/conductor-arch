@@ -1,15 +1,23 @@
 //! The chat timeline, driven through the harness against a fake daemon.
 
-use archductor_core::archcar::protocol::ArchcarEvent;
+mod bench;
+mod scroll;
+
+use archductor_core::archcar::protocol::{
+    ArchcarChatThread, ArchcarEvent, ArchcarRequest, ArchcarResponse,
+};
 use archductor_core::session_state::AgentSessionState;
 
 use super::state::Load;
 use super::update::{MarkStep, Msg, update};
-use super::{keys, scroll::Follow};
+use super::keys;
+use super::scroll::Follow;
+use crate::domain::{ChatId, WorkspaceId};
+use crate::screens::workspace::Msg as PaneMsg;
 use crate::state::Route;
 use crate::strings::chat as copy;
 use crate::testing::chat::FakeChat;
-use crate::testing::{Harness, fixtures};
+use crate::testing::{FakeDaemon, Harness, fixtures};
 use crate::update::Msg as ShellMsg;
 
 pub const THREAD: i64 = 7;
@@ -43,16 +51,37 @@ fn at_end(harness: &Harness, thread_id: i64) -> bool {
     max - offset <= NEAR
 }
 
+/// Show another of the first workspace's chats in its pane.
 fn select(harness: &mut Harness, thread_id: i64) {
-    let workspace = fixtures::FIRST_WORKSPACE.to_owned();
-    harness.change(|state| {
-        update(
-            state,
-            Msg::Select {
-                workspace,
-                thread_id,
-            },
-        );
+    let msg = PaneMsg::SelectChat {
+        workspace: WorkspaceId(1),
+        chat: ChatId(thread_id),
+    };
+    harness.change(|state| crate::screens::workspace::update(state, msg));
+}
+
+/// Make the first workspace list these chats, whether or not they can be read.
+fn list(daemon: &FakeDaemon, chats: &[i64]) {
+    let chats = chats.to_vec();
+    daemon.respond(move |request| {
+        let ArchcarRequest::ListChatThreads { workspace } = request else {
+            return None;
+        };
+        let threads = chats.iter().map(|id| ArchcarChatThread {
+            id: *id,
+            provider: "claude".to_owned(),
+            title: format!("Chat {id}"),
+            status: "open".to_owned(),
+            model: None,
+            effort_mode: None,
+            fast_mode: false,
+            updated_at: String::new(),
+            archived_at: None,
+        });
+        Some(ArchcarResponse::ChatThreads {
+            workspace: workspace.clone(),
+            threads: threads.collect(),
+        })
     });
 }
 
@@ -228,6 +257,7 @@ fn each_chat_remembers_where_it_was_read() {
     let second = FakeChat::conversation(fixtures::FIRST_WORKSPACE, other, 40);
     let daemon = first.daemon();
     second.serve(&daemon);
+    list(&daemon, &[THREAD, other]);
     let name = fixtures::FIRST_WORKSPACE.to_owned();
     let mut harness = Harness::builder()
         .daemon(daemon)
@@ -399,7 +429,13 @@ fn a_sent_message_shows_at_once_and_is_replaced_by_the_daemons_copy() {
 fn a_chat_that_cannot_be_read_says_so_and_can_be_retried() {
     let other = THREAD + 1;
     let chat = conversation(2);
-    let mut harness = open(&chat);
+    let daemon = chat.daemon();
+    list(&daemon, &[THREAD, other]);
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    let mut harness = Harness::builder()
+        .daemon(daemon)
+        .route(Route::Workspace { name })
+        .start();
     select(&mut harness, other);
     assert!(harness.has("chat-failed"), "{:?}", harness.keys());
     assert!(harness.has_text(copy::LOAD_FAILED_TITLE));

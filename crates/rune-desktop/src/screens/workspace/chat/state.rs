@@ -11,7 +11,7 @@ use super::sync::Sync;
 use crate::domain::chat::rail::Mark;
 use crate::domain::chat::tunables::WINDOW_SIZE;
 use crate::domain::chat::{
-    Approval, Generation, Plan, Row, SessionFacts, ThreadFacts, generation, text,
+    Approval, Generation, Plan, Row, SessionFacts, generation, text,
 };
 
 /// How many chats keep their rows in memory. Older ones keep their place
@@ -48,16 +48,6 @@ pub struct Pending {
     /// The newest message the chat held when this one was sent. Only a
     /// newer message can be this one coming back.
     after_message: i64,
-}
-
-/// The chats of one workspace.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Threads {
-    pub load: Load,
-    /// The chats to offer: open, and run by an agent.
-    pub list: Vec<ThreadFacts>,
-    /// The chat the workspace shows.
-    pub selected: Option<i64>,
 }
 
 /// One chat.
@@ -247,11 +237,13 @@ impl Chat {
     }
 }
 
-/// Every chat the app has opened, and which one each workspace shows.
+/// Every chat the app has opened. Which chat a pane shows is not kept here:
+/// the workspace screen owns that and says which are on screen.
 #[derive(Debug, Default)]
 pub struct State {
     pub(super) chats: HashMap<i64, Chat>,
-    pub(super) threads: HashMap<String, Threads>,
+    /// The chats drawn last frame.
+    pub(super) on_screen: Vec<i64>,
     /// Chats holding rows, most recently shown first.
     recent: VecDeque<i64>,
 }
@@ -260,17 +252,6 @@ impl State {
     #[must_use]
     pub fn chat(&self, thread_id: i64) -> Option<&Chat> {
         self.chats.get(&thread_id)
-    }
-
-    #[must_use]
-    pub fn threads(&self, workspace: &str) -> Option<&Threads> {
-        self.threads.get(workspace)
-    }
-
-    /// The chat `workspace` shows.
-    #[must_use]
-    pub fn selected(&self, workspace: &str) -> Option<i64> {
-        self.threads.get(workspace)?.selected
     }
 
     /// The chat for `thread_id`, created on first use, marked as the most
@@ -295,12 +276,5 @@ impl State {
         self.chats
             .entry(thread_id)
             .or_insert_with(|| Chat::new(thread_id))
-    }
-
-    /// A workspace was renamed: its chats follow it.
-    pub(super) fn rename_workspace(&mut self, old_name: &str, new_name: &str) {
-        if let Some(threads) = self.threads.remove(old_name) {
-            self.threads.insert(new_name.to_owned(), threads);
-        }
     }
 }

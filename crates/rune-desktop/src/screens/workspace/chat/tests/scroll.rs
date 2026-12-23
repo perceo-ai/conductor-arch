@@ -1,6 +1,6 @@
-//! Tests for `scroll`.
+//! The scroll rules, one test each. See the table in `scroll.rs`.
 
-use super::{Anchor, Cause, Follow, Move, Position, Report, Scroll};
+use super::super::scroll::{Anchor, Cause, Follow, Move, Position, Report, Scroll};
 
 const MAX: f64 = 5_000.0;
 

@@ -8,8 +8,9 @@
 //!   person, the daemon, the passing of a frame.
 //! - `view`, `list`, `rows`, `rail`, `loader`: drawing.
 //!
-//! State is keyed by chat, not by workspace, so any screen that shows a
-//! chat draws it with [`view`] after sending [`Msg::Show`].
+//! State is keyed by chat, not by workspace. This module does not choose
+//! which chat a pane shows: a screen draws one with [`view`] and tells
+//! [`showing`] each frame which chats it drew.
 
 mod estimate;
 mod events;
@@ -27,12 +28,10 @@ mod update;
 mod view;
 
 #[cfg(test)]
-mod bench;
-#[cfg(test)]
 mod tests;
 
-pub use state::{Chat, Load, Phase, State, Threads};
+pub use state::{Chat, Load, Phase, State};
 pub use events::{on_daemon_event, on_resync};
-pub use frame::on_poll;
-pub use update::{MarkStep, Msg, update};
-pub use view::{loading, view};
+pub use frame::on_tick;
+pub use update::{MarkStep, Msg, showing, update};
+pub use view::view;

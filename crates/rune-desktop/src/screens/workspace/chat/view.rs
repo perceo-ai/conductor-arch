@@ -11,8 +11,8 @@ use crate::strings::chat as copy;
 use crate::theme::{space, typography};
 use crate::ui::{self, Ui, icons};
 
-/// Draw chat `thread_id`. Send [`Msg::Show`] (or select it in a workspace)
-/// first, so there is something to draw.
+/// Draw chat `thread_id`. Name it to [`showing`](super::showing) the same
+/// frame, so it is read.
 #[must_use]
 pub fn view(app: &AppState, ui: &Ui, thread_id: i64) -> El {
     let Some(chat) = app.screens.workspace.chat.chat(thread_id) else {
@@ -45,9 +45,7 @@ fn timeline(ui: &Ui, chat: &Chat) -> El {
     pane
 }
 
-/// The pane while a chat, or the list of chats, is being read.
-#[must_use]
-pub fn loading(ui: &Ui) -> El {
+fn loading(ui: &Ui) -> El {
     col()
         .key("chat-loading")
         .w_full()

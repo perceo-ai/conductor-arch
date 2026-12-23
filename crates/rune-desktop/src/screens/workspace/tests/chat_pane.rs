@@ -1,7 +1,7 @@
 //! The chat a pane shows: the real timeline, and what stands in for it.
 
 use crate::state::Route;
-use crate::strings::chat as copy;
+use crate::strings::workspace as copy;
 use crate::testing::chat::FakeChat;
 use crate::testing::{FakeDaemon, Harness, fixtures};
 
@@ -18,6 +18,7 @@ fn renders_its_chat() {
     assert!(harness.snapshot("workspace-dark").exists());
     let tree = harness.dump_tree("workspace");
     assert!(tree.find("chat-scroll-7").is_some(), "{:?}", harness.keys());
+    assert!(harness.has_text("Retry queue"), "the line naming the chat");
     harness.assert_accessible();
 }
 
@@ -34,8 +35,7 @@ fn a_workspace_with_no_chat_says_so() {
         _ => None,
     });
     let mut harness = Harness::builder().daemon(daemon).route(route()).start();
-    assert!(harness.has("workspace-no-chat"), "{:?}", harness.keys());
-    assert!(harness.has_text(copy::NO_CHAT_TITLE));
+    assert!(harness.has_text(copy::NO_CHATS), "{:?}", harness.texts());
     assert!(harness.snapshot("workspace-no-chat-dark").exists());
     harness.assert_accessible();
 }
@@ -44,7 +44,6 @@ fn a_workspace_with_no_chat_says_so() {
 fn a_workspace_whose_chats_cannot_be_listed_says_so() {
     // The plain fake daemon has no answer for the list of chats.
     let harness = Harness::builder().route(route()).start();
-    assert!(harness.has("workspace-chats-failed"), "{:?}", harness.keys());
-    assert!(harness.has_text(copy::LOAD_FAILED_TITLE));
+    assert!(harness.has_text(copy::CHATS_FAILED), "{:?}", harness.texts());
     harness.assert_accessible();
 }
