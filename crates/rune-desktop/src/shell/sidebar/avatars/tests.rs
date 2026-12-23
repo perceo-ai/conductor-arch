@@ -139,7 +139,7 @@ fn a_repository_off_github_is_never_fetched() {
     let mut harness = Harness::new();
     give_a_remote(&mut harness, "https://gitlab.com/perceo-ai/conductor");
     wait_for_pictures(&mut harness);
-    assert!(downloads(&harness).is_empty());
+    assert_eq!(downloads(&harness), Vec::<String>::new());
     assert!(
         harness
             .rect_in("repository-conductor-heading", "avatar-monogram")
