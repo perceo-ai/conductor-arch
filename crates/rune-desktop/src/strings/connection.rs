@@ -7,7 +7,7 @@
 pub const CONNECTING: &str = "Connecting…";
 pub const UNREACHABLE_TITLE: &str = "Can't reach Archductor's background service";
 pub const RETRY: &str = "Try again";
-pub const THIS_MACHINE: &str = "This machine";
+pub const THIS_COMPUTER: &str = "This computer";
 pub const LOST: &str = "Reconnecting to Archductor's background service…";
 pub const NO_LIVE_UPDATES: &str = "Live updates are off. Restart Archductor to turn them back on.";
 
