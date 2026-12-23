@@ -42,6 +42,7 @@ jobs:
       docs_only: ${{ steps.scope.outputs.docs_only }}
       docs_changed: ${{ steps.scope.outputs.docs_changed }}
       run_rust: ${{ steps.scope.outputs.run_rust }}
+      run_rune: ${{ steps.scope.outputs.run_rune }}
     steps:
       - name: Resolve checkout ref
         id: checkout-ref
@@ -70,6 +71,7 @@ jobs:
 
           docs_only=false
           docs_changed=true
+          rune_only=false
 
           if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
             base="$PR_BASE"
@@ -84,16 +86,22 @@ jobs:
               mapfile -t changed < <(git diff --name-only "$base" HEAD)
               docs_changed=false
               docs_only=true
+              rune_only=true
               if [ "${#changed[@]}" -eq 0 ]; then
                 docs_only=false
+                rune_only=false
               fi
               for path in "${changed[@]}"; do
                 case "$path" in
                   *.md|docs/*)
                     docs_changed=true
                     ;;
+                  crates/rune-desktop/*)
+                    docs_only=false
+                    ;;
                   *)
                     docs_only=false
+                    rune_only=false
                     ;;
                 esac
               done
@@ -103,13 +111,21 @@ jobs:
             fi
           fi
 
+          # A change only to the Rune desktop crate (plus docs) runs the Rune lane alone: the
+          # crate is its own Cargo workspace, so the core, CLI, GTK, iOS and release jobs
+          # cannot be affected by it.
+          run_rune=true
           run_rust=true
           if [ "$docs_only" = "true" ]; then
+            run_rust=false
+            run_rune=false
+          elif [ "$rune_only" = "true" ]; then
             run_rust=false
           fi
 
           {
             echo "docs_only=$docs_only"
+            echo "run_rune=$run_rune"
             echo "docs_changed=$docs_changed"
             echo "run_rust=$run_rust"
           } >> "$GITHUB_OUTPUT"
@@ -958,7 +974,7 @@ jobs:
   rune-desktop:
     name: Rune desktop
     needs: [preflight]
-    if: needs.preflight.outputs.run_rust == 'true'
+    if: needs.preflight.outputs.run_rune == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
