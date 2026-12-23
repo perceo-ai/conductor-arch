@@ -8,8 +8,8 @@ pub mod remote;
 pub mod server;
 pub mod session;
 pub mod tailscale;
-pub mod transfer;
 mod test_hooks;
+pub mod transfer;
 pub mod transport;
 
 #[cfg(test)]
