@@ -23,6 +23,10 @@ pub enum Msg {
     OpenAdd,
     /// Fill the form from a machine found nearby.
     UseNearby(usize),
+    /// Open the add-machine dialog filled in for a machine found nearby,
+    /// and connect at once when it needs no access token. The sidebar's
+    /// switcher sends this.
+    Connect(Nearby),
     /// Connect to what the form says, save it and switch to it.
     Add,
     Switch(DaemonId),
@@ -42,6 +46,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::Load => load(app),
         Msg::OpenAdd => open_add(app),
         Msg::UseNearby(index) => use_nearby(app, index),
+        Msg::Connect(found) => connect(app, &found),
         Msg::Add => add(app),
         Msg::Switch(daemon) => switch(app, daemon),
         Msg::AskRename(id) => ask_rename(app, &id),
@@ -128,6 +133,16 @@ fn use_nearby(app: &mut AppState, index: usize) {
     form.address = TextEdit::new(&found.address);
     form.name = TextEdit::new(&found.name);
     form.adding = Adding::Idle;
+}
+
+fn connect(app: &mut AppState, found: &Nearby) {
+    open_add(app);
+    let form = &mut state_mut(app).form;
+    form.address = TextEdit::new(&found.address);
+    form.name = TextEdit::new(&found.name);
+    if !found.needs_token {
+        add(app);
+    }
 }
 
 fn add(app: &mut AppState) {
