@@ -1,5 +1,48 @@
 # Progress
 
+## Rune Sidebar, WP-06 (2026-12-22)
+
+- WP-06 of the Rune rewrite: the sidebar in `crates/rune-desktop` now has the
+  machine switcher, the marks on workspace and Archductor rows, context menus
+  on workspace, repository and Archductor rows (rename, duplicate, archive,
+  delete, remove repository, pause watch, open in an editor), confirmations
+  before anything is lost, and peek cards on workspace and repository rows.
+- Controls whose target is another work package (new workspace, add
+  repository, splits, transfer, add machine, Archductor dialogs) are drawn and
+  go through one named seam, `src/shell/sidebar/handoff.rs`, which says the
+  part is not rebuilt yet.
+- Rune app only. The Electron app in `desktop/` and the CLI are unchanged.
+## Rune Host Setup, WP-27 (2026-12-22)
+
+- WP-27 of the Rune rewrite: `crates/rune-desktop/src/screens/host_setup/` has
+  the cards that get a machine ready and keep it that way: background service,
+  daemon update, phone pairing with the code in its own window, MCP
+  registration per agent, skills and the sync dialog, the readiness checks with
+  the blocking setup gate and the macOS file-access steps, and provider usage.
+- The cards live at a stand-in route (`Route::HostSetup`, `--scene
+  host-setup`, not in the sidebar) until the settings screen (WP-24) lays them
+  out. The setup gate is drawn by the shell above every screen.
+- The access token is a type that cannot be printed and is never drawn as
+  text. Destructive actions ask first.
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged and
+  the CLI is not affected. See `docs/rune/CLEANUP.md`, "Host setup (WP-27)".
+## Rune Pull Request Strip and Checks Panel, WP-17 (2026-12-22)
+
+- WP-17 of the Rune rewrite: the workspace screen in `crates/rune-desktop` now
+  draws the pull request strip (state, number, check tally, and the one next
+  action), the Checks panel (review decision, pull request checks, workflow
+  runs) and the review button.
+- The buttons ask the agent in the workspace's chat; they do not run git. The
+  workspace screen runs WP-04's "Open pull request" and "Start review"
+  commands; merge, push, create and refresh stay WP-04's direct commands.
+- One checks summary per workspace is shared by the strip and the panel. It is
+  re-read on git and inventory events, every 10 seconds while a script runs and
+  every 60 otherwise, and only for the workspace on screen.
+- Stand-ins until their packages land: the workspace layout (WP-08/WP-10),
+  which chat is selected (WP-12), the default agent for a new chat (WP-11).
+  See `screens/workspace/pull_request/seams.rs`.
+- Nothing user-visible moved outside the Rune app: the Electron app in
+  `desktop/` is unchanged, and no daemon or CLI behaviour changed.
 ## Rune Settings Shell, WP-24 (2026-12-22)
 
 - WP-24 of the Rune rewrite: the settings screen in `crates/rune-desktop` has

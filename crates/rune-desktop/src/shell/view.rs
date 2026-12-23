@@ -2,7 +2,7 @@
 //! current screen, and frames it.
 
 use rune::{Cx, El, Tx, row};
-use rune_kit::shell::{SplitView, Toolbar};
+use rune_kit::shell::{SidebarToggle, SplitView, Toolbar};
 
 use super::{caption, confirm, hints, palette, shortcuts, sidebar};
 use crate::os::{self, WindowControls};
@@ -20,7 +20,7 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     };
     let mut ui = Ui::new(app.appearance.theme(system));
     let main = screens::view(app, cx, &mut ui);
-    let sidebar = sidebar::view(app, &ui);
+    let sidebar = sidebar::view(app, &mut ui);
     let frame = SplitView::new(main)
         .sidebar(
             &app.shell.sidebar,
@@ -32,13 +32,19 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .frame_inset(size::FRAME_INSET)
         .toolbar_in_panel()
         .main_min_width(size::CONTENT_MIN)
+        .sidebar_toggle(
+            SidebarToggle::new().labels(strings::shell::SHOW_SIDEBAR, strings::shell::HIDE_SIDEBAR),
+        )
+        .grip_labels(strings::sidebar::RESIZE, strings::sidebar::RESIZE)
         .reduced_motion(cx.is_reduced_motion())
         .build(&ui.kit);
+    screens::host_setup::gate(app, &mut ui);
     ui::overlay::host(app, &mut ui);
     hints::view(app, &mut ui);
     palette::view(app, &mut ui);
     shortcuts::view(app, &mut ui);
     confirm::view(app, &mut ui);
+    ui::overlay::host(app, &mut ui);
     commands::attach(rune_kit::root(frame, ui.overlays)).on_window_focus(
         |app: &mut AppState, focused: bool, _: &mut Tx| os::window::focus_changed(app, focused),
     )
