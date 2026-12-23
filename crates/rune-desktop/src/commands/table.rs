@@ -119,7 +119,7 @@ pub const COMMANDS: &[Command] = &[
     row!(SwitchToWorkspace8, Go, SWITCH_TO_WORKSPACE_8, "mod+8"),
     row!(SwitchToWorkspace9, Go, SWITCH_TO_WORKSPACE_9, "mod+9"),
     row!(ToggleSidebar, View, TOGGLE_SIDEBAR, "mod+b"),
-    row!(FilterSidebar, View, FILTER_SIDEBAR, "mod+shift+f"),
+    row!(FilterSidebar, View, SEARCH_WORKSPACES, "mod+shift+f"),
     row!(ToggleRightPanel, View, TOGGLE_RIGHT_PANEL, "mod+alt+b"),
     row!(ToggleTerminal, View, TOGGLE_TERMINAL, "mod+j"),
     row!(EditLayout, View, EDIT_LAYOUT, "mod+shift+l"),

@@ -37,7 +37,7 @@ fn lists_pages_archductors_and_workspaces_by_repository() {
         "page-history",
         "page-settings",
         "page-achievements",
-        "sidebar-filter",
+        "sidebar-search",
         "archductors",
         "archductor-1",
         "archductor-2",
@@ -124,26 +124,52 @@ fn clicking_a_workspace_opens_its_screen() {
 }
 
 #[test]
-fn typing_in_the_filter_narrows_both_lists() {
+fn the_search_row_opens_the_search_in_the_middle_of_the_window() {
     let mut harness = Harness::new();
-    harness.type_into("sidebar-filter", "pay");
-    assert_eq!(harness.state().shell.filter.text, "pay");
-    assert!(harness.has("workspace-payments-retry"));
-    assert!(harness.has("workspace-payments-audit"));
-    assert!(!harness.has("workspace-daemon-logs"));
-    assert!(!harness.has("archductor-1"));
-    assert!(harness.has_text(copy::NO_MATCHES));
-    harness.snapshot("sidebar-filtered");
-    harness.assert_accessible();
-    harness.click("sidebar-filter-clear");
-    assert_eq!(harness.state().shell.filter.text, "");
-    assert!(harness.has("workspace-daemon-logs"));
-    assert!(
-        !harness.has("sidebar-filter-clear"),
-        "nothing to clear, no button"
+    assert!(!harness.has("sidebar-filter"), "no field in the sidebar");
+    let tree = harness.tree();
+    let row = tree.find("sidebar-search").expect("the Search row");
+    assert_eq!(row.role, "button", "{row:?}");
+    assert_eq!(row.name.as_deref(), Some(copy::SEARCH));
+
+    harness.click("sidebar-search");
+    assert!(harness.state().shell.palette.open);
+    assert_eq!(
+        harness.focused().as_deref(),
+        Some(crate::shell::palette::INPUT),
+        "the caret is in the search field"
     );
-    harness.type_into("sidebar-filter", "zzzz");
-    assert!(harness.has("workspaces-empty"));
+    // The field is wider than the sidebar it was opened from, and in the
+    // middle of the window.
+    let [left, _, width, _] = harness
+        .rect(crate::shell::palette::INPUT)
+        .expect("the search field");
+    let (window, _) = crate::theme::size::WINDOW_DEFAULT;
+    assert!(
+        width > harness.state().shell.sidebar.width(),
+        "the search field is {width} wide"
+    );
+    assert!(
+        (left + width / 2.0 - window / 2.0).abs() < 1.0,
+        "the search field spans {left}..{} of a {window} window",
+        left + width
+    );
+
+    // It finds a workspace by name; the sidebar goes on listing them all.
+    harness.press(rune::Key::Text("pay".into()), rune::Mods::NONE);
+    let found = crate::shell::palette::Model::build(harness.state()).entries;
+    assert!(
+        found.iter().any(|entry| entry.target
+            == crate::shell::palette::Target::Workspace("payments-retry".into())),
+        "{found:?}"
+    );
+    assert!(
+        harness.has("workspace-daemon-logs"),
+        "nothing is filtered away"
+    );
+    harness.assert_accessible();
+    harness.press(rune::Key::Escape, rune::Mods::NONE);
+    assert!(!harness.state().shell.palette.open);
 }
 
 #[test]

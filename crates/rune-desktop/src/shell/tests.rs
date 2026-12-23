@@ -80,7 +80,7 @@ fn holding_alt_shows_hints_and_letting_go_hides_them() {
             .name
             .as_deref()
             .unwrap()
-            .starts_with(command_copy::FILTER_SIDEBAR),
+            .starts_with(command_copy::SEARCH_WORKSPACES),
         "{filter:?}"
     );
     assert!(tree.find("hint-workspace-switch-1").is_some());
@@ -249,7 +249,7 @@ fn the_sidebar_comes_back_as_wide_and_as_folded_as_it_was_left() {
     assert!((sidebar.width() - 300.0).abs() < f32::EPSILON);
     again.click("sidebar-toggle");
     assert!(again.state().shell.sidebar.is_open());
-    assert!(again.has("sidebar-filter"), "and its rows are back");
+    assert!(again.has("sidebar-search"), "and its rows are back");
 }
 
 #[test]

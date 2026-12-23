@@ -39,7 +39,7 @@ cargo run -- --tree tree.json --settle
 ```
 
 Scenes (`workspace`, `split`, `split-down`, `archductor`, `settings`,
-`filtered`) are listed in
+`search`) are listed in
 `src/app.rs`. Add one when your screen has a state worth looking at.
 
 ## Layout
@@ -75,7 +75,7 @@ runtime:
 | `nav` | The current `Route` and back/forward history. |
 | `appearance` | Mode, accent, density, the colours a person set, fonts and terminal options, as saved in the daemon. |
 | `prefs` | `DevicePrefs`: what this device remembers. |
-| `shell` | Sidebar pane, filter text, the notice line. |
+| `shell` | Sidebar pane, the notice line. |
 | `os` | The host (real or scripted), the log, the platform, window focus. |
 | `screens` | One field per screen: `app.screens.<name>` is that screen's `State`. |
 

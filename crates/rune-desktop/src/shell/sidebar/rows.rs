@@ -162,7 +162,7 @@ fn mark(glyph: &'static Icon, color: crate::theme::Rgba) -> El {
     icon(glyph, size::ICON_SM).color(color.into()).a11y_hidden()
 }
 
-/// A quiet line where a list would be: loading, empty, or filtered away.
+/// A quiet line where a list would be: loading or empty.
 pub fn note(ui: &Ui, text: &str, key: &'static str) -> El {
     ui::label(text, typography::SMALL, ui.theme.text.faint)
         .px(space::MD)

@@ -85,9 +85,11 @@ fn pictures_of_the_empty_sidebar() {
 }
 
 #[test]
-fn pictures_of_the_filtered_sidebar() {
-    pictures("filtered", fixture, |harness| {
-        harness.type_into("sidebar-filter", "pay");
+fn pictures_of_the_search_opened_from_the_sidebar() {
+    pictures("search", fixture, |harness| {
+        harness.click("sidebar-search");
+        harness.press(Key::Text("pay".into()), Mods::NONE);
+        assert!(harness.state().shell.palette.open);
     });
 }
 
