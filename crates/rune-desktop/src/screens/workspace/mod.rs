@@ -1,14 +1,30 @@
-//! A workspace: its chats, diff, files and terminal.
+//! The workspace screen: one or two panes, each showing one workspace.
 //!
-//! Built so far: the Files panel and the file tab it opens (PARITY.md
-//! WP-16), and the terminal dock (WP-18). The other panels, and the
-//! workbench that arranges them, are their own work packages; until the
-//! workbench lands, [`view`] lays these out itself.
+//! This folder owns the panes themselves: which workspaces are on screen,
+//! which pane has focus, the bar across the top of each, and putting it all
+//! back after a restart or a switch of machine. What goes *inside* a pane
+//! (the workbench of chat, diff, files and terminal) belongs to other work
+//! packages and is drawn through the seam in `workbench.rs`; the terminal
+//! dock, in `terminal/`, is the first of them to be real.
+//!
+//! Other code opens workspaces through [`Msg`]: `Msg::OpenInSplit` for "open
+//! beside what is showing", and plain `update::Msg::Navigate` for "open here".
 
+mod chats;
+mod drop_zones;
 mod fetch;
+mod file_hooks;
 pub mod file_tab;
 pub mod files;
+mod model;
+mod open_in;
+mod pane;
+pub mod panes;
+mod state;
 pub mod terminal;
+mod update;
+mod view;
+mod workbench;
 
 // Named `tests.rs` so the quality checks read it as test code.
 #[cfg(test)]
@@ -16,7 +32,6 @@ pub mod terminal;
 mod file_tests;
 #[cfg(test)]
 mod tests;
-mod view;
 
 use archductor_core::archcar::protocol::ArchcarEvent;
 use rune::{Cx, El, Tx};
@@ -28,14 +43,8 @@ use crate::state::{AppState, Route};
 use crate::ui::Ui;
 
 pub use fetch::Fetch;
-
-/// Every panel's state, each keyed by workspace name inside.
-#[derive(Default)]
-pub struct State {
-    pub files: files::State,
-    pub file_tab: file_tab::State,
-    pub terminal: terminal::State,
-}
+pub use state::{ChatSummary, Chats, DropZone, PaneMenu, Restore, State};
+pub use update::{Msg, update};
 
 pub struct Registration;
 
@@ -53,72 +62,43 @@ impl Screen for Registration {
             .unwrap_or_default()
     }
 
-    fn view(app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
-        view::view(app, ui)
+    fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
+        view::view(app, cx, ui)
     }
 
     fn on_enter(app: &mut AppState) {
+        update::enter(app);
         if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
-            files::update(app, files::Msg::Show(workspace.clone()));
-            file_tab::update(app, file_tab::Msg::Refresh(workspace.clone()));
             terminal::update(app, terminal::Msg::Show { workspace });
         }
+        file_hooks::on_enter(app);
     }
 
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
-        match event {
-            ArchcarEvent::WorkspaceGitChanged { workspace } => {
-                files::update(app, files::Msg::GitChanged(workspace.clone()));
-                // The file tab catches up when its workspace is next shown.
-                if is_showing(app, workspace) {
-                    file_tab::update(app, file_tab::Msg::Refresh(workspace.clone()));
-                }
-            }
-            ArchcarEvent::WorkspaceRenamed {
-                old_name, new_name, ..
-            } => {
-                let state = &mut app.screens.workspace;
-                state.files.rename(old_name, new_name);
-                state.file_tab.rename(old_name, new_name);
-            }
-            _ => {}
-        }
+        update::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
+        file_hooks::on_daemon_event(app, event);
     }
 
-    /// File activity may have been among the missed events, so the workspace
-    /// on screen is read again as if it had been announced.
+    fn on_inventory(app: &mut AppState) {
+        update::on_inventory(app);
+    }
+
     fn on_resync(app: &mut AppState) {
-        if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
-            files::update(app, files::Msg::GitChanged(workspace.clone()));
-            file_tab::update(app, file_tab::Msg::Refresh(workspace));
-        }
+        chats::reload(app);
         terminal::on_resync(app);
+        file_hooks::on_resync(app);
     }
 
     fn can_run(app: &AppState, command: CommandId) -> bool {
-        command == CommandId::SaveFile
-            && app.nav.workspace().is_some_and(|workspace| {
-                let tab = app.screens.workspace.file_tab.tab(workspace);
-                tab.open.as_ref().is_some_and(file_tab::OpenFile::can_save)
-            })
+        file_hooks::can_run(app, command)
     }
 
     fn run_command(app: &mut AppState, command: CommandId, _tx: &mut Tx) {
-        if command == CommandId::SaveFile
-            && let Some(workspace) = app.nav.workspace().map(str::to_owned)
-        {
-            file_tab::update(app, file_tab::Msg::Save(workspace));
-        }
+        file_hooks::run_command(app, command);
     }
 
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         terminal::on_tick(app, now, tx)
     }
-}
-
-/// Whether `workspace` is the one on screen. Panels only re-read for the
-/// workspace a person is actually looking at.
-fn is_showing(app: &AppState, workspace: &str) -> bool {
-    app.nav.workspace() == Some(workspace)
 }

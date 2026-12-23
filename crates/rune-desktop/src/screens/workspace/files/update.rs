@@ -1,6 +1,7 @@
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 
-use super::super::{Fetch, is_showing};
+use super::super::Fetch;
+use super::super::file_hooks::is_showing;
 use crate::daemon::DaemonError;
 use crate::expect_response;
 use crate::state::AppState;

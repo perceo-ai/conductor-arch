@@ -22,7 +22,13 @@ pub(super) fn mode_key(file: &OpenFile, mode: Mode) -> String {
     format!("{MODE_KEY}-{index}")
 }
 
-pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
+/// Whether `workspace` has a file open in its tab.
+#[must_use]
+pub fn is_open(app: &AppState, workspace: &str) -> bool {
+    app.screens.workspace.file_tab.tab(workspace).open.is_some()
+}
+
+pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
     let tab = app.screens.workspace.file_tab.tab(workspace);
     let Some(file) = &tab.open else {
         return ui::empty_state(

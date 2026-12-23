@@ -10,7 +10,7 @@ use crate::theme::{size, space, typography};
 use crate::ui::menu::{ContextMenu, Entry, Item};
 use crate::ui::{self, Ui, icons, overlay};
 
-pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
+pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
     let listing = app.screens.workspace.files.listing(workspace);
     let body = match &listing.load {
         Fetch::Loading => ui::label(copy::LOADING, typography::SMALL, ui.theme.text.faint)

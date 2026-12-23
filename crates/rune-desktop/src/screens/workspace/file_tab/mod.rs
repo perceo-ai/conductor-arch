@@ -17,7 +17,7 @@ mod view;
 
 pub use state::{Comments, Editor, Mode, OpenFile, SaveState, State, TextLoad};
 pub use update::{Msg, update};
-pub use view::{FOCUS_KEY, view};
+pub use view::{FOCUS_KEY, is_open, view};
 
 #[cfg(test)]
 mod tests;

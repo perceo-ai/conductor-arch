@@ -158,7 +158,7 @@ fn a_draft_outlives_a_change_of_view_and_a_change_of_file() {
 
     // Closing the tab keeps it too.
     app.click("file-close");
-    assert!(app.has("file-tab-empty"));
+    assert!(!app.has("file-tab"));
     edit(&mut app, RETRY);
     assert!(file(&app).editor.buffer.text.contains("// draft"));
 }

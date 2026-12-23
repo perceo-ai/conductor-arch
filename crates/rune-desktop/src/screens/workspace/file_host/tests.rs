@@ -263,8 +263,8 @@ fn the_workspace_shows_its_files_beside_an_empty_file_tab() {
     let (mut app, _) = start();
     let tree = app.dump_tree("workspace-files");
     assert!(tree.find("files-panel").is_some());
-    assert!(app.has("file-tab-empty"));
-    assert!(app.has_text(copy::NOTHING_OPEN));
+    assert!(!app.has("file-tab"));
+    assert!(app.has_text(copy::PANEL));
     app.assert_accessible();
     app.snapshot("workspace-files-dark");
     start_with(true).0.snapshot("workspace-files-light");
@@ -346,7 +346,7 @@ fn each_workspace_keeps_its_own_file() {
     app.dispatch(crate::update::Msg::Navigate(Route::Workspace {
         name: OTHER_WORKSPACE.to_owned(),
     }));
-    assert!(app.has("file-tab-empty"), "nothing was opened here");
+    assert!(!app.has("file-tab"), "nothing was opened here");
     app.dispatch(crate::update::Msg::Back);
     assert!(app.has_text(RETRY));
 }
