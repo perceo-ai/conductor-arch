@@ -87,6 +87,9 @@ pub struct Chat {
     pub busy_since: Option<f64>,
     /// The agent has been starting for long enough to say so.
     pub slow_start: bool,
+    /// The ask on show: its answers so far, and whether one is being sent.
+    pub prompt: super::prompts::State,
+    pub find: super::find::State,
     newest_message: i64,
     next_local_id: u64,
 }

@@ -10,17 +10,22 @@
 //! - [`generation`]: whether the agent is producing output.
 //! - [`rail`]: the index of the reader's own messages.
 //! - [`text`]: what part of a message body a person should see.
+//! - [`ask`]: what a pending question, permission or plan is.
+//! - [`search`]: find in chat, over the whole stored history.
 //! - [`thread`]: a chat as a workspace lists it.
 //! - [`tunables`]: every number that tunes how a chat behaves.
 
+pub mod ask;
 pub mod generation;
 pub mod rail;
 pub mod row;
+pub mod search;
 pub mod text;
 pub mod thread;
 pub mod timeline;
 pub mod tunables;
 
+pub use ask::AskKind;
 pub use generation::{Generation, SessionFacts, generation};
 pub use row::{Row, RowImage, RowKind, RowOrigin, RowShape, RowStatus, Speaker, StreamState};
 pub use thread::{Approval, Plan, ThreadFacts};

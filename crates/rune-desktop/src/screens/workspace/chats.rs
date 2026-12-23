@@ -141,6 +141,15 @@ pub fn on_screen(app: &AppState) -> Vec<i64> {
         .collect()
 }
 
+/// The chat showing in the pane with focus.
+#[must_use]
+pub fn focused(app: &AppState) -> Option<i64> {
+    let layout = layout(app);
+    let workspace = layout.workspaces.get(layout.focused)?;
+    let chats = app.screens.workspace.chats.get(workspace)?;
+    selected(app, chats, *workspace).map(|chat| chat.id.0)
+}
+
 /// Follow a chat's new title ahead of the next read.
 pub fn renamed(app: &mut AppState, chat: ChatId, title: &str) {
     for chats in app.screens.workspace.chats.values_mut() {
