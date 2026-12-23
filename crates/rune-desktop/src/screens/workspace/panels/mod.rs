@@ -127,8 +127,11 @@ pub fn update(app: &mut AppState, msg: Msg) {
     match msg {
         Msg::Show(workspace) => {
             let state = &mut app.screens.workspace.panels;
-            let panel = state.open.entry(workspace.clone()).or_default().active;
-            load(app, &workspace, panel);
+            state.open.entry(workspace.clone()).or_default();
+            // The workbench can show any of them at once, so all are read.
+            for panel in Panel::ALL {
+                load(app, &workspace, panel);
+            }
         }
         Msg::Pick { workspace, panel } => {
             if let Some(panels) = app.screens.workspace.panels.of_mut(&workspace) {
@@ -152,29 +155,27 @@ fn load(app: &mut AppState, workspace: &str, panel: Panel) {
     }
 }
 
-/// The panel showing for `workspace`, if that workspace is the one on
-/// screen. Panels re-read only for what a person is looking at; anything
-/// else is read when it is next shown.
-fn showing(app: &AppState, workspace: &str) -> Option<Panel> {
-    (app.nav.workspace() == Some(workspace)).then(|| app.screens.workspace.panels.of(workspace).active)
+/// Whether `workspace` is the one on screen. Panels re-read only for what
+/// a person is looking at; anything else is read when it is next shown.
+fn showing(app: &AppState, workspace: &str) -> bool {
+    app.nav.workspace() == Some(workspace)
 }
 
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
     match event {
         ArchcarEvent::SummaryUpdated { workspace, .. }
         | ArchcarEvent::TaskUpdated { workspace, .. } => {
-            if showing(app, workspace) == Some(Panel::Summary) {
+            if showing(app, workspace) {
                 load(app, workspace, Panel::Summary);
             }
         }
         // The files or the branch moved: a comparison, the process list
         // and the timeline may all have something new to say.
         ArchcarEvent::WorkspaceGitChanged { workspace } => {
-            if let Some(
-                panel @ (Panel::Checkpoints | Panel::Processes | Panel::Timeline),
-            ) = showing(app, workspace)
-            {
-                load(app, workspace, panel);
+            if showing(app, workspace) {
+                for panel in [Panel::Checkpoints, Panel::Processes, Panel::Timeline] {
+                    load(app, workspace, panel);
+                }
             }
         }
         ArchcarEvent::WorkspaceRenamed {
@@ -182,23 +183,38 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         } => {
             app.screens.workspace.panels.rename(old_name, new_name);
             // Answers still on their way were addressed to the old name.
-            if let Some(panel) = showing(app, new_name) {
-                load(app, new_name, panel);
+            if showing(app, new_name) {
+                for panel in Panel::ALL {
+                    load(app, new_name, panel);
+                }
             }
         }
         _ => {}
     }
 }
 
-/// Events were missed, so the panel on screen is read again.
+/// Events were missed, so the panels on screen are read again.
 pub fn on_resync(app: &mut AppState) {
-    if let Some(workspace) = app.nav.workspace().map(str::to_owned)
-        && let Some(panel) = showing(app, &workspace)
-    {
-        load(app, &workspace, panel);
+    if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
+        for panel in Panel::ALL {
+            load(app, &workspace, panel);
+        }
     }
 }
 
+/// One panel's body, for the workbench (WP-08) to place.
+pub fn body(panel: Panel, app: &AppState, ui: &mut Ui, workspace: &str) -> El {
+    match panel {
+        Panel::Summary => summary::view(app, ui, workspace),
+        Panel::Todos => todos::view(app, ui, workspace),
+        Panel::Checkpoints => checkpoints::view(app, ui, workspace),
+        Panel::Processes => processes::view(app, ui, workspace),
+        Panel::Timeline => timeline::view(app, ui, workspace),
+        Panel::Context => context::view(app, ui, workspace),
+    }
+}
+
+/// All six behind one tab strip: for a place with a single slot.
 pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
     let panels = app.screens.workspace.panels.of(workspace);
     let name = workspace.to_owned();
@@ -214,14 +230,7 @@ pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
                 update(app, Msg::Pick { workspace, panel: *panel });
             }
         });
-    let body = match panels.active {
-        Panel::Summary => summary::view(app, ui, workspace),
-        Panel::Todos => todos::view(app, ui, workspace),
-        Panel::Checkpoints => checkpoints::view(app, ui, workspace),
-        Panel::Processes => processes::view(app, ui, workspace),
-        Panel::Timeline => timeline::view(app, ui, workspace),
-        Panel::Context => context::view(app, ui, workspace),
-    };
+    let body = body(panels.active, app, ui, workspace);
     col()
         .w_full()
         .h_full()

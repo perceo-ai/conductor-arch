@@ -10,6 +10,7 @@ use rune::{Cx, El, Icon, col, icon, row};
 use super::model::{PanelId, PanelKind, limits};
 use crate::domain::WorkspaceFacts;
 use crate::screens::workspace::model::{ChatLine, Pane};
+use crate::screens::workspace::panels::{self, Panel};
 use crate::screens::workspace::{pull_request, terminal};
 use crate::state::AppState;
 use crate::strings::workbench as copy;
@@ -87,18 +88,16 @@ pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui,
             .w_full()
             .children(pull_request::strip::view(app, ui, &pane.facts.name)),
         PanelId::Checks => pull_request::checks_panel::view(app, ui, &pane.facts.name),
-        // STAND-IN(WP-13 summary,
-        // WP-14 files, WP-15 changes, WP-16 checks, and the packages for
-        // todos, checkpoints, processes, timeline and context): each takes
-        // its arm when it lands.
-        PanelId::Summary
-        | PanelId::Files
-        | PanelId::Changes
-        | PanelId::Todos
-        | PanelId::Checkpoints
-        | PanelId::Processes
-        | PanelId::Timeline
-        | PanelId::Context => placeholder(panel, ui),
+        // WP-19: the workspace's smaller panels.
+        PanelId::Summary => panels::body(Panel::Summary, app, ui, &pane.facts.name),
+        PanelId::Todos => panels::body(Panel::Todos, app, ui, &pane.facts.name),
+        PanelId::Checkpoints => panels::body(Panel::Checkpoints, app, ui, &pane.facts.name),
+        PanelId::Processes => panels::body(Panel::Processes, app, ui, &pane.facts.name),
+        PanelId::Timeline => panels::body(Panel::Timeline, app, ui, &pane.facts.name),
+        PanelId::Context => panels::body(Panel::Context, app, ui, &pane.facts.name),
+        // STAND-IN(WP-14 files, WP-15 changes): each takes its arm when it
+        // lands.
+        PanelId::Files | PanelId::Changes => placeholder(panel, ui),
     }
 }
 
