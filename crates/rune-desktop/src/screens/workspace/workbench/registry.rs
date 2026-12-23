@@ -84,8 +84,11 @@ pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui,
         PanelId::Files => super::super::files::view(app, ui, &pane.facts.name),
         // WP-17: the pull request strip, absent while there is nothing to
         // say, and the checks.
+        // The strip takes the whole of its band, so no gap is left between
+        // it and the group below.
         PanelId::Pr => col()
             .w_full()
+            .h_full()
             .children(pull_request::strip::view(app, ui, &pane.facts.name)),
         PanelId::Checks => pull_request::checks_panel::view(app, ui, &pane.facts.name),
         // WP-15: the changed files, by scope.
