@@ -8,7 +8,7 @@ use super::update::{Msg, ensure_one, update};
 use super::{closed, context, fork, model};
 use crate::commands::CommandId;
 use crate::domain::{ChatId, WorkspaceId};
-use crate::state::{AppState, Route};
+use crate::state::AppState;
 
 /// A workspace's chats were just read.
 pub fn on_listed(app: &mut AppState, workspace: WorkspaceId) {
@@ -34,15 +34,6 @@ pub fn file_opened(app: &mut AppState, workspace: &str) {
 
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
     match event {
-        // A turn ended somewhere nobody is looking: its tab says so until
-        // someone does. replace with WP-14's finished edge, which also
-        // counts subagents still running.
-        ArchcarEvent::TurnCompleted { thread_id, .. } => {
-            let chat = ChatId(*thread_id);
-            if !being_read(app, chat) {
-                app.screens.workspace.chat_tabs.finished.insert(chat);
-            }
-        }
         ArchcarEvent::ProviderInteractionRequested { interaction } => {
             let asked = &mut app.screens.workspace.chat_tabs.asked;
             asked.insert(ChatId(interaction.thread_id));
@@ -76,26 +67,12 @@ fn on_show(app: &AppState) -> Vec<(WorkspaceId, ChatId)> {
         .collect()
 }
 
-/// Whether a person is looking at `chat`: it is on show on the workspace
-/// screen, in a window that has the focus.
-fn being_read(app: &AppState, chat: ChatId) -> bool {
-    app.os.window_focused
-        && matches!(app.nav.current(), Route::Workspace { .. })
-        && on_show(app).iter().any(|(_, shown)| *shown == chat)
-}
-
-/// Once a frame: a finished turn that is being looked at is no longer news,
-/// a new chat coming on screen has its sources read, and a tab asked into
-/// view is scrolled to. Returns whether anything a person can see changed.
+/// Once a frame: a new chat coming on screen has its sources read, and a
+/// tab asked into view is scrolled to. Returns whether anything a person
+/// can see changed.
 pub fn on_tick(app: &mut AppState, tx: &mut Tx) -> bool {
     let shown = on_show(app);
     let mut changed = false;
-    if app.os.window_focused && matches!(app.nav.current(), Route::Workspace { .. }) {
-        let finished = &mut app.screens.workspace.chat_tabs.finished;
-        for (_, chat) in &shown {
-            changed |= finished.remove(chat);
-        }
-    }
     let blank = shown
         .into_iter()
         .filter(|(_, chat)| model::is_blank(app, *chat))

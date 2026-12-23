@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use archductor_core::archcar::protocol::{
     ArchcarChatLiveSession, ArchcarChatSnapshot, ArchcarChatThread, ArchcarChatTranscriptMessage,
-    ArchcarChatTranscriptSummary, ArchcarContextPlan, ArchcarInputKind, ArchcarRequest,
-    ArchcarResponse, QueuedArchcarInput,
+    ArchcarChatTranscriptSummary, ArchcarContextPlan, ArchcarEvent, ArchcarInputKind,
+    ArchcarRequest, ArchcarResponse, QueuedArchcarInput,
 };
 use archductor_core::session_kind::SessionKind;
 use archductor_core::session_state::AgentSessionState;
@@ -270,4 +270,35 @@ pub fn set_working(harness: &Harness, id: i64, queued: i64) {
         }
         _ => None,
     });
+}
+
+/// Chat `id`, which the app has not opened, works through a turn and stops:
+/// the daemon says so, and the app reads the chat to see that it finished.
+pub fn finish_unread(harness: &mut Harness, chats: &Chats, id: i64) {
+    let chat = FakeChat::new(fixtures::FIRST_WORKSPACE, id);
+    chat.serve(&harness.daemon);
+    // Asked first again, so the list of chats stays this fixture's.
+    let served = chats.clone();
+    harness.daemon.respond(move |request| served.answer(request));
+    chat.set_session(Some((AgentSessionState::Running, false)));
+    harness.emit(ArchcarEvent::SessionStarted {
+        session_id: id + 1_000,
+        thread_id: id,
+        workspace: fixtures::FIRST_WORKSPACE.to_owned(),
+        kind: SessionKind::new("claude"),
+        pid: 1,
+        replayed: false,
+        ready: false,
+        runtime_state: None,
+    });
+    harness.settle();
+    chat.agent("Done.");
+    chat.set_session(Some((AgentSessionState::WaitingForInput, true)));
+    harness.emit(ArchcarEvent::TurnCompleted {
+        session_id: id + 1_000,
+        thread_id: id,
+        status: Some("completed".to_owned()),
+        duration_ms: None,
+    });
+    harness.settle();
 }

@@ -91,7 +91,6 @@ pub(super) fn show(app: &mut AppState, workspace: WorkspaceId, chat: ChatId) {
     chats::select(app, workspace, chat);
     let tabs = &mut app.screens.workspace.chat_tabs;
     tabs.file_behind.insert(workspace);
-    tabs.finished.remove(&chat);
     tabs.reveal = Some(model::tab_key(chat));
 }
 
@@ -231,7 +230,6 @@ fn closed_chat(
     let next = neighbour(app, workspace, chat);
     chats::remove(app, workspace, chat);
     let tabs = &mut app.screens.workspace.chat_tabs;
-    tabs.finished.remove(&chat);
     tabs.asked.remove(&chat);
     tabs.context.forget(chat);
     if let Some(next) = next {

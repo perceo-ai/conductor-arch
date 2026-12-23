@@ -1,11 +1,13 @@
 //! The strip: tabs, their marks, opening, closing, reopening and forking.
 
-use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
+use archductor_core::archcar::protocol::ArchcarRequest;
 use rune::{Key, Mods};
 
 use super::super::fork::action_key;
 use super::super::{Msg, closed_menu, strip, update};
-use super::{NEXT, TALKED, WORKSPACE, open, open_in, sent, set_working, shown, tab, thread};
+use super::{
+    NEXT, TALKED, WORKSPACE, finish_unread, open, open_in, sent, set_working, shown, tab, thread,
+};
 use crate::commands::CommandId;
 use crate::domain::ChatId;
 use crate::screens::workspace::file_tab;
@@ -97,14 +99,14 @@ fn more_tabs_than_fit_scroll_and_keep_the_buttons_on_screen() {
 fn a_tabs_mark_and_queue_are_drawn_and_said() {
     let threads = vec![
         thread(TALKED, "Retry queue"),
-        thread(8, "Flaky sync test"),
-        thread(9, "Rename the worker"),
-        thread(10, "Draft the changelog"),
+        thread(8, "Flaky sync"),
+        thread(9, "Rename worker"),
+        thread(10, "Changelog"),
     ];
     for dark in [true, false] {
         let builder = Harness::builder();
         let builder = if dark { builder } else { builder.light() };
-        let (mut harness, _) = open_in(builder, threads.clone());
+        let (mut harness, chats) = open_in(builder, threads.clone());
         // Chat 10 is read once, so the app knows its agent is at work.
         set_working(&harness, 10, 2);
         harness.click(&tab(10));
@@ -113,18 +115,13 @@ fn a_tabs_mark_and_queue_are_drawn_and_said() {
             let tabs = &mut state.screens.workspace.chat_tabs;
             tabs.asked.insert(ChatId(8));
         });
-        harness.emit(ArchcarEvent::TurnCompleted {
-            session_id: 1,
-            thread_id: 9,
-            status: None,
-            duration_ms: None,
-        });
+        finish_unread(&mut harness, &chats, 9);
         let tree = harness.dump_tree("chat-tabs-states");
         let name = |id: i64| tree.find(&tab(id)).unwrap().name.clone().unwrap();
         assert_eq!(name(TALKED), "Retry queue");
-        assert_eq!(name(8), "Flaky sync test, needs your answer");
-        assert_eq!(name(9), "Rename the worker, finished");
-        assert_eq!(name(10), "Draft the changelog, working, 2 queued");
+        assert_eq!(name(8), "Flaky sync, needs your answer");
+        assert_eq!(name(9), "Rename worker, finished");
+        assert_eq!(name(10), "Changelog, working, 2 queued");
         assert!(harness.has_text("2"), "the queue count is drawn");
         assert!(harness.has("chat-tab-mark-8") && harness.has("chat-tab-mark-9"));
         assert!(harness.has("chat-tab-queue-10"));
@@ -137,30 +134,8 @@ fn a_tabs_mark_and_queue_are_drawn_and_said() {
         harness.click(&tab(9));
         harness.click(&tab(TALKED));
         let tree = harness.tree();
-        assert_eq!(tree.find(&tab(9)).unwrap().name.as_deref(), Some("Rename the worker"));
+        assert_eq!(tree.find(&tab(9)).unwrap().name.as_deref(), Some("Rename worker"));
     }
-}
-
-#[test]
-fn a_turn_that_ends_in_the_chat_on_show_leaves_no_mark() {
-    let (mut harness, _) = open(three());
-    harness.emit(ArchcarEvent::TurnCompleted {
-        session_id: 1,
-        thread_id: TALKED,
-        status: None,
-        duration_ms: None,
-    });
-    assert!(harness.state().screens.workspace.chat_tabs.finished.is_empty());
-    // Away from the window, the same turn is news.
-    harness.set_window_focused(false);
-    harness.emit(ArchcarEvent::TurnCompleted {
-        session_id: 1,
-        thread_id: TALKED,
-        status: None,
-        duration_ms: None,
-    });
-    let finished = &harness.state().screens.workspace.chat_tabs.finished;
-    assert!(finished.contains(&ChatId(TALKED)));
 }
 
 #[test]

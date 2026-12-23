@@ -28,8 +28,6 @@ pub struct State {
     /// Workspaces whose open file is behind a chat: still in its tab, not
     /// on show.
     pub file_behind: BTreeSet<WorkspaceId>,
-    /// Chats with a finished turn nobody has looked at.
-    pub finished: BTreeSet<ChatId>,
     /// Chats whose agent asked something, as announced. Only consulted for
     /// a chat that has not been read; one that has knows its own questions.
     pub asked: BTreeSet<ChatId>,

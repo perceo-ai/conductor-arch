@@ -1,7 +1,8 @@
 //! What the tabs show, worked out from state.
 
 use super::super::chat::{Chat, Load};
-use super::super::{ChatSummary, chats};
+use super::super::{ChatSummary, alerts, chats};
+use crate::domain::alerts::Mark;
 use crate::domain::chat::tab::own_title;
 use crate::domain::chat::{Generation, TabFacts};
 use crate::domain::{ChatId, WorkspaceId};
@@ -86,7 +87,7 @@ pub fn facts(app: &AppState, chat: ChatId, showing: bool) -> TabFacts {
     TabFacts {
         showing,
         needs_input: needs_input(app, chat),
-        finished: app.screens.workspace.chat_tabs.finished.contains(&chat),
+        finished: alerts::mark(app, chat.0) == Some(Mark::Finished),
         generation: generation(app, chat),
     }
 }
