@@ -1,6 +1,8 @@
 //! The strip, the Checks panel and the review button, driven through the
 //! harness against the fake daemon.
 
+mod parity;
+
 use std::sync::{Arc, Mutex};
 
 use archductor_core::archcar::protocol::{

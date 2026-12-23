@@ -17,6 +17,8 @@ use crate::strings::workbench as copy;
 use crate::testing::{Harness, fixtures};
 use crate::ui::overlay::CONTEXT_MENU_KEY;
 
+mod parity;
+
 /// A fake daemon that keeps layout presets the way the real one does.
 #[derive(Clone, Default)]
 pub struct Presets {

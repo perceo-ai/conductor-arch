@@ -1,10 +1,12 @@
 //! Stand-ins for what other work packages own. Each is one function, so the
 //! swap is one place.
 
-use rune::{El, col};
+use rune::{El, Tx, col};
+use rune_kit::{Markdown, MissingImage};
 
-use super::super::chats;
+use super::super::{chats, file_tab};
 use crate::domain::ChatId;
+use crate::os;
 use crate::state::AppState;
 use crate::strings::checkpoints as copy;
 use crate::theme::{radius, size, space, typography};
@@ -21,26 +23,34 @@ pub fn current_chat(app: &AppState, workspace: &str) -> Option<ChatId> {
     }
 }
 
-/// Agent-written markdown, drawn as plain paragraphs with its headings set
-/// apart.
-/// replace with WP-10 markdown (the chat's renderer: lists, code, links).
-pub fn prose(ui: &Ui, key: &str, markdown: &str) -> El {
-    let theme = &ui.theme;
-    let lines = markdown
-        .lines()
-        .map(str::trim_end)
-        .filter(|line| !line.trim().is_empty())
-        .enumerate()
-        .map(|(index, line)| {
-            let heading = line.trim_start_matches('#');
-            let line = if heading.len() < line.len() && heading.starts_with(' ') {
-                label(heading.trim(), typography::BODY_STRONG, theme.text.heading).role("heading")
-            } else {
-                label(line, typography::BODY, theme.text.body)
-            };
-            line.wrap().w_full().key(format!("{key}-{index}"))
-        });
-    col().w_full().gap(space::SM).children(lines).key(key)
+/// Agent-written markdown, drawn as the chat draws it: headings, lists,
+/// emphasis, code and links. A link to a file in the workspace opens that
+/// file; a web link opens outside the app.
+pub fn prose(ui: &Ui, workspace: &str, key: &str, markdown: &str) -> El {
+    let workspace = workspace.to_owned();
+    Markdown::new(markdown)
+        .hard_breaks(true)
+        .html_as_text(true)
+        .selectable(true)
+        .tasks_read_only()
+        .missing_image(MissingImage::AltText)
+        .on_link_tx(move |app: &mut AppState, href: &str, tx: &mut Tx| {
+            let folder = app
+                .inventory
+                .workspace_summary(&workspace)
+                .map(|summary| summary.path.clone());
+            if let Some(link) = os::open::follow_link(app, tx, href, folder.as_deref()) {
+                file_tab::update(
+                    app,
+                    file_tab::Msg::Open {
+                        workspace: workspace.clone(),
+                        path: link.path,
+                    },
+                );
+            }
+        })
+        .key(key)
+        .build(&ui.kit)
 }
 
 /// How many lines of a comparison are drawn. A checkpoint's diff is capped
