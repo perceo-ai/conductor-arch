@@ -1,5 +1,23 @@
 # Progress
 
+## Rune Pull Request Strip and Checks Panel, WP-17 (2026-12-22)
+
+- WP-17 of the Rune rewrite: the workspace screen in `crates/rune-desktop` now
+  draws the pull request strip (state, number, check tally, and the one next
+  action), the Checks panel (review decision, pull request checks, workflow
+  runs) and the review button.
+- The buttons ask the agent in the workspace's chat; they do not run git. The
+  merge and push shortcuts (`Msg::MergeNow`, `Msg::PushNow`) act directly and
+  ask first. WP-04 binds them.
+- One checks summary per workspace is shared by the strip and the panel. It is
+  re-read on git and inventory events, every 10 seconds while a script runs and
+  every 60 otherwise, and only for the workspace on screen.
+- Stand-ins until their packages land: the workspace layout (WP-08/WP-10),
+  which chat is selected (WP-12), the default agent for a new chat (WP-11).
+  See `screens/workspace/pull_request/seams.rs`.
+- Nothing user-visible moved outside the Rune app: the Electron app in
+  `desktop/` is unchanged, and no daemon or CLI behaviour changed.
+
 ## Rune Shared UI Kit (2026-12-22)
 
 - WP-02 of the Rune rewrite: `crates/rune-desktop/src/ui/` now has the shared
