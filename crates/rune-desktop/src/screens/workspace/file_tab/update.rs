@@ -77,7 +77,9 @@ pub enum Msg {
     },
 }
 
-fn open(app: &mut AppState, workspace: &str, path: &str, scope: WorkspaceChangeScope) {
+/// `diff`: the file was chosen for its changes, as the Changes list does,
+/// so it shows them even when it is already open on another view.
+fn open(app: &mut AppState, workspace: &str, path: &str, scope: WorkspaceChangeScope, diff: bool) {
     // WP-12: a file opened again comes back in front of the chat.
     super::super::chat_tabs::file_opened(app, workspace);
     // The file tab lives in the chat panel. Wherever a file is opened from,
@@ -88,13 +90,13 @@ fn open(app: &mut AppState, workspace: &str, path: &str, scope: WorkspaceChangeS
     }
     let tab = app.screens.workspace.file_tab.tab_mut(workspace);
     match &mut tab.open {
-        // The same file again: it keeps its view and its edit. Asked for
-        // in another scope, it shows those changes.
+        // The same file again: it keeps its edit, and its view unless it
+        // was chosen for its changes or asked for in another scope.
         Some(file) if file.path == path => {
-            if file.scope != scope {
-                file.scope = scope;
+            if diff || file.scope != scope {
                 file.mode = Mode::Diff;
             }
+            file.scope = scope;
         }
         _ => {
             tab.open(path, scope);
@@ -128,12 +130,14 @@ pub(in crate::screens::workspace) fn show_diff(app: &mut AppState, workspace: &s
 
 pub fn update(app: &mut AppState, msg: Msg) {
     match msg {
-        Msg::Open { workspace, path } => open(app, &workspace, &path, WorkspaceChangeScope::All),
+        Msg::Open { workspace, path } => {
+            open(app, &workspace, &path, WorkspaceChangeScope::All, false);
+        }
         Msg::OpenIn {
             workspace,
             path,
             scope,
-        } => open(app, &workspace, &path, scope),
+        } => open(app, &workspace, &path, scope, true),
         Msg::Close(workspace) => {
             app.screens.workspace.file_tab.tab_mut(&workspace).close();
             // The diff was this file's; a commit on show is not.
