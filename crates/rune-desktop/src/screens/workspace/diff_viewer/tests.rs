@@ -3,7 +3,7 @@
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse, WorkspaceChangeScope};
 use rune_kit::diff::{LineRange, LineRef, Side};
 
-use crate::screens::workspace::tests::{WORKSPACE, RETRY, TABLE, BIG, CURVE, RENAMED, asked, open, start};
+use crate::screens::workspace::tests::review::{WORKSPACE, RETRY, TABLE, BIG, CURVE, RENAMED, asked, open, start};
 use crate::screens::workspace::{Fetch};
 use crate::strings::{changes as copy, diff as diff_copy, diff_viewer as viewer_copy};
 use crate::testing::{Harness};

@@ -127,9 +127,8 @@ fn file_row(
         path: file.path.clone(),
         scope: scope.clone(),
     };
-    // replace with WP-02 `ui::file_icon` (an icon per file type).
     SidebarRow::new(&file.path)
-        .icon(&icons::FILE)
+        .icon(ui::file_icon(&file.path))
         .height(ui.theme.density.row)
         .selected(selected)
         .trailing(counts(ui, file))

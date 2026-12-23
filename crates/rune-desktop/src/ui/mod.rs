@@ -4,20 +4,50 @@
 //! Views receive a [`Ui`] and pass it down. It carries the resolved theme, the
 //! rune-kit `Kit` drawn in that theme, and the overlay layer.
 
+mod async_action;
+pub mod dialog;
 pub mod diff;
+mod diff_stat;
 mod empty_state;
+mod file_icons;
 mod git_glyph;
 pub mod icons;
+pub mod menu;
+pub mod overlay;
+mod page_header;
+mod peek;
+pub mod prompt;
+mod resize;
+mod segmented;
+mod select;
+mod stage;
+mod status_pill;
 mod text;
+mod time;
+pub mod toast;
+mod toggle;
+pub mod workspace_menu;
 
 use rune::El;
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
 use crate::theme::{Theme, typography};
 
-pub use empty_state::empty_state;
+pub use async_action::{AsyncAction, AsyncRow};
+pub use diff_stat::diff_stat;
+pub use empty_state::{EmptyState, empty_state};
+pub use file_icons::{file_icon, folder_icon};
 pub use git_glyph::git_glyph;
+pub use page_header::PageHeader;
+pub use peek::{Peek, PeekCard};
+pub use resize::Split;
+pub use segmented::Segments;
+pub use select::{Select, SelectLook};
+pub use stage::{stage_color, stage_dot};
+pub use status_pill::{StatusTone, status_pill, status_pill_with};
 pub use text::label;
+pub use time::timestamp;
+pub use toggle::{icon_toggle, switch, toggle_button};
 
 /// What a view needs to draw: built once per frame by the shell.
 pub struct Ui {
@@ -44,6 +74,16 @@ impl Ui {
             overlays: Vec::new(),
         }
     }
+}
+
+/// An icon-only button for an action that removes or discards something.
+/// Same rules as [`icon_button`].
+#[must_use]
+pub fn danger_icon_button(icon: &'static rune::Icon, label: &str) -> IconButton {
+    IconButton::new(icon)
+        .variant(IconButtonVariant::GhostDanger)
+        .label(label)
+        .help(label)
 }
 
 /// A quiet icon-only button. `label` is what a screen reader says and what
