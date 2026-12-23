@@ -2,6 +2,7 @@
 
 mod drag;
 mod restore;
+mod terminal_dock;
 
 use archductor_core::archcar::protocol::{
     ArchcarChatThread, ArchcarEvent, ArchcarRequest, ArchcarResponse,

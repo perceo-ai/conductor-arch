@@ -4,7 +4,8 @@
 //! which pane has focus, the bar across the top of each, and putting it all
 //! back after a restart or a switch of machine. What goes *inside* a pane
 //! (the workbench of chat, diff, files and terminal) belongs to other work
-//! packages and is drawn through the seam in `workbench.rs`.
+//! packages and is drawn through the seam in `workbench.rs`; the terminal
+//! dock, in `terminal/`, is the first of them to be real.
 //!
 //! Other code opens workspaces through [`Msg`]: `Msg::OpenInSplit` for "open
 //! beside what is showing", and plain `update::Msg::Navigate` for "open here".
@@ -16,6 +17,7 @@ mod open_in;
 mod pane;
 pub mod panes;
 mod state;
+pub mod terminal;
 mod update;
 mod view;
 mod workbench;
@@ -24,7 +26,7 @@ mod workbench;
 mod tests;
 
 use archductor_core::archcar::protocol::ArchcarEvent;
-use rune::{Cx, El};
+use rune::{Cx, El, Tx};
 
 use crate::domain::text;
 use crate::screens::Screen;
@@ -56,10 +58,14 @@ impl Screen for Registration {
 
     fn on_enter(app: &mut AppState) {
         update::enter(app);
+        if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
+            terminal::update(app, terminal::Msg::Show { workspace });
+        }
     }
 
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         update::on_daemon_event(app, event);
+        terminal::on_daemon_event(app, event);
     }
 
     fn on_inventory(app: &mut AppState) {
@@ -68,5 +74,10 @@ impl Screen for Registration {
 
     fn on_resync(app: &mut AppState) {
         chats::reload(app);
+        terminal::on_resync(app);
+    }
+
+    fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+        terminal::on_tick(app, now, tx)
     }
 }

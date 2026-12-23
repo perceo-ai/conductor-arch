@@ -75,6 +75,12 @@ pub mod size {
     pub const DROP_EDGE: f32 = 0.3;
     /// The panels beside the chat in the pane with focus.
     pub const PANE_PANELS: f32 = 300.0;
+    /// The terminal dock's tab bar, and the whole dock when it is collapsed.
+    pub const DOCK_BAR: f32 = 34.0;
+    /// The terminal dock when it is open.
+    pub const DOCK: f32 = 300.0;
+    /// A tab in the terminal dock.
+    pub const DOCK_TAB: f32 = 26.0;
     /// The window's size on first launch, and the smallest it can be made.
     pub const WINDOW_DEFAULT: (f32, f32) = (1280.0, 800.0);
     pub const WINDOW_MIN: (f32, f32) = (900.0, 600.0);

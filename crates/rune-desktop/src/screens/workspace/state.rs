@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use super::terminal;
 use super::update::Msg;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::state::Load;
@@ -52,7 +53,7 @@ pub enum DropZone {
     SplitDown,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct State {
     pub restore: Restore,
     /// What the person asked to open while the restore was owed. It runs once
@@ -64,4 +65,6 @@ pub struct State {
     pub menu: Option<PaneMenu>,
     /// The drop zone a dragged workspace is over.
     pub drop_hover: Option<DropZone>,
+    /// The terminal dock of the workspace with focus.
+    pub terminal: terminal::State,
 }

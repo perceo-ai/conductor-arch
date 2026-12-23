@@ -1,7 +1,8 @@
 //! What a pane shows under its top bar.
 //!
-//! SEAM(WP-08, WP-09): this is a stand-in. The workbench (the layout tree of
-//! chat, diff, files and terminal panels) is WP-08, and the chat inside it is
+//! SEAM(WP-08, WP-09): this is a stand-in, except for the terminal dock
+//! (`terminal/`), which is real. The workbench (the layout tree of chat,
+//! diff, files and terminal panels) is WP-08, and the chat inside it is
 //! WP-09. Replace the body of [`view`] with the real workbench, and return
 //! the layout menu from [`layout_menu`]; nothing else in this folder changes.
 //!
@@ -12,6 +13,8 @@
 use rune::{El, col, icon, row};
 
 use super::model::{ChatLine, Pane};
+use super::terminal;
+use crate::state::AppState;
 use crate::strings::workspace as copy;
 use crate::theme::{size, space, typography};
 use crate::ui::{self, Ui, icons};
@@ -42,13 +45,17 @@ pub const fn layout_menu(_ui: &Ui, _pane: &Pane<'_>) -> Option<El> {
     None
 }
 
-pub fn view(ui: &Ui, pane: &Pane<'_>) -> El {
+pub fn view(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
     let id = pane.facts.id.0;
     let chat = chat(ui, pane).grow(1.0).min_w(0.0);
-    let body = row().min_w(0.0).child(chat);
+    let panels = row().min_w(0.0).min_h(0.0).grow(1.0).child(chat);
+    let body = col().min_w(0.0);
     let body = match Extent::of(pane) {
-        Extent::Full => body.child(panels(ui).key(format!("pane-panels-{id}"))),
-        Extent::ChatOnly => body,
+        // The terminal dock is the one part of the workbench that is real.
+        Extent::Full => body
+            .child(panels.child(self::panels(ui).key(format!("pane-panels-{id}"))))
+            .child(terminal::view(app, ui, &pane.facts.name)),
+        Extent::ChatOnly => body.child(panels),
     };
     body.key(format!("pane-workbench-{id}"))
 }

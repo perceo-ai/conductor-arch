@@ -38,7 +38,7 @@ pub fn view(app: &AppState, ui: &mut Ui, pane: &Pane<'_>, zones: Option<El>) -> 
         .min_h(0.0)
         .border_sides(sides, edge)
         .child(bar)
-        .child(workbench::view(ui, pane).grow(1.0).min_h(0.0));
+        .child(workbench::view(app, ui, pane).grow(1.0).min_h(0.0));
     let body = match zones {
         Some(zones) => body.child(zones),
         None => body,
