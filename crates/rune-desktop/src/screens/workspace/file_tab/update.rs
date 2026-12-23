@@ -1,7 +1,10 @@
+use archductor_core::archcar::protocol::WorkspaceChangeScope;
 use archductor_core::workspace::ReviewComment;
 
-use super::{disk, review, seams};
+use super::super::diff_viewer;
+use super::{disk, review};
 use super::state::{Mode, SaveState, TextLoad};
+use super::super::workbench::{self, model::PanelId};
 use crate::daemon::DaemonError;
 use crate::domain::workspace_file::comments_on;
 use crate::state::AppState;
@@ -21,9 +24,16 @@ pub enum Written {
 
 #[derive(Debug, Clone)]
 pub enum Msg {
+    /// Open `path` on every change the workspace has made to it.
     Open {
         workspace: String,
         path: String,
+    },
+    /// Open `path` on its changes within `scope`, as the Changes list does.
+    OpenIn {
+        workspace: String,
+        path: String,
+        scope: WorkspaceChangeScope,
     },
     Close(String),
     SetMode {
@@ -33,11 +43,6 @@ pub enum Msg {
     /// The workspace came on screen, or its files moved: read again what is
     /// showing.
     Refresh(String),
-    DiffLoaded {
-        workspace: String,
-        path: String,
-        result: Result<String, DaemonError>,
-    },
     TextLoaded {
         workspace: String,
         path: String,
@@ -72,20 +77,70 @@ pub enum Msg {
     },
 }
 
-pub fn update(app: &mut AppState, msg: Msg) {
-    match msg {
-        Msg::Open { workspace, path } => {
-            // WP-12: a file opened again comes back in front of the chat.
-            super::super::chat_tabs::file_opened(app, &workspace);
-            let tab = app.screens.workspace.file_tab.tab_mut(&workspace);
-            if tab.open.as_ref().is_some_and(|file| file.path == path) {
-                return;
+fn open(app: &mut AppState, workspace: String, path: String, scope: WorkspaceChangeScope) {
+    // WP-12: a file opened again comes back in front of the chat.
+    super::super::chat_tabs::file_opened(app, &workspace);
+    // The file tab lives in the chat panel. Wherever a file is opened from,
+    // that panel comes on show if it was folded away or hidden. The
+    // workbench is the one for the pane with focus.
+    if app.nav.workspace() == Some(workspace.as_str()) {
+        workbench::update(app, workbench::Msg::Reveal(PanelId::Chat));
+    }
+    let tab = app.screens.workspace.file_tab.tab_mut(&workspace);
+    match &mut tab.open {
+        // The same file again: it keeps its view and its edit. Asked for
+        // in another scope, it shows those changes.
+        Some(file) if file.path == path => {
+            if file.scope != scope {
+                file.scope = scope;
+                file.mode = Mode::Diff;
             }
-            tab.open(&path);
-            seams::read_diff(app, &workspace, &path);
+        }
+        _ => {
+            tab.open(&path, scope);
             review::read_comments(app, &workspace, &path);
         }
-        Msg::Close(workspace) => app.screens.workspace.file_tab.tab_mut(&workspace).close(),
+    }
+    // A commit that was in front gives way to the file just asked for.
+    if super::super::review::commit_open(app, &workspace) {
+        diff_viewer::update(app, diff_viewer::Msg::Close(workspace.clone()));
+    }
+    show_diff(app, &workspace);
+}
+
+/// Have the diff view show the open file's changes, when Diff is the view
+/// on show. A commit that was open there gives way.
+pub(in crate::screens::workspace) fn show_diff(app: &mut AppState, workspace: &str) {
+    let Some(file) = &app.screens.workspace.file_tab.tab(workspace).open else {
+        return;
+    };
+    if file.mode != Mode::Diff {
+        return;
+    }
+    let open = diff_viewer::Msg::OpenFile {
+        workspace: workspace.to_owned(),
+        path: file.path.clone(),
+        scope: file.scope.clone(),
+    };
+    diff_viewer::update(app, open);
+}
+
+pub fn update(app: &mut AppState, msg: Msg) {
+    match msg {
+        Msg::Open { workspace, path } => open(app, workspace, path, WorkspaceChangeScope::All),
+        Msg::OpenIn {
+            workspace,
+            path,
+            scope,
+        } => open(app, workspace, path, scope),
+        Msg::Close(workspace) => {
+            app.screens.workspace.file_tab.tab_mut(&workspace).close();
+            // The diff was this file's; a commit on show is not.
+            let viewer = app.screens.workspace.diff_viewer.viewer(&workspace);
+            if viewer.open_file().is_some() {
+                diff_viewer::update(app, diff_viewer::Msg::Close(workspace));
+            }
+        }
         Msg::SetMode { workspace, mode } => {
             let Some(file) = open_file(app, &workspace) else {
                 return;
@@ -98,27 +153,20 @@ pub fn update(app: &mut AppState, msg: Msg) {
             if needs_text {
                 disk::read_text(app, &workspace);
             }
+            if mode == Mode::Diff {
+                show_diff(app, &workspace);
+            }
         }
         Msg::Refresh(workspace) => {
             let Some(file) = open_file(app, &workspace) else {
                 return;
             };
-            let path = file.path.clone();
-            // A save in flight will bring the file's new state itself.
+            // A save in flight will bring the file's new state itself. The
+            // diff re-reads itself on the same news.
             let reread =
                 file.editor.load == TextLoad::Ready && file.editor.save != SaveState::Saving;
-            seams::read_diff(app, &workspace, &path);
             if reread {
                 disk::read_text(app, &workspace);
-            }
-        }
-        Msg::DiffLoaded {
-            workspace,
-            path,
-            result,
-        } => {
-            if let Some(file) = app.screens.workspace.file_tab.file_mut(&workspace, &path) {
-                file.diff.load.settle(result.map_err(|error| error.to_string()));
             }
         }
         Msg::TextLoaded {
