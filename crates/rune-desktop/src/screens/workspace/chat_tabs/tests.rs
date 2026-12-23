@@ -277,6 +277,12 @@ pub fn set_working(harness: &Harness, id: i64, queued: i64) {
 /// Chat `id`, which the app has not opened, works through a turn and stops:
 /// the daemon says so, and the app reads the chat to see that it finished.
 pub fn finish_unread(harness: &mut Harness, chats: &Chats, id: i64) {
+    let chat = start_turn(harness, chats, id);
+    finish_turn(harness, &chat, id);
+}
+
+/// Chat `id`'s agent starts a turn, as the daemon announces it.
+pub fn start_turn(harness: &mut Harness, chats: &Chats, id: i64) -> FakeChat {
     let chat = FakeChat::new(fixtures::FIRST_WORKSPACE, id);
     chat.serve(&harness.daemon);
     // Asked first again, so the list of chats stays this fixture's.
@@ -294,6 +300,11 @@ pub fn finish_unread(harness: &mut Harness, chats: &Chats, id: i64) {
         runtime_state: None,
     });
     harness.settle();
+    chat
+}
+
+/// The turn [`start_turn`] began ends with an answer.
+pub fn finish_turn(harness: &mut Harness, chat: &FakeChat, id: i64) {
     chat.agent("Done.");
     chat.set_session(Some((AgentSessionState::WaitingForInput, true)));
     harness.emit(ArchcarEvent::TurnCompleted {
