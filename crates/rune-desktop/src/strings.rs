@@ -18,6 +18,8 @@ pub fn count(n: usize, singular: &str, plural: &str) -> String {
     format!("{n} {}", if n == 1 { singular } else { plural })
 }
 
+pub mod machines;
+
 /// The window chrome and anything not owned by one screen.
 pub mod shell {
     pub const BACK: &str = "Back";
