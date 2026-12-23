@@ -8,6 +8,7 @@ use crate::testing::{FakeDaemon, Harness, fixtures};
 
 /// A daemon that answers every request this screen makes with a healthy
 /// machine. A test adds its own `respond` on top to script one card.
+#[must_use]
 pub fn daemon() -> FakeDaemon {
     let daemon = FakeDaemon::with_inventory(fixtures::inventory());
     respond(&daemon);
@@ -30,6 +31,7 @@ pub fn respond(daemon: &FakeDaemon) {
 pub use super::daemon_update::tests::status as update_status;
 
 /// The app on this screen, showing `section`, against `daemon`.
+#[must_use]
 pub fn open(daemon: FakeDaemon, dark: bool, section: Section) -> Harness {
     // Tall enough that every card of a section is on screen at once.
     let builder = Harness::builder()
