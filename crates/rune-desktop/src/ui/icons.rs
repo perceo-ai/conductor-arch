@@ -308,7 +308,10 @@ outline!(
 );
 
 /// Every icon, in name order: for the component gallery and for tests.
+<<<<<<< HEAD
+=======
 /// `tests/quality/icons_listed.rs` fails when one above is missing here.
+>>>>>>> origin/main
 pub static ALL: &[&Icon] = &[
     &ALERT,
     &ALERT_CIRCLE,
@@ -336,7 +339,10 @@ pub static ALL: &[&Icon] = &[
     &COPY,
     &ELLIPSIS,
     &EXTERNAL,
+<<<<<<< HEAD
+=======
     &EXTERNAL_LINK,
+>>>>>>> origin/main
     &EYE,
     &FILE,
     &FILE_CODE,
@@ -353,7 +359,10 @@ pub static ALL: &[&Icon] = &[
     &LAYOUT_DASHBOARD,
     &LOADER_CIRCLE,
     &MESSAGE_CIRCLE,
+<<<<<<< HEAD
+=======
     &MINUS,
+>>>>>>> origin/main
     &MONITOR,
     &PANEL_LEFT,
     &PANEL_RIGHT,
@@ -363,7 +372,10 @@ pub static ALL: &[&Icon] = &[
     &PLUS,
     &RADAR,
     &REFRESH,
+<<<<<<< HEAD
+=======
     &RESTORE,
+>>>>>>> origin/main
     &SEARCH,
     &SEND,
     &SETTINGS,
