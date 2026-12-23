@@ -9,9 +9,9 @@ use rune::{El, col, icon, row};
 use rune_kit::{Button, ButtonVariant};
 
 use super::chips::Chip;
-use super::composer;
 use super::update::{Msg, send};
 use crate::screens::workspace::chat::{self as timeline, Load as ChatLoad};
+use crate::screens::workspace::composer;
 use crate::shell::sidebar::update::{Msg as Sidebar, send as sidebar};
 use crate::state::{AppState, Load, Route};
 use crate::strings::archductor as copy;
@@ -45,11 +45,8 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
                 .child(watching(app, ui, archductor)),
         )
         .child(chat(app, ui, archductor));
-    match composer::view(app, ui, archductor) {
-        Some(composer) => page.child(composer),
-        None => page,
-    }
-    .key("archductor")
+    page.child(composer::view(app, ui, archductor.thread_id))
+        .key("archductor")
 }
 
 /// Before the first read of the list nothing is known; after it, an id that

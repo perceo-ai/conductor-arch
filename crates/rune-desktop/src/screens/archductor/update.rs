@@ -1,29 +1,17 @@
-//! Every change the Archductor screen makes: sending a message, and the two
-//! dialogs. Renaming, pausing and deleting are the sidebar's, which already
+//! Every change the Archductor screen makes: the two dialogs. Messages are
+//! the workspace composer's. Renaming, pausing and deleting are the sidebar's, which already
 //! asks first; the page sends the same messages.
 
-use archductor_core::archcar::protocol::{ArchcarInputKind, ArchcarRequest};
 use archductor_core::archductors::Archductor;
-use archductor_core::session_kind::SessionKind;
 use rune::TextEdit;
 
-use super::forms;
-use crate::daemon::{DaemonError, Transport};
+use super::{chat, forms};
+use crate::daemon::DaemonError;
 use crate::state::{AppState, Route};
-use crate::strings::archductor as copy;
-use crate::ui::overlay;
-use crate::ui::toast::Toast;
 
 pub enum Msg {
     /// The page for this Archductor is showing.
     Enter(i64),
-    /// Send what is written to this Archductor.
-    Send(i64),
-    Sent {
-        archductor: i64,
-        text: String,
-        result: Result<(), DaemonError>,
-    },
     /// Open the new-Archductor dialog. `opener` gets focus back.
     OpenCreate { opener: Option<String> },
     /// Open the dialog that changes what this Archductor watches.
@@ -53,15 +41,9 @@ pub fn send(make: impl Fn() -> Msg + 'static) -> impl Fn(&mut AppState) + 'stati
 pub fn update(app: &mut AppState, msg: Msg) {
     match msg {
         Msg::Enter(archductor) => {
-            app.screens.archductor.drafts.entry(archductor).or_default();
             crate::screens::dialogs::load_agents(app);
+            chat::load(app, archductor);
         }
-        Msg::Send(archductor) => send_message(app, archductor),
-        Msg::Sent {
-            archductor,
-            text,
-            result,
-        } => sent(app, archductor, text, result),
         Msg::OpenCreate { opener } => forms::open_create(app, opener),
         Msg::OpenWatch { archductor, opener } => forms::open_watch(app, archductor, opener),
         Msg::Agent(agent) => {
@@ -124,75 +106,5 @@ pub fn on_show(app: &AppState) -> Option<&Archductor> {
     match app.nav.current() {
         Route::Archductor { id } => app.inventory.archductor(*id),
         _ => None,
-    }
-}
-
-fn send_message(app: &mut AppState, id: i64) {
-    let Some(archductor) = app.inventory.archductor(id).cloned() else {
-        return;
-    };
-    let Some(draft) = app.screens.archductor.drafts.get_mut(&id) else {
-        return;
-    };
-    let text = draft.text.text.trim().to_owned();
-    if text.is_empty() || draft.sending {
-        return;
-    }
-    draft.text = TextEdit::new("");
-    draft.sending = true;
-    let message = text.clone();
-    app.daemon.clone().run(
-        move |transport| deliver(transport, &archductor, message),
-        move |app, result| {
-            update(
-                app,
-                Msg::Sent {
-                    archductor: id,
-                    text,
-                    result,
-                },
-            );
-        },
-    );
-}
-
-/// Start the Archductor's agent if it is not running, then queue the
-/// message. Its chat lives in a hidden workspace of its own, which is the
-/// workspace every chat request is given.
-fn deliver(transport: &dyn Transport, archductor: &Archductor, text: String) -> Result<(), DaemonError> {
-    let kind = SessionKind::new(&archductor.provider);
-    transport.send(ArchcarRequest::EnsureChatThreadSession {
-        workspace: archductor.workspace.clone(),
-        thread_id: archductor.thread_id,
-        kind,
-        harness: None,
-    })?;
-    transport.send(ArchcarRequest::QueueChatInput {
-        thread_id: archductor.thread_id,
-        input: text,
-        visible_input: None,
-        kind: ArchcarInputKind::User,
-        session_kind: kind,
-        verbatim: false,
-    })?;
-    Ok(())
-}
-
-fn sent(app: &mut AppState, id: i64, text: String, result: Result<(), DaemonError>) {
-    let Some(draft) = app.screens.archductor.drafts.get_mut(&id) else {
-        return;
-    };
-    draft.sending = false;
-    match result {
-        Ok(()) | Err(DaemonError::Superseded) => {}
-        Err(error) => {
-            // Nothing was sent, so what was written goes back in the box,
-            // unless something newer is already there.
-            if draft.text.text.is_empty() {
-                draft.text = TextEdit::new(&text);
-            }
-            let reason = error.to_string();
-            overlay::toast(app, Toast::error(copy::SEND_FAILED).detail(&reason));
-        }
     }
 }

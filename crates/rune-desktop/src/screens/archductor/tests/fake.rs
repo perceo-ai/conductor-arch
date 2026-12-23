@@ -166,7 +166,7 @@ fn agent(key: &str, name: &str, managed: bool) -> AgentProviderSummary {
     }
 }
 
-fn thread(id: i64, title: &str, provider: &str) -> ArchcarChatThread {
+pub fn thread(id: i64, title: &str, provider: &str) -> ArchcarChatThread {
     ArchcarChatThread {
         id,
         provider: provider.to_owned(),

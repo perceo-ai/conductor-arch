@@ -2,7 +2,8 @@
 //! is reset when the app moves to another machine.
 //!
 //! The Archductors themselves are the inventory's. Kept here is only what a
-//! person is in the middle of: a message being written, and the open dialog.
+//! person is in the middle of, the open dialog, and how each Archductor's
+//! chat runs. What is being written to one is the composer's draft.
 
 use std::collections::HashMap;
 
@@ -11,14 +12,7 @@ use rune::TextEdit;
 use super::catalog::Catalog;
 use super::selection::Selection;
 use crate::screens::dialogs::Submit;
-
-/// The message being written to one Archductor.
-#[derive(Default)]
-pub struct Draft {
-    pub text: TextEdit,
-    /// Sent and not yet accepted by the daemon.
-    pub sending: bool,
-}
+use crate::screens::workspace::ChatSummary;
 
 /// The new-Archductor dialog.
 pub struct CreateForm {
@@ -50,8 +44,9 @@ pub struct WatchForm {
 #[derive(Default)]
 pub struct State {
     pub catalog: Catalog,
-    /// By Archductor id. A draft outlives leaving the page and coming back.
-    pub drafts: HashMap<i64, Draft>,
+    /// How each Archductor's chat runs, by chat id, once the daemon has
+    /// listed it. See `chat.rs`.
+    pub chats: HashMap<i64, ChatSummary>,
     pub create: Option<CreateForm>,
     pub watch: Option<WatchForm>,
     /// Counts dialog openings, so an answer for an earlier one is not

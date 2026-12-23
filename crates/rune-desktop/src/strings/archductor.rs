@@ -61,14 +61,12 @@ pub fn chat_chip(title: &str, workspace: &str, state: Option<&str>) -> String {
 // The chat.
 pub const INTRO: &str = "An Archductor runs outside every workspace. Tell it what to keep an eye \
     on. It posts what matters here, and works through the archductor command line.";
-pub const MESSAGE: &str = "Message";
-pub const SEND: &str = "Send";
-pub const SEND_FAILED: &str = "Couldn't send the message";
-
+/// Another agent's model was picked for an Archductor's chat.
 #[must_use]
-pub fn message_placeholder(name: &str) -> String {
-    format!("Message {name}…")
+pub fn agent_is_fixed(name: &str, agent: &str) -> String {
+    format!("{name} runs on {agent}")
 }
+pub const AGENT_IS_FIXED_HELP: &str = "Create a new Archductor to use another agent.";
 
 // New Archductor.
 pub const NEW_TITLE: &str = "New Archductor";

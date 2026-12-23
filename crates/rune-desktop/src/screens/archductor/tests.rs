@@ -5,9 +5,14 @@ mod fake;
 
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
 use archductor_core::archductors::ArchductorTarget;
+use archductor_core::session_kind::SessionKind;
 use rune::{Key, Mods};
 
 use self::fake::Served;
+use super::Registration;
+use crate::commands::CommandId;
+use crate::screens::Screen;
+use crate::screens::workspace::composer;
 use crate::state::Route;
 use crate::strings::archductor as copy;
 use crate::strings::workspaces;
@@ -17,6 +22,9 @@ use crate::testing::{FakeDaemon, Harness, fixtures};
 const FIRST: i64 = fixtures::FIRST_ARCHDUCTOR;
 /// The fixtures' second Archductor: paused, watching nothing.
 const SECOND: i64 = 2;
+/// The workspace composer, drawn for the first Archductor's chat.
+const COMPOSER: &str = "composer-1";
+const INPUT: &str = "composer-input-1";
 
 fn daemon() -> (FakeDaemon, Served) {
     let daemon = FakeDaemon::with_inventory(fixtures::inventory());
@@ -71,7 +79,7 @@ fn shows_who_it_is_and_what_it_watches() {
     );
     assert!(app.has_text(workspaces::REVIEW), "daemon-logs has an open pull request");
     assert!(app.has("archductor-intro"), "an empty chat says what this is");
-    assert!(app.has("archductor-message"));
+    assert!(app.has(COMPOSER));
     app.assert_accessible();
 }
 
@@ -174,45 +182,81 @@ fn renames_from_the_page() {
     assert!(app.has_text("Release captain"));
 }
 
-#[test]
-fn sends_a_message_to_its_chat_in_its_own_workspace() {
-    let (mut app, _) = page(FIRST);
-    app.daemon.respond(|request| match request {
-        ArchcarRequest::EnsureChatThreadSession { .. } | ArchcarRequest::QueueChatInput { .. } => {
-            Some(ArchcarResponse::Ack)
-        }
-        _ => None,
-    });
-    app.type_into("archductor-message", "  How are the release lanes?  ");
-    app.click("archductor-send");
-
-    let requests = app.daemon.requests();
-    assert!(
-        requests.iter().any(|request| matches!(
-            request,
-            ArchcarRequest::EnsureChatThreadSession { workspace, thread_id: 1, .. }
-                if workspace == "archductor-1"
-        )),
-        "the agent is started in the Archductor's hidden workspace"
-    );
-    assert!(requests.iter().any(|request| matches!(
-        request,
-        ArchcarRequest::QueueChatInput { thread_id: 1, input, .. }
-            if input == "How are the release lanes?"
-    )));
+/// The requests the composer under the page sent that change the chat.
+fn messages(app: &Harness) -> Vec<ArchcarRequest> {
+    let requests = app.daemon.requests().into_iter();
+    requests
+        .filter(|request| {
+            matches!(
+                request,
+                ArchcarRequest::QueueChatInput { .. } | ArchcarRequest::CreateChatThread { .. }
+            )
+        })
+        .collect()
 }
 
 #[test]
-fn a_message_that_could_not_be_sent_stays_in_the_box() {
-    // The plain fake has no answer for starting a session.
+fn the_workspace_composer_writes_to_its_chat() {
     let (mut app, _) = page(FIRST);
-    app.type_into("archductor-message", "Anything stuck?");
-    app.click("archductor-send");
+    assert!(app.has(COMPOSER), "{:?}", app.keys());
+    app.type_into(INPUT, "How are the release lanes?");
+    app.press(Key::Enter, Mods::default());
+
+    let sent = messages(&app);
+    let [ArchcarRequest::QueueChatInput { thread_id, input, session_kind, .. }] = sent.as_slice() else {
+        panic!("one queued message, not {sent:?}");
+    };
+    assert_eq!((*thread_id, input.as_str()), (FIRST, "How are the release lanes?"));
+    assert_eq!(*session_kind, SessionKind::CLAUDE, "the agent it was made with");
+}
+
+#[test]
+fn the_composer_shortcuts_work_on_the_page() {
+    let (mut app, _) = page(FIRST);
+    assert!(Registration::can_run(app.state(), CommandId::FocusComposer));
+    assert!(!Registration::can_run(app.state(), CommandId::SendImmediately), "nothing is written");
+    app.type_into(INPUT, "Anything stuck?");
+    assert!(Registration::can_run(app.state(), CommandId::SendImmediately));
+}
+
+#[test]
+fn another_agents_model_does_not_open_a_second_chat() {
+    let (mut app, _) = page(FIRST);
+    app.change(|app| {
+        let msg = composer::Msg::SetModel {
+            thread_id: FIRST,
+            agent: SessionKind::new("codex"),
+            model: None,
+        };
+        composer::update(app, msg);
+    });
+    assert!(messages(&app).is_empty(), "an Archductor has one chat");
+    let said = copy::agent_is_fixed("Release watch", SessionKind::CLAUDE.display_name());
     let state = app.state();
-    let draft = &state.screens.archductor.drafts[&FIRST];
-    assert_eq!(draft.text.text, "Anything stuck?");
-    assert!(!draft.sending);
-    assert!(state.overlays.toasts.messages().contains(&copy::SEND_FAILED));
+    assert!(state.overlays.toasts.messages().contains(&said.as_str()));
+}
+
+#[test]
+fn its_chat_keeps_the_model_it_was_told_to_use() {
+    let (daemon, _) = daemon();
+    daemon.respond(|request| match request {
+        ArchcarRequest::ListChatThreads { workspace } if workspace == "archductor-1" => {
+            let mut thread = fake::thread(FIRST, "Release watch", "claude");
+            thread.model = Some("claude-test-model".to_owned());
+            Some(ArchcarResponse::ChatThreads {
+                workspace: workspace.clone(),
+                threads: vec![thread],
+            })
+        }
+        _ => None,
+    });
+    let app = Harness::builder()
+        .daemon(daemon)
+        .route(Route::Archductor { id: FIRST })
+        .start();
+    let (home, chat) = super::chat_home(app.state(), FIRST).expect("its chat");
+    assert_eq!(home, "archductor-1");
+    assert_eq!(chat.model.as_deref(), Some("claude-test-model"));
 }
 
 #[test]
