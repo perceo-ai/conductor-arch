@@ -1,4 +1,5 @@
-//! The left sidebar.
+//! The left sidebar: pages, the machine switcher, Archductors, repositories
+//! and their workspaces, and what the menus and cards on its rows say.
 
 use crate::domain::{Activity, GitState, GitStateKind};
 
@@ -30,6 +31,9 @@ pub const LOADING: &str = "Loading workspaces…";
 
 pub const AWAITING_INPUT: &str = "An agent is waiting for your answer";
 pub const PINNED: &str = "Pinned";
+/// The group for workspaces whose repository the service no longer lists.
+pub const OTHER_WORKSPACES: &str = "Other workspaces";
+pub const RESIZE: &str = "Resize sidebar";
 
 /// Lines added and removed in a workspace: `+12 −3`.
 #[must_use]
@@ -37,15 +41,34 @@ pub fn diff_stat(additions: usize, deletions: usize) -> String {
     format!("+{additions} \u{2212}{deletions}")
 }
 
+/// Lines added, as a workspace row shows them: `+12`.
+#[must_use]
+pub fn additions(lines: usize) -> String {
+    format!("+{lines}")
+}
+
+/// Lines removed, as a workspace row shows them: `−3`.
+#[must_use]
+pub fn deletions(lines: usize) -> String {
+    format!("\u{2212}{lines}")
+}
+
 /// Everything a workspace row's glyphs say, as one sentence for the
 /// tooltip and for screen readers.
 #[must_use]
-pub fn workspace_summary(git: GitState, awaiting_input: bool, running: Option<Activity>) -> String {
+pub fn workspace_summary(
+    git: GitState,
+    pinned: bool,
+    awaiting_input: bool,
+    running: Option<Activity>,
+) -> String {
+    let pinned = pinned.then(|| PINNED.to_owned());
     let waiting = awaiting_input.then(|| AWAITING_INPUT.to_owned());
     let running = running.map(activity);
     let parts: Vec<String> = std::iter::once(git_state(git))
         .chain(waiting)
         .chain(running)
+        .chain(pinned)
         .collect();
     parts.join(" \u{b7} ")
 }
@@ -86,8 +109,22 @@ pub fn activity(activity: Activity) -> String {
 /// What the glyph at the start of a workspace row means.
 #[must_use]
 pub fn git_state(state: GitState) -> String {
+    let title = git_title(state);
+    match state
+        .counts
+        .map(check_counts)
+        .filter(|detail| !detail.is_empty())
+    {
+        Some(detail) => format!("{title} · {detail}"),
+        None => title,
+    }
+}
+
+/// The state alone, without the tally of checks.
+#[must_use]
+pub fn git_title(state: GitState) -> String {
     let number = state.pull_request.unwrap_or_default();
-    let title = match state.kind {
+    match state.kind {
         GitStateKind::NoChanges => "No changes".to_owned(),
         GitStateKind::NoPullRequest => "No pull request yet".to_owned(),
         GitStateKind::Uncommitted => "Uncommitted changes".to_owned(),
@@ -103,14 +140,6 @@ pub fn git_state(state: GitState) -> String {
         GitStateKind::Ready => "Checks passed".to_owned(),
         GitStateKind::Merged => format!("Pull request #{number} merged"),
         GitStateKind::Closed => format!("Pull request #{number} closed"),
-    };
-    match state
-        .counts
-        .map(check_counts)
-        .filter(|detail| !detail.is_empty())
-    {
-        Some(detail) => format!("{title} · {detail}"),
-        None => title,
     }
 }
 

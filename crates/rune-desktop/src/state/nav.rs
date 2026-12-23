@@ -20,6 +20,9 @@ pub enum Route {
     },
     /// The component gallery: a developer page, not in the sidebar.
     Gallery,
+    /// Host setup (WP-27): a stand-in home for its cards until the settings
+    /// screen hosts them. Not in the sidebar.
+    HostSetup,
 }
 
 /// Where history starts, and where a route that stops existing falls back to.

@@ -28,9 +28,15 @@ archductor-core = { path = "../core" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424", features = ["native-file-dialog"] }
 # `markdown` draws the file tab's Preview.
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424", features = ["markdown"] }
+# The pairing code (`screens::host_setup::pairing`). No default features: the
+# app paints the modules itself, so the image crates stay out.
+qrcode = { version = "0.14", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+# Settings travel as TOML text; this edits one key and leaves the rest of the
+# file, comments included, as the person wrote it.
+toml_edit = "0.25"
 tracing = "0.1"
 
 [dev-dependencies]

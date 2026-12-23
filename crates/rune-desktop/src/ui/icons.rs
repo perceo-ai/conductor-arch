@@ -261,6 +261,11 @@ outline!(
     r#"<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>"#
 );
 outline!(
+    PIN,
+    "pin",
+    r#"<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>"#
+);
+outline!(
     PLAY,
     "play",
     r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>"#
@@ -298,7 +303,10 @@ outline!(
 outline!(CHECK, "check", r#"<path d="M20 6 9 17l-5-5"/>"#);
 
 /// Every icon, in name order: for the component gallery and for tests.
+<<<<<<< HEAD
+=======
 /// `tests/quality/icons_listed.rs` fails when one above is missing here.
+>>>>>>> origin/main
 pub static ALL: &[&Icon] = &[
     &ALERT,
     &ALERT_CIRCLE,
@@ -325,7 +333,10 @@ pub static ALL: &[&Icon] = &[
     &CLOUD,
     &ELLIPSIS,
     &EXTERNAL,
+<<<<<<< HEAD
+=======
     &EXTERNAL_LINK,
+>>>>>>> origin/main
     &EYE,
     &FILE,
     &FILE_CODE,
@@ -341,17 +352,24 @@ pub static ALL: &[&Icon] = &[
     &LAYOUT_DASHBOARD,
     &LOADER_CIRCLE,
     &MESSAGE_CIRCLE,
+<<<<<<< HEAD
+=======
     &MINUS,
+>>>>>>> origin/main
     &MONITOR,
     &PANEL_LEFT,
     &PANEL_RIGHT,
     &PAPERCLIP,
     &PENCIL,
+    &PIN,
     &PLAY,
     &PLUS,
     &RADAR,
     &REFRESH,
+<<<<<<< HEAD
+=======
     &RESTORE,
+>>>>>>> origin/main
     &SEARCH,
     &SEND,
     &SETTINGS,

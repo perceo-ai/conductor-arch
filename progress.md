@@ -1,5 +1,80 @@
 # Progress
 
+## Rune Workbench Layout, WP-08 (2026-12-22)
+
+- WP-08 of the Rune rewrite, in `crates/rune-desktop` only; the Electron app
+  and the CLI are unchanged. The workspace screen is now a workbench: a split
+  tree of tab groups holding the twelve panels, drawn from a layout preset.
+- Built-in layouts Code, Wide, Review and Watch; saved layouts live in the
+  daemon in the format Electron writes, so either app loads the other's.
+- The layout menu switches, saves, renames, deletes and sets the repository
+  default. Edit mode adds split handles, drag with drop targets, keyboard
+  moves, hide and add panel. Changing a built-in makes a named copy.
+- Collapsing a group and switching tabs are view state and are never saved.
+- The Terminal panel is the WP-18 dock; every other panel is a placeholder
+  until its package lands (`workbench::registry`). The pane top bar is a
+  stand-in for WP-07.
+## Rune Sidebar, WP-06 (2026-12-22)
+
+- WP-06 of the Rune rewrite: the sidebar in `crates/rune-desktop` now has the
+  machine switcher, the marks on workspace and Archductor rows, context menus
+  on workspace, repository and Archductor rows (rename, duplicate, archive,
+  delete, remove repository, pause watch, open in an editor), confirmations
+  before anything is lost, and peek cards on workspace and repository rows.
+- Controls whose target is another work package (new workspace, add
+  repository, splits, transfer, add machine, Archductor dialogs) are drawn and
+  go through one named seam, `src/shell/sidebar/handoff.rs`, which says the
+  part is not rebuilt yet.
+- Rune app only. The Electron app in `desktop/` and the CLI are unchanged.
+## Rune Host Setup, WP-27 (2026-12-22)
+
+- WP-27 of the Rune rewrite: `crates/rune-desktop/src/screens/host_setup/` has
+  the cards that get a machine ready and keep it that way: background service,
+  daemon update, phone pairing with the code in its own window, MCP
+  registration per agent, skills and the sync dialog, the readiness checks with
+  the blocking setup gate and the macOS file-access steps, and provider usage.
+- The cards live at a stand-in route (`Route::HostSetup`, `--scene
+  host-setup`, not in the sidebar) until the settings screen (WP-24) lays them
+  out. The setup gate is drawn by the shell above every screen.
+- The access token is a type that cannot be printed and is never drawn as
+  text. Destructive actions ask first.
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged and
+  the CLI is not affected. See `docs/rune/CLEANUP.md`, "Host setup (WP-27)".
+## Rune Pull Request Strip and Checks Panel, WP-17 (2026-12-22)
+
+- WP-17 of the Rune rewrite: the workspace screen in `crates/rune-desktop` now
+  draws the pull request strip (state, number, check tally, and the one next
+  action), the Checks panel (review decision, pull request checks, workflow
+  runs) and the review button.
+- The buttons ask the agent in the workspace's chat; they do not run git. The
+  workspace screen runs WP-04's "Open pull request" and "Start review"
+  commands; merge, push, create and refresh stay WP-04's direct commands.
+- One checks summary per workspace is shared by the strip and the panel. It is
+  re-read on git and inventory events, every 10 seconds while a script runs and
+  every 60 otherwise, and only for the workspace on screen.
+- Stand-ins until their packages land: the workspace layout (WP-08/WP-10),
+  which chat is selected (WP-12), the default agent for a new chat (WP-11).
+  See `screens/workspace/pull_request/seams.rs`.
+- Nothing user-visible moved outside the Rune app: the Electron app in
+  `desktop/` is unchanged, and no daemon or CLI behaviour changed.
+## Rune Settings Shell, WP-24 (2026-12-22)
+
+- WP-24 of the Rune rewrite: the settings screen in `crates/rune-desktop` has
+  its section list, a search that finds rows and jumps to them, and three
+  built sections. General: default agent and model, the two sound switches,
+  shortcut rows that record keys. Repository behavior: the seventeen rows
+  over the daemon's layered TOML, with where each value comes from, a clear
+  button per row, prompt packs, and Save. Advanced: update check and the
+  recovery check.
+- Settings TOML is edited with `toml_edit` (`settings::SettingsSource`), so a
+  save changes only the edited keys and keeps comments and unknown keys.
+- Shortcut rows are drawn from `commands::COMMANDS` and rebind through
+  `commands::keymap`. Stand-in until its package lands: the update check
+  asks the daemon for the latest version; installing is WP-29. Appearance,
+  Machines, Agents and Usage are empty hosts for WP-25, WP-26 and WP-27.
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged,
+  and no daemon or CLI behavior changed.
+
 ## Rune Workspace Panes, WP-07 (2026-12-22)
 
 - The Rune app's workspace screen now has panes: one or two workspaces, split
@@ -52,6 +127,7 @@
   "Drawing".
 - Nothing user-visible moved: the Electron app in `desktop/` is unchanged and
   the CLI is not affected.
+
 
 ## Rune Desktop Commands And Keymap (2026-12-22)
 

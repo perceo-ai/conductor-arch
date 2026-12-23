@@ -4,8 +4,8 @@
 //! which pane has focus, the bar across the top of each, and putting it all
 //! back after a restart or a switch of machine. What goes *inside* a pane
 //! (the workbench of chat, diff, files and terminal) belongs to other work
-//! packages and is drawn through the seam in `workbench.rs`; the terminal
-//! dock, in `terminal/`, is the first of them to be real.
+//! packages and is drawn by `workbench/`, which arranges the panels; the
+//! terminal dock, in `terminal/`, is the first panel to be real.
 //!
 //! Other code opens workspaces through [`Msg`]: `Msg::OpenInSplit` for "open
 //! beside what is showing", and plain `update::Msg::Navigate` for "open here".
@@ -19,12 +19,14 @@ pub mod files;
 mod model;
 mod open_in;
 mod pane;
+pub mod panels;
 pub mod panes;
+pub mod pull_request;
 mod state;
 pub mod terminal;
 mod update;
 mod view;
-mod workbench;
+pub mod workbench;
 
 // Named `tests.rs` so the quality checks read it as test code.
 #[cfg(test)]
@@ -69,36 +71,81 @@ impl Screen for Registration {
     fn on_enter(app: &mut AppState) {
         update::enter(app);
         if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
+            panels::update(app, panels::Msg::Show(workspace.clone()));
+            pull_request::update(app, pull_request::Msg::Show(workspace.clone()));
             terminal::update(app, terminal::Msg::Show { workspace });
         }
+        workbench::update(app, workbench::Msg::Enter);
         file_hooks::on_enter(app);
     }
 
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         update::on_daemon_event(app, event);
+        panels::on_daemon_event(app, event);
+        pull_request::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
         file_hooks::on_daemon_event(app, event);
     }
 
     fn on_inventory(app: &mut AppState) {
         update::on_inventory(app);
+        // The inventory may have just named the workspace on show, and with
+        // it the repository whose default layout applies.
+        if Self::handles(app.nav.current()) {
+            workbench::update(app, workbench::Msg::Enter);
+        }
+    }
+
+    fn can_run(app: &AppState, command: CommandId) -> bool {
+        workbench::commands::can_run(app, command)
+    }
+
+    fn run_command(app: &mut AppState, command: CommandId, _: &mut Tx) {
+        workbench::commands::run(app, command);
     }
 
     fn on_resync(app: &mut AppState) {
         chats::reload(app);
+        panels::on_resync(app);
+        pull_request::on_resync(app);
         terminal::on_resync(app);
+        workbench::resync(app);
         file_hooks::on_resync(app);
     }
 
     fn can_run(app: &AppState, command: CommandId) -> bool {
-        file_hooks::can_run(app, command)
+        if file_hooks::can_run(app, command) {
+            return true;
+        }
+        let Some(workspace) = app.nav.workspace() else {
+            return false;
+        };
+        match command {
+            CommandId::OpenPullRequest => {
+                pull_request::model::pull_request_url(app, workspace).is_some()
+            }
+            CommandId::StartReview => app.inventory.workspace(workspace).is_some(),
+            _ => false,
+        }
     }
 
-    fn run_command(app: &mut AppState, command: CommandId, _tx: &mut Tx) {
+    fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
         file_hooks::run_command(app, command);
+        let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
+            return;
+        };
+        match command {
+            CommandId::OpenPullRequest => pull_request::open_in_browser(app, tx, &workspace),
+            CommandId::StartReview => {
+                pull_request::update(app, pull_request::Msg::Review(workspace));
+            }
+            _ => {}
+        }
     }
 
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
-        terminal::on_tick(app, now, tx)
+        let pull_request = pull_request::on_tick(app, now, tx);
+        let terminal = terminal::on_tick(app, now, tx);
+        pull_request || terminal
     }
 }

@@ -1,0 +1,101 @@
+//! A repository in the sidebar: its heading, and its workspaces under it.
+//!
+//! The heading folds the group on a click. It cannot take keyboard focus
+//! (the arrow keys step through rows, and would fold every group they
+//! passed), so the two buttons on it are the keyboard's way in: one starts a
+//! workspace, the other opens the menu a right-click opens, which can also
+//! fold the group.
+
+use std::collections::BTreeSet;
+
+use rune::{El, Tx, col, row};
+use rune_kit::shell::SidebarHeader;
+
+use super::handoff::{self, Handoff};
+use super::model::RepositoryGroup;
+use super::{menus, peeks, rows};
+use crate::state::AppState;
+use crate::strings::sidebar as copy;
+use crate::strings::{sidebar_menus, sidebar_peeks};
+use crate::theme::space;
+use crate::ui::menu::{Menu, context};
+use crate::ui::{self, PeekCard, Ui, icons};
+use crate::update::{Msg, update};
+
+/// The key of a repository's group, as saved in `collapsed_sections`.
+pub fn key(repository: &str) -> String {
+    format!("repository-{repository}")
+}
+
+pub fn section(
+    app: &AppState,
+    ui: &mut Ui,
+    group: &RepositoryGroup,
+    collapsed: &BTreeSet<String>,
+) -> El {
+    let key = key(&group.name);
+    let folded = collapsed.contains(&key);
+    let heading = heading(app, ui, group, &key, folded);
+    let section = col()
+        .role("group")
+        .label(group.name.clone())
+        .w_full()
+        .gap(space::HAIR)
+        .motion(ui.kit.motion.disclosure)
+        .child(heading.sticky_top(0.0));
+    let section = if folded {
+        section
+    } else {
+        group.rows.iter().fold(section, |section, workspace| {
+            section.child(rows::workspace(app, ui, workspace))
+        })
+    };
+    section.key(key)
+}
+
+fn heading(app: &AppState, ui: &mut Ui, group: &RepositoryGroup, key: &str, folded: bool) -> El {
+    let toggled = key.to_owned();
+    let header = SidebarHeader::new(group.name.clone())
+        .count(group.rows.len())
+        .collapsed(folded)
+        .on_toggle(move |state: &mut AppState, _: &mut Tx| {
+            update(state, Msg::ToggleSection(toggled.clone()));
+        });
+    // A workspace whose repository the daemon no longer lists is still
+    // shown, but there is nothing to do to the repository itself.
+    if !group.listed {
+        return header.build(&ui.kit).key(format!("{key}-heading"));
+    }
+    let header = header.action(actions(app, ui, group, key, folded));
+    let heading_key = format!("{key}-heading");
+    let (name, section) = (group.name.clone(), key.to_owned());
+    let built = context(
+        header.build(&ui.kit),
+        &format!("{key}-menu-button"),
+        sidebar_menus::REPOSITORY_MENU,
+        move |app| menus::repository(app, &name, &section, folded),
+    )
+    .key(heading_key.clone());
+    PeekCard::new(&format!("peek-{key}"), sidebar_peeks::REPOSITORY_DETAILS)
+        .anchor(&heading_key)
+        .build(app, ui, built, |ui| peeks::repository(app, ui, &group.name))
+}
+
+/// The buttons at the end of a repository's heading.
+fn actions(app: &AppState, ui: &mut Ui, group: &RepositoryGroup, key: &str, folded: bool) -> El {
+    let new_workspace = ui::icon_button(&icons::PLUS, copy::NEW_WORKSPACE)
+        .on_press(handoff::ask(Handoff::NewWorkspace {
+            repository: group.name.clone(),
+        }))
+        .build(&ui.kit)
+        .key(format!("{key}-new-workspace"));
+    let trigger = ui::icon_button(&icons::ELLIPSIS, sidebar_menus::REPOSITORY_MENU).build(&ui.kit);
+    let menu = Menu::new(&format!("{key}-menu"), sidebar_menus::REPOSITORY_MENU)
+        .entries(menus::repository(app, &group.name, key, folded))
+        .build(app, ui, trigger);
+    row()
+        .items_center()
+        .gap(space::HAIR)
+        .child(new_workspace)
+        .child(menu)
+}
