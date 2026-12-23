@@ -132,7 +132,10 @@ pub fn find(id: &str) -> Option<&'static Row> {
 mod tests {
     use std::collections::HashSet;
 
-    use super::ROWS;
+    use archductor_core::settings::{repository_settings_from_toml, repository_settings_to_toml};
+
+    use super::{Kind, ROWS};
+    use crate::settings::{SettingValue, SettingsSource, Stored};
 
     #[test]
     fn ids_and_keys_are_unique() {
@@ -140,5 +143,37 @@ mod tests {
         let keys: HashSet<_> = ROWS.iter().map(|row| row.key).collect();
         assert_eq!(ids.len(), ROWS.len());
         assert_eq!(keys.len(), ROWS.len());
+    }
+
+    /// CLI parity: `archductor archcar save-settings` and the daemon read
+    /// settings through core's parser. Every value a row can write must be
+    /// one that parser accepts and keeps under the same key.
+    #[test]
+    fn every_value_a_row_writes_is_one_the_cli_and_the_daemon_read() {
+        for row in ROWS {
+            let values: Vec<SettingValue> = match row.kind {
+                Kind::Text => vec![SettingValue::Text("make it so".to_owned())],
+                Kind::Integer => vec![SettingValue::Integer(12)],
+                Kind::Flag => vec![SettingValue::Flag(true), SettingValue::Flag(false)],
+                Kind::Choice(choices) => choices
+                    .iter()
+                    .map(|choice| SettingValue::Text(choice.value.to_owned()))
+                    .collect(),
+            };
+            for value in values {
+                let mut written = SettingsSource::parse("").unwrap();
+                written.set(&row.key, value.clone()).unwrap();
+                let settings = repository_settings_from_toml(&written.text())
+                    .unwrap_or_else(|error| panic!("{} = {value:?} is refused: {error}", row.id));
+                let read = SettingsSource::parse(&repository_settings_to_toml(&settings).unwrap())
+                    .unwrap();
+                assert_eq!(
+                    read.read(&row.key),
+                    Stored::Value(value),
+                    "{} is kept under the key the page writes",
+                    row.id
+                );
+            }
+        }
     }
 }

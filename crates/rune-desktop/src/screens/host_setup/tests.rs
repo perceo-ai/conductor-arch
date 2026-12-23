@@ -10,15 +10,24 @@ use crate::testing::{FakeDaemon, Harness, fixtures};
 /// machine. A test adds its own `respond` on top to script one card.
 pub fn daemon() -> FakeDaemon {
     let daemon = FakeDaemon::with_inventory(fixtures::inventory());
-    service::tests::respond(&daemon);
-    daemon_update::tests::respond(&daemon);
-    pairing::tests::respond(&daemon);
-    readiness::tests::respond(&daemon);
-    mcp::tests::respond(&daemon);
-    skills::tests::respond(&daemon);
-    usage::tests::respond(&daemon);
+    respond(&daemon);
     daemon
 }
+
+/// Teach `daemon` those answers. The settings screen's tests use this to
+/// put a healthy machine behind the cards it draws.
+pub fn respond(daemon: &FakeDaemon) {
+    service::tests::respond(daemon);
+    daemon_update::tests::respond(daemon);
+    pairing::tests::respond(daemon);
+    readiness::tests::respond(daemon);
+    mcp::tests::respond(daemon);
+    skills::tests::respond(daemon);
+    usage::tests::respond(daemon);
+}
+
+/// A machine's answer about its version, for tests outside this screen.
+pub use super::daemon_update::tests::status as update_status;
 
 /// The app on this screen, showing `section`, against `daemon`.
 pub fn open(daemon: FakeDaemon, dark: bool, section: Section) -> Harness {
