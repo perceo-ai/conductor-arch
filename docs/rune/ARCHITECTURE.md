@@ -461,6 +461,23 @@ Sentence case; Title Case only for product names; one word per thing
     over starts with defaults for these. Everything the daemon stores
     carries over.
 
+### The settings screen
+
+`screens/settings/` draws the section list, the search field and the open
+section. To add a section, add a `Section` variant and an arm in
+`view::section`. To add a row:
+
+- Draw it with `row::SettingRow`, and give the control the row's title as
+  its label. A test checks that every row's control carries its title.
+- List it in the section's `entries()`, so search finds it and can scroll
+  to it.
+
+Repository behavior is a table (`repository/table.rs`): a new setting the
+daemon keeps in its TOML is one new entry there, and the page, search and
+save follow. Layer text is read and changed through
+`settings::SettingsSource`, never as strings. Edits stay on the page until
+Save, which reads the layer again and changes only the edited keys.
+
 ## Testing
 
 Every screen ships with tests in `src/screens/<name>/tests.rs`

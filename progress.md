@@ -1,5 +1,22 @@
 # Progress
 
+## Rune Settings Shell, WP-24 (2026-12-22)
+
+- WP-24 of the Rune rewrite: the settings screen in `crates/rune-desktop` has
+  its section list, a search that finds rows and jumps to them, and three
+  built sections. General: default agent and model, the two sound switches,
+  shortcut rows that record keys. Repository behavior: the seventeen rows
+  over the daemon's layered TOML, with where each value comes from, a clear
+  button per row, prompt packs, and Save. Advanced: update check and the
+  recovery check.
+- Settings TOML is edited with `toml_edit` (`settings::SettingsSource`), so a
+  save changes only the edited keys and keeps comments and unknown keys.
+- Stand-ins until their packages land: the command list and rebinding
+  (WP-04), installing an update (WP-29). Appearance, Machines, Agents and
+  Usage are empty hosts for WP-25, WP-26 and WP-27.
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged,
+  and no daemon or CLI behavior changed.
+
 ## Rune Shared UI Kit (2026-12-22)
 
 - WP-02 of the Rune rewrite: `crates/rune-desktop/src/ui/` now has the shared
