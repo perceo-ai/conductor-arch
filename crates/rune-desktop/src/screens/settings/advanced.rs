@@ -168,7 +168,7 @@ impl UpdateRow {
 fn update_detail(status: &Status) -> String {
     let version = copy::version(identity::current_version());
     match status {
-        Status::Off(why) => format!("{version} {}", updates::off(*why)),
+        Status::Off(why) => updates::version_then_off(&version, *why),
         _ => version,
     }
 }

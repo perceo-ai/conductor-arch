@@ -60,6 +60,12 @@ pub fn available_status(version: &str) -> String {
     format!("Version {version} is available.")
 }
 
+/// The version sentence, then why this copy does not update itself.
+#[must_use]
+pub fn version_then_off(version: &str, why: Off) -> String {
+    format!("{version} {}", off(why))
+}
+
 /// Why this copy of the app does not look for updates.
 #[must_use]
 pub const fn off(why: Off) -> &'static str {
