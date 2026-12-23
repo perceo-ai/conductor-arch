@@ -25,16 +25,31 @@ pub fn crate_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Every `.rs` file under `src/`, except files that are tests throughout:
-/// a `tests.rs`, and the files of a `tests/` folder beside one.
+/// Whether a file is tests throughout: `tests.rs`, a file in a `tests/`
+/// folder, or one named `<something>_tests.rs`. Test helpers under
+/// `src/testing/` are not tests and are checked like any other code.
+fn is_test_file(path: &Path) -> bool {
+    let named = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name == "tests.rs" || name.ends_with("_tests.rs"));
+    // Only folders inside the crate count, not wherever it is checked out.
+    let in_tests_folder = path
+        .strip_prefix(crate_root())
+        .ok()
+        .and_then(Path::parent)
+        .is_some_and(|parent| parent.components().any(|part| part.as_os_str() == "tests"));
+    named || in_tests_folder
+}
+
+/// Every `.rs` file under `src/`, except files that are tests throughout.
 pub fn sources() -> Vec<Source> {
     let mut files = Vec::new();
     collect(&crate_root().join("src"), &mut files);
     files.sort();
     files
         .into_iter()
-        .filter(|path| path.file_name().is_none_or(|name| name != "tests.rs"))
-        .filter(|path| path.components().all(|part| part.as_os_str() != "tests"))
+        .filter(|path| !is_test_file(path))
         .map(|path| {
             let text = fs::read_to_string(&path).unwrap();
             Source {
