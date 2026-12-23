@@ -17,7 +17,7 @@ use crate::state::{AppState, Route};
 use crate::testing::fixtures;
 use crate::theme::{self, size};
 use crate::update::{Msg, flush_prefs, sync_fonts, update};
-use crate::{shell, strings, ui};
+use crate::{commands, screens, shell, strings, ui};
 
 /// What the app runs against.
 pub struct Launch {
@@ -91,11 +91,20 @@ pub fn build(launch: Launch) -> App<AppState> {
         poll: Some(|state, clock, tx| {
             let fonts = sync_fonts(state, tx);
             let overlays = ui::overlay::poll(state, clock, tx);
-            fonts || overlays
+            let screens = screens::on_tick(state, clock, tx);
+            fonts || overlays || screens
         }),
         ..AppSpec::without_init(strings::APP_NAME, size::WINDOW_DEFAULT, shell::view)
     };
-    let app = App::new(spec)
+    // Read once, here: the keymap and the menu bar are fixed on the app
+    // before any state exists, and the state is handed what was read.
+    let loaded = launch.prefs.load();
+    let keys = &loaded.prefs.keymap;
+    let app = commands::menu::items(keys)
+        .into_iter()
+        .fold(App::new(spec), App::menu_item)
+        .keymap(commands::keymap::build(keys))
+        .modifier_keys()
         .chrome(Chrome {
             full_size_content: true,
             traffic_lights: Some(size::TRAFFIC_LIGHTS),
@@ -120,7 +129,7 @@ pub fn build(launch: Launch) -> App<AppState> {
     let ui = app.handle();
     app.init(move || {
         let daemon = Daemon::new(launch.transport, ui, launch.execution);
-        let mut state = AppState::new(daemon, launch.prefs, launch.os);
+        let mut state = AppState::with_prefs(daemon, loaded, launch.os);
         update(&mut state, Msg::Refresh);
         state
     })

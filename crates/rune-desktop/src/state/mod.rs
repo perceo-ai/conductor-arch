@@ -6,10 +6,12 @@ pub mod nav;
 use rune::TextEdit;
 use rune_kit::shell::PaneState;
 
+use crate::commands::CommandId;
 use crate::daemon::Daemon;
 use crate::os::Os;
 use crate::screens::Screens;
-use crate::settings::{Appearance, DevicePrefs, Fonts, PrefsStore};
+use crate::settings::{Appearance, DevicePrefs, Fonts, Loaded, PrefsStore};
+use crate::shell::{palette, shortcuts};
 use crate::strings;
 use crate::theme::size;
 use crate::ui::overlay::Overlays;
@@ -43,6 +45,14 @@ pub struct ShellState {
     pub filter: TextEdit,
     /// A problem to show at the foot of the sidebar, written for people.
     pub notice: Option<String>,
+    /// The command palette.
+    pub palette: palette::State,
+    /// The keyboard shortcut list.
+    pub shortcuts: shortcuts::State,
+    /// Whether shortcut hints are showing, which they do while Alt is held.
+    pub hints: bool,
+    /// A command waiting for the person to confirm it.
+    pub confirming: Option<CommandId>,
 }
 
 /// Everything the app knows. One instance, owned by the Rune runtime.
@@ -70,7 +80,15 @@ pub struct AppState {
 impl AppState {
     #[must_use]
     pub fn new(daemon: Daemon, prefs_store: PrefsStore, os: Os) -> Self {
-        let loaded = prefs_store.load();
+        Self::with_prefs(daemon, prefs_store.load(), os)
+    }
+
+    /// The same, for preferences that are already read. Reading is not
+    /// free of effects (a damaged file is moved aside and reported), so
+    /// whoever needs them before the state exists reads once and passes
+    /// the result on.
+    #[must_use]
+    pub fn with_prefs(daemon: Daemon, loaded: Loaded, os: Os) -> Self {
         let (prefs, prefs_store) = (loaded.prefs, loaded.store);
         let sidebar =
             PaneState::new(prefs.window.sidebar_width).range(size::SIDEBAR_MIN, size::SIDEBAR_MAX);
@@ -90,6 +108,10 @@ impl AppState {
                 },
                 filter: TextEdit::new(""),
                 notice: strings::prefs::load_problem(&loaded.report),
+                palette: palette::State::default(),
+                shortcuts: shortcuts::State::default(),
+                hints: false,
+                confirming: None,
             },
             overlays: Overlays::default(),
             prefs,

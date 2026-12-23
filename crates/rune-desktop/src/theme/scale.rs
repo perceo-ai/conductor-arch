@@ -65,6 +65,18 @@ pub mod size {
     pub const SIDEBAR_MAX: f32 = 420.0;
     /// The narrowest the main column may get.
     pub const CONTENT_MIN: f32 = 360.0;
+    /// The command palette, wide and tall.
+    pub const PALETTE: (f32, f32) = (560.0, 420.0);
+    /// The keyboard shortcut list, wide and tall.
+    pub const SHORTCUTS: (f32, f32) = (560.0, 560.0);
+    /// A confirmation's width; its height fits what it says.
+    pub const CONFIRM_WIDTH: f32 = 420.0;
+    /// The terminal dock's tab bar, and the whole dock when it is collapsed.
+    pub const DOCK_BAR: f32 = 34.0;
+    /// The terminal dock when it is open.
+    pub const DOCK: f32 = 300.0;
+    /// A tab in the terminal dock.
+    pub const DOCK_TAB: f32 = 26.0;
     /// The window's size on first launch, and the smallest it can be made.
     pub const WINDOW_DEFAULT: (f32, f32) = (1280.0, 800.0);
     pub const WINDOW_MIN: (f32, f32) = (900.0, 600.0);
