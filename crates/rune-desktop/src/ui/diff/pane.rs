@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use rune_kit::diff::{DiffState, LineRange};
+use rune_kit::diff::{DiffState, FileDiff, LineRange};
 
 use crate::domain::patch::{CommitHeader, Patch, Truncation, signed_text};
 
@@ -81,7 +81,7 @@ impl DiffPane {
     /// The path of the file at `index`, as the fetch-text hook names it.
     #[must_use]
     pub fn path(&self, index: usize) -> Option<&str> {
-        self.state.files().get(index).map(|file| file.path())
+        self.state.files().get(index).map(FileDiff::path)
     }
 
     /// Give the view a file's whole text, so its folded lines can open.

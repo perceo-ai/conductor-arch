@@ -78,7 +78,7 @@ fn added_deleted_binary_and_renamed_files_are_told_apart() {
     );
     let renamed = &patch.files[4];
     assert_eq!(renamed.old_path.as_deref(), Some("src/old_name.rs"));
-    assert!(renamed.hunks.is_empty());
+    assert_eq!(renamed.hunks.len(), 0);
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn a_commit_keeps_its_header_apart_from_the_files() {
         })
     );
     assert_eq!(patch.commit.as_ref().unwrap().short_sha(), "c7fec7f");
-    assert!(patch.notes.is_empty());
+    assert_eq!(patch.notes, Vec::<String>::new());
     assert_eq!(patch.files.len(), 6, "the stat table is not read as files");
     assert_eq!(patch.files[0].path(), "NOTES.md");
 }
@@ -136,7 +136,7 @@ fn only_the_daemons_own_last_line_counts_as_a_truncation_notice() {
     let alone = "[Diff truncated after 64 bytes. Open the file for full context.]\n";
     let patch = Patch::parse(alone);
     assert_eq!(patch.truncated, Some(Truncation { limit_bytes: 64 }));
-    assert!(patch.files.is_empty());
+    assert_eq!(patch.files.len(), 0);
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn empty_and_unknown_text_do_not_invent_files() {
 fn a_commit_with_no_files_is_still_a_commit() {
     let patch = Patch::parse("commit abc1234\nAuthor: Ada <a@b.c>\nDate:   today\n\n    Empty\n");
     assert_eq!(patch.commit.unwrap().subject, "Empty");
-    assert!(patch.files.is_empty());
+    assert_eq!(patch.files.len(), 0);
 }
 
 #[test]

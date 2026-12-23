@@ -56,9 +56,13 @@ impl CommitHeader {
             }
         }
         let mut message = message.into_iter();
-        header.subject = message.next().unwrap_or_default().to_owned();
-        header.body = message.collect::<Vec<_>>().join("\n").trim().to_owned();
-        Some(header)
+        let subject = message.next().unwrap_or_default().to_owned();
+        let body = message.collect::<Vec<_>>().join("\n").trim().to_owned();
+        Some(Self {
+            subject,
+            body,
+            ..header
+        })
     }
 
     /// The abbreviated hash people recognise.
