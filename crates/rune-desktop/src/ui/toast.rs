@@ -81,6 +81,7 @@ pub struct Toast {
     detail: Option<String>,
     lifetime: Lifetime,
     action: Option<ToastAction>,
+    on_dismiss: Option<Action>,
 }
 
 impl Toast {
@@ -92,6 +93,7 @@ impl Toast {
             detail: None,
             lifetime: Lifetime::Standard,
             action: None,
+            on_dismiss: None,
         }
     }
 
@@ -141,6 +143,15 @@ impl Toast {
             label: label.to_owned(),
             run: overlay::action(run),
         });
+        self
+    }
+
+    /// Run this when the person closes the toast with its close button:
+    /// their "not now". Not run when the toast's own button is pressed or
+    /// when it times out.
+    #[must_use]
+    pub fn on_dismiss(mut self, run: impl Fn(&mut AppState) + 'static) -> Self {
+        self.on_dismiss = Some(overlay::action(run));
         self
     }
 
@@ -284,8 +295,14 @@ fn card(id: u64, toast: &Toast, ui: &Ui) -> El {
         None => words,
     };
     // Our own close button: the kit's is smaller than a comfortable target.
+    let on_dismiss = toast.on_dismiss.clone();
     let close = super::icon_button(&icons::X, copy::DISMISS)
-        .on_press(dismiss)
+        .on_press(move |app: &mut AppState| {
+            dismiss(app);
+            if let Some(run) = &on_dismiss {
+                run(app);
+            }
+        })
         .build(&ui.kit)
         .key(format!("{key}-close"));
     let body = row()

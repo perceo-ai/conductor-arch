@@ -44,7 +44,7 @@ pub fn workspace_entries(app: &AppState, workspace: &str) -> Vec<Entry> {
             })
             .into(),
         );
-        entries.push(move_item(workspace, DaemonId::Local, copy::HERE));
+        entries.push(move_item(workspace, DaemonId::Local, copy::here()));
     }
     let saved = app.screens.settings.machines.machines.as_ref();
     for machine in saved.iter().flat_map(|machines| &machines.saved) {
@@ -78,7 +78,7 @@ pub fn copy_here(app: &mut AppState, workspace: &str) {
         kind: Kind::Copy,
         clone_into: None,
     };
-    start(app, job, copy::HERE);
+    start(app, job, copy::here());
 }
 
 /// Ask, then move `workspace` from the machine the app shows to `target`.

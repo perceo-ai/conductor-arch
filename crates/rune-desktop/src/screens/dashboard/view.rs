@@ -4,18 +4,26 @@ use rune::{El, ScrollSpec, Transition, col, row};
 use rune_kit::{Button, ButtonVariant};
 
 use super::model::{self, Body, Column};
-use super::seams::Dialog;
 use super::update::{Msg, update};
 use super::{card, tasks};
 use crate::domain::Stage;
+use crate::screens::dialogs::Dialog;
 use crate::state::AppState;
 use crate::strings::{self, dashboard as copy};
 use crate::theme::{radius, space, typography};
 use crate::ui::{self, EmptyState, PageHeader, Segments, Ui, icons, label};
 
-fn open(dialog: Dialog) -> impl Fn(&mut AppState) + 'static {
-    move |app| update(app, Msg::Open(dialog.clone()))
+/// A press handler that opens `dialog`. `opener` is the key of the button,
+/// which gets focus back when the dialog closes.
+fn open(dialog: Dialog, opener: &'static str) -> impl Fn(&mut AppState) + 'static {
+    move |app| {
+        let dialog = dialog.clone();
+        update(app, Msg::Open { dialog, opener });
+    }
 }
+
+const NEW_WORKSPACE_KEY: &str = "dashboard-new-workspace";
+const ADD_REPOSITORY_KEY: &str = "dashboard-add-repository";
 
 pub fn view(app: &AppState, ui: &mut Ui) -> El {
     let repository = model::selected_repository(app);
@@ -24,12 +32,15 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
         Some(repository) => header.action(
             Button::new(copy::NEW_WORKSPACE)
                 .variant(ButtonVariant::Contrast)
-                .on_press(open(Dialog::NewWorkspace {
-                    repository: repository.to_owned(),
-                }))
+                .on_press(open(
+                    Dialog::NewWorkspace {
+                        repository: repository.to_owned(),
+                    },
+                    NEW_WORKSPACE_KEY,
+                ))
                 .build(&ui.kit)
                 .help(copy::new_workspace_in(repository))
-                .key("dashboard-new-workspace"),
+                .key(NEW_WORKSPACE_KEY),
         ),
         None => header,
     };
@@ -50,9 +61,9 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
         Body::NoRepositories => {
             let add = Button::new(copy::ADD_REPOSITORY)
                 .variant(ButtonVariant::Contrast)
-                .on_press(open(Dialog::AddRepository))
+                .on_press(open(Dialog::AddRepository, ADD_REPOSITORY_KEY))
                 .build(&ui.kit)
-                .key("dashboard-add-repository");
+                .key(ADD_REPOSITORY_KEY);
             page.child(
                 EmptyState::new(
                     &icons::FOLDER,

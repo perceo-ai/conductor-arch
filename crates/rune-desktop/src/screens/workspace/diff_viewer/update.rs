@@ -1,6 +1,6 @@
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse, WorkspaceChangeScope};
 
-use super::super::{Fetch, is_showing};
+use super::super::{Fetch, file_tab, is_showing};
 use super::Target;
 use crate::daemon::DaemonError;
 use crate::domain::patch::Patch;
@@ -54,6 +54,8 @@ pub fn update(app: &mut AppState, msg: Msg) {
             let viewer = app.screens.workspace.diff_viewer.viewer_mut(&workspace);
             viewer.target = None;
             viewer.pane.clear();
+            // A commit was in front of the open file: its diff comes back.
+            file_tab::show_diff(app, &workspace);
         }
         Msg::Retry(workspace) => {
             app.screens.workspace.diff_viewer.viewer_mut(&workspace).load = Fetch::Loading;
@@ -105,6 +107,7 @@ fn open(app: &mut AppState, workspace: &str, target: Target) {
     }
     viewer.target = Some(target);
     viewer.load = Fetch::Loading;
+    viewer.shown += 1;
     viewer.pane.clear();
     read(app, workspace);
 }

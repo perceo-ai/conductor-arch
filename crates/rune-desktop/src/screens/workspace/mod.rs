@@ -57,6 +57,13 @@ pub use chats::summary as chat_summary;
 pub use state::{ChatSummary, Chats, DropZone, PaneMenu, Restore, State};
 pub use update::{Msg, update};
 
+/// The key of the pane showing this workspace: what "Focus workspace"
+/// puts the keyboard in.
+#[must_use]
+pub fn pane_key(workspace: crate::domain::WorkspaceId) -> String {
+    format!("pane-{}", workspace.0)
+}
+
 pub struct Registration;
 
 impl Screen for Registration {
@@ -144,12 +151,12 @@ impl Screen for Registration {
                 pull_request::model::pull_request_url(app, workspace).is_some()
             }
             CommandId::StartReview => app.inventory.workspace(workspace).is_some(),
-            _ => workbench::commands::can_run(app, command),
+            _ => false,
         }
     }
 
     fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
-        workbench::commands::run(app, command);
+        workbench::commands::run(app, command, tx);
         file_hooks::run_command(app, command);
         chat_tabs::run_command(app, command);
         chat::run_command(app, chats::focused(app), command, tx);
@@ -162,7 +169,9 @@ impl Screen for Registration {
             CommandId::StartReview => {
                 pull_request::update(app, pull_request::Msg::Review(workspace));
             }
-            _ => workbench::commands::run(app, command),
+            // The workbench answered above. Asking it twice undid every
+            // toggle it has.
+            _ => {}
         }
     }
 
@@ -175,7 +184,7 @@ impl Screen for Registration {
         let alerts = alerts::on_tick(app);
         let pull_request = pull_request::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);
-        let panels = panels::on_tick(app);
+        let panels = panels::sync(app);
         chat || alerts || pull_request || terminal || panels
     }
 }

@@ -106,7 +106,7 @@ impl FakeDaemon {
                 None => Arc::new(self.clone()),
             },
             DaemonId::Local if inner.book.has_peers() => {
-                pinned(self.clone(), strings::connection::THIS_MACHINE.to_owned())
+                pinned(self.clone(), strings::connection::THIS_COMPUTER.to_owned())
             }
             DaemonId::Local | DaemonId::EnvPinned(_) => Arc::new(self.clone()),
         }

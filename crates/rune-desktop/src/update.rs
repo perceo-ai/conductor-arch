@@ -125,6 +125,7 @@ fn switch_machine(state: &mut AppState, daemon: DaemonId) {
 /// different ones, so nothing on show survives, and answers still in flight
 /// are dropped by the new epoch.
 fn machine_changed(state: &mut AppState, daemon: DaemonId, label: String) {
+    let leaving = state.daemon.identity();
     if !state.daemon.adopt(daemon, label) {
         return;
     }
@@ -132,8 +133,12 @@ fn machine_changed(state: &mut AppState, daemon: DaemonId, label: String) {
     state.sync = InventorySync::default();
     // Unsent messages are kept per machine and outlive the switch.
     let drafts = state.screens.workspace.composer.take_drafts();
+    // So are unsaved edits to files.
+    let edits = state.screens.workspace.file_tab.park(leaving);
     state.screens = Screens::default();
     state.screens.workspace.composer.put_drafts(drafts);
+    let arriving = state.daemon.identity();
+    state.screens.workspace.file_tab.unpark(edits, &arriving);
     state.nav = Nav::default();
     state.connection = Connection::Connecting;
     state.shell.notice = None;

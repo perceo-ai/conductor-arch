@@ -1,7 +1,6 @@
 //! Words the workspace's smaller panels share: their names, and what each
 //! says while it reads, when a read fails, and on its buttons.
 
-pub const TABS: &str = "Workspace panels";
 pub const SUMMARY: &str = "Summary";
 pub const TODOS: &str = "Todos";
 pub const CHECKPOINTS: &str = "Checkpoints";

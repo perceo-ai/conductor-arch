@@ -1,6 +1,8 @@
 //! The strip, the Checks panel and the review button, driven through the
 //! harness against the fake daemon.
 
+mod parity;
+
 use std::sync::{Arc, Mutex};
 
 use archductor_core::archcar::protocol::{
@@ -137,8 +139,14 @@ impl Bench {
             })
     }
 
+    /// The workspace with the Checks panel in front: it shares a tab group
+    /// with Changes, which is the one on show at first.
     fn open(&self) -> Harness {
-        self.builder().start()
+        let mut harness = self.builder().start();
+        if harness.has("tab-checks") {
+            harness.click("tab-checks");
+        }
+        harness
     }
 
     /// Open with the Checks panel on show: it shares its group with other

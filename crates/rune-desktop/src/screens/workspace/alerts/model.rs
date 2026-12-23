@@ -10,10 +10,10 @@ use crate::state::{AppState, Route};
 /// as the chat of the Archductor on show.
 #[must_use]
 pub fn on_screen(app: &AppState, thread_id: i64) -> bool {
-    // A file open over the chat will count as not on screen once the chat
-    // and the file tab share a panel. Today nothing covers a chat.
     match app.nav.current() {
-        Route::Workspace { .. } => chats::on_screen(app).contains(&thread_id),
+        // A chat behind an open file or diff is not on screen: what it
+        // finishes there is news.
+        Route::Workspace { .. } => chats::in_front(app).contains(&thread_id),
         Route::Archductor { id } => archductor_chat(app, *id) == Some(thread_id),
         _ => false,
     }

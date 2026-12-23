@@ -2,8 +2,10 @@ use std::collections::BTreeMap;
 
 use rune::TextEdit;
 
+use archductor_core::archcar::protocol::WorkspaceChangeScope;
+
 use super::super::Fetch;
-use super::seams::DiffText;
+use crate::daemon::DaemonId;
 use crate::domain::language::{Language, Preview};
 use crate::domain::workspace_file::{FileComment, FileRefusal, READ_ONLY_FROM_BYTES};
 
@@ -124,11 +126,13 @@ pub struct OpenFile {
     pub mode: Mode,
     pub editor: Editor,
     pub comments: Comments,
-    pub diff: DiffText,
+    /// The changes Diff shows: every change, the uncommitted ones, or one
+    /// commit's. A file opened from the Changes list takes the list's.
+    pub scope: WorkspaceChangeScope,
 }
 
 impl OpenFile {
-    fn new(path: &str, draft: Option<Draft>) -> Self {
+    fn new(path: &str, scope: WorkspaceChangeScope, draft: Option<Draft>) -> Self {
         Self {
             path: path.to_owned(),
             language: Language::of(path),
@@ -138,7 +142,7 @@ impl OpenFile {
                 ..Editor::default()
             },
             comments: Comments::default(),
-            diff: DiffText::default(),
+            scope,
         }
     }
 
@@ -178,10 +182,10 @@ pub struct FileTab {
 impl FileTab {
     /// Put `path` in the tab. The file that was there keeps its unsaved
     /// edit, set aside under its own path.
-    pub(super) fn open(&mut self, path: &str) {
+    pub(super) fn open(&mut self, path: &str, scope: WorkspaceChangeScope) {
         self.close();
         let draft = self.drafts.remove(path);
-        self.open = Some(OpenFile::new(path, draft));
+        self.open = Some(OpenFile::new(path, scope, draft));
     }
 
     pub(super) fn close(&mut self) {
@@ -205,9 +209,47 @@ impl FileTab {
 pub struct State {
     tabs: BTreeMap<String, FileTab>,
     blank: FileTab,
+    /// Unsaved edits made on machines the app is not connected to now, by
+    /// machine, then workspace, then path.
+    away: Away,
 }
 
+type Away = BTreeMap<DaemonId, BTreeMap<String, BTreeMap<String, Draft>>>;
+
+/// Every unsaved edit, on its way across a switch of machine.
+#[derive(Default)]
+pub struct Parked(Away);
+
 impl State {
+    /// Set every unsaved edit aside under `leaving`, the machine it was
+    /// made on, and hand them all over. A switch of machine starts every
+    /// screen over; an edit nobody saved outlives it, as an unsent message
+    /// does.
+    pub fn park(&mut self, leaving: DaemonId) -> Parked {
+        let mut away = std::mem::take(&mut self.away);
+        let mut here = BTreeMap::new();
+        for (workspace, mut tab) in std::mem::take(&mut self.tabs) {
+            tab.close();
+            if !tab.drafts.is_empty() {
+                here.insert(workspace, tab.drafts);
+            }
+        }
+        if !here.is_empty() {
+            away.insert(leaving, here);
+        }
+        Parked(away)
+    }
+
+    /// Take the edits back on `arriving`: those made there return to their
+    /// workspaces, to come back when their file is next opened.
+    pub fn unpark(&mut self, parked: Parked, arriving: &DaemonId) {
+        let Parked(mut away) = parked;
+        for (workspace, drafts) in away.remove(arriving).unwrap_or_default() {
+            self.tabs.entry(workspace).or_default().drafts = drafts;
+        }
+        self.away = away;
+    }
+
     #[must_use]
     pub fn tab(&self, workspace: &str) -> &FileTab {
         self.tabs.get(workspace).unwrap_or(&self.blank)
@@ -235,6 +277,8 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use archductor_core::archcar::protocol::WorkspaceChangeScope;
+
     use super::{Editor, FileTab, Mode, TextLoad};
 
     fn edit(tab: &mut FileTab, text: &str) {
@@ -246,13 +290,13 @@ mod tests {
     #[test]
     fn an_unsaved_edit_is_set_aside_and_comes_back() {
         let mut tab = FileTab::default();
-        tab.open("a.rs");
+        tab.open("a.rs", WorkspaceChangeScope::All);
         tab.open.as_mut().unwrap().editor.loaded("one\n".to_owned());
         edit(&mut tab, "one\ntwo\n");
 
-        tab.open("b.rs");
+        tab.open("b.rs", WorkspaceChangeScope::All);
         assert!(tab.has_draft("a.rs"));
-        tab.open("a.rs");
+        tab.open("a.rs", WorkspaceChangeScope::All);
         assert!(!tab.has_draft("a.rs"), "the edit moved back into the tab");
         let file = tab.open.as_mut().unwrap();
         assert!(file.has_unsaved(), "even before its text has loaded again");
@@ -265,7 +309,7 @@ mod tests {
     #[test]
     fn a_clean_file_leaves_nothing_behind() {
         let mut tab = FileTab::default();
-        tab.open("a.rs");
+        tab.open("a.rs", WorkspaceChangeScope::All);
         tab.open.as_mut().unwrap().editor.loaded("one\n".to_owned());
         tab.close();
         assert!(!tab.has_draft("a.rs"));
@@ -275,24 +319,24 @@ mod tests {
     #[test]
     fn an_edit_set_aside_before_its_text_loaded_is_kept() {
         let mut tab = FileTab::default();
-        tab.open("a.rs");
+        tab.open("a.rs", WorkspaceChangeScope::All);
         tab.open.as_mut().unwrap().editor.loaded("one\n".to_owned());
         edit(&mut tab, "mine\n");
-        tab.open("b.rs");
-        tab.open("a.rs");
+        tab.open("b.rs", WorkspaceChangeScope::All);
+        tab.open("a.rs", WorkspaceChangeScope::All);
         // Closed again while still in Diff: the text was never re-read.
-        tab.open("b.rs");
+        tab.open("b.rs", WorkspaceChangeScope::All);
         assert!(tab.has_draft("a.rs"));
     }
 
     #[test]
     fn a_file_that_changed_while_its_edit_was_away_is_a_conflict() {
         let mut tab = FileTab::default();
-        tab.open("a.rs");
+        tab.open("a.rs", WorkspaceChangeScope::All);
         tab.open.as_mut().unwrap().editor.loaded("one\n".to_owned());
         edit(&mut tab, "mine\n");
         tab.close();
-        tab.open("a.rs");
+        tab.open("a.rs", WorkspaceChangeScope::All);
         let editor = &mut tab.open.as_mut().unwrap().editor;
         editor.loaded("theirs\n".to_owned());
         assert_eq!(editor.buffer.text, "mine\n");
@@ -302,11 +346,11 @@ mod tests {
     #[test]
     fn an_edit_the_file_caught_up_with_is_no_longer_unsaved() {
         let mut tab = FileTab::default();
-        tab.open("a.rs");
+        tab.open("a.rs", WorkspaceChangeScope::All);
         tab.open.as_mut().unwrap().editor.loaded("one\n".to_owned());
         edit(&mut tab, "two\n");
         tab.close();
-        tab.open("a.rs");
+        tab.open("a.rs", WorkspaceChangeScope::All);
         let editor = &mut tab.open.as_mut().unwrap().editor;
         editor.loaded("two\n".to_owned());
         assert!(!editor.dirty);
@@ -327,12 +371,12 @@ mod tests {
     #[test]
     fn only_markdown_has_a_preview() {
         let mut tab = FileTab::default();
-        tab.open("README.md");
+        tab.open("README.md", WorkspaceChangeScope::All);
         assert_eq!(
             tab.open.as_ref().unwrap().modes(),
             [Mode::Diff, Mode::Edit, Mode::Preview]
         );
-        tab.open("main.rs");
+        tab.open("main.rs", WorkspaceChangeScope::All);
         assert_eq!(tab.open.as_ref().unwrap().modes(), [Mode::Diff, Mode::Edit]);
     }
 }

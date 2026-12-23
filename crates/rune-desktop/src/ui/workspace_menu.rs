@@ -1,5 +1,7 @@
-//! What a person can do to a workspace from any list that shows one: open
-//! it, pin it, rename it, archive or restore it, delete it.
+//! What a person can do to a workspace from a page that lists one: the
+//! same entries, in the same order, as its row in the sidebar offers. The
+//! splits, the duplicate, the ways out of the app, the other machines and
+//! "More actions…" are the sidebar's own entries.
 //!
 //! One set of entries, offered two ways so nothing needs a right-click:
 //! [`context`] on the row (also the Menu key and Shift+F10), and
@@ -17,6 +19,7 @@ use super::{Ui, icon_button, icons};
 use crate::daemon::DaemonError;
 use crate::domain::Lifecycle;
 use crate::domain::text::workspace_title;
+use crate::shell::sidebar::menus as sidebar;
 use crate::state::{AppState, Route};
 use crate::strings::workspaces as copy;
 use crate::update::{Msg, update};
@@ -40,10 +43,12 @@ pub fn entries(app: &AppState, name: &str) -> Vec<Entry> {
     let lifecycle = if facts.lifecycle == Lifecycle::Archived {
         Item::new("restore", copy::RESTORE, act(restore)).icon(&icons::HISTORY)
     } else {
-        Item::new("archive", copy::ARCHIVE, act(ask_archive))
+        Item::new("archive", copy::ARCHIVE_ITEM, act(ask_archive))
     };
-    vec![
-        Item::new("open", copy::OPEN, act(open)).into(),
+    let mut entries: Vec<Entry> = vec![Item::new("open", copy::OPEN, act(open)).into()];
+    entries.extend(sidebar::splits(name));
+    entries.extend([
+        Entry::Separator,
         Item::new(
             "pin",
             if pinned { copy::UNPIN } else { copy::PIN },
@@ -53,12 +58,18 @@ pub fn entries(app: &AppState, name: &str) -> Vec<Entry> {
         Item::new("rename", copy::RENAME, act(ask_rename))
             .icon(&icons::PENCIL)
             .into(),
+    ]);
+    entries.extend(sidebar::places(app, name));
+    entries.extend([
         Entry::Separator,
         lifecycle.into(),
-        Item::new("delete", copy::DELETE, act(ask_delete))
+        Item::new("delete", copy::DELETE_ITEM, act(ask_delete))
             .destructive()
             .into(),
-    ]
+        Entry::Separator,
+        sidebar::more_actions(name),
+    ]);
+    entries
 }
 
 /// Give `row` the workspace menu on right-click, the Menu key and

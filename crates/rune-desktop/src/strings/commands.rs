@@ -84,6 +84,9 @@ pub const MERGE_ACTION: &str = "Merge";
 pub const PUSH_DETAIL: &str = "This sends the branch's commits to the remote repository.";
 pub const PUSH_ACTION: &str = "Push";
 
+pub const PULL_REQUEST_LINK_COPIED: &str = "Pull request link copied";
+pub const WORKSPACE_PATH_COPIED: &str = "Workspace path copied";
+
 pub const ARCHIVE_FAILED: &str = "The workspace could not be archived";
 pub const PUSH_FAILED: &str = "The branch could not be pushed";
 pub const CREATE_FAILED: &str = "The pull request could not be created";

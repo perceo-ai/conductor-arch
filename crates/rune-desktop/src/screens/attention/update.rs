@@ -121,10 +121,11 @@ fn open(app: &mut AppState, index: usize) {
     shell::update(app, shell::Msg::Navigate(Route::Workspace { name }));
 }
 
-/// SEAM (WP-07 panes, WP-12 chat tabs): make `chat` the one `workspace`
-/// shows. Until those packages land there is no "select this chat" message,
-/// so this records it as the workspace's last chat, which is what the
-/// workspace screen restores when it opens. Swap the body for their message.
+/// Make `chat` the one `workspace` shows when it opens. The workspace's
+/// chats are read only once it is on screen, so `workspace::Msg::SelectChat`
+/// would not know this chat yet and would ignore it. Remembering it as the
+/// workspace's last chat is what the workspace screen restores from, and it
+/// checks the chat still exists when it does.
 fn show_chat(app: &mut AppState, workspace: WorkspaceId, chat: ChatId) {
     let daemon = app.daemon.identity();
     app.prefs.view_mut(&daemon).last_chats.insert(workspace, chat);

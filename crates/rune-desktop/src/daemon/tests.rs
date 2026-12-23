@@ -101,7 +101,7 @@ fn a_reply_on_the_same_machine_still_lands() {
             state,
             Msg::MachineChanged {
                 daemon: DaemonId::Local,
-                label: strings::connection::THIS_MACHINE.into(),
+                label: strings::connection::THIS_COMPUTER.into(),
             },
         );
     });

@@ -1,8 +1,10 @@
 use rune::{El, col, el, icon, row};
 
 use super::state::{Mode, OpenFile};
-use super::{Msg, comments, editor, preview, seams, update};
+use super::super::diff_viewer;
+use super::{Msg, comments, editor, preview, update};
 use crate::state::AppState;
+use crate::strings::changes as changes_copy;
 use crate::strings::files as copy;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Segments, Ui, icons};
@@ -28,7 +30,7 @@ pub fn is_open(app: &AppState, workspace: &str) -> bool {
     app.screens.workspace.file_tab.tab(workspace).open.is_some()
 }
 
-pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
+pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
     let tab = app.screens.workspace.file_tab.tab(workspace);
     let Some(file) = &tab.open else {
         return ui::empty_state(
@@ -49,7 +51,7 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
                     .w_full()
                     .grow(1.0)
                     .min_h(0.0)
-                    .child(seams::diff_view(ui, &file.diff)),
+                    .child(diff_viewer::body(app, ui, workspace)),
             )
             .child(hairline(ui))
             .child(comments::view(ui, workspace, &file.comments)),
@@ -131,6 +133,15 @@ fn header(ui: &Ui, workspace: &str, file: &OpenFile) -> El {
                 .min_w(0.0)
                 .key("file-path"),
         );
+    // Which changes Diff is showing: all of them, or the list's scope.
+    let header = if file.mode == Mode::Diff {
+        header.child(
+            ui::label(&changes_copy::scope(&file.scope), typography::SMALL, theme.text.label)
+                .key("file-scope"),
+        )
+    } else {
+        header
+    };
     let header = if file.has_unsaved() {
         header.child(
             el().w(size::DOT)

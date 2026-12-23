@@ -9,6 +9,7 @@ mod copy_style;
 mod daemon_uses_core;
 mod icons_listed;
 mod no_raw_literals;
+mod old_names;
 mod parity_checklist;
 mod screens_have_tests;
 mod support;
