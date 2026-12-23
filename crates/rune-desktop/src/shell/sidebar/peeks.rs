@@ -98,7 +98,13 @@ pub fn machine(app: &AppState, ui: &Ui) -> El {
         .machines
         .iter()
         .find(|machine| current == DaemonId::Saved(machine.id.clone()));
-    let connection = saved.map_or(copy::ON_THIS_COMPUTER, |machine| machine.address.as_str());
+    // A saved machine missing from an unreadable list is still remote: say
+    // the address is unknown rather than claim this computer.
+    let connection = match saved {
+        Some(machine) => machine.address.as_str(),
+        None if current.is_local() => copy::ON_THIS_COMPUTER,
+        None => copy::CONNECTION_UNKNOWN,
+    };
     let place = if app.daemon.is_remote() {
         copy::REMOTE_MACHINE
     } else {
@@ -140,3 +146,6 @@ fn fact(ui: &Ui, name: &str, value: &str) -> El {
         .child(label(name, typography::CAPTION, theme.text.faint))
         .child(label(value, typography::SMALL, theme.text.body).wrap())
 }
+
+#[cfg(test)]
+mod tests;

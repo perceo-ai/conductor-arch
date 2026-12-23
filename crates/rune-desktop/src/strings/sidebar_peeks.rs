@@ -12,6 +12,7 @@ pub const MACHINE_PINNED: &str =
 pub const MACHINE_DETAILS: &str = "Machine details";
 pub const CONNECTION: &str = "Connection";
 pub const ON_THIS_COMPUTER: &str = "Archductor's background service on this computer";
+pub const CONNECTION_UNKNOWN: &str = "Address unknown";
 pub const PLACE: &str = "Where";
 pub const THIS_COMPUTER: &str = "This computer";
 pub const REMOTE_MACHINE: &str = "Another machine";

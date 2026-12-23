@@ -26,7 +26,8 @@ pub enum Handoff {
     /// The new-workspace dialog, for this repository.
     NewWorkspace { repository: String },
     /// The workspace-actions dialog: branches, linked folders, default agent.
-    WorkspaceActions { workspace: String },
+    /// `opener` is the key that asked, which gets focus back.
+    WorkspaceActions { workspace: String, opener: String },
     /// The new-Archductor dialog.
     NewArchductor,
     /// The target editor of this Archductor.
@@ -53,8 +54,7 @@ pub fn open(app: &mut AppState, handoff: Handoff) {
             let opener = repository::new_workspace_key(&repository);
             dialogs::open(app, Dialog::NewWorkspace { repository }, Some(&opener));
         }
-        Handoff::WorkspaceActions { workspace } => {
-            let opener = ask::workspace_key(&workspace);
+        Handoff::WorkspaceActions { workspace, opener } => {
             dialogs::open(app, Dialog::WorkspaceActions { workspace }, Some(&opener));
         }
         Handoff::NewArchductor => archductor::update(
