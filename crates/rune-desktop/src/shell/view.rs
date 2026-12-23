@@ -47,6 +47,9 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     palette::view(app, &mut ui);
     shortcuts::view(app, &mut ui);
     confirm::view(app, &mut ui);
+    // The one place menus, dialogs and toasts are drawn. Exactly one call:
+    // none and they never appear, two and each is drawn twice.
+    ui::overlay::host(app, &mut ui);
     commands::attach(rune_kit::root(frame, ui.overlays)).on_window_focus(
         |app: &mut AppState, focused: bool, _: &mut Tx| os::window::focus_changed(app, focused),
     )
