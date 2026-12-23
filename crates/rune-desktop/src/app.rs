@@ -84,6 +84,9 @@ const SCENES: &[Scene] = &[
     ("gallery", |state| {
         update(state, Msg::Navigate(Route::Gallery));
     }),
+    ("host-setup", |state| {
+        update(state, Msg::Navigate(Route::HostSetup));
+    }),
     ("filtered", |state| {
         state.shell.filter = rune::TextEdit::new("pay");
     }),

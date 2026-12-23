@@ -138,6 +138,10 @@ impl Transport for LiveTransport {
         }
     }
 
+    fn machines(&self) -> Result<Vec<machines::Machine>, DaemonError> {
+        machines::list(&self.paths).map(|machines| machines.saved)
+    }
+
     fn pinned(&self, daemon: &DaemonId) -> Result<Arc<dyn Transport>, DaemonError> {
         let wire = Self::new(self.paths.clone(), Target::Fixed(daemon.clone()));
         wire.client()?;

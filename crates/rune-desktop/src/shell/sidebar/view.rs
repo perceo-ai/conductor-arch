@@ -6,8 +6,9 @@ use rune::{El, Tx};
 use rune_kit::TextInput;
 use rune_kit::shell::{Sidebar, SidebarHeader, SidebarSection};
 
-use super::model::{Empty, RepositoryGroup, SidebarInput, SidebarModel};
-use super::rows;
+use super::handoff::{self, Handoff};
+use super::model::{Empty, SidebarInput, SidebarModel};
+use super::{machine, repository, rows};
 use crate::state::{AppState, Connection, Route};
 use crate::strings::{self, sidebar as copy};
 use crate::theme::typography;
@@ -17,7 +18,7 @@ use crate::update::{Msg, send, update};
 /// The key of the Archductors section, as saved in `collapsed_sections`.
 const ARCHDUCTORS_KEY: &str = "archductors";
 
-pub fn view(app: &AppState, ui: &Ui) -> El {
+pub fn view(app: &AppState, ui: &mut Ui) -> El {
     let remembered = app.prefs.view(&app.daemon.identity());
     let model = SidebarModel::build(SidebarInput {
         inventory: &app.inventory,
@@ -29,6 +30,7 @@ pub fn view(app: &AppState, ui: &Ui) -> El {
     let route = app.nav.current();
     let sidebar = Sidebar::new()
         .label(copy::LABEL)
+        .header(machine::view(app, ui))
         .header(rows::page(
             ui,
             route,
@@ -54,6 +56,12 @@ pub fn view(app: &AppState, ui: &Ui) -> El {
         .section(archductors(&model, collapsed, ui))
         .child(
             SidebarHeader::new(copy::WORKSPACES)
+                .action(add(
+                    ui,
+                    copy::ADD_REPOSITORY,
+                    "add-repository",
+                    Handoff::AddRepository,
+                ))
                 .build(&ui.kit)
                 .key("workspaces-heading"),
         );
@@ -62,7 +70,7 @@ pub fn view(app: &AppState, ui: &Ui) -> El {
         None => sidebar,
     };
     let sidebar = model.groups.iter().fold(sidebar, |sidebar, group| {
-        sidebar.section(repository(group, collapsed, ui))
+        sidebar.child(repository::section(app, ui, group, collapsed))
     });
     let sidebar = match notice(app) {
         Some(text) => sidebar.footer(
@@ -133,20 +141,20 @@ fn archductors(model: &SidebarModel, collapsed: &BTreeSet<String>, ui: &Ui) -> S
         collapsed,
         rows,
     )
+    .action(add(
+        ui,
+        copy::NEW_ARCHDUCTOR,
+        "new-archductor",
+        Handoff::NewArchductor,
+    ))
 }
 
-fn repository(group: &RepositoryGroup, collapsed: &BTreeSet<String>, ui: &Ui) -> SidebarSection {
-    section(
-        format!("repository-{}", group.name),
-        &group.name,
-        group.rows.len(),
-        collapsed,
-        group
-            .rows
-            .iter()
-            .map(|row| rows::workspace(ui, row))
-            .collect(),
-    )
+/// The small "+" at the end of a heading.
+fn add(ui: &Ui, label: &str, key: &'static str, opens: Handoff) -> El {
+    ui::icon_button(&icons::PLUS, label)
+        .on_press(handoff::ask(opens))
+        .build(&ui.kit)
+        .key(key)
 }
 
 /// A titled, countable, foldable group of rows.
@@ -194,3 +202,6 @@ fn notice(app: &AppState) -> Option<String> {
         Connection::Connecting | Connection::Connected => app.shell.notice.clone(),
     }
 }
+
+#[cfg(test)]
+mod tests;

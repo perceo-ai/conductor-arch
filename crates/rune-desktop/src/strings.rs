@@ -17,8 +17,10 @@ pub mod commands;
 pub mod connection;
 pub mod dashboard;
 pub mod dialog;
+pub mod dialogs;
 pub mod gallery;
 pub mod history;
+pub mod host_setup;
 pub mod machines;
 pub mod os;
 pub mod palette;
@@ -29,10 +31,13 @@ pub mod settings;
 pub mod shell;
 pub mod shortcuts;
 pub mod sidebar;
+pub mod sidebar_menus;
+pub mod sidebar_peeks;
 pub mod terminal;
 pub mod time;
 pub mod toast;
 pub mod window;
+pub mod workbench;
 pub mod workspace;
 pub mod workspaces;
 
@@ -43,3 +48,4 @@ pub const APP_NAME: &str = "Archductor";
 #[must_use]
 pub fn count(n: usize, singular: &str, plural: &str) -> String {
     format!("{n} {}", if n == 1 { singular } else { plural })
+}

@@ -324,6 +324,38 @@ the Electron or daemon side is still to do. Add what you find while porting.
 | 35 | Two exported functions named `workspaceFilePath` that convert in opposite directions. | `desktop/src/lib/externalLinks.ts`, `desktop/src/lib/openWith.ts` | Two names. | Rune: `os::links::workspace_file` (link to relative path) and `os::open::absolute_path` (relative path to absolute). |
 | 36 | Editor names live in the renderer and their commands in the main process; a missing editor fails as "Open in VS Code failed: spawn code ENOENT". | `desktop/src/lib/workspaceOpenApps.ts`, `desktop/electron/main.ts` | One typed table; errors that say what to do. | Rune: `os::editors`. On macOS an editor installed without its launcher is started through its app bundle. |
 
+## Sidebar (WP-06)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 37 | The sidebar is one 793-line component holding the list, every row menu and the state of every dialog they open. | `desktop/src/components/Sidebar.tsx` | One file per part. | Rune: `shell/sidebar/` — `model` (what is listed), `rows`, `repository`, `machine`, `menus`, `peeks`, `ask` (questions), `update` (requests). |
+| 38 | A repository row folds on a click but has no role and no keyboard action; its menu is right-click only. | `desktop/src/components/Sidebar.tsx` | A button role, and a way in from the keyboard. | Rune: the heading is a button that says expanded or collapsed; two buttons on it are Tab stops (new workspace, and the repository menu, which can also fold the group). |
+| 39 | Menu items put an ellipsis on some actions that act at once and leave it off some that open a dialog. | Sidebar and workspace menus | Ellipsis only when the item opens a dialog. | Rune: `strings/sidebar_menus.rs` states the rule and follows it. |
+| 40 | The switcher says "Pinned by ARCHDUCTOR_ARCHCAR_REMOTE" when the app was started for one machine. | `desktop/src/components/ClientSwitcher.tsx` | Say what it means for the person. | Rune: "Archductor was started for this machine only, so it can't switch to another". |
+| 41 | The sidebar's resize grip cannot be a Tab stop: rune-kit draws it 6 points wide, which fails the 24-point target audit once it is focusable. The width is pointer-only. | rune-kit `SplitView` grip | A wider hit area for the grip in rune-kit, then `grip_tab_stop(true)` with the theme's resize steps. | Open. |
+| 42 | Workspace actions (rename, duplicate, archive, delete) are wanted wherever workspaces are listed, not only in the sidebar. | Rune pages that list workspaces (WP-21) | One set of menu entries. | Rune: `shell::sidebar::menus` is public for this; moving it under `ui` or `commands` is for whoever needs it second. |
+
+## Host setup (WP-27)
+
+Row numbers here may collide with rows other packages add in parallel; renumber at merge.
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 37 | "Agents are mid-turn" is a refusal like any other, told apart only by its wording. Electron branched on `feedback().includes("mid-turn")`. | `ApplyUpdate` in `crates/core/src/archcar/server.rs`; `desktop/src/store/daemonUpdate.ts` | A typed refusal: `UpdateRefused { reason: AgentsBusy { workspaces } }`. | Open in core. Rune reads the wording in one function, `host_setup::daemon_update::adapter::classify`, with a test; nothing else looks at the text. |
+| 38 | The pairing payload (`v`, `label`, `token`, `address`) is defined in the desktop app, and again in the phone app that reads it. | `desktop/electron/pairing.ts` | One struct in core, used by the desktop app, the CLI (`archductor remote pair`) and the phone app's reader. | Open. Rune: `host_setup::pairing::code::Payload`, the only writer. |
+| 39 | The access token was a plain string in renderer state, shown in a text field and written to the debug log by any code that logged the response. | `desktop/src/components/settings/PairPhoneCard.tsx` | A type that cannot be printed. | Rune: `host_setup::secret::Secret`. No `Display`, `Clone` or serde; `Debug` prints a placeholder. The token is never drawn as text: it leaves only to the clipboard (marked secret, cleared after a minute) and into the pairing code. There is no "show token" control. A test searches every tree, dump, debug print and log line for it. |
+| 40 | The service manager is a free string (`launchd`, `systemd`, `scheduled-task`, `unsupported`) and Electron printed it raw: "launchd: running". | `ServiceStatus.manager` in `crates/core/src/service.rs` | Send the enum core already has (`ServiceManager`). | Open in core. Rune decodes it once, in `host_setup::service`, and shows words. |
+| 41 | The listen address was parsed in three places with three rules ("Port or host:port…"), and pairing re-parsed it by splitting on the last colon. | `BackgroundServiceCard.tsx`, `pairingReadiness.ts`, `electron/pairing.ts` | Parse once into a type. | Rune: `host_setup::listen::{ListenChoice, ListenAddress}`. The daemon still takes and returns a string; a typed field in `InstallService` and `ServiceStatus` would finish it. |
+| 42 | Install links for missing tools were looked up by the row's display name. | `desktop/src/components/SetupReadiness.tsx` | The daemon sends a stable `kind` (and the link) with each row. | Open in core. Rune: one adapter, `host_setup::readiness::links`. |
+| 43 | Usage `status` and `severity`, sync action `kind` and the setup row `action` are strings with a fixed set of values. | `provider_usage.rs`, `skill_sync.rs`, `doctor.rs` | Enums on the wire. | Open in core. Rune decodes each at the boundary into an enum with an `Unknown` case. |
+| 44 | An empty list in `SyncSelection` means "everything", so "none of the skills, one MCP server" cannot be said. Electron sent the empty list and synced every skill. | `crates/core/src/skill_sync.rs` | `Option<Vec<String>>`, or an explicit `All`/`Only` enum. | Open in core. Rune sends a list holding one empty name to match nothing. |
+| 45 | Four cards each carried their own busy flag, feedback string and error string. | `BackgroundServiceCard`, `DaemonUpdateCard`, `PairPhoneCard`, `McpRegistrationCard` | One component. | Rune: `ui::AsyncRow` for every action, `host_setup::fetched::Fetched` for every read, `host_setup::card::Card` for the frame. |
+| 46 | Removing the service, replacing the token, removing a registration and "Update anyway" happened on one click. | the same cards | Ask first. | Rune: each goes through `overlay::ask`, with Cancel focused. |
+| 47 | The pairing window was an unthemed, unfocusable frameless window with no way to close it from the keyboard. | `desktop/electron/pairing.ts` | A real window. | Rune: a shared Rune window in the app's theme, focus on its Close button, closed by Escape. The code is always drawn dark on light so a scanner reads it in dark mode. |
+| 48 | Each card had its own words for the same states ("OK", "Active", "Installed", "Healthy") and its own refresh verb ("Refresh", "Recheck", "Reload"). | host setup cards | One vocabulary. | Rune: the status words in `strings/host_setup.rs`, one `Refresh`. |
+| 49 | Rune has no call for this computer's name or its network addresses. | `host_setup::pairing::reach` | A Rune API, or a core helper shared with the CLI. | Rune app: runs `hostname`, and reads the routing table through unsent UDP sockets. |
+
+
 ## Attention and Achievements (found in WP-22)
 
 | # | Problem | Where | Proposed fix | Status |
@@ -358,3 +390,12 @@ the Electron or daemon side is still to do. Add what you find while porting.
 | 49 | Nothing announces that a check or run script finished, or that GitHub changed a pull request, so every client polls: the summary every 10 or 60 seconds and GitHub every 60. | `ArchcarEvent` | Events for a script finishing and for a pull request refresh that found a change. | Open. Rune polls only the workspace on screen, pauses the summary read while the window is away, and keeps the cadence in `domain::pull_request::cadence`. |
 | 50 | The strip's buttons read as if they ran git ("Merge", "Push") but only send a prompt to the agent; "PR" and "pull request" were mixed, and states were labelled "Clean", "…" and "local". | `WorkspacePrBar.tsx` | Say what the button does. | Rune: every tooltip starts "Asks the agent in chat"; the copy is in `strings::pull_request`. Electron unchanged. |
 
+## Repository and workspace dialogs (WP-20)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 51 | Nothing reports whether the daemon can reach Linear. Electron showed "Needs key" from a renderer-side guess; a create from a Linear issue is the first time anyone finds out. | `ArchcarRequest`; `NewWorkspaceDialog.tsx` | A daemon request that says whether Linear (and GitHub) are set up on that machine. | Open. Rune says "Not checked" for Linear instead of guessing, and shows the daemon's refusal inline. |
+| 52 | An agent's support level is a free string (`full`, `partial`, `basic`, `none`) that every client compares by hand. | `AgentProviderSummary::tier` in `protocol.rs` | An enum in core. | Open. Rune reads it in one place, `screens::dialogs::agents`. |
+| 53 | Background tasks accept only `codex` and `claude`, checked by name in core, while the agent list marks others as managed. Electron hard-coded the same two names and took extra agents as a comma-separated string. | `start_background_task` in `crates/core/src/background_tasks.rs`; `NewBackgroundTaskDialog.tsx` | Core decides from the registry (`managed`), or the agent list carries a `background` flag. | Open. Rune offers every managed agent from the daemon's list and shows the daemon's refusal inline for one it turns down. |
+| 54 | The workspace summary does not carry the workspace's default agent, so a dialog cannot show the current choice before changing it. | `ArchcarWorkspaceSummary` | Add `default_agent_provider`. | Open. Rune's picker starts with nothing chosen. |
+| 55 | Archive and delete ran on one click from the workspace dialog, while the sidebar menu asked first. "Delete (remove worktree)" exposed the daemon's flag as a label. | `WorkspaceActionsDialog.tsx` | Ask every time; say what is lost. | Rune: `workspace_actions::Action::confirmation`. Deleting a branch asks too. |

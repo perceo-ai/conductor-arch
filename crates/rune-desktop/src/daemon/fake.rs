@@ -23,6 +23,7 @@ use archductor_core::archductors::Archductor;
 use super::directory::Directory;
 use super::error::DaemonError;
 use super::identity::DaemonId;
+use super::machines::Machine;
 use super::transport::Transport;
 
 mod machines;
@@ -50,6 +51,8 @@ struct Inner {
     delay: Option<Duration>,
     switch_failure: Option<DaemonError>,
     book: machines::Book,
+    machines: Vec<Machine>,
+    machines_failure: Option<DaemonError>,
 }
 
 /// Cheap to clone; clones share one daemon.
@@ -133,6 +136,17 @@ impl FakeDaemon {
         self.lock().switch_failure = failure;
     }
 
+    /// The machines saved on this computer, as the machine switcher lists
+    /// them.
+    pub fn set_machines(&self, machines: Vec<Machine>) {
+        self.lock().machines = machines;
+    }
+
+    /// Make reading the saved machines fail this way, or `None` to recover.
+    pub fn fail_machines(&self, failure: Option<DaemonError>) {
+        self.lock().machines_failure = failure;
+    }
+
     /// Report this as the daemon's own id for itself. A fake reports none,
     /// like a daemon too old to have one, until told otherwise.
     pub fn set_self_id(&self, self_id: Option<&str>) {
@@ -189,6 +203,10 @@ impl FakeDaemon {
             ArchcarRequest::ListArchductors {} => ArchcarResponse::Archductors {
                 archductors: inner.inventory.archductors.clone(),
             },
+            // A daemon with no saved layouts: every workspace screen asks.
+            ArchcarRequest::ListLayoutPresets => ArchcarResponse::LayoutPresets {
+                presets: Vec::new(),
+            },
             other => ArchcarResponse::Error {
                 message: format!("the fake daemon has no answer for {other:?}"),
             },
@@ -229,8 +247,20 @@ impl Transport for FakeDaemon {
     fn label(&self) -> String {
         match self.identity() {
             DaemonId::Local => crate::strings::connection::THIS_MACHINE.to_owned(),
-            DaemonId::Saved(id) => self.saved_label(&id).unwrap_or(id),
+            DaemonId::Saved(id) => self.saved_label(&id).unwrap_or_else(|| {
+                let inner = self.lock();
+                let saved = inner.machines.iter().find(|machine| machine.id == id);
+                saved.map_or_else(|| id.clone(), |machine| machine.label.clone())
+            }),
             DaemonId::EnvPinned(address) => address,
+        }
+    }
+
+    fn machines(&self) -> Result<Vec<Machine>, DaemonError> {
+        let inner = self.lock();
+        match &inner.machines_failure {
+            Some(failure) => Err(failure.clone()),
+            None => Ok(inner.machines.clone()),
         }
     }
 
