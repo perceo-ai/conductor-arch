@@ -253,14 +253,19 @@ fn landed<T>(state: &mut AppState, list: List, result: Result<T, DaemonError>) -
         Err(DaemonError::Superseded) => return None,
         Ok(value) => {
             state.sync.list(list).in_flight = false;
-            state.connection = Connection::Connected;
+            // The workspaces are the list that says whether the daemon is
+            // there, well or badly. A slower list answering after they
+            // failed must not hide that.
+            if list == List::Workspaces {
+                state.connection = Connection::Connected;
+            }
             return Some(value);
         }
         Err(error) => error,
     };
     state.sync.list(list).in_flight = false;
-    // The workspaces are the list that says whether the daemon is there. One
-    // of the others timing out beside it is slowness, not an outage.
+    // One of the other lists timing out beside it is slowness, not an
+    // outage.
     if list == List::Workspaces && error.is_outage() {
         state.connection = Connection::Lost(Some(error.to_string()));
     }
@@ -309,19 +314,50 @@ fn apply_repositories(
     state.inventory.set_repositories(repositories);
     let news = instance.is_some() && instance != state.sync.instance;
     state.sync.instance = instance;
-    // The daemon just said which daemon it is. What is remembered was
-    // checked against the workspaces alone, which catches an id given to
-    // another workspace but not a daemon replaced by one with the same
-    // folders. Check again, and if that emptied the panes, let the screens
-    // see it.
-    if news
-        && state.inventory.has(List::Workspaces)
-        && !state.sync.workspaces.stale
-        && reconcile_prefs(state)
-    {
-        screens::on_inventory(state);
+    // The daemon just said which daemon it is. The workspaces do not wait
+    // for that: what is remembered was checked against them alone, which
+    // catches an id given to another workspace, and panes were put back.
+    if news && state.inventory.has(List::Workspaces) {
+        // Its data was replaced by a daemon with the same ids in the same
+        // folders, and the app reopened a workspace by itself on the
+        // strength of what it remembered: that is not where the person
+        // left off. A workspace they went to themselves stays on show.
+        let reopened =
+            remembered_for_another_daemon(state) && screens::workspace::reopened_unasked(state);
+        if reopened {
+            reconcile_prefs(state);
+            start_over(state);
+        } else if !state.sync.workspaces.stale && reconcile_prefs(state) {
+            screens::on_inventory(state);
+        }
     }
     read_again_if_asked(state, List::Repositories);
+}
+
+/// Whether what is remembered about this connection was remembered about a
+/// daemon other than the one that just named itself.
+fn remembered_for_another_daemon(state: &AppState) -> bool {
+    let remembered = state.prefs.view(&state.daemon.identity()).instance();
+    remembered.is_some_and(|ours| Some(ours) != state.sync.instance.as_deref())
+}
+
+/// Close everything that is open and go back to where the app starts, on
+/// the daemon it is already on. For when what is open was opened from what
+/// was remembered about another daemon. The lists stay: they are this
+/// daemon's own.
+fn start_over(state: &mut AppState) {
+    let daemon = state.daemon.identity();
+    // As on a switch of machine: unsent messages and unsaved edits are the
+    // person's, and are not lost with the screens.
+    let drafts = state.screens.workspace.composer.take_drafts();
+    let edits = state.screens.workspace.file_tab.park(daemon.clone());
+    state.screens = Screens::default();
+    state.screens.workspace.composer.put_drafts(drafts);
+    state.screens.workspace.file_tab.unpark(edits, &daemon);
+    state.nav = Nav::default();
+    screens::on_inventory(state);
+    screens::on_archductors(state);
+    screens::on_enter(state);
 }
 
 fn apply_archductors(state: &mut AppState, result: Result<Vec<Archductor>, DaemonError>) {

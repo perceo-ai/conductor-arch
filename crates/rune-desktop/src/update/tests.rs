@@ -3,7 +3,7 @@
 
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
 
-use super::{Msg, apply_archductors, update};
+use super::{Msg, apply_archductors, apply_workspaces, update};
 use crate::daemon::{DaemonError, DaemonId};
 use crate::state::{Connection, List, Load, Route};
 use crate::testing::{Harness, fixtures};
@@ -262,4 +262,19 @@ fn a_list_that_failed_does_not_make_the_ones_still_out_look_empty() {
     inventory.set_workspaces(Vec::new());
     inventory.set_repositories(Vec::new());
     assert_eq!(*inventory.load(), Load::Failed("too slow".to_owned()));
+}
+
+#[test]
+fn a_slower_list_answering_does_not_hide_that_the_workspaces_failed() {
+    let mut app = Harness::new();
+    app.change(|state| {
+        apply_workspaces(state, Err(DaemonError::TimedOut));
+        apply_archductors(state, Ok(Vec::new()));
+    });
+    assert!(
+        matches!(app.state().connection, Connection::Lost(_)),
+        "only the list that failed can say the daemon is back"
+    );
+    app.change(|state| apply_workspaces(state, Ok(Vec::new())));
+    assert_eq!(app.state().connection, Connection::Connected);
 }

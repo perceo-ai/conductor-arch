@@ -150,6 +150,7 @@ fn read_repository_default(app: &mut AppState) {
         return;
     }
     let asked = repository.clone();
+    let round = workbench.defaults_round;
     app.daemon.clone().run(
         move |transport| layouts::repository_default(transport, &asked),
         move |app, result| {
@@ -157,6 +158,12 @@ fn read_repository_default(app: &mut AppState) {
                 return;
             }
             let workbench = &mut app.screens.workspace.workbench;
+            // Asked before a gap in the daemon's events: another app may
+            // have changed the default since, and the read sent after the
+            // gap is the one to believe.
+            if workbench.defaults_round != round {
+                return;
+            }
             workbench.defaults_asked.remove(&repository);
             // A repository whose settings cannot be read has no default.
             if let Ok(default) = result {
@@ -253,6 +260,10 @@ pub fn set_repository_default(app: &mut AppState) {
 pub fn resync(app: &mut AppState) {
     let workbench = &mut app.screens.workspace.workbench;
     workbench.defaults.clear();
+    // A default still being read was asked for before the gap. Its answer
+    // is not used, and the next visit asks again.
+    workbench.defaults_asked.clear();
+    workbench.defaults_round += 1;
     // A read that missed while the daemon was away need not sit out its wait
     // now that it is back.
     if workbench.catalog == Catalog::Ready || workbench.retry.is_set() {

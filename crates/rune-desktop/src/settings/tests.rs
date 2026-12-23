@@ -9,7 +9,7 @@ use archductor_core::archcar::protocol::ArchcarEvent;
 use super::{DaemonView, PrefsStore};
 use crate::daemon::DaemonId;
 use crate::domain::{ChatId, LayoutPresetId, WorkspaceId};
-use crate::state::AppState;
+use crate::state::{AppState, Route};
 use crate::strings;
 use crate::testing::{FakeDaemon, Harness, fixtures};
 use crate::update::{Msg, flush_prefs, save_prefs};
@@ -286,6 +286,36 @@ fn another_daemon_behind_the_same_connection_starts_clean() {
     let app = app_on(&path, &daemon);
     assert!(local(&app).is_empty());
     assert!(leads_the_sidebar(&app, fixtures::FIRST_WORKSPACE));
+}
+
+#[test]
+fn another_daemon_behind_the_same_connection_does_not_reopen_the_old_panes() {
+    let path = scratch("replaced-panes");
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    daemon.set_self_id(Some("first"));
+    let logs = Route::Workspace {
+        name: "daemon-logs".to_owned(),
+    };
+    let mut app = app_on(&path, &daemon);
+    app.dispatch(Msg::Navigate(logs.clone()));
+    quit(app);
+
+    let app = app_on(&path, &daemon);
+    assert_eq!(
+        *app.state().nav.current(),
+        logs,
+        "the same daemon: back where it was"
+    );
+    quit(app);
+
+    // The workspaces answer before the daemon says which daemon it is, and
+    // this one has the same ids in the same folders. The pane put back on
+    // the strength of that is closed again once it has named itself.
+    daemon.set_self_id(Some("second"));
+    let app = app_on(&path, &daemon);
+    assert_eq!(*app.state().nav.current(), Route::default());
+    assert!(local(&app).panes.workspaces.is_empty());
+    assert!(!app.has("workspace-panes"));
 }
 
 #[test]

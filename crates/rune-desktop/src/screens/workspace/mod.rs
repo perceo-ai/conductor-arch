@@ -56,7 +56,7 @@ pub use open_in::has_menu as has_open_menu;
 use review::is_showing;
 pub use chats::summary as chat_summary;
 pub use state::{ChatSummary, Chats, DropZone, PaneMenu, Restore, State};
-pub use update::{Msg, update};
+pub use update::{Msg, reopened_unasked, update};
 
 /// The key of the pane showing this workspace: what "Focus workspace"
 /// puts the keyboard in.
