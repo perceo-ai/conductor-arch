@@ -6,8 +6,9 @@ use rune_kit::shell::{RowStatus, SidebarRow};
 use super::model::{ArchductorRow, Watch, WorkspaceRow};
 use super::{ask, menus, peeks};
 use crate::domain::WorkspaceDrag;
+use crate::screens::workspace::alerts;
 use crate::state::{AppState, Route};
-use crate::strings::sidebar as copy;
+use crate::strings::{self, sidebar as copy};
 use crate::strings::{sidebar_menus, sidebar_peeks};
 use crate::theme::{size, space, typography};
 use crate::ui::menu::context;
@@ -77,6 +78,12 @@ pub fn archductor(ui: &Ui, row: &ArchductorRow) -> El {
 
 pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
     let summary = copy::workspace_summary(row.git, row.pinned, row.awaiting_input, row.activity);
+    let finished = alerts::workspace_finished(app, &row.name);
+    let summary = if finished {
+        strings::alerts::with_finished(&summary)
+    } else {
+        summary
+    };
     let built = SidebarRow::new(&row.title)
         .avatar(ui::git_glyph(&ui.theme, row.git.kind))
         .height(ui.theme.density.row)
@@ -92,6 +99,8 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
         built.status(RowStatus::Attention)
     } else if row.activity.is_some() {
         built.status(RowStatus::Busy)
+    } else if finished {
+        built.status(RowStatus::Unread)
     } else {
         built
     };

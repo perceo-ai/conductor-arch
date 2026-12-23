@@ -60,6 +60,9 @@ pub enum DropZone {
 pub struct State {
     /// The chat timelines (WP-09).
     pub chat: super::chat::State,
+    /// Which chats finished unseen, and the edge detector behind that
+    /// (WP-14).
+    pub alerts: super::alerts::State,
     pub restore: Restore,
     /// What the person asked to open while the restore was owed, each with
     /// where they were when they asked. It runs once the panes are back, on
