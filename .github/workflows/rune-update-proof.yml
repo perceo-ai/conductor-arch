@@ -1,0 +1,105 @@
+name: Rune Update Proof
+
+# Proves, on each system the Rune desktop app ships for, that an installed
+# copy really updates itself: the real app at version N, packaged as a release
+# is, installs N+1 from a signed feed and starts it, and refuses a feed signed
+# with another key, a download that was changed, an app signed by another
+# team (macOS) and a feed older than one it has accepted.
+#
+# The feed is served on the runner and signed with a key made for the run
+# (scripts/rune-update-proof.sh). Nothing here reads the release signing key
+# or reaches a published feed. On macOS the app is signed with the Developer
+# ID and the update is notarized, as a release is.
+
+on:
+  pull_request:
+    paths:
+      - "crates/rune-desktop/src/os/updater/**"
+      - "crates/rune-desktop/src/domain/updates.rs"
+      - "crates/rune-desktop/src/daemon/sidecar.rs"
+      - "crates/rune-desktop/src/main.rs"
+      - "crates/rune-desktop/Cargo.toml"
+      - "crates/rune-desktop/Cargo.lock"
+      - "crates/rune-desktop/packaging/**"
+      - "scripts/rune-*.sh"
+      - ".github/actions/rune-packaging-setup/**"
+      - ".github/workflows/rune-update-proof.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rune-update-proof-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof:
+    name: Update proof (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120 # two cold builds, plus notarization on the mac leg
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Packaging setup
+        uses: ./.github/actions/rune-packaging-setup
+        with:
+          cache-key: proof
+
+      # Only this step sees the signing secrets.
+      - name: Signing setup (macOS)
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_APPLE_ID: ${{ secrets.APPLE_ID }}
+          MACOS_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          MACOS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/rune-macos-signing.sh
+
+      - name: Prove the update
+        env:
+          PROOF_WORK: ${{ runner.temp }}/rune-update-proof
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a scripts/rune-update-proof.sh
+          else
+            scripts/rune-update-proof.sh
+          fi
+
+      - name: Summarize
+        if: ${{ !cancelled() }}
+        env:
+          PROOF_WORK: ${{ runner.temp }}/rune-update-proof
+        run: |
+          {
+            echo "### Update proof on $RUNNER_OS"
+            echo '```'
+            cat "$PROOF_WORK/results.txt" 2>/dev/null || echo "no results"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rune-update-proof-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/rune-update-proof/results.txt
+            ${{ runner.temp }}/rune-update-proof/feed-server.log
+            ${{ runner.temp }}/rune-update-proof/feeds/*/feed.json
+            ${{ runner.temp }}/rune-update-proof/case-*/app.out
+            ${{ runner.temp }}/rune-update-proof/case-*/home/**/rune-desktop.log
+          if-no-files-found: warn
+          retention-days: 14
