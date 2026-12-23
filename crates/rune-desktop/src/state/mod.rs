@@ -2,6 +2,7 @@
 
 pub mod inventory;
 pub mod nav;
+pub mod resource;
 
 use rune::TextEdit;
 use rune_kit::shell::PaneState;
@@ -15,6 +16,7 @@ use crate::ui::overlay::Overlays;
 
 pub use inventory::{Inventory, Load};
 pub use nav::{Nav, Route};
+pub use resource::{Deadline, Resource};
 
 /// Whether the daemon can be reached.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

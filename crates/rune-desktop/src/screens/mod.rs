@@ -11,7 +11,7 @@ mod registry;
 pub mod placeholder;
 
 use archductor_core::archcar::protocol::ArchcarEvent;
-use rune::{Cx, El};
+use rune::{Cx, El, Tx};
 
 use crate::state::{AppState, Route};
 use crate::ui::Ui;
@@ -43,6 +43,15 @@ pub trait Screen {
     /// replay. Re-read whatever this screen keeps current from events.
     /// Called for every screen, showing or not.
     fn on_resync(_app: &mut AppState) {}
+
+    /// The app's frame hook, for a screen that waits on the clock: a
+    /// debounce, a poll, a cache going stale. `clock` is the app clock in
+    /// seconds; keep waits in a [`Deadline`](crate::state::Deadline). Called
+    /// every frame for every screen, showing or not. Return whether anything
+    /// a person can see changed.
+    fn poll(_app: &mut AppState, _clock: f64, _tx: &mut Tx) -> bool {
+        false
+    }
 }
 
 registry! {

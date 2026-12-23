@@ -16,7 +16,7 @@ use crate::state::{AppState, Route};
 use crate::testing::fixtures;
 use crate::theme::{self, size};
 use crate::update::{Msg, flush_prefs, sync_fonts, update};
-use crate::{shell, strings, ui};
+use crate::{screens, shell, strings, ui};
 
 /// What the app runs against.
 pub struct Launch {
@@ -86,7 +86,8 @@ pub fn build(launch: Launch) -> App<AppState> {
         poll: Some(|state, clock, tx| {
             let fonts = sync_fonts(state, tx);
             let overlays = ui::overlay::poll(state, clock, tx);
-            fonts || overlays
+            let screens = screens::poll(state, clock, tx);
+            fonts || overlays || screens
         }),
         ..AppSpec::without_init(strings::APP_NAME, size::WINDOW_DEFAULT, shell::view)
     };

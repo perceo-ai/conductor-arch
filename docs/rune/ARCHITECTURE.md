@@ -338,6 +338,14 @@ pub fn update(app: &mut AppState, msg: Msg) {
   screen. If your screen keeps something current from events, re-read it
   there. `Msg::Resync` does the same on demand (window focus).
 - Never block in a view or an update function.
+- **Keeping what you read:** hold it in a `state::Resource<T>`. It keeps
+  the last good value through a failed read, stops reads overlapping
+  (`begin`), and tells you when one more is owed (`finish`). Do not write
+  the in-flight flag by hand.
+- **Waiting on the clock** (a debounce, a poll, a cache going stale):
+  update functions have no clock. Keep the wait in a `state::Deadline`, ask
+  for it with `.set(seconds)`, and step it in `Screen::poll`, the frame
+  hook every screen gets. Name the seconds; no bare numbers.
 
 ### Which machine
 

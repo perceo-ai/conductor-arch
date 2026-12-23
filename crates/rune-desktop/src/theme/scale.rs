@@ -81,6 +81,8 @@ pub mod size {
     pub const RESIZE_STEP_COARSE: f32 = 40.0;
     /// One file icon in the gallery grid.
     pub const SWATCH: f32 = 148.0;
+    /// A card in a grid of cards that wraps.
+    pub const GRID_CARD: f32 = 264.0;
 }
 
 /// How long things wait, in seconds. These are reading and resting times,

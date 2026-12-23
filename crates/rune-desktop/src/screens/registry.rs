@@ -2,7 +2,7 @@
 
 /// Declares the screen modules and generates, from the one list:
 /// `Screens` (a field of state per screen), and the `view`, `title`,
-/// `on_enter`, `on_daemon_event` and `on_resync` dispatchers the shell calls.
+/// `on_enter`, `on_daemon_event`, `on_resync` and `poll` dispatchers the shell calls.
 macro_rules! registry {
     ($($name:ident),* $(,)?) => {
         $(pub mod $name;)*
@@ -53,6 +53,14 @@ macro_rules! registry {
         /// Tell every screen that daemon events were missed.
         pub fn on_resync(app: &mut AppState) {
             $(<$name::Registration as Screen>::on_resync(app);)*
+        }
+
+        /// Run every screen's frame hook. Returns whether any of them
+        /// changed something a person can see.
+        pub fn poll(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+            let mut changed = false;
+            $(changed |= <$name::Registration as Screen>::poll(app, clock, tx);)*
+            changed
         }
 
         /// The names of the screens that claim `route`.
