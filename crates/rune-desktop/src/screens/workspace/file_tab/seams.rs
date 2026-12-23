@@ -50,6 +50,7 @@ pub fn read_diff(app: &mut AppState, workspace: &str, path: &str) {
     });
 }
 
+#[must_use]
 pub fn diff_view(ui: &Ui, diff: &DiffText) -> El {
     let theme = &ui.theme;
     match &diff.load {

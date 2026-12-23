@@ -201,11 +201,13 @@ pub(super) fn start_with(light: bool) -> (Harness, Disk) {
     let builder = Harness::builder().daemon(daemon).route(Route::Workspace {
         name: WORKSPACE.to_owned(),
     });
-    let harness = if light {
+    let mut harness = if light {
         builder.light().start()
     } else {
         builder.start()
     };
+    // The terminal dock is not this package's: fold it away.
+    harness.click("dock-toggle");
     (harness, disk)
 }
 
@@ -213,9 +215,9 @@ pub(super) fn start() -> (Harness, Disk) {
     start_with(false)
 }
 
-/// The key of a row in the Files tree.
+/// The key of a row in the Files tree: the kit keys each row by its path.
 pub(super) fn row(path: &str) -> String {
-    format!("{}-item-{path}", super::files::TREE_KEY)
+    path.to_owned()
 }
 
 /// Open a file the way a person does: unfold its folders, press its row.

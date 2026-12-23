@@ -60,7 +60,7 @@ fn a_file_opens_on_its_changes_with_its_comments() {
     assert!(app.has_text(copy::WHOLE_FILE));
 
     let tree = app.dump_tree("file-diff");
-    let modes = tree.find_role("tablist", copy::MODES).expect("the view switch");
+    let modes = tree.find_role("tab-list", copy::MODES).expect("the view switch");
     let names: Vec<&str> = modes
         .walk()
         .filter(|node| node.role == "tab")
@@ -89,8 +89,9 @@ fn the_editor_is_named_for_its_file_and_shows_the_language() {
     let (mut app, _) = start();
     edit(&mut app, RETRY);
     let tree = app.dump_tree("file-edit");
-    let editor = tree.find("file-editor").expect("the editor");
-    assert_eq!(editor.name.as_deref(), Some(copy::editor(RETRY).as_str()));
+    let editor = tree
+        .find_role("multiline-text-input", &copy::editor(RETRY))
+        .expect("the editor is named for its file");
     assert_eq!(editor.description.as_deref(), Some(copy::EDITOR_KEYS));
     assert!(app.has_text("Rust"));
     assert!(!app.has("file-dirty"));

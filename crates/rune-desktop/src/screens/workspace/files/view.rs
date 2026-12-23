@@ -25,10 +25,16 @@ pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
         }
         Fetch::Ready(()) => tree(app, ui, workspace),
     };
+    let heading = ui::label(copy::PANEL, typography::SMALL, ui.theme.text.label)
+        .px(space::LG)
+        .pt(space::MD)
+        .pb(space::XS)
+        .a11y_hidden();
     col()
         .h_full()
         .min_h(0.0)
         .fill(ui.theme.surface.panel.into())
+        .child(heading)
         .child(body)
         .role("region")
         .label(copy::PANEL)
@@ -95,7 +101,7 @@ fn tree(app: &AppState, ui: &Ui, workspace: &str) -> El {
         .min_h(0.0)
         .py(space::XS)
         .key(format!("files-of-{workspace}"))
-        .child(tree)
+        .child(tree.grow(1.0).min_h(0.0))
 }
 
 /// The "open with" menu for a row: the operating system's own way first,

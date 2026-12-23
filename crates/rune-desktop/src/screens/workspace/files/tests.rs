@@ -29,6 +29,23 @@ fn is_open(app: &Harness, folder: &str) -> bool {
         .is_expanded(folder)
 }
 
+/// Press Down until the tree's cursor is on `path`.
+fn walk_to(app: &mut Harness, path: &str) {
+    for _ in 0..listing_len(app) {
+        let files = &app.state().screens.workspace.files;
+        if files.listing(WORKSPACE).tree.cursor() == Some(path) {
+            return;
+        }
+        press(app, Key::Down);
+    }
+    panic!("the cursor never reached {path}");
+}
+
+fn listing_len(app: &Harness) -> usize {
+    let files = &app.state().screens.workspace.files;
+    files.listing(WORKSPACE).tree.visible_len() + 1
+}
+
 #[test]
 fn folders_start_closed_with_folders_before_files() {
     let (mut app, _) = start();
@@ -78,10 +95,7 @@ fn an_open_folder_shows_its_files_one_level_down() {
 fn arrow_keys_open_and_close_a_folder() {
     let (mut app, _) = start();
     app.focus_by_role("tree", copy::PANEL);
-    // The cursor starts on the first row, "assets"; "src" is four down.
-    for _ in 0..4 {
-        press(&mut app, Key::Down);
-    }
+    walk_to(&mut app, "src");
     press(&mut app, Key::Right);
     assert!(is_open(&app, "src"));
     assert!(app.has(&row(RETRY)));
@@ -106,8 +120,7 @@ fn enter_opens_the_file_under_the_cursor() {
     let (mut app, _) = start();
     app.click(&row("src"));
     app.focus_by_role("tree", copy::PANEL);
-    press(&mut app, Key::Down);
-    press(&mut app, Key::Down);
+    walk_to(&mut app, RETRY);
     press(&mut app, Key::Enter);
     let tab = app.state().screens.workspace.file_tab.tab(WORKSPACE);
     assert_eq!(tab.open.as_ref().map(|file| file.path.as_str()), Some(RETRY));
@@ -118,17 +131,17 @@ fn a_row_menu_offers_the_ways_out_of_the_app() {
     let (mut app, _) = start();
     app.click(&row("src"));
     app.secondary_click(&row(RETRY));
-    assert!(app.has("default-app"), "have {:?}", app.keys());
-    assert!(app.has("reveal"));
+    assert!(app.has("context-menu-default-app"), "have {:?}", app.keys());
+    assert!(app.has("context-menu-reveal"));
     app.assert_accessible();
     app.snapshot("files-menu-dark");
     press(&mut app, Key::Escape);
-    assert!(!app.has("default-app"));
+    assert!(!app.has("context-menu-default-app"));
 
     // A folder opens in the file manager; it has no default app.
     app.secondary_click(&row("docs"));
-    assert!(app.has("file-manager"));
-    assert!(!app.has("default-app"));
+    assert!(app.has("context-menu-file-manager"));
+    assert!(!app.has("context-menu-default-app"));
 }
 
 #[test]
