@@ -149,7 +149,11 @@ fn a_read_overtaken_by_an_announcement_is_asked_again() {
         list_requests(&harness) > read,
         "the older answer is not trusted"
     );
-    assert!(!harness.state().screens.dashboard.tasks.is_empty());
+    assert_eq!(
+        harness.state().screens.dashboard.tasks.len(),
+        tasks().len(),
+        "the fresh answer is shown"
+    );
 }
 
 #[test]
