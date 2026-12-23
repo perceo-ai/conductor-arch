@@ -276,8 +276,10 @@ fn watch_updates_are_cards_in_its_chat() {
         .route(Route::Archductor { id: FIRST })
         .start();
     assert!(app.has_text(&copy::watch_changes(2)), "{:?}", app.texts());
-    assert!(app.has_text("is waiting for input"));
-    assert!(app.has_text(&copy::chat_number(21)));
+    // WP-10's card says each change in one line.
+    let said = |what: &str| app.texts().iter().any(|text| text.contains(what));
+    assert!(said("is waiting for input"), "{:?}", app.texts());
+    assert!(said("chat 21"), "{:?}", app.texts());
     assert!(!app.has("archductor-intro"));
     assert!(app.snapshot("archductor-watch-update-dark").exists());
     app.assert_accessible();
