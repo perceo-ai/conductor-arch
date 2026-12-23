@@ -9,7 +9,8 @@ use crate::screens::gallery::{self, Page, SAMPLE_BRANCH, Toggle};
 use crate::state::Route;
 use crate::strings::gallery as copy;
 use crate::testing::{Harness, Node};
-use crate::theme::size;
+use crate::theme::{size, timing};
+use crate::ui::toast::Toast;
 
 fn gallery(page: Page) -> Harness {
     let mut harness = Harness::builder().route(Route::Gallery).start();
@@ -325,6 +326,57 @@ fn a_toast_waits_while_the_pointer_is_on_it_and_its_button_closes_it() {
     harness.advance(0.1);
     assert!(harness.state().overlays.toasts.is_empty());
     assert_eq!(last(&harness), Some(copy::chose(copy::VIEW).as_str()));
+}
+
+/// Raise toasts the way a screen does, on whatever page is showing.
+fn raise(harness: &mut Harness, toasts: Vec<Toast>) {
+    harness.change(|app| {
+        for toast in toasts {
+            super::toast(app, toast);
+        }
+    });
+    harness.advance(0.1);
+}
+
+fn toasts(harness: &Harness) -> Vec<String> {
+    let toasts = &harness.state().overlays.toasts;
+    toasts.messages().into_iter().map(str::to_owned).collect()
+}
+
+#[test]
+fn an_info_toast_waits_its_turn_and_leaves_before_an_error_does() {
+    const SAVED: &str = "Layout saved";
+    const FAILED: &str = "Could not save the layout";
+    let mut harness = Harness::new();
+    raise(&mut harness, vec![Toast::info(SAVED), Toast::error(FAILED)]);
+    assert_eq!(toasts(&harness), [SAVED, FAILED]);
+
+    let tree = harness.tree();
+    let role_of = |message: &str| {
+        tree.walk()
+            .find(|node| node.name.as_deref() == Some(message))
+            .map(|node| node.role.clone())
+    };
+    assert_eq!(role_of(SAVED).as_deref(), Some("status"), "read when idle");
+    assert_eq!(role_of(FAILED).as_deref(), Some("alert"), "read at once");
+
+    harness.advance(f64::from(timing::TOAST));
+    assert_eq!(toasts(&harness), [FAILED], "an error stays longer");
+    harness.advance(f64::from(timing::TOAST_ERROR - timing::TOAST));
+    assert_eq!(toasts(&harness), NOTHING);
+}
+
+#[test]
+fn a_sticky_toast_stays_until_it_is_closed() {
+    const RESTART: &str = "Restart to finish the update";
+    let mut harness = Harness::new();
+    raise(&mut harness, vec![Toast::info(RESTART).sticky()]);
+    harness.advance(f64::from(timing::TOAST_LONG) * 100.0);
+    assert_eq!(toasts(&harness), [RESTART], "no timer closes it");
+
+    harness.click_role("button", crate::strings::toast::DISMISS);
+    harness.advance(0.1);
+    assert_eq!(toasts(&harness), NOTHING);
 }
 
 #[test]

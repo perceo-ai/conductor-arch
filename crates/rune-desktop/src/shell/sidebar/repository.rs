@@ -93,8 +93,13 @@ fn actions(app: &AppState, ui: &mut Ui, group: &RepositoryGroup, key: &str, fold
             repository: group.name.clone(),
         }))
         .build(&ui.kit)
-        .key(format!("{key}-new-workspace"));
-    let trigger = ui::icon_button(&icons::ELLIPSIS, sidebar_menus::REPOSITORY_MENU).build(&ui.kit);
+        .key(format!("{key}-new-workspace"))
+        .no_focus_follows();
+    // The arrow keys pass over these buttons on their way through the
+    // list. Passing is not pressing: only rows follow the keyboard.
+    let trigger = ui::icon_button(&icons::ELLIPSIS, sidebar_menus::REPOSITORY_MENU)
+        .build(&ui.kit)
+        .no_focus_follows();
     let menu = Menu::new(&format!("{key}-menu"), sidebar_menus::REPOSITORY_MENU)
         .entries(menus::repository(app, &group.name, key, folded))
         .build(app, ui, trigger);

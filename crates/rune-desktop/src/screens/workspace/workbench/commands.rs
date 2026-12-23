@@ -15,6 +15,11 @@ const fn revealed(command: CommandId) -> Option<PanelId> {
         CommandId::ShowFiles => Some(PanelId::Files),
         CommandId::ShowChecks => Some(PanelId::Checks),
         CommandId::ShowSummary => Some(PanelId::Summary),
+        CommandId::ShowTodos => Some(PanelId::Todos),
+        CommandId::ShowCheckpoints => Some(PanelId::Checkpoints),
+        CommandId::ShowProcesses => Some(PanelId::Processes),
+        CommandId::ShowTimeline => Some(PanelId::Timeline),
+        CommandId::ShowContext => Some(PanelId::Context),
         _ => None,
     }
 }
