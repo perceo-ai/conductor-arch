@@ -31,7 +31,7 @@ mod view;
 #[cfg(test)]
 pub(super) mod tests;
 
-pub use state::{State, active, workspace};
+pub use state::{State, active, active_for, workspace};
 pub use sync::resync;
 pub use update::{Msg, send, update};
 pub use view::{Extent, layout_menu, view};

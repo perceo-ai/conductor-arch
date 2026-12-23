@@ -13,6 +13,7 @@ use crate::testing::{FakeDaemon, Harness, Node, fixtures};
 
 mod answers;
 mod parity;
+mod split;
 mod store;
 
 pub use store::{CHAT, DIFF, Store, WORKSPACE};
