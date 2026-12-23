@@ -188,7 +188,7 @@ fn named(name: &str) -> Stored {
 
 /// Save `writes` alone, leaving the draft unsaved. One save at a time, as
 /// on the page. Edits on the page that `writes` does not cover are kept
-/// through the read that follows (`Draft::rebased`).
+/// when the page takes up what was saved (`Draft::rebased`).
 fn save_now(app: &mut AppState, writes: Vec<(SettingKey, Stored)>) {
     if !app.screens.settings.appearance.saving {
         daemon::save(app, writes);

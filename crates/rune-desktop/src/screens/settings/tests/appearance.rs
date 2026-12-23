@@ -487,3 +487,63 @@ fn saved_is_said_after_a_palette_command_only_with_the_edit_intact() {
     assert!(saved.contains("theme = \"light\""), "{saved}");
     assert_eq!(changed(&harness), 0);
 }
+
+#[test]
+fn the_palette_replacing_a_theme_not_yet_saved_draws_the_theme_it_saved() {
+    // Saved dark; light chosen on the page and not saved. "Switch theme"
+    // goes on from the light on screen to system, and saves that.
+    let files = Files::default();
+    let mut harness = open(true, &files, FROM_ELECTRON);
+    harness.click("appearance-theme-2");
+    assert_eq!(harness.state().appearance.mode, ModePreference::Light);
+    assert_eq!(changed(&harness), 1);
+
+    // Answers arrive one at a time with frames between, as they do in the
+    // running app, where each call is on its own thread.
+    let daemon = harness.state().daemon.clone();
+    daemon.park();
+    from_the_palette(&mut harness, "switch theme");
+    assert!(daemon.release_newest(), "the save is sent");
+    harness.settle();
+    assert!(files.read(None, "global").contains("theme = \"system\""));
+    assert_eq!(changed(&harness), 0, "the page holds what was saved");
+    assert_eq!(
+        harness.state().appearance.mode,
+        ModePreference::System,
+        "and the app draws it from the frame the save is answered"
+    );
+    // Whatever was asked after the save, answered newest first, as an
+    // inventory read can overtake another read.
+    for _ in 0..8 {
+        if !daemon.release_newest() {
+            break;
+        }
+        harness.settle();
+        assert_eq!(harness.state().appearance.mode, ModePreference::System);
+    }
+    assert!(!daemon.release_newest(), "nothing is left waiting");
+    assert_eq!(changed(&harness), 0);
+}
+
+#[test]
+fn an_edit_kept_through_a_palette_save_is_previewed_on_the_file_as_saved() {
+    let files = Files::default();
+    let mut harness = open(true, &files, FROM_ELECTRON);
+    retype_size(&mut harness, "16");
+    let daemon = harness.state().daemon.clone();
+    daemon.park();
+    from_the_palette(&mut harness, "switch theme");
+    assert!(daemon.release_newest(), "the save is sent");
+    harness.settle();
+    // The frames since the answer drew the new theme with the edit on it.
+    let state = harness.state();
+    assert_eq!(state.appearance.mode, ModePreference::Light);
+    assert_eq!(state.appearance.fonts.ui.size, 16);
+    assert_eq!(changed(&harness), 1);
+    while daemon.release_newest() {
+        harness.settle();
+    }
+    assert_eq!(harness.state().appearance.mode, ModePreference::Light);
+    assert_eq!(harness.state().appearance.fonts.ui.size, 16);
+    assert_eq!(typed_size(&harness), "16");
+}

@@ -28,26 +28,13 @@ fn read(owner: &dyn Transport) -> Result<String, DaemonError> {
 
 /// Read the look. What was changed on the page is replaced.
 pub fn load(app: &mut AppState) {
-    read_into(app, None);
-}
-
-/// Read the look again after `written` was saved. A change on the page that
-/// was not among them is kept, still to be saved: the palette saves only its
-/// own keys while the page may hold other edits.
-fn reload_after_save(app: &mut AppState, written: Vec<SettingKey>) {
-    read_into(app, Some(written));
-}
-
-/// Read the look into the page. With `keep`, the page's edits that are not
-/// in it are moved onto what was read; without, the page shows the file.
-fn read_into(app: &mut AppState, keep: Option<Vec<SettingKey>>) {
     let state = &mut app.screens.settings.appearance;
     if !matches!(state.loaded, Loaded::Ready(_)) {
         state.loaded = Loaded::Loading;
     }
     app.daemon.clone().run(
         |transport| inventory::ask_look_owner(transport, read),
-        move |app, result| {
+        |app, result| {
             if matches!(result, Err(DaemonError::Superseded)) {
                 return;
             }
@@ -59,15 +46,8 @@ fn read_into(app: &mut AppState, keep: Option<Vec<SettingKey>>) {
             match parsed {
                 Ok(source) => {
                     let saved = Saved::read(&source);
-                    state.draft = match (&keep, &state.loaded) {
-                        (Some(written), Loaded::Ready(before)) => {
-                            state.draft.rebased(&before.saved, &saved, written)
-                        }
-                        _ => Draft::showing(&saved),
-                    };
+                    state.draft = Draft::showing(&saved);
                     state.loaded = Loaded::Ready(Ready { source, saved });
-                    // A preview worked out on the file as it was is stale.
-                    state.preview = None;
                 }
                 Err(reason) => {
                     state.draft = Draft::default();
@@ -76,6 +56,26 @@ fn read_into(app: &mut AppState, keep: Option<Vec<SettingKey>>) {
             }
         },
     );
+}
+
+/// The page holds `source`, the file as `written` was just saved into it.
+/// A change on the page that was not among them is kept, still to be
+/// saved: the palette saves only its own keys while the page may hold
+/// other edits.
+fn hold_saved(app: &mut AppState, source: SettingsSource, written: &[SettingKey]) {
+    let state = &mut app.screens.settings.appearance;
+    let saved = Saved::read(&source);
+    state.draft = match &state.loaded {
+        Loaded::Ready(before) => state.draft.rebased(&before.saved, &saved, written),
+        Loaded::Loading | Loaded::Failed(_) => Draft::showing(&saved),
+    };
+    state.loaded = Loaded::Ready(Ready { source, saved });
+    // A preview worked out on the file as it was is out of date, but is
+    // kept: it is what tells `tick` to put the saved look back. No preview
+    // is made for no writes, so none will match these.
+    if let Some(preview) = &mut state.preview {
+        preview.writes.clear();
+    }
 }
 
 /// Write `writes` to the shared settings file: read it again, change only
@@ -98,15 +98,23 @@ pub fn save(app: &mut AppState, writes: Vec<(SettingKey, Stored)>) {
                 expect_response!(response, ArchcarResponse::SettingsSaved { .. } => toml)
             })
         },
-        |app, result| {
+        move |app, result| {
             app.screens.settings.appearance.saving = false;
             match result {
                 Ok(toml) => {
+                    // The page and the look move together, in this one
+                    // answer: a frame between them would preview the page's
+                    // edits on the file as it was, and a read of the file
+                    // after this could be overtaken. `toml` is the file as
+                    // the daemon now holds it.
+                    match SettingsSource::parse(&toml) {
+                        Ok(source) => hold_saved(app, source, &written),
+                        Err(_) => load(app),
+                    }
                     if let Some(look) = draft::look(&toml) {
                         adopt(app, look);
                     }
                     overlay::toast(app, Toast::success(copy::SAVED));
-                    reload_after_save(app, written);
                     // Other windows of the app read the look with the inventory.
                     crate::update::update(app, crate::update::Msg::Refresh);
                 }

@@ -27,6 +27,11 @@ struct Current {
     label: String,
 }
 
+/// Calls a test holds back, oldest first, while it has asked to: `None`
+/// runs each call as `Execution` says.
+#[cfg(test)]
+type Parked = Arc<Mutex<Option<Vec<Box<dyn FnOnce() + Send>>>>>;
+
 /// Cheap to clone. Every clone talks to the same daemon and shares one
 /// record of which daemon that is.
 #[derive(Clone)]
@@ -35,6 +40,8 @@ pub struct Daemon {
     ui: AppHandle<AppState>,
     execution: Execution,
     current: Arc<Mutex<Current>>,
+    #[cfg(test)]
+    parked: Parked,
 }
 
 impl Daemon {
@@ -53,7 +60,32 @@ impl Daemon {
             ui,
             execution,
             current: Arc::new(Mutex::new(current)),
+            #[cfg(test)]
+            parked: Parked::default(),
         }
+    }
+
+    /// Hold every call from now on until the test releases it, so frames
+    /// can run while an answer is still on its way, as they do on a thread.
+    #[cfg(test)]
+    pub(crate) fn park(&self) {
+        self.parked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(Vec::new);
+    }
+
+    /// Run the newest call held back; its answer lands before the next
+    /// frame. Returns whether there was one.
+    #[cfg(test)]
+    pub(crate) fn release_newest(&self) -> bool {
+        let job = self
+            .parked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+            .and_then(Vec::pop);
+        job.map(|job| job()).is_some()
     }
 
     fn current(&self) -> MutexGuard<'_, Current> {
@@ -166,6 +198,16 @@ impl Daemon {
             let outcome = work(transport.as_ref());
             ui.apply(move |state| apply(state, outcome));
         };
+        #[cfg(test)]
+        if let Some(parked) = self
+            .parked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+        {
+            parked.push(Box::new(job));
+            return;
+        }
         match self.execution {
             Execution::Inline => job(),
             Execution::Threaded => spawn_or_run(job),
