@@ -698,6 +698,6 @@ pub mod gallery {
     }
 }
 
+pub mod terminal;
 /// The workbench: panel titles, the layout menu, edit mode.
 pub mod workbench;
-pub mod terminal;
