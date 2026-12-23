@@ -29,10 +29,14 @@ pub fn open(store: Store, panel: Panel, dark: bool) -> (Harness, Shared) {
     let store = Arc::new(Mutex::new(store));
     let daemon = FakeDaemon::with_inventory(fixtures::inventory());
     let answers = Arc::clone(&store);
+    // Layout changes are kept, as the real daemon keeps them: a test puts
+    // its panel on screen by changing the layout.
+    let layouts = workbench::tests::Presets::default();
     daemon.respond(move |request| {
         let mut store = lock(&answers);
-        store
-            .lists(request)
+        layouts
+            .layouts(request)
+            .or_else(|| store.lists(request))
             .or_else(|| store.runtime(request))
             .or_else(|| store.intel(request))
     });
