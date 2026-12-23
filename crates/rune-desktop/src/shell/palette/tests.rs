@@ -291,7 +291,7 @@ fn new_archductor_is_a_command_that_opens_its_dialog() {
     harness.press(Key::Enter, Mods::NONE);
     assert!(!harness.state().shell.palette.open);
     assert!(
-        harness.has("archductor-create"),
+        harness.has("archductor-create-dialog"),
         "have {:?}",
         harness.keys()
     );
