@@ -93,6 +93,10 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
                 .w_full(),
         )
         .child(done)
+        // Heard before the focused button's own Escape (which only drops
+        // focus), so one press closes the window. The window's `on_key`
+        // covers the case where nothing has focus.
+        .on_escape(|app: &mut AppState, tx: &mut Tx| close(app, tx))
         .key("pairing-window");
     rune_kit::root(page, ui.overlays)
 }
