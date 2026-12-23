@@ -141,7 +141,7 @@ fn a_rebound_shortcut_takes_effect_and_survives_a_restart() {
     harness.press(Key::Command('u'), PRIMARY_SHIFT);
     assert!(!harness.state().shell.sidebar.is_open(), "new keys work");
 
-    // Quit, which is what writes the debounced save to disk.
+    // Saving waits a moment for more changes; quitting writes at once.
     harness.change(flush_prefs);
     let saved = store.clone().load().prefs.keymap;
     let id = CommandId::ToggleSidebar.saved().unwrap();

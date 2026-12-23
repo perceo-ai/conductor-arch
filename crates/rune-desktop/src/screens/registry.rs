@@ -2,8 +2,8 @@
 
 /// Declares the screen modules and generates, from the one list:
 /// `Screens` (a field of state per screen), and the `view`, `title`,
-/// `on_enter`, `on_daemon_event`, `on_resync`, `on_tick`, `can_run` and
-/// `run_command` dispatchers the shell calls.
+/// `on_enter`, `on_daemon_event`, `on_inventory`, `on_resync`, `on_tick`,
+/// `can_run` and `run_command` dispatchers the shell calls.
 macro_rules! registry {
     ($($name:ident),* $(,)?) => {
         $(pub mod $name;)*
@@ -49,6 +49,11 @@ macro_rules! registry {
         /// Pass a daemon event to every screen.
         pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
             $(<$name::Registration as Screen>::on_daemon_event(app, event);)*
+        }
+
+        /// Tell every screen the inventory was read afresh.
+        pub fn on_inventory(app: &mut AppState) {
+            $(<$name::Registration as Screen>::on_inventory(app);)*
         }
 
         /// Whether the screen that owns the current route can run `command`.
