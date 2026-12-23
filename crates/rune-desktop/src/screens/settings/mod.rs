@@ -1,8 +1,8 @@
 //! The settings screen: a list of sections, a search over every row, and
 //! the section that is open.
 //!
-//! General, Repository behavior and Advanced are built here. Appearance,
-//! Machines, Agents and Usage belong to later packages: each is one arm in
+//! General, Repository behavior and Advanced are built here, and Machines in
+//! `machines`. Appearance, Agents and Usage belong to later packages: each is one arm in
 //! `view::section`, and until its package lands it shows `hosted::view`.
 //!
 //! A row is drawn by [`row::SettingRow`], so every section's rows look and
@@ -12,6 +12,7 @@
 mod advanced;
 mod general;
 mod hosted;
+pub mod machines;
 mod repository;
 pub mod row;
 mod search;
@@ -109,6 +110,7 @@ pub struct State {
     pub general: general::State,
     pub repository: repository::State,
     pub advanced: advanced::State,
+    pub machines: machines::State,
 }
 
 impl Default for State {
@@ -120,6 +122,7 @@ impl Default for State {
             general: general::State::default(),
             repository: repository::State::default(),
             advanced: advanced::State::default(),
+            machines: machines::State::default(),
         }
     }
 }
@@ -191,6 +194,7 @@ impl Screen for Registration {
     fn on_enter(app: &mut AppState) {
         general::load(app);
         repository::enter(app);
+        machines::update(app, machines::Msg::Load);
     }
 
     /// Save, while Repository behavior has changes to save.
@@ -210,6 +214,7 @@ impl Screen for Registration {
     fn on_resync(app: &mut AppState) {
         if matches!(app.nav.current(), Route::Settings) {
             general::load(app);
+            machines::update(app, machines::Msg::Load);
         }
     }
 }

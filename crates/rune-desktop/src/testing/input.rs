@@ -81,7 +81,6 @@ impl Harness {
             .collect()
     }
 }
-<<<<<<< HEAD
 
 impl Harness {
     /// Press a key by where it sits on the keyboard, which is how a shortcut
@@ -98,5 +97,3 @@ impl Harness {
         self.settle();
     }
 }
-=======
->>>>>>> origin/main

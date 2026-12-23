@@ -1,5 +1,26 @@
 # Progress
 
+## Rune Machines, WP-26 (2026-12-22)
+
+- Copying and moving a workspace between two daemons now lives in
+  `archductor-core` (`archcar::transfer`). `archductor remote import` and
+  `archductor remote transfer` call it and print what they printed before;
+  the Rune app calls the same function. Its failures are typed
+  (`TransferError`), so no surface matches a message prefix any more.
+- Rune (`crates/rune-desktop`): the Machines section (this computer, saved
+  machines, the one in use, switch, forget, the notice when the window is
+  tied to one machine), the one add-machine dialog (verifies before saving,
+  no token for SSH, machines found on Tailscale), and "Copy to this
+  computer" and "Move to…" with a progress dialog that asks before stopping
+  agents and asks where to clone a missing repository.
+- A copy or move pins a wire to each machine before its first request, so
+  switching machine half-way cannot redirect it.
+- Stand-in until its package lands: a plain workspace list on the Machines
+  page of settings carries the copy and move menu (the workspace menu takes
+  it over).
+- The Electron app in `desktop/` is unchanged and still runs its own
+  TypeScript copy of the flow; it goes with the Electron app.
+
 ## Rune Workbench Layout, WP-08 (2026-12-22)
 
 - WP-08 of the Rune rewrite, in `crates/rune-desktop` only; the Electron app

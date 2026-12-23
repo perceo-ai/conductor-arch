@@ -57,6 +57,14 @@ impl MachineAddress {
         })
     }
 
+    /// Whether `text` is, or is on its way to being, an SSH address. For a
+    /// form that is still being typed into; [`Self::parse`] is the judge of
+    /// a finished one.
+    #[must_use]
+    pub fn is_ssh(text: &str) -> bool {
+        remote::is_ssh_address(text.trim())
+    }
+
     /// Whether connecting needs the machine's access token.
     #[must_use]
     pub const fn needs_token(&self) -> bool {

@@ -15,14 +15,17 @@ use std::time::Duration;
 
 use archductor_core::archcar::client::{ArchcarClient, ArchcarEndpoint};
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
+use archductor_core::archcar::tailscale;
 use archductor_core::paths::AppPaths;
 use archductor_core::service::installed_service_for_endpoint;
 
+use super::address::MachineAddress;
 use super::bounded::Bounded;
+use super::directory::{Directory, Nearby, NewMachine};
 use super::error::{DaemonError, classify};
 use super::identity::DaemonId;
-use super::limits::Limits;
-use super::machines;
+use super::limits::{DEFAULT_PORT, Limits};
+use super::machines::{self, Machines};
 use super::transport::Transport;
 use crate::strings;
 
@@ -33,6 +36,8 @@ enum Target {
     Selected,
     /// Always this one.
     Fixed(DaemonId),
+    /// A machine that is not saved yet: asked once, to see that it answers.
+    Draft(Box<NewMachine>),
 }
 
 pub struct LiveTransport {
@@ -74,6 +79,12 @@ impl LiveTransport {
             Target::Selected | Target::Fixed(DaemonId::EnvPinned(_)) => {
                 ArchcarClient::from_paths(&self.paths)
             }
+            Target::Draft(machine) => match &machine.address {
+                MachineAddress::Tcp { .. } => {
+                    ArchcarClient::remote(machine.address.to_string(), machine.token.trim())
+                }
+                MachineAddress::Ssh(target) => ArchcarClient::ssh(target.clone()),
+            },
         };
         let mut kept = self.client.lock().unwrap_or_else(PoisonError::into_inner);
         match kept.as_ref() {
@@ -114,6 +125,8 @@ impl Transport for LiveTransport {
         match &self.target {
             Target::Selected => machines::selected(&self.paths, machines::env_pin().as_deref()),
             Target::Fixed(daemon) => daemon.clone(),
+            // Not a saved machine yet, so the address is all there is.
+            Target::Draft(machine) => DaemonId::EnvPinned(machine.address.to_string()),
         }
     }
 
@@ -144,8 +157,63 @@ impl Transport for LiveTransport {
                 .map(drop)
         })
     }
+
+    fn directory(&self) -> &dyn Directory {
+        self
+    }
+}
+
+impl Directory for LiveTransport {
+    fn machines(&self) -> Result<Machines, DaemonError> {
+        machines::list(&self.paths)
+    }
+
+    fn add(&self, machine: &NewMachine) -> Result<String, DaemonError> {
+        if machines::env_pin().is_some() {
+            return Err(DaemonError::Pinned);
+        }
+        if machine.address.needs_token() && machine.token.trim().is_empty() {
+            return Err(DaemonError::Invalid(strings::connection::TOKEN_NEEDED));
+        }
+        // Proof the machine answers and accepts the token, before anything
+        // is written. The reply holds that machine's token; it is dropped.
+        let draft = Self::new(self.paths.clone(), Target::Draft(Box::new(machine.clone())));
+        Bounded::new(Arc::new(draft), self.verify_timeout).send(ArchcarRequest::GetRemoteAccess)?;
+        let name = Some(machine.name.trim()).filter(|name| !name.is_empty());
+        machines::save(&self.paths, name, &machine.address, machine.token.trim())
+    }
+
+    fn forget(&self, id: &str) -> Result<(), DaemonError> {
+        machines::forget(&self.paths, id)
+    }
+
+    fn nearby(&self) -> Result<Vec<Nearby>, DaemonError> {
+        let saved: Vec<String> = machines::list(&self.paths)?
+            .saved
+            .into_iter()
+            .map(|machine| machine.address)
+            .collect();
+        // No Tailscale on this computer, or it is signed out: nothing to
+        // suggest. The person can still type an address.
+        let peers = tailscale::discover(Some(DEFAULT_PORT), &saved).unwrap_or_else(|error| {
+            tracing::debug!(error = %format!("{error:#}"), "no machines found nearby");
+            Vec::new()
+        });
+        Ok(peers
+            .into_iter()
+            .map(|peer| Nearby {
+                name: peer.host_name,
+                address: peer.suggested_address,
+                needs_token: peer.needs_token,
+                saved: peer.saved,
+            })
+            .collect())
+    }
 }
 
 #[cfg(test)]
 #[cfg(unix)]
 mod tests;
+
+#[cfg(test)]
+mod machines_tests;

@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{changes, diff_viewer, terminal, workbench};
+use super::{changes, diff_viewer, panels, terminal, workbench};
 use super::update::Msg;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::state::{Load, Route};
@@ -69,6 +69,9 @@ pub struct State {
     pub menu: Option<PaneMenu>,
     /// The drop zone a dragged workspace is over.
     pub drop_hover: Option<DropZone>,
+    /// The summary, todos and other panels of each workspace opened, by
+    /// workspace name.
+    pub panels: panels::State,
     /// The pull request strip and Checks panel, per workspace.
     pub pull_request: super::pull_request::State,
     /// The terminal dock of the workspace with focus.

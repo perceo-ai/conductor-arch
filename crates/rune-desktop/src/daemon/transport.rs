@@ -6,6 +6,7 @@ use std::sync::mpsc::Receiver;
 
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
 
+use super::directory::Directory;
 use super::error::{DaemonError, refusal};
 use super::identity::DaemonId;
 use super::machines::Machine;
@@ -70,6 +71,9 @@ pub trait Transport: Send + Sync + 'static {
     /// [`DaemonError::Pinned`] under an environment pin, and the target's
     /// own failure when it does not answer.
     fn select(&self, daemon: &DaemonId) -> Result<(), DaemonError>;
+
+    /// The saved machines this wire chooses among.
+    fn directory(&self) -> &dyn Directory;
 }
 
 /// Unwrap the one response variant a request is answered with.
