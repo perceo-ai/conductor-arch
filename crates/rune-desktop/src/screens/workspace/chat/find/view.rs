@@ -74,14 +74,15 @@ pub fn view(ui: &Ui, chat: &Chat) -> Option<El> {
 /// Set the row of the match on show apart from its neighbours.
 #[must_use]
 pub fn mark(theme: &Theme, row: El) -> El {
-    landing(row)
-        .radius(radius::MD)
-        .fill(theme.accent.wash_soft.into())
+    row.radius(radius::MD).fill(theme.accent.wash_soft.into())
 }
 
 /// Let a row take the keyboard: where focus goes when the bar closes, so
 /// reading carries on from the match. A message is an article, which holds
 /// no focus of its own, so while it has the keyboard it is a document.
+///
+/// Give this the outermost element of the row, the one the list keys:
+/// focus is asked for by that key.
 #[must_use]
 pub fn landing(row: El) -> El {
     row.focusable(true).role("document")
