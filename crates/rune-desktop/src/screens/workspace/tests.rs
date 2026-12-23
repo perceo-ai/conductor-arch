@@ -1,7 +1,7 @@
 //! The workspace screen with its terminal dock: pictures, and the element
 //! tree as assistive technology reads it.
 
-use super::terminal::tests::{Shell, open_terminal};
+use super::terminal::tests::{Shell, open_terminal, widen_dock};
 use crate::strings::terminal as copy;
 use crate::testing::Harness;
 
@@ -45,6 +45,7 @@ fn renders_a_terminal_with_output() {
 #[test]
 fn renders_six_terminals() {
     pictures("six-terminals", &Shell::new(), |harness| {
+        widen_dock(harness);
         for session in 70..76 {
             open_terminal(harness, session);
         }

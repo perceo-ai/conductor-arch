@@ -43,6 +43,14 @@ fn split(frame: &Frame, app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, spli
         },
         shares => shares,
     };
+    // While editing, a strip shows its tab bar above its row.
+    let grown = |share: Share, node: &Node| match share {
+        Share::Fixed(points) if frame.editing && sizing::strip_height(node, direction).is_some() => {
+            Share::Fixed(points + limits::TAB_BAR)
+        }
+        share => share,
+    };
+    let (first_share, second_share) = (grown(first_share, &split.first), grown(second_share, &split.second));
     let is_rail = |share: Share| {
         rail || (direction == Direction::Row && share == Share::Fixed(limits::COLLAPSED_RAIL))
     };
@@ -104,7 +112,7 @@ fn resizable(frame: &Frame, ui: &Ui, split: &Split, key: &str, first: El, second
         .label(label)
         .tab_stop(live)
         .disabled(!live)
-        .handle_size(size::ICON_BUTTON / 2.0)
+        .handle_size(size::ICON_BUTTON)
         .divider_color(ui.theme.border.hairline.into())
         .hover_color(ui.theme.accent.fill.into())
         .active_color(ui.theme.accent.fill.into())

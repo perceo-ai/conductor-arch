@@ -28,6 +28,12 @@ pub const PANELS: &str = "Workbench panels";
 /// The badge on the checks tab while the run script is running.
 pub const RUNNING: &str = "run";
 
+/// What a tab with a badge is called: both, as both are on screen.
+#[must_use]
+pub fn tab_with_badge(title: &str, badge: &str) -> String {
+    format!("{title}, {badge}")
+}
+
 pub const LAYOUT: &str = "Layout";
 pub const EDIT_LAYOUT: &str = "Edit layout";
 pub const BUILT_IN: &str = "Built in";

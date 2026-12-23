@@ -11,6 +11,7 @@ use super::model::{Layout, Leaf, Node, PanelId, Preset, presets, wire};
 use super::{Msg, active, update};
 use crate::daemon::fake::FakeDaemon;
 use crate::domain::{LayoutPresetId, WorkspaceId};
+use crate::screens::workspace::terminal::tests as terminal;
 use crate::state::Route;
 use crate::strings::workbench as copy;
 use crate::testing::{Harness, fixtures};
@@ -78,7 +79,8 @@ impl Presets {
                     .unwrap_or_default();
                 Some(ArchcarResponse::Settings { scope: repository.clone(), toml })
             }
-            _ => None,
+            // The terminal dock in the Terminal panel asks its own questions.
+            other => terminal::answer(other, terminal::SCREEN),
         }
     }
 
@@ -213,7 +215,7 @@ fn a_split_is_resized_with_the_keyboard_in_edit_mode_and_a_built_in_is_copied_fi
     assert!(harness.state().screens.workspace.workbench.editing());
     let tree = harness.dump_tree("workbench-editing");
     let handle = tree.find("split-code-7-handle").expect("the handle");
-    assert_eq!(handle.role, "separator");
+    assert_eq!(handle.role, "splitter");
     assert_eq!(handle.name.as_deref(), Some(copy::RESIZE_COLUMNS));
     let bar = tree.find("layout-edit-bar").expect("the edit bar");
     assert_eq!((bar.role.as_str(), bar.name.as_deref()), ("toolbar", Some(copy::EDITING)));
@@ -309,9 +311,9 @@ fn tabs_switch_by_click_and_by_arrow_key_without_touching_the_preset() {
     let tree = harness.tree();
     let tabs = tree.find("tablist-code-3").expect("the inspector's tabs");
     assert_eq!((tabs.role.as_str(), tabs.name.as_deref()), ("tab-list", Some(copy::PANELS)));
-    assert!(tree.find("tab-changes").is_some_and(|tab| tab.role == "tab" && tab.has_state("selected")));
-    let badge = tree.find("badge-changes").expect("four changed files");
-    assert_eq!(badge.name.as_deref(), Some("4"));
+    let changes = tree.find("tab-changes").expect("the changes tab");
+    assert!(changes.role == "tab" && changes.has_state("selected"), "{changes:?}");
+    assert_eq!(changes.name, Some(copy::tab_with_badge(copy::CHANGES, "4")), "four changed files");
 
     harness.click("tab-summary");
     assert_eq!(layout(&harness).leaf_of(PanelId::Summary).and_then(Leaf::active_panel), Some(PanelId::Summary));

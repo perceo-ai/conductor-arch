@@ -55,7 +55,7 @@ fn edit_mode_renders_with_handles_hide_buttons_and_the_edit_bar() {
         send(&mut harness, Msg::Edit(true));
         harness.snapshot(&format!("workbench-edit-{mode}"));
         let tree = harness.tree();
-        for key in ["layout-edit-bar", "layout-done", "layout-revert", "add-panel-button", "hide-files", "tab-pr", "tab-terminal"] {
+        for key in ["layout-edit-bar", "layout-done", "layout-revert", "add-panel-button", "hide-changes", "tab-pr", "tab-terminal"] {
             assert!(tree.find(key).is_some(), "{key} missing in edit mode");
         }
         harness.assert_accessible();

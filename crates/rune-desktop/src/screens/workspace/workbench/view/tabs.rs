@@ -94,7 +94,9 @@ fn tab(frame: &Frame, ui: &Ui, panel: PanelId, selected: bool) -> El {
         .radius(radius::SM)
         .child(icon(registry::glyph(panel), size::ICON_SM).color(ink.into()))
         .child(label(title, style, ink));
-    let face = match frame.workspace.and_then(|facts| registry::badge(panel, facts)) {
+    let badge = frame.workspace.and_then(|facts| registry::badge(panel, facts));
+    let name = badge.as_deref().map_or_else(|| title.to_owned(), |badge| copy::tab_with_badge(title, badge));
+    let face = match badge {
         Some(count) => face.child(label(&count, typography::MICRO, theme.text.faint).key(format!("badge-{}", panel.id()))),
         None => face,
     };
@@ -105,7 +107,7 @@ fn tab(frame: &Frame, ui: &Ui, panel: PanelId, selected: bool) -> El {
     };
     let face = face
         .role("tab")
-        .label(title)
+        .label(name)
         .a11y_selected(selected)
         .focusable(true)
         .on_press(send(Msg::Activate(panel)));
@@ -115,7 +117,9 @@ fn tab(frame: &Frame, ui: &Ui, panel: PanelId, selected: bool) -> El {
         moves::entries(app, panel, editing)
     })
     .key(key);
-    if !(frame.editing && frame.layout.can_hide(panel)) {
+    // Only the tab on show carries a hide button, so a group's tabs still
+    // fit its bar while editing; the others hide from their menu.
+    if !(frame.editing && selected && frame.layout.can_hide(panel)) {
         return tab;
     }
     let hide = ui::icon_button(&icons::X, &copy::hide(title))
@@ -123,5 +127,5 @@ fn tab(frame: &Frame, ui: &Ui, panel: PanelId, selected: bool) -> El {
         .build(&ui.kit)
         .focus_group_item(false)
         .key(format!("hide-{}", panel.id()));
-    row().items_center().child(tab).child(hide)
+    row().items_center().child(tab).child(hide).key(format!("tab-slot-{}", panel.id()))
 }

@@ -267,6 +267,8 @@ fn every_keyboard_move_lands_where_a_drag_could() {
     assert_eq!(moved.leaf_of(PanelId::Summary).expect("summary").panels[1], PanelId::Summary);
     let earlier = moved.keyboard_drop(PanelId::Summary, Move::Earlier).expect("room to the left");
     assert!(moved.apply_drop(&earlier, PanelId::Summary));
+    // A moved panel is the one on show; the layout had Changes there.
+    assert!(moved.activate_panel(PanelId::Changes));
     assert_eq!(moved, layout, "left undoes right");
 
     let mut moved = layout.clone();
