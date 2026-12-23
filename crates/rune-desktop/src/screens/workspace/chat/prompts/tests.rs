@@ -1,5 +1,7 @@
 //! Permissions, questions and plans, driven through the harness.
 
+mod parity;
+
 use archductor_core::archcar::harness_contract::{
     InteractionAnswer, ProviderInteractionKind, ProviderInteractionResolution,
 };
