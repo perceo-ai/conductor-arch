@@ -35,7 +35,11 @@ fn breaks_sentence_case(copy: &str) -> Option<String> {
 
 #[test]
 fn every_string_constant_is_sentence_case() {
-    let source = std::fs::read_to_string(crate_root().join("src/strings.rs")).unwrap();
+    // `strings.rs`, and the screens' own files beside it in `strings/`.
+    let mut source = std::fs::read_to_string(crate_root().join("src/strings.rs")).unwrap();
+    for file in std::fs::read_dir(crate_root().join("src/strings")).unwrap() {
+        source.push_str(&std::fs::read_to_string(file.unwrap().path()).unwrap());
+    }
     let constant = Regex::new(r#"pub const (\w+): &str\s*=\s*"((?:[^"\\]|\\.)*)""#).unwrap();
     let mut found = Vec::new();
     let mut checked = 0;
