@@ -6,6 +6,7 @@
 //! so a save can never land on a machine the person has left.
 
 use archductor_core::layout_presets::LayoutPreset as Record;
+use rune::Tx;
 
 use super::model::{Preset, presets, wire};
 use super::state::{self, Catalog};
@@ -17,9 +18,18 @@ use crate::strings::workbench as copy;
 use crate::ui::overlay;
 use crate::ui::toast::Toast;
 
-/// The workspace came on show.
+/// The wait before the first quiet retry of a read the daemon was too slow
+/// or too far away to answer, in seconds. Doubles with each miss.
+const RETRY_FIRST: f32 = 5.0;
+/// The longest wait between quiet retries, in seconds.
+const RETRY_LONGEST: f32 = 60.0;
+
+/// The workspace came on show, or the inventory was read while it was.
 pub fn enter(app: &mut AppState) {
-    if app.screens.workspace.workbench.catalog == Catalog::Unread {
+    let workbench = &app.screens.workspace.workbench;
+    // A read that missed is already booked to run again; a visit in between
+    // must not send it early, and again on every visit after.
+    if workbench.catalog == Catalog::Unread && !workbench.retry.is_set() {
         reload(app);
     }
     read_repository_default(app);
@@ -32,22 +42,36 @@ pub fn reload(app: &mut AppState) {
         return;
     }
     workbench.catalog = Catalog::Reading;
+    workbench.retry.clear();
     app.daemon.clone().run(layouts::list, loaded);
 }
 
-fn loaded(app: &mut AppState, result: Result<Vec<Record>, DaemonError>) {
+/// Once a frame: a read that missed is sent again when its wait is over.
+pub fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) {
+    if app.screens.workspace.workbench.retry.poll(now, tx) {
+        reload(app);
+    }
+}
+
+/// The wait before retry number `misses` (counted from zero).
+fn retry_delay(misses: u32) -> f32 {
+    let factor = 1_u16.checked_shl(misses).unwrap_or(u16::MAX);
+    (RETRY_FIRST * f32::from(factor)).min(RETRY_LONGEST)
+}
+
+pub(super) fn loaded(app: &mut AppState, result: Result<Vec<Record>, DaemonError>) {
     let records = match result {
         Ok(records) => records,
         // An answer from the machine the app has left.
         Err(DaemonError::Superseded) => return,
         Err(error) => {
-            // The built-ins still work; the next visit tries again.
-            app.screens.workspace.workbench.catalog = Catalog::Unread;
-            overlay::toast(app, Toast::warning(copy::NOT_LOADED).detail(&error.to_string()));
+            not_loaded(app, error);
             return;
         }
     };
     let workbench = &mut app.screens.workspace.workbench;
+    workbench.misses = 0;
+    workbench.told = None;
     let mut unreadable = Vec::new();
     // The daemon lists its own built-ins too, in a format from before the
     // split tree. The app's own stand in for them.
@@ -91,25 +115,52 @@ fn loaded(app: &mut AppState, result: Result<Vec<Record>, DaemonError>) {
     }
 }
 
+/// The saved presets could not be read. The built-ins still work, so this
+/// is worth a word only when waiting will not fix it.
+fn not_loaded(app: &mut AppState, error: DaemonError) {
+    let workbench = &mut app.screens.workspace.workbench;
+    workbench.catalog = Catalog::Unread;
+    if error.is_outage() {
+        // The daemon is slow or away, which the shell already says when it
+        // lasts. Ask again after a wait, without a word.
+        workbench.retry.set(retry_delay(workbench.misses));
+        workbench.misses = workbench.misses.saturating_add(1);
+        return;
+    }
+    // A refusal, or an answer this build cannot read: said once, not on
+    // every visit. The next visit still tries again.
+    if workbench.told.as_ref() == Some(&error) {
+        return;
+    }
+    workbench.told = Some(error.clone());
+    overlay::toast(app, Toast::warning(copy::NOT_LOADED).detail(&error.to_string()));
+}
+
 /// Read the default preset of the repository on show, once.
 fn read_repository_default(app: &mut AppState) {
     let Some(repository) = state::workspace(app).map(|facts| facts.repository.clone()) else {
         return;
     };
-    if app.screens.workspace.workbench.defaults.contains_key(&repository) {
+    let workbench = &mut app.screens.workspace.workbench;
+    if workbench.defaults.contains_key(&repository) {
+        return;
+    }
+    // Every inventory read comes through here; one question at a time.
+    if !workbench.defaults_asked.insert(repository.clone()) {
         return;
     }
     let asked = repository.clone();
     app.daemon.clone().run(
         move |transport| layouts::repository_default(transport, &asked),
         move |app, result| {
+            if matches!(result, Err(DaemonError::Superseded)) {
+                return;
+            }
+            let workbench = &mut app.screens.workspace.workbench;
+            workbench.defaults_asked.remove(&repository);
             // A repository whose settings cannot be read has no default.
             if let Ok(default) = result {
-                app.screens
-                    .workspace
-                    .workbench
-                    .defaults
-                    .insert(repository, default.map(LayoutPresetId));
+                workbench.defaults.insert(repository, default.map(LayoutPresetId));
             }
         },
     );
@@ -202,7 +253,9 @@ pub fn set_repository_default(app: &mut AppState) {
 pub fn resync(app: &mut AppState) {
     let workbench = &mut app.screens.workspace.workbench;
     workbench.defaults.clear();
-    if workbench.catalog == Catalog::Ready {
+    // A read that missed while the daemon was away need not sit out its wait
+    // now that it is back.
+    if workbench.catalog == Catalog::Ready || workbench.retry.is_set() {
         update(app, Msg::Reload);
     }
 }

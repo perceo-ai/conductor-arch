@@ -32,6 +32,6 @@ mod view;
 pub(super) mod tests;
 
 pub use state::{State, active, active_for, workspace};
-pub use sync::resync;
+pub use sync::{on_tick, resync};
 pub use update::{Msg, send, update};
 pub use view::{Extent, layout_menu, view};
