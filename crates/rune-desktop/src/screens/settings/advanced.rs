@@ -166,10 +166,10 @@ impl UpdateRow {
 /// The line under "App updates": the version, and why this copy does not
 /// update itself when it does not.
 fn update_detail(status: &Status) -> String {
-    let version = copy::version(identity::current_version());
+    let version = identity::current_version();
     match status {
-        Status::Off(why) => format!("{version} {}", updates::off(*why)),
-        _ => version,
+        Status::Off(why) => copy::version_and_why(version, updates::off(*why)),
+        _ => copy::version(version),
     }
 }
 
