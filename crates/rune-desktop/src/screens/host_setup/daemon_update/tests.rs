@@ -19,6 +19,7 @@ const NEW: &str = "1.5.0";
 const BUSY: &str = "agents are mid-turn in payments-retry; updating restarts the daemon and would \
                     stop them. Retry when they finish, or force it";
 
+#[must_use]
 pub fn status(current: &str, latest: &str) -> UpdateStatus {
     UpdateStatus {
         current_version: current.to_owned(),

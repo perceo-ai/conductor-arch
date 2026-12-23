@@ -121,18 +121,18 @@ Packages WP-24 to WP-27. 12 rows.
 
 | ID | Part 1 row | Package | Result | Proof | Notes |
 |---|---|---|---|---|---|
-| 1.2.11 | Tailscale discovery | WP-26 | todo | | |
-| 1.2.12 | Phone pairing QR | WP-27 | todo | | |
-| 1.2.18 | macOS file access | WP-27 | todo | | |
-| 1.3.14 | Setup gate | WP-27 | todo | | |
-| 1.3.16 | Cross-daemon moves | WP-26 | todo | | |
-| 1.7.01 | General | WP-24 | todo | | |
-| 1.7.02 | Appearance | WP-25 | todo | | |
-| 1.7.03 | Clients | WP-26 | todo | | |
-| 1.7.04 | Agents | WP-27 | todo | | |
-| 1.7.05 | Usage | WP-27 | todo | | |
-| 1.7.06 | Repository behavior | WP-24 | todo | | |
-| 1.7.07 | Advanced | WP-24 | todo | | |
+| 1.2.11 | Tailscale discovery | WP-26 | pass | `src/screens/settings/machines/tests.rs::adding_a_machine_verifies_it_before_saving_then_switches_to_it` | Discovery itself is core's `archcar::tailscale`, tested in `crates/core`. A real tailnet is manual check M2 in the [slice notes](parity-checklist/settings-hosts.md) |
+| 1.2.12 | Phone pairing QR | WP-27 | changed | `src/screens/host_setup/pairing/tests.rs::the_pairing_window_shows_the_code_and_closes_with_escape_or_its_button`<br>`src/screens/host_setup/pairing/tests.rs::the_token_never_reaches_a_tree_a_dump_a_debug_print_or_the_log`<br>`src/screens/host_setup/pairing/tests.rs::a_code_on_show_is_drawn_again_when_the_token_is_replaced`<br>`src/screens/host_setup/pairing/tests.rs::on_another_machine_the_card_says_it_is_about_this_computer` | The window follows the app theme, has a close button and closes on Escape. Scanning with a phone is manual check M1 in the [slice notes](parity-checklist/settings-hosts.md) |
+| 1.2.18 | macOS file access | WP-27 | pass | `src/screens/host_setup/readiness/tests.rs::coming_back_from_settings_restarts_the_service_and_checks_again`<br>`src/screens/host_setup/readiness/tests.rs::a_restart_that_fails_says_so_and_can_be_retried`<br>`src/screens/host_setup/readiness/tests.rs::opening_settings_that_fails_says_so` | The real privacy pane is manual check M3 in the [slice notes](parity-checklist/settings-hosts.md) |
+| 1.3.14 | Setup gate | WP-27 | changed | `src/screens/host_setup/readiness/tests.rs::the_gate_is_a_modal_that_keeps_focus_and_cannot_be_dismissed`<br>`src/screens/host_setup/readiness/tests.rs::checking_again_clears_the_gate_once_the_machine_is_ready`<br>`src/screens/host_setup/readiness/tests.rs::the_file_access_gate_can_be_put_off_for_this_run`<br>`src/screens/host_setup/readiness/tests.rs::the_remote_gate_offers_this_computer_and_no_local_actions`<br>`src/screens/host_setup/readiness/tests.rs::a_probe_that_fails_does_not_gate_the_app` | A modal that keeps keyboard focus; Electron drew a scrim that did not |
+| 1.3.16 | Cross-daemon moves | WP-26 | pass | `src/screens/settings/machines/tests.rs::copying_a_workspace_here_leaves_the_original_running`<br>`src/screens/settings/machines/tests.rs::moving_stops_for_running_agents_until_told_to_stop_them`<br>`src/screens/settings/machines/tests.rs::moving_asks_where_to_clone_when_the_target_lacks_the_repository`<br>`src/screens/settings/machines/tests.rs::a_move_reaches_its_own_machines_whatever_is_selected` | Same core function as `archductor remote transfer` |
+| 1.7.01 | General | WP-24 | changed | `src/screens/settings/tests.rs::choosing_an_agent_sets_its_default_model`<br>`src/screens/settings/tests.rs::a_shortcut_is_rebound_refused_when_taken_and_reset`<br>`src/screens/settings/tests/hosts.rs::what_general_sets_is_kept_on_this_device_across_a_restart`<br>`src/screens/settings/tests/general.rs::agents_that_cannot_be_read_say_so_and_reading_again_offers_them`<br>`src/screens/settings/tests/general.rs::a_machine_with_no_agent_to_launch_says_so_and_offers_no_choice`<br>`src/screens/settings/tests/general.rs::choosing_a_model_keeps_the_agent_and_changes_only_the_model` | Agent then model; shortcuts are recorded by pressing keys, and a taken one is refused instead of stolen |
+| 1.7.02 | Appearance | WP-25 | changed | `src/screens/settings/tests/appearance.rs::picking_an_accent_changes_the_app_at_once_and_save_keeps_it`<br>`src/screens/settings/tests/appearance.rs::a_color_is_set_previewed_saved_and_reset`<br>`src/screens/settings/tests/appearance.rs::an_invalid_color_is_refused_with_a_message`<br>`src/screens/settings/tests/appearance.rs::a_file_from_the_previous_app_loads_and_what_is_saved_reads_back`<br>`src/screens/settings/tests/appearance.rs::discarding_or_leaving_puts_the_saved_look_back` | Previews while Settings is open; bad values are refused on the row; inline color tables can be edited; the look is always this computer's |
+| 1.7.03 | Clients | WP-26 | changed | `src/screens/settings/machines/tests.rs::switching_selects_the_machine_and_forgetting_it_comes_back_here`<br>`src/screens/settings/tests/hosts.rs::the_cards_act_from_settings_and_destructive_ones_ask_first`<br>`src/screens/host_setup/service/tests.rs::installing_sends_the_typed_address_and_shows_the_running_service`<br>`src/screens/host_setup/pairing/tests.rs::replacing_the_token_asks_first`<br>`src/screens/host_setup/mcp/tests.rs::registering_one_agent_asks_the_daemon_for_that_agent_only` | Called Machines. One add dialog; the token is never drawn as text; destructive actions ask first; tools for agents sit under Agents; the machine's update card stays under Advanced, as in Electron |
+| 1.7.04 | Agents | WP-27 | changed | `src/screens/settings/tests/hosts.rs::every_host_card_is_in_its_settings_section_dark_and_light`<br>`src/screens/host_setup/readiness/tests.rs::install_links_open_in_the_browser`<br>`src/screens/host_setup/skills/tests.rs::changing_the_selection_replans_and_apply_sends_exactly_that_selection`<br>`src/screens/settings/tests.rs::the_recovery_check_reports_what_it_did` | The recovery check moved to Advanced |
+| 1.7.05 | Usage | WP-27 | pass | `src/screens/settings/tests/hosts.rs::a_section_reads_its_cards_when_it_opens_and_not_before`<br>`src/screens/host_setup/usage/tests.rs::refresh_asks_the_machine_to_look_again_and_keeps_the_old_answer_on_failure`<br>`src/screens/host_setup/usage/tests.rs::meters_say_their_value_in_words` |  |
+| 1.7.06 | Repository behavior | WP-24 | changed | `src/screens/settings/tests/repository.rs::a_repository_setting_is_saved_and_its_source_label_follows`<br>`src/screens/settings/tests/repository.rs::leaving_unsaved_changes_asks_first`<br>`src/screens/settings/tests/repository.rs::a_prompt_pack_switches_at_once`<br>`src/screens/settings/repository/table.rs::every_value_a_row_writes_is_one_the_cli_and_the_daemon_read`<br>`src/screens/settings/tests/repository_rows.rs::a_switch_and_a_choice_write_values_the_daemon_reads`<br>`src/screens/settings/tests/repository_rows.rs::the_layer_kept_on_this_computer_is_saved_apart_from_the_repositorys_file`<br>`src/screens/settings/tests/repository_rows.rs::discarding_puts_every_row_back_and_there_is_nothing_left_to_save` | Leaving with unsaved edits asks first; a failed load cannot be saved over; "First tab shown" offers only the tabs the daemon accepts |
+| 1.7.07 | Advanced | WP-24 | changed | `src/screens/settings/tests/hosts.rs::the_update_check_says_up_to_date_behind_or_why_it_could_not_tell`<br>`src/screens/host_setup/daemon_update/tests.rs::updating_while_agents_work_warns_and_update_anyway_asks_first`<br>`src/screens/host_setup/daemon_update/tests.rs::an_update_is_done_when_the_machine_comes_back_on_the_new_version`<br>`src/screens/settings/tests/hosts.rs::the_machines_update_card_is_under_advanced_and_works_from_there` | The app only checks for its own update; installing it is 1.2.20 (WP-29). The machine's update card is here, as in Electron |
 
 ## Slice E: foundation, window and switch-over
 
@@ -177,7 +177,7 @@ covers the appendix lists and [`CLEANUP.md`](CLEANUP.md).
 | A | WP-09 to WP-14, WP-23; A3 | todo | |
 | B | WP-07, WP-08, WP-15 to WP-19; A4 | pass | Each cleanup item that changed behaviour is a `changed` row in [workspace-view.md](checklist/workspace-view.md), with the test that covers it |
 | C | WP-04, WP-06, WP-20 to WP-22; A2 | todo | |
-| D | WP-24 to WP-27; A5 | todo | |
+| D | WP-24 to WP-27; A5 | pass | 51 items checked against the code: 41 fixed, 10 left with a reason each (daemon changes, owner decisions). The table is in the [slice notes](parity-checklist/settings-hosts.md) |
 | E | WP-01 to WP-03, WP-05, WP-28 to WP-30; A1; `CLEANUP.md` | todo | |
 
 ## Sweeps
@@ -196,7 +196,7 @@ These cut across every screen. The lead (slice E) owns them.
 | Manual smoke: Linux X11 | todo | | |
 | Manual smoke: Linux Wayland | todo | | |
 | CLI parity: every user-visible flow with a CLI equivalent, outside settings and hosts | todo | [CLI parity findings](#cli-parity-findings) | Read through and three copies fixed; the open rows there need issues and an owner decision before this is done |
-| CLI parity: settings and hosts (slice D) | todo | | |
+| CLI parity: settings and hosts (slice D) | pass | `src/daemon/machines/tests.rs::the_cli_and_the_app_agree_on_the_selection_after_the_app_switches`<br>`src/screens/settings/repository/table.rs::every_value_a_row_writes_is_one_the_cli_and_the_daemon_read` | Flow by flow in the [slice notes](parity-checklist/settings-hosts.md) |
 | Docs: `docs/manual-testing-checklist.md`, `progress.md` and `CLAUDE.md` describe the Rune app | todo | | |
 | Old names gone: `lc-` prefixes, "GTK parity" comments, `CommandCenter`, `WorkspaceTabs` | todo | | |
 | Side-by-side dev build: "Archductor Rune Dev" with its own bundle id and app-data folder, the same daemon, and no auto-update to or from the production channel; a CI workflow or script produces a signed macOS build | todo | | Starts only when every row above is done and every lane is green |
@@ -331,6 +331,14 @@ Everything marked `changed` above, in one list for the owner to agree to.
 | 1.6.05 | A watched chat's state has its own vocabulary shown by color alone; the create dialog picks agent and model | The workspace stages' words with a dot beside the word; the dialog offers the agent only, the model is picked in the composer | One vocabulary; one place to pick a model | |
 | 1.8.05 | No font is shipped; system font stacks | Mona Sans and Commit Mono are shipped and are the defaults; a chosen font still wins | Same look on every computer. Open: PARITY.md 3.5 decision 9 recommends system fonts | |
 | 1.8.01 | Theme and the rest of the look come from whichever daemon is connected | Always from this computer | PARITY.md 3.5: connecting to a server should not change how the app looks | |
+| 1.2.12 | A separate light page, nothing focusable, no Escape | A themed window with a close button and Escape | It holds a secret and must be easy to close | |
+| 1.3.14 | A scrim that does not hold focus | A modal that keeps focus until the machine is ready | Keys must not reach the app behind it | |
+| 1.7.01 | Model only; a free-text chord per shortcut, a taken one stolen silently | Agent then model; keys are recorded, a taken chord is refused | No silent loss of a shortcut | |
+| 1.7.02 | Applies on Save only; a bad value is dropped; the selected daemon's look | Previews until Save or Discard; bad values refused on the row; always this computer's look | PARITY.md §3.5 | |
+| 1.7.03 | "Clients" under "Archcars"; two add forms; token shown as text; one-click remove and rotate | "Machines"; one add dialog; token copied, never drawn; destructive actions ask first | PARITY.md §3.5 and WP-26, WP-27 cleanup | |
+| 1.7.04 | Recovery check under Agents; MCP registration under Clients | Recovery under Advanced; tools for agents under Agents | Each card sits with what it is about | |
+| 1.7.06 | Leaving with unsaved edits discards them; "First tab shown" offers Files and Intel, which the daemon refuses | Leaving asks first; only accepted tabs are offered | No silent loss; Save cannot fail on a listed choice | |
+| 1.7.07 | The app's row checks, downloads and restarts to update | The app's row only checks and says whether this build is behind | Installing the app is WP-29 | |
 
 ## Open issues
 

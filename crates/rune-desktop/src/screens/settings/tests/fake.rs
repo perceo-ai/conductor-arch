@@ -66,6 +66,9 @@ pub fn daemon(files: &Files) -> FakeDaemon {
     files.write(Some("conductor"), "repository", SHARED);
     let files = files.clone();
     let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    // A healthy machine behind the cards under Machines, Agents and Usage.
+    // What follows is asked first, so its answers win where both have one.
+    crate::screens::host_setup::tests::respond(&daemon);
     daemon.respond(move |request| match request {
         ArchcarRequest::GetSettingsSource { repository, layer } => {
             let (repository, layer) = Files::slot(repository.as_ref(), layer.as_ref());
