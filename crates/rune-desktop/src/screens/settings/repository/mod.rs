@@ -28,7 +28,7 @@ use crate::ui::overlay;
 use crate::ui::prompt::Prompt;
 use crate::ui::toast::Toast;
 
-pub use draft::{Edits, Sources};
+pub use draft::{Edits, Sources, apply};
 pub use view::view;
 
 pub const PACK_ROW: &str = "prompt-pack";

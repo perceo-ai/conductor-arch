@@ -488,3 +488,12 @@ Not numbered, so parallel packages do not collide on the next number.
   such a chat once (one row) when the daemon says a turn ended in it. Open
   (daemon): say on `turn_completed` whether subagents are still running, and
   the read goes away.
+
+## Appearance settings (WP-25)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 62 | The accent is one choice kept in two keys: `accent_color` (a preset's name, or a hex color) and `colors.accent`. Which one wins was decided by scanning the file's text, and a custom accent only drew in Electron when both were written. | `[customization.view]`; `desktop/src/store/appearance.ts` (`hasSavedAccent`, `resolveAccentColor`) | One key holding `preset:<name>` or a color, read as an enum in core. | Rune: read once into one choice (`screens/settings/appearance/draft.rs`), written to both keys so Electron and the CLI agree. Core still open. |
+| 63 | Appearance defaults were written a second time in TypeScript, only so the form had something to show, with a comment that they "must not drift" from the stylesheet. Hover and border defaults were `rgba()` strings the form's own validation refused. | `DEFAULT_APPEARANCE` in `desktop/src/store/appearance.ts` | Show the token in force. | Rune: an empty field shows the theme's current value as its placeholder (`ColorKey::current`). |
+| 64 | A change on the Appearance page was only drawn after Save, and a font size outside 9 to 32 or a scrollback outside 100 to 100,000 was saved as typed and clamped silently when read. | `desktop/src/pages/settings/AppearanceSettings.tsx` | Preview; refuse with a message. | Rune: the app is drawn in the draft while Settings is open, Discard or leaving puts the saved look back, and an out-of-range number or a bad color is refused on its row. |
+| 65 | `colors = { .. }` written as an inline table switched the whole color form off. | `hasInlineColorsTable` in `desktop/src/store/appearance.ts` | A real TOML editor. | Rune: `settings::SettingsSource` edits it in place. |
