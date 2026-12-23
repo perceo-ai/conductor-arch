@@ -538,3 +538,6 @@ pub mod gallery {
         format!("Renamed to {name}")
     }
 }
+
+/// The workbench: panel titles, the layout menu, edit mode.
+pub mod workbench;

@@ -1,0 +1,35 @@
+//! The workbench: what a workspace shows, as a tree of splits whose leaves
+//! are tab groups of panels, arranged by a named layout preset.
+//!
+//! - [`model`] is the layout itself: pure data, pure functions, and the
+//!   stored format shared with Electron.
+//! - [`registry`] is the twelve panels. A panel's package plugs its view in
+//!   there.
+//! - [`State`] is what the workbench remembers; [`update`] with a [`Msg`] is
+//!   the only thing that changes it. `sync` keeps presets in step with the
+//!   daemon.
+//! - [`view`] draws it, full or compact; [`menu_button`] is the layout menu
+//!   for a pane's top bar.
+//! - [`seams`] holds the stand-ins for packages that have not landed and
+//!   the owner decisions this package took a side on.
+//!
+//! Other packages use [`Msg::Reveal`] to bring a panel on screen (the
+//! "show changes" shortcut, opening a file), [`Msg::Cycle`], [`Msg::Edit`]
+//! and [`Msg::ToggleSide`] for their shortcuts and palette entries.
+
+pub mod model;
+pub mod registry;
+pub mod seams;
+mod state;
+mod sync;
+mod update;
+mod view;
+
+#[cfg(test)]
+pub(super) mod tests;
+
+pub use state::{State, active, workspace};
+pub use sync::resync;
+pub use update::{Msg, send, update};
+pub use view::menu::button as menu_button;
+pub use view::{Mode, view};
