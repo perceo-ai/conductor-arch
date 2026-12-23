@@ -171,19 +171,18 @@ fn perform(app: &mut AppState, tx: &mut Tx, id: CommandId) {
                 actions::run(app, id, workspace.name.clone());
             }
         }
-        _ => match id.workspace_slot() {
-            Some(slot) => {
+        _ => {
+            if let Some(slot) = id.workspace_slot() {
                 if let Some(name) = workspace_order(app).into_iter().nth(slot) {
                     update(app, Msg::Navigate(Route::Workspace { name }));
                 }
-            }
-            None => {
+            } else {
                 let workspace = current_workspace(app).cloned();
                 if !places::perform(app, tx, workspace, id) {
                     screens::run_command(app, id, tx);
                 }
             }
-        },
+        }
     }
 }
 
