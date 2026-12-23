@@ -295,6 +295,12 @@
   prewarms one sweep at startup. On the owner's 3 GB database a warm sweep went
   from ~9 s to ~25 ms; the first sweep after a daemon start still costs ~11 s,
   off the request path. A thread that is streaming is re-read whole each sweep.
+- That re-read was mostly wasted: the transcript was built from the full
+  projection, which redacts and pretty-prints every event's raw payload for
+  the inspector, and no transcript reads it. With ten agents streaming, the
+  owner's daemon took 0.7 to 2.7 s per `list_attention`. The transcript now
+  uses the chat projection; see the PR for the per-thread timings. Reading a
+  streaming thread's events back from SQLite on each sweep is still there.
 - `get_achievements` ran a dozen full scans of `provider_events`; a covering
   `(kind, chat_thread_id)` index takes it from ~21 s to under 200 ms. Building
   the index on an existing database is a one-time ~10 s at first start.

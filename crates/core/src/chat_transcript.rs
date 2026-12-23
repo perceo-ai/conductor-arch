@@ -16,9 +16,9 @@ use serde::Serialize;
 use crate::provider_adapters::claude_stream::assistant_tool_calls;
 use crate::provider_events::{ProviderEventKind, ProviderEventPhase, ProviderEventRecord};
 use crate::provider_projection::{
-    drop_echoed_user_messages, provider_projection_canonical_id, provider_projection_from_records,
-    provider_projection_item_is_relevant_chat_event, ProjectionRenderClass, ProviderProjectionItem,
-    ProviderProjectionStatus,
+    drop_echoed_user_messages, provider_chat_projection_from_records,
+    provider_projection_canonical_id, provider_projection_item_is_relevant_chat_event,
+    ProjectionRenderClass, ProviderProjectionItem, ProviderProjectionStatus,
 };
 
 /// Clip budgets for the default (non `--full`) transcript. Sized so a handful
@@ -161,7 +161,11 @@ pub fn build_chat_transcript(
         }
     }
 
-    let items = drop_echoed_user_messages(provider_projection_from_records(records).items)
+    // The chat projection, not the full one: the full one also redacts and
+    // pretty-prints every event's raw payload for the inspector, which no
+    // transcript reads and which was most of this function's cost (it went
+    // from 2,469 ms to 517 ms for one 8,021-event thread).
+    let items = drop_echoed_user_messages(provider_chat_projection_from_records(records))
         .into_iter()
         .filter(provider_projection_item_is_relevant_chat_event)
         .collect::<Vec<_>>();
