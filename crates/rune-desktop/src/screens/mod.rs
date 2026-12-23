@@ -11,7 +11,7 @@ mod registry;
 pub mod placeholder;
 
 use archductor_core::archcar::protocol::ArchcarEvent;
-use rune::{Cx, El};
+use rune::{Cx, El, Tx};
 
 use crate::state::{AppState, Route};
 use crate::ui::Ui;
@@ -38,6 +38,18 @@ pub trait Screen {
     /// The daemon announced something. Called for every event, whether or
     /// not this screen is showing, so its state stays current.
     fn on_daemon_event(_app: &mut AppState, _event: &ArchcarEvent) {}
+
+    /// The window regained focus or the event stream reconnected, so events
+    /// may have been missed. Re-read what the screen keeps current.
+    fn on_resume(_app: &mut AppState) {}
+
+    /// The start of a frame, with the window's clock in seconds. For work
+    /// that waits on time (a rate limit, a delayed hint) or needs the
+    /// frame's `Tx` (scrolling). Ask for a later call with `tx.wake_at(..)`.
+    /// Return true when state the view reads changed.
+    fn on_poll(_app: &mut AppState, _clock: f64, _tx: &mut Tx) -> bool {
+        false
+    }
 }
 
 registry! {

@@ -16,6 +16,9 @@ use crate::update::{Msg, update};
 /// One sixtieth of a second: the step between settled frames.
 const FRAME: f64 = 1.0 / 60.0;
 
+/// Long enough for any transition in the app to finish.
+const LANDING: f64 = 0.4;
+
 /// Configure a [`Harness`] before it starts.
 pub struct HarnessBuilder {
     daemon: FakeDaemon,
@@ -70,6 +73,7 @@ impl HarnessBuilder {
         let mut harness = Harness {
             daemon: self.daemon,
             runtime,
+            reader_scrolled: false,
         };
         harness.settle();
         if let Some(route) = self.route {
@@ -84,6 +88,8 @@ impl HarnessBuilder {
 pub struct Harness {
     pub daemon: FakeDaemon,
     runtime: Runtime<AppState>,
+    /// A test has scrolled with the wheel: see [`Harness::settle`].
+    reader_scrolled: bool,
 }
 
 impl Harness {
@@ -115,10 +121,24 @@ impl Harness {
         // later; a few rounds cover every chain the app has.
         for _ in 0..4 {
             self.runtime.frame(0.0);
-            self.runtime.settle_all();
+            if self.reader_scrolled {
+                // `settle_all` would also return every follow-the-end list
+                // to its end and undo the scroll, so let time land motion.
+                self.runtime.frame(LANDING);
+            } else {
+                self.runtime.settle_all();
+            }
             self.runtime.frame(FRAME);
             self.runtime.frame(FRAME);
         }
+    }
+
+    /// From here on, settle by letting time pass instead of by landing
+    /// everything at once. Landing also returns every follow-the-end list to
+    /// its end, so a test that moves such a list away from its end (the
+    /// wheel does this for you) calls this first.
+    pub const fn keep_scroll(&mut self) {
+        self.reader_scrolled = true;
     }
 
     /// Send a shell message, as a view handler would.
@@ -141,7 +161,17 @@ impl Harness {
     /// Click the element with this key.
     pub fn click(&mut self, key: &str) {
         self.settle();
-        if let Err(error) = self.runtime.try_click(key) {
+        if self.reader_scrolled {
+            // Rune's own click settles first, which would undo the scroll.
+            let [x, y, width, height] = self
+                .rect(key)
+                .unwrap_or_else(|| panic!("cannot click {key:?}: not on screen"));
+            let (x, y) = (x + width / 2.0, y + height / 2.0);
+            self.runtime.pointer_move(x, y);
+            self.runtime.pointer_down(x, y);
+            self.runtime.pointer_up(x, y);
+            self.runtime.frame(FRAME);
+        } else if let Err(error) = self.runtime.try_click(key) {
             panic!(
                 "cannot click {key:?}: {error:?}\nkeys on screen: {:?}",
                 self.keys()
@@ -159,6 +189,78 @@ impl Harness {
     /// Press a key, with modifiers.
     pub fn press(&mut self, key: Key, mods: Mods) {
         self.runtime.key(KeyEvent { key, mods });
+        self.settle();
+    }
+
+    /// Turn the mouse wheel over the element with this key. Positive `dy`
+    /// scrolls towards the end, as a person's scroll would.
+    pub fn wheel(&mut self, key: &str, dy: f32) {
+        let [x, y, width, height] = self
+            .rect(key)
+            .unwrap_or_else(|| panic!("cannot scroll {key:?}: not on screen"));
+        // Rune's wheel delta moves the content, so it is the other sign.
+        self.runtime.wheel(x + width / 2.0, y + height / 2.0, -dy);
+        self.keep_scroll();
+        self.settle();
+    }
+
+    /// How far the scroll viewport with this key is scrolled, and how far it
+    /// can go: `(offset, max)` in points.
+    #[must_use]
+    pub fn scroll_position(&self, key: &str) -> Option<(f64, f64)> {
+        let offset = self.runtime.scroll_offset_f64(key)?.1;
+        let max = self.runtime.scroll_max_f64(key)?.1;
+        Some((offset, max))
+    }
+
+    /// Where the element with this key is drawn: `[x, y, width, height]`.
+    #[must_use]
+    pub fn rect(&self, key: &str) -> Option<[f32; 4]> {
+        self.runtime
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some(key) && !element.exiting)
+            .map(|element| element.rect)
+    }
+
+    /// Turn the wheel `dy` over the element with this key once per frame,
+    /// `frames` times, and return how long each frame took to build and lay
+    /// out. For benchmarks: nothing settles between frames.
+    pub fn timed_wheel(&mut self, key: &str, dy: f32, frames: usize) -> Vec<std::time::Duration> {
+        let [x, y, width, height] = self
+            .rect(key)
+            .unwrap_or_else(|| panic!("cannot scroll {key:?}: not on screen"));
+        (0..frames)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                // Rune's wheel delta moves the content, so it is the other sign.
+                self.runtime.wheel(x + width / 2.0, y + height / 2.0, -dy);
+                self.runtime.frame(FRAME);
+                started.elapsed()
+            })
+            .collect()
+    }
+
+    /// Write `text` to `target/rune-snapshots/<name>.txt` and return the
+    /// path: measurements a person reads next to the snapshots.
+    pub fn write_report(&self, name: &str, text: &str) -> PathBuf {
+        let path = snapshot::directory().join(format!("{name}.txt"));
+        std::fs::create_dir_all(snapshot::directory()).expect("create the snapshot directory");
+        std::fs::write(&path, text)
+            .unwrap_or_else(|error| panic!("could not write {}: {error}", path.display()));
+        path
+    }
+
+    /// Let this much time pass on the window's clock, then settle.
+    pub fn advance(&mut self, seconds: f64) {
+        self.runtime.frame(seconds);
+        self.settle();
+    }
+
+    /// The window lost focus and got it back.
+    pub fn refocus_window(&mut self) {
+        self.runtime.window_focus(false);
+        self.runtime.window_focus(true);
         self.settle();
     }
 

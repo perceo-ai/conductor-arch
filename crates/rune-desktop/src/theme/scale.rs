@@ -65,6 +65,33 @@ pub mod size {
     pub const SIDEBAR_MAX: f32 = 420.0;
     /// The narrowest the main column may get.
     pub const CONTENT_MIN: f32 = 360.0;
+    /// The widest the chat's column of rows grows.
+    pub const CHAT_COLUMN: f32 = 820.0;
+    /// The widest a line of chat prose runs: about 72 characters.
+    pub const CHAT_MEASURE: f32 = 620.0;
+    /// The measure of quieter running text, such as the agent's reasoning.
+    pub const CHAT_MEASURE_QUIET: f32 = 540.0;
+    /// The widest a sent message's bubble grows.
+    pub const CHAT_BUBBLE: f32 = 560.0;
+    /// A one-line event row in the chat, and the estimate for a row that
+    /// has not been measured.
+    pub const CHAT_EVENT_ROW: f32 = 26.0;
+    /// The line down the side of the agent's reasoning.
+    pub const QUOTE_RULE: f32 = 2.0;
+    /// The column the chat's message rail sits in.
+    pub const RAIL: f32 = 18.0;
+    /// Centre-to-centre distance between two rail ticks: a tick plus enough
+    /// air that ticks stay countable instead of merging into a scroll bar.
+    pub const RAIL_PITCH: f32 = 6.0;
+    /// A rail tick, `(length, thickness)`.
+    pub const RAIL_TICK: (f32, f32) = (11.0, 2.0);
+    /// The tick for the message being read.
+    pub const RAIL_TICK_ACTIVE: (f32, f32) = (16.0, 3.0);
+    /// One cell of the generation loader's dot grid, and the dot in it.
+    pub const LOADER_CELL: f32 = 6.0;
+    pub const LOADER_DOT: f32 = 3.5;
+    /// The loader's grid, `(rows, columns)`.
+    pub const LOADER_GRID: (usize, usize) = (4, 14);
     pub const WINDOW_DEFAULT: (f32, f32) = (1280.0, 820.0);
     pub const WINDOW_MIN: (f32, f32) = (900.0, 560.0);
 }
@@ -85,6 +112,17 @@ pub mod motion {
     pub const LOOP: f32 = 1.8;
     pub const LOOP_FAST: f32 = 1.2;
     pub const LOOP_SLOW: f32 = 2.6;
+    /// The generation loader's wave: `(fraction of the loop, opacity)`. One
+    /// crest per loop, with a long quiet tail so the crest reads as moving.
+    pub const LOADER_WAVE: &[(f32, f32)] = &[(0.0, 0.22), (0.18, 1.0), (0.5, 0.22), (1.0, 0.22)];
+    /// A loader dot's opacity when motion is reduced.
+    pub const LOADER_STILL: f32 = 0.55;
+    /// How much of one loop is spread across the loader's grid. At `1.0`
+    /// the first and last dots are in phase and the wave disappears.
+    pub const LOADER_SPREAD: f32 = 0.62;
+    /// Row-to-row phase offset, as a share of the column step. `0.0` gives
+    /// vertical bars marching sideways; more tilts the crest.
+    pub const LOADER_SKEW: f32 = 0.55;
     /// Overshoot for the spring used on things that arrive, `0.0` for none.
     pub const BOUNCE: f32 = 0.18;
 }

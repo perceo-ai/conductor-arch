@@ -2,7 +2,8 @@
 
 /// Declares the screen modules and generates, from the one list:
 /// `Screens` (a field of state per screen), and the `view`, `title`,
-/// `on_enter` and `on_daemon_event` dispatchers the shell calls.
+/// `on_enter`, `on_daemon_event`, `on_resume` and `on_poll` dispatchers the
+/// shell calls.
 macro_rules! registry {
     ($($name:ident),* $(,)?) => {
         $(pub mod $name;)*
@@ -48,6 +49,19 @@ macro_rules! registry {
         /// Pass a daemon event to every screen.
         pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
             $(<$name::Registration as Screen>::on_daemon_event(app, event);)*
+        }
+
+        /// Tell every screen that events may have been missed.
+        pub fn on_resume(app: &mut AppState) {
+            $(<$name::Registration as Screen>::on_resume(app);)*
+        }
+
+        /// Give every screen the start of a frame. True when any changed
+        /// state the view reads.
+        pub fn on_poll(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+            let mut changed = false;
+            $(changed |= <$name::Registration as Screen>::on_poll(app, clock, tx);)*
+            changed
         }
 
         /// The names of the screens that claim `route`.

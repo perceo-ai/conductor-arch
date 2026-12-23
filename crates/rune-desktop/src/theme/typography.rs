@@ -69,6 +69,30 @@ const fn mono(size: f32) -> TextStyle {
     }
 }
 
+impl TextStyle {
+    /// The height of one line, in points.
+    #[must_use]
+    pub const fn line(self) -> f32 {
+        self.size * self.line_height
+    }
+
+    /// Roughly how many characters fit on a line `width` points wide. For
+    /// estimating the height of text that has not been laid out yet; never
+    /// for layout itself.
+    #[must_use]
+    pub fn characters_in(self, width: f32) -> usize {
+        // An average glyph is about half an em wide in a text face, and
+        // exactly six tenths in the mono face.
+        let advance = match self.family {
+            Family::Sans => 0.5,
+            Family::Mono => 0.6,
+        };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let characters = (width / (self.size * advance)).floor() as usize;
+        characters.max(1)
+    }
+}
+
 /// The families the app ships and sets all text in. The files are in
 /// `packaging/assets/fonts`, shared with the Electron app.
 pub const SANS_FAMILY: &str = "Mona Sans";

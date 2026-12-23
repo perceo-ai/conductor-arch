@@ -34,6 +34,8 @@ pub enum Msg {
     Disconnected(Option<String>),
     /// The daemon announced something.
     Daemon(Box<ArchcarEvent>),
+    /// The window became the active one again.
+    WindowFocused,
 }
 
 /// A press handler that sends `msg`: `.on_press(send(Msg::Back))`.
@@ -69,10 +71,20 @@ pub fn update(state: &mut AppState, msg: Msg) {
         Msg::Connected => {
             state.connection = Connection::Connected;
             refresh(state);
+            screens::on_resume(state);
+        }
+        Msg::WindowFocused => {
+            refresh(state);
+            screens::on_resume(state);
         }
         Msg::Disconnected(reason) => state.connection = Connection::Lost(reason),
         Msg::Daemon(event) => daemon_event(state, &event),
     }
+}
+
+/// The app's per-frame hook: hands the frame's clock and `Tx` to the screens.
+pub fn poll(state: &mut AppState, clock: f64, tx: &mut rune::Tx) -> bool {
+    screens::on_poll(state, clock, tx)
 }
 
 fn navigate(state: &mut AppState, route: Route) {

@@ -1,7 +1,7 @@
 //! The root view: builds the per-frame [`Ui`], asks the registry for the
 //! current screen, and frames it.
 
-use rune::{Cx, El, row};
+use rune::{Cx, El, Tx, row};
 use rune_kit::shell::{SplitView, Toolbar};
 
 use super::sidebar;
@@ -10,7 +10,7 @@ use crate::state::AppState;
 use crate::strings;
 use crate::theme::{size, space};
 use crate::ui::{self, Ui, icons};
-use crate::update::{Msg, send};
+use crate::update::{Msg, send, update};
 
 pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     let mut ui = Ui::new(app.appearance.theme(cx.system_dark()));
@@ -29,7 +29,13 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .main_min_width(size::CONTENT_MIN)
         .reduced_motion(cx.is_reduced_motion())
         .build(&ui.kit);
-    rune_kit::root(frame, ui.overlays)
+    rune_kit::root(frame, ui.overlays).on_window_focus(
+        |state: &mut AppState, focused: bool, _: &mut Tx| {
+            if focused {
+                update(state, Msg::WindowFocused);
+            }
+        },
+    )
 }
 
 fn toolbar(app: &AppState, ui: &Ui) -> Toolbar {
