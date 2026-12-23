@@ -3,10 +3,16 @@
 //!
 //! It is a real tab list. The arrow keys move along it and show the tab
 //! they land on; each tab's mark and queue count are part of its name, so
-//! they are heard as well as seen. A tab's close button sits beside the
-//! tab, not inside it.
+//! they are heard as well as seen.
+//!
+//! A tab is one compact shell, as in the Electron app: its title, cut short
+//! when it is long, and its close button inside it at the end. The button
+//! shows once the pointer or the keyboard reaches the tab, and always on
+//! the tab on show. To a screen reader the title is the tab and the button
+//! is a button after it: a button inside a tab would not be reachable.
 
-use rune::{El, FocusGroupAxis, FocusGroupMove, Tx, el, icon, row};
+use rune::{El, FocusGroupAxis, FocusGroupMove, Tx, col, el, icon, row};
+use rune_kit::ControlSize;
 
 use super::super::ChatSummary;
 use super::super::model::Pane;
@@ -16,7 +22,7 @@ use crate::domain::chat::TabMark;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::state::AppState;
 use crate::strings::chat_tabs as copy;
-use crate::theme::{Rgba, Theme, radius, size, space, typography};
+use crate::theme::{Motion, Rgba, Theme, radius, size, space, typography};
 use crate::ui::{self, Ui, icons, label};
 
 /// What a tab in the strip shows.
@@ -63,7 +69,6 @@ pub fn view(app: &AppState, ui: &mut Ui, pane: &Pane<'_>) -> El {
     }
     let list = row()
         .items_center()
-        .gap(space::HAIR)
         .children(slots)
         .role("tablist")
         .label(copy::TABS_LABEL)
@@ -107,7 +112,8 @@ pub fn view(app: &AppState, ui: &mut Ui, pane: &Pane<'_>) -> El {
         .h(size::CHAT_TAB_BAR)
         .items_center()
         .gap(space::XS)
-        .px(space::SM)
+        .pl(space::MD)
+        .pr(space::SM)
         .child(scroller)
         .child(closed_menu::view(app, ui, workspace))
         .child(new_chat)
@@ -118,24 +124,24 @@ pub fn view(app: &AppState, ui: &mut Ui, pane: &Pane<'_>) -> El {
 fn file_tab(ui: &Ui, workspace: WorkspaceId, path: &str, showing: bool) -> El {
     let name = path.rsplit('/').next().unwrap_or(path);
     let glyph = icon(ui::file_icon(path), size::ICON_SM);
-    let face = Face {
-        key: file_tab_key(workspace),
+    let shell = Shell {
+        key: format!("chat-tab-file-slot-{}", workspace.0),
+        tab: file_tab_key(workspace),
         name: copy::file_tab_label(name),
         help: path.to_owned(),
         text: name,
         selected: showing,
+        close: Close {
+            key: format!("chat-tab-file-close-{}", workspace.0),
+            label: copy::CLOSE_FILE.to_owned(),
+        },
     };
-    let tab = face.build(&ui.theme, Some(glyph), None, send(Msg::ShowFile(workspace)));
-    let close = ui::icon_button(&icons::X, copy::CLOSE_FILE)
-        .on_press(send(Msg::CloseFile(workspace)))
-        .build(&ui.kit)
-        .focus_group_item(false)
-        .key(format!("chat-tab-file-close-{}", workspace.0));
-    row()
-        .items_center()
-        .child(tab)
-        .child(close)
-        .key(format!("chat-tab-file-slot-{}", workspace.0))
+    shell.build(
+        ui,
+        (Some(glyph), None),
+        send(Msg::ShowFile(workspace)),
+        send(Msg::CloseFile(workspace)),
+    )
 }
 
 fn chat_tab(
@@ -164,31 +170,27 @@ fn chat_tab(
             .child(label(&queue.to_string(), typography::MICRO, theme.text.label))
             .key(format!("chat-tab-queue-{}", id.0))
     });
-    let face = Face {
-        key: model::tab_key(id),
+    let shell = Shell {
+        key: model::shell_key(id),
+        tab: model::tab_key(id),
         name: copy::tab_label(title, mark, queue),
         help: copy::tab_help(title, chat.agent.display_name(), mark),
         text: title,
         selected: showing,
+        close: Close {
+            key: format!("chat-tab-close-{}", id.0),
+            label: copy::close_label(title),
+        },
     };
     let select = send(Msg::Select {
         workspace,
         chat: id,
     });
-    let tab = face.build(theme, dot, badge, select);
-    let close = ui::icon_button(&icons::X, &copy::close_label(title))
-        .on_press(send(Msg::Close {
-            workspace,
-            chat: id,
-        }))
-        .build(&ui.kit)
-        .focus_group_item(false)
-        .key(format!("chat-tab-close-{}", id.0));
-    row()
-        .items_center()
-        .child(tab)
-        .child(close)
-        .key(format!("chat-tab-slot-{}", id.0))
+    let close = send(Msg::Close {
+        workspace,
+        chat: id,
+    });
+    shell.build(ui, (dot, badge), select, close)
 }
 
 /// A mark is a colour and, in the tab's name, a word.
@@ -201,53 +203,109 @@ fn mark_color(theme: &Theme, mark: TabMark) -> Option<Rgba> {
     }
 }
 
-/// One tab's face: what the file tab and a chat's tab have in common.
-struct Face<'a> {
+/// A tab's close button: its key and what it is called.
+struct Close {
     key: String,
+    label: String,
+}
+
+/// One tab's shell: what the file tab and a chat's tab have in common.
+struct Shell<'a> {
+    /// The shell's own key.
+    key: String,
+    /// The key of the tab inside it.
+    tab: String,
     /// What a screen reader says.
     name: String,
     /// What resting on the tab shows.
     help: String,
     text: &'a str,
     selected: bool,
+    close: Close,
 }
 
-impl Face<'_> {
+impl Shell<'_> {
+    /// `ends` is what stands before the title and after it.
     fn build(
         self,
-        theme: &Theme,
-        lead: Option<El>,
-        trail: Option<El>,
+        ui: &Ui,
+        ends: (Option<El>, Option<El>),
         on_press: impl Fn(&mut AppState) + 'static,
+        on_close: impl Fn(&mut AppState) + 'static,
     ) -> El {
-        let (ink, style) = if self.selected {
-            (theme.text.heading, typography::SMALL_STRONG)
+        let theme = &ui.theme;
+        let (lead, trail) = ends;
+        let ink = if self.selected {
+            theme.text.heading
         } else {
-            (theme.text.label, typography::SMALL)
+            theme.text.label
         };
-        let text = label(self.text, style, ink).truncate().shrink().min_w(0.0);
-        let face = row()
-            .h(size::ICON_BUTTON)
-            .min_w(size::CHAT_TAB_MIN)
-            .max_w(size::CHAT_TAB_MAX)
+        let text = label(self.text, typography::BODY, ink)
+            .truncate()
+            .shrink()
+            .min_w(0.0);
+        let tab = row()
+            .h_full()
+            .grow(1.0)
+            .shrink()
+            .min_w(0.0)
             .items_center()
-            .gap(space::SM)
-            .px(space::MD)
-            .radius(radius::SM)
+            .gap(space::XS)
+            .pl(space::SM)
             .children(lead)
             .child(text)
-            .children(trail);
-        let face = if self.selected {
-            face.fill(theme.overlay.selected.into())
-        } else {
-            face.hover(theme.overlay.hover.into())
-        };
-        face.role("tab")
+            .children(trail)
+            .role("tab")
             .label(self.name)
             .help(self.help)
             .a11y_selected(self.selected)
             .focusable(true)
             .on_press(on_press)
-            .key(self.key)
+            .key(self.tab);
+        let close = ui::icon_button(&icons::X, &self.close.label)
+            // The small glyph in a full-size button: the Electron app's
+            // button was 18 points, under the 24 a pointer target needs.
+            .control_size(ControlSize::Small)
+            .side(size::ICON_BUTTON)
+            .on_press(on_close)
+            .build(&ui.kit)
+            .focus_group_item(false)
+            .key(self.close.key);
+        // Out of the way until the tab is pointed at, reached with the
+        // keyboard, or on show.
+        let close = row().items_center().pl(space::HAIR).pr(space::XS).child(close);
+        let close = if self.selected {
+            close.opacity(Motion::QUIET_OPACITY)
+        } else {
+            close.group_opacity(0.0, Motion::QUIET_OPACITY)
+        };
+        // The rule under the tab on show. Every tab keeps its place, so
+        // showing another one moves no title.
+        let rule = el().w_full().h(size::CHAT_TAB_RULE).radius(radius::XS);
+        let rule = if self.selected {
+            rule.fill(theme.accent.fill.into())
+        } else {
+            rule
+        };
+        let shell = col()
+            .h(size::CHAT_TAB_BAR)
+            .max_w(size::CHAT_TAB_MAX)
+            .pt(size::CHAT_TAB_RULE)
+            .child(
+                row()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .items_center()
+                    .child(tab)
+                    .child(close),
+            )
+            .child(row().w_full().px(space::SM).child(rule))
+            .hover_group();
+        let shell = if self.selected {
+            shell
+        } else {
+            shell.hover(theme.overlay.hover.into())
+        };
+        shell.key(self.key)
     }
 }

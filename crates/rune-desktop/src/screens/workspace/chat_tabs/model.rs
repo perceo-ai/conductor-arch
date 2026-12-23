@@ -104,3 +104,10 @@ pub fn is_blank(app: &AppState, chat: ChatId) -> bool {
 pub fn tab_key(chat: ChatId) -> String {
     format!("chat-tab-{}", chat.0)
 }
+
+/// The element key of the shell a chat's tab is drawn in: the tab and its
+/// close button.
+#[must_use]
+pub fn shell_key(chat: ChatId) -> String {
+    format!("chat-tab-slot-{}", chat.0)
+}
