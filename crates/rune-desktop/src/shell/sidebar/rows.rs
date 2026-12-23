@@ -26,10 +26,9 @@ pub fn page(ui: &Ui, current: &Route, route: Route, label: &str, icon: &'static 
         Route::History => "page-history",
         Route::Settings => "page-settings",
         Route::Achievements => "page-achievements",
-        Route::Workspace { .. }
-        | Route::Archductor { .. }
-        | Route::Gallery
-        | Route::HostSetup => "page-other",
+        Route::Workspace { .. } | Route::Archductor { .. } | Route::Gallery | Route::HostSetup => {
+            "page-other"
+        }
     };
     SidebarRow::new(label)
         .icon(icon)

@@ -15,12 +15,9 @@ use crate::ui::{Ui, label};
 pub fn current_chat(app: &AppState, workspace: &str) -> Option<ChatId> {
     let id = app.inventory.workspace(workspace)?.id;
     let listed = app.screens.workspace.chats.get(&id);
-    match listed.and_then(|chats| chats::selected(app, chats, id)) {
-        Some(chat) => Some(chat.id),
-        None => {
-            let view = app.prefs.view(&app.daemon.identity());
-            view.last_chats.get(&id).copied()
-        }
+    if let Some(chat) = listed.and_then(|chats| chats::selected(app, chats, id)) { Some(chat.id) } else {
+        let view = app.prefs.view(&app.daemon.identity());
+        view.last_chats.get(&id).copied()
     }
 }
 

@@ -97,7 +97,10 @@ fn a_machine_is_saved_only_once_it_answers_and_where_the_cli_reads_it() {
 
     wire.directory().forget(&id).unwrap();
     let file = remote::load_clients(&paths).unwrap();
-    assert!(file.clients.is_empty());
+    assert_eq!(
+        file.clients,
+        [] as [archductor_core::archcar::remote::ClientProfile; 0]
+    );
     assert_eq!(file.active_id, None, "forgetting the one in use goes home");
 }
 
@@ -111,5 +114,8 @@ fn a_machine_that_is_not_there_is_not_saved() {
     let address = free.local_addr().unwrap().to_string();
     drop(free);
     assert!(wire.directory().add(&new_machine(&address, TOKEN)).is_err());
-    assert!(remote::load_clients(&paths).unwrap().clients.is_empty());
+    assert_eq!(
+        remote::load_clients(&paths).unwrap().clients,
+        [] as [archductor_core::archcar::remote::ClientProfile; 0]
+    );
 }

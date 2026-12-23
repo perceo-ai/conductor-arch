@@ -116,7 +116,7 @@ impl Screen for Registration {
     }
 
     fn can_run(app: &AppState, command: CommandId) -> bool {
-        if file_hooks::can_run(app, command) {
+        if workbench::commands::can_run(app, command) || file_hooks::can_run(app, command) {
             return true;
         }
         let Some(workspace) = app.nav.workspace() else {
@@ -132,6 +132,7 @@ impl Screen for Registration {
     }
 
     fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
+        workbench::commands::run(app, command);
         file_hooks::run_command(app, command);
         let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
             return;

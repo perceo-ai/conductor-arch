@@ -15,8 +15,10 @@ use crate::ui::{self, Ui, icons, label};
 
 /// A list that is read once, when it is first needed.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Default)]
 pub enum Fetch<T> {
     /// Not asked for yet.
+    #[default]
     Idle,
     Loading,
     Ready(Vec<T>),
@@ -24,11 +26,6 @@ pub enum Fetch<T> {
     Failed(String),
 }
 
-impl<T> Default for Fetch<T> {
-    fn default() -> Self {
-        Self::Idle
-    }
-}
 
 impl<T> Fetch<T> {
     /// What was read, or nothing while there is nothing.
