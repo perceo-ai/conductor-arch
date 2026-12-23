@@ -323,6 +323,27 @@ the Electron or daemon side is still to do. Add what you find while porting.
 | 35 | Two exported functions named `workspaceFilePath` that convert in opposite directions. | `desktop/src/lib/externalLinks.ts`, `desktop/src/lib/openWith.ts` | Two names. | Rune: `os::links::workspace_file` (link to relative path) and `os::open::absolute_path` (relative path to absolute). |
 | 36 | Editor names live in the renderer and their commands in the main process; a missing editor fails as "Open in VS Code failed: spawn code ENOENT". | `desktop/src/lib/workspaceOpenApps.ts`, `desktop/electron/main.ts` | One typed table; errors that say what to do. | Rune: `os::editors`. On macOS an editor installed without its launcher is started through its app bundle. |
 
+## Host setup (WP-27)
+
+Row numbers here may collide with rows other packages add in parallel; renumber at merge.
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 37 | "Agents are mid-turn" is a refusal like any other, told apart only by its wording. Electron branched on `feedback().includes("mid-turn")`. | `ApplyUpdate` in `crates/core/src/archcar/server.rs`; `desktop/src/store/daemonUpdate.ts` | A typed refusal: `UpdateRefused { reason: AgentsBusy { workspaces } }`. | Open in core. Rune reads the wording in one function, `host_setup::daemon_update::adapter::classify`, with a test; nothing else looks at the text. |
+| 38 | The pairing payload (`v`, `label`, `token`, `address`) is defined in the desktop app, and again in the phone app that reads it. | `desktop/electron/pairing.ts` | One struct in core, used by the desktop app, the CLI (`archductor remote pair`) and the phone app's reader. | Open. Rune: `host_setup::pairing::code::Payload`, the only writer. |
+| 39 | The access token was a plain string in renderer state, shown in a text field and written to the debug log by any code that logged the response. | `desktop/src/components/settings/PairPhoneCard.tsx` | A type that cannot be printed. | Rune: `host_setup::secret::Secret`. No `Display`, `Clone` or serde; `Debug` prints a placeholder. The token is never drawn as text: it leaves only to the clipboard (marked secret, cleared after a minute) and into the pairing code. There is no "show token" control. A test searches every tree, dump, debug print and log line for it. |
+| 40 | The service manager is a free string (`launchd`, `systemd`, `scheduled-task`, `unsupported`) and Electron printed it raw: "launchd: running". | `ServiceStatus.manager` in `crates/core/src/service.rs` | Send the enum core already has (`ServiceManager`). | Open in core. Rune decodes it once, in `host_setup::service`, and shows words. |
+| 41 | The listen address was parsed in three places with three rules ("Port or host:port…"), and pairing re-parsed it by splitting on the last colon. | `BackgroundServiceCard.tsx`, `pairingReadiness.ts`, `electron/pairing.ts` | Parse once into a type. | Rune: `host_setup::listen::{ListenChoice, ListenAddress}`. The daemon still takes and returns a string; a typed field in `InstallService` and `ServiceStatus` would finish it. |
+| 42 | Install links for missing tools were looked up by the row's display name. | `desktop/src/components/SetupReadiness.tsx` | The daemon sends a stable `kind` (and the link) with each row. | Open in core. Rune: one adapter, `host_setup::readiness::links`. |
+| 43 | Usage `status` and `severity`, sync action `kind` and the setup row `action` are strings with a fixed set of values. | `provider_usage.rs`, `skill_sync.rs`, `doctor.rs` | Enums on the wire. | Open in core. Rune decodes each at the boundary into an enum with an `Unknown` case. |
+| 44 | An empty list in `SyncSelection` means "everything", so "none of the skills, one MCP server" cannot be said. Electron sent the empty list and synced every skill. | `crates/core/src/skill_sync.rs` | `Option<Vec<String>>`, or an explicit `All`/`Only` enum. | Open in core. Rune sends a list holding one empty name to match nothing. |
+| 45 | Four cards each carried their own busy flag, feedback string and error string. | `BackgroundServiceCard`, `DaemonUpdateCard`, `PairPhoneCard`, `McpRegistrationCard` | One component. | Rune: `ui::AsyncRow` for every action, `host_setup::fetched::Fetched` for every read, `host_setup::card::Card` for the frame. |
+| 46 | Removing the service, replacing the token, removing a registration and "Update anyway" happened on one click. | the same cards | Ask first. | Rune: each goes through `overlay::ask`, with Cancel focused. |
+| 47 | The pairing window was an unthemed, unfocusable frameless window with no way to close it from the keyboard. | `desktop/electron/pairing.ts` | A real window. | Rune: a shared Rune window in the app's theme, focus on its Close button, closed by Escape. The code is always drawn dark on light so a scanner reads it in dark mode. |
+| 48 | Each card had its own words for the same states ("OK", "Active", "Installed", "Healthy") and its own refresh verb ("Refresh", "Recheck", "Reload"). | host setup cards | One vocabulary. | Rune: the status words in `strings/host_setup.rs`, one `Refresh`. |
+| 49 | Rune has no call for this computer's name or its network addresses. | `host_setup::pairing::reach` | A Rune API, or a core helper shared with the CLI. | Rune app: runs `hostname`, and reads the routing table through unsent UDP sockets. |
+
+
 ## Attention and Achievements (found in WP-22)
 
 | # | Problem | Where | Proposed fix | Status |

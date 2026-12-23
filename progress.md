@@ -1,5 +1,19 @@
 # Progress
 
+## Rune Host Setup, WP-27 (2026-12-22)
+
+- WP-27 of the Rune rewrite: `crates/rune-desktop/src/screens/host_setup/` has
+  the cards that get a machine ready and keep it that way: background service,
+  daemon update, phone pairing with the code in its own window, MCP
+  registration per agent, skills and the sync dialog, the readiness checks with
+  the blocking setup gate and the macOS file-access steps, and provider usage.
+- The cards live at a stand-in route (`Route::HostSetup`, `--scene
+  host-setup`, not in the sidebar) until the settings screen (WP-24) lays them
+  out. The setup gate is drawn by the shell above every screen.
+- The access token is a type that cannot be printed and is never drawn as
+  text. Destructive actions ask first.
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged and
+  the CLI is not affected. See `docs/rune/CLEANUP.md`, "Host setup (WP-27)".
 ## Rune Pull Request Strip and Checks Panel, WP-17 (2026-12-22)
 
 - WP-17 of the Rune rewrite: the workspace screen in `crates/rune-desktop` now

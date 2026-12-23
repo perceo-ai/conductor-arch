@@ -108,6 +108,15 @@ pub mod size {
     pub const SUMMARY_LABEL: f32 = 96.0;
     /// One file icon in the gallery grid.
     pub const SWATCH: f32 = 148.0;
+    /// The widest a column of cards or prose grows before it stops.
+    pub const READABLE: f32 = 760.0;
+    /// The name column of a name-and-value fact row.
+    pub const FACT_NAME: f32 = 132.0;
+    /// A usage meter's bar.
+    pub const METER: f32 = 6.0;
+    /// The pairing code, and the window it is shown in.
+    pub const PAIRING_CODE: f32 = 232.0;
+    pub const PAIRING_WINDOW: (f32, f32) = (360.0, 480.0);
     /// A card in a grid of cards that wraps.
     pub const GRID_CARD: f32 = 264.0;
     /// The list of sections beside a settings page.
