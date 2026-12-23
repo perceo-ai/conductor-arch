@@ -18,6 +18,7 @@ const PROPER_NOUNS: &[&str] = &[
     "QR",
     "Linux",
     "SSH",
+    "Tailscale",
 ];
 
 fn breaks_sentence_case(copy: &str) -> Option<String> {
