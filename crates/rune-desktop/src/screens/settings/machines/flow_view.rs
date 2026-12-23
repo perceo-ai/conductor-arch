@@ -18,7 +18,7 @@ pub fn dialog(app: &AppState, ui: &mut Ui) {
     if !app.overlays.is_open(FLOW_DIALOG) {
         return;
     }
-    let Some(flow) = &app.screens.settings.flow else {
+    let Some(flow) = &app.screens.settings.machines.flow else {
         return;
     };
     let moving = matches!(flow.job.kind, Kind::Move { .. });
@@ -133,7 +133,7 @@ fn question(flow: &Flow, ui: &Ui) -> Option<El> {
                 .width(None)
                 .autofocus()
                 .on_edit_opt(|app: &mut AppState| -> Option<&mut TextEdit> {
-                    app.screens.settings.flow.as_mut().map(|flow| &mut flow.folder)
+                    app.screens.settings.machines.flow.as_mut().map(|flow| &mut flow.folder)
                 })
                 .on_submit(|app: &mut AppState, _: &mut Tx| choose(Choice::CloneAndContinue)(app))
                 .build(&ui.kit)

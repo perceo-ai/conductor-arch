@@ -2,7 +2,8 @@
 //! workspace between two.
 //!
 //! What other packages use:
-//! - [`section`] is the Machines section of the settings screen.
+//! - [`page`] is the Machines page of the settings screen; [`section`] is
+//!   the list of machines on it.
 //! - [`overlays`] draws the add-machine and progress dialogs. The shell
 //!   calls it every frame, so they open over any screen.
 //! - [`Msg::OpenAdd`] and [`Msg::Switch`] are what a machine switcher sends.
@@ -15,11 +16,15 @@ mod flow_view;
 mod state;
 mod update;
 mod view;
+mod workspaces;
 
 #[cfg(test)]
 mod tests;
 
+use rune::{El, col};
+
 use crate::state::AppState;
+use crate::theme::space;
 use crate::ui::Ui;
 
 pub use flow::{ask_move, copy_here, workspace_entries};
@@ -33,7 +38,17 @@ pub const ADD_DIALOG: &str = "add-machine";
 pub const FLOW_DIALOG: &str = "move-workspace";
 
 fn state_mut(app: &mut AppState) -> &mut State {
-    &mut app.screens.settings
+    &mut app.screens.settings.machines
+}
+
+/// The Machines page of the settings screen: the section, then the
+/// workspaces on the machine in use with their copy and move items.
+pub fn page(app: &AppState, ui: &mut Ui) -> El {
+    let page = col().w_full().gap(space::XXL).child(section(app, ui));
+    match workspaces::list(app, ui) {
+        Some(list) => page.child(list),
+        None => page,
+    }
 }
 
 /// Draw whichever of this feature's dialogs is open.

@@ -15,11 +15,83 @@
   agents and asks where to clone a missing repository.
 - A copy or move pins a wire to each machine before its first request, so
   switching machine half-way cannot redirect it.
-- Stand-ins until their packages land: the settings page hosts only this
-  section (WP-24), and a plain workspace list on it carries the copy and
-  move menu (WP-06's sidebar menu takes it over).
+- Stand-in until its package lands: a plain workspace list on the Machines
+  page of settings carries the copy and move menu (the workspace menu takes
+  it over).
 - The Electron app in `desktop/` is unchanged and still runs its own
   TypeScript copy of the flow; it goes with the Electron app.
+
+## Rune Pull Request Strip and Checks Panel, WP-17 (2026-12-22)
+
+- WP-17 of the Rune rewrite: the workspace screen in `crates/rune-desktop` now
+  draws the pull request strip (state, number, check tally, and the one next
+  action), the Checks panel (review decision, pull request checks, workflow
+  runs) and the review button.
+- The buttons ask the agent in the workspace's chat; they do not run git. The
+  workspace screen runs WP-04's "Open pull request" and "Start review"
+  commands; merge, push, create and refresh stay WP-04's direct commands.
+- One checks summary per workspace is shared by the strip and the panel. It is
+  re-read on git and inventory events, every 10 seconds while a script runs and
+  every 60 otherwise, and only for the workspace on screen.
+- Stand-ins until their packages land: the workspace layout (WP-08/WP-10),
+  which chat is selected (WP-12), the default agent for a new chat (WP-11).
+  See `screens/workspace/pull_request/seams.rs`.
+- Nothing user-visible moved outside the Rune app: the Electron app in
+  `desktop/` is unchanged, and no daemon or CLI behaviour changed.
+## Rune Settings Shell, WP-24 (2026-12-22)
+
+- WP-24 of the Rune rewrite: the settings screen in `crates/rune-desktop` has
+  its section list, a search that finds rows and jumps to them, and three
+  built sections. General: default agent and model, the two sound switches,
+  shortcut rows that record keys. Repository behavior: the seventeen rows
+  over the daemon's layered TOML, with where each value comes from, a clear
+  button per row, prompt packs, and Save. Advanced: update check and the
+  recovery check.
+- Settings TOML is edited with `toml_edit` (`settings::SettingsSource`), so a
+  save changes only the edited keys and keeps comments and unknown keys.
+- Shortcut rows are drawn from `commands::COMMANDS` and rebind through
+  `commands::keymap`. Stand-in until its package lands: the update check
+  asks the daemon for the latest version; installing is WP-29. Appearance,
+  Machines, Agents and Usage are empty hosts for WP-25, WP-26 and WP-27.
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged,
+  and no daemon or CLI behavior changed.
+
+## Rune Workspace Panes, WP-07 (2026-12-22)
+
+- The Rune app's workspace screen now has panes: one or two workspaces, split
+  right or down, opened from the sidebar by click or drag, with a top bar per
+  pane. Back and forward walk routes; pane focus changes add no history.
+- Panes and the last chat per workspace are restored on launch and on a
+  machine switch, once the first current inventory read is in; workspaces that
+  are gone are dropped.
+- Stand-ins until their packages land: the workbench and chat body (WP-08,
+  WP-09), the sidebar's "open in split" menu entry (WP-06), and the pane's
+  "open in" menu beyond the pull request (WP-28's `os` module).
+- Rune only. The Electron app and the CLI are unchanged.
+
+## Rune Dashboard And History, WP-21 (2026-12-22)
+
+- The Rune app's Dashboard and History pages are built
+  (`crates/rune-desktop/src/screens/dashboard`, `.../history`). The Dashboard
+  is the board of workspaces with repository tabs and the background-task
+  strip; History lists every workspace with an All, Active or Archived filter.
+- One classifier, `domain::Stage`, says where a workspace stands: Needs you,
+  Running, Review, Ready or Archived. The board's columns, the cards and
+  History all use it. Electron has three that disagree. Two things read
+  differently from Electron on purpose: a blocked task now puts a workspace
+  under Needs you, and History shows and sorts by Needs you.
+- Archive, restore, rename and delete are on a menu button beside each card
+  and row (also right-click and the Menu key). Archive, delete and cancelling
+  a background task ask first. An archived row in History has a Restore
+  button.
+- The strip follows the daemon's `background_task_updated` events and re-reads
+  every 5 seconds only while a task is under way.
+- Not built here: "Add repository", "New workspace" and "New background task"
+  open dialogs that belong to WP-20; until it lands they show a notice. The
+  workspace menu leaves out split, close, duplicate, copy and transfer, which
+  belong to WP-07, WP-20 and WP-26.
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged and
+  the CLI is not affected.
 
 ## Rune Shared UI Kit (2026-12-22)
 

@@ -81,3 +81,19 @@ impl Harness {
             .collect()
     }
 }
+
+impl Harness {
+    /// Press a key by where it sits on the keyboard, which is how a shortcut
+    /// recorder listens. [`Harness::press`] sends the character instead.
+    pub fn press_physical(&mut self, key: rune::PhysicalKeyCode, mods: rune::Mods) {
+        self.runtime.physical_input(rune::PhysicalInput::Key {
+            key,
+            mods,
+            pressed: true,
+            repeat: false,
+            text: None,
+            consumed_mods: rune::Mods::default(),
+        });
+        self.settle();
+    }
+}

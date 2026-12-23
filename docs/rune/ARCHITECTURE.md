@@ -38,7 +38,8 @@ cargo run -- --snap out.png --scene workspace --theme light --size 1280x820 --se
 cargo run -- --tree tree.json --settle
 ```
 
-Scenes (`workspace`, `archductor`, `settings`, `filtered`) are listed in
+Scenes (`workspace`, `split`, `split-down`, `archductor`, `settings`,
+`filtered`) are listed in
 `src/app.rs`. Add one when your screen has a state worth looking at.
 
 ## Layout
@@ -53,7 +54,7 @@ src/
   domain/       what the daemon's records mean, as typed values
   settings/     Appearance (from the daemon) and DevicePrefs (one local file)
   theme/        every design token
-  strings.rs    every word a person reads
+  strings.rs    every word a person reads, one file per screen in strings/
   ui/           shared components
   shell/        window frame: sidebar, toolbar, app-wide keys
   screens/      one folder per screen + the registry
@@ -103,9 +104,28 @@ Rules:
 `Archductor { id }`. Go somewhere with `Msg::Navigate(route)`; `Msg::Back` and
 `Msg::Forward` walk the history (also Cmd+[ and Cmd+]).
 
-A route says *which screen*; where you are *inside* a screen (the open chat
-tab, the selected file) is that screen's state. The workspace screen owns its
-tabs and panels in `app.screens.workspace`, keyed by workspace name.
+A route says *which screen*; where you are *inside* a screen (the open chat,
+the selected file) is that screen's state.
+
+The workspace screen shows up to two **panes**, each one workspace. Which
+workspaces are open, which pane has focus and how they are split is
+`prefs.view(&daemon_id).panes`, a `PaneLayout` keyed by workspace id, and that
+is the only place it lives: it is what gets restored, and a rename needs no
+fix-up. Change it through `screens::workspace::Msg` (`OpenInSplit`,
+`OpenInPane`, `FocusPane`, `ClosePane`, `SwapPanes`, `SetDirection`), never by
+writing the layout yourself. One rule ties it to the route:
+`Route::Workspace { name }` is always the workspace in the focused pane.
+
+- `Msg::Navigate` to a workspace shows it in the focused pane, or focuses the
+  pane that already has it. It adds a history entry.
+- Moving focus between panes, or closing one, calls `Nav::replace`: the route
+  follows the focus without adding history, so Back never just hops panes.
+- Closing the last pane replaces the route with the dashboard.
+
+Panes are restored once per machine, on the first *current* inventory read
+(`Screen::on_inventory`), never from cached lists: a workspace that no longer
+exists is dropped, and anything that tries to open a workspace before then is
+queued and replayed.
 
 When the daemon renames or deletes a workspace, `update` re-points or drops
 the affected routes for you.
@@ -152,7 +172,8 @@ Every route already has a screen folder holding a placeholder. To build one:
 
 2. Write `state.rs` (`#[derive(Default)] pub struct State`), `update.rs`,
    `view.rs`, `tests.rs`, and `model.rs` if the view needs derived data.
-3. Add `pub mod <name>` to `src/strings.rs` for your copy.
+3. Put your copy in `src/strings/<name>.rs` and add one `pub mod <name>;`
+   line to the sorted list in `src/strings.rs`.
 
 That is all: your screen's state is `app.screens.<name>`, and the shell
 already routes to it. **A brand-new screen** (a route that does not exist yet)
@@ -207,6 +228,10 @@ one of these wired the way a screen wires it; copy from there.
 | App icon | `ui::icons::NAME` (Lucide outlines; add a glyph there, never inline SVG) |
 | File or folder icon | `ui::file_icon(path)`, `ui::folder_icon(path, open)` (Material icon theme, `assets/file-icons/`) |
 | Workspace git state | `ui::git_glyph` |
+
+| Where a workspace stands | `domain::Stage::of(facts)`: the one classifier. `ui::stage_dot`, `ui::stage_color`; the words are `strings::workspaces::stage` |
+| Lines added and removed | `ui::diff_stat(ui, additions, deletions)` |
+| A workspace's menu (open, pin, rename, archive, restore, delete) | `ui::workspace_menu::context(row, key, name)` on the row and `ui::workspace_menu::button(app, ui, key, name)` beside it |
 
 ### Overlays
 
@@ -340,6 +365,14 @@ pub fn update(app: &mut AppState, msg: Msg) {
   screen. If your screen keeps something current from events, re-read it
   there. `Msg::Resync` does the same on demand (window focus).
 - Never block in a view or an update function.
+- **Keeping what you read:** hold it in a `state::Resource<T>`. It keeps
+  the last good value through a failed read, stops reads overlapping
+  (`begin`), and tells you when one more is owed (`finish`). Do not write
+  the in-flight flag by hand.
+- **Waiting on the clock** (a debounce, a poll, a cache going stale):
+  update functions have no clock. Keep the wait in a `state::Deadline`, ask
+  for it with `.set(seconds)`, and step it in `Screen::on_tick`, the frame
+  hook every screen gets. Name the seconds; no bare numbers.
 
 ### Which machine
 
@@ -404,7 +437,8 @@ Rules:
 
 ## Strings
 
-Every word a person reads is in `src/strings.rs`, in your screen's module:
+Every word a person reads is under `src/strings/`, in your screen's own
+file (`src/strings.rs` only lists the modules and holds what all share):
 constants for fixed copy, small functions for copy with values in it.
 Sentence case; Title Case only for product names; one word per thing
 (workspace, repository, chat, pull request). `tests/quality/copy_style.rs` and
@@ -461,6 +495,23 @@ Sentence case; Title Case only for product names; one word per thing
     over starts with defaults for these. Everything the daemon stores
     carries over.
 
+### The settings screen
+
+`screens/settings/` draws the section list, the search field and the open
+section. To add a section, add a `Section` variant and an arm in
+`view::section`. To add a row:
+
+- Draw it with `row::SettingRow`, and give the control the row's title as
+  its label. A test checks that every row's control carries its title.
+- List it in the section's `entries()`, so search finds it and can scroll
+  to it.
+
+Repository behavior is a table (`repository/table.rs`): a new setting the
+daemon keeps in its TOML is one new entry there, and the page, search and
+save follow. Layer text is read and changed through
+`settings::SettingsSource`, never as strings. Edits stay on the page until
+Save, which reads the layer again and changes only the edited keys.
+
 ## Testing
 
 Every screen ships with tests in `src/screens/<name>/tests.rs`
@@ -494,6 +545,8 @@ fn shows_achievements_and_opens_one() {
 | `Harness::new()`, `Harness::builder().light().size(w, h).route(r).daemon(d).start()` | Start the app. Add `.prefs(store)` to keep preferences in a file and test a restart. |
 | `app.daemon` | The `FakeDaemon`: `respond(..)` scripts answers, `update_inventory(..)` edits the lists, `requests()` shows what was asked, `set_unreachable(..)` takes it down, `set_delay(..)` makes it slow, `drop_streams()` cuts the event stream, `set_identity(..)` and `refuse_switch(..)` play another machine, `set_self_id(..)` plays another daemon behind the same connection. |
 | `app.click(key)`, `app.type_into(key, text)`, `app.press(key, mods)` | Input. |
+| `app.drag_start(key)`, `app.drag_to(key)`, `app.drag_end()` | Drag one element onto another; drop targets only exist between start and end. |
+| `app.set_window_focused(bool)` | The window losing or gaining the OS focus. |
 | `app.dispatch(Msg)`, `app.change(\|state\| ..)` | Send a shell message; run a screen's `update`. |
 | `app.emit(event)` | Deliver a daemon event. |
 | `app.state()`, `app.has(key)`, `app.has_text(s)`, `app.tree()` | Assert. |

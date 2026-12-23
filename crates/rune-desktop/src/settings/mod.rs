@@ -16,6 +16,7 @@ mod appearance;
 mod device;
 mod keymap;
 mod migrate;
+mod source;
 mod store;
 mod view;
 
@@ -28,5 +29,6 @@ pub use device::{
     WindowPrefs,
 };
 pub use keymap::{CommandId, Keymap};
+pub use source::{SettingKey, SettingValue, SettingsSource, SourceError, Stored};
 pub use store::{LoadReport, Loaded, PrefsError, PrefsStore, SaveOutcome};
 pub use view::{DaemonView, DaemonViews, PaneLayout, Sighting, SplitDirection};

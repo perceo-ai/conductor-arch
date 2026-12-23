@@ -13,6 +13,7 @@ use super::{ADD_DIALOG, FLOW_DIALOG};
 use crate::daemon::fake::FakeDaemon;
 use crate::daemon::transfer::{self, Job, Kind, Progress, Step};
 use crate::daemon::{DaemonError, DaemonId, Nearby, Transport};
+use crate::screens::settings;
 use crate::state::Route;
 use crate::strings::{connection, machines as copy};
 use crate::testing::Harness;
@@ -69,7 +70,9 @@ fn settings(daemon: &FakeDaemon, dark: bool) -> Harness {
         .daemon(daemon.clone())
         .route(Route::Settings);
     let builder = if dark { builder } else { builder.light() };
-    builder.start()
+    let mut harness = builder.start();
+    harness.change(|app| settings::update(app, settings::Msg::Show(settings::Section::Machines)));
+    harness
 }
 
 fn says(harness: &Harness, text: &str) -> bool {
@@ -203,14 +206,14 @@ fn add_a_machine(dark: bool, mode: &str) {
 
     harness.click("add-machine-use-0");
     assert_eq!(
-        harness.state().screens.settings.form.address.text,
+        harness.state().screens.settings.machines.form.address.text,
         "devbox.tail1234.ts.net:7420"
     );
 
     // No token: refused before anything is asked of the machine.
     harness.click("add-machine-confirm");
     assert!(says(&harness, connection::TOKEN_NEEDED));
-    assert!(harness.state().screens.settings.machines.as_ref().is_some_and(|m| m.saved.is_empty()));
+    assert!(harness.state().screens.settings.machines.machines.as_ref().is_some_and(|m| m.saved.is_empty()));
 
     // The machine does not answer: nothing is saved, and the dialog says why.
     home.refuse_new_machines(Some(DaemonError::NotAuthorized));
@@ -244,7 +247,7 @@ fn the_add_dialog_renders_light_and_hides_the_token_for_ssh() {
 
     // A half-typed address is caught here, in words, before any connection.
     harness.change(|app| {
-        app.screens.settings.form.address = TextEdit::new("devbox:port");
+        app.screens.settings.machines.form.address = TextEdit::new("devbox:port");
     });
     harness.click("add-machine-confirm");
     assert!(says(&harness, &connection::bad_port("port")));
@@ -265,7 +268,7 @@ fn copying_a_workspace_here_leaves_the_original_running() {
     assert_eq!(status(&devbox_script, WORKSPACE).as_deref(), Some("active"));
     assert!(!read(&devbox_script).asked.contains(&"archive"));
     assert!(!harness.state().overlays.is_open(FLOW_DIALOG));
-    assert!(harness.state().screens.settings.flow.is_none());
+    assert!(harness.state().screens.settings.machines.flow.is_none());
     assert!(says(&harness, &copy::copied(WORKSPACE, connection::THIS_MACHINE)));
 }
 
@@ -360,7 +363,7 @@ fn closing_a_stopped_move_forgets_it() {
     assert!(harness.has("move-agents-running"));
     harness.click("move-hide");
     assert!(!harness.state().overlays.is_open(FLOW_DIALOG));
-    assert!(harness.state().screens.settings.flow.is_none());
+    assert!(harness.state().screens.settings.machines.flow.is_none());
 }
 
 /// The app can switch machine while a move runs. The move's two wires were
@@ -399,7 +402,7 @@ fn a_move_in_progress_shows_each_step_and_where_it_stands() {
         let (home, ..) = pair(with_workspace(), empty());
         let mut harness = settings(&home, dark);
         harness.change(|app| {
-            app.screens.settings.flow = Some(Flow {
+            app.screens.settings.machines.flow = Some(Flow {
                 id: 1,
                 job: Job {
                     workspace: WORKSPACE.to_owned(),

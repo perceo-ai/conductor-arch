@@ -23,14 +23,14 @@ pub fn dialog(app: &AppState, ui: &mut Ui) {
     if !app.overlays.is_open(ADD_DIALOG) {
         return;
     }
-    let form = &app.screens.settings.form;
+    let form = &app.screens.settings.machines.form;
     let connecting = form.adding == Adding::Connecting;
     let address = TextInput::new(&form.address)
         .label(copy::ADDRESS)
         .placeholder(copy::ADDRESS_PLACEHOLDER)
         .width(None)
         .autofocus()
-        .on_edit(|app: &mut AppState| -> &mut TextEdit { &mut app.screens.settings.form.address })
+        .on_edit(|app: &mut AppState| -> &mut TextEdit { &mut app.screens.settings.machines.form.address })
         .on_submit(submit)
         .build(&ui.kit)
         .key("add-machine-address");
@@ -38,7 +38,7 @@ pub fn dialog(app: &AppState, ui: &mut Ui) {
         .label(copy::NAME)
         .placeholder(copy::NAME_PLACEHOLDER)
         .width(None)
-        .on_edit(|app: &mut AppState| -> &mut TextEdit { &mut app.screens.settings.form.name })
+        .on_edit(|app: &mut AppState| -> &mut TextEdit { &mut app.screens.settings.machines.form.name })
         .on_submit(submit)
         .build(&ui.kit)
         .key("add-machine-name");
@@ -55,7 +55,7 @@ pub fn dialog(app: &AppState, ui: &mut Ui) {
             .placeholder(copy::TOKEN_PLACEHOLDER)
             .width(None)
             .secure()
-            .on_edit(|app: &mut AppState| -> &mut TextEdit { &mut app.screens.settings.form.token })
+            .on_edit(|app: &mut AppState| -> &mut TextEdit { &mut app.screens.settings.machines.form.token })
             .on_submit(submit)
             .build(&ui.kit)
             .key("add-machine-token");

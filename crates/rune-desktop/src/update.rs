@@ -243,9 +243,14 @@ fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) 
             // predate a rename or a new workspace. It is good enough to draw,
             // but not to decide that a route is gone: the queued read does
             // that.
+            // The order matters: what is remembered is checked first, so a
+            // screen restoring from it never reads another daemon's ids; and
+            // screens go before routes are dropped, so the workspace screen
+            // can move to its other pane instead of losing its place.
             if !state.sync.stale {
-                forget_missing_routes(state);
                 reconcile_prefs(state, &seen);
+                screens::on_inventory(state);
+                forget_missing_routes(state);
             }
         }
         Err(error) => {

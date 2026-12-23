@@ -19,7 +19,7 @@ pub(super) fn forget_key(id: &str) -> String {
 
 pub fn section(app: &AppState, ui: &Ui) -> El {
     let theme = &ui.theme;
-    let state = &app.screens.settings;
+    let state = &app.screens.settings.machines;
     let pinned = state.pinned_to();
     let add = Button::new(copy::ADD)
         .variant(ButtonVariant::Neutral)
@@ -85,7 +85,7 @@ fn failed(ui: &Ui, reason: &str) -> El {
 
 fn list(app: &AppState, ui: &Ui, machines: &Machines) -> El {
     let theme = &ui.theme;
-    let state = &app.screens.settings;
+    let state = &app.screens.settings.machines;
     let locked = !machines.selected.can_switch();
     let rows = col()
         .w_full()

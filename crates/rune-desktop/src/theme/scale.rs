@@ -65,6 +65,16 @@ pub mod size {
     pub const SIDEBAR_MAX: f32 = 420.0;
     /// The narrowest the main column may get.
     pub const CONTENT_MIN: f32 = 360.0;
+    /// The bar across the top of a workspace pane.
+    pub const PANE_BAR: f32 = 38.0;
+    /// How many times wider than its neighbour the workspace pane with focus
+    /// is, side by side: it carries the whole workbench, the other a chat.
+    pub const PANE_FOCUS_SHARE: f32 = 1.7;
+    /// The share of a lone pane's width and height that its "split right" and
+    /// "split down" drop targets take.
+    pub const DROP_EDGE: f32 = 0.3;
+    /// The panels beside the chat in the pane with focus.
+    pub const PANE_PANELS: f32 = 300.0;
     /// The command palette, wide and tall.
     pub const PALETTE: (f32, f32) = (560.0, 420.0);
     /// The keyboard shortcut list, wide and tall.
@@ -94,6 +104,15 @@ pub mod size {
     pub const RESIZE_STEP_COARSE: f32 = 40.0;
     /// One file icon in the gallery grid.
     pub const SWATCH: f32 = 148.0;
+    /// A card in a grid of cards that wraps.
+    pub const GRID_CARD: f32 = 264.0;
+    /// The list of sections beside a settings page.
+    pub const SETTINGS_RAIL: f32 = 216.0;
+    /// The widest a column of settings rows grows; past it, lines of help
+    /// text get too long to read.
+    pub const SETTINGS_PAGE: f32 = 760.0;
+    /// The field, select or recorder at the end of a settings row.
+    pub const SETTINGS_CONTROL: f32 = 260.0;
 }
 
 /// How long things wait, in seconds. These are reading and resting times,

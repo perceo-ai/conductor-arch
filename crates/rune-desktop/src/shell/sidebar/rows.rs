@@ -4,6 +4,7 @@ use rune::{El, Icon, Tx};
 use rune_kit::shell::{RowStatus, SidebarRow};
 
 use super::model::{ArchductorRow, Watch, WorkspaceRow};
+use crate::domain::WorkspaceDrag;
 use crate::state::{AppState, Route};
 use crate::strings::sidebar as copy;
 use crate::theme::{space, typography};
@@ -87,6 +88,11 @@ pub fn workspace(ui: &Ui, row: &WorkspaceRow) -> El {
         .build(&ui.kit)
         .description(summary.clone())
         .help(summary)
+        // Dropped on a workspace pane, it opens there or beside it.
+        .drag_payload(WorkspaceDrag {
+            name: row.name.clone(),
+        })
+        .drag_preview_label(row.title.clone())
         .key(format!("workspace-{}", row.name))
 }
 

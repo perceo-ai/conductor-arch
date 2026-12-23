@@ -1,25 +1,42 @@
-//! A workspace: its chats, diff, files and terminal. Only the terminal dock
-//! is built; the rest is a stand-in until its work packages land (see
-//! PARITY.md).
+//! The workspace screen: one or two panes, each showing one workspace.
+//!
+//! This folder owns the panes themselves: which workspaces are on screen,
+//! which pane has focus, the bar across the top of each, and putting it all
+//! back after a restart or a switch of machine. What goes *inside* a pane
+//! (the workbench of chat, diff, files and terminal) belongs to other work
+//! packages and is drawn through the seam in `workbench.rs`; the terminal
+//! dock, in `terminal/`, is the first of them to be real.
+//!
+//! Other code opens workspaces through [`Msg`]: `Msg::OpenInSplit` for "open
+//! beside what is showing", and plain `update::Msg::Navigate` for "open here".
 
+mod chats;
+mod drop_zones;
+mod model;
+mod open_in;
+mod pane;
+pub mod panes;
+pub mod pull_request;
+mod state;
 pub mod terminal;
+mod update;
+mod view;
+mod workbench;
 
 #[cfg(test)]
 mod tests;
 
 use archductor_core::archcar::protocol::ArchcarEvent;
-use rune::{Cx, El, Tx, col};
+use rune::{Cx, El, Tx};
 
+use crate::commands::CommandId;
 use crate::domain::text;
-use crate::screens::{Screen, placeholder};
+use crate::screens::Screen;
 use crate::state::{AppState, Route};
 use crate::ui::Ui;
 
-/// What the workspace screen keeps between visits.
-#[derive(Default)]
-pub struct State {
-    pub terminal: terminal::State,
-}
+pub use state::{ChatSummary, Chats, DropZone, PaneMenu, Restore, State};
+pub use update::{Msg, update};
 
 pub struct Registration;
 
@@ -37,35 +54,63 @@ impl Screen for Registration {
             .unwrap_or_default()
     }
 
-    fn view(app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
-        // replace with WP-10 workspace layout
-        let rest = col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .child(placeholder::view(ui, &Self::title(app)));
-        let page = col().w_full().h_full().child(rest);
-        match app.nav.workspace() {
-            Some(workspace) => page.child(terminal::view(app, ui, workspace)),
-            None => page,
-        }
+    fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
+        view::view(app, cx, ui)
     }
 
     fn on_enter(app: &mut AppState) {
+        update::enter(app);
         if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
+            pull_request::update(app, pull_request::Msg::Show(workspace.clone()));
             terminal::update(app, terminal::Msg::Show { workspace });
         }
     }
 
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
+        update::on_daemon_event(app, event);
+        pull_request::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
     }
 
+    fn on_inventory(app: &mut AppState) {
+        update::on_inventory(app);
+    }
+
     fn on_resync(app: &mut AppState) {
+        chats::reload(app);
+        pull_request::on_resync(app);
         terminal::on_resync(app);
     }
 
+    fn can_run(app: &AppState, command: CommandId) -> bool {
+        let Some(workspace) = app.nav.workspace() else {
+            return false;
+        };
+        match command {
+            CommandId::OpenPullRequest => {
+                pull_request::model::pull_request_url(app, workspace).is_some()
+            }
+            CommandId::StartReview => app.inventory.workspace(workspace).is_some(),
+            _ => false,
+        }
+    }
+
+    fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
+        let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
+            return;
+        };
+        match command {
+            CommandId::OpenPullRequest => pull_request::open_in_browser(app, tx, &workspace),
+            CommandId::StartReview => {
+                pull_request::update(app, pull_request::Msg::Review(workspace));
+            }
+            _ => {}
+        }
+    }
+
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
-        terminal::on_tick(app, now, tx)
+        let pull_request = pull_request::on_tick(app, now, tx);
+        let terminal = terminal::on_tick(app, now, tx);
+        pull_request || terminal
     }
 }
