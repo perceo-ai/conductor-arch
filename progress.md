@@ -11,9 +11,10 @@
   recovery check.
 - Settings TOML is edited with `toml_edit` (`settings::SettingsSource`), so a
   save changes only the edited keys and keeps comments and unknown keys.
-- Stand-ins until their packages land: the command list and rebinding
-  (WP-04), installing an update (WP-29). Appearance, Machines, Agents and
-  Usage are empty hosts for WP-25, WP-26 and WP-27.
+- Shortcut rows are drawn from `commands::COMMANDS` and rebind through
+  `commands::keymap`. Stand-in until its package lands: the update check
+  asks the daemon for the latest version; installing is WP-29. Appearance,
+  Machines, Agents and Usage are empty hosts for WP-25, WP-26 and WP-27.
 - Nothing user-visible moved: the Electron app in `desktop/` is unchanged,
   and no daemon or CLI behavior changed.
 
