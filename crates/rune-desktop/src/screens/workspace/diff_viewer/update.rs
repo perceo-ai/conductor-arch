@@ -107,6 +107,7 @@ fn open(app: &mut AppState, workspace: &str, target: Target) {
     }
     viewer.target = Some(target);
     viewer.load = Fetch::Loading;
+    viewer.shown += 1;
     viewer.pane.clear();
     read(app, workspace);
 }

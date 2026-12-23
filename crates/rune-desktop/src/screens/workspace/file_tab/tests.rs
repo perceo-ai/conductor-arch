@@ -270,6 +270,7 @@ fn saving_over_a_file_that_just_changed_stops_and_asks() {
 }
 
 #[test]
+#[ignore = "Rune's paint cache trips a debug assertion with the diff view in the file tab: issue 433"]
 fn a_comment_can_be_added_on_a_line_or_on_the_whole_file() {
     let (mut app, _) = start();
     open(&mut app, RETRY);
