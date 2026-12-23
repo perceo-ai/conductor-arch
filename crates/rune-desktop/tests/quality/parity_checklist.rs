@@ -41,7 +41,8 @@ fn inventory() -> Vec<(String, String)> {
             index = 0;
             continue;
         }
-        let (Some(section), Some(cells)) = (section, cells(line)) else {
+        let row = cells(line);
+        let (Some(section), Some([name, ..])) = (section, row.as_deref()) else {
             continue;
         };
         let is_header = lines.get(at + 1).is_some_and(|next| is_rule(next));
@@ -49,7 +50,7 @@ fn inventory() -> Vec<(String, String)> {
             continue;
         }
         index += 1;
-        rows.push((format!("{section}.{index:02}"), cells[0].to_owned()));
+        rows.push((format!("{section}.{index:02}"), (*name).to_owned()));
     }
     rows
 }
@@ -75,13 +76,15 @@ fn checklist() -> Vec<Row> {
     let text = fs::read_to_string(docs().join("WP-30-CHECKLIST.md")).unwrap();
     text.lines()
         .filter_map(cells)
-        .filter(|cells| cells.len() == 6 && is_id(cells[0]))
-        .map(|cells| Row {
-            id: cells[0].to_owned(),
-            name: cells[1].to_owned(),
-            result: cells[3].trim_matches('`').to_owned(),
-            proof: cells[4].to_owned(),
-            notes: cells[5].to_owned(),
+        .filter_map(|cells| match cells.as_slice() {
+            [id, name, _package, result, proof, notes] if is_id(id) => Some(Row {
+                id: (*id).to_owned(),
+                name: (*name).to_owned(),
+                result: result.trim_matches('`').to_owned(),
+                proof: (*proof).to_owned(),
+                notes: (*notes).to_owned(),
+            }),
+            _ => None,
         })
         .collect()
 }
@@ -109,7 +112,6 @@ fn proof_offences(row: &Row) -> Vec<String> {
     let id = &row.id;
     let has_proof = !row.proof.is_empty();
     match row.result.as_str() {
-        "todo" => Vec::new(),
         "pass" | "changed" => {
             let mut found: Vec<String> = row
                 .proof
@@ -128,7 +130,7 @@ fn proof_offences(row: &Row) -> Vec<String> {
             )]
         }
         "fail" if !has_proof => vec![format!("  {id}: `fail` needs an issue link")],
-        "manual" | "fail" => Vec::new(),
+        "todo" | "manual" | "fail" => Vec::new(),
         other => vec![format!("  {id}: `{other}` is not a result")],
     }
 }
