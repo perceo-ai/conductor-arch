@@ -93,7 +93,7 @@ fn actions(app: &AppState, ui: &mut Ui, group: &RepositoryGroup, key: &str, fold
             repository: group.name.clone(),
         }))
         .build(&ui.kit)
-        .key(new_workspace_key(&group.name));
+        .key(format!("{key}-new-workspace"));
     let trigger = ui::icon_button(&icons::ELLIPSIS, sidebar_menus::REPOSITORY_MENU).build(&ui.kit);
     let menu = Menu::new(&format!("{key}-menu"), sidebar_menus::REPOSITORY_MENU)
         .entries(menus::repository(app, &group.name, key, folded))
