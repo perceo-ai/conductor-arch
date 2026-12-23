@@ -7,6 +7,7 @@
 pub mod fuzzy;
 pub mod git_state;
 pub mod ids;
+pub mod pull_request;
 pub mod text;
 pub mod time;
 pub mod workspace;
