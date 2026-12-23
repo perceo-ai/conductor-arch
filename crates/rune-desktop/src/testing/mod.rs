@@ -9,6 +9,7 @@
 //! headless renders use it), so it may fail loudly where app code may not.
 #![allow(clippy::panic, clippy::expect_used, clippy::missing_panics_doc)]
 
+pub mod chat;
 pub mod fixtures;
 mod harness;
 mod snapshot;

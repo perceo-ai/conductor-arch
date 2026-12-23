@@ -1,0 +1,145 @@
+//! Work that needs a frame: carrying out scroll moves, starting the reads
+//! that are due, and answering the scroll viewport.
+
+use std::ops::Range;
+
+use rune::{ScrollAnchor, ScrollPos, ScrollSource, Tx};
+
+use super::keys;
+use super::pull;
+use super::scroll::{Anchor, Cause, Move, Report};
+use super::state::Chat;
+use super::sync::Step;
+use super::update::{Msg, chats, update};
+use crate::domain::chat::tunables::SLOW_START;
+use crate::domain::chat::{Generation, rail};
+use crate::state::AppState;
+
+/// Once per frame: carry out scroll moves, start the reads that are due,
+/// and notice a slow start. True when something the view reads changed.
+pub fn on_poll(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+    let mut changed = false;
+    let mut due = Vec::new();
+    for chat in chats(app).chats.values_mut() {
+        for step in chat.scroll.take_moves() {
+            perform(tx, chat.thread_id, step);
+        }
+        match chat.sync.poll(clock) {
+            Step::Read => due.push((chat.thread_id, chat.limit)),
+            Step::WakeAt(time) => tx.wake_at(time),
+            Step::Wait => {}
+        }
+        changed |= watch_start(chat, clock, tx);
+    }
+    for (thread_id, limit) in due {
+        app.daemon.clone().run(
+            move |transport| pull::read(transport, thread_id, limit),
+            move |app, result| {
+                let result = Box::new(result);
+                update(app, Msg::Pulled { thread_id, result });
+            },
+        );
+    }
+    changed
+}
+
+/// Track how long the agent has been coming up, so a slow start says so
+/// instead of looking like a hang.
+fn watch_start(chat: &mut Chat, clock: f64, tx: &mut Tx) -> bool {
+    let state = chat.generation();
+    let slow = if state == Generation::Idle {
+        chat.busy_since = None;
+        false
+    } else {
+        let since = *chat.busy_since.get_or_insert(clock);
+        let slow = state == Generation::Starting && clock - since >= SLOW_START;
+        if state == Generation::Starting && !slow {
+            tx.wake_at(since + SLOW_START);
+        }
+        slow
+    };
+    let changed = slow != chat.slow_start;
+    chat.slow_start = slow;
+    changed
+}
+
+fn perform(tx: &mut Tx, thread_id: i64, step: Move) {
+    match step {
+        Move::ToEnd => tx.scroll_to_bottom_instant(keys::scroll(thread_id)),
+        Move::SettleAtEnd => tx.scroll_to_bottom(keys::scroll(thread_id)),
+        Move::ToAnchor(anchor) => tx.scroll_to_anchor(ScrollAnchor::from_viewport_offset(
+            anchor.row,
+            anchor.offset,
+        )),
+    }
+}
+
+/// The chat's scroll viewport moved, resized, or just appeared.
+pub fn scrolled(app: &mut AppState, thread_id: i64, position: ScrollPos, tx: &mut Tx) {
+    let Some(chat) = chats(app).chats.get_mut(&thread_id) else {
+        tx.live_only();
+        return;
+    };
+    let [_, offset] = position.offset;
+    let [_, max] = position.max;
+    let [_, height] = position.viewport;
+    let report = Report {
+        offset: f64::from(offset),
+        max: f64::from(max),
+        cause: match position.source {
+            ScrollSource::Direct | ScrollSource::Momentum => Cause::Reader,
+            _ => Cause::Layout,
+        },
+    };
+    let mut scroll = std::mem::take(&mut chat.scroll);
+    let (moves, read_anchor) = scroll.report(report, |key| chat.has_row_key(key));
+    chat.scroll = scroll;
+    for step in moves {
+        perform(tx, thread_id, step);
+    }
+    if read_anchor {
+        tx.read_anchor(
+            keys::rows(thread_id),
+            move |app: &mut AppState, anchor: Option<(String, f32)>, tx: &mut Tx| {
+                if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
+                    chat.scroll.anchored(anchor.map(|(row, offset)| Anchor {
+                        row,
+                        offset: f64::from(offset),
+                    }));
+                }
+                tx.live_only();
+            },
+        );
+    }
+    // Only the rail reads anything from here, and only the height.
+    if (chat.viewport_height - height).abs() > f32::EPSILON {
+        chat.viewport_height = height;
+    } else {
+        tx.live_only();
+    }
+}
+
+/// The rows on screen changed. True when the rail's active tick moved.
+pub fn visible_rows(app: &mut AppState, thread_id: i64, rows: &Range<usize>) -> bool {
+    let Some(chat) = chats(app).chats.get_mut(&thread_id) else {
+        return false;
+    };
+    let before = rail::active_mark(&chat.marks, chat.top_row);
+    chat.top_row = rows.start;
+    before != rail::active_mark(&chat.marks, chat.top_row)
+}
+
+/// "Show earlier messages" was pressed: note the row at the top of the
+/// view, then ask for more.
+pub fn show_earlier(thread_id: i64, tx: &mut Tx) {
+    tx.read_anchor(
+        keys::rows(thread_id),
+        move |app: &mut AppState, anchor: Option<(String, f32)>, _: &mut Tx| {
+            let anchor = anchor.map(|(row, offset)| Anchor {
+                row,
+                offset: f64::from(offset),
+            });
+            update(app, Msg::ShowEarlier { thread_id, anchor });
+        },
+    );
+}

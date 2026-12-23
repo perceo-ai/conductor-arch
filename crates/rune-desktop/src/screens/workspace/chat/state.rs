@@ -1,0 +1,306 @@
+//! What the app knows about chats. Lives at `app.screens.workspace.chat`.
+
+use std::collections::{HashMap, VecDeque};
+
+use archductor_core::archcar::protocol::QueuedArchcarInput;
+use archductor_core::provider_interactions::ProviderInteractionRecord;
+
+use super::pull::Pulled;
+use super::scroll::Scroll;
+use super::sync::Sync;
+use crate::domain::chat::rail::Mark;
+use crate::domain::chat::tunables::WINDOW_SIZE;
+use crate::domain::chat::{
+    Approval, Generation, Plan, Row, SessionFacts, ThreadFacts, generation, text,
+};
+
+/// How many chats keep their rows in memory. Older ones keep their place
+/// and are read again when shown.
+pub const CHATS_HELD: usize = 8;
+
+/// Whether a list or a chat has been read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Load {
+    /// Nothing has arrived yet.
+    #[default]
+    Pending,
+    Ready,
+    /// The last read failed, with the reason written for people. Anything
+    /// read before it is kept.
+    Failed(String),
+}
+
+/// Where a chat's agent session stands, beyond what the daemon reports.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Phase {
+    #[default]
+    Ready,
+    /// A message was sent and no session has been announced yet.
+    Launching,
+    /// The session failed, with the daemon's message.
+    Failed(String),
+}
+
+/// A message typed here that the daemon has not shown back yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pending {
+    pub row: Row,
+    /// The newest message the chat held when this one was sent. Only a
+    /// newer message can be this one coming back.
+    after_message: i64,
+}
+
+/// The chats of one workspace.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Threads {
+    pub load: Load,
+    /// The chats to offer: open, and run by an agent.
+    pub list: Vec<ThreadFacts>,
+    /// The chat the workspace shows.
+    pub selected: Option<i64>,
+}
+
+/// One chat.
+#[derive(Debug, Default)]
+pub struct Chat {
+    pub thread_id: i64,
+    pub load: Load,
+    /// The daemon's rows, oldest first.
+    pub rows: Vec<Row>,
+    pub pending: Vec<Pending>,
+    /// The reader's messages among `rows`, for the rail.
+    pub marks: Vec<Mark>,
+    /// Changes when a row already in the list changes key or place, as
+    /// opposed to rows being added at the end.
+    pub keys_version: u64,
+    /// Older rows the daemon has and this chat has not asked for.
+    pub withheld: usize,
+    /// The first row is inside a turn whose opening message is older.
+    pub leading_user_turn: bool,
+    pub active_subagents: usize,
+    /// How many top-level rows to ask for.
+    pub limit: usize,
+    pub queue: Vec<QueuedArchcarInput>,
+    /// Questions and approvals waiting on the reader.
+    pub interactions: Vec<ProviderInteractionRecord>,
+    pub plan: Plan,
+    pub approval: Approval,
+    pub session: Option<SessionFacts>,
+    pub phase: Phase,
+    pub sync: Sync,
+    pub scroll: Scroll,
+    /// The first row on screen.
+    pub top_row: usize,
+    /// The height of the scroll viewport, for laying out the rail.
+    pub viewport_height: f32,
+    /// When the agent last left idle, on the window's clock.
+    pub busy_since: Option<f64>,
+    /// The agent has been starting for long enough to say so.
+    pub slow_start: bool,
+    newest_message: i64,
+    next_local_id: u64,
+}
+
+impl Chat {
+    #[must_use]
+    pub fn new(thread_id: i64) -> Self {
+        Self {
+            thread_id,
+            limit: WINDOW_SIZE,
+            ..Self::default()
+        }
+    }
+
+    /// Rows on screen: the daemon's, then messages still being sent.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.rows.len() + self.pending.len()
+    }
+
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[must_use]
+    pub fn row(&self, index: usize) -> Option<&Row> {
+        self.rows.get(index).or_else(|| {
+            self.pending
+                .get(index.checked_sub(self.rows.len())?)
+                .map(|pending| &pending.row)
+        })
+    }
+
+    /// Whether a row with this element key is in the chat.
+    #[must_use]
+    pub fn has_row_key(&self, key: &str) -> bool {
+        self.row_ids().any(|id| super::keys::row(id) == key)
+    }
+
+    fn row_ids(&self) -> impl Iterator<Item = &str> {
+        self.rows
+            .iter()
+            .chain(self.pending.iter().map(|pending| &pending.row))
+            .map(|row| row.id.as_str())
+    }
+
+    #[must_use]
+    pub fn generation(&self) -> Generation {
+        generation(
+            self.session.as_ref(),
+            self.phase == Phase::Launching,
+            !self.interactions.is_empty(),
+        )
+    }
+
+    /// A plan is waiting for approval, so the chat is not a new one even
+    /// when it has no rows.
+    #[must_use]
+    pub fn has_pending_plan(&self) -> bool {
+        self.interactions.iter().any(super::pull::is_plan)
+    }
+
+    /// Show `text` at once, as a message on its way.
+    pub fn add_pending(&mut self, text: &str) {
+        self.next_local_id += 1;
+        let id = format!("local-{}-{}", self.thread_id, self.next_local_id);
+        self.pending.push(Pending {
+            row: Row::local(id, text),
+            after_message: self.newest_message,
+        });
+        if self.session.is_none() {
+            self.phase = Phase::Launching;
+        }
+        self.scroll.rows_changed();
+    }
+
+    /// Take in one read of the chat.
+    pub fn apply(&mut self, pulled: Pulled) {
+        let before: Vec<String> = self.row_ids().map(str::to_owned).collect();
+
+        self.retire_pending(&pulled.user_messages);
+        self.newest_message = self.newest_message.max(pulled.newest_message);
+        self.withheld = pulled
+            .total_top_level
+            .saturating_sub(pulled.timeline.fetched_top_level);
+        self.rows = pulled.timeline.rows;
+        self.marks = pulled.marks;
+        self.leading_user_turn = pulled.leading_user_turn;
+        self.active_subagents = pulled.active_subagents;
+        self.queue = pulled.queue;
+        self.approval = pulled.approval;
+        if let Some(interactions) = pulled.interactions {
+            self.interactions = interactions;
+        }
+        if let Some(plan) = pulled.plan {
+            self.plan = plan;
+        }
+        self.session = pulled.session;
+        if self.session.is_some() && self.phase == Phase::Launching {
+            self.phase = Phase::Ready;
+        }
+        self.load = Load::Ready;
+
+        let appended_only = {
+            let mut after = self.row_ids();
+            before.iter().all(|id| after.next() == Some(id.as_str()))
+        };
+        if !appended_only {
+            self.keys_version += 1;
+        }
+        if !appended_only || before.len() != self.len() {
+            self.scroll.rows_changed();
+        } else {
+            self.scroll.release_hold();
+        }
+    }
+
+    /// Drop each pending message the daemon now holds: a message of the
+    /// reader's, newer than the send, with the same text. Each daemon
+    /// message retires at most one, so sending the same text twice shows
+    /// two bubbles until both come back.
+    fn retire_pending(&mut self, user_messages: &[(i64, String)]) {
+        let mut claimed = Vec::new();
+        self.pending.retain(|pending| {
+            let arrived = user_messages.iter().find(|(id, body)| {
+                *id > pending.after_message
+                    && !claimed.contains(id)
+                    && text::visible(body) == pending.row.body
+            });
+            match arrived {
+                Some((id, _)) => {
+                    claimed.push(*id);
+                    false
+                }
+                None => true,
+            }
+        });
+    }
+
+    /// Forget the rows. The chat keeps its place and is read again when
+    /// shown.
+    fn release(&mut self) {
+        self.rows = Vec::new();
+        self.marks = Vec::new();
+        self.keys_version += 1;
+        self.load = Load::Pending;
+    }
+}
+
+/// Every chat the app has opened, and which one each workspace shows.
+#[derive(Debug, Default)]
+pub struct State {
+    pub(super) chats: HashMap<i64, Chat>,
+    pub(super) threads: HashMap<String, Threads>,
+    /// Chats holding rows, most recently shown first.
+    recent: VecDeque<i64>,
+}
+
+impl State {
+    #[must_use]
+    pub fn chat(&self, thread_id: i64) -> Option<&Chat> {
+        self.chats.get(&thread_id)
+    }
+
+    #[must_use]
+    pub fn threads(&self, workspace: &str) -> Option<&Threads> {
+        self.threads.get(workspace)
+    }
+
+    /// The chat `workspace` shows.
+    #[must_use]
+    pub fn selected(&self, workspace: &str) -> Option<i64> {
+        self.threads.get(workspace)?.selected
+    }
+
+    /// The chat for `thread_id`, created on first use, marked as the most
+    /// recently shown. Chats beyond [`CHATS_HELD`] give up their rows,
+    /// unless an agent is live in them.
+    pub(super) fn show(&mut self, thread_id: i64) -> &mut Chat {
+        self.recent.retain(|held| *held != thread_id);
+        self.recent.push_front(thread_id);
+        let mut kept = 0;
+        let chats = &mut self.chats;
+        self.recent.retain(|held| {
+            kept += 1;
+            let Some(chat) = chats.get_mut(held) else {
+                return false;
+            };
+            if kept <= CHATS_HELD || chat.session.is_some() {
+                return true;
+            }
+            chat.release();
+            false
+        });
+        self.chats
+            .entry(thread_id)
+            .or_insert_with(|| Chat::new(thread_id))
+    }
+
+    /// A workspace was renamed: its chats follow it.
+    pub(super) fn rename_workspace(&mut self, old_name: &str, new_name: &str) {
+        if let Some(threads) = self.threads.remove(old_name) {
+            self.threads.insert(new_name.to_owned(), threads);
+        }
+    }
+}
