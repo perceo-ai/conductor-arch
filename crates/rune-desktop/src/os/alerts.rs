@@ -31,6 +31,7 @@ const CHIME: &[u8] = include_bytes!("../../assets/sounds/turn-complete.wav");
 /// How loud the chime plays, as a share of full volume. The one place it is
 /// written.
 const CHIME_VOLUME: f32 = 0.6;
+const _: () = assert!(CHIME_VOLUME > 0.0 && CHIME_VOLUME <= 1.0);
 
 /// The key a notification carries its chat under, for whoever answers a
 /// click on one.
@@ -206,7 +207,7 @@ fn play_chime() -> Result<(), String> {
 mod tests {
     use rune::AudioClip;
 
-    use super::{AlertCall, Alerts, CHIME, CHIME_VOLUME, Notice};
+    use super::{AlertCall, Alerts, CHIME, Notice};
     use crate::domain::alerts::Disturb;
     use crate::os::Log;
 
@@ -214,7 +215,6 @@ mod tests {
     fn the_chime_is_a_sound_rune_plays_without_a_decoder() {
         let clip = AudioClip::from_wav_bytes(CHIME).unwrap();
         assert!(clip.sample_rate() > 0);
-        assert!(CHIME_VOLUME > 0.0 && CHIME_VOLUME <= 1.0);
     }
 
     #[test]
@@ -233,7 +233,7 @@ mod tests {
             alerts.calls(),
             [AlertCall::Notify(notice), AlertCall::Chime]
         );
-        assert!(log.entries().is_empty());
+        assert_eq!(log.entries(), [] as [String; 0]);
     }
 
     #[test]

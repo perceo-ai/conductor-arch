@@ -99,16 +99,16 @@ mod tests {
 
     const THREAD: i64 = 7;
 
-    const fn session(runtime: AgentSessionState, ready: bool) -> Option<SessionFacts> {
-        Some(SessionFacts {
+    const fn session(runtime: AgentSessionState, ready: bool) -> SessionFacts {
+        SessionFacts {
             id: 1,
             runtime,
             ready,
-        })
+        }
     }
 
     const IDLE: Facts = Facts {
-        session: session(AgentSessionState::WaitingForInput, true),
+        session: Some(session(AgentSessionState::WaitingForInput, true)),
         launching: false,
         blocked_on_user: false,
         active_subagents: 0,
@@ -124,19 +124,19 @@ mod tests {
         ..NO_SESSION
     };
     const STARTING: Facts = Facts {
-        session: session(AgentSessionState::Starting, false),
+        session: Some(session(AgentSessionState::Starting, false)),
         ..IDLE
     };
     const RUNNING: Facts = Facts {
-        session: session(AgentSessionState::Running, false),
+        session: Some(session(AgentSessionState::Running, false)),
         ..IDLE
     };
     const STREAMING: Facts = Facts {
-        session: session(AgentSessionState::Streaming, false),
+        session: Some(session(AgentSessionState::Streaming, false)),
         ..IDLE
     };
     const TOOL: Facts = Facts {
-        session: session(AgentSessionState::ToolRunning, false),
+        session: Some(session(AgentSessionState::ToolRunning, false)),
         ..IDLE
     };
     /// The agent asked something: its session still reports a turn in flight.
@@ -158,11 +158,11 @@ mod tests {
         ..NO_SESSION
     };
     const FAILED: Facts = Facts {
-        session: session(AgentSessionState::Failed, false),
+        session: Some(session(AgentSessionState::Failed, false)),
         ..IDLE
     };
     const INTERRUPTED: Facts = Facts {
-        session: session(AgentSessionState::Interrupted, false),
+        session: Some(session(AgentSessionState::Interrupted, false)),
         ..IDLE
     };
 
