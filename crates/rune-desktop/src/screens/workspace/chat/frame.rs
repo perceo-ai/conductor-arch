@@ -17,7 +17,7 @@ use crate::state::AppState;
 
 /// Once per frame: carry out scroll moves, start the reads that are due,
 /// and notice a slow start. True when something the view reads changed.
-pub fn on_poll(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+pub fn on_tick(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
     let mut due = Vec::new();
     for chat in chats(app).chats.values_mut() {

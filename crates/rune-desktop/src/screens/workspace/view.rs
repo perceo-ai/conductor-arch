@@ -1,8 +1,9 @@
-//! The workspace pane. For now it is the selected chat alone.
+//! The workspace pane: the selected chat, with the terminal dock under it.
 
 use rune::{El, col};
 
 use super::chat::{self, Load};
+use super::terminal;
 use crate::state::AppState;
 use crate::strings::chat as copy;
 use crate::ui::{self, Ui, icons};
@@ -32,5 +33,15 @@ pub fn view(app: &AppState, ui: &Ui) -> El {
         },
         (None, None) => chat::loading(ui),
     };
-    col().key("workspace-screen").w_full().h_full().child(pane)
+    let pane = col()
+        .key("workspace-screen")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .child(pane);
+    let page = col().w_full().h_full().child(pane);
+    match app.nav.workspace() {
+        Some(workspace) => page.child(terminal::view(app, ui, workspace)),
+        None => page,
+    }
 }
