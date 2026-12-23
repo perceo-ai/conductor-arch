@@ -9,7 +9,7 @@ use super::{Id, MOD, MOD_ALT, MOD_SHIFT, MOD_SHIFT_ALT, focus_is_in, on, open_di
 use crate::commands::{CommandId, available};
 use crate::daemon::DaemonId;
 use crate::os::host::HostCall;
-use crate::screens::dialogs::Dialog;
+use crate::screens::dialogs::{self, Dialog};
 use crate::screens::workspace::PaneMenu;
 use crate::state::Route;
 use crate::strings::commands as copy;
