@@ -1,107 +1,103 @@
-//! The file tab among the chat tabs, as the Electron centre panel had it
-//! (`docs/rune/parity/04-panels.md`, section 2): it comes first, it comes to
-//! the front when a file is opened, its own button closes it, and a chat
-//! behind it is not on screen.
+//! The parity sweep (WP-30A): chat tab behavior in PARITY.md §1.4 that the
+//! package's own tests did not drive. Each test names the row it proves in
+//! `docs/rune/WP-30-CHECKLIST.md`.
 
-use archductor_core::archcar::protocol::ArchcarRequest;
+use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
+use archductor_core::archcar::harness_contract::ProviderInteractionKind;
 
-use super::super::strip;
-use super::{TALKED, WORKSPACE, open, sent, shown, tab, thread};
-use crate::screens::workspace::{alerts, file_tab};
-use crate::testing::{Harness, fixtures};
-
-const RETRY: &str = "crates/payments/src/retry.rs";
-const README: &str = "README.md";
+use super::super::fork::action_key;
+use super::super::run_command;
+use super::{NEXT, TALKED, open, shown, tab, thread};
+use crate::commands::CommandId;
+use crate::domain::{ChatId, WorkspaceId};
+use crate::state::Route;
+use crate::strings::chat_tabs as copy;
+use crate::testing::chat::interaction;
+use crate::testing::fixtures;
 
 fn two() -> Vec<archductor_core::archcar::protocol::ArchcarChatThread> {
     vec![thread(TALKED, "Retry queue"), thread(8, "Flaky sync test")]
 }
 
-fn open_file(harness: &mut Harness, path: &str) {
-    let workspace = fixtures::FIRST_WORKSPACE.to_owned();
-    let path = path.to_owned();
-    harness.change(|state| file_tab::update(state, file_tab::Msg::Open { workspace, path }));
-}
-
-fn open_path(harness: &Harness) -> Option<String> {
-    let tab = harness.state().screens.workspace.file_tab.tab(fixtures::FIRST_WORKSPACE);
-    tab.open.as_ref().map(|file| file.path.clone())
-}
-
-fn is_selected(harness: &Harness, key: &str) -> bool {
-    let tree = harness.tree();
-    tree.find(key).is_some_and(|node| node.has_state("selected"))
-}
-
+/// Chat tabs: "labels from the daemon".
 #[test]
-fn the_file_tab_comes_before_every_chat_tab() {
+fn a_chat_the_daemon_renames_is_renamed_on_its_tab() {
     let (mut harness, _) = open(two());
-    open_file(&mut harness, RETRY);
-    let tree = harness.tree();
-    let list = tree.find("chat-tabs-1").expect("the tab list");
-    let tabs: Vec<&str> = list
-        .walk()
-        .filter(|node| node.role == "tab")
-        .filter_map(|node| node.key.as_deref())
-        .collect();
-    let file = strip::file_tab_key(WORKSPACE);
-    assert_eq!(tabs, [file, tab(TALKED), tab(8)]);
-}
-
-#[test]
-fn the_file_tabs_own_button_closes_the_file_and_shows_the_chat_again() {
-    let (mut harness, _) = open(two());
-    let chat = shown(&harness).expect("a chat is showing");
-    open_file(&mut harness, RETRY);
-    let file = strip::file_tab_key(WORKSPACE);
-    assert!(harness.has("file-tab"), "have {:?}", harness.keys());
-
-    harness.click("chat-tab-file-close-1");
-    assert!(!harness.has(&file));
-    assert!(!harness.has("file-tab"));
-    assert_eq!(open_path(&harness), None);
-    assert!(is_selected(&harness, &tab(chat)), "the chat is in front again");
-    assert_eq!(shown(&harness), Some(chat));
-    let closed = sent(&harness, |request| {
-        matches!(request, ArchcarRequest::CloseChatThread { .. })
+    let name = |harness: &crate::testing::Harness| harness.tree().find(&tab(8)).unwrap().name.clone();
+    assert_eq!(name(&harness).as_deref(), Some("Flaky sync test"));
+    harness.emit(ArchcarEvent::ChatThreadRenamed {
+        thread_id: 8,
+        title: "Sync test, second try".to_owned(),
     });
-    assert_eq!(closed, 0, "no chat was closed");
+    assert_eq!(name(&harness).as_deref(), Some("Sync test, second try"));
+    assert!(harness.has_text("Sync test, second try"), "{:?}", harness.texts());
 }
 
+/// Chat tabs: the "needs input" dot, from the daemon's own events.
 #[test]
-fn opening_a_file_brings_the_file_tab_in_front_of_the_chat() {
+fn an_ask_in_a_chat_behind_marks_its_tab_until_it_is_answered() {
     let (mut harness, _) = open(two());
-    open_file(&mut harness, RETRY);
-    let file = strip::file_tab_key(WORKSPACE);
-    harness.click(&tab(8));
-    assert!(!harness.has("file-tab"), "the chat covers the file");
-
-    // Another file takes the tab and comes to the front.
-    open_file(&mut harness, README);
-    assert!(is_selected(&harness, &file));
-    assert!(harness.has("file-tab"));
-    assert_eq!(open_path(&harness).as_deref(), Some(README));
-    assert_eq!(shown(&harness), Some(8), "the chat keeps its place behind");
-
-    // So does the same file opened again from behind a chat.
-    harness.click(&tab(8));
-    open_file(&mut harness, README);
-    assert!(is_selected(&harness, &file));
-    assert!(harness.has("file-tab"));
-}
-
-#[test]
-fn a_chat_behind_an_open_file_is_not_on_screen() {
-    let (mut harness, _) = open(two());
-    let chat = shown(&harness).expect("a chat is showing");
-    assert!(alerts::on_screen(harness.state(), chat));
-    open_file(&mut harness, RETRY);
-    assert!(harness.has("file-tab"));
-    assert!(
-        !alerts::on_screen(harness.state(), chat),
-        "the file covers the chat, so finishing there is news"
+    assert_eq!(shown(&harness), Some(TALKED));
+    let ask = interaction(
+        "ask-1",
+        fixtures::FIRST_WORKSPACE,
+        8,
+        ProviderInteractionKind::Permission,
+        "Run cargo test",
+        "",
     );
+    harness.emit(ArchcarEvent::ProviderInteractionRequested { interaction: ask.clone() });
+    let tree = harness.tree();
+    let name = tree.find(&tab(8)).unwrap().name.clone().unwrap_or_default();
+    assert_eq!(name, "Flaky sync test, needs your answer");
+    assert!(harness.has("chat-tab-mark-8"), "{:?}", harness.keys());
 
-    harness.click(&tab(chat));
-    assert!(alerts::on_screen(harness.state(), chat));
+    harness.emit(ArchcarEvent::ProviderInteractionResolved { interaction: ask });
+    let tree = harness.tree();
+    let name = tree.find(&tab(8)).unwrap().name.clone().unwrap_or_default();
+    assert!(!name.contains("needs your answer"), "{name}");
+}
+
+/// Chat tabs: the new-chat command (Mod+T) acts on the pane in front.
+#[test]
+fn the_new_chat_command_opens_a_chat_in_the_pane_in_front() {
+    let (mut harness, chats) = open(two());
+    harness.change(|state| run_command(state, CommandId::NewChat));
+    assert_eq!(chats.open(), [TALKED, 8, NEXT]);
+    assert_eq!(shown(&harness), Some(NEXT));
+}
+
+/// Fork: "to a new tab or a new workspace".
+#[test]
+fn forking_into_a_workspace_goes_to_it_on_the_forked_chat() {
+    let (mut harness, _) = open(two());
+    harness.daemon.respond(|request| match request {
+        ArchcarRequest::ForkChatThread { new_workspace: Some(_), .. } => {
+            Some(ArchcarResponse::ChatThreadForked {
+                thread: thread(NEXT, "Retry queue (fork)"),
+                workspace: fixtures::SECOND_WORKSPACE.to_owned(),
+                created_workspace: true,
+                copied_messages: 4,
+            })
+        }
+        _ => None,
+    });
+    harness.click(&action_key("workspace", "item-10"));
+    let asked = harness.daemon.requests().into_iter().find_map(|request| match request {
+        ArchcarRequest::ForkChatThread {
+            thread_id,
+            through_timeline_seq,
+            new_workspace,
+            ..
+        } => Some((thread_id, through_timeline_seq.is_some(), new_workspace.is_some())),
+        _ => None,
+    });
+    assert_eq!(asked, Some((TALKED, true, true)));
+    let state = harness.state();
+    let name = fixtures::SECOND_WORKSPACE.to_owned();
+    assert_eq!(state.nav.current(), &Route::Workspace { name });
+    let remembered = &state.prefs.view(&state.daemon.identity()).last_chats;
+    assert_eq!(remembered.get(&WorkspaceId(2)), Some(&ChatId(NEXT)));
+    let toasts = state.overlays.toasts.messages().join("|");
+    assert!(toasts.contains(&copy::forked_into("Sidebar Polish")), "{toasts}");
 }

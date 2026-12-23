@@ -236,14 +236,14 @@ Not one of the WP-30B rows. These behaviours were checked with the workspace pan
 | Behaviour | Result | Proof | Note |
 |---|---|---|---|
 | One file per workspace; another file replaces it | pass | `src/screens/workspace/file_tab/tests/parity.rs::opening_another_file_takes_the_first_ones_place` |  |
-| The file's tab sits before the chat tabs | pass | `src/screens/workspace/chat_tabs/tests/parity.rs::the_file_tab_comes_before_every_chat_tab` |  |
+| The file's tab sits before the chat tabs | pass | `src/screens/workspace/chat_tabs/tests/covered.rs::the_file_tab_comes_before_every_chat_tab` |  |
 | The tab is labelled "File"; the path is its tooltip | changed | `src/screens/workspace/chat_tabs/tests/strip.rs::the_open_file_has_the_first_tab_and_close_closes_what_is_in_front` | The tab says "File retry.rs"; WP-12. |
 | Click selects the file tab; choosing a chat puts the file behind | pass | `src/screens/workspace/chat_tabs/tests/strip.rs::the_open_file_has_the_first_tab_and_close_closes_what_is_in_front` |  |
-| × "Close file" closes it and shows the chat | pass | `src/screens/workspace/chat_tabs/tests/parity.rs::the_file_tabs_own_button_closes_the_file_and_shows_the_chat_again`<br>`src/screens/workspace/file_tab/tests.rs::a_draft_outlives_a_change_of_view_and_a_change_of_file` |  |
+| × "Close file" closes it and shows the chat | pass | `src/screens/workspace/chat_tabs/tests/covered.rs::the_file_tabs_own_button_closes_the_file_and_shows_the_chat_again`<br>`src/screens/workspace/file_tab/tests.rs::a_draft_outlives_a_change_of_view_and_a_change_of_file` |  |
 | The close-chat shortcut closes the file first | pass | `src/screens/workspace/chat_tabs/tests/strip.rs::the_open_file_has_the_first_tab_and_close_closes_what_is_in_front` |  |
-| Opening a file brings its tab to the front | pass | `src/screens/workspace/chat_tabs/tests/parity.rs::opening_a_file_brings_the_file_tab_in_front_of_the_chat` |  |
+| Opening a file brings its tab to the front | pass | `src/screens/workspace/chat_tabs/tests/covered.rs::opening_a_file_brings_the_file_tab_in_front_of_the_chat` |  |
 | Switching workspace clears the open file | changed | `src/screens/workspace/file_host/tests.rs::each_workspace_keeps_its_own_file` | Each workspace keeps its own file. No decision on record; flagged for the owner. |
-| While a file covers the chat, the chat does not count as on screen (sound, attention) | pass | `src/screens/workspace/chat_tabs/tests/parity.rs::a_chat_behind_an_open_file_is_not_on_screen` | Fixed in WP-30B: a chat behind an open file or an open commit is not on screen for alerts |
+| While a file covers the chat, the chat does not count as on screen (sound, attention) | pass | `src/screens/workspace/chat_tabs/tests/covered.rs::a_chat_behind_an_open_file_is_not_on_screen` | Fixed in WP-30B: a chat behind an open file or an open commit is not on screen for alerts |
 
 ## 1.5.01 Files
 
