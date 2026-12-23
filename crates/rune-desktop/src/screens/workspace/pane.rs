@@ -60,7 +60,7 @@ pub fn view(
                 update(app, Msg::FocusPane(index));
             }
         })
-        .key(format!("pane-{}", pane.facts.id.0))
+        .key(super::pane_key(pane.facts.id))
 }
 
 fn bar(app: &AppState, ui: &mut Ui, pane: &Pane<'_>, title: &str, direction: SplitDirection) -> El {

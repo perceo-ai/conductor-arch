@@ -90,6 +90,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::Revert => revert(app),
         Msg::Activate(panel) => {
             change(app, Weight::View, |layout| layout.activate_panel(panel));
+            app.screens.workspace.workbench.last_shown = Some(panel);
         }
         Msg::Reveal(panel) => reveal(app, panel),
         Msg::Add(panel) => {
@@ -343,6 +344,7 @@ fn reveal(app: &mut AppState, panel: PanelId) {
     if change(app, weight, |layout| layout.activate_panel(panel)) && hidden {
         say(app, copy::shown(registry::title(panel)));
     }
+    app.screens.workspace.workbench.last_shown = Some(panel);
 }
 
 fn toggle_side(app: &mut AppState) {
@@ -370,11 +372,22 @@ fn move_panel(app: &mut AppState, panel: PanelId, step: Move) {
 fn cycle(app: &mut AppState, forward: bool) {
     let layout = &state::active(app).layout;
     let panels = layout.visible();
-    let current = layout
-        .leaves()
-        .into_iter()
-        .find(|leaf| !leaf.collapsed)
-        .and_then(Leaf::active_panel);
+    // Step on from the panel last brought to the front, so that pressing
+    // again walks every panel. Starting from the first group's panel each
+    // time would show the same neighbour forever.
+    let last_shown = app
+        .screens
+        .workspace
+        .workbench
+        .last_shown
+        .filter(|panel| panels.contains(panel));
+    let current = last_shown.or_else(|| {
+        layout
+            .leaves()
+            .into_iter()
+            .find(|leaf| !leaf.collapsed)
+            .and_then(Leaf::active_panel)
+    });
     let at = current
         .and_then(|current| panels.iter().position(|panel| *panel == current))
         .unwrap_or(0);
