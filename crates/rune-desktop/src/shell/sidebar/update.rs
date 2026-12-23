@@ -174,3 +174,6 @@ fn archive(app: &mut AppState, workspace: String) {
         overlay::toast(app, toast);
     });
 }
+
+#[cfg(test)]
+mod tests;

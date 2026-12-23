@@ -6,11 +6,11 @@ use rune::{Key, Mods};
 
 use archductor_core::archcar::protocol::ArchcarRequest;
 
-use super::{agreeable, changes, rows_of};
 use crate::daemon::DaemonId;
 use crate::domain::WorkspaceId;
 use crate::settings::PrefsStore;
 use crate::shell::sidebar::handoff::{Handoff, Requested, SplitSide};
+use crate::shell::sidebar::tests::{agreeable, changes, rows_of};
 use crate::strings::sidebar_menus as copy;
 use crate::testing::{FakeDaemon, Harness};
 use crate::update::flush_prefs;

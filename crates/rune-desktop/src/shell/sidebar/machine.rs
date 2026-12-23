@@ -96,3 +96,6 @@ fn entries(app: &AppState) -> Vec<Entry> {
         ])
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

@@ -202,3 +202,6 @@ fn notice(app: &AppState) -> Option<String> {
         Connection::Connecting | Connection::Connected => app.shell.notice.clone(),
     }
 }
+
+#[cfg(test)]
+mod tests;
