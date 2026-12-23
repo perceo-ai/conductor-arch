@@ -6,6 +6,7 @@ use super::state::{Adding, Form};
 use super::{ADD_DIALOG, state_mut};
 use crate::daemon::machines::Machines;
 use crate::daemon::{DaemonError, DaemonId, MachineAddress, Nearby, NewMachine};
+use crate::screens::settings;
 use crate::state::{AppState, Load, Route};
 use crate::strings::{connection, machines as copy};
 use crate::ui::overlay::{self, Msg as Overlay};
@@ -85,12 +86,17 @@ fn switch(app: &mut AppState, daemon: DaemonId) {
 }
 
 /// The selection moved. Everything on show belonged to the old machine and
-/// the shell starts over; someone who was looking at settings stays there.
+/// the shell starts over; someone who was looking at settings stays there,
+/// on the section they were on.
 fn changed(app: &mut AppState, daemon: DaemonId, label: String) {
-    let in_settings = matches!(app.nav.current(), Route::Settings);
+    let section =
+        matches!(app.nav.current(), Route::Settings).then_some(app.screens.settings.section);
     shell::update(app, shell::Msg::MachineChanged { daemon, label });
-    if in_settings {
+    if let Some(section) = section {
         shell::update(app, shell::Msg::Navigate(Route::Settings));
+        // The same section: the list they switched from, now showing the
+        // new machine in use.
+        settings::update(app, settings::Msg::Show(section));
     }
 }
 
