@@ -15,7 +15,7 @@ use crate::ui::{Select, SelectLook, Ui, icons, label};
 
 fn status_name(status: &TaskStatus) -> &str {
     match status {
-        TaskStatus::Todo => copy::TODO,
+        TaskStatus::Todo => copy::TO_DO,
         TaskStatus::InProgress => copy::IN_PROGRESS,
         TaskStatus::Blocked => copy::BLOCKED,
         TaskStatus::Review => copy::REVIEW,
@@ -81,7 +81,7 @@ fn item_row(app: &AppState, ui: &mut Ui, workspace: &str, item: &WorkItem, busy:
     let (glyph, color) = status_look(&theme, &item.status);
     let mut facts: Vec<String> = item.owner.iter().cloned().collect();
     if !item.areas.is_empty() {
-        facts.push(item.areas.join(", "));
+        facts.push(copy::areas(&item.areas));
     }
     if item.from_chat {
         facts.push(copy::FROM_CHAT.to_owned());

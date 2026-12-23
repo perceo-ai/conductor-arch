@@ -203,7 +203,7 @@ impl Store {
                 unavailable_reason: None,
             }],
             processes: PROCESSES.to_owned(),
-            log: "\u{1b}[32mready\u{1b}[0m in 412 ms\nlistening on :7420\n".to_owned(),
+            log: "\u{1b}[32mready\u{1b}[0m in 412 ms\nlistening on :3000\n".to_owned(),
             diff: DIFF.to_owned(),
             briefing: "## Workspace\n\nGoal.\n\n## Current chat\n\nAsked to cover the timeout path. \
                        Touching src/retry.rs.\n\n## Tasks\n\n- one\n"

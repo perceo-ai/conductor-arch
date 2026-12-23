@@ -34,7 +34,7 @@ pub const NO_CHAT_CONTEXT: &str =
 pub const WORK: &str = "Open work";
 pub const NO_WORK: &str = "No work is being tracked on this branch.";
 pub const STATUS: &str = "Status";
-pub const TODO: &str = "To do";
+pub const TO_DO: &str = "To do";
 pub const IN_PROGRESS: &str = "In progress";
 pub const BLOCKED: &str = "Blocked";
 pub const REVIEW: &str = "In review";
@@ -87,6 +87,12 @@ pub fn not_saved(reason: &str) -> String {
 #[must_use]
 pub fn not_updated(reason: &str) -> String {
     format!("The task was not changed. {reason}")
+}
+
+/// The parts of the code a task covers, as a list in a sentence.
+#[must_use]
+pub fn areas(areas: &[String]) -> String {
+    areas.join(", ")
 }
 
 /// Several facts about one piece of work, on one line.
