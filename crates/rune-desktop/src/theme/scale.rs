@@ -108,7 +108,8 @@ pub mod size {
     pub const SUMMARY_LABEL: f32 = 96.0;
     /// One file icon in the gallery grid.
     pub const SWATCH: f32 = 148.0;
-<<<<<<< HEAD
+    /// A card in a grid of cards that wraps.
+    pub const GRID_CARD: f32 = 264.0;
     /// The list of sections beside a settings page.
     pub const SETTINGS_RAIL: f32 = 216.0;
     /// The widest a column of settings rows grows; past it, lines of help
@@ -116,8 +117,6 @@ pub mod size {
     pub const SETTINGS_PAGE: f32 = 760.0;
     /// The field, select or recorder at the end of a settings row.
     pub const SETTINGS_CONTROL: f32 = 260.0;
-=======
->>>>>>> origin/main
 }
 
 /// How long things wait, in seconds. These are reading and resting times,

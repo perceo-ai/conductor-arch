@@ -86,8 +86,22 @@ pub fn activity(activity: Activity) -> String {
 /// What the glyph at the start of a workspace row means.
 #[must_use]
 pub fn git_state(state: GitState) -> String {
+    let title = git_title(state);
+    match state
+        .counts
+        .map(check_counts)
+        .filter(|detail| !detail.is_empty())
+    {
+        Some(detail) => format!("{title} · {detail}"),
+        None => title,
+    }
+}
+
+/// The state alone, without the tally of checks.
+#[must_use]
+pub fn git_title(state: GitState) -> String {
     let number = state.pull_request.unwrap_or_default();
-    let title = match state.kind {
+    match state.kind {
         GitStateKind::NoChanges => "No changes".to_owned(),
         GitStateKind::NoPullRequest => "No pull request yet".to_owned(),
         GitStateKind::Uncommitted => "Uncommitted changes".to_owned(),
@@ -103,14 +117,6 @@ pub fn git_state(state: GitState) -> String {
         GitStateKind::Ready => "Checks passed".to_owned(),
         GitStateKind::Merged => format!("Pull request #{number} merged"),
         GitStateKind::Closed => format!("Pull request #{number} closed"),
-    };
-    match state
-        .counts
-        .map(check_counts)
-        .filter(|detail| !detail.is_empty())
-    {
-        Some(detail) => format!("{title} · {detail}"),
-        None => title,
     }
 }
 
