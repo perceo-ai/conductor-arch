@@ -1,5 +1,29 @@
 # Progress
 
+## Rune Dashboard And History, WP-21 (2026-12-22)
+
+- The Rune app's Dashboard and History pages are built
+  (`crates/rune-desktop/src/screens/dashboard`, `.../history`). The Dashboard
+  is the board of workspaces with repository tabs and the background-task
+  strip; History lists every workspace with an All, Active or Archived filter.
+- One classifier, `domain::Stage`, says where a workspace stands: Needs you,
+  Running, Review, Ready or Archived. The board's columns, the cards and
+  History all use it. Electron has three that disagree. Two things read
+  differently from Electron on purpose: a blocked task now puts a workspace
+  under Needs you, and History shows and sorts by Needs you.
+- Archive, restore, rename and delete are on a menu button beside each card
+  and row (also right-click and the Menu key). Archive, delete and cancelling
+  a background task ask first. An archived row in History has a Restore
+  button.
+- The strip follows the daemon's `background_task_updated` events and re-reads
+  every 5 seconds only while a task is under way.
+- Not built here: "Add repository", "New workspace" and "New background task"
+  open dialogs that belong to WP-20; until it lands they show a notice. The
+  workspace menu leaves out split, close, duplicate, copy and transfer, which
+  belong to WP-07, WP-20 and WP-26.
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged and
+  the CLI is not affected.
+
 ## Rune Shared UI Kit (2026-12-22)
 
 - WP-02 of the Rune rewrite: `crates/rune-desktop/src/ui/` now has the shared

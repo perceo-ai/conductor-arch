@@ -205,6 +205,9 @@ one of these wired the way a screen wires it; copy from there.
 | App icon | `ui::icons::NAME` (Lucide outlines; add a glyph there, never inline SVG) |
 | File or folder icon | `ui::file_icon(path)`, `ui::folder_icon(path, open)` (Material icon theme, `assets/file-icons/`) |
 | Workspace git state | `ui::git_glyph` |
+| Where a workspace stands | `domain::Stage::of(facts)`: the one classifier. `ui::stage_dot`, `ui::stage_color`; the words are `strings::workspaces::stage` |
+| Lines added and removed | `ui::diff_stat(ui, additions, deletions)` |
+| A workspace's menu (open, pin, rename, archive, restore, delete) | `ui::workspace_menu::context(row, key, name)` on the row and `ui::workspace_menu::button(app, ui, key, name)` beside it |
 
 ### Overlays
 
