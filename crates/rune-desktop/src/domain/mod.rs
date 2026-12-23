@@ -5,6 +5,7 @@
 //! here, once, so no view compares strings. See `docs/rune/CLEANUP.md`.
 
 pub mod alerts;
+pub mod archductor_watch;
 pub mod background_task;
 pub mod changes;
 pub mod chat;

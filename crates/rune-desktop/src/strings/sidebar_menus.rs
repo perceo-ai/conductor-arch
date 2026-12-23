@@ -25,9 +25,9 @@ pub const COLLAPSE: &str = "Collapse";
 pub const EXPAND: &str = "Expand";
 
 pub const ARCHDUCTOR_MENU: &str = "Archductor actions";
-pub const EDIT_TARGETS: &str = "Edit targets…";
-pub const PAUSE_WATCH: &str = "Pause watch updates";
-pub const RESUME_WATCH: &str = "Resume watch updates";
+pub const EDIT_TARGETS: &str = "Choose what it watches…";
+pub const PAUSE_WATCH: &str = "Pause watching";
+pub const RESUME_WATCH: &str = "Resume watching";
 
 pub const RENAME_TITLE: &str = "Rename workspace";
 pub const RENAME_ARCHDUCTOR_TITLE: &str = "Rename Archductor";
@@ -43,8 +43,8 @@ pub const DELETE_CONFIRM: &str = "Delete";
 pub const REMOVE_REPOSITORY_DETAIL: &str = "Archductor forgets the repository and its \
     workspaces. Files on disk are left alone.";
 pub const REMOVE_CONFIRM: &str = "Remove";
-pub const DELETE_ARCHDUCTOR_DETAIL: &str = "Its chat is closed and its target list is \
-    dropped. The workspaces and chats it watched are not touched.";
+pub const DELETE_ARCHDUCTOR_DETAIL: &str = "Its chat is closed and it stops watching. The \
+    workspaces and chats it watched are not touched.";
 
 pub const RENAME_FAILED: &str = "Couldn't rename the workspace";
 pub const DUPLICATE_FAILED: &str = "Couldn't duplicate the workspace";

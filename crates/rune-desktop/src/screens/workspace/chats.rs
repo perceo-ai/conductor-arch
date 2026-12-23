@@ -84,6 +84,19 @@ fn read(app: &mut AppState, workspace: WorkspaceId) {
     });
 }
 
+/// One chat as the daemon lists it, as the app keeps it.
+#[must_use]
+pub fn summary(thread: ThreadFacts) -> ChatSummary {
+    ChatSummary {
+        id: ChatId(thread.id),
+        title: thread.title,
+        agent: thread.agent,
+        model: thread.model,
+        effort: thread.effort,
+        fast: thread.fast,
+    }
+}
+
 fn loaded(
     app: &mut AppState,
     workspace: WorkspaceId,
@@ -109,14 +122,7 @@ fn loaded(
                 .into_iter()
                 .map(ThreadFacts::from)
                 .filter(ThreadFacts::is_chat)
-                .map(|thread| ChatSummary {
-                    id: ChatId(thread.id),
-                    title: thread.title,
-                    agent: thread.agent,
-                    model: thread.model,
-                    effort: thread.effort,
-                    fast: thread.fast,
-                })
+                .map(summary)
                 .collect();
             chats.load = Load::Ready;
             forget_closed_chat(app, workspace);
@@ -177,6 +183,15 @@ pub fn on_screen(app: &AppState) -> Vec<i64> {
         .collect()
 }
 
+/// Every chat drawn this frame: those of the panes, and the chat of the
+/// Archductor page, which belongs to no pane.
+#[must_use]
+pub fn drawn(app: &AppState) -> Vec<i64> {
+    let mut drawn = on_screen(app);
+    drawn.extend(crate::screens::archductor::chat_on_screen(app));
+    drawn
+}
+
 /// Follow a chat's new title ahead of the next read.
 pub fn renamed(app: &mut AppState, chat: ChatId, title: &str) {
     for chats in app.screens.workspace.chats.values_mut() {
@@ -191,6 +206,7 @@ pub fn renamed(app: &mut AppState, chat: ChatId, title: &str) {
 /// The daemon accepted a change to how `chat` runs: show it ahead of the
 /// next read.
 pub fn changed(app: &mut AppState, chat: ChatId, change: impl Fn(&mut ChatSummary)) {
+    crate::screens::archductor::chat_changed(app, chat, &change);
     for chats in app.screens.workspace.chats.values_mut() {
         for thread in &mut chats.threads {
             if thread.id == chat {

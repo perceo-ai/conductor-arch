@@ -449,6 +449,17 @@ Row numbers here may collide with rows other packages add in parallel; renumber 
 | 60 | Message roles, thread statuses and approval modes are bare strings (`"user"`, `"closed"`, `"default"`, `"bypassPermissions"`). | `ChatMessageRecord`, `ArchcarChatThread`, `ArchcarChatSnapshot` | Enums in the protocol. | Open (core). Rune: each is named once, in `chat/pull.rs` and `domain/chat/thread.rs`. |
 | 61 | Chat events carry ids only, so every token of a streaming answer costs a whole re-read of the chat. | `SessionMessagesUpdated` | Send the changed rows, or a cursor to read from. | Open (daemon). Rune: `chat/sync.rs` holds reads to one at a time, 250 ms apart. |
 
+## Archductors (found while building WP-23)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 68 | Watch updates are prose (`[Archductor watch] ...`) posted as a message from the reader, and what happened to each chat is an English phrase. | `digest_message` and `targets_changed_message` in `crates/core/src/archductors.rs` | A structured digest on the message, or at least a parser in core beside the writer, so the CLI and the app read it the same way. | Open (core). Rune: `domain::archductor_watch` is the only reader; an unknown shape is shown as its text. |
+| 69 | `ArchductorTarget` is a closed enum in core, so a daemon that adds a kind makes an older client fail to decode the whole list. | `crates/core/src/archductors.rs` | An `Unknown` variant, as section 6 asks for open sets. | Open (core). Rune uses core's type and inherits this. |
+| 70 | A watched chat's state is not in any list a client reads: only a chat the window has open is known. Electron's sidebar asked its own interaction store. | `Archductor.targets` | The daemon returns each target's state with the Archductor (it already computes `TargetChatState` for the watcher). | Open (daemon). Rune: a chat chip says a state only for a chat this window has open, in the workspace stages' words; otherwise none. |
+| 71 | Electron's chips had a fourth status vocabulary ("needs input", "working", "idle", "not open"), shown by a dot's colour alone. | `desktop/src/components/ArchductorChips.tsx` | The one classifier. | Rune: `domain::Stage` and its words, with the dot beside the word. |
+| 72 | An Archductor's chat has no model on `create_archductor`, so the first turn runs on the agent's default whatever the person usually picks. | `ArchcarRequest::CreateArchductor` | Accept a model, as `ensure_chat_thread_session` does. | Open (daemon). Rune: the dialog offers the agent only; the model is picked in the composer under the page, which applies from the next turn. |
+| 73 | The composer finds a chat among the open panes' chats, so the Archductor's chat (in a hidden workspace no pane shows) needs a second lookup. | `composer::model::home`, `screens::archductor::chat` | One store of chat summaries keyed by chat id, whoever shows them. | Open (Rune). |
+
 ## Composer (found while building WP-11)
 
 | # | Problem | Where | Proposed fix | Status |

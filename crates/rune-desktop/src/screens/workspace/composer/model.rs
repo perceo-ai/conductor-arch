@@ -9,13 +9,17 @@ use crate::domain::chat::{Effort, Generation, SessionFacts};
 use crate::domain::models;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::screens::workspace::chat::Phase;
+use crate::screens::workspace::ChatSummary;
 use crate::state::AppState;
 
 /// The chat a composer writes to, and where it stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
     pub thread_id: i64,
-    pub workspace_id: WorkspaceId,
+    /// The open workspace the chat belongs to. `None` for the chat of an
+    /// Archductor, whose home is a workspace no pane can show.
+    pub workspace_id: Option<WorkspaceId>,
+    /// The name every request about the chat is given.
     pub workspace: String,
     pub agent: SessionKind,
     /// The live agent session, when there is one.
@@ -25,22 +29,34 @@ pub struct Target {
     pub fast: bool,
 }
 
-/// Find chat `thread_id` among the chats of the open panes.
-#[must_use]
-pub fn target(app: &AppState, thread_id: i64) -> Option<Target> {
+/// Where chat `thread_id` lives: among the chats of the open panes, or
+/// else as the chat of an Archductor.
+fn home(app: &AppState, thread_id: i64) -> Option<(Option<WorkspaceId>, String, ChatSummary)> {
     let lists = &app.screens.workspace.chats;
-    let (workspace_id, summary) = lists.iter().find_map(|(workspace, chats)| {
+    let open = lists.iter().find_map(|(workspace, chats)| {
         let mut threads = chats.threads.iter();
         Some((*workspace, threads.find(|thread| thread.id == ChatId(thread_id))?))
-    })?;
-    let mut listed = app.inventory.workspaces().iter();
-    let workspace = listed.find(|facts| facts.id == workspace_id)?.name.clone();
+    });
+    if let Some((workspace_id, summary)) = open {
+        let mut listed = app.inventory.workspaces().iter();
+        let workspace = listed.find(|facts| facts.id == workspace_id)?.name.clone();
+        return Some((Some(workspace_id), workspace, summary.clone()));
+    }
+    let (workspace, summary) = crate::screens::archductor::chat_home(app, thread_id)?;
+    Some((None, workspace, summary))
+}
+
+/// Find chat `thread_id` among the chats of the open panes and the
+/// Archductors.
+#[must_use]
+pub fn target(app: &AppState, thread_id: i64) -> Option<Target> {
+    let (workspace_id, workspace, summary) = home(app, thread_id)?;
     let chat = app.screens.workspace.chat.chat(thread_id);
     let owed = app.screens.workspace.composer.chat(thread_id).map(|chat| &chat.owed);
     let agent = summary.agent;
     let model = owed
         .and_then(|owed| owed.model.clone())
-        .or_else(|| summary.model.clone())
+        .or(summary.model)
         .or_else(|| models::default_model(agent.as_str()).map(|model| model.id.clone()));
     Some(Target {
         thread_id,

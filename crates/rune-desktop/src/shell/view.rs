@@ -41,6 +41,7 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     // Dialogs a feature opens from more than one screen.
     screens::settings::machines::overlays(app, &mut ui);
     crate::screens::dialogs::view(app, &mut ui);
+    screens::archductor::dialogs(app, &mut ui);
     screens::host_setup::gate(app, &mut ui);
     hints::view(app, &mut ui);
     palette::view(app, &mut ui);

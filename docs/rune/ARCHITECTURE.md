@@ -142,10 +142,9 @@ the affected routes for you.
 
 ## Adding a screen
 
-Every route already has a screen folder holding a placeholder. To build one:
+Every route has a screen folder. To add one:
 
-1. Open `src/screens/<name>/mod.rs`. Replace the `placeholder_screen!` call
-   with your registration:
+1. Create `src/screens/<name>/mod.rs` with your registration:
 
    ```rust
    mod state;
