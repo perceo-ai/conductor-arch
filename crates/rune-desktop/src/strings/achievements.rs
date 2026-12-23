@@ -59,6 +59,12 @@ pub fn out_of(have: usize, total: usize) -> String {
     format!("{have}/{total}")
 }
 
+/// What a screen reader says for one number of the score: `Unlocked 3/12`.
+#[must_use]
+pub fn stat(name: &str, value: &str) -> String {
+    format!("{name} {value}")
+}
+
 /// Where a count stands against the next tier: `40 / 100`, or `1,200 ·
 /// maxed` once the top tier is earned.
 #[must_use]

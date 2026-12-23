@@ -111,7 +111,7 @@ fn score(ui: &Ui, summary: &AchievementsSummary) -> El {
             .child(label(&value, typography::HEADING, theme.text.heading))
             .child(label(name, typography::SMALL, theme.text.label))
             .role("group")
-            .label(format!("{name} {value}"))
+            .label(copy::stat(name, &value))
             .key(key)
     };
     let discovery = &summary.discovery;
