@@ -43,6 +43,8 @@ pub struct ShellState {
     pub filter: TextEdit,
     /// A problem to show at the foot of the sidebar, written for people.
     pub notice: Option<String>,
+    /// What the sidebar keeps of its own (WP-06).
+    pub sidebar_state: crate::shell::sidebar::State,
 }
 
 /// Everything the app knows. One instance, owned by the Rune runtime.
@@ -90,6 +92,7 @@ impl AppState {
                 },
                 filter: TextEdit::new(""),
                 notice: strings::prefs::load_problem(&loaded.report),
+                sidebar_state: crate::shell::sidebar::State::default(),
             },
             overlays: Overlays::default(),
             prefs,

@@ -213,6 +213,7 @@ fn refresh(state: &mut AppState) {
     }
     state.sync.in_flight = true;
     state.daemon.clone().run(inventory::read, apply_inventory);
+    crate::shell::sidebar::load_machines(state);
 }
 
 fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) {

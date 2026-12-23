@@ -2,7 +2,7 @@
 //! current screen, and frames it.
 
 use rune::{Cx, El, Tx, row};
-use rune_kit::shell::{SplitView, Toolbar};
+use rune_kit::shell::{SidebarToggle, SplitView, Toolbar};
 
 use super::{caption, sidebar};
 use crate::os::{self, WindowControls};
@@ -20,7 +20,7 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     };
     let mut ui = Ui::new(app.appearance.theme(system));
     let main = screens::view(app, cx, &mut ui);
-    let sidebar = sidebar::view(app, &ui);
+    let sidebar = sidebar::view(app, &mut ui);
     let frame = SplitView::new(main)
         .sidebar(
             &app.shell.sidebar,
@@ -32,6 +32,13 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .frame_inset(size::FRAME_INSET)
         .toolbar_in_panel()
         .main_min_width(size::CONTENT_MIN)
+        .sidebar_toggle(
+            SidebarToggle::new().labels(strings::shell::SHOW_SIDEBAR, strings::shell::HIDE_SIDEBAR),
+        )
+        .grip_tab_stop(true)
+        .grip_step(size::RESIZE_STEP, size::RESIZE_STEP_COARSE)
+        .grip_labels(strings::sidebar::RESIZE, strings::sidebar::RESIZE)
+        .on_sidebar_width_change(|app: &mut AppState, _width: f32| crate::update::save_prefs(app))
         .reduced_motion(cx.is_reduced_motion())
         .build(&ui.kit);
     ui::overlay::host(app, &mut ui);
