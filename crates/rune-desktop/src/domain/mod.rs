@@ -6,6 +6,7 @@
 
 pub mod background_task;
 pub mod chat;
+pub mod drag;
 pub mod fuzzy;
 pub mod git_state;
 pub mod ids;
@@ -15,6 +16,7 @@ pub mod time;
 pub mod workspace;
 
 pub use background_task::{BackgroundTaskFacts, TaskStatus};
+pub use drag::WorkspaceDrag;
 pub use git_state::{GitState, GitStateKind, Tone};
 pub use ids::{ChatId, LayoutPresetId, WorkspaceId};
 pub use stage::Stage;

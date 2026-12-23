@@ -1,30 +1,41 @@
-//! A workspace: its chats, diff, files and terminal.
+//! The workspace screen: one or two panes, each showing one workspace.
 //!
-//! Built so far: the chat timeline (`chat`) and the terminal dock
-//! (`terminal`). The tabs that pick a chat, the composer, and the diff and
-//! files panes are later work packages; see PARITY.md.
+//! This folder owns the panes themselves: which workspaces are on screen,
+//! which pane has focus, the bar across the top of each, and putting it all
+//! back after a restart or a switch of machine. What goes *inside* a pane
+//! (the workbench of chat, diff, files and terminal) belongs to other work
+//! packages and is drawn through the seam in `workbench.rs`; the terminal
+//! dock, in `terminal/`, is the first of them to be real.
+//!
+//! Other code opens workspaces through [`Msg`]: `Msg::OpenInSplit` for "open
+//! beside what is showing", and plain `update::Msg::Navigate` for "open here".
 
 pub mod chat;
+mod chats;
+mod drop_zones;
+mod model;
+mod open_in;
+mod pane;
+pub mod panes;
+mod state;
 pub mod terminal;
+mod update;
 mod view;
+mod workbench;
 
 #[cfg(test)]
 mod tests;
 
 use archductor_core::archcar::protocol::ArchcarEvent;
-use rune::{Cx, El, Tx, col};
+use rune::{Cx, El, Tx};
 
 use crate::domain::text;
 use crate::screens::Screen;
 use crate::state::{AppState, Route};
 use crate::ui::Ui;
 
-/// Everything the workspace screen keeps.
-#[derive(Default)]
-pub struct State {
-    pub chat: chat::State,
-    pub terminal: terminal::State,
-}
+pub use state::{ChatSummary, Chats, DropZone, PaneMenu, Restore, State};
+pub use update::{Msg, update};
 
 pub struct Registration;
 
@@ -42,21 +53,12 @@ impl Screen for Registration {
             .unwrap_or_default()
     }
 
-    fn view(app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
-        // replace with WP-10 workspace layout
-        let rest = col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .child(view::view(app, ui));
-        let page = col().w_full().h_full().child(rest);
-        match app.nav.workspace() {
-            Some(workspace) => page.child(terminal::view(app, ui, workspace)),
-            None => page,
-        }
+    fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
+        view::view(app, cx, ui)
     }
 
     fn on_enter(app: &mut AppState) {
+        update::enter(app);
         if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
             chat::update(
                 app,
@@ -69,11 +71,17 @@ impl Screen for Registration {
     }
 
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
+        update::on_daemon_event(app, event);
         chat::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
     }
 
+    fn on_inventory(app: &mut AppState) {
+        update::on_inventory(app);
+    }
+
     fn on_resync(app: &mut AppState) {
+        chats::reload(app);
         chat::on_resync(app);
         terminal::on_resync(app);
     }

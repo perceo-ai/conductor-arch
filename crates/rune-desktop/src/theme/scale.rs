@@ -92,6 +92,16 @@ pub mod size {
     pub const LOADER_DOT: f32 = 3.5;
     /// The loader's grid, `(rows, columns)`.
     pub const LOADER_GRID: (usize, usize) = (4, 14);
+    /// The bar across the top of a workspace pane.
+    pub const PANE_BAR: f32 = 38.0;
+    /// How many times wider than its neighbour the workspace pane with focus
+    /// is, side by side: it carries the whole workbench, the other a chat.
+    pub const PANE_FOCUS_SHARE: f32 = 1.7;
+    /// The share of a lone pane's width and height that its "split right" and
+    /// "split down" drop targets take.
+    pub const DROP_EDGE: f32 = 0.3;
+    /// The panels beside the chat in the pane with focus.
+    pub const PANE_PANELS: f32 = 300.0;
     /// The command palette, wide and tall.
     pub const PALETTE: (f32, f32) = (560.0, 420.0);
     /// The keyboard shortcut list, wide and tall.

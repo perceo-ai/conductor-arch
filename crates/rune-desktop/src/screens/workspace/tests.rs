@@ -1,148 +1,367 @@
-//! The workspace screen through the harness.
+//! The workspace screen, driven through the harness against the fake daemon.
 
-/// The chat pane.
-mod chat_pane {
-    use crate::state::Route;
-    use crate::strings::chat as copy;
-    use crate::testing::chat::FakeChat;
-    use crate::testing::{FakeDaemon, Harness, fixtures};
+mod chat_pane;
+mod drag;
+mod restore;
+mod terminal_dock;
 
-    fn route() -> Route {
-        Route::Workspace {
-            name: fixtures::FIRST_WORKSPACE.to_owned(),
-        }
-    }
+use archductor_core::archcar::protocol::{
+    ArchcarChatThread, ArchcarEvent, ArchcarRequest, ArchcarResponse,
+};
+use rune::{Key, Mods};
 
-    #[test]
-    fn renders_its_chat() {
-        let chat = FakeChat::conversation(fixtures::FIRST_WORKSPACE, 7, 3);
-        let mut harness = Harness::builder().daemon(chat.daemon()).route(route()).start();
-        assert!(harness.snapshot("workspace-dark").exists());
-        let tree = harness.dump_tree("workspace");
-        assert!(tree.find("chat-scroll-7").is_some(), "{:?}", harness.keys());
-        harness.assert_accessible();
-    }
+use super::update::layout;
+use super::{Msg, update};
+use crate::domain::{ChatId, WorkspaceId};
+use crate::settings::SplitDirection;
+use crate::state::Route;
+use crate::strings::workspace as copy;
+use crate::testing::{FakeDaemon, Harness, fixtures};
+use crate::update::Msg as ShellMsg;
 
-    #[test]
-    fn a_workspace_with_no_chat_says_so() {
-        let daemon = FakeDaemon::with_inventory(fixtures::inventory());
-        daemon.respond(|request| match request {
-            archductor_core::archcar::protocol::ArchcarRequest::ListChatThreads { workspace } => Some(
-                archductor_core::archcar::protocol::ArchcarResponse::ChatThreads {
-                    workspace: workspace.clone(),
-                    threads: Vec::new(),
-                },
-            ),
-            _ => None,
-        });
-        let mut harness = Harness::builder().daemon(daemon).route(route()).start();
-        assert!(harness.has("workspace-no-chat"), "{:?}", harness.keys());
-        assert!(harness.has_text(copy::NO_CHAT_TITLE));
-        assert!(harness.snapshot("workspace-no-chat-dark").exists());
-        harness.assert_accessible();
-    }
+/// `payments-retry`, `sidebar-polish` and `daemon-logs` in the fixtures.
+const PAYMENTS: &str = fixtures::FIRST_WORKSPACE;
+const POLISH: &str = fixtures::SECOND_WORKSPACE;
+const LOGS: &str = "daemon-logs";
 
-    #[test]
-    fn a_workspace_whose_chats_cannot_be_listed_says_so() {
-        // The plain fake daemon has no answer for the list of chats.
-        let harness = Harness::builder().route(route()).start();
-        assert!(harness.has("workspace-chats-failed"), "{:?}", harness.keys());
-        assert!(harness.has_text(copy::LOAD_FAILED_TITLE));
-        harness.assert_accessible();
+fn thread(id: i64, title: &str) -> ArchcarChatThread {
+    ArchcarChatThread {
+        id,
+        provider: "claude".to_owned(),
+        title: title.to_owned(),
+        status: "open".to_owned(),
+        model: None,
+        effort_mode: None,
+        fast_mode: false,
+        updated_at: "1766400000".to_owned(),
+        archived_at: None,
     }
 }
 
-/// The terminal dock: pictures, and the element tree as assistive
-/// technology reads it.
-mod dock {
-    use crate::screens::workspace::terminal::tests::{Shell, open_terminal};
-    use crate::strings::terminal as copy;
-    use crate::testing::Harness;
-
-    /// Draw the same state in both themes.
-    fn pictures(name: &str, shell: &Shell, arrange: impl Fn(&mut Harness)) {
-        let mut dark = shell.open();
-        arrange(&mut dark);
-        assert!(dark.snapshot(&format!("terminal-dock-{name}-dark")).exists());
-        dark.assert_accessible();
-        let mut light = shell.builder().light().start();
-        arrange(&mut light);
-        assert!(light.snapshot(&format!("terminal-dock-{name}-light")).exists());
-        light.assert_accessible();
-    }
-
-    #[test]
-    fn renders_collapsed() {
-        pictures("collapsed", &Shell::new(), |harness| harness.click("dock-toggle"));
-    }
-
-    #[test]
-    fn renders_the_setup_console() {
-        pictures("setup", &Shell::new(), |_| {});
-    }
-
-    #[test]
-    fn renders_the_run_console_while_running() {
-        pictures("run-running", &Shell::new().running(true), |harness| {
-            harness.click("dock-tab-run");
-        });
-    }
-
-    #[test]
-    fn renders_a_terminal_with_output() {
-        pictures("terminal", &Shell::new(), |harness| {
-            open_terminal(harness, 70);
-            harness.focus("terminal-0");
-        });
-    }
-
-    #[test]
-    fn renders_six_terminals() {
-        pictures("six-terminals", &Shell::new(), |harness| {
-            for session in 70..76 {
-                open_terminal(harness, session);
-            }
-        });
-    }
-
-    #[test]
-    fn renders_the_close_question() {
-        pictures("close-question", &Shell::new(), |harness| {
-            open_terminal(harness, 70);
-            harness.click("dock-close-terminal-0");
-        });
-    }
-
-    #[test]
-    fn the_dock_is_a_tab_list_with_labelled_terminals() {
-        let shell = Shell::new();
-        let mut harness = shell.open();
-        open_terminal(&mut harness, 70);
-        open_terminal(&mut harness, 71);
-        let tree = harness.dump_tree("terminal-dock");
-        let dock = tree.find("terminal-dock").unwrap();
-        assert_eq!(dock.name.as_deref(), Some(copy::DOCK));
-        let tabs = dock.find("dock-tabs-tablist").unwrap();
-        assert_eq!(tabs.role, "tab-list");
-        assert_eq!(tabs.name.as_deref(), Some(copy::TABS));
-        for (key, name) in [
-            ("dock-tab-setup", "Setup"),
-            ("dock-tab-run", "Run"),
-            ("dock-tab-terminal-0", "Terminal 1"),
-            ("dock-tab-terminal-1", "Terminal 2"),
-        ] {
-            let tab = tabs.find(key).unwrap();
-            assert_eq!(tab.role, "tab", "{key}");
-            assert_eq!(tab.name.as_deref(), Some(name));
+/// The fixture inventory, on a daemon that also has chats.
+fn daemon() -> FakeDaemon {
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    daemon.respond(|request| {
+        // The terminal dock under the pane with focus asks for this.
+        if let ArchcarRequest::GetWorkspaceScriptPrompt { workspace, kind } = request {
+            return Some(ArchcarResponse::WorkspaceScriptPrompt {
+                workspace: workspace.clone(),
+                kind: kind.clone(),
+                prompt: String::new(),
+            });
         }
-        assert!(tabs.find("dock-tab-terminal-1").unwrap().has_state("selected"));
-        assert!(!tabs.find("dock-tab-setup").unwrap().has_state("selected"));
-        let close = dock.find("dock-close-terminal-1").unwrap();
-        assert_eq!(close.name.as_deref(), Some("Close terminal 2"));
-        let screen = dock.find("terminal-1").unwrap();
-        assert_eq!(screen.role, "terminal");
-        assert_eq!(screen.name.as_deref(), Some("Terminal 2"));
-        assert_eq!(screen.description.as_deref(), Some(copy::LEAVE_HINT));
-        harness.assert_accessible();
+        let ArchcarRequest::ListChatThreads { workspace } = request else {
+            return None;
+        };
+        let threads = match workspace.as_str() {
+            PAYMENTS | "payments-renamed" => {
+                vec![thread(11, "Retry with backoff"), thread(12, "Flaky test")]
+            }
+            POLISH => vec![thread(21, "Row spacing")],
+            _ => Vec::new(),
+        };
+        Some(ArchcarResponse::ChatThreads {
+            workspace: workspace.clone(),
+            threads,
+        })
+    });
+    daemon
+}
+
+fn workspace(name: &str) -> Route {
+    Route::Workspace {
+        name: name.to_owned(),
     }
+}
+
+/// The app showing `name` in one pane.
+fn showing(name: &str) -> Harness {
+    Harness::builder()
+        .daemon(daemon())
+        .route(workspace(name))
+        .start()
+}
+
+fn split(app: &mut Harness, name: &str, direction: SplitDirection) {
+    let name = name.to_owned();
+    app.change(|state| update(state, Msg::OpenInSplit { name, direction }));
+}
+
+/// The workspaces in panes, in order, and which pane has focus.
+fn panes(app: &Harness) -> (Vec<i64>, usize) {
+    let layout = layout(app.state());
+    let ids = layout.workspaces.iter().map(|id| id.0).collect();
+    (ids, layout.focused)
+}
+
+fn route(app: &Harness) -> Option<&str> {
+    app.state().nav.workspace()
+}
+
+#[test]
+fn one_pane_names_its_workspace_and_branch() {
+    let mut app = showing(PAYMENTS);
+    assert_eq!(panes(&app), (vec![1], 0));
+
+    let tree = app.dump_tree("workspace-one-pane");
+    let pane = tree.find("pane-1").expect("the pane");
+    assert_eq!(pane.role, "region");
+    assert_eq!(pane.name.as_deref(), Some("Payments Retry workspace"));
+    assert!(pane.names().contains(&"Branch work/payments-retry"));
+    assert!(app.has_text("Payments Retry"));
+    assert!(app.has_text("Retry with backoff"), "its first chat");
+    assert!(app.has("pane-panels-1"), "a lone pane has the full workbench");
+    assert!(!app.has("pane-close-1"), "nothing to close back to");
+    app.assert_accessible();
+
+    assert!(app.snapshot("workspace-one-pane-dark").exists());
+    let mut light = Harness::builder()
+        .light()
+        .daemon(daemon())
+        .route(workspace(PAYMENTS))
+        .start();
+    assert!(light.snapshot("workspace-one-pane-light").exists());
+}
+
+#[test]
+fn a_second_workspace_opens_in_a_split_and_takes_focus_and_the_workbench() {
+    let mut app = showing(PAYMENTS);
+    split(&mut app, POLISH, SplitDirection::Right);
+
+    assert_eq!(panes(&app), (vec![1, 2], 1));
+    assert_eq!(route(&app), Some(POLISH), "the route follows the focus");
+    assert!(app.has("pane-panels-2"), "the focused pane has the workbench");
+    assert!(!app.has("pane-panels-1"), "the other shows its chat only");
+    assert!(app.has_text("Retry with backoff") && app.has_text("Row spacing"));
+
+    let tree = app.dump_tree("workspace-split-right");
+    let names: Vec<_> = ["pane-1", "pane-2"]
+        .map(|key| tree.find(key).unwrap().name.clone().unwrap())
+        .into();
+    assert_eq!(
+        names,
+        [
+            "Payments Retry workspace",
+            "Sidebar Polish workspace, focused pane"
+        ]
+    );
+    for key in ["pane-close-1", "pane-close-2"] {
+        assert_eq!(tree.find(key).unwrap().role, "button");
+    }
+    app.assert_accessible();
+    assert!(app.snapshot("workspace-split-right-dark").exists());
+
+    // Pressing the other pane moves the focus, and the workbench with it.
+    app.click("pane-chat-1");
+    assert_eq!(panes(&app), (vec![1, 2], 0));
+    assert_eq!(route(&app), Some(PAYMENTS));
+    assert!(app.has("pane-panels-1") && !app.has("pane-panels-2"));
+}
+
+#[test]
+fn split_panes_render_in_both_themes_and_both_directions() {
+    for (direction, name) in [
+        (SplitDirection::Right, "workspace-split-right"),
+        (SplitDirection::Down, "workspace-split-down"),
+    ] {
+        for dark in [true, false] {
+            let builder = Harness::builder().daemon(daemon());
+            let builder = if dark { builder } else { builder.light() };
+            let mut app = builder.route(workspace(PAYMENTS)).start();
+            split(&mut app, POLISH, direction);
+            let theme = if dark { "dark" } else { "light" };
+            assert!(app.snapshot(&format!("{name}-{theme}")).exists());
+            app.assert_accessible();
+        }
+    }
+}
+
+#[test]
+fn moving_focus_and_closing_add_nothing_to_the_history() {
+    let mut app = showing(PAYMENTS);
+    split(&mut app, POLISH, SplitDirection::Right);
+    app.change(|state| update(state, Msg::FocusPane(0)));
+    assert_eq!(route(&app), Some(PAYMENTS));
+
+    // History is dashboard, then the workspace page. Focus moving between
+    // the panes re-pointed that stop; it did not add one.
+    app.dispatch(ShellMsg::Back);
+    assert_eq!(*app.state().nav.current(), Route::Dashboard);
+    assert!(!app.state().nav.can_go_back());
+}
+
+#[test]
+fn closing_a_pane_leaves_the_other_and_closing_the_last_leaves_the_page() {
+    let mut app = showing(PAYMENTS);
+    split(&mut app, POLISH, SplitDirection::Right);
+
+    app.click("pane-close-2");
+    assert_eq!(panes(&app), (vec![1], 0));
+    assert_eq!(route(&app), Some(PAYMENTS));
+    assert!(!app.has("pane-2") && !app.has("pane-close-1"));
+    assert!(app.has("pane-panels-1"), "the workbench follows");
+
+    app.change(|state| update(state, Msg::ClosePane(0)));
+    assert_eq!(panes(&app), (vec![], 0));
+    assert_eq!(*app.state().nav.current(), Route::Dashboard);
+}
+
+#[test]
+fn back_and_forward_walk_the_workspaces_that_were_opened() {
+    let mut app = showing(PAYMENTS);
+    app.dispatch(ShellMsg::Navigate(workspace(POLISH)));
+    assert_eq!(panes(&app), (vec![2], 0), "one pane: it shows the new one");
+    app.dispatch(ShellMsg::Navigate(Route::Settings));
+
+    app.click("nav-back");
+    assert_eq!(route(&app), Some(POLISH));
+    app.click("nav-back");
+    assert_eq!(route(&app), Some(PAYMENTS));
+    assert_eq!(panes(&app), (vec![1], 0), "the pane shows where Back went");
+    app.click("nav-forward");
+    assert_eq!(panes(&app), (vec![2], 0));
+    let command = Mods {
+        cmd: true,
+        ..Mods::default()
+    };
+    app.press(Key::Command('['), command);
+    assert_eq!(route(&app), Some(PAYMENTS), "the shortcut walks it too");
+}
+
+#[test]
+fn back_to_a_workspace_in_the_other_pane_focuses_that_pane() {
+    let mut app = showing(PAYMENTS);
+    split(&mut app, POLISH, SplitDirection::Right);
+    app.dispatch(ShellMsg::Navigate(workspace(LOGS)));
+    assert_eq!(panes(&app), (vec![1, 3], 1), "it took the focused pane");
+
+    app.dispatch(ShellMsg::Back);
+    assert_eq!(route(&app), Some(POLISH));
+    assert_eq!(panes(&app), (vec![1, 2], 1));
+    app.dispatch(ShellMsg::Back);
+    assert_eq!(panes(&app), (vec![1, 2], 0), "already open: focus moved");
+}
+
+#[test]
+fn leaving_the_workspace_page_keeps_the_panes() {
+    let mut app = showing(PAYMENTS);
+    split(&mut app, POLISH, SplitDirection::Down);
+    app.click("page-dashboard");
+    assert_eq!(*app.state().nav.current(), Route::Dashboard);
+    assert_eq!(panes(&app), (vec![1, 2], 1), "nothing closed");
+
+    app.click("workspace-payments-retry");
+    assert_eq!(panes(&app), (vec![1, 2], 0), "the split is as it was left");
+    assert_eq!(layout(app.state()).direction, SplitDirection::Down);
+}
+
+#[test]
+fn the_grip_menu_does_what_dragging_does_from_the_keyboard() {
+    let mut app = showing(PAYMENTS);
+    split(&mut app, POLISH, SplitDirection::Right);
+
+    let tree = app.tree();
+    let grip = tree
+        .find_role("button", "Move or close the Sidebar Polish pane")
+        .expect("the grip is a named button");
+    assert!(grip.can("click"));
+
+    app.click("pane-arrange-2-trigger");
+    assert!(app.has_text(copy::MOVE_TO_OTHER_SIDE));
+    app.assert_accessible();
+    app.press(Key::Down, Mods::default());
+    app.press(Key::Enter, Mods::default());
+    assert_eq!(panes(&app), (vec![2, 1], 0), "traded places; focus went along");
+    assert_eq!(route(&app), Some(POLISH));
+    assert!(!app.has_text(copy::MOVE_TO_OTHER_SIDE), "the menu closed");
+
+    app.click("pane-arrange-2-trigger");
+    app.click("pane-restack-2");
+    assert_eq!(layout(app.state()).direction, SplitDirection::Down);
+    app.click("pane-arrange-2-trigger");
+    assert!(app.has_text(copy::PANES_SIDE_BY_SIDE), "and it offers the way back");
+    app.click("pane-close-item-2");
+    assert_eq!(panes(&app), (vec![1], 0));
+}
+
+#[test]
+fn a_pull_request_can_be_opened_from_the_bar() {
+    let mut app = showing(LOGS);
+    app.click("pane-open-3-trigger");
+    assert!(app.has_text(copy::OPEN_PULL_REQUEST));
+    app.assert_accessible();
+    app.click("pane-open-3-pull-request");
+    assert_eq!(app.state().screens.workspace.menu, None);
+    assert_eq!(app.state().shell.notice, None);
+    assert_eq!(app.runtime().take_url_requests().len(), 1);
+
+    let app = showing(PAYMENTS);
+    assert!(!app.has("pane-open-1-trigger"), "nowhere to open it: no menu");
+}
+
+#[test]
+fn a_rename_moves_the_pane_its_chat_and_the_selection_together() {
+    let mut app = showing(PAYMENTS);
+    let (workspace, chat) = (WorkspaceId(1), ChatId(12));
+    app.change(|state| update(state, Msg::SelectChat { workspace, chat }));
+    assert!(app.has_text("Flaky test"));
+
+    app.daemon.update_inventory(|inventory| {
+        inventory.workspaces[0].name = "payments-renamed".to_owned();
+    });
+    app.emit(ArchcarEvent::WorkspaceRenamed {
+        old_name: PAYMENTS.to_owned(),
+        new_name: "payments-renamed".to_owned(),
+    });
+
+    assert_eq!(panes(&app), (vec![1], 0), "the same pane");
+    assert_eq!(route(&app), Some("payments-renamed"));
+    assert!(app.has_text("Payments Renamed"));
+    assert!(app.has_text("Flaky test"), "still on the chat it was on");
+}
+
+#[test]
+fn archiving_a_workspace_closes_its_pane() {
+    let mut app = showing(PAYMENTS);
+    split(&mut app, POLISH, SplitDirection::Right);
+    app.daemon.update_inventory(|inventory| {
+        inventory.workspaces[1].status = "archived".to_owned();
+    });
+    app.dispatch(ShellMsg::Refresh);
+    assert_eq!(panes(&app), (vec![1], 0));
+    assert_eq!(route(&app), Some(PAYMENTS), "the other pane takes over");
+
+    // Deleted, not archived: gone from the list altogether.
+    app.daemon.update_inventory(|inventory| {
+        inventory.workspaces.remove(0);
+    });
+    app.dispatch(ShellMsg::Refresh);
+    assert_eq!(panes(&app), (vec![], 0));
+    assert_eq!(*app.state().nav.current(), Route::Dashboard);
+}
+
+#[test]
+fn an_archived_workspace_says_so_instead_of_opening() {
+    let app = showing("shelved-idea");
+    assert!(app.has("workspace-archived"));
+    assert!(app.has_text("Shelved Idea is archived"));
+    assert_eq!(panes(&app), (vec![], 0));
+    app.assert_accessible();
+}
+
+#[test]
+fn coming_back_to_the_window_reads_everything_again() {
+    let mut app = showing(PAYMENTS);
+    let chats_asked = |app: &Harness| {
+        let asked = app.daemon.requests().into_iter();
+        asked
+            .filter(|request| matches!(request, ArchcarRequest::ListChatThreads { .. }))
+            .count()
+    };
+    let before = (app.daemon.requests().len(), chats_asked(&app));
+    app.set_window_focused(false);
+    assert_eq!(app.daemon.requests().len(), before.0, "leaving reads nothing");
+    app.set_window_focused(true);
+    assert!(app.daemon.requests().len() > before.0, "the inventory");
+    assert!(chats_asked(&app) > before.1, "and the open pane's chats");
 }

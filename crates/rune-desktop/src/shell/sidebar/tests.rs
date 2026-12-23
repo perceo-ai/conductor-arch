@@ -103,7 +103,7 @@ fn clicking_a_workspace_opens_its_screen() {
             name: "daemon-logs".into()
         }
     );
-    assert!(harness.has("workspace-screen"));
+    assert!(harness.has("workspace-panes"));
     assert!(
         harness
             .tree()
