@@ -12,7 +12,7 @@ use super::picker::Fetch;
 use super::{Dialog, add_repository, background_task, new_workspace, open, workspace_actions};
 use crate::os::github::{GithubRepository, WorkItem, WorkKind};
 use crate::strings::dialogs as copy;
-use crate::testing::{FakeDaemon, Harness, fixtures};
+use crate::testing::{FakeDaemon, Harness, Node, fixtures};
 
 const REFUSAL: &str = "the daemon said no";
 
@@ -61,8 +61,20 @@ fn daemon() -> FakeDaemon {
     daemon
 }
 
+/// Tall enough to show the whole workspace-actions dialog without
+/// scrolling, so every button in it can be pressed.
+const TALL: (f32, f32) = (1280.0, 1040.0);
+
 fn start(dark: bool, dialog: Dialog) -> Harness {
+    start_sized(dark, dialog, None)
+}
+
+fn start_sized(dark: bool, dialog: Dialog, size: Option<(f32, f32)>) -> Harness {
     let builder = Harness::builder().daemon(daemon());
+    let builder = match size {
+        Some((width, height)) => builder.size(width, height),
+        None => builder,
+    };
     let builder = if dark { builder } else { builder.light() };
     let mut harness = builder.start();
     harness.change(|app| open(app, dialog, None));
@@ -247,6 +259,8 @@ fn new_workspace_renders_in_each_mode() {
 #[test]
 fn workspace_actions_renders_in_each_mode() {
     for (dark, mode) in MODES {
+        let mut harness = start_sized(dark, workspace_actions(), Some(TALL));
+        shot(&mut harness, "workspace-actions-whole", mode);
         let mut harness = start(dark, workspace_actions());
         shot(&mut harness, "workspace-actions", mode);
         harness.click("workspace-actions-branch-create");
@@ -286,8 +300,11 @@ fn the_source_cards_are_a_radio_group() {
     let harness = start(true, new_workspace());
     let tree = harness.dump_tree("dialogs-new-workspace");
     let group = tree.find("new-workspace-source").expect("the source group");
-    assert_eq!(group.role, "radiogroup");
-    let radios = group.walk().filter(|node| node.role == "radio").count();
+    assert_eq!(group.role, "radio-group");
+    let radios = group
+        .walk()
+        .filter(|node| node.role == "radio-button")
+        .count();
     assert_eq!(radios, new_workspace::Source::ALL.len());
     let prompt = tree
         .find("new-workspace-source-prompt")
@@ -301,9 +318,25 @@ fn an_error_is_tied_to_its_field() {
     harness.click("add-repository-submit");
     let tree = harness.dump_tree("dialogs-add-repository-invalid");
     let path = tree.find("add-repository-path").expect("the path field");
-    assert!(path.has_state("invalid"));
+    let input = path
+        .walk()
+        .find(|node| node.role == "text-input")
+        .expect("the path input");
+    assert!(input.has_state("invalid"));
+    assert_eq!(
+        input.description.as_deref(),
+        Some(copy::add_repository::PATH_NEEDED)
+    );
     assert!(harness.has_text(copy::add_repository::PATH_NEEDED));
     harness.assert_accessible();
+}
+
+/// The name a screen reader says for the text input inside `field`.
+fn input_name(field: &Node) -> Option<&str> {
+    field
+        .walk()
+        .find(|node| node.role == "text-input")
+        .and_then(|node| node.name.as_deref())
 }
 
 #[test]
@@ -314,7 +347,7 @@ fn the_search_inputs_have_labels() {
     let search = tree
         .find("add-repository-picker-search")
         .expect("the repository search");
-    assert_eq!(search.name.as_deref(), Some(copy::add_repository::SEARCH));
+    assert_eq!(input_name(search), Some(copy::add_repository::SEARCH));
 
     let mut harness = start(true, new_workspace());
     show_source(&mut harness, new_workspace::Source::Github);
@@ -322,7 +355,7 @@ fn the_search_inputs_have_labels() {
     let search = tree
         .find("new-workspace-work-search")
         .expect("the issue search");
-    assert_eq!(search.name.as_deref(), Some(copy::new_workspace::SEARCH));
+    assert_eq!(input_name(search), Some(copy::new_workspace::SEARCH));
 }
 
 // ---- Add repository ----
@@ -594,7 +627,7 @@ fn is_change(request: &ArchcarRequest) -> bool {
 }
 
 fn actions() -> Harness {
-    let harness = start(true, workspace_actions());
+    let harness = start_sized(true, workspace_actions(), Some(TALL));
     answer(&harness, is_change, || ArchcarResponse::Ack);
     harness
 }
@@ -756,7 +789,7 @@ fn a_folder_is_linked_and_unlinked() {
 #[test]
 fn the_default_agent_comes_from_the_daemons_list() {
     let mut harness = actions();
-    harness.click("workspace-actions-agent");
+    harness.click("workspace-actions-agent-trigger");
     assert!(harness.has("workspace-actions-agent-option-gemini"));
     assert!(harness.has("workspace-actions-agent-option-shell"));
     harness.click("workspace-actions-agent-option-codex");
@@ -802,7 +835,10 @@ fn archive_and_delete_ask_first() {
 
 #[test]
 fn an_archived_workspace_offers_restore() {
-    let mut harness = Harness::builder().daemon(daemon()).start();
+    let mut harness = Harness::builder()
+        .daemon(daemon())
+        .size(TALL.0, TALL.1)
+        .start();
     answer(&harness, is_change, || ArchcarResponse::Ack);
     harness.change(|app| {
         open(

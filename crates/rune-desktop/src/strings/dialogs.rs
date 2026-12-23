@@ -30,7 +30,7 @@ pub mod add_repository {
     pub const DETAIL: &str = "Use a repository already on disk, or clone one from GitHub.";
     pub const SOURCE: &str = "Where the repository is";
     pub const LOCAL: &str = "On disk";
-    pub const CLONE: &str = "Clone from GitHub";
+    pub const CLONE: &str = "From GitHub";
 
     pub const PATH: &str = "Repository folder";
     pub const PATH_PLACEHOLDER: &str = "/home/you/code/repository";
@@ -237,8 +237,8 @@ pub mod workspace_actions {
     pub const DUPLICATED: &str = "Workspace duplicated";
 
     pub const BRANCH_SECTION: &str = "Branch";
-    pub const BRANCH: &str = "Branch";
-    pub const BRANCH_PLACEHOLDER: &str = "Branch name";
+    pub const BRANCH: &str = "Branch name";
+    pub const BRANCH_PLACEHOLDER: &str = "you/auth-refactor";
     pub const BRANCH_NEEDED: &str = "Enter a branch name";
     pub const CREATE: &str = "Create";
     pub const CHECKOUT: &str = "Check out";
@@ -337,7 +337,7 @@ pub mod background_task {
     pub const TASK_NEEDED: &str = "Describe the task";
     pub const EXTRA: &str = "Extra agents";
     pub const EXTRA_HELP: &str = "Each one runs its own agent session on the same task.";
-    pub const RUN_CHECKS: &str = "Run the repository's checks when the agent finishes";
+    pub const RUN_CHECKS: &str = "Run the repository's checks";
     pub const OPEN_PULL_REQUEST: &str = "Commit, push and open a pull request";
     pub const OPEN_PULL_REQUEST_HELP: &str = "Uses the GitHub sign-in on the agent's machine.";
     pub const DRAFT: &str = "Open it as a draft";
