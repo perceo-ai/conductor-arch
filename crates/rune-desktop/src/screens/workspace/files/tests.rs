@@ -5,7 +5,7 @@ use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use rune::{Key, Mods};
 
 use super::super::file_tab;
-use super::super::tests::{RETRY, WORKSPACE, open, row, start, start_with};
+use super::super::file_tests::{RETRY, WORKSPACE, open, row, start, start_with};
 use super::TREE_KEY;
 use crate::strings::files as copy;
 use crate::testing::{Harness, Node};

@@ -5,11 +5,9 @@
 //!   WP-15 `diff_viewer` (PR #344), which draws real hunks with folds and
 //!   takes the scope a file was opened under. Until then the file's diff
 //!   against the base branch is shown as coloured text.
-//! - [`is_save`]: the save shortcut. replace with WP-04's `save` command
-//!   (PR #340), which people can rebind.
 
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse, WorkspaceChangeScope};
-use rune::{El, KeyEvent, ScrollSpec, col};
+use rune::{El, ScrollSpec, col};
 use rune_kit::CodeView;
 
 use super::super::Fetch;
@@ -94,11 +92,4 @@ pub fn diff_view(ui: &Ui, diff: &DiffText) -> El {
                     .build(&ui.kit),
             ),
     }
-}
-
-/// Whether a key press in the editor means "save": the primary modifier
-/// with S, and nothing else held.
-#[must_use]
-pub fn is_save(event: &KeyEvent) -> bool {
-    event.is_command('s') && !event.mods.shift && !event.mods.alt
 }

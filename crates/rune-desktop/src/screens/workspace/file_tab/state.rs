@@ -152,6 +152,13 @@ impl OpenFile {
         modes
     }
 
+    /// Whether the save command has anything to act on: the text is here
+    /// and may be changed.
+    #[must_use]
+    pub fn can_save(&self) -> bool {
+        self.mode != Mode::Diff && self.editor.load == TextLoad::Ready && !self.editor.read_only
+    }
+
     /// Whether the tab holds an edit that is not on disk, in the editor or
     /// still set aside waiting for the text to load.
     #[must_use]

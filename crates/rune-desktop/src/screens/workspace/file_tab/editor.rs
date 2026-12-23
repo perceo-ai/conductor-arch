@@ -10,7 +10,7 @@ use rune_kit::{Button, ButtonVariant, CodeEditor};
 
 use super::state::{Editor, Mode, OpenFile, SaveState, TextLoad};
 use super::view::{hairline, mode_key};
-use super::{Msg, seams, update};
+use super::{Msg, update};
 use crate::domain::workspace_file::FileRefusal;
 use crate::state::AppState;
 use crate::strings::{self, files as copy};
@@ -76,11 +76,7 @@ pub(super) fn refused(ui: &Ui, workspace: &str, refusal: &FileRefusal) -> El {
 }
 
 fn code(ui: &Ui, workspace: &str, file: &OpenFile) -> El {
-    let (lens, changed, keys) = (
-        workspace.to_owned(),
-        workspace.to_owned(),
-        workspace.to_owned(),
-    );
+    let (lens, changed) = (workspace.to_owned(), workspace.to_owned());
     let leave_to = mode_key(file, Mode::Edit);
     CodeEditor::new(&file.editor.buffer)
         .language_opt(file.language.grammar.map(str::to_owned))
@@ -102,11 +98,7 @@ fn code(ui: &Ui, workspace: &str, file: &OpenFile) -> El {
                 .map(|file| &mut file.editor.buffer)
         })
         .on_change(move |app: &mut AppState, _: &mut Tx| update(app, Msg::Edited(changed.clone())))
-        .on_key(move |app: &mut AppState, event: &KeyEvent, tx: &mut Tx| {
-            if seams::is_save(event) {
-                update(app, Msg::Save(keys.clone()));
-                return true;
-            }
+        .on_key(move |_: &mut AppState, event: &KeyEvent, tx: &mut Tx| {
             // Tab indents here, so it cannot be the way out. Escape is.
             if event.key == Key::Escape && event.mods == rune::Mods::NONE {
                 tx.focus(leave_to.clone(), true);

@@ -1,20 +1,25 @@
 //! A workspace: its chats, diff, files and terminal.
 //!
-//! Built so far (PARITY.md WP-16): the Files panel and the file tab it
-//! opens. The other panels, and the workbench that arranges them, are their
-//! own work packages; until the workbench lands, [`view`] lays the two out
-//! itself.
+//! Built so far: the Files panel and the file tab it opens (PARITY.md
+//! WP-16), and the terminal dock (WP-18). The other panels, and the
+//! workbench that arranges them, are their own work packages; until the
+//! workbench lands, [`view`] lays these out itself.
 
 mod fetch;
 pub mod file_tab;
 pub mod files;
+pub mod terminal;
+
+#[cfg(test)]
+mod file_tests;
 #[cfg(test)]
 mod tests;
 mod view;
 
 use archductor_core::archcar::protocol::ArchcarEvent;
-use rune::{Cx, El};
+use rune::{Cx, El, Tx};
 
+use crate::commands::CommandId;
 use crate::domain::text;
 use crate::screens::Screen;
 use crate::state::{AppState, Route};
@@ -27,6 +32,7 @@ pub use fetch::Fetch;
 pub struct State {
     pub files: files::State,
     pub file_tab: file_tab::State,
+    pub terminal: terminal::State,
 }
 
 pub struct Registration;
@@ -52,7 +58,8 @@ impl Screen for Registration {
     fn on_enter(app: &mut AppState) {
         if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
             files::update(app, files::Msg::Show(workspace.clone()));
-            file_tab::update(app, file_tab::Msg::Refresh(workspace));
+            file_tab::update(app, file_tab::Msg::Refresh(workspace.clone()));
+            terminal::update(app, terminal::Msg::Show { workspace });
         }
     }
 
@@ -74,6 +81,7 @@ impl Screen for Registration {
             }
             _ => {}
         }
+        terminal::on_daemon_event(app, event);
     }
 
     /// File activity may have been among the missed events, so the workspace
@@ -83,6 +91,27 @@ impl Screen for Registration {
             files::update(app, files::Msg::GitChanged(workspace.clone()));
             file_tab::update(app, file_tab::Msg::Refresh(workspace));
         }
+        terminal::on_resync(app);
+    }
+
+    fn can_run(app: &AppState, command: CommandId) -> bool {
+        command == CommandId::SaveFile
+            && app.nav.workspace().is_some_and(|workspace| {
+                let tab = app.screens.workspace.file_tab.tab(workspace);
+                tab.open.as_ref().is_some_and(file_tab::OpenFile::can_save)
+            })
+    }
+
+    fn run_command(app: &mut AppState, command: CommandId, _tx: &mut Tx) {
+        if command == CommandId::SaveFile
+            && let Some(workspace) = app.nav.workspace().map(str::to_owned)
+        {
+            file_tab::update(app, file_tab::Msg::Save(workspace));
+        }
+    }
+
+    fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+        terminal::on_tick(app, now, tx)
     }
 }
 

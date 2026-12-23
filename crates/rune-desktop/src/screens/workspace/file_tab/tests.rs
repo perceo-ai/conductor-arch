@@ -4,7 +4,7 @@
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
 use rune::{Key, Mods};
 
-use super::super::tests::{
+use super::super::file_tests::{
     DUMP, LEGACY, LOGO, README, RETRY, WORKSPACE, asked, open, start, start_with,
 };
 use super::{Mode, OpenFile};
