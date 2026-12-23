@@ -28,13 +28,26 @@ fn read(owner: &dyn Transport) -> Result<String, DaemonError> {
 
 /// Read the look. What was changed on the page is replaced.
 pub fn load(app: &mut AppState) {
+    read_into(app, None);
+}
+
+/// Read the look again after `written` was saved. A change on the page that
+/// was not among them is kept, still to be saved: the palette saves only its
+/// own keys while the page may hold other edits.
+fn reload_after_save(app: &mut AppState, written: Vec<SettingKey>) {
+    read_into(app, Some(written));
+}
+
+/// Read the look into the page. With `keep`, the page's edits that are not
+/// in it are moved onto what was read; without, the page shows the file.
+fn read_into(app: &mut AppState, keep: Option<Vec<SettingKey>>) {
     let state = &mut app.screens.settings.appearance;
     if !matches!(state.loaded, Loaded::Ready(_)) {
         state.loaded = Loaded::Loading;
     }
     app.daemon.clone().run(
         |transport| inventory::ask_look_owner(transport, read),
-        |app, result| {
+        move |app, result| {
             if matches!(result, Err(DaemonError::Superseded)) {
                 return;
             }
@@ -46,8 +59,15 @@ pub fn load(app: &mut AppState) {
             match parsed {
                 Ok(source) => {
                     let saved = Saved::read(&source);
-                    state.draft = Draft::showing(&saved);
+                    state.draft = match (&keep, &state.loaded) {
+                        (Some(written), Loaded::Ready(before)) => {
+                            state.draft.rebased(&before.saved, &saved, written)
+                        }
+                        _ => Draft::showing(&saved),
+                    };
                     state.loaded = Loaded::Ready(Ready { source, saved });
+                    // A preview worked out on the file as it was is stale.
+                    state.preview = None;
                 }
                 Err(reason) => {
                     state.draft = Draft::default();
@@ -62,6 +82,7 @@ pub fn load(app: &mut AppState) {
 /// those keys, and send it back.
 pub fn save(app: &mut AppState, writes: Vec<(SettingKey, Stored)>) {
     app.screens.settings.appearance.saving = true;
+    let written: Vec<SettingKey> = writes.iter().map(|(key, _)| *key).collect();
     app.daemon.clone().run(
         move |transport| {
             inventory::ask_look_owner(transport, |owner| {
@@ -85,7 +106,7 @@ pub fn save(app: &mut AppState, writes: Vec<(SettingKey, Stored)>) {
                         adopt(app, look);
                     }
                     overlay::toast(app, Toast::success(copy::SAVED));
-                    load(app);
+                    reload_after_save(app, written);
                     // Other windows of the app read the look with the inventory.
                     crate::update::update(app, crate::update::Msg::Refresh);
                 }

@@ -148,7 +148,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
 }
 
 /// The next of system, dark and light, saved at once. This is the palette's
-/// "Switch theme": no page is open to preview it on, so there is no draft.
+/// "Switch theme": it saves only the theme, not the page's draft.
 pub fn next_theme(app: &mut AppState) {
     let modes = ModePreference::ALL;
     let at = modes
@@ -186,7 +186,9 @@ fn named(name: &str) -> Stored {
     Stored::Value(SettingValue::Text(name.to_owned()))
 }
 
-/// Save without a draft. One save at a time, as on the page.
+/// Save `writes` alone, leaving the draft unsaved. One save at a time, as
+/// on the page. Edits on the page that `writes` does not cover are kept
+/// through the read that follows (`Draft::rebased`).
 fn save_now(app: &mut AppState, writes: Vec<(SettingKey, Stored)>) {
     if !app.screens.settings.appearance.saving {
         daemon::save(app, writes);

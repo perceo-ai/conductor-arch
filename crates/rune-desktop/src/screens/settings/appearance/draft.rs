@@ -158,6 +158,40 @@ impl Draft {
         })
     }
 
+    /// This draft moved onto a fresh read of the file, `after`: each row
+    /// shows what the file holds now, except the rows the person changed
+    /// against `before`, which stay as they were typed and still unsaved.
+    /// A row whose keys are in `written` was just saved over, so it shows
+    /// the file: what was saved is the newer choice.
+    #[must_use]
+    pub fn rebased(&self, before: &Saved, after: &Saved, written: &[SettingKey]) -> Self {
+        let kept = |keys: &[SettingKey]| !keys.iter().any(|key| written.contains(key));
+        let mut next = Self::showing(after);
+        if self.mode != before.mode && kept(&[table::THEME]) {
+            next.mode = self.mode;
+        }
+        if self.density != before.density && kept(&[table::DENSITY]) {
+            next.density = self.density;
+        }
+        for field in &FIELDS {
+            let edited = if field.id == CUSTOM_ACCENT_ROW {
+                self.accent_changed(before) && kept(&[table::ACCENT, field.key])
+            } else {
+                self.field_changed(before, field) && kept(&[field.key])
+            };
+            if !edited {
+                continue;
+            }
+            if field.id == CUSTOM_ACCENT_ROW {
+                next.preset = self.preset;
+            }
+            if let Some(typed) = self.fields.get(field.id) {
+                next.fields.insert(field.id, typed.clone());
+            }
+        }
+        next
+    }
+
     #[must_use]
     pub fn changes(&self, saved: &Saved) -> Changes {
         let mut changes = Changes::default();
@@ -338,6 +372,47 @@ mod tests {
         let reread = Saved::read(&source(&text));
         assert_eq!(reread.density, Density::Cozy);
         assert_eq!(reread.text("color-danger"), "#aa0000");
+    }
+
+    #[test]
+    fn a_fresh_read_keeps_the_edits_and_shows_the_rest_of_the_file() {
+        let (_, before, mut draft) = page("[customization.view]\nui_font_size = 14\ndensity = \"cozy\"\n");
+        typed(&mut draft, "ui-font-size", "16");
+        // Saved elsewhere meanwhile: another theme and density. Nothing
+        // here touched those rows, so the file's values show.
+        let after = Saved::read(&source(
+            "[customization.view]\nui_font_size = 14\ndensity = \"comfortable\"\ntheme = \"light\"\n",
+        ));
+        let next = draft.rebased(&before, &after, &[table::THEME]);
+        assert_eq!(next.text("ui-font-size"), "16");
+        assert_eq!(next.mode, ModePreference::Light);
+        assert_eq!(next.density, Density::Comfortable);
+        let changes = next.changes(&after);
+        assert_eq!(changes.rows, 1, "the edit is still to be saved");
+        assert_eq!(
+            changes.writes,
+            [(table::find("ui-font-size").unwrap().key, Stored::Value(SettingValue::Integer(16)))]
+        );
+    }
+
+    #[test]
+    fn a_row_just_saved_over_shows_what_was_saved_not_the_edit() {
+        let (_, before, mut draft) = page(
+            "[customization.view]\naccent_color = \"sage\"\n",
+        );
+        draft.mode = ModePreference::Dark;
+        typed(&mut draft, CUSTOM_ACCENT_ROW, "#336699");
+        let after = Saved::read(&source(
+            "[customization.view]\naccent_color = \"steel\"\ntheme = \"light\"\n",
+        ));
+        let custom = table::find(CUSTOM_ACCENT_ROW).unwrap().key;
+        // The accent command wrote both accent keys: its choice wins. The
+        // theme edit was not among the writes, so it is kept.
+        let next = draft.rebased(&before, &after, &[table::ACCENT, custom]);
+        assert_eq!(next.text(CUSTOM_ACCENT_ROW), "");
+        assert_eq!(next.preset, Accent::Steel);
+        assert_eq!(next.mode, ModePreference::Dark);
+        assert_eq!(next.changes(&after).rows, 1);
     }
 
     #[test]
