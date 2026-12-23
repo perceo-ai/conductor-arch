@@ -138,14 +138,29 @@ pub fn update(app: &mut AppState, msg: Msg) {
     }
 }
 
-/// The panels the workbench is drawing for `workspace`: the tab showing in
-/// each group that is not folded away. Empty for a workspace that is not
-/// the one on screen.
-fn showing(app: &AppState, workspace: &str) -> Vec<Panel> {
-    if app.nav.workspace() != Some(workspace) {
+/// The workspaces on screen, one per pane, with focus or without: a pane
+/// without focus draws its panels too when its layout has no chat. None
+/// while another screen is showing: the panes are remembered, not drawn.
+fn panes(app: &AppState) -> Vec<String> {
+    if app.nav.workspace().is_none() {
         return Vec::new();
     }
-    workbench::active(app)
+    super::update::layout(app)
+        .workspaces
+        .iter()
+        .filter_map(|id| app.inventory.workspaces().iter().find(|facts| facts.id == *id))
+        .map(|facts| facts.name.clone())
+        .collect()
+}
+
+/// The panels the workbench is drawing for `workspace`, in its own layout:
+/// the tab showing in each group that is not folded away. Empty for a
+/// workspace in no pane.
+fn showing(app: &AppState, workspace: &str) -> Vec<Panel> {
+    if !panes(app).iter().any(|name| name == workspace) {
+        return Vec::new();
+    }
+    workbench::active_for(app, app.inventory.workspace(workspace))
         .layout
         .leaves()
         .into_iter()
@@ -154,24 +169,39 @@ fn showing(app: &AppState, workspace: &str) -> Vec<Panel> {
         .collect()
 }
 
-/// Read each panel that has come on show since the last look: a tab was
-/// chosen, a group unfolded, the layout changed. `true` when one did.
+/// Read each panel that has come on show since the last look, in every
+/// pane: a tab was chosen, a group unfolded, the layout changed. `true`
+/// when one did.
 pub fn sync(app: &mut AppState) -> bool {
-    let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
-        return false;
-    };
-    let showing = showing(app, &workspace);
-    let chat = seams::current_chat(app, &workspace);
-    let Some(panels) = app.screens.workspace.panels.of_mut(&workspace) else {
-        return false;
-    };
+    let mut any = false;
+    // Not `||`: it would skip the next pane once one had read something.
+    for workspace in panes(app) {
+        if sync_one(app, &workspace) {
+            any = true;
+        }
+    }
+    any
+}
+
+/// [`sync`] for the one workspace in a pane.
+fn sync_one(app: &mut AppState, workspace: &str) -> bool {
+    let showing = showing(app, workspace);
+    let chat = seams::current_chat(app, workspace);
+    // A pane restored without focus was never shown, but is on screen.
+    let panels = app
+        .screens
+        .workspace
+        .panels
+        .open
+        .entry(workspace.to_owned())
+        .or_default();
     // The Summary's "Current chat" is about the chat on show in the pane.
     // Another chat chosen there means another context to read.
     let chat_moved = showing.contains(&Panel::Summary)
         && panels.shown.contains(&Panel::Summary)
         && panels.summary.chat_id != chat;
     if chat_moved {
-        load(app, &workspace, Panel::Summary);
+        load(app, workspace, Panel::Summary);
         return true;
     }
     if panels.shown == showing {
@@ -184,7 +214,7 @@ pub fn sync(app: &mut AppState) -> bool {
         .collect();
     panels.shown = showing;
     for panel in &arrived {
-        load(app, &workspace, *panel);
+        load(app, workspace, *panel);
     }
     !arrived.is_empty()
 }
@@ -234,7 +264,7 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
 
 /// Events were missed, so the panels on screen are read again.
 pub fn on_resync(app: &mut AppState) {
-    if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
+    for workspace in panes(app) {
         for panel in showing(app, &workspace) {
             load(app, &workspace, panel);
         }
