@@ -8,7 +8,7 @@
 //!
 //! Open one from anywhere with [`open`]:
 //!
-//! ```ignore
+//! ```text
 //! dialogs::open(app, Dialog::NewWorkspace { repository }, Some("new-workspace-button"));
 //! ```
 //!

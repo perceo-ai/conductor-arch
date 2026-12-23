@@ -1,7 +1,7 @@
 //! A chat the fake daemon can serve: rows a test adds to as it goes, read
 //! back through the same four requests the real daemon answers.
 //!
-//! ```ignore
+//! ```text
 //! let chat = FakeChat::conversation(fixtures::FIRST_WORKSPACE, 7, 3);
 //! let harness = Harness::builder().daemon(chat.daemon()).route(..).start();
 //! chat.agent("One more answer");

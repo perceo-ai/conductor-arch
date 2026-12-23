@@ -11,7 +11,7 @@ use crate::daemon::DaemonError;
 
 /// One value read from the daemon, re-read on demand.
 ///
-/// ```ignore
+/// ```text
 /// if state.queue.begin() {
 ///     app.daemon.request(request, |app, response| update(app, Msg::Loaded(response)));
 /// }
