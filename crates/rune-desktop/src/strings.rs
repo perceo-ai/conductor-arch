@@ -18,6 +18,10 @@ pub fn count(n: usize, singular: &str, plural: &str) -> String {
     format!("{n} {}", if n == 1 { singular } else { plural })
 }
 
+// Each screen's own copy lives in `strings/`.
+pub mod achievements;
+pub mod attention;
+
 /// The window chrome and anything not owned by one screen.
 pub mod shell {
     pub const BACK: &str = "Back";
