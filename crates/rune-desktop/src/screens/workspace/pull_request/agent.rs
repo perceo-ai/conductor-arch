@@ -55,7 +55,7 @@ pub fn ask(transport: &dyn Transport, request: &Request) -> Result<Queued, Daemo
         thread_id: chat.id,
         input: prompt,
         visible_input: Some(visible_input),
-        kind: request.input_kind,
+        kind: request.input_kind.clone(),
         session_kind: session,
         verbatim: false,
     })?;

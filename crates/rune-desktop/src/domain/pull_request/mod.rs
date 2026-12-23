@@ -11,7 +11,7 @@ mod outcome;
 mod readiness;
 mod standing;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use cadence::{SUMMARY_BUSY_EVERY, SUMMARY_IDLE_EVERY, SYNC_EVERY, summary_due, worth_syncing};
 pub use checks::ChecksSummary;

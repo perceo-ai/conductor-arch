@@ -9,16 +9,14 @@ use rune::Tx;
 
 use super::agent::{self, Queued};
 use super::state::{Asking, Entry, State};
-use super::{model, seams};
+use super::{direct, model, panel, seams};
 use crate::daemon::DaemonError;
-use crate::domain::pull_request::{ChecksSummary, Readiness};
-use crate::domain::workspace::PullRequestState;
+use crate::domain::pull_request::ChecksSummary;
 use crate::expect_response;
 use crate::os;
 use crate::state::AppState;
 use crate::strings::pull_request as copy;
 use crate::ui::overlay;
-use crate::ui::prompt::Prompt;
 use crate::ui::toast::Toast;
 
 pub enum Msg {
@@ -40,7 +38,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
     match msg {
         Msg::Show(workspace) => {
             read_summary(app, &workspace);
-            load_panel(app, &workspace);
+            panel::load(app, &workspace);
         }
         Msg::Act(workspace) => {
             let action = model::strip(app, &workspace).and_then(|strip| strip.action());
@@ -49,17 +47,17 @@ pub fn update(app: &mut AppState, msg: Msg) {
             }
         }
         Msg::Review(workspace) => ask(app, workspace, Asking::Review),
-        Msg::ReloadPanel(workspace) => load_panel(app, &workspace),
-        Msg::MergeNow(workspace) => confirm_merge(app, workspace),
-        Msg::PushNow(workspace) => confirm_push(app, workspace),
+        Msg::ReloadPanel(workspace) => panel::load(app, &workspace),
+        Msg::MergeNow(workspace) => direct::confirm_merge(app, workspace),
+        Msg::PushNow(workspace) => direct::confirm_push(app, workspace),
     }
 }
 
-fn state(app: &mut AppState) -> &mut State {
+pub(super) fn state(app: &mut AppState) -> &mut State {
     &mut app.screens.workspace.pull_request
 }
 
-fn entry_mut<'a>(app: &'a mut AppState, workspace: &str) -> Option<&'a mut Entry> {
+pub(super) fn entry_mut<'a>(app: &'a mut AppState, workspace: &str) -> Option<&'a mut Entry> {
     state(app).entry_mut(workspace)
 }
 
@@ -165,90 +163,6 @@ pub(super) fn sync_with_github(app: &mut AppState, workspace: &str) {
     });
 }
 
-/// Read what the Checks panel lists. Each list keeps what it had until its
-/// answer arrives.
-fn load_panel(app: &mut AppState, workspace: &str) {
-    let has_pull_request = app
-        .inventory
-        .workspace(workspace)
-        .is_some_and(|facts| facts.pull_request.is_some());
-    let panel = &mut state(app).ensure(workspace).panel;
-    panel.runs.start();
-    panel.configured.start();
-    let name = workspace.to_owned();
-    app.daemon.request(
-        ArchcarRequest::ListWorkflowRuns {
-            workspace: name.clone(),
-        },
-        move |app, response| {
-            let runs = response.and_then(|response| {
-                expect_response!(response, ArchcarResponse::WorkflowRuns { summary, .. } => summary)
-            });
-            if let Some(shown) = panel_answer(app, &name, &runs) {
-                shown.runs.finish(runs.map_err(|error| error.to_string()));
-            }
-        },
-    );
-    let name = workspace.to_owned();
-    app.daemon.request(
-        ArchcarRequest::ListWorkspaceChecks {
-            workspace: name.clone(),
-        },
-        move |app, response| {
-            let checks = response.and_then(|response| {
-                expect_response!(response, ArchcarResponse::WorkspaceChecks { checks, .. } => checks)
-            });
-            if let Some(shown) = panel_answer(app, &name, &checks) {
-                shown
-                    .configured
-                    .finish(checks.map_err(|error| error.to_string()));
-            }
-        },
-    );
-    // GitHub has nothing to say about a pull request that does not exist,
-    // and the daemon would only refuse.
-    if !has_pull_request {
-        if let Some(entry) = entry_mut(app, workspace) {
-            entry.panel.readiness = super::state::Loaded::default();
-        }
-        return;
-    }
-    if let Some(entry) = entry_mut(app, workspace) {
-        entry.panel.readiness.start();
-    }
-    let name = workspace.to_owned();
-    app.daemon.request(
-        ArchcarRequest::GetPullRequestReadiness {
-            workspace: name.clone(),
-        },
-        move |app, response| {
-            let readiness = response.and_then(|response| {
-                expect_response!(response, ArchcarResponse::PullRequestReadiness { text, .. } => text)
-            });
-            if let Some(shown) = panel_answer(app, &name, &readiness) {
-                shown.readiness.finish(
-                    readiness
-                        .map(|report| Readiness::parse(&report))
-                        .map_err(|error| error.to_string()),
-                );
-            }
-        },
-    );
-}
-
-/// The panel an answer belongs to. `None` when the answer is from a machine
-/// the app has left, which is not a failure to show.
-fn panel_answer<'a, T>(
-    app: &'a mut AppState,
-    workspace: &str,
-    outcome: &Result<T, DaemonError>,
-) -> Option<&'a mut super::state::Panel> {
-    if matches!(outcome, Err(DaemonError::Superseded)) {
-        return None;
-    }
-    entry_mut(app, workspace).map(|entry| &mut entry.panel)
-}
-
 /// Put a request to the agent in the workspace's chat.
 fn ask(app: &mut AppState, workspace: String, asking: Asking) {
     let Some(facts) = app.inventory.workspace(&workspace) else {
@@ -320,79 +234,4 @@ pub fn open_in_browser(app: &mut AppState, tx: &mut Tx, workspace: &str) {
     if let Some(url) = model::pull_request_url(app, workspace).map(str::to_owned) {
         os::open::open_url(app, tx, &url);
     }
-}
-
-fn confirm_merge(app: &mut AppState, workspace: String) {
-    let open = app
-        .inventory
-        .workspace(&workspace)
-        .and_then(|facts| facts.pull_request)
-        .filter(|pull_request| pull_request.state == PullRequestState::Open);
-    let Some(pull_request) = open else {
-        overlay::toast(app, Toast::warning(copy::direct::NO_PULL_REQUEST));
-        return;
-    };
-    let prompt = Prompt::confirm(
-        &copy::direct::merge_title(pull_request.number),
-        copy::direct::MERGE_MESSAGE,
-        copy::direct::MERGE_CONFIRM,
-        move |app| {
-            act_directly(
-                app,
-                ArchcarRequest::MergePullRequest {
-                    workspace: workspace.clone(),
-                    method: None,
-                },
-                &workspace,
-                (copy::direct::MERGED, copy::direct::NOT_MERGED),
-            );
-        },
-    );
-    overlay::ask(app, prompt);
-}
-
-fn confirm_push(app: &mut AppState, workspace: String) {
-    let Some(branch) = app
-        .inventory
-        .workspace(&workspace)
-        .map(|facts| facts.branch.clone())
-    else {
-        return;
-    };
-    let prompt = Prompt::confirm(
-        copy::direct::PUSH_TITLE,
-        &copy::direct::push_message(&branch),
-        copy::direct::PUSH_CONFIRM,
-        move |app| {
-            act_directly(
-                app,
-                ArchcarRequest::PushBranch {
-                    workspace: workspace.clone(),
-                    force: false,
-                },
-                &workspace,
-                (copy::direct::PUSHED, copy::direct::NOT_PUSHED),
-            );
-        },
-    );
-    overlay::ask(app, prompt);
-}
-
-/// Send a request that changes the branch or the pull request, say how it
-/// went, and read the checks again.
-fn act_directly(
-    app: &mut AppState,
-    request: ArchcarRequest,
-    workspace: &str,
-    (done, failed): (&'static str, &'static str),
-) {
-    let name = workspace.to_owned();
-    app.daemon.request(request, move |app, response| match response {
-        Ok(_) => {
-            overlay::toast(app, Toast::success(done));
-            read_summary(app, &name);
-        }
-        Err(DaemonError::Superseded) => {}
-        Err(error) => overlay::toast(app, Toast::error(failed).detail(&error.to_string())),
-    });
 }

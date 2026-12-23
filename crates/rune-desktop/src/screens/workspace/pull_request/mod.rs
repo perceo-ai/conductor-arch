@@ -9,7 +9,9 @@
 
 mod agent;
 pub mod checks_panel;
+mod direct;
 pub mod model;
+mod panel;
 pub mod review;
 mod rows;
 mod seams;

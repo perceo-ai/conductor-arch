@@ -12,6 +12,10 @@ use super::update::{read_summary, sync_with_github};
 use crate::domain::pull_request::{SYNC_EVERY, summary_due, worth_syncing};
 use crate::state::AppState;
 
+/// The wake-up this timer owns, so asking again moves it instead of adding
+/// another.
+const WAKE: rune::WakeKey = rune::WakeKey::new(0x5750_3137);
+
 /// The start of a frame. Does what is due and asks to be woken for what is
 /// next. Draws nothing itself: answers arrive as state changes of their own.
 pub fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
@@ -65,7 +69,7 @@ pub fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     }
 
     if let Some(due) = next {
-        tx.wake_at(due);
+        tx.wake_at_key(WAKE, due);
     }
     false
 }

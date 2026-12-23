@@ -42,7 +42,8 @@ fn pull_request(state: PullRequestState, checks: CheckVerdict) -> Option<PullReq
     })
 }
 
-fn wire() -> ArchcarChecksSummary {
+/// A checks summary with nothing going on. Shared with the screen's tests.
+pub(crate) fn wire() -> ArchcarChecksSummary {
     ArchcarChecksSummary {
         workspace: "helix".into(),
         changed_files: 0,
@@ -360,7 +361,7 @@ fn the_summary_is_read_sooner_while_something_runs_and_never_in_the_background()
     assert_eq!(summary_due(100.0, true, false), None);
 }
 
-const REPORT: &str = "\
+pub(crate) const REPORT: &str = "\
 PR readiness for workspace helix.
 State: OPEN
 Merge state: BLOCKED
