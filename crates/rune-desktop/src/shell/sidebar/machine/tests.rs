@@ -104,3 +104,50 @@ fn resting_on_the_switcher_says_how_the_machine_is_reached() {
     assert!(app.has_text(copy::ON_THIS_COMPUTER));
     assert!(app.has_text(copy::THIS_COMPUTER));
 }
+
+fn found(name: &str, address: &str, needs_token: bool, saved: bool) -> crate::daemon::Nearby {
+    crate::daemon::Nearby {
+        name: name.to_owned(),
+        address: address.to_owned(),
+        needs_token,
+        saved,
+    }
+}
+
+#[test]
+fn machines_found_on_tailscale_are_offered_and_one_that_needs_a_token_opens_the_dialog_filled_in() {
+    let daemon = with_machines();
+    daemon.set_nearby(vec![
+        found("devbox", "devbox.tail1234.ts.net:7420", true, false),
+        found("studio", "ssh://studio.tail1234.ts.net", false, true),
+    ]);
+    let mut app = Harness::builder().daemon(daemon).start();
+    app.click("machine-switcher-trigger");
+    let tree = app.tree();
+    let item = tree
+        .find("machine-switcher-nearby-0")
+        .expect("the found machine");
+    assert_eq!(
+        item.name.as_deref(),
+        Some(copy::connect_nearby("devbox", true).as_str())
+    );
+    assert!(
+        !app.has("machine-switcher-nearby-1"),
+        "a machine already saved is not offered again"
+    );
+
+    app.click("machine-switcher-nearby-0");
+    assert!(app.state().overlays.is_open(ADD_DIALOG));
+    let form = &app.state().screens.settings.machines.form;
+    assert_eq!(form.address.text, "devbox.tail1234.ts.net:7420");
+    assert_eq!(form.name.text, "devbox");
+    assert!(app.has("add-machine-confirm"), "it waits for the token");
+}
+
+#[test]
+fn with_nothing_found_the_switcher_lists_only_what_is_saved() {
+    let mut app = Harness::builder().daemon(with_machines()).start();
+    app.click("machine-switcher-trigger");
+    assert!(app.has("machine-switcher-saved-studio"));
+    assert!(!app.has("machine-switcher-nearby-0"));
+}
