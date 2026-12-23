@@ -21,10 +21,10 @@ use rune::TextEdit;
 
 use super::search::Entry;
 use super::{Loaded, Section};
-use crate::settings::{Appearance, SettingKey, SettingsSource, Stored};
+use crate::settings::{Appearance, SettingKey, SettingValue, SettingsSource, Stored};
 use crate::state::{AppState, Route};
 use crate::strings::appearance as copy;
-use crate::theme::{Accent, Density, ModePreference};
+use crate::theme::{Accent, AccentChoice, Density, ModePreference};
 use crate::ui::overlay;
 use crate::ui::toast::Toast;
 
@@ -144,6 +144,52 @@ pub fn update(app: &mut AppState, msg: Msg) {
                 daemon::save(app, changes.writes);
             }
         }
+    }
+}
+
+/// The next of system, dark and light, saved at once. This is the palette's
+/// "Switch theme": no page is open to preview it on, so there is no draft.
+pub fn next_theme(app: &mut AppState) {
+    let modes = ModePreference::ALL;
+    let at = modes
+        .iter()
+        .position(|mode| *mode == app.appearance.mode)
+        .unwrap_or(0);
+    let Some(next) = modes.get((at + 1) % modes.len()) else {
+        return;
+    };
+    save_now(app, vec![(table::THEME, named(next.name()))]);
+}
+
+/// The preset after the one in use, saved at once; the first preset when
+/// the accent is a color of the person's own, which is dropped as choosing
+/// a preset on the page drops it.
+pub fn next_accent(app: &mut AppState) {
+    let presets = Accent::ALL;
+    let at = match app.appearance.accent {
+        AccentChoice::Preset(preset) => presets.iter().position(|each| *each == preset),
+        AccentChoice::Custom(_) => None,
+    };
+    let next = presets.get(at.map_or(0, |at| (at + 1) % presets.len()));
+    let custom = table::FIELDS.iter().find(|field| field.id == CUSTOM_ACCENT_ROW);
+    let (Some(next), Some(custom)) = (next, custom) else {
+        return;
+    };
+    let writes = vec![
+        (table::ACCENT, named(next.name())),
+        (custom.key, Stored::Unset),
+    ];
+    save_now(app, writes);
+}
+
+fn named(name: &str) -> Stored {
+    Stored::Value(SettingValue::Text(name.to_owned()))
+}
+
+/// Save without a draft. One save at a time, as on the page.
+fn save_now(app: &mut AppState, writes: Vec<(SettingKey, Stored)>) {
+    if !app.screens.settings.appearance.saving {
+        daemon::save(app, writes);
     }
 }
 
