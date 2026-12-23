@@ -10,12 +10,12 @@ mod disk;
 mod editor;
 mod preview;
 mod review;
-pub mod seams;
 mod state;
 mod update;
 mod view;
 
 pub use state::{Comments, Editor, Mode, OpenFile, SaveState, State, TextLoad};
+pub(super) use update::show_diff;
 pub use update::{Msg, update};
 pub use view::{FOCUS_KEY, is_open, view};
 

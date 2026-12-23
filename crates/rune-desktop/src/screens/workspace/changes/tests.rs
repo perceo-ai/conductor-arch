@@ -1,5 +1,7 @@
 //! The Changes panel: scopes, failures and answers that arrive late.
 
+mod parity;
+
 use archductor_core::archcar::protocol::{ArchcarEvent, WorkspaceChangeScope};
 
 use crate::screens::workspace::tests::review::{RETRY, WORKSPACE, commit_scope, daemon, scope_requests, start};

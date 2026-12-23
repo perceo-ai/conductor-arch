@@ -4,9 +4,6 @@
 //! thing can replace it in one place. They are tracked in the WP-18 pull
 //! request.
 
-use archductor_core::session_kind::SessionKind;
-
-
 /// Whether closing a terminal whose shell is still running asks first.
 /// An owner decision (PARITY.md 3.5, "confirmations on destructive
 /// actions"); flip it here to make closing one click again.
@@ -42,13 +39,4 @@ impl Notice {
             tone: NoticeTone::Problem,
         }
     }
-}
-
-/// The chat a prompt is added to: the one the person has open in this
-/// workspace. Nothing sets it until the chat tabs exist.
-// replace with WP-12 selected chat
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChatTarget {
-    pub thread_id: i64,
-    pub agent: SessionKind,
 }

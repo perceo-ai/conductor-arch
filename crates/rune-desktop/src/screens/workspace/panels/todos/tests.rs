@@ -91,7 +91,9 @@ fn a_reread_that_fails_keeps_the_list_and_says_it_may_be_out_of_date() {
     let (mut harness, _) = open(Store::busy(), Panel::Todos, true);
     assert!(harness.has("todo-1"));
     refuse(&harness, |request| matches!(request, ArchcarRequest::ListTodos { .. }));
-    harness.dispatch(crate::update::Msg::Resync);
+    // The panels' own part of a resync: the refusal above also stands in
+    // for every other answer, so the rest of the app is left alone.
+    harness.change(crate::screens::workspace::panels::on_resync);
     assert!(harness.has("todo-1"));
     assert!(harness.has("todos-stale"));
     assert!(harness.texts().iter().any(|text| text.contains("the database is locked")));

@@ -98,7 +98,7 @@ fn summary_section(ui: &Ui, state: &State, workspace: &str) -> El {
         Read::Failed(reason) => chrome::failed(ui, "summary-failed", reason, reload),
         Read::Ready { value, stale } => {
             let body = match value.as_ref().map(|summary| summary.body_markdown.trim()) {
-                Some(text) if !text.is_empty() => seams::prose(ui, "summary-body", text),
+                Some(text) if !text.is_empty() => seams::prose(ui, workspace, "summary-body", text),
                 _ => chrome::empty(
                     ui,
                     "summary-empty",
@@ -156,7 +156,7 @@ fn chat_section(ui: &Ui, state: &State, workspace: &str) -> El {
         match state.chat.read() {
             Read::Loading => chrome::loading(ui, "summary-chat-loading"),
             Read::Failed(reason) => chrome::failed(ui, "summary-chat-failed", reason, reload),
-            Read::Ready { value: Some(context), .. } => seams::prose(ui, "summary-chat", context),
+            Read::Ready { value: Some(context), .. } => seams::prose(ui, workspace, "summary-chat", context),
             Read::Ready { value: None, .. } => note(copy::NO_CHAT_CONTEXT, "summary-chat-empty"),
         }
     };

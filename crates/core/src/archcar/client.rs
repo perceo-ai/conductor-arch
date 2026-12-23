@@ -329,15 +329,22 @@ impl ArchcarClient {
             request_summary,
             &line,
         );
-        stream.write_all(line.as_bytes())?;
-        stream.write_all(b"\n")?;
-        stream.flush()?;
+        // One write, so a daemon that hangs up early fails it whole. A daemon
+        // that refuses the access token answers and closes without reading
+        // the request, and what it said is still there to read: the refusal
+        // is the answer, not the broken pipe.
+        let sent = stream
+            .write_all(format!("{line}\n").as_bytes())
+            .and_then(|()| stream.flush());
 
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
-        reader
-            .read_line(&mut line)
-            .context("read archcar sidecar response")?;
+        let read = reader.read_line(&mut line);
+        let answered = matches!(read, Ok(length) if length > 0);
+        if let (Err(error), false) = (sent, answered) {
+            return Err(error.into());
+        }
+        read.context("read archcar sidecar response")?;
         anyhow::ensure!(
             !line.trim().is_empty(),
             "empty response from archcar sidecar"

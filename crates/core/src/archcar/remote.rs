@@ -23,6 +23,13 @@ pub const DEFAULT_REMOTE_PORT: u16 = 7420;
 /// How long a connecting client has to present its token.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How long a refused connection is kept open so the client can read why.
+/// The accept loop waits this long at most for each wrong token.
+const REFUSAL_LINGER: Duration = Duration::from_millis(250);
+
+/// How much of a refused client's request is read and thrown away.
+const REFUSAL_DRAIN_BYTES: usize = 64 * 1024;
+
 /// Refuse absurd handshake lines rather than buffering them.
 const MAX_TOKEN_BYTES: usize = 512;
 
@@ -787,10 +794,32 @@ fn authenticate(mut stream: TcpStream, expected_token: &str) -> io::Result<Optio
         // Reply in the envelope shape every client already parses, so the
         // failure reads as "authentication failed" and not as a decode error.
         let _ = stream.write_all(AUTH_FAILURE_LINE.as_bytes());
+        refuse_gently(&mut stream);
         return Ok(None);
     }
     stream.set_read_timeout(None)?;
     Ok(Some(stream))
+}
+
+/// Close a refused connection so the refusal arrives. Dropping the socket
+/// with the client's request still unread resets the connection, and a reset
+/// can discard what was just written: the client then reports a broken pipe
+/// instead of the refusal. So stop sending, and read what the client sends
+/// until it hangs up, within [`REFUSAL_LINGER`] and [`REFUSAL_DRAIN_BYTES`].
+fn refuse_gently(stream: &mut TcpStream) {
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    if stream.set_read_timeout(Some(REFUSAL_LINGER)).is_err() {
+        return;
+    }
+    let deadline = std::time::Instant::now() + REFUSAL_LINGER;
+    let mut buffer = [0_u8; 4096];
+    let mut drained = 0;
+    while drained < REFUSAL_DRAIN_BYTES && std::time::Instant::now() < deadline {
+        match stream.read(&mut buffer) {
+            Ok(length) if length > 0 => drained += length,
+            _ => break,
+        }
+    }
 }
 
 /// Read exactly the token line, one byte at a time. A buffered reader would
@@ -1412,6 +1441,28 @@ mod tests {
 
         assert!(!is_public_addr(&parse_listen_addr("7420").unwrap()));
         assert!(is_public_addr(&parse_listen_addr("0.0.0.0:7420").unwrap()));
+    }
+
+    #[test]
+    fn a_refused_client_that_already_sent_its_request_still_reads_why() {
+        let listener = bind(parse_listen_addr("127.0.0.1:0").unwrap()).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            assert!(accept_authenticated(&listener, "correct-horse")
+                .unwrap()
+                .is_none());
+        });
+
+        // A request the daemon never reads. Closing on it unread would reset
+        // the connection and could throw the refusal away.
+        let mut rejected = connect(&addr.to_string(), "wrong-token").unwrap();
+        let request = format!("{}\n", "x".repeat(16 * 1024));
+        rejected.write_all(request.as_bytes()).unwrap();
+        server.join().unwrap();
+
+        let mut refusal = String::new();
+        rejected.read_to_string(&mut refusal).unwrap();
+        assert!(refusal.contains("authentication failed"), "{refusal}");
     }
 
     #[test]

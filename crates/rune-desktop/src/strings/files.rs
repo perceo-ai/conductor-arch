@@ -25,11 +25,6 @@ pub const PREVIEW: &str = "Preview";
 pub const UNSAVED: &str = "Unsaved changes";
 
 // Diff.
-pub const DIFF_LABEL: &str = "Changes to this file";
-pub const DIFF_LOADING: &str = "Loading changes…";
-pub const DIFF_FAILED: &str = "The changes could not be loaded";
-pub const NO_DIFF: &str = "No changes";
-pub const NO_DIFF_DETAIL: &str = "This file is the same as on the base branch.";
 
 // Edit.
 pub const FILE_LOADING: &str = "Loading file…";

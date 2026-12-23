@@ -10,7 +10,7 @@ mod view;
 
 pub use state::{State, Target, Viewer};
 pub use update::{Msg, update};
-pub use view::view;
+pub use view::{body, view};
 
 #[cfg(test)]
 mod tests;
