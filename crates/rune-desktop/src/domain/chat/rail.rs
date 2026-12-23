@@ -147,8 +147,8 @@ mod tests {
 
     #[test]
     fn nothing_to_draw_without_marks_or_room() {
-        assert!(ticks(0, 100.0, 6.0).is_empty());
-        assert!(ticks(4, 0.0, 6.0).is_empty());
+        assert_eq!(ticks(0, 100.0, 6.0), Vec::<super::Tick>::new());
+        assert_eq!(ticks(4, 0.0, 6.0), Vec::<super::Tick>::new());
         assert_eq!(ticks(4, 2.0, 6.0).len(), 1);
     }
 

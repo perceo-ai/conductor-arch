@@ -31,7 +31,7 @@ pub fn view(ui: &Ui, chat: &Chat) -> El {
     if chat.withheld > 0 {
         column = column.child(show_earlier(ui, chat));
     }
-    column = column.child(rows(ui.theme, chat));
+    column = column.child(rows(&ui.theme, chat));
     if let Some(loader) = loader::view(&ui.theme, chat.generation(), chat.slow_start) {
         column = column.child(loader);
     }
@@ -65,7 +65,9 @@ fn show_earlier(ui: &Ui, chat: &Chat) -> El {
         .child(button)
 }
 
-fn rows(theme: Theme, chat: &Chat) -> El {
+fn rows(theme: &Theme, chat: &Chat) -> El {
+    // The row builder outlives this frame's `Ui`, so it keeps its own copy.
+    let theme = *theme;
     let thread_id = chat.thread_id;
     col()
         .key(keys::rows(thread_id))

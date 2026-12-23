@@ -49,6 +49,7 @@ src/
   state/        AppState, Route, Nav, Inventory
   update.rs     Msg + update: every shell-level state change
   daemon/       the only code that talks to archcar
+  os/           the only code that touches the computer: window, links, files, programs, log
   domain/       what the daemon's records mean, as typed values
   settings/     Appearance (from the daemon) and DevicePrefs (one local file)
   theme/        every design token
@@ -74,6 +75,7 @@ runtime:
 | `appearance` | Mode, accent, density, the colours a person set, fonts and terminal options, as saved in the daemon. |
 | `prefs` | `DevicePrefs`: what this device remembers. |
 | `shell` | Sidebar pane, filter text, the notice line. |
+| `os` | The host (real or scripted), the log, the platform, window focus. |
 | `screens` | One field per screen: `app.screens.<name>` is that screen's `State`. |
 
 Rules:
@@ -327,6 +329,42 @@ one the environment pins it to. That is `app.daemon.identity()`, a
 - Everything about *finding* a daemon is core's: socket paths, the endpoint
   file, service units, starting a sidecar. `tests/quality/daemon_uses_core.rs`
   fails on a local copy.
+
+## The operating system
+
+`src/os/` is the only code that starts a program, opens a path or a link,
+shows a native dialog or writes the log. Screens call it; they never reach
+for `std::process`, `rune::open_path` or `tx.open_url` themselves.
+
+| Need | Call |
+| --- | --- |
+| Follow a link from agent output | `os::open::follow_link(app, tx, href, folder)`. Web and mail links open outside; a file in the workspace comes back as a `FileLink` for you to show in a file tab; anything else is refused with a notice. The policy table is in `os/links.rs`. |
+| Open a known web link | `os::open::open_url(app, tx, url)` |
+| "Open in" menu rows | `os::open::entries(app, PathKind::Folder)` gives each row's label and `Availability`. Draw unavailable rows disabled, with `reason()` as help text. |
+| Open a path | `os::open::open_path(app, path, Opener::Editor(Editor::Cursor))` |
+| Folder picker | `os::window::pick_folder(tx, title, start_in, \|app, choice\| ..)` |
+| Run `git` or `gh` | `os::run(app, \|host\| github::list_repositories(host), \|app, result\| ..)`. The work runs off the UI thread. |
+| Write to the log | `app.os.log.write(Category::Open, "..")`, in `<state>/logs/rune-desktop.log` |
+| Which platform | `app.os.platform`, never `cfg!` in a view |
+
+Rules:
+
+- **Paths belong to the machine that holds the files.** While a remote
+  machine is connected, `os::open::availability(app, action)` is
+  `Unavailable` with a sentence that says why. Ask before you draw the
+  control, so it is disabled and explained rather than failing on click.
+- **Handlers that open links or dialogs take the transaction:**
+  `.on_press(|app: &mut AppState, tx: &mut Tx| ..)`.
+- **Tests never touch the real computer.** `Launch::fake` gives a scripted
+  host: script it with `app.os.host.answer("gh", "api", Ok(json))`,
+  `.install("code")`, `.create(path)`, and assert on `app.os.host.calls()`.
+  Links and dialogs are read back from the runtime:
+  `harness.runtime().take_url_requests()`, `.file_dialog()`,
+  `.resolve_file_dialog(..)`.
+- **Window controls.** macOS keeps its traffic lights. On Windows and Linux
+  the window has no native title bar and `shell/caption.rs` draws minimize,
+  maximize or restore, and close at the end of the toolbar. To draw another
+  platform's frame in a test, set `state.os.platform`.
 
 ## Strings
 

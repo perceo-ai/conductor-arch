@@ -119,8 +119,9 @@ impl FakeChat {
         self.len() == 0
     }
 
-    /// Add a row of render class `class`. Returns its id.
-    pub fn push(&self, class: &str, title: &str, body: &str) -> String {
+    /// Add a row of render class `class`. Its id is `item-<n>`, counting
+    /// from one.
+    pub fn push(&self, class: &str, title: &str, body: &str) {
         let mut inner = self.lock();
         let id = format!("item-{}", inner.items.len() + 1);
         let sequence = u64::try_from(inner.items.len() + 1).unwrap_or(u64::MAX);
@@ -129,11 +130,10 @@ impl FakeChat {
             sequence,
             ..item(&id, class, body)
         });
-        id
     }
 
     /// The reader says `text`.
-    pub fn user(&self, text: &str) -> String {
+    pub fn user(&self, text: &str) {
         {
             let mut inner = self.lock();
             let id = i64::try_from(inner.messages.len() + 1).unwrap_or(i64::MAX);
@@ -149,12 +149,12 @@ impl FakeChat {
                 updated_at: WHEN.to_owned(),
             });
         }
-        self.push("user_chat", "", text)
+        self.push("user_chat", "", text);
     }
 
     /// The agent answers `text`.
-    pub fn agent(&self, text: &str) -> String {
-        self.push("assistant_chat", "", text)
+    pub fn agent(&self, text: &str) {
+        self.push("assistant_chat", "", text);
     }
 
     /// The agent's session, or `None` for no session.

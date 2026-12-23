@@ -77,14 +77,14 @@ fn rule_1_runs_once_per_showing() {
     scroll.shown();
     scroll.report(layout(MAX, MAX), |_| true);
     let (moves, _) = scroll.report(layout(900.0, MAX), |_| true);
-    assert!(moves.is_empty());
+    assert_eq!(moves, Vec::<Move>::new());
 }
 
 #[test]
 fn rule_2_any_real_scroll_towards_the_start_stops_following() {
     let mut scroll = at_end();
     let (moves, read) = scroll.report(reader(MAX - 2.0), |_| true);
-    assert!(moves.is_empty());
+    assert_eq!(moves, Vec::<Move>::new());
     assert!(read, "the reading position is now worth remembering");
     assert_eq!(scroll.follow(), Follow::Reading);
 }
@@ -139,7 +139,7 @@ fn rule_6_new_rows_keep_a_follower_at_the_end_and_leave_a_reader_alone() {
 
     let mut reader_up = reading("row-7");
     reader_up.rows_changed();
-    assert!(reader_up.take_moves().is_empty());
+    assert_eq!(reader_up.take_moves(), Vec::<Move>::new());
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn rule_7_a_reader_who_scrolls_meanwhile_is_not_pulled_back() {
     scroll.hold(Some(anchor("row-0", 34.0)));
     scroll.report(reader(10.0), |_| true);
     scroll.rows_changed();
-    assert!(scroll.take_moves().is_empty());
+    assert_eq!(scroll.take_moves(), Vec::<Move>::new());
 }
 
 #[test]

@@ -171,6 +171,6 @@ fn rows_before_the_first_message_end_a_turn_only_when_the_window_starts_mid_turn
         .into_iter()
         .map(|(id, class)| Row::from_item(item(id, class, id)))
         .collect();
-    assert!(turn_ends(&rows, true, false).is_empty());
+    assert_eq!(turn_ends(&rows, true, false), Vec::<usize>::new());
     assert_eq!(turn_ends(&rows, true, true), [0]);
 }
