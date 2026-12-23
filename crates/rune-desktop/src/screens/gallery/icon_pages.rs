@@ -62,5 +62,5 @@ pub fn file_icons(ui: &Ui) -> El {
         .w_full()
         .gap(space::XL)
         .child(section(ui, copy::FILE_ICONS, grid(files.collect())))
-        .child(section(ui, copy::FILES, grid(folders.collect())))
+        .child(section(ui, copy::FOLDER_ICONS, grid(folders.collect())))
 }

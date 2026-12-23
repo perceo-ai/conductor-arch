@@ -405,6 +405,7 @@ pub mod gallery {
     pub const FEEDBACK: &str = "Feedback";
     pub const ICONS: &str = "Icons";
     pub const FILE_ICONS: &str = "File icons";
+    pub const FOLDER_ICONS: &str = "Folder icons";
 
     pub const BUTTONS: &str = "Buttons";
     pub const SAVE: &str = "Save changes";
