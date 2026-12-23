@@ -11,7 +11,12 @@
 //! one `pub mod <screen>;` line to the sorted list below. Nothing else in this
 //! file changes when a screen is added.
 
+<<<<<<< HEAD
 pub mod changes;
+=======
+pub mod achievements;
+pub mod attention;
+>>>>>>> origin/main
 pub mod commands;
 pub mod connection;
 pub mod dashboard;
