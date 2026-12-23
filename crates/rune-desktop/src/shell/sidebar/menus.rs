@@ -4,10 +4,11 @@
 
 use std::path::PathBuf;
 
-use super::handoff::{self, Handoff, SplitSide};
+use super::handoff::{self, Handoff};
 use super::update::{Msg, send};
 use crate::daemon::DaemonId;
 use crate::os::open::{self, PathKind};
+use crate::settings::SplitDirection;
 use crate::state::{AppState, Route};
 use crate::strings::sidebar_menus as copy;
 use crate::ui::icons;
@@ -25,10 +26,10 @@ pub fn workspace(app: &AppState, name: &str) -> Vec<Entry> {
         .view(&app.daemon.identity())
         .pinned_workspaces
         .contains(&facts.id);
-    let split = |side| {
+    let split = |direction| {
         handoff::ask(Handoff::OpenInSplit {
             workspace: name.to_owned(),
-            side,
+            direction,
         })
     };
     let route = Route::Workspace {
@@ -39,11 +40,16 @@ pub fn workspace(app: &AppState, name: &str) -> Vec<Entry> {
         Item::new(
             "split-right",
             copy::OPEN_SPLIT_RIGHT,
-            split(SplitSide::Right),
+            split(SplitDirection::Right),
         )
         .icon(&icons::PANEL_RIGHT)
         .into(),
-        Item::new("split-down", copy::OPEN_SPLIT_DOWN, split(SplitSide::Down)).into(),
+        Item::new(
+            "split-down",
+            copy::OPEN_SPLIT_DOWN,
+            split(SplitDirection::Down),
+        )
+        .into(),
         Entry::Separator,
         Item::new(
             "pin",
@@ -82,6 +88,15 @@ pub fn workspace(app: &AppState, name: &str) -> Vec<Entry> {
             send(Msg::AskDelete(name.to_owned())),
         )
         .destructive()
+        .into(),
+        Entry::Separator,
+        Item::new(
+            "more",
+            copy::MORE_ACTIONS,
+            handoff::ask(Handoff::WorkspaceActions {
+                workspace: name.to_owned(),
+            }),
+        )
         .into(),
     ]);
     entries

@@ -14,10 +14,13 @@
 mod actions;
 pub mod keymap;
 pub mod menu;
+#[cfg(test)]
+mod parity;
 mod run;
 mod table;
 #[cfg(test)]
 mod tests;
+mod workspace;
 
 pub use run::{
     Confirmation, attach, available, cancel_confirmation, confirm, confirmation, invoke,

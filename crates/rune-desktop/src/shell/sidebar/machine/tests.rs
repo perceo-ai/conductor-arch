@@ -2,7 +2,7 @@
 
 use crate::daemon::machines::Machine;
 use crate::daemon::{DaemonError, DaemonId};
-use crate::shell::sidebar::handoff::{Handoff, Requested};
+use crate::screens::settings::machines::{ADD_DIALOG, FLOW_DIALOG};
 use crate::state::Route;
 use crate::strings::sidebar_peeks as copy;
 use crate::testing::{FakeDaemon, Harness, fixtures};
@@ -56,10 +56,7 @@ fn the_switcher_leads_to_adding_and_managing_machines() {
     assert_eq!(*app.state().nav.current(), Route::Settings);
     app.click("machine-switcher-trigger");
     app.click("machine-switcher-add");
-    assert_eq!(
-        app.state().shell.sidebar_state.requested,
-        Requested(Some(Handoff::AddMachine))
-    );
+    assert!(app.state().overlays.is_open(ADD_DIALOG));
 }
 
 #[test]
@@ -88,11 +85,12 @@ fn a_workspace_can_be_sent_to_another_machine() {
     let mut app = Harness::builder().daemon(with_machines()).start();
     app.secondary_click("workspace-daemon-logs");
     app.click("context-menu-transfer-studio");
-    assert_eq!(
-        app.state().shell.sidebar_state.requested,
-        Requested(Some(Handoff::Transfer {
-            workspace: "daemon-logs".into(),
-            machine: "studio".into(),
-        }))
-    );
+    // Moving stops the workspace here, so it asks first.
+    assert!(app.has("prompt-confirm"));
+    assert!(app.state().screens.settings.machines.flow.is_none());
+    app.click("prompt-confirm");
+    // The move is under way with its progress on show, or it has already
+    // ended and said so.
+    let state = app.state();
+    assert!(state.overlays.is_open(FLOW_DIALOG) || !state.overlays.toasts.is_empty());
 }

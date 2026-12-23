@@ -37,14 +37,6 @@ pub const CANCEL_CONFIRM: &str = "Cancel task";
 pub const KEEP_RUNNING: &str = "Keep running";
 pub const CANCEL_FAILED: &str = "Couldn't cancel the task";
 
-pub const NOT_BUILT_YET: &str = "This isn't in the new app yet";
-pub const ADD_REPOSITORY_INSTEAD: &str =
-    "For now, add a repository with the Archductor command line.";
-pub const NEW_WORKSPACE_INSTEAD: &str =
-    "For now, create a workspace with the Archductor command line.";
-pub const NEW_TASK_INSTEAD: &str =
-    "For now, start a background task with the Archductor command line.";
-
 /// The tooltip on "New workspace".
 #[must_use]
 pub fn new_workspace_in(repository: &str) -> String {

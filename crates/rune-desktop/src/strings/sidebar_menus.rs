@@ -16,6 +16,7 @@ pub const DUPLICATE: &str = "Duplicate…";
 pub const ARCHIVE: &str = "Archive…";
 pub const RESTORE: &str = "Restore";
 pub const DELETE: &str = "Delete…";
+pub const MORE_ACTIONS: &str = "More actions…";
 pub const TRANSFER: &str = "Move to another machine";
 
 pub const REPOSITORY_MENU: &str = "Repository actions";
@@ -55,10 +56,6 @@ pub const REMOVE_REPOSITORY_FAILED: &str = "Couldn't remove the repository";
 pub const ARCHDUCTOR_RENAME_FAILED: &str = "Couldn't rename the Archductor";
 pub const ARCHDUCTOR_WATCH_FAILED: &str = "Couldn't change watch updates";
 pub const ARCHDUCTOR_DELETE_FAILED: &str = "Couldn't delete the Archductor";
-
-/// Said when a sidebar control belongs to a part of the app that has not
-/// been rebuilt yet. Goes away with the last stand-in.
-pub const NOT_REBUILT: &str = "That part of Archductor hasn't been rebuilt yet";
 
 /// The menu item that moves a workspace to another machine.
 #[must_use]

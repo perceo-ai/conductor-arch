@@ -27,6 +27,11 @@ pub fn key(repository: &str) -> String {
     format!("repository-{repository}")
 }
 
+/// The key of the "New workspace" button on a repository's heading.
+pub fn new_workspace_key(repository: &str) -> String {
+    format!("{}-new-workspace", key(repository))
+}
+
 pub fn section(
     app: &AppState,
     ui: &mut Ui,
@@ -88,7 +93,7 @@ fn actions(app: &AppState, ui: &mut Ui, group: &RepositoryGroup, key: &str, fold
             repository: group.name.clone(),
         }))
         .build(&ui.kit)
-        .key(format!("{key}-new-workspace"));
+        .key(new_workspace_key(&group.name));
     let trigger = ui::icon_button(&icons::ELLIPSIS, sidebar_menus::REPOSITORY_MENU).build(&ui.kit);
     let menu = Menu::new(&format!("{key}-menu"), sidebar_menus::REPOSITORY_MENU)
         .entries(menus::repository(app, &group.name, key, folded))

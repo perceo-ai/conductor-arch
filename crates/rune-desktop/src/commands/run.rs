@@ -8,7 +8,7 @@
 
 use rune::{El, Tx};
 
-use super::{COMMANDS, CommandId, actions};
+use super::{COMMANDS, CommandId, actions, workspace as places};
 use crate::domain::workspace::PullRequestState;
 use crate::domain::{Lifecycle, WorkspaceFacts};
 use crate::screens;
@@ -134,7 +134,9 @@ pub fn available(app: &AppState, id: CommandId) -> bool {
             .is_some_and(|pull_request| pull_request.state == PullRequestState::Open),
         _ => match id.workspace_slot() {
             Some(slot) => workspace_order(app).get(slot).is_some(),
-            None => screens::can_run(app, id),
+            None => {
+                places::available(app, workspace, id).unwrap_or_else(|| screens::can_run(app, id))
+            }
         },
     }
 }
@@ -175,7 +177,12 @@ fn perform(app: &mut AppState, tx: &mut Tx, id: CommandId) {
                     update(app, Msg::Navigate(Route::Workspace { name }));
                 }
             }
-            None => screens::run_command(app, id, tx),
+            None => {
+                let workspace = current_workspace(app).cloned();
+                if !places::perform(app, tx, workspace, id) {
+                    screens::run_command(app, id, tx);
+                }
+            }
         },
     }
 }
