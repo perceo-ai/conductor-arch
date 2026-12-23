@@ -52,6 +52,7 @@ use crate::state::{AppState, Route};
 use crate::ui::Ui;
 
 pub use fetch::Fetch;
+pub use open_in::has_menu as has_open_menu;
 use review::is_showing;
 pub use chats::summary as chat_summary;
 pub use state::{ChatSummary, Chats, DropZone, PaneMenu, Restore, State};

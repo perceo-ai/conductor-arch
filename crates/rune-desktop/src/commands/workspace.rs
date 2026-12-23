@@ -37,9 +37,11 @@ pub(super) fn available(
             !workspace.path.is_empty()
                 && open::availability(app, LocalAction::OpenPath).is_available()
         }),
-        // The menu is drawn only when it has somewhere to offer.
+        // The menu is drawn only when it has somewhere to offer: the
+        // workspace's folder, in the file manager and each editor, or its
+        // pull request.
         CommandId::OpenWorkspaceIn => {
-            workspace.is_some_and(|workspace| pull_request_url(app, &workspace.name).is_some())
+            workspace.is_some_and(|workspace| workspace::has_open_menu(app, workspace))
         }
         _ => return None,
     })
