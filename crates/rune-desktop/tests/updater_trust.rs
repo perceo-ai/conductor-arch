@@ -250,7 +250,7 @@ fn a_feed_signed_with_another_key_is_refused_as_not_trusted() {
 }
 
 #[test]
-fn a_feed_with_no_signature_is_refused() {
+fn a_feed_with_no_signature_is_refused_as_not_trusted() {
     let release = key();
     let updater = Updater::trusting(&release);
     let payload = b"unsigned".repeat(64);
@@ -261,6 +261,7 @@ fn a_feed_with_no_signature_is_refused() {
         "{:?}",
         looked.error
     );
+    assert_eq!(looked.verdict, FailureKind::NotTrusted);
     assert!(!updater.served.asked_for(PAYLOAD_URL));
 }
 
