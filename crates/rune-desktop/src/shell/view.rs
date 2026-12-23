@@ -38,6 +38,7 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .grip_labels(strings::sidebar::RESIZE, strings::sidebar::RESIZE)
         .reduced_motion(cx.is_reduced_motion())
         .build(&ui.kit);
+    crate::screens::dialogs::view(app, &mut ui);
     screens::host_setup::gate(app, &mut ui);
     ui::overlay::host(app, &mut ui);
     hints::view(app, &mut ui);

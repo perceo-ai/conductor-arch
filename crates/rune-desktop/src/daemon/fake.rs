@@ -198,6 +198,10 @@ impl Transport for FakeDaemon {
             ArchcarRequest::ListArchductors {} => ArchcarResponse::Archductors {
                 archductors: inner.inventory.archductors.clone(),
             },
+            // A daemon with no saved layouts: every workspace screen asks.
+            ArchcarRequest::ListLayoutPresets => ArchcarResponse::LayoutPresets {
+                presets: Vec::new(),
+            },
             other => ArchcarResponse::Error {
                 message: format!("the fake daemon has no answer for {other:?}"),
             },

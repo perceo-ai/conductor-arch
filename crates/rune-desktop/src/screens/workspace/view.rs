@@ -43,7 +43,7 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
                         .as_deref()
                         .filter(|name| *name != shown.facts.name)
                         .map(|_| drop_zones::view(ui, shown, hover));
-                    let drawn = pane::view(app, ui, shown, zones);
+                    let drawn = pane::view(app, cx, ui, shown, zones);
                     frame.child(sized(drawn, shown, direction))
                 })
                 .w_full()

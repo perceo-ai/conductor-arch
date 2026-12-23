@@ -1,5 +1,19 @@
 # Progress
 
+## Rune Workbench Layout, WP-08 (2026-12-22)
+
+- WP-08 of the Rune rewrite, in `crates/rune-desktop` only; the Electron app
+  and the CLI are unchanged. The workspace screen is now a workbench: a split
+  tree of tab groups holding the twelve panels, drawn from a layout preset.
+- Built-in layouts Code, Wide, Review and Watch; saved layouts live in the
+  daemon in the format Electron writes, so either app loads the other's.
+- The layout menu switches, saves, renames, deletes and sets the repository
+  default. Edit mode adds split handles, drag with drop targets, keyboard
+  moves, hide and add panel. Changing a built-in makes a named copy.
+- Collapsing a group and switching tabs are view state and are never saved.
+- The Terminal panel is the WP-18 dock; every other panel is a placeholder
+  until its package lands (`workbench::registry`). The pane top bar is a
+  stand-in for WP-07.
 ## Rune Sidebar, WP-06 (2026-12-22)
 
 - WP-06 of the Rune rewrite: the sidebar in `crates/rune-desktop` now has the
@@ -113,6 +127,7 @@
   "Drawing".
 - Nothing user-visible moved: the Electron app in `desktop/` is unchanged and
   the CLI is not affected.
+
 
 ## Rune Desktop Commands And Keymap (2026-12-22)
 
