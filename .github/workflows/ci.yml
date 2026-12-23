@@ -27,7 +27,10 @@ permissions:
 
 concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && format('{0}-manual-{1}', github.workflow, github.run_id) || (github.event_name == 'pull_request' && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || format('{0}-{1}', github.workflow, github.ref)) }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  # Only a pull request's older runs are cancelled. A push to main runs to the
+  # end, so main always reports a result even when merges land minutes apart;
+  # GitHub keeps at most one run waiting per group, so this cannot pile up.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
