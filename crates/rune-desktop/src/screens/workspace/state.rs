@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{panels, terminal};
+use super::{panels, terminal, workbench};
 use super::update::Msg;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::state::{Load, Route};
@@ -72,6 +72,10 @@ pub struct State {
     /// The summary, todos and other panels of each workspace opened, by
     /// workspace name.
     pub panels: panels::State,
+    /// The pull request strip and Checks panel, per workspace.
+    pub pull_request: super::pull_request::State,
     /// The terminal dock of the workspace with focus.
     pub terminal: terminal::State,
+    /// Layout presets, edit mode and the panel drag of the pane with focus.
+    pub workbench: workbench::State,
 }

@@ -14,6 +14,9 @@ const PROPER_NOUNS: &[&str] = &[
     "Codex",
     "GitHub",
     "Linear",
+    "MCP",
+    "QR",
+    "Linux",
     "SSH",
 ];
 

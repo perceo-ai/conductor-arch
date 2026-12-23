@@ -84,6 +84,9 @@ const SCENES: &[Scene] = &[
     ("gallery", |state| {
         update(state, Msg::Navigate(Route::Gallery));
     }),
+    ("host-setup", |state| {
+        update(state, Msg::Navigate(Route::HostSetup));
+    }),
     ("filtered", |state| {
         state.shell.filter = rune::TextEdit::new("pay");
     }),
@@ -106,11 +109,18 @@ pub fn build(launch: Launch) -> App<AppState> {
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         on_key: Some(shell::on_key),
+<<<<<<< HEAD
+        poll: Some(|state, now, tx| {
+            sync_fonts(state, tx)
+                | ui::overlay::poll(state, now, tx)
+                | screens::on_tick(state, now, tx)
+=======
         poll: Some(|state, clock, tx| {
             let fonts = sync_fonts(state, tx);
             let overlays = ui::overlay::poll(state, clock, tx);
             let screens = screens::on_tick(state, clock, tx);
             fonts || overlays || screens
+>>>>>>> origin/main
         }),
         ..AppSpec::without_init(strings::APP_NAME, size::WINDOW_DEFAULT, shell::view)
     };
