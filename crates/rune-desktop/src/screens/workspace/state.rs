@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{file_tab, files, panels, terminal, workbench};
+use super::{changes, diff_viewer, file_tab, files, panels, terminal, workbench};
 use super::update::Msg;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::state::{Load, Route};
@@ -84,4 +84,8 @@ pub struct State {
     pub file_tab: file_tab::State,
     /// Layout presets, edit mode and the panel drag of the pane with focus.
     pub workbench: workbench::State,
+    /// The Changes panel of each workspace opened, by workspace name.
+    pub changes: changes::State,
+    /// The diff each workspace has open, by workspace name.
+    pub diff_viewer: diff_viewer::State,
 }

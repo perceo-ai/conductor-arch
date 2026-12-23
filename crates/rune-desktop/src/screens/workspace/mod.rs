@@ -10,8 +10,10 @@
 //! Other code opens workspaces through [`Msg`]: `Msg::OpenInSplit` for "open
 //! beside what is showing", and plain `update::Msg::Navigate` for "open here".
 
+pub mod changes;
 pub mod chat;
 mod chats;
+pub mod diff_viewer;
 mod drop_zones;
 mod fetch;
 mod file_hooks;
@@ -23,6 +25,7 @@ mod pane;
 pub mod panels;
 pub mod panes;
 pub mod pull_request;
+mod review;
 mod state;
 pub mod terminal;
 mod update;
@@ -46,6 +49,7 @@ use crate::state::{AppState, Route};
 use crate::ui::Ui;
 
 pub use fetch::Fetch;
+use review::is_showing;
 pub use state::{ChatSummary, Chats, DropZone, PaneMenu, Restore, State};
 pub use update::{Msg, update};
 
@@ -71,6 +75,7 @@ impl Screen for Registration {
 
     fn on_enter(app: &mut AppState) {
         update::enter(app);
+        review::enter(app);
         if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
             panels::update(app, panels::Msg::Show(workspace.clone()));
             pull_request::update(app, pull_request::Msg::Show(workspace.clone()));
@@ -87,6 +92,7 @@ impl Screen for Registration {
         pull_request::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
         file_hooks::on_daemon_event(app, event);
+        review::on_daemon_event(app, event);
     }
 
     fn on_inventory(app: &mut AppState) {
@@ -114,6 +120,7 @@ impl Screen for Registration {
         terminal::on_resync(app);
         workbench::resync(app);
         file_hooks::on_resync(app);
+        review::resync(app);
     }
 
     fn can_run(app: &AppState, command: CommandId) -> bool {

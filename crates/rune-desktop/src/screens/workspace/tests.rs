@@ -3,6 +3,7 @@
 mod chat_pane;
 mod drag;
 mod restore;
+pub(in crate::screens::workspace) mod review;
 mod terminal_dock;
 
 use archductor_core::archcar::protocol::{

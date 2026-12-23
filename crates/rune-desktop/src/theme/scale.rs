@@ -92,6 +92,8 @@ pub mod size {
     pub const LOADER_DOT: f32 = 3.5;
     /// The loader's grid, `(rows, columns)`.
     pub const LOADER_GRID: (usize, usize) = (4, 14);
+    /// The band naming each file in a diff.
+    pub const DIFF_FILE_HEADER: f32 = 34.0;
     /// The bar across the top of a workspace pane.
     pub const PANE_BAR: f32 = 38.0;
     /// How many times wider than its neighbour the workspace pane with focus

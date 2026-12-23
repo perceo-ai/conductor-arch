@@ -13,6 +13,7 @@
 
 pub mod achievements;
 pub mod attention;
+pub mod changes;
 pub mod chat;
 pub mod checkpoints;
 pub mod commands;
@@ -21,6 +22,8 @@ pub mod context;
 pub mod dashboard;
 pub mod dialog;
 pub mod dialogs;
+pub mod diff;
+pub mod diff_viewer;
 pub mod files;
 pub mod gallery;
 pub mod history;

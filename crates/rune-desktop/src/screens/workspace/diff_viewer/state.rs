@@ -1,0 +1,63 @@
+use std::collections::BTreeMap;
+
+use archductor_core::archcar::protocol::WorkspaceChangeScope;
+
+use super::super::Fetch;
+use crate::ui::diff::DiffPane;
+
+/// What the viewer is showing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// One file's changes within a scope.
+    File {
+        path: String,
+        scope: WorkspaceChangeScope,
+    },
+    /// Everything one commit changed, with its message.
+    Commit { sha: String },
+}
+
+/// One workspace's diff viewer.
+#[derive(Default)]
+pub struct Viewer {
+    pub target: Option<Target>,
+    /// Whether the diff for `target` has arrived; the diff itself is in
+    /// `pane`.
+    pub load: Fetch<()>,
+    pub pane: DiffPane,
+}
+
+impl Viewer {
+    /// The file on show and the scope it was opened in, if it is a file.
+    #[must_use]
+    pub fn open_file(&self) -> Option<(&str, &WorkspaceChangeScope)> {
+        match &self.target {
+            Some(Target::File { path, scope }) => Some((path, scope)),
+            Some(Target::Commit { .. }) | None => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    viewers: BTreeMap<String, Viewer>,
+    /// What a workspace with nothing opened shows.
+    blank: Viewer,
+}
+
+impl State {
+    #[must_use]
+    pub fn viewer(&self, workspace: &str) -> &Viewer {
+        self.viewers.get(workspace).unwrap_or(&self.blank)
+    }
+
+    pub(in crate::screens::workspace) fn viewer_mut(&mut self, workspace: &str) -> &mut Viewer {
+        self.viewers.entry(workspace.to_owned()).or_default()
+    }
+
+    pub(in crate::screens::workspace) fn rename(&mut self, from: &str, to: &str) {
+        if let Some(viewer) = self.viewers.remove(from) {
+            self.viewers.insert(to.to_owned(), viewer);
+        }
+    }
+}
