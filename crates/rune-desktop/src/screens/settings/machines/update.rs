@@ -6,6 +6,7 @@ use super::state::{Adding, Form};
 use super::{ADD_DIALOG, state_mut};
 use crate::daemon::machines::Machines;
 use crate::daemon::{DaemonError, DaemonId, MachineAddress, Nearby, NewMachine};
+use crate::screens::settings;
 use crate::state::{AppState, Load, Route};
 use crate::strings::{connection, machines as copy};
 use crate::ui::overlay::{self, Msg as Overlay};
@@ -91,9 +92,13 @@ fn switch(app: &mut AppState, daemon: DaemonId) {
 /// the shell starts over; someone who was looking at settings stays there.
 fn changed(app: &mut AppState, daemon: DaemonId, label: String) {
     let in_settings = matches!(app.nav.current(), Route::Settings);
+    // Starting over forgets which section was open; it is put back, so the
+    // row that was just pressed is still on screen saying "In use".
+    let section = app.screens.settings.section;
     shell::update(app, shell::Msg::MachineChanged { daemon, label });
     if in_settings {
         shell::update(app, shell::Msg::Navigate(Route::Settings));
+        settings::update(app, settings::Msg::Show(section));
     }
 }
 

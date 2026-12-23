@@ -10,7 +10,7 @@ use rune::{Cx, El, Icon, col, icon, row};
 use super::model::{PanelId, PanelKind, limits};
 use crate::domain::WorkspaceFacts;
 use crate::screens::workspace::model::Pane;
-use crate::screens::workspace::{chat_tabs, pull_request, review, terminal};
+use crate::screens::workspace::{chat_tabs, panels, pull_request, review, terminal};
 use crate::state::AppState;
 use crate::strings::workbench as copy;
 use crate::theme::{size, space, typography};
@@ -90,16 +90,16 @@ pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui,
         PanelId::Checks => pull_request::checks_panel::view(app, ui, &pane.facts.name),
         // WP-15: the changed files, by scope.
         PanelId::Changes => review::changes(app, ui, &pane.facts.name),
-        // STAND-IN(WP-13 summary,
-        // WP-14 files, WP-15 changes, WP-16 checks, and the packages for
-        // todos, checkpoints, processes, timeline and context): each takes
-        // its arm when it lands.
+        // WP-19: the six smaller panels.
         PanelId::Summary
         | PanelId::Todos
         | PanelId::Checkpoints
         | PanelId::Processes
         | PanelId::Timeline
-        | PanelId::Context => placeholder(panel, ui),
+        | PanelId::Context => match panels::Panel::from_id(panel) {
+            Some(which) => panels::body(app, ui, &pane.facts.name, which),
+            None => placeholder(panel, ui),
+        },
     }
 }
 
