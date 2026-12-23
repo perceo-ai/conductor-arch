@@ -83,5 +83,5 @@ fn a_machine_switch_forgets_what_the_old_machine_said() {
         label: "studio".to_owned(),
     });
     assert_eq!(harness.state().screens.host_setup.section, Section::Machine);
-    assert!(harness.state().nav.current() != &Route::HostSetup);
+    assert_ne!(harness.state().nav.current(), &Route::HostSetup);
 }

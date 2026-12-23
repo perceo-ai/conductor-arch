@@ -175,7 +175,8 @@ fn the_card_renders_each_state_dark_and_light() {
 
 #[test]
 fn the_gate_renders_its_three_forms_dark_and_light() {
-    let forms: [(&str, fn() -> FakeDaemon, GateKind); 4] = [
+    type Scripted = fn() -> FakeDaemon;
+    let forms: [(&str, Scripted, GateKind); 4] = [
         ("local", || with(missing()), GateKind::Local),
         ("file-access", || with(denied(true)), GateKind::FileAccess),
         (

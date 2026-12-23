@@ -38,6 +38,9 @@ pub fn respond(daemon: &FakeDaemon) {
     });
 }
 
+/// A way to build the daemon a case runs against.
+type Scripted = fn() -> FakeDaemon;
+
 fn listening(listen: Option<&'static str>, token: &'static str) -> FakeDaemon {
     let daemon = daemon();
     daemon.respond(move |request| {
@@ -81,7 +84,7 @@ fn the_card_renders_every_state_dark_and_light() {
         });
         daemon
     };
-    let states: [(&str, fn() -> FakeDaemon); 6] = [
+    let states: [(&str, Scripted); 6] = [
         ("ready", daemon),
         ("not-listening", || listening(None, TOKEN)),
         ("this-computer-only", || listening(Some("127.0.0.1:7420"), TOKEN)),
@@ -101,7 +104,7 @@ fn the_card_renders_every_state_dark_and_light() {
 
 #[test]
 fn the_pill_and_the_obstacle_say_what_is_in_the_way() {
-    let cases: [(fn() -> FakeDaemon, &str, Option<&str>); 4] = [
+    let cases: [(Scripted, &str, Option<&str>); 4] = [
         (daemon, words::READY, None),
         (|| listening(None, TOKEN), words::NOT_SET_UP, Some(copy::NOT_LISTENING)),
         (

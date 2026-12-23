@@ -45,6 +45,10 @@ pub enum Readiness {
 impl Access {
     /// The response becomes an `Access` here and nowhere else, so the token
     /// is a plain string for exactly one expression.
+    ///
+    /// # Errors
+    /// The daemon's refusal, or [`DaemonError::UnexpectedResponse`] for any
+    /// other answer.
     pub fn decode(response: ArchcarResponse) -> Result<Self, DaemonError> {
         expect_response!(
             response,

@@ -111,7 +111,7 @@ mod tests {
         );
         let one = install(&Kind::Agent { provider: Some("codex".to_owned()) }, &names);
         assert_eq!(one.len(), 1);
-        assert!(install(&Kind::FileAccess, &names).is_empty());
-        assert!(install(&Kind::Other, &names).is_empty());
+        assert_eq!(install(&Kind::FileAccess, &names).len(), 0);
+        assert_eq!(install(&Kind::Other, &names).len(), 0);
     }
 }

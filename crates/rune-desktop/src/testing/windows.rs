@@ -82,7 +82,7 @@ impl Harness {
 
     /// Render a secondary window to `target/rune-snapshots/<name>.png`.
     pub fn snapshot_window(&mut self, key: &str, name: &str) -> PathBuf {
-        let (pixels, size) = self.in_window(key, |window| snapshot::paint(window));
+        let (pixels, size) = self.in_window(key, snapshot::paint);
         let (texels, _) = pixels.as_chunks::<4>();
         assert!(
             texels.iter().any(|texel| Some(texel) != texels.first()),

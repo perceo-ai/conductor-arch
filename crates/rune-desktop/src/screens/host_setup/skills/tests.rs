@@ -309,7 +309,7 @@ fn cancel_writes_nothing_and_reopening_starts_with_everything_chosen() {
     harness.click("skills-sync");
     harness.click("sync-skill-ship");
     harness.click("sync-cancel");
-    assert!(applied(&harness).is_empty());
+    assert_eq!(applied(&harness).len(), 0, "cancel applies nothing");
     assert!(!harness.state().overlays.is_open(super::sync::DIALOG));
     harness.click("skills-sync");
     let state = &harness.state().screens.host_setup.skills.sync;
