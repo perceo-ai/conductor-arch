@@ -101,18 +101,14 @@ fn rows(ui: &Ui, chat: &Chat) -> El {
                 let previous = index.checked_sub(1).and_then(|above| chat.row(above));
                 let ctx = Ctx { theme: &theme, kit: &kit, chat };
                 let drawn = rows::view(ctx, this, previous);
-                // WP-13: the match find in chat is on.
-                let drawn = if chat.find.is_current(&this.id) {
-                    find::mark(&theme, drawn)
-                } else {
-                    drawn
-                };
+                // WP-13: the match find in chat is on is set apart.
+                let current = chat.find.is_current(&this.id);
+                let drawn = if current { find::mark(&theme, drawn) } else { drawn };
                 // WP-12: the fork actions under the answer that ends a turn.
                 let drawn = fork::attach(&theme, chat, index, drawn);
-                // WP-13: the match find left takes the keyboard. Last, so
-                // it is the element that carries the row's key: the fork
-                // actions wrap the row in another.
-                if chat.find.is_landing(&this.id) {
+                // WP-13: the match, or the one find left, can take the
+                // keyboard. Last, so it is the element the list keys.
+                if current || chat.find.is_landing(&this.id) {
                     find::landing(drawn)
                 } else {
                     drawn
