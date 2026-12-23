@@ -1,0 +1,79 @@
+name: Rune packaging setup
+description: >
+  What a job needs before it can package the Rune desktop app: both Rust
+  toolchains, the system libraries, appimagetool on Linux, and the two Rune
+  tools at the app's pinned revision (scripts/rune-tools.sh). Its outputs are
+  the paths the packaging scripts read as RUNE_TOOLS and APPIMAGETOOL.
+
+inputs:
+  cache-key:
+    description: Names this job's build cache, so debug and release builds do not share one.
+    required: true
+
+outputs:
+  tools:
+    description: The folder holding the Rune tools, for RUNE_TOOLS.
+    value: ${{ steps.tools.outputs.path }}
+  appimagetool:
+    description: Path to appimagetool on Linux, for APPIMAGETOOL. Empty elsewhere.
+    value: ${{ steps.appimagetool.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install system dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -q
+        # Building: the same as the Rune desktop lane. Running an AppImage:
+        # FUSE. The update proof opens a window: a display and X libraries.
+        sudo apt-get install -y --no-install-recommends \
+          pkg-config git libxkbcommon-dev libwayland-dev \
+          fuse libfuse2t64 desktop-file-utils file \
+          xvfb xauth libxkbcommon-x11-0 libxcb1 libx11-xcb1
+
+    - name: Install appimagetool
+      id: appimagetool
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        TOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage
+        TOOL_SHA256: 46fdd785094c7f6e545b61afcfb0f3d98d8eab243f644b4b17698c01d06083d1
+      run: |
+        set -euo pipefail
+        tool="$RUNNER_TEMP/appimagetool"
+        curl -fsSL --retry 3 -o "$tool" "$TOOL_URL"
+        echo "$TOOL_SHA256  $tool" | sha256sum --check --quiet
+        chmod +x "$tool"
+        echo "path=$tool" >> "$GITHUB_OUTPUT"
+
+    # Two workspaces, two pinned toolchains: the repository's, for the
+    # background service and the command line tool, and the app's own.
+    - name: Install Rust toolchains
+      shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install
+        (cd crates/rune-desktop && rustup toolchain install)
+
+    - name: Cache builds and tools
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+          crates/rune-desktop/target
+          rune-tools
+        key: ${{ runner.os }}-rune-packaging-${{ inputs.cache-key }}-${{ hashFiles('Cargo.lock', 'crates/rune-desktop/Cargo.lock', 'crates/rune-desktop/rust-toolchain.toml', 'rust-toolchain.toml') }}
+        restore-keys: |
+          ${{ runner.os }}-rune-packaging-${{ inputs.cache-key }}-
+
+    - name: Install the Rune tools
+      id: tools
+      shell: bash
+      run: |
+        set -euo pipefail
+        scripts/rune-tools.sh "$PWD/rune-tools"
+        echo "path=$PWD/rune-tools" >> "$GITHUB_OUTPUT"
