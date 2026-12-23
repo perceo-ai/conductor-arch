@@ -5,6 +5,10 @@
 //! they land on; each tab's mark and queue count are part of its name, so
 //! they are heard as well as seen.
 //!
+//! A chat's tab leads with the code glyph. While the chat's agent runs,
+//! the glyph is the sidebar's working spinner instead, and that is the
+//! only thing on the tab that says so.
+//!
 //! A tab is one compact shell, as in the Electron app: its title, cut short
 //! when it is long, and its close button inside it at the end. The button
 //! shows once the pointer or the keyboard reaches the tab, and always on
@@ -156,12 +160,30 @@ fn chat_tab(
     let title = model::named(&chat.title);
     let mark = model::facts(app, id, showing).mark();
     let queue = model::queued(app, id);
+    // The glyph every chat's tab leads with, and the spinner that takes its
+    // place while the agent runs. The tab's name says "working" in words.
+    let glyph = if mark == TabMark::Working {
+        ui::working_spinner(ui)
+            .a11y_hidden()
+            .key(format!("chat-tab-working-{}", id.0))
+    } else {
+        let ink = if showing {
+            theme.text.heading
+        } else {
+            theme.text.label
+        };
+        icon(&icons::CODE, size::ICON_SM)
+            .color(ink.into())
+            .a11y_hidden()
+            .key(format!("chat-tab-icon-{}", id.0))
+    };
     let dot = mark_color(theme, mark).map(|color| {
         el().size(size::DOT, size::DOT)
             .radius(radius::PILL)
             .fill(color.into())
             .key(format!("chat-tab-mark-{}", id.0))
     });
+    let lead = row().items_center().gap(space::XS).child(glyph).children(dot);
     let badge = (queue > 0).then(|| {
         row()
             .px(space::SM)
@@ -190,14 +212,14 @@ fn chat_tab(
         workspace,
         chat: id,
     });
-    shell.build(ui, (dot, badge), select, close)
+    shell.build(ui, (Some(lead), badge), select, close)
 }
 
-/// A mark is a colour and, in the tab's name, a word.
+/// A mark is a colour and, in the tab's name, a word. Work under way has
+/// no dot: the spinner in place of the tab's glyph says it.
 fn mark_color(theme: &Theme, mark: TabMark) -> Option<Rgba> {
     match mark {
-        TabMark::None => None,
-        TabMark::Working => Some(theme.accent.fill),
+        TabMark::None | TabMark::Working => None,
         TabMark::NeedsInput => Some(theme.status.warning),
         TabMark::Finished => Some(theme.text.faint),
     }

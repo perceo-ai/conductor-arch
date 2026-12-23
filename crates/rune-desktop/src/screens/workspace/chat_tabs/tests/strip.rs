@@ -6,7 +6,8 @@ use rune::{Key, Mods};
 use super::super::fork::action_key;
 use super::super::{Msg, closed_menu, strip, update};
 use super::{
-    NEXT, TALKED, WORKSPACE, finish_unread, open, open_in, sent, set_working, shown, tab, thread,
+    NEXT, TALKED, WORKSPACE, finish_turn, finish_unread, open, open_in, sent, set_working, shown,
+    start_turn, tab, thread,
 };
 use crate::commands::CommandId;
 use crate::domain::ChatId;
@@ -76,12 +77,38 @@ fn a_tab_is_one_compact_shell_with_its_close_button_inside() {
     // tab goes and is cut short there.
     let [short_x, _, short_width, _] = shell(TALKED);
     let [long_x, _, long_width, _] = shell(8);
-    assert!(short_width < size::CHAT_TAB_MAX / 2.0, "{short_width}");
+    assert!(short_width < size::CHAT_TAB_MAX * 0.75, "{short_width}");
     assert!((long_width - size::CHAT_TAB_MAX).abs() < NEAR, "{long_width}");
     // Tabs sit edge to edge: nothing stands between one and the next.
     assert!((short_x + short_width - long_x).abs() < NEAR);
     harness.assert_accessible();
     assert!(harness.snapshot("chat-tabs-compact-dark").exists());
+}
+
+#[test]
+fn a_tabs_glyph_is_a_spinner_while_its_chat_runs_and_the_glyph_again_after() {
+    let (mut harness, chats) = open(vec![thread(TALKED, "Retry queue"), thread(8, "Flaky sync")]);
+    assert!(harness.has("chat-tab-icon-8") && !harness.has("chat-tab-working-8"));
+    let [glyph_x, _, glyph_width, _] = harness.rect("chat-tab-icon-8").unwrap();
+
+    let chat = start_turn(&mut harness, &chats, 8);
+    // Read once, so the app knows its agent is at work.
+    harness.click(&tab(8));
+    harness.click(&tab(TALKED));
+    assert!(harness.has("chat-tab-working-8") && !harness.has("chat-tab-icon-8"));
+    // The spinner stands where the glyph stood, the size the glyph was.
+    let [spinner_x, _, spinner_width, _] = harness.rect("chat-tab-working-8").unwrap();
+    assert!((spinner_x - glyph_x).abs() < NEAR, "{spinner_x} {glyph_x}");
+    assert!((spinner_width - glyph_width).abs() < NEAR, "{spinner_width} {glyph_width}");
+    assert_eq!(
+        harness.tree().find(&tab(8)).unwrap().name.as_deref(),
+        Some("Flaky sync, working")
+    );
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-tabs-working-dark").exists());
+
+    finish_turn(&mut harness, &chat, 8);
+    assert!(harness.has("chat-tab-icon-8") && !harness.has("chat-tab-working-8"));
 }
 
 #[test]
@@ -168,6 +195,14 @@ fn a_tabs_mark_and_queue_are_drawn_and_said() {
         assert!(harness.has_text("2"), "the queue count is drawn");
         assert!(harness.has("chat-tab-mark-8") && harness.has("chat-tab-mark-9"));
         assert!(harness.has("chat-tab-queue-10"));
+        // Work under way is the spinner in place of the tab's glyph, and
+        // nothing else on the tab.
+        assert!(harness.has("chat-tab-working-10") && !harness.has("chat-tab-icon-10"));
+        assert!(!harness.has("chat-tab-mark-10"), "a working chat has no dot");
+        for idle in [TALKED, 8, 9] {
+            assert!(harness.has(&format!("chat-tab-icon-{idle}")), "{idle}");
+            assert!(!harness.has(&format!("chat-tab-working-{idle}")), "{idle}");
+        }
         assert!(!harness.has("chat-tab-mark-7"), "the chat on show has no mark");
         harness.assert_accessible();
         let theme = if dark { "dark" } else { "light" };
