@@ -30,7 +30,7 @@ pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
                 .h(size::BORDER)
                 .fill(ui.theme.border.hairline.into()),
         )
-        .child(body(app, ui, workspace, viewer))
+        .child(content(app, ui, workspace, viewer))
         .role("region")
         .label(copy::LABEL)
         .key("diff-viewer")
@@ -73,7 +73,14 @@ fn header(ui: &Ui, workspace: &str, target: &Target) -> El {
     )
 }
 
-fn body(app: &AppState, ui: &Ui, workspace: &str, viewer: &Viewer) -> El {
+/// The diff alone, with no bar of its own: what the file tab shows as its
+/// Diff view.
+pub fn body(app: &AppState, ui: &Ui, workspace: &str) -> El {
+    let viewer = app.screens.workspace.diff_viewer.viewer(workspace);
+    content(app, ui, workspace, viewer)
+}
+
+fn content(app: &AppState, ui: &Ui, workspace: &str, viewer: &Viewer) -> El {
     let content = match &viewer.load {
         Fetch::Loading => ui::label(copy::LOADING, typography::SMALL, ui.theme.text.faint)
             .px(space::LG)

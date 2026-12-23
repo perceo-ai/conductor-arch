@@ -106,7 +106,7 @@ impl FakeDaemon {
                 None => Arc::new(self.clone()),
             },
             DaemonId::Local if inner.book.has_peers() => {
-                pinned(self.clone(), strings::connection::THIS_MACHINE.to_owned())
+                pinned(self.clone(), strings::connection::THIS_COMPUTER.to_owned())
             }
             DaemonId::Local | DaemonId::EnvPinned(_) => Arc::new(self.clone()),
         }
@@ -116,6 +116,9 @@ impl FakeDaemon {
 impl Directory for FakeDaemon {
     fn machines(&self) -> Result<Machines, DaemonError> {
         let inner = self.lock();
+        if let Some(failure) = &inner.machines_failure {
+            return Err(failure.clone());
+        }
         Ok(Machines {
             selected: inner.identity.clone(),
             saved: inner
@@ -158,6 +161,22 @@ impl Directory for FakeDaemon {
         if inner.identity == DaemonId::Saved(id.to_owned()) {
             inner.identity = DaemonId::Local;
         }
+        Ok(())
+    }
+
+    fn rename(&self, id: &str, name: &str) -> Result<(), DaemonError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(DaemonError::Invalid(strings::connection::NAME_NEEDED));
+        }
+        let mut inner = self.lock();
+        let saved = inner
+            .book
+            .saved
+            .iter_mut()
+            .find(|(machine, _)| machine.id == id);
+        let (machine, _) = saved.ok_or(DaemonError::UnknownMachine)?;
+        name.clone_into(&mut machine.label);
         Ok(())
     }
 

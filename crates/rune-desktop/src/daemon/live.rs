@@ -132,7 +132,7 @@ impl Transport for LiveTransport {
 
     fn label(&self) -> String {
         match self.identity() {
-            DaemonId::Local => strings::connection::THIS_MACHINE.to_owned(),
+            DaemonId::Local => strings::connection::THIS_COMPUTER.to_owned(),
             DaemonId::Saved(id) => machines::label_of(&self.paths, &id).unwrap_or(id),
             DaemonId::EnvPinned(address) => address,
         }
@@ -185,6 +185,10 @@ impl Directory for LiveTransport {
 
     fn forget(&self, id: &str) -> Result<(), DaemonError> {
         machines::forget(&self.paths, id)
+    }
+
+    fn rename(&self, id: &str, name: &str) -> Result<(), DaemonError> {
+        machines::rename(&self.paths, id, name)
     }
 
     fn nearby(&self) -> Result<Vec<Nearby>, DaemonError> {

@@ -13,7 +13,7 @@ mod tree;
 
 use rune::{Cx, El, Key, KeyEvent, Tx, col, row};
 
-use super::model::Layout;
+use super::model::{Layout, PanelId};
 use super::model::drop::LeafRect;
 use super::state::{self, Drag};
 use super::update::{Msg, send, update};
@@ -54,6 +54,9 @@ pub(super) struct Frame<'a> {
     pub drag: Option<&'a Drag>,
     /// Where each group was on screen last frame, for resolving a drop.
     pub leaves: Vec<LeafRect>,
+    /// How many files the Changes panel lists, while it is the one showing
+    /// in its group: its tab counts what the list shows.
+    pub listed_changes: Option<usize>,
 }
 
 impl Frame<'_> {
@@ -116,6 +119,10 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, pane: &Pane<'_>)
         only,
         drag: workbench.drag.as_ref().filter(|_| editing),
         leaves: Vec::new(),
+        listed_changes: layout
+            .leaf_of(PanelId::Changes)
+            .filter(|leaf| !leaf.collapsed && leaf.active_panel() == Some(PanelId::Changes))
+            .and_then(|_| app.screens.workspace.changes.listed_count(&pane.facts.name)),
     };
     if editing {
         frame.leaves = drag::measure(cx, layout);

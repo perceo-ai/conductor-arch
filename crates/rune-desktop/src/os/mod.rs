@@ -21,6 +21,7 @@
 pub mod alerts;
 pub mod crash;
 pub mod editors;
+pub mod flavor;
 pub mod github;
 pub mod host;
 pub mod links;
@@ -118,3 +119,5 @@ pub fn run<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod window_tests;

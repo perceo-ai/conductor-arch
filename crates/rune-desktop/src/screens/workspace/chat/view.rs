@@ -21,8 +21,9 @@ pub fn view(app: &AppState, ui: &Ui, thread_id: i64) -> El {
     match &chat.load {
         Load::Failed(reason) => failed(ui, thread_id, reason),
         Load::Pending if chat.is_empty() => loading(ui),
-        // `stand-in`: replace with WP-12 chat intro.
-        Load::Ready if chat.is_empty() => ui::empty_state(
+        // `stand-in`: replace with WP-12 chat intro. A plan waiting is
+        // drawn with the rows, so a chat holding only a plan is not empty.
+        Load::Ready if chat.is_empty() && !chat.has_pending_plan() => ui::empty_state(
             ui,
             &icons::CIRCLE_DASHED,
             copy::EMPTY_TITLE,

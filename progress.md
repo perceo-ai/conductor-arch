@@ -23,6 +23,27 @@
   (the manual step is written down); no rpm; Linux gives a new version only
   5 seconds to draw before rolling back. The CLI and the Electron app are
   unchanged. Details and open decisions: `docs/rune/UPDATES.md`.
+## Rune Settings And Hosts Parity, WP-30D (2026-12-22)
+
+- WP-30D of the Rune rewrite: the parity sweep for settings and hosts
+  (settings shell, appearance, machines and transfer, host setup) and the
+  CLI flows that do the same things. The checklist, one row per PARITY.md
+  Part 1 row with the tests that prove it, is
+  `docs/rune/parity-checklist/settings-hosts.md`.
+- Found and fixed: Settings showed "This section is not here yet" under
+  Agents and Usage, and the background service, update, phone pairing,
+  tools for agents, skills and readiness cards could only be reached at a
+  route nothing links to. Settings now draws them under Machines, Agents,
+  Usage and (the machine update card, as in Electron) Advanced, reads them when the section opens, and finds them in search.
+  This supersedes the "stand-in route" and "empty hosts" notes in the
+  WP-27 and WP-24 entries below.
+- New tests: the cards through Settings, the app update check, General's
+  choices across a restart, and that every value a Repository behavior row
+  writes is one core's settings parser (the CLI's and the daemon's) accepts.
+- Not done: the five manual checks in the checklist (a real phone, a real
+  tailnet, the macOS privacy pane, a real service install, a screen
+  reader) have not been run.
+- Rune app only. The Electron app in `desktop/` and the CLI are unchanged.
 
 ## Rune Chat Rows and Cards, WP-10 (2026-12-22)
 

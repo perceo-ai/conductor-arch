@@ -2,6 +2,7 @@
 
 mod chat_pane;
 mod drag;
+mod parity_panes;
 mod restore;
 pub(in crate::screens::workspace) mod review;
 mod terminal_dock;
@@ -153,7 +154,8 @@ fn a_second_workspace_opens_in_a_split_and_takes_focus_and_the_workbench() {
     assert!(app.snapshot("workspace-split-right-dark").exists());
 
     // Pressing the other pane moves the focus, and the workbench with it.
-    app.click("pane-chat-1");
+    let [x, y, width, height] = app.rect("pane-title-1").expect("the other pane's title");
+    app.click_at(x + width / 2.0, y + height / 2.0);
     assert_eq!(panes(&app), (vec![1, 2], 0));
     assert_eq!(route(&app), Some(PAYMENTS));
     assert!(app.has("pane-panels-1") && !app.has("pane-panels-2"));
@@ -296,8 +298,11 @@ fn a_pull_request_can_be_opened_from_the_bar() {
     assert_eq!(app.state().shell.notice, None);
     assert_eq!(app.runtime().take_url_requests().len(), 1);
 
-    let app = showing(PAYMENTS);
-    assert!(!app.has("pane-open-1-trigger"), "nowhere to open it: no menu");
+    // A workspace with no pull request still has its folder to open.
+    let mut app = showing(PAYMENTS);
+    app.click("pane-open-1-trigger");
+    assert!(!app.has("pane-open-1-pull-request"));
+    assert!(app.has("pane-open-1-folder-0"));
 }
 
 #[test]

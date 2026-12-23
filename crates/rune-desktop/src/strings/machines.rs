@@ -12,13 +12,16 @@ use crate::daemon::transfer::Step;
 
 pub const TITLE: &str = "Machines";
 pub const DETAIL: &str = "Work on this computer, or on another machine that runs Archductor.";
-pub const THIS_COMPUTER: &str = "This computer";
+/// Under "This computer", where a saved machine shows its address.
+pub const LOCAL_DETAIL: &str = "Where this app is running";
 /// This computer, in the middle of a sentence.
 pub const HERE: &str = "this computer";
 pub const IN_USE: &str = "In use";
 pub const SWITCH: &str = "Switch";
 pub const SWITCHING: &str = "Switching…";
 pub const FORGET: &str = "Forget";
+pub const RENAME: &str = "Rename";
+pub const RENAME_FIELD: &str = "Name";
 pub const ADD: &str = "Add machine…";
 pub const LOADING: &str = "Reading your saved machines…";
 pub const NONE_TITLE: &str = "No other machines yet";
@@ -79,6 +82,16 @@ pub fn pinned(address: &str) -> String {
 #[must_use]
 pub fn forget_title(name: &str) -> String {
     format!("Forget {name}?")
+}
+
+#[must_use]
+pub fn rename_title(name: &str) -> String {
+    format!("Rename {name}")
+}
+
+#[must_use]
+pub fn renamed(name: &str) -> String {
+    format!("Renamed to {name}")
 }
 
 #[must_use]
@@ -265,7 +278,7 @@ pub fn stopped(error: &TransferError) -> String {
         E::MissingRepository { machine, .. } => no_repository(
             machine
                 .as_deref()
-                .unwrap_or(super::connection::THIS_MACHINE),
+                .unwrap_or(super::connection::THIS_COMPUTER),
         ),
         E::CloneFailed { machine, message } => match machine {
             Some(machine) => format!("Couldn't clone the repository on {machine}: {message}"),

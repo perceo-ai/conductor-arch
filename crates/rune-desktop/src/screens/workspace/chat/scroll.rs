@@ -14,7 +14,7 @@
 //! | 5 | The view moves for any other reason (rows grew, a row was measured, we moved it) | No change of intent. This is what stops a chat walking away from its reader. |
 //! | 6 | Rows change while following | Go to the end. |
 //! | 7 | Older rows are asked for | They are reading. When the rows arrive, put the row they were on back where it was. |
-//! | 8 | The reader jumps to a message | They are reading, at that message. |
+//! | 8 | The reader jumps to a message | They are reading, at that message. Until they scroll, the next step along the messages counts from it, wherever the view could stop. |
 //! | 9 | Any move while reading | Remember the row at the top, for rule 1. |
 //!
 //! [`Scroll`] is plain data: it takes reports and returns [`Move`]s, and
@@ -91,6 +91,8 @@ pub struct Scroll {
     restore: bool,
     /// Rule 7 is owed: the row to hold while older rows arrive.
     held: Option<Anchor>,
+    /// Rule 8: the row last jumped to, until the reader scrolls.
+    jumped: Option<String>,
     /// Moves waiting for the next frame.
     moves: Vec<Move>,
 }
@@ -104,6 +106,14 @@ impl Scroll {
     #[must_use]
     pub const fn saved(&self) -> &Position {
         &self.saved
+    }
+
+    /// The row the reader jumped to and has not scrolled away from. The
+    /// view may have stopped short of it: the last messages of a chat
+    /// cannot reach the top.
+    #[must_use]
+    pub fn jumped(&self) -> Option<&str> {
+        self.jumped.as_deref()
     }
 
     /// Rule 1, first half: the chat is about to come on screen.
@@ -136,6 +146,7 @@ impl Scroll {
             }
             // The reader has taken over: a pending hold would fight them.
             self.held = None;
+            self.jumped = None;
         }
         if self.follow == Follow::End {
             self.saved = Position::End;
@@ -194,6 +205,7 @@ impl Scroll {
     pub fn jump_to(&mut self, row: String) {
         self.follow = Follow::Reading;
         self.held = None;
+        self.jumped = Some(row.clone());
         // An anchor, not a key to scroll to: the row may be far off screen,
         // where a virtual list has not built it.
         let top = Anchor { row, offset: 0.0 };

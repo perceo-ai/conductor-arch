@@ -112,7 +112,7 @@ pub fn git_state(state: GitState) -> String {
     let title = git_title(state);
     match state
         .counts
-        .map(check_counts)
+        .map(|counts| counts.label())
         .filter(|detail| !detail.is_empty())
     {
         Some(detail) => format!("{title} · {detail}"),
@@ -141,25 +141,6 @@ pub fn git_title(state: GitState) -> String {
         GitStateKind::Merged => format!("Pull request #{number} merged"),
         GitStateKind::Closed => format!("Pull request #{number} closed"),
     }
-}
-
-/// `19/20 passed, 1 failed`.
-fn check_counts(counts: archductor_core::github_pr::PullRequestCheckCounts) -> String {
-    let ran = counts.total - counts.skipped;
-    let mut parts = Vec::new();
-    if ran > 0 {
-        parts.push(format!("{}/{ran} passed", counts.passed));
-    }
-    if counts.failed > 0 {
-        parts.push(format!("{} failed", counts.failed));
-    }
-    if counts.pending > 0 {
-        parts.push(format!("{} running", counts.pending));
-    }
-    if counts.skipped > 0 {
-        parts.push(format!("{} skipped", counts.skipped));
-    }
-    parts.join(", ")
 }
 
 #[cfg(test)]

@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
 
-use super::{Msg, Panel, update};
+use super::Panel;
+use crate::screens::workspace::workbench;
 use crate::state::Route;
-use crate::strings::panels as copy;
 use crate::testing::{FakeDaemon, Harness, Node, fixtures};
 
 mod answers;
+mod parity;
 mod store;
 
 pub use store::{CHAT, DIFF, Store, WORKSPACE};
@@ -35,6 +36,14 @@ pub fn open(store: Store, panel: Panel, dark: bool) -> (Harness, Shared) {
             .lists(request)
             .or_else(|| store.runtime(request))
             .or_else(|| store.intel(request))
+            // Showing a hidden panel edits the layout, which is saved.
+            // Unanswered, the save fails and its toast covers the panel.
+            .or_else(|| match request {
+                ArchcarRequest::SaveLayoutPreset { preset } => {
+                    Some(ArchcarResponse::LayoutPresetSaved { preset: preset.clone() })
+                }
+                _ => None,
+            })
     });
     let builder = Harness::builder().daemon(daemon).size(1280.0, 800.0);
     let builder = if dark { builder } else { builder.light() };
@@ -59,15 +68,12 @@ pub fn open(store: Store, panel: Panel, dark: bool) -> (Harness, Shared) {
     (harness, store)
 }
 
+/// Bring `panel` on show the way a shortcut or the layout menu does. The
+/// built-in layouts leave four of the six out, so it may be added first.
 pub fn pick(harness: &mut Harness, panel: Panel) {
     harness.change(|app| {
-        update(
-            app,
-            Msg::Pick {
-                workspace: WORKSPACE.to_owned(),
-                panel,
-            },
-        );
+        workbench::update(app, workbench::Msg::Reveal(panel.id()));
+        super::sync(app);
     });
 }
 
@@ -102,19 +108,20 @@ pub fn snapshots(store: fn() -> Store, panel: Panel, name: &str) {
 }
 
 #[test]
-fn the_tab_strip_names_all_six_panels_and_switches_between_them() {
+fn the_workbench_shows_each_panel_and_reads_it_when_its_tab_is_chosen() {
     let (mut harness, _) = open(Store::busy(), Panel::Summary, true);
-    let tree = harness.dump_tree("panels-host");
-    let tabs = tree.walk().find(|node| node.role == "tab-list").expect("the tab strip");
-    assert_eq!(tabs.name.as_deref(), Some(copy::TABS));
-    for (index, panel) in Panel::ALL.iter().enumerate() {
-        let tab = tree.find(&format!("workspace-panel-tabs-{index}")).expect("a tab");
-        assert_eq!(tab.role, "tab");
-        assert_eq!(tab.name.as_deref(), Some(panel.title()));
-    }
+    harness.dump_tree("panels-host");
     assert!(harness.has("panel-summary"));
-    harness.click("workspace-panel-tabs-1");
-    assert_eq!(harness.state().screens.workspace.panels.of(WORKSPACE).active, Panel::Todos);
+    for panel in Panel::ALL {
+        pick(&mut harness, panel);
+        let key = format!("tab-{}", panel.id().id());
+        let tree = harness.tree();
+        let tab = tree.find(&key).expect("the panel's tab");
+        assert_eq!(tab.role, "tab");
+        assert_eq!(tab.name.as_deref().map(|name| name.starts_with(panel.title())), Some(true));
+    }
+    harness.click("tab-todos");
+    assert!(harness.state().screens.workspace.panels.of(WORKSPACE).shown.contains(&Panel::Todos));
     assert!(harness.has("panel-todos"));
     assert!(harness.has("todo-1"), "the panel read its list when it was chosen");
     harness.assert_accessible();
@@ -168,7 +175,7 @@ fn a_rename_carries_the_panels_to_the_new_name() {
         new_name: "payments-backoff".to_owned(),
     });
     let panels = harness.state().screens.workspace.panels.of("payments-backoff");
-    assert_eq!(panels.active, Panel::Todos);
+    assert!(panels.shown.contains(&Panel::Todos));
     assert_eq!(panels.todos.draft.text, "half typed");
     assert!(harness.has("todo-1"));
 }

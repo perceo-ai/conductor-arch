@@ -1,5 +1,7 @@
 //! The diff viewer: file diffs, folds, truncation, commits and copying.
 
+mod parity;
+
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse, WorkspaceChangeScope};
 use rune_kit::diff::{LineRange, LineRef, Side};
 
@@ -48,8 +50,10 @@ fn opening_a_file_shows_its_diff_in_the_lists_scope() {
     open(&mut light, RETRY);
     light.snapshot("diff-small-light");
 
-    app.click("diff-viewer-close");
-    assert!(app.has("diff-viewer-empty"));
+    // The diff is the file tab's Diff view: closing the file puts it away.
+    assert!(app.has("file-tab") && app.has("file-scope"));
+    app.click("file-close");
+    assert!(!app.has("file-tab") && !app.has("diff"));
 }
 
 #[test]
@@ -226,9 +230,9 @@ fn an_empty_scope_and_an_unchanged_file_have_their_own_words() {
     assert!(!app.has("changes-count"));
 
     app.change(|state| {
-        super::update(
+        crate::screens::workspace::file_tab::update(
             state,
-            super::Msg::OpenFile {
+            crate::screens::workspace::file_tab::Msg::OpenIn {
                 workspace: WORKSPACE.to_owned(),
                 path: "untouched.rs".to_owned(),
                 scope: WorkspaceChangeScope::Uncommitted,

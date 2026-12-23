@@ -347,3 +347,22 @@ fn closing_a_chat_whose_agent_is_working_asks_first() {
     harness.click_role("button", copy::CLOSE_CONFIRM);
     assert_eq!(chats.open(), [TALKED, 9]);
 }
+
+/// Fork (WP-30A sweep): a fork the daemon refuses says so, and the reader
+/// stays on the chat they were in.
+#[test]
+fn a_fork_the_daemon_refuses_says_so_and_stays_put() {
+    let (mut harness, _chats) = open(three());
+    harness.daemon.respond(|request| {
+        matches!(request, ArchcarRequest::ForkChatThread { .. }).then(|| {
+            archductor_core::archcar::protocol::ArchcarResponse::Error {
+                message: "the chat is busy".to_owned(),
+            }
+        })
+    });
+    let before = shown(&harness);
+    harness.click(&action_key("chat", "item-5"));
+    let toasts = harness.state().overlays.toasts.messages().join("|");
+    assert!(toasts.contains(copy::FORK_FAILED), "{toasts}");
+    assert_eq!(shown(&harness), before);
+}

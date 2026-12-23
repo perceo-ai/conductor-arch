@@ -165,6 +165,18 @@ impl TimelineArea {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_kinds_offered_are_the_ones_core_and_the_cli_accept() {
+        let mut offered: Vec<&str> = ContextKind::CHOICES.iter().map(ContextKind::wire).collect();
+        let mut accepted = archductor_core::workspace_intel::CONTEXT_KINDS.to_vec();
+        offered.sort_unstable();
+        accepted.sort_unstable();
+        assert_eq!(offered, accepted);
+        for kind in accepted {
+            assert!(!matches!(ContextKind::parse(kind), ContextKind::Unknown(_)));
+        }
+    }
+
     fn summary(source_refs: &[&str]) -> Summary {
         Summary {
             id: 1,

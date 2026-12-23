@@ -11,6 +11,7 @@ use rune::{App, AppSpec, Chrome, Titlebar, Tx, WindowHandle};
 use crate::daemon::fake::FakeDaemon;
 use crate::daemon::live::LiveTransport;
 use crate::daemon::{Bounded, Daemon, Execution, Limits, Transport, events};
+use crate::os::flavor::Flavor;
 use crate::os::{self, Category, Os, Platform, WindowControls};
 use crate::screens::workspace;
 use crate::settings::{PrefsStore, SplitDirection};
@@ -116,7 +117,7 @@ pub fn build(launch: Launch) -> App<AppState> {
             let updates = os::updater::poll(state, tx);
             fonts || overlays || screens || updates
         }),
-        ..AppSpec::without_init(strings::APP_NAME, size::WINDOW_DEFAULT, shell::view)
+        ..AppSpec::without_init(Flavor::CURRENT.name, size::WINDOW_DEFAULT, shell::view)
     };
     // Read once, here: the keymap and the menu bar are fixed on the app
     // before any state exists, and the state is handed what was read.
