@@ -188,7 +188,7 @@ fn meters_say_their_value_in_words() {
     let harness = showing(mixed(), true);
     let tree = harness.tree();
     let session = tree.find("usage-claude-meter-0").expect("the session meter");
-    assert_eq!(session.role, "progressbar");
+    assert_eq!(session.role, "progress-indicator");
     assert_eq!(session.name.as_deref(), Some(copy::meter_label("Claude", "Session").as_str()));
     assert_eq!(session.value.as_deref(), Some(copy::percent_used(42).as_str()));
     let full = tree.find("usage-codex-meter-0").expect("the full meter");

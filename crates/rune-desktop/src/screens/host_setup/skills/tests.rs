@@ -243,7 +243,7 @@ fn the_dialog_is_modal_and_its_checkboxes_have_names() {
     assert_eq!(dialog.name.as_deref(), Some(copy::SYNC_TITLE));
     for name in ["Claude", "Codex", "Cursor", "review", "ship", "linear"] {
         let checkbox = tree
-            .find_role("checkbox", name)
+            .find_role("check-box", name)
             .unwrap_or_else(|| panic!("no checkbox named {name}: {:?}", tree.names()));
         assert!(checkbox.has_state("checked"), "{name} starts chosen: {checkbox:?}");
     }

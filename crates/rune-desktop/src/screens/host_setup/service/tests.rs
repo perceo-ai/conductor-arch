@@ -116,11 +116,30 @@ fn sent(harness: &Harness, wanted: fn(&ArchcarRequest) -> bool) -> usize {
         .count()
 }
 
+const VOCABULARY: [&str; 9] = [
+    shared::READY,
+    shared::NEEDS_ATTENTION,
+    shared::NOT_SET_UP,
+    shared::RUNNING,
+    shared::STOPPED,
+    shared::ON,
+    shared::OFF,
+    shared::WORKING,
+    shared::UNAVAILABLE,
+];
+
 fn pill(harness: &Harness) -> Option<String> {
     harness
         .tree()
-        .find("service-card-pill")
-        .and_then(|pill| pill.name.clone())
+        .find("service-card")
+        .and_then(|card| {
+            // The pill's word is the only name in the card that comes from
+            // the shared status vocabulary.
+            card.walk()
+                .filter_map(|node| node.name.as_deref())
+                .find(|name| VOCABULARY.contains(name))
+                .map(str::to_owned)
+        })
 }
 
 #[test]

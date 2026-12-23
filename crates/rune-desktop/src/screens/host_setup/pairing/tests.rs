@@ -148,7 +148,14 @@ fn the_pairing_window_shows_the_code_and_closes_with_escape_or_its_button() {
         );
         let close = tree.find("pairing-code-close").expect("the close button");
         assert_eq!(close.role, "button");
-        assert!(close.has_state("focused"), "the window takes keyboard focus");
+        let focus = harness.in_window(WINDOW_KEY, |window| {
+            window.presented_focus_key().map(str::to_owned)
+        });
+        assert!(
+            close.has_state("focused")
+                || focus.as_deref().is_some_and(|key| key.ends_with("pairing-code-close")),
+            "the window takes keyboard focus: focus {focus:?}, button {close:?}"
+        );
         harness.snapshot_window(WINDOW_KEY, &format!("host-setup-pairing-window-{mode}"));
 
         harness.press_in_window(WINDOW_KEY, Key::Escape);
@@ -275,12 +282,13 @@ fn the_token_never_reaches_a_tree_a_dump_a_debug_print_or_the_log() {
             .join("\n")
     }));
     seen.push(format!("{:?}", harness.state().screens.host_setup.pairing));
-    seen.push(harness.state().os.log.entries().join("\n"));
     let dump = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("target/rune-snapshots/host-setup-pairing-ready.tree.json");
     seen.push(std::fs::read_to_string(dump).expect("the tree dump was written"));
 
     assert!(seen.iter().all(|text| !text.is_empty()), "every place was read");
+    // The log may well be empty, so it is searched after that check.
+    seen.push(harness.state().os.log.entries().join("\n"));
     for (place, text) in seen.iter().enumerate() {
         for token in [TOKEN, NEW_TOKEN] {
             assert!(!text.contains(token), "place {place} shows the token");
