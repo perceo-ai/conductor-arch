@@ -2,6 +2,7 @@
 
 use super::super::chat::{Chat, Load};
 use super::super::{ChatSummary, alerts, chats};
+use super::background;
 use crate::domain::alerts::Mark;
 use crate::domain::chat::tab::own_title;
 use crate::domain::chat::{Generation, TabFacts};
@@ -59,15 +60,17 @@ fn read(app: &AppState, chat: ChatId) -> Option<&Chat> {
     app.screens.workspace.chat.chat(chat.0)
 }
 
+/// What a chat's agent is doing. A chat the timeline has not opened is
+/// known from what was read for its tab alone.
 #[must_use]
 pub fn generation(app: &AppState, chat: ChatId) -> Generation {
-    read(app, chat).map_or(Generation::Idle, Chat::generation)
+    read(app, chat).map_or_else(|| background::generation(app, chat), Chat::generation)
 }
 
 /// How many messages wait in a chat's queue.
 #[must_use]
 pub fn queued(app: &AppState, chat: ChatId) -> usize {
-    read(app, chat).map_or(0, |chat| chat.queue.len())
+    read(app, chat).map_or_else(|| background::queued(app, chat), |chat| chat.queue.len())
 }
 
 /// Whether a chat's agent waits on an answer. A chat that has been read

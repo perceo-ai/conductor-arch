@@ -3,6 +3,7 @@
 //! new chat opens on, and forking a chat from a message.
 //!
 //! - `model`: what a tab shows, worked out from state.
+//! - `background`: what a tab knows of a chat the timeline has not opened.
 //! - `update`: opening, choosing and closing a chat.
 //! - `closed`, `closed_menu`: the closed chats of a workspace.
 //! - `context`, `intro`: what a new chat can start with, and picking it.
@@ -14,6 +15,7 @@
 //! Which chat a pane shows is not kept here: that is `prefs.view(daemon)
 //! .last_chats`, read through `chats::selected`. This module only changes it.
 
+mod background;
 mod center;
 mod closed;
 mod closed_menu;

@@ -1,9 +1,13 @@
 //! The screen a new chat opens on, and what is picked there.
 
-use archductor_core::archcar::protocol::ArchcarRequest;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::super::context;
-use super::{TALKED, open, open_in, sent, shown, tab, thread};
+use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
+use archductor_core::session_kind::SessionKind;
+
+use super::super::context::{self, PastChat, Source};
+use super::{TALKED, WORKSPACE, open, open_in, sent, shown, tab, thread};
 use crate::domain::ChatId;
 use crate::domain::chat::context::{PickId, markers, preamble};
 use crate::strings::chat_tabs as copy;
@@ -156,5 +160,74 @@ fn a_workspace_with_nothing_to_attach_says_so() {
     assert!(harness.has("chat-intro-9"), "{:?}", harness.keys());
     for said in [copy::NO_PAST_CHATS, copy::NO_PLANS, copy::NO_SUMMARIES] {
         assert!(harness.has_text(said), "missing {said:?} in {:?}", harness.texts());
+    }
+}
+
+/// Which read of the past chat lands first, and which of the two fails.
+#[derive(Clone, Copy)]
+enum Race {
+    /// The read taken back lands first and fails; the newer one succeeds.
+    TakenBackFailsFirst,
+    /// The newer read lands first and succeeds; the one taken back fails.
+    TakenBackFailsLast,
+}
+
+/// Pick the past chat, take it back while its text is on its way, and pick
+/// it again: two reads of one source are out at once. Only the newer one's
+/// answer counts, whichever order they land in.
+fn pick_take_back_and_pick_again(race: Race) -> Harness {
+    let (mut harness, _) = open(threads());
+    harness.click(&tab(BLANK));
+    // The answers are made in the order the reads are let through, and
+    // the read taken back is the one that fails.
+    let failing = match race {
+        Race::TakenBackFailsFirst => 0,
+        Race::TakenBackFailsLast => 1,
+    };
+    let answered = Arc::new(AtomicUsize::new(0));
+    harness.daemon.respond(move |request| {
+        let ArchcarRequest::GetChatTranscript { .. } = request else {
+            return None;
+        };
+        (answered.fetch_add(1, Ordering::SeqCst) == failing).then(|| ArchcarResponse::Error {
+            message: "the chat is busy".to_owned(),
+        })
+    });
+    let past = Source::Chat(PastChat {
+        id: TALKED,
+        title: "Retry queue".to_owned(),
+        agent: SessionKind::new("claude"),
+        messages: 6,
+        updated_at: "1766400000".to_owned(),
+    });
+    harness.runtime().update(move |state, _| {
+        state.daemon.park();
+        for _ in 0..3 {
+            context::toggle(state, WORKSPACE, ChatId(BLANK), past.clone());
+        }
+    });
+    let daemon = harness.state().daemon.clone();
+    match race {
+        // Held back in send order: taken back, then newer.
+        Race::TakenBackFailsFirst => assert!(daemon.release_oldest()),
+        Race::TakenBackFailsLast => assert!(daemon.release_newest()),
+    }
+    assert!(daemon.release_oldest());
+    while daemon.release_oldest() {}
+    harness.settle();
+    let reads = sent(&harness, |request| {
+        matches!(request, ArchcarRequest::GetChatTranscript { .. })
+    });
+    assert_eq!(reads, 2, "one read for each pick");
+    harness
+}
+
+#[test]
+fn a_pick_taken_back_and_picked_again_attaches_from_the_newer_read() {
+    for race in [Race::TakenBackFailsFirst, Race::TakenBackFailsLast] {
+        let harness = pick_take_back_and_pick_again(race);
+        assert_eq!(picked(&harness), [PickId::Transcript(TALKED)]);
+        let toasts = harness.state().overlays.toasts.messages().join("|");
+        assert!(!toasts.contains(copy::ATTACH_FAILED), "{toasts}");
     }
 }
