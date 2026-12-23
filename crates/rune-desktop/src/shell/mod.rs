@@ -5,6 +5,8 @@
 mod caption;
 mod confirm;
 mod hints;
+#[cfg(test)]
+mod inventory_bench_tests;
 mod keys;
 pub mod palette;
 pub mod shortcuts;
