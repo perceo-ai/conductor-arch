@@ -9,11 +9,8 @@ pub mod drag;
 pub mod fuzzy;
 pub mod git_state;
 pub mod ids;
-<<<<<<< HEAD
 pub mod models;
-=======
 pub mod stage;
->>>>>>> origin/main
 pub mod text;
 pub mod time;
 pub mod workspace;
@@ -22,9 +19,6 @@ pub use background_task::{BackgroundTaskFacts, TaskStatus};
 pub use drag::WorkspaceDrag;
 pub use git_state::{GitState, GitStateKind, Tone};
 pub use ids::{ChatId, LayoutPresetId, WorkspaceId};
-<<<<<<< HEAD
-=======
 pub use stage::Stage;
->>>>>>> origin/main
 pub use time::{Age, Date, parse_timestamp};
 pub use workspace::{Activity, Lifecycle, WorkspaceFacts};
