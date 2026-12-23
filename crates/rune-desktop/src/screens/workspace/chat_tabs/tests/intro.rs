@@ -125,3 +125,36 @@ fn the_sources_are_read_when_a_new_chat_comes_on_screen_and_not_before() {
     harness.click(&tab(BLANK));
     assert_eq!(listed(&harness), 2, "read again on the way back");
 }
+
+/// New-chat intro (WP-30A sweep): a workspace with nothing to attach says
+/// so under each heading instead of showing empty lists.
+#[test]
+fn a_workspace_with_nothing_to_attach_says_so() {
+    use archductor_core::archcar::protocol::ArchcarResponse;
+
+    let (daemon, _chats) = super::daemon(vec![thread(BLANK, "New chat")]);
+    daemon.respond(|request| match request {
+        ArchcarRequest::ListChatTranscripts { workspace, .. } => {
+            Some(ArchcarResponse::ChatTranscripts {
+                workspace: workspace.clone(),
+                transcripts: Vec::new(),
+            })
+        }
+        ArchcarRequest::ListContextPlans { workspace } => Some(ArchcarResponse::ContextPlans {
+            workspace: workspace.clone(),
+            plans: Vec::new(),
+        }),
+        ArchcarRequest::ListSummaries { workspace } => Some(ArchcarResponse::Summaries {
+            workspace: workspace.clone(),
+            summaries: Vec::new(),
+        }),
+        _ => None,
+    });
+    let name = crate::testing::fixtures::FIRST_WORKSPACE.to_owned();
+    let route = crate::state::Route::Workspace { name };
+    let harness = Harness::builder().daemon(daemon).route(route).start();
+    assert!(harness.has("chat-intro-9"), "{:?}", harness.keys());
+    for said in [copy::NO_PAST_CHATS, copy::NO_PLANS, copy::NO_SUMMARIES] {
+        assert!(harness.has_text(said), "missing {said:?} in {:?}", harness.texts());
+    }
+}
