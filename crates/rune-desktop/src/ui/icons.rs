@@ -85,6 +85,11 @@ outline!(
     r#"<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>"#
 );
 outline!(
+    EXTERNAL_LINK,
+    "external-link",
+    r#"<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#
+);
+outline!(
     GIT_BRANCH,
     "git-branch",
     r#"<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>"#
@@ -131,6 +136,11 @@ outline!(
     SETTINGS,
     "settings",
     r#"<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>"#
+);
+outline!(
+    SQUARE,
+    "square",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#
 );
 outline!(
     TROPHY,
@@ -266,11 +276,6 @@ outline!(
     r#"<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>"#
 );
 outline!(
-    SQUARE,
-    "square",
-    r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#
-);
-outline!(
     TERMINAL,
     "terminal",
     r#"<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>"#
@@ -293,6 +298,7 @@ outline!(
 outline!(CHECK, "check", r#"<path d="M20 6 9 17l-5-5"/>"#);
 
 /// Every icon, in name order: for the component gallery and for tests.
+/// `tests/quality/icons_listed.rs` fails when one above is missing here.
 pub static ALL: &[&Icon] = &[
     &ALERT,
     &ALERT_CIRCLE,
@@ -319,6 +325,7 @@ pub static ALL: &[&Icon] = &[
     &CLOUD,
     &ELLIPSIS,
     &EXTERNAL,
+    &EXTERNAL_LINK,
     &EYE,
     &FILE,
     &FILE_CODE,
@@ -334,6 +341,7 @@ pub static ALL: &[&Icon] = &[
     &LAYOUT_DASHBOARD,
     &LOADER_CIRCLE,
     &MESSAGE_CIRCLE,
+    &MINUS,
     &MONITOR,
     &PANEL_LEFT,
     &PANEL_RIGHT,
@@ -343,6 +351,7 @@ pub static ALL: &[&Icon] = &[
     &PLUS,
     &RADAR,
     &REFRESH,
+    &RESTORE,
     &SEARCH,
     &SEND,
     &SETTINGS,
