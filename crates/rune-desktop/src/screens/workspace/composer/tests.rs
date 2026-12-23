@@ -1,0 +1,360 @@
+//! The composer in the running app, against a fake daemon.
+
+mod desk;
+
+use std::path::Path;
+
+use archductor_core::archcar::harness_contract::ProviderInteractionResolution;
+use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarInputDelivery, ArchcarRequest};
+use archductor_core::session_kind::SessionKind;
+use archductor_core::session_state::AgentSessionState;
+use rune::{ClipboardContent, Key, Mods};
+
+use self::desk::{Desk, OTHER_THREAD, SESSION, THREAD};
+use super::keys;
+use super::limits::PASTE_AS_FILE_OVER;
+use super::model;
+use crate::daemon::DaemonId;
+use crate::strings::composer as copy;
+use crate::testing::Harness;
+use crate::update::Msg as ShellMsg;
+
+/// The platform's main shortcut modifier.
+const PRIMARY: Mods = Mods {
+    #[cfg(target_os = "macos")]
+    cmd: true,
+    #[cfg(not(target_os = "macos"))]
+    ctrl: true,
+    ..Mods::NONE
+};
+
+fn input() -> String {
+    keys::input(THREAD)
+}
+
+fn control(control: &str) -> String {
+    keys::control(THREAD, control)
+}
+
+fn type_text(harness: &mut Harness, text: &str) {
+    harness.type_into(&input(), text);
+}
+
+/// What chat `THREAD`'s draft would send the agent.
+fn draft(harness: &Harness) -> String {
+    let state = harness.state();
+    let key = model::draft_key(state, THREAD);
+    state.screens.workspace.composer.draft(&key).document().for_agent()
+}
+
+fn placeholder(harness: &Harness) -> &'static str {
+    super::input::placeholder(harness.state(), THREAD)
+}
+
+fn refresh(harness: &mut Harness) {
+    harness.emit(ArchcarEvent::ChatQueueUpdated { thread_id: THREAD });
+}
+
+fn sent(harness: &Harness) -> Vec<ArchcarRequest> {
+    let changes = |request: &ArchcarRequest| {
+        matches!(
+            request,
+            ArchcarRequest::QueueChatInput { .. }
+                | ArchcarRequest::SendInput { .. }
+                | ArchcarRequest::InterruptTurn { .. }
+                | ArchcarRequest::ResolveProviderInteraction { .. }
+        )
+    };
+    harness.daemon.requests().into_iter().filter(changes).collect()
+}
+
+#[test]
+fn an_empty_composer_names_its_parts() {
+    let desk = Desk::default();
+    desk.set_context_used(42);
+    let mut harness = desk.open();
+    assert!(harness.snapshot("composer-empty-dark").exists());
+    let tree = harness.dump_tree("composer");
+    let field = tree.find(&input()).expect("the input");
+    assert_eq!(field.name.as_deref(), Some(copy::INPUT_LABEL));
+    let send = tree.find(&control(keys::SEND)).expect("the send button");
+    assert_eq!(send.name.as_deref(), Some(copy::SEND));
+    assert!(send.states.iter().any(|state| state == "disabled"), "{:?}", send.states);
+    for toggle in [keys::FAST, keys::PLAN, keys::ASK] {
+        let node = tree.find(&control(toggle)).expect("a toggle");
+        assert_eq!(node.role, "button");
+        assert!(!node.states.iter().any(|state| state == "checked"), "{toggle}: {:?}", node.states);
+    }
+    assert!(harness.has_text("42%"), "{:?}", harness.texts());
+    harness.assert_accessible();
+
+    let mut light = desk.open_in(Harness::builder().light());
+    assert!(light.snapshot("composer-empty-light").exists());
+}
+
+#[test]
+fn enter_queues_the_message_and_empties_the_input() {
+    let desk = Desk::default();
+    let mut harness = desk.open();
+    type_text(&mut harness, "Fix the retry timer");
+    harness.press(Key::Enter, Mods::NONE);
+    let requests = sent(&harness);
+    let [ArchcarRequest::QueueChatInput { thread_id, input, visible_input, session_kind, .. }] =
+        requests.as_slice()
+    else {
+        panic!("one queued message, not {requests:?}");
+    };
+    assert_eq!((*thread_id, input.as_str()), (THREAD, "Fix the retry timer"));
+    assert_eq!(visible_input.as_deref(), Some("Fix the retry timer"));
+    assert_eq!(*session_kind, SessionKind::CLAUDE);
+    assert_eq!(draft(&harness), "");
+    assert_eq!(desk.queued(), ["Fix the retry timer"]);
+    assert!(harness.has(&keys::queued(1)), "the queue shows it: {:?}", harness.keys());
+}
+
+#[test]
+fn a_blank_message_is_not_sent() {
+    let mut harness = Desk::default().open();
+    type_text(&mut harness, "   ");
+    harness.press(Key::Enter, Mods::NONE);
+    assert!(sent(&harness).is_empty());
+}
+
+#[test]
+fn the_send_now_shortcut_goes_into_the_running_turn() {
+    let desk = Desk::default();
+    desk.set_session(Some(AgentSessionState::Running));
+    let mut harness = desk.open();
+    type_text(&mut harness, "Also check the tests");
+    harness.press(Key::Enter, PRIMARY);
+    let requests = sent(&harness);
+    let [ArchcarRequest::SendInput { session_id, input, delivery, .. }] = requests.as_slice() else {
+        panic!("one message sent now, not {requests:?}");
+    };
+    assert_eq!((*session_id, input.as_str()), (SESSION, "Also check the tests"));
+    assert_eq!(*delivery, ArchcarInputDelivery::Immediate);
+    assert_eq!(draft(&harness), "");
+}
+
+#[test]
+fn send_now_with_no_agent_running_queues() {
+    let mut harness = Desk::default().open();
+    type_text(&mut harness, "Start here");
+    harness.press(Key::Enter, PRIMARY);
+    assert!(matches!(sent(&harness).as_slice(), [ArchcarRequest::QueueChatInput { .. }]));
+}
+
+#[test]
+fn a_refused_message_comes_back_with_the_reason() {
+    let desk = Desk::default();
+    desk.refuse(true);
+    let mut harness = desk.open();
+    type_text(&mut harness, "Fix the retry timer");
+    harness.press(Key::Enter, Mods::NONE);
+    assert_eq!(draft(&harness), "Fix the retry timer");
+    assert!(harness.has(&control(keys::BANNER)), "{:?}", harness.keys());
+    assert!(harness.has_text(copy::SEND_FAILED), "{:?}", harness.texts());
+    assert!(harness.snapshot("composer-error-dark").exists());
+    harness.assert_accessible();
+
+    desk.refuse(false);
+    harness.click(&control(keys::RESTART));
+    assert!(!harness.has(&control(keys::BANNER)), "restarting clears the banner");
+    let restarted = harness.daemon.requests().into_iter().any(|request| {
+        matches!(request, ArchcarRequest::EnsureChatThreadSession { thread_id: THREAD, .. })
+    });
+    assert!(restarted);
+}
+
+#[test]
+fn a_long_paste_becomes_a_file_chip() {
+    let mut harness = Desk::default().open();
+    harness.click(&input());
+    harness.runtime().paste("short");
+    harness.settle();
+    assert_eq!(draft(&harness), "short");
+    harness.runtime().paste("x".repeat(PASTE_AS_FILE_OVER + 1));
+    harness.settle();
+    assert_eq!(draft(&harness), "short@.context/archductor/7/paste-1.txt ");
+    assert!(harness.snapshot("composer-chips-dark").exists());
+}
+
+#[test]
+fn pasted_files_are_attached_and_big_ones_are_named() {
+    let mut harness = Desk::default().open();
+    let (shot, missing) = (Path::new("/tmp/shot.png"), Path::new("/tmp/missing.zip"));
+    harness.state().os.host.write(shot, b"png bytes");
+    harness.click(&input());
+    let content = ClipboardContent::new("shot.png").with_files([shot.to_path_buf(), missing.to_path_buf()]);
+    harness.runtime().paste_content(content);
+    harness.settle();
+    assert_eq!(draft(&harness), "@.context/archductor/7/shot.png ");
+    let saved = harness.daemon.requests().into_iter().find_map(|request| match request {
+        ArchcarRequest::SaveChatAttachment { kind, data_base64, .. } => Some((kind, data_base64)),
+        _ => None,
+    });
+    assert_eq!(saved, Some(("image".to_owned(), "cG5nIGJ5dGVz".to_owned())));
+    let toasts = harness.state().overlays.toasts.messages().join(" ");
+    assert!(toasts.contains(copy::PASTE_FAILED), "{toasts}");
+}
+
+#[test]
+fn a_file_mention_filters_as_it_is_typed_and_enter_inserts_it() {
+    let mut harness = Desk::default().open();
+    type_text(&mut harness, "See @retq");
+    let tree = harness.dump_tree("composer-mention");
+    let menu = tree.find(&keys::menu(THREAD)).expect("the menu");
+    assert_eq!((menu.role.as_str(), menu.name.as_deref()), ("list-box", Some(copy::FILES_MENU)));
+    let first = tree.find(&keys::menu_row(THREAD, 0)).expect("a row");
+    assert_eq!(first.name.as_deref(), Some("retry_queue.rs, crates/payments/src/retry_queue.rs"));
+    assert!(first.states.iter().any(|state| state == "selected"), "{:?}", first.states);
+    let field = tree.find(&input()).expect("the input");
+    assert!(field.states.iter().any(|state| state == "expanded"), "{:?}", field.states);
+    assert!(harness.snapshot("composer-mention-dark").exists());
+    harness.assert_accessible();
+
+    harness.press(Key::Enter, Mods::NONE);
+    assert_eq!(draft(&harness), "See @crates/payments/src/retry_queue.rs ");
+    assert!(sent(&harness).is_empty(), "Enter picked the file; it did not send");
+    assert!(!harness.has(&keys::menu(THREAD)));
+}
+
+#[test]
+fn the_menu_moves_with_the_arrows_and_closes_on_escape() {
+    let mut harness = Desk::default().open();
+    type_text(&mut harness, "/re");
+    assert!(harness.has(&keys::menu_row(THREAD, 1)), "{:?}", harness.keys());
+    harness.press(Key::Down, Mods::NONE);
+    harness.press(Key::Tab, Mods::NONE);
+    assert_eq!(draft(&harness), "/release-notes ");
+
+    type_text(&mut harness, "/re");
+    harness.press(Key::Escape, Mods::NONE);
+    assert!(!harness.has(&keys::menu(THREAD)));
+    harness.press(Key::Enter, Mods::NONE);
+    assert_eq!(sent(&harness).len(), 1, "with the menu closed, Enter sends");
+}
+
+#[test]
+fn the_queue_reorders_from_the_keyboard() {
+    let desk = Desk::default();
+    desk.queue(&["First: fix the timer", "Second: add a test", "Third: update the notes"]);
+    let mut harness = desk.open();
+    assert!(harness.snapshot("composer-queue-dark").exists());
+    let tree = harness.dump_tree("composer-queue");
+    let up = tree.find(&keys::queued_action(3, keys::MOVE_UP)).expect("a move button");
+    assert_eq!(up.name.as_deref(), Some("Move up, queued message 3"));
+    harness.assert_accessible();
+
+    harness.focus_by_role("button", "Move up, queued message 3");
+    assert_eq!(harness.focused(), Some(keys::queued_action(3, keys::MOVE_UP)));
+    harness.press(Key::Text(" ".to_owned()), Mods::NONE);
+    refresh(&mut harness);
+    assert_eq!(
+        desk.queued(),
+        ["First: fix the timer", "Third: update the notes", "Second: add a test"]
+    );
+    harness.click(&keys::queued_action(1, keys::REMOVE));
+    refresh(&mut harness);
+    assert_eq!(desk.queued().len(), 2);
+    assert!(!harness.has(&keys::queued(1)));
+}
+
+#[test]
+fn stop_interrupts_the_turn_and_leaves_the_session() {
+    let desk = Desk::default();
+    desk.set_session(Some(AgentSessionState::Running));
+    let mut harness = desk.open();
+    type_text(&mut harness, "half a thought");
+    let tree = harness.tree();
+    let stop = tree.find(&control(keys::STOP)).expect("stop, with text typed");
+    assert_eq!(stop.name.as_deref(), Some(copy::STOP));
+    harness.click(&control(keys::STOP));
+    let requests = sent(&harness);
+    assert!(
+        matches!(requests.as_slice(), [ArchcarRequest::InterruptTurn { session_id: SESSION }]),
+        "{requests:?}"
+    );
+    let killed = harness.daemon.requests().into_iter().any(|request| {
+        matches!(request, ArchcarRequest::KillSession { .. })
+    });
+    assert!(!killed);
+}
+
+#[test]
+fn toggles_ask_the_daemon_and_show_what_it_says() {
+    let desk = Desk::default();
+    let mut harness = desk.open();
+    harness.click(&control(keys::PLAN));
+    harness.click(&control(keys::ASK));
+    harness.click(&control(keys::FAST));
+    let tree = harness.tree();
+    for toggle in [keys::PLAN, keys::ASK, keys::FAST] {
+        let node = tree.find(&control(toggle)).expect("a toggle");
+        assert!(node.states.iter().any(|state| state == "checked"), "{toggle}: {:?}", node.states);
+    }
+    assert_eq!(placeholder(&harness), copy::PLACEHOLDER_PLANNING);
+    assert!(harness.snapshot("composer-toggles-dark").exists());
+
+    desk.refuse(true);
+    harness.click(&control(keys::PLAN));
+    assert!(harness.has_text(copy::CHANGE_FAILED), "{:?}", harness.texts());
+    let tree = harness.tree();
+    let plan = tree.find(&control(keys::PLAN)).expect("the plan toggle");
+    assert!(plan.states.iter().any(|state| state == "checked"), "a refused change changes nothing");
+}
+
+#[test]
+fn choices_made_before_the_agent_starts_are_sent_when_it_does() {
+    let mut harness = Desk::default().open();
+    harness.click(&control(keys::FAST));
+    let asked = |harness: &Harness| {
+        harness.daemon.requests().into_iter().any(|request| {
+            matches!(request, ArchcarRequest::SetSessionFastMode { session_id: SESSION, fast_mode: true })
+        })
+    };
+    assert!(!asked(&harness), "there is no session to tell yet");
+    harness.emit(ArchcarEvent::SessionReady { session_id: SESSION, thread_id: THREAD });
+    assert!(asked(&harness));
+}
+
+#[test]
+fn with_a_plan_waiting_the_message_is_what_to_change() {
+    let desk = Desk::default();
+    desk.set_session(Some(AgentSessionState::WaitingForInput));
+    desk.set_pending_plan(true);
+    let mut harness = desk.open();
+    assert_eq!(placeholder(&harness), copy::PLACEHOLDER_REVISING);
+    assert!(harness.has_text(copy::WAITING));
+    type_text(&mut harness, "Keep the old timer too");
+    harness.click(&control(keys::SEND));
+    let requests = sent(&harness);
+    let [ArchcarRequest::ResolveProviderInteraction { interaction_id, resolution }] = requests.as_slice()
+    else {
+        panic!("one plan revision, not {requests:?}");
+    };
+    assert_eq!(interaction_id, "plan-1");
+    let reason = Some("Keep the old timer too".to_owned());
+    assert_eq!(*resolution, ProviderInteractionResolution::Deny { reason });
+}
+
+#[test]
+fn a_draft_stays_with_its_chat_and_its_machine() {
+    let desk = Desk::default();
+    let mut harness = desk.open();
+    type_text(&mut harness, "Half a thought");
+    let devbox = DaemonId::Saved("devbox".into());
+    harness.daemon.set_identity(devbox.clone());
+    harness.dispatch(ShellMsg::SwitchMachine(devbox));
+    let composer = |harness: &Harness| {
+        let state = harness.state();
+        let key = model::draft_key(state, THREAD);
+        state.screens.workspace.composer.draft(&key).edit.text.clone()
+    };
+    assert_eq!(composer(&harness), "", "chat 7 on the other machine is another chat");
+    harness.daemon.set_identity(DaemonId::Local);
+    harness.dispatch(ShellMsg::SwitchMachine(DaemonId::Local));
+    assert_eq!(composer(&harness), "Half a thought");
+    let other = (DaemonId::Local, OTHER_THREAD);
+    assert!(harness.state().screens.workspace.composer.draft(&other).is_blank());
+}
