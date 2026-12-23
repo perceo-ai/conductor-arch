@@ -89,7 +89,7 @@ fn pressing_a_picked_chip_takes_it_off() {
     harness.click("intro-summary-3");
     assert_eq!(picked(&harness), [PickId::Summary(3)]);
     harness.click("intro-summary-3");
-    assert!(picked(&harness).is_empty());
+    assert_eq!(picked(&harness), Vec::<PickId>::new());
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn a_source_that_cannot_be_read_is_not_attached_and_says_so() {
     });
     harness.click(&tab(BLANK));
     harness.click("intro-chat-7");
-    assert!(picked(&harness).is_empty());
+    assert_eq!(picked(&harness), Vec::<PickId>::new());
     let toasts = harness.state().overlays.toasts.messages().join("|");
     assert!(toasts.contains(copy::ATTACH_FAILED), "{toasts}");
 }
