@@ -30,6 +30,7 @@ pub mod host_service;
 pub mod host_setup;
 pub mod host_skills;
 pub mod host_usage;
+pub mod machines;
 pub mod os;
 pub mod palette;
 pub mod panels;
@@ -62,5 +63,3 @@ pub const APP_NAME: &str = "Archductor";
 pub fn count(n: usize, singular: &str, plural: &str) -> String {
     format!("{n} {}", if n == 1 { singular } else { plural })
 }
-
-/// The workbench: panel titles, the layout menu, edit mode.
