@@ -19,6 +19,7 @@
 
 mod error;
 mod resume;
+pub mod scripted;
 mod source;
 mod target;
 

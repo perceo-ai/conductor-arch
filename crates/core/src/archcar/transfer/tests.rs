@@ -3,15 +3,9 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
+use super::scripted::{repository, ScriptedDaemon};
 use super::source::{stop_sessions, Chat};
 use super::*;
-use crate::archcar::protocol::{
-    ArchcarChatLiveSession, ArchcarChatSnapshot, ArchcarChatThread, ArchcarRepositorySummary,
-    ArchcarWorkspaceSummary, QueuedArchcarInput, WorkspaceChangeScope,
-};
-use crate::session_kind::SessionKind;
-use crate::session_state::AgentSessionState;
-use crate::workspace::{ChatMessageRecord, FORKED_MESSAGE_SOURCE};
 
 fn quiet() -> impl FnMut(Event) {
     |_| {}
@@ -155,284 +149,22 @@ fn abbreviated_commits_match_only_on_a_real_shared_prefix() {
     assert!(!commits_match("not-a-sha", "not-a-sha"));
 }
 
-/// One daemon, as much of it as a move touches.
-#[derive(Default)]
-struct Machine {
-    token: &'static str,
-    repositories: Vec<ArchcarRepositorySummary>,
-    workspaces: Vec<ArchcarWorkspaceSummary>,
-    threads: Vec<ArchcarChatThread>,
-    messages: Vec<ChatMessageRecord>,
-    live_session: Option<i64>,
-    asked: Vec<&'static str>,
-}
-
-fn repository(name: &str) -> ArchcarRepositorySummary {
-    ArchcarRepositorySummary {
-        id: 1,
-        name: name.into(),
-        root_path: format!("/repos/{name}"),
-        default_branch: "main".into(),
-        remote_name: "origin".into(),
-        remote_url: Some("git@github.com:perceo/app.git".into()),
-        active_workspaces: 0,
-        total_workspaces: 0,
-    }
-}
-
-fn workspace(name: &str, repository: &str) -> ArchcarWorkspaceSummary {
-    serde_json::from_value(serde_json::json!({
-        "id": 1, "name": name, "repository_name": repository, "path": format!("/w/{name}"),
-        "branch": "feature/parser", "base_ref": "origin/main", "status": "active",
-        "open_todos": 0, "active_sessions": 0, "run_running": false, "changed_files": 0,
-        "diff_additions": 0, "diff_deletions": 0, "updated_at": "1",
-    }))
-    .unwrap()
-}
-
-fn thread(id: i64) -> ArchcarChatThread {
-    ArchcarChatThread {
-        id,
-        provider: "codex".into(),
-        title: "Parser".into(),
-        status: "active".into(),
-        model: None,
-        effort_mode: None,
-        fast_mode: false,
-        updated_at: "10".into(),
-        archived_at: None,
-    }
-}
-
-fn message(role: &str, content: &str, source: &str) -> ChatMessageRecord {
-    ChatMessageRecord {
-        id: 1,
-        thread_id: 1,
-        role: role.into(),
-        content: content.into(),
-        source: source.into(),
-        timeline_seq: None,
-        created_at: "1".into(),
-        updated_at: "1".into(),
-    }
-}
-
-impl Machine {
-    fn answer(&mut self, request: ArchcarRequest) -> ArchcarResponse {
-        use ArchcarRequest as Q;
-        use ArchcarResponse as A;
-        let (name, reply) = match request {
-            Q::GetRemoteAccess => (
-                "identity",
-                A::RemoteAccess {
-                    listen: None,
-                    token: self.token.into(),
-                    token_path: "/state/archcar.token".into(),
-                },
-            ),
-            Q::ListWorkspaces => (
-                "workspaces",
-                A::Workspaces {
-                    workspaces: self.workspaces.clone(),
-                },
-            ),
-            Q::ListRepositories => (
-                "repositories",
-                A::Repositories {
-                    repositories: self.repositories.clone(),
-                    daemon_self_id: None,
-                },
-            ),
-            Q::ListChatThreads { .. } => (
-                "threads",
-                A::ChatThreads {
-                    workspace: String::new(),
-                    threads: self.threads.clone(),
-                },
-            ),
-            Q::GetChatSnapshot { thread_id, .. } => (
-                "snapshot",
-                A::ChatSnapshot {
-                    snapshot: ArchcarChatSnapshot {
-                        thread_id,
-                        messages: self.messages.clone(),
-                        events: Vec::new(),
-                        provider_events: Vec::new(),
-                        queued_inputs: Vec::new(),
-                        live_session: self.live_session.map(|session_id| ArchcarChatLiveSession {
-                            session_id,
-                            status: "running".into(),
-                            runtime_state: AgentSessionState::WaitingForInput,
-                            ready: true,
-                            capabilities: None,
-                        }),
-                        approval_mode: None,
-                    },
-                },
-            ),
-            Q::KillSession { session_id } => {
-                self.live_session = None;
-                (
-                    "kill",
-                    A::SessionKilled {
-                        session_id,
-                        pid: 1,
-                        exit_code: None,
-                        processes: 1,
-                        forced: false,
-                        survivors: Vec::new(),
-                        already_exited: false,
-                    },
-                )
-            }
-            Q::GetChatTranscript { thread_id } => (
-                "transcript",
-                A::ChatTranscript {
-                    thread_id,
-                    title: "Parser".into(),
-                    messages: self
-                        .messages
-                        .iter()
-                        .map(|said| ArchcarChatTranscriptMessage {
-                            role: said.role.clone(),
-                            content: said.content.clone(),
-                            created_at: said.created_at.clone(),
-                        })
-                        .collect(),
-                },
-            ),
-            Q::GetWorkspaceChanges { .. } => (
-                "changes",
-                A::WorkspaceChanges {
-                    workspace: String::new(),
-                    scope: WorkspaceChangeScope::Uncommitted,
-                    files: Vec::new(),
-                },
-            ),
-            Q::CommitWorkspaceChanges { .. } => (
-                "commit",
-                A::Error {
-                    message: "stage at least one file before committing".into(),
-                },
-            ),
-            Q::PushBranch { .. } => ("push", A::Ack),
-            Q::GetRecentCommits { .. } => (
-                "head",
-                A::RecentCommits {
-                    workspace: String::new(),
-                    log: "0123abcdef Parser work".into(),
-                },
-            ),
-            Q::ImportWorkspaceFromRemote {
-                name,
-                branch,
-                transcript,
-                ..
-            } => {
-                if self.repositories.is_empty() {
-                    return self.note(
-                        "import",
-                        A::Error {
-                            message: format!("{MISSING_REPOSITORY_PREFIX} git@github.com:perceo/app.git"),
-                        },
-                    );
-                }
-                let name = name.unwrap_or_default();
-                self.workspaces.push(workspace(&name, "app"));
-                self.threads.push(thread(5));
-                self.messages = transcript
-                    .iter()
-                    .map(|said| message(&said.role, &said.content, FORKED_MESSAGE_SOURCE))
-                    .collect();
-                (
-                    "import",
-                    A::WorkspaceImported {
-                        workspace: name,
-                        repository: "app".into(),
-                        branch,
-                        thread_id: Some(5),
-                        copied_messages: transcript.len(),
-                    },
-                )
-            }
-            Q::EnsureChatThreadSession { .. } => {
-                self.live_session = Some(77);
-                (
-                    "session",
-                    A::SessionSpawnQueued {
-                        workspace: String::new(),
-                        kind: SessionKind::new("codex"),
-                    },
-                )
-            }
-            Q::QueueChatInput {
-                thread_id,
-                input,
-                kind,
-                session_kind,
-                ..
-            } => {
-                // The session takes it at once.
-                self.messages.push(message("user", &input, "user"));
-                (
-                    "queue",
-                    A::QueuedChatInput {
-                        input: QueuedArchcarInput {
-                            id: 1,
-                            thread_id,
-                            input,
-                            visible_input: None,
-                            kind,
-                            session_kind,
-                            created_at: "1".into(),
-                            updated_at: "1".into(),
-                        },
-                    },
-                )
-            }
-            Q::ArchiveWorkspace { workspace, .. } => {
-                for candidate in &mut self.workspaces {
-                    if candidate.name == workspace {
-                        candidate.status = "archived".into();
-                    }
-                }
-                (
-                    "archive",
-                    A::WorkspaceUpdated { name: workspace },
-                )
-            }
-            other => panic!("the scripted daemon has no answer for {other:?}"),
-        };
-        self.note(name, reply)
-    }
-
-    fn note(&mut self, name: &'static str, reply: ArchcarResponse) -> ArchcarResponse {
-        self.asked.push(name);
-        reply
-    }
-}
-
-fn source_machine() -> Machine {
-    Machine {
-        token: "source-token",
-        repositories: vec![repository("app")],
-        workspaces: vec![workspace("berlin", "app")],
-        threads: vec![thread(3)],
-        messages: vec![message("user", "Wire up the parser", "user")],
-        live_session: Some(42),
-        asked: Vec::new(),
-    }
-}
-
 fn run(
-    source: &RefCell<Machine>,
-    target: &RefCell<Machine>,
+    source: &RefCell<ScriptedDaemon>,
+    target: &RefCell<ScriptedDaemon>,
     force: bool,
     progress: &mut Progress,
     events: &mut Vec<Event>,
 ) -> Result<Moved> {
-    let source_wire = |request| Ok(source.borrow_mut().answer(request));
-    let target_wire = |request| Ok(target.borrow_mut().answer(request));
+    let answer = |daemon: &RefCell<ScriptedDaemon>, request: ArchcarRequest| {
+        let asked = format!("{request:?}");
+        daemon
+            .borrow_mut()
+            .answer(request)
+            .ok_or_else(|| anyhow::anyhow!("the scripted daemon has no answer for {asked}"))
+    };
+    let source_wire = |request| answer(source, request);
+    let target_wire = |request| answer(target, request);
     let (from, to) = (
         Endpoint {
             label: "src".into(),
@@ -467,11 +199,11 @@ fn run(
 
 #[test]
 fn a_forced_move_stops_publishes_creates_resumes_and_only_then_retires() {
-    let source = RefCell::new(source_machine());
-    let target = RefCell::new(Machine {
+    let source = RefCell::new(ScriptedDaemon::with_workspace());
+    let target = RefCell::new(ScriptedDaemon {
         token: "target-token",
         repositories: vec![repository("my-app")],
-        ..Machine::default()
+        ..ScriptedDaemon::default()
     });
     let (mut progress, mut events) = (Progress::default(), Vec::new());
     let moved = run(&source, &target, true, &mut progress, &mut events).unwrap();
@@ -502,11 +234,11 @@ fn a_forced_move_stops_publishes_creates_resumes_and_only_then_retires() {
 
 #[test]
 fn an_unforced_move_of_a_busy_workspace_changes_nothing() {
-    let source = RefCell::new(source_machine());
-    let target = RefCell::new(Machine {
+    let source = RefCell::new(ScriptedDaemon::with_workspace());
+    let target = RefCell::new(ScriptedDaemon {
         token: "target-token",
         repositories: vec![repository("app")],
-        ..Machine::default()
+        ..ScriptedDaemon::default()
     });
     let (mut progress, mut events) = (Progress::default(), Vec::new());
     let error = run(&source, &target, false, &mut progress, &mut events).unwrap_err();
@@ -518,10 +250,10 @@ fn an_unforced_move_of_a_busy_workspace_changes_nothing() {
 
 #[test]
 fn a_target_without_a_clone_is_a_typed_refusal_that_leaves_the_source_active() {
-    let source = RefCell::new(source_machine());
-    let target = RefCell::new(Machine {
+    let source = RefCell::new(ScriptedDaemon::with_workspace());
+    let target = RefCell::new(ScriptedDaemon {
         token: "target-token",
-        ..Machine::default()
+        ..ScriptedDaemon::default()
     });
     let (mut progress, mut events) = (Progress::default(), Vec::new());
     let error = run(&source, &target, true, &mut progress, &mut events).unwrap_err();
@@ -536,10 +268,10 @@ fn a_target_without_a_clone_is_a_typed_refusal_that_leaves_the_source_active() {
 
 #[test]
 fn one_daemon_reached_two_ways_is_refused_before_anything_is_read() {
-    let source = RefCell::new(source_machine());
-    let target = RefCell::new(Machine {
+    let source = RefCell::new(ScriptedDaemon::with_workspace());
+    let target = RefCell::new(ScriptedDaemon {
         token: "source-token",
-        ..Machine::default()
+        ..ScriptedDaemon::default()
     });
     let (mut progress, mut events) = (Progress::default(), Vec::new());
     let error = run(&source, &target, true, &mut progress, &mut events).unwrap_err();
