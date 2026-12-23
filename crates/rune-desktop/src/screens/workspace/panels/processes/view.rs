@@ -140,8 +140,8 @@ fn list_section(ui: &Ui, state: &State, workspace: &str) -> El {
             } else {
                 value.groups.iter().filter_map(|group| group_view(ui, group)).collect()
             };
-            let stale = stale.map(|reason| chrome::stale(ui, "processes-stale", reason, reload));
-            col().w_full().gap(space::LG).children(stale).children(groups)
+            let notice = stale.map(|reason| chrome::stale(ui, "processes-stale", reason, reload));
+            col().w_full().gap(space::LG).children(notice).children(groups)
         }
     };
     col().w_full().gap(space::MD).child(chrome::section(ui, copy::LIST)).child(body)

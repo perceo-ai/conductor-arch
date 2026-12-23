@@ -112,32 +112,32 @@ pub fn stale(ui: &Ui, key: &str, reason: &str, retry: impl Fn(&mut AppState) + '
 /// reader hears it change: politely, or at once for a failure.
 pub fn feedback(ui: &Ui, key: &str, action: &AsyncAction, busy: &str) -> El {
     let theme = &ui.theme;
-    let line = |glyph: El, words: El| row().items_center().gap(space::SM).child(glyph).child(words);
-    let (line, live) = match action {
+    let pair = |glyph: El, words: El| row().items_center().gap(space::SM).child(glyph).child(words);
+    let (content, live) = match action {
         AsyncAction::Idle => (row(), LiveRegion::Polite),
         AsyncAction::Busy => (
-            line(
+            pair(
                 Spinner::new().size(size::ICON_SM).build(&ui.kit),
                 label(busy, typography::SMALL, theme.text.label),
             ),
             LiveRegion::Polite,
         ),
         AsyncAction::Done(message) => (
-            line(
+            pair(
                 icon(&icons::CIRCLE_CHECK, size::ICON_SM).color(theme.status.success.into()),
                 label(message, typography::SMALL, theme.text.label).wrap().shrink(),
             ),
             LiveRegion::Polite,
         ),
         AsyncAction::Failed(reason) => (
-            line(
+            pair(
                 icon(&icons::CIRCLE_X, size::ICON_SM).color(theme.status.error.into()),
                 label(reason, typography::SMALL, theme.status.error).wrap().shrink(),
             ),
             LiveRegion::Assertive,
         ),
     };
-    line.w_full().role("status").live_region(live).key(key)
+    content.w_full().role("status").live_region(live).key(key)
 }
 
 /// A way to reach one of a workspace's text fields from the app state.

@@ -244,7 +244,7 @@ mod tests {
         assert_eq!(runs[0].exit_code, None);
         assert_eq!(runs[0].log_path, "/state/logs/run 4.log");
         assert_eq!(runs[1].exit_code, Some(1));
-        assert!(list.groups[2].processes.is_empty());
+        assert_eq!(list.groups[2].processes.len(), 0);
         assert!(list.run_is_running());
         assert!(!list.is_empty());
     }

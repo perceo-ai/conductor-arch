@@ -39,8 +39,8 @@ pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
             } else {
                 chrome::list("timeline", copy::LIST, value.iter().map(|event| event_row(ui, event)).collect())
             };
-            let stale = stale.map(|reason| chrome::stale(ui, "timeline-stale", reason, reload));
-            col().w_full().gap(space::LG).children(stale).child(list)
+            let notice = stale.map(|reason| chrome::stale(ui, "timeline-stale", reason, reload));
+            col().w_full().gap(space::LG).children(notice).child(list)
         }
     };
     chrome::panel("panel-timeline", Vec::new(), body)

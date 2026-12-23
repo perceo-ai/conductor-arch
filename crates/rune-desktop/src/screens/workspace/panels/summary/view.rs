@@ -107,8 +107,8 @@ fn summary_section(ui: &Ui, state: &State, workspace: &str) -> El {
                     copy::NO_SUMMARY_DETAIL,
                 ),
             };
-            let stale = stale.map(|reason| chrome::stale(ui, "summary-stale", reason, reload));
-            col().w_full().gap(space::LG).children(stale).child(body)
+            let notice = stale.map(|reason| chrome::stale(ui, "summary-stale", reason, reload));
+            col().w_full().gap(space::LG).children(notice).child(body)
         }
     }
 }

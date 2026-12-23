@@ -63,10 +63,10 @@ pub fn section(
                 let rows = items.iter().map(|item| item_row(app, ui, workspace, item, busy)).collect();
                 chrome::list("summary-work", copy::WORK, rows)
             };
-            let stale = stale
+            let notice = stale
                 .or(todos_stale)
                 .map(|reason| chrome::stale(ui, "summary-work-stale", reason, reload));
-            col().w_full().gap(space::LG).children(stale).child(list)
+            col().w_full().gap(space::LG).children(notice).child(list)
         }
     };
     col()

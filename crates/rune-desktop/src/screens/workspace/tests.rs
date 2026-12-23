@@ -98,7 +98,7 @@ fn a_workspace_opens_on_its_panels_above_the_dock() {
     use super::panels::Panel;
     use super::panels::tests::{Store, WORKSPACE, open};
 
-    let (mut harness, _) = open(Store::busy(), Panel::Summary, true);
+    let (harness, _) = open(Store::busy(), Panel::Summary, true);
     let tree = harness.dump_tree("workspace");
     assert!(tree.find("workspace-panels").is_some());
     assert!(tree.find("dock-toggle").is_some(), "the dock is still there");

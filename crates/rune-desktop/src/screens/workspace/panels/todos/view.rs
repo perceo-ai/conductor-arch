@@ -25,8 +25,8 @@ pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
             } else {
                 chrome::list("todos", copy::LIST, value.iter().map(|todo| todo_row(ui, todo)).collect())
             };
-            let stale = stale.map(|reason| chrome::stale(ui, "todos-stale", reason, send(workspace, Msg::Load)));
-            col().w_full().gap(space::LG).children(stale).child(list)
+            let notice = stale.map(|reason| chrome::stale(ui, "todos-stale", reason, send(workspace, Msg::Load)));
+            col().w_full().gap(space::LG).children(notice).child(list)
         }
     };
     chrome::panel(

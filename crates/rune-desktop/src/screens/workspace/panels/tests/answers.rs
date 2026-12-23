@@ -22,13 +22,13 @@ impl Store {
         }
     }
 
-    fn refresh(&mut self) -> Option<ArchcarResponse> {
+    fn refresh(&mut self) -> ArchcarResponse {
         let changed = self.refresh_changes;
         if changed {
             self.summary = Some(summary("Refreshed from the latest turn.", "archductor:refresh"));
         }
         let summary = self.summary.clone().unwrap_or_else(|| summary("", "archductor:refresh"));
-        Some(ArchcarResponse::SummaryRefreshed {
+        ArchcarResponse::SummaryRefreshed {
             workspace: WORKSPACE.to_owned(),
             result: SummaryRefreshResult {
                 summary,
@@ -45,7 +45,7 @@ impl Store {
                 },
                 changed,
             },
-        })
+        }
     }
 
     /// Answer the requests about lists: todos, checkpoints, context.
@@ -183,7 +183,7 @@ impl Store {
                 workspace,
                 body_markdown: "Drafted from the branch: backoff added, tests pending.".to_owned(),
             },
-            ArchcarRequest::RefreshSummary { .. } => return self.refresh(),
+            ArchcarRequest::RefreshSummary { .. } => return Some(self.refresh()),
             ArchcarRequest::GetContextBriefing { thread_id, .. } => ArchcarResponse::ContextBriefing {
                 briefing: ContextBriefing {
                     workspace,

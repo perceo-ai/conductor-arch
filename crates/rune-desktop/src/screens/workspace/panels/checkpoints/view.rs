@@ -31,9 +31,9 @@ pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
                     .collect();
                 chrome::list("checkpoints", copy::LIST, rows)
             };
-            let stale = stale
+            let notice = stale
                 .map(|reason| chrome::stale(ui, "checkpoints-stale", reason, send(workspace, Msg::Load)));
-            col().w_full().gap(space::LG).children(stale).child(list)
+            col().w_full().gap(space::LG).children(notice).child(list)
         }
     };
     chrome::panel(
@@ -137,11 +137,11 @@ fn comparison_view(ui: &Ui, workspace: &str, comparison: &Comparison) -> El {
             } else {
                 seams::diff(ui, &format!("{key}-diff"), &value.text)
             };
-            let stale = stale.map(|reason| chrome::stale(ui, &format!("{key}-stale"), reason, retry));
+            let notice = stale.map(|reason| chrome::stale(ui, &format!("{key}-stale"), reason, retry));
             col()
                 .w_full()
                 .gap(space::MD)
-                .children(stale)
+                .children(notice)
                 .child(body)
                 .children(value.truncated.then(|| note(copy::CUT_SHORT)))
                 .key(key)

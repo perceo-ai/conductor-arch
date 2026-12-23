@@ -18,7 +18,7 @@ pub struct State {
     pub events: Resource<Vec<ArchcarTimelineEvent>>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub enum Msg {
     Load,
 }

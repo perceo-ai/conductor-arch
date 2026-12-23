@@ -44,9 +44,9 @@ pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
             } else {
                 chrome::list("context", copy::LIST, rows)
             };
-            let stale =
+            let notice =
                 stale.map(|reason| chrome::stale(ui, "context-stale", reason, send(workspace, Msg::Load)));
-            col().w_full().gap(space::LG).children(stale).child(list)
+            col().w_full().gap(space::LG).children(notice).child(list)
         }
     };
     let busy = if state.removing {
