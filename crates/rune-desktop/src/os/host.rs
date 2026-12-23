@@ -1,0 +1,306 @@
+//! The computer the app runs on, as far as this crate touches it directly:
+//! running programs, and handing paths to the file manager.
+//!
+//! [`Host::System`] is the real thing. [`Host::Scripted`] is for tests and
+//! headless renders: it starts nothing, records what was asked, and answers
+//! from a script, so a test can never open a person's editor.
+//!
+//! Every method blocks, and is called off the UI thread through
+//! [`super::Os::run`].
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use super::system::SystemHost;
+
+/// A program to run: what, with which arguments, and where.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invocation {
+    pub program: String,
+    pub arguments: Vec<String>,
+    pub directory: Option<PathBuf>,
+}
+
+impl Invocation {
+    #[must_use]
+    pub fn new(program: &str, arguments: &[&str]) -> Self {
+        Self {
+            program: program.to_owned(),
+            arguments: arguments
+                .iter()
+                .map(|&argument| argument.to_owned())
+                .collect(),
+            directory: None,
+        }
+    }
+
+    #[must_use]
+    pub fn in_directory(mut self, directory: &Path) -> Self {
+        self.directory = Some(directory.to_owned());
+        self
+    }
+}
+
+/// Why a program did not do what was asked.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RunError {
+    /// No program of that name on the search path.
+    #[error("{program} is not installed")]
+    NotFound { program: String },
+    /// The operating system would not start it.
+    #[error("{program} could not be started: {reason}")]
+    NotStarted { program: String, reason: String },
+    /// It ran and reported failure. `detail` is what it printed.
+    #[error("{program} failed: {detail}")]
+    Failed { program: String, detail: String },
+    #[error("{program} took too long")]
+    TimedOut { program: String },
+}
+
+impl RunError {
+    pub(super) fn not_found(invocation: &Invocation) -> Self {
+        Self::NotFound {
+            program: invocation.program.clone(),
+        }
+    }
+}
+
+/// One thing a scripted host was asked to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostCall {
+    /// Run a program and read what it prints.
+    Run(Invocation),
+    /// Start a program and leave it running.
+    Launch(Invocation),
+    OpenPath(PathBuf),
+    RevealPath(PathBuf),
+}
+
+/// What a scripted host answers with. Programs with no scripted answer are
+/// reported as not installed.
+#[derive(Default)]
+pub struct Script {
+    calls: Vec<HostCall>,
+    /// What `run` prints, by program and first argument (`gh api`).
+    outputs: BTreeMap<String, Result<String, RunError>>,
+    /// Programs `launch` can find.
+    installed: BTreeSet<String>,
+    /// Paths that exist.
+    paths: BTreeSet<PathBuf>,
+}
+
+/// See the module documentation. Cheap to clone; clones share one host.
+#[derive(Clone)]
+pub enum Host {
+    System(Arc<SystemHost>),
+    Scripted(Arc<Mutex<Script>>),
+}
+
+impl Host {
+    #[must_use]
+    pub fn system() -> Self {
+        Self::System(Arc::new(SystemHost::default()))
+    }
+
+    /// A host that starts nothing and has no programs or paths until a test
+    /// scripts them.
+    #[must_use]
+    pub fn scripted() -> Self {
+        Self::Scripted(Arc::new(Mutex::new(Script::default())))
+    }
+
+    /// Whether work on this host should leave the UI thread. A scripted host
+    /// answers at once, and tests need the order to be repeatable.
+    #[must_use]
+    pub const fn is_threaded(&self) -> bool {
+        matches!(self, Self::System(_))
+    }
+
+    fn script<T>(&self, with: impl FnOnce(&mut Script) -> T) -> Option<T> {
+        match self {
+            Self::System(_) => None,
+            Self::Scripted(script) => Some(with(
+                &mut script.lock().unwrap_or_else(PoisonError::into_inner),
+            )),
+        }
+    }
+
+    /// Script what `program first-argument` prints, or how it fails.
+    pub fn answer(&self, program: &str, first_argument: &str, output: Result<&str, RunError>) {
+        self.script(|script| {
+            script.outputs.insert(
+                format!("{program} {first_argument}"),
+                output.map(str::to_owned),
+            );
+        });
+    }
+
+    /// Script that `program` is installed, so `launch` finds it.
+    pub fn install(&self, program: &str) {
+        self.script(|script| script.installed.insert(program.to_owned()));
+    }
+
+    /// Script that `path` exists.
+    pub fn create(&self, path: &Path) {
+        self.script(|script| script.paths.insert(path.to_owned()));
+    }
+
+    /// Everything a scripted host was asked to do, oldest first.
+    #[must_use]
+    pub fn calls(&self) -> Vec<HostCall> {
+        self.script(|script| script.calls.clone())
+            .unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn exists(&self, path: &Path) -> bool {
+        self.script(|script| script.paths.contains(path))
+            .unwrap_or_else(|| path.exists())
+    }
+
+    /// Run a program to completion and return what it printed.
+    ///
+    /// # Errors
+    /// [`RunError`] when it is missing, cannot start, fails or hangs.
+    pub fn run(&self, invocation: &Invocation) -> Result<String, RunError> {
+        match self {
+            Self::System(system) => system.run(invocation),
+            Self::Scripted(_) => self
+                .script(|script| {
+                    script.calls.push(HostCall::Run(invocation.clone()));
+                    let first = invocation.arguments.first().map_or("", String::as_str);
+                    script
+                        .outputs
+                        .get(&format!("{} {first}", invocation.program))
+                        .cloned()
+                })
+                .flatten()
+                .unwrap_or_else(|| Err(RunError::not_found(invocation))),
+        }
+    }
+
+    /// Start a program and leave it running, detached from the app.
+    ///
+    /// # Errors
+    /// [`RunError::NotFound`] or [`RunError::NotStarted`].
+    pub fn launch(&self, invocation: &Invocation) -> Result<(), RunError> {
+        match self {
+            Self::System(system) => system.launch(invocation),
+            Self::Scripted(_) => self
+                .script(|script| {
+                    script.calls.push(HostCall::Launch(invocation.clone()));
+                    script.installed.contains(&invocation.program)
+                })
+                .filter(|&installed| installed)
+                .map(|_| ())
+                .ok_or_else(|| RunError::not_found(invocation)),
+        }
+    }
+
+    /// Whether `program` can be found on the search path.
+    #[must_use]
+    pub fn has_program(&self, program: &str) -> bool {
+        match self {
+            Self::System(system) => system.find(program).is_some(),
+            Self::Scripted(_) => self
+                .script(|script| script.installed.contains(program))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Open a file or folder with whatever the operating system uses for it.
+    ///
+    /// # Errors
+    /// The reason, as the operating system gave it.
+    pub fn open_path(&self, path: &Path) -> Result<(), String> {
+        match self {
+            Self::System(_) => rune::open_path(path).map_err(|error| error.to_string()),
+            Self::Scripted(_) => {
+                self.script(|script| script.calls.push(HostCall::OpenPath(path.to_owned())));
+                Ok(())
+            }
+        }
+    }
+
+    /// Show a file or folder, selected, in the file manager.
+    ///
+    /// # Errors
+    /// The reason, as the operating system gave it.
+    pub fn reveal_path(&self, path: &Path) -> Result<(), String> {
+        match self {
+            Self::System(_) => rune::reveal_path(path).map_err(|error| error.to_string()),
+            Self::Scripted(_) => {
+                self.script(|script| script.calls.push(HostCall::RevealPath(path.to_owned())));
+                Ok(())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{Host, HostCall, Invocation, RunError};
+
+    #[test]
+    fn a_scripted_host_records_and_answers() {
+        let host = Host::scripted();
+        host.answer("gh", "api", Ok("[]"));
+        host.install("code");
+        let list = Invocation::new("gh", &["api", "user/repos"]);
+        let edit = Invocation::new("code", &["/work"]).in_directory(Path::new("/work"));
+        assert_eq!(host.run(&list), Ok("[]".to_owned()));
+        assert_eq!(host.launch(&edit), Ok(()));
+        assert_eq!(
+            host.launch(&Invocation::new("cursor", &["/work"])),
+            Err(RunError::NotFound {
+                program: "cursor".to_owned()
+            })
+        );
+        assert!(host.has_program("code") && !host.has_program("cursor"));
+        assert_eq!(
+            host.calls().first(),
+            Some(&HostCall::Run(list)),
+            "calls are recorded in order"
+        );
+        assert_eq!(host.calls().len(), 3);
+    }
+
+    #[test]
+    fn a_scripted_host_only_has_the_paths_it_was_given() {
+        let host = Host::scripted();
+        host.create(Path::new("/work/tokyo"));
+        assert!(host.exists(Path::new("/work/tokyo")));
+        assert!(!host.exists(Path::new("/work/osaka")));
+        host.open_path(Path::new("/work/tokyo")).unwrap();
+        host.reveal_path(Path::new("/work/tokyo/a.rs")).unwrap();
+        assert_eq!(
+            host.calls(),
+            [
+                HostCall::OpenPath(PathBuf::from("/work/tokyo")),
+                HostCall::RevealPath(PathBuf::from("/work/tokyo/a.rs")),
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_real_host_runs_programs_and_reports_how_they_end() {
+        let host = Host::system();
+        let printed = host.run(&Invocation::new("sh", &["-c", "printf hello"]));
+        assert_eq!(printed, Ok("hello".to_owned()));
+        let failed = host.run(&Invocation::new("sh", &["-c", "echo no >&2; exit 3"]));
+        assert_eq!(
+            failed,
+            Err(RunError::Failed {
+                program: "sh".to_owned(),
+                detail: "no".to_owned()
+            })
+        );
+        let missing = host.run(&Invocation::new("archductor-no-such-program", &[]));
+        assert!(matches!(missing, Err(RunError::NotFound { .. })));
+        assert!(host.has_program("sh"));
+    }
+}
