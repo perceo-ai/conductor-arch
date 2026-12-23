@@ -26,6 +26,8 @@ pub enum Msg {
     Loaded {
         workspace: String,
         target: Target,
+        /// Which of the viewer's reads this answers.
+        read: u64,
         result: Result<String, DaemonError>,
     },
     /// Someone unfolded unchanged lines in the file at this index, and the
@@ -71,11 +73,13 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::Loaded {
             workspace,
             target,
+            read,
             result,
         } => {
             let viewer = app.screens.workspace.diff_viewer.viewer_mut(&workspace);
-            // An answer for something the person has since left.
-            if viewer.target.as_ref() != Some(&target) {
+            // An answer for something the person has since left, or one a
+            // later read of the same diff has overtaken.
+            if viewer.target.as_ref() != Some(&target) || viewer.reads != read {
                 return;
             }
             let result = result.map(|text| viewer.pane.show(Patch::parse(&text)));
@@ -121,16 +125,12 @@ fn open(app: &mut AppState, workspace: &str, target: Target) {
 }
 
 fn read(app: &mut AppState, workspace: &str) {
-    let Some(target) = app
-        .screens
-        .workspace
-        .diff_viewer
-        .viewer(workspace)
-        .target
-        .clone()
-    else {
+    let viewer = app.screens.workspace.diff_viewer.viewer_mut(workspace);
+    let Some(target) = viewer.target.clone() else {
         return;
     };
+    viewer.reads = viewer.reads.wrapping_add(1);
+    let read = viewer.reads;
     let workspace = workspace.to_owned();
     let request = match &target {
         Target::File { path, scope } => ArchcarRequest::GetWorkspaceDiff {
@@ -156,6 +156,7 @@ fn read(app: &mut AppState, workspace: &str) {
             Msg::Loaded {
                 workspace,
                 target,
+                read,
                 result,
             },
         );

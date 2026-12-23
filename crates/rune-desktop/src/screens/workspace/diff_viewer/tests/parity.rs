@@ -117,14 +117,22 @@ fn the_same_file_in_another_scope_is_another_diff() {
     );
 }
 
+/// The read the viewer is waiting on, so a test's answer is dropped only
+/// for being about another diff.
+fn current_read(app: &Harness) -> u64 {
+    app.state().screens.workspace.diff_viewer.viewer(WORKSPACE).reads
+}
+
 #[test]
 fn an_answer_for_a_diff_already_left_is_dropped() {
     let mut app = start(false);
     open(&mut app, RETRY);
+    let read = current_read(&app);
     send(
         &mut app,
         Msg::Loaded {
             workspace: WORKSPACE.to_owned(),
+            read,
             target: Target::File {
                 path: TABLE.to_owned(),
                 scope: WorkspaceChangeScope::All,
@@ -136,10 +144,12 @@ fn an_answer_for_a_diff_already_left_is_dropped() {
     assert_eq!(viewer.pane.path(0), Some(RETRY));
 
     // The same path in another scope is not this diff either.
+    let read = current_read(&app);
     send(
         &mut app,
         Msg::Loaded {
             workspace: WORKSPACE.to_owned(),
+            read,
             target: Target::File {
                 path: RETRY.to_owned(),
                 scope: WorkspaceChangeScope::Uncommitted,

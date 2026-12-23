@@ -244,3 +244,53 @@ fn an_empty_scope_and_an_unchanged_file_have_their_own_words() {
     app.assert_accessible();
     app.snapshot("diff-empty-dark");
 }
+
+#[test]
+fn a_diff_read_before_leaving_does_not_replace_the_one_read_on_return() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use archductor_core::archcar::protocol::ArchcarEvent;
+
+    use crate::state::Route;
+    use crate::update::Msg as ShellMsg;
+
+    let mut app = start(false);
+    open(&mut app, RETRY);
+    // Whichever diff read is answered first sees the file as it is now;
+    // one answered after it carries the patch from before.
+    let answered = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&answered);
+    app.daemon.respond(move |request| match request {
+        ArchcarRequest::GetWorkspaceDiff { workspace, .. } => {
+            let line = if count.fetch_add(1, Ordering::SeqCst) == 0 { "fresh" } else { "stale" };
+            Some(ArchcarResponse::WorkspaceDiff {
+                workspace: workspace.clone(),
+                diff: format!(
+                    "diff --git a/{RETRY} b/{RETRY}\n--- a/{RETRY}\n+++ b/{RETRY}\n@@ -1 +1 @@\n-before\n+{line}\n"
+                ),
+            })
+        }
+        _ => None,
+    });
+    let daemon = app.state().daemon.clone();
+    daemon.park();
+    // A read goes out, and the person leaves before it answers.
+    app.emit(ArchcarEvent::WorkspaceGitChanged {
+        workspace: WORKSPACE.to_owned(),
+    });
+    app.dispatch(ShellMsg::Navigate(Route::Workspace {
+        name: "sidebar-polish".to_owned(),
+    }));
+    app.dispatch(ShellMsg::Navigate(Route::Workspace {
+        name: WORKSPACE.to_owned(),
+    }));
+    // Newest first: the read made on return lands before the earlier one.
+    while daemon.release_newest() {
+        app.settle();
+    }
+    assert_eq!(answered.load(Ordering::SeqCst), 2, "one read before leaving, one on return");
+    let names = app.tree().find("diff").expect("the diff").names().join("\n");
+    assert!(names.contains("fresh"), "the diff read on return stays: {names}");
+    assert!(!names.contains("stale"), "{names}");
+}

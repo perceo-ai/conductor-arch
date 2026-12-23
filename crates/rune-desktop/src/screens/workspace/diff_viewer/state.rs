@@ -29,6 +29,9 @@ pub struct Viewer {
     /// each one its own place in the tree, so rows drawn for one diff are
     /// never taken for another's.
     pub shown: u64,
+    /// Counts the reads of `target`'s diff. Only the latest one's answer is
+    /// taken: an earlier one for the same target can land after it.
+    pub reads: u64,
 }
 
 impl Viewer {

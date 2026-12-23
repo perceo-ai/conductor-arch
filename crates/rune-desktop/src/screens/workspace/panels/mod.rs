@@ -125,16 +125,19 @@ impl State {
 
 #[derive(Debug, Clone)]
 pub enum Msg {
-    /// The workspace came on screen. Everything it shows is read again:
-    /// its news was not followed while it was away.
+    /// The workspace came on screen. Everything on show is read again, in
+    /// every pane: news was not followed for any of them while away.
     Show(String),
 }
 
 pub fn update(app: &mut AppState, msg: Msg) {
     match msg {
         Msg::Show(workspace) => {
-            let panels = app.screens.workspace.panels.open.entry(workspace).or_default();
-            panels.shown.clear();
+            let mut names = panes(app);
+            names.push(workspace);
+            for name in names {
+                app.screens.workspace.panels.open.entry(name).or_default().shown.clear();
+            }
             sync(app);
         }
     }
