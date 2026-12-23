@@ -13,25 +13,44 @@
 
 pub mod achievements;
 pub mod attention;
+pub mod checkpoints;
 pub mod commands;
 pub mod connection;
+pub mod context;
 pub mod dashboard;
 pub mod dialog;
+pub mod dialogs;
 pub mod gallery;
 pub mod history;
+pub mod host_daemon_update;
+pub mod host_mcp;
+pub mod host_pairing;
+pub mod host_readiness;
+pub mod host_service;
+pub mod host_setup;
+pub mod host_skills;
+pub mod host_usage;
 pub mod os;
 pub mod palette;
+pub mod panels;
 pub mod placeholder;
 pub mod prefs;
+pub mod processes;
 pub mod pull_request;
 pub mod settings;
 pub mod shell;
 pub mod shortcuts;
 pub mod sidebar;
+pub mod sidebar_menus;
+pub mod sidebar_peeks;
+pub mod summary;
 pub mod terminal;
 pub mod time;
+pub mod timeline;
 pub mod toast;
+pub mod todos;
 pub mod window;
+pub mod workbench;
 pub mod workspace;
 pub mod workspaces;
 
@@ -43,3 +62,5 @@ pub const APP_NAME: &str = "Archductor";
 pub fn count(n: usize, singular: &str, plural: &str) -> String {
     format!("{n} {}", if n == 1 { singular } else { plural })
 }
+
+/// The workbench: panel titles, the layout menu, edit mode.

@@ -4,8 +4,8 @@
 //! which pane has focus, the bar across the top of each, and putting it all
 //! back after a restart or a switch of machine. What goes *inside* a pane
 //! (the workbench of chat, diff, files and terminal) belongs to other work
-//! packages and is drawn through the seam in `workbench.rs`; the terminal
-//! dock, in `terminal/`, is the first of them to be real.
+//! packages and is drawn by `workbench/`, which arranges the panels; the
+//! terminal dock, in `terminal/`, is the first panel to be real.
 //!
 //! Other code opens workspaces through [`Msg`]: `Msg::OpenInSplit` for "open
 //! beside what is showing", and plain `update::Msg::Navigate` for "open here".
@@ -15,13 +15,14 @@ mod drop_zones;
 mod model;
 mod open_in;
 mod pane;
+pub mod panels;
 pub mod panes;
 pub mod pull_request;
 mod state;
 pub mod terminal;
 mod update;
 mod view;
-mod workbench;
+pub mod workbench;
 
 #[cfg(test)]
 mod tests;
@@ -61,25 +62,43 @@ impl Screen for Registration {
     fn on_enter(app: &mut AppState) {
         update::enter(app);
         if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
+            panels::update(app, panels::Msg::Show(workspace.clone()));
             pull_request::update(app, pull_request::Msg::Show(workspace.clone()));
             terminal::update(app, terminal::Msg::Show { workspace });
         }
+        workbench::update(app, workbench::Msg::Enter);
     }
 
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         update::on_daemon_event(app, event);
+        panels::on_daemon_event(app, event);
         pull_request::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
     }
 
     fn on_inventory(app: &mut AppState) {
         update::on_inventory(app);
+        // The inventory may have just named the workspace on show, and with
+        // it the repository whose default layout applies.
+        if Self::handles(app.nav.current()) {
+            workbench::update(app, workbench::Msg::Enter);
+        }
+    }
+
+    fn can_run(app: &AppState, command: CommandId) -> bool {
+        workbench::commands::can_run(app, command)
+    }
+
+    fn run_command(app: &mut AppState, command: CommandId, _: &mut Tx) {
+        workbench::commands::run(app, command);
     }
 
     fn on_resync(app: &mut AppState) {
         chats::reload(app);
+        panels::on_resync(app);
         pull_request::on_resync(app);
         terminal::on_resync(app);
+        workbench::resync(app);
     }
 
     fn can_run(app: &AppState, command: CommandId) -> bool {

@@ -47,6 +47,8 @@ pub struct ShellState {
     pub filter: TextEdit,
     /// A problem to show at the foot of the sidebar, written for people.
     pub notice: Option<String>,
+    /// What the sidebar keeps of its own (WP-06).
+    pub sidebar_state: crate::shell::sidebar::State,
     /// The command palette.
     pub palette: palette::State,
     /// The keyboard shortcut list.
@@ -110,6 +112,7 @@ impl AppState {
                 },
                 filter: TextEdit::new(""),
                 notice: strings::prefs::load_problem(&loaded.report),
+                sidebar_state: crate::shell::sidebar::State::default(),
                 palette: palette::State::default(),
                 shortcuts: shortcuts::State::default(),
                 hints: false,

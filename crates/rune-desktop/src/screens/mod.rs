@@ -81,6 +81,8 @@ registry! {
     workspace,
     archductor,
     gallery,
+    dialogs,
+    host_setup,
 }
 
 #[cfg(test)]
@@ -99,6 +101,7 @@ mod tests {
             Route::Workspace { name: "any".into() },
             Route::Archductor { id: 1 },
             Route::Gallery,
+            Route::HostSetup,
         ];
         for route in routes {
             assert_eq!(
