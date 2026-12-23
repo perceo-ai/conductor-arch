@@ -254,7 +254,7 @@ fn headings_stand_in_levels_a_section_over_a_repository_over_its_rows() {
         section[3],
         repository[3]
     );
-    assert!(typography::SIDEBAR_SECTION.size > typography::SIDEBAR_REPOSITORY.size);
+    const { assert!(typography::SIDEBAR_SECTION.size > typography::SIDEBAR_REPOSITORY.size) };
     assert!(
         (title("archductors-heading")[3] - section[3]).abs() < 0.01,
         "both sections are set alike"
