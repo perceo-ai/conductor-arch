@@ -78,8 +78,14 @@ pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui,
         // here its group decides how tall it is. Its state is that of the
         // pane with focus, the only one that draws it.
         PanelId::Terminal => terminal::view(app, ui, &pane.facts.name).h_full(),
+        // WP-16: an open file takes the chat's place, as a file tab does.
+        PanelId::Chat if super::super::file_tab::is_open(app, &pane.facts.name) => {
+            super::super::file_tab::view(app, ui, &pane.facts.name).h_full()
+        }
         // WP-09: the timeline of the chat the pane's workspace was left on.
         PanelId::Chat => chat(app, ui, pane),
+        // WP-16: the Files panel.
+        PanelId::Files => super::super::files::view(app, ui, &pane.facts.name),
         // WP-17: the pull request strip, absent while there is nothing to
         // say, and the checks.
         PanelId::Pr => col()
@@ -91,7 +97,6 @@ pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui,
         // todos, checkpoints, processes, timeline and context): each takes
         // its arm when it lands.
         PanelId::Summary
-        | PanelId::Files
         | PanelId::Changes
         | PanelId::Todos
         | PanelId::Checkpoints

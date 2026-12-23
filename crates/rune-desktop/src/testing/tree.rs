@@ -12,6 +12,8 @@ pub struct Node {
     pub name: Option<String>,
     pub description: Option<String>,
     pub value: Option<String>,
+    /// How deep a tree item sits: 1 for the top of the tree.
+    pub level: Option<u64>,
     /// `selected`, `disabled`, `expanded`, `focused`...
     pub states: Vec<String>,
     /// `click`, `focus`, `expand`...
@@ -51,6 +53,7 @@ impl Node {
             name: text("name"),
             description: text("description"),
             value: text("value"),
+            level: value.get("level").and_then(Value::as_u64),
             states: list("states"),
             actions: list("actions"),
             bounds,

@@ -54,6 +54,10 @@ impl Transport for Machines {
     fn select(&self, _daemon: &DaemonId) -> Result<(), DaemonError> {
         Err(DaemonError::Pinned)
     }
+
+    fn directory(&self) -> &dyn crate::daemon::Directory {
+        unreachable!("reading a saved look never touches the saved machines")
+    }
 }
 
 const LIGHT: &str = "[customization.view]\ntheme = \"light\"\n";
