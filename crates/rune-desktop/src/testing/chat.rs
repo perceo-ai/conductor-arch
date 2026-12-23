@@ -71,7 +71,7 @@ pub fn interaction(
         questions: Vec::new(),
         auto_resolution_ms: None,
         plan_path: None,
-        native_request: Default::default(),
+        native_request: serde_json::Value::Null,
         request_fingerprint: id.to_owned(),
         status: ProviderInteractionStatus::Pending,
         resolution: None,

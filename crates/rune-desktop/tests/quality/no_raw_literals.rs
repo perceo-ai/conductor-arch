@@ -115,6 +115,9 @@ fn json_values_stay_at_the_edge() {
             !source.is_under("src/daemon/")
                 && !source.is_under("src/settings/")
                 && source.path != "src/testing/tree.rs"
+                // Builds core's own record for a test, and that record has
+                // a raw field to fill.
+                && source.path != "src/testing/chat.rs"
         },
         |_, _| false,
     );
