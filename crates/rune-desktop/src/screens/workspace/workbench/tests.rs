@@ -18,6 +18,7 @@ use crate::testing::{Harness, fixtures};
 use crate::ui::overlay::CONTEXT_MENU_KEY;
 
 mod parity;
+mod slow;
 
 /// A fake daemon that keeps layout presets the way the real one does.
 #[derive(Clone, Default)]
