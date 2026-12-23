@@ -52,7 +52,7 @@ impl Form {
         Self {
             workspace: workspace.to_owned(),
             rename: TextEdit::new(workspace),
-            duplicate: TextEdit::new(&copy::copy_name(workspace)),
+            duplicate: TextEdit::new(copy::copy_name(workspace)),
             branch: TextEdit::new(""),
             link_target: None,
             links: Fetch::Idle,

@@ -282,7 +282,7 @@ fn moving_stops_for_running_agents_until_told_to_stop_them() {
     assert!(harness.has("move-agents-running"));
     assert!(says(&harness, "Nothing has changed"));
     assert!(!read(&home_script).asked.contains(&"kill"));
-    assert!(read(&devbox_script).workspaces.is_empty());
+    assert_eq!(read(&devbox_script).workspaces, [] as [archductor_core::archcar::protocol::ArchcarWorkspaceSummary; 0]);
     harness.snapshot("machines-move-agents-running-dark");
     harness.assert_accessible();
 

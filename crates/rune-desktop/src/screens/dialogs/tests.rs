@@ -127,7 +127,7 @@ fn sent(harness: &Harness, wanted: fn(&ArchcarRequest) -> bool) -> Option<Archca
         .requests()
         .into_iter()
         .rev()
-        .find(|request| wanted(request))
+        .find(wanted)
 }
 
 fn count(harness: &Harness, wanted: fn(&ArchcarRequest) -> bool) -> usize {
