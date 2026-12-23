@@ -50,6 +50,11 @@ pub fn open(store: Store, panel: Panel, dark: bool) -> (Harness, Shared) {
     harness.dispatch(crate::update::Msg::Navigate(Route::Workspace {
         name: WORKSPACE.to_owned(),
     }));
+    // The terminal dock is not this package's; fold it away so the panel
+    // has the window.
+    if harness.has("dock-toggle") {
+        harness.click("dock-toggle");
+    }
     pick(&mut harness, panel);
     (harness, store)
 }
