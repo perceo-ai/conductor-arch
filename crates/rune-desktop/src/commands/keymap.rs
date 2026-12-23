@@ -38,7 +38,7 @@ pub fn keys(overrides: &Overrides, command: CommandId) -> Vec<KeySequence> {
         .and_then(|id| overrides.chords(&id))
         .map_or_else(
             || defaults(command),
-            |chords| chords.iter().cloned().map(KeySequence::single).collect(),
+            |chords| chords.iter().copied().map(KeySequence::single).collect(),
         )
 }
 
@@ -107,7 +107,7 @@ pub fn rebind(
     command: CommandId,
     keys: Vec<Chord>,
 ) -> Result<(), RebindError> {
-    let types = |chord: &Chord| KeySequence::single(chord.clone()).types_character();
+    let types = |chord: &Chord| KeySequence::single(*chord).types_character();
     if keys.iter().any(types) {
         return Err(RebindError::NeedsModifier);
     }
@@ -149,10 +149,10 @@ pub fn reset(app: &mut AppState, tx: &mut Tx, command: CommandId) {
     if clashes(&proposed) {
         let free: Vec<Chord> = defaults(command)
             .iter()
-            .filter_map(|sequence| sequence.chords().first().cloned())
+            .filter_map(|sequence| sequence.chords().first().copied())
             .filter(|chord| {
                 let mut alone = proposed.clone();
-                alone.bind(saved.clone(), [chord.clone()]);
+                alone.bind(saved.clone(), [*chord]);
                 !clashes(&alone)
             })
             .collect();
