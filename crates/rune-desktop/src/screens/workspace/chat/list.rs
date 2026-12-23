@@ -8,6 +8,7 @@ use std::ops::Range;
 use rune::{El, GrowthSpec, ScrollPos, ScrollSpec, Tx, col};
 use rune_kit::{Button, ButtonVariant};
 
+use super::super::chat_tabs::fork;
 use super::state::Chat;
 use super::{estimate, frame, keys, loader, rows};
 use crate::state::AppState;
@@ -90,7 +91,9 @@ fn rows(theme: &Theme, chat: &Chat) -> El {
                     return rune::el();
                 };
                 let previous = index.checked_sub(1).and_then(|above| chat.row(above));
-                rows::view(&theme, this, previous, chat.session.as_ref())
+                let drawn = rows::view(&theme, this, previous, chat.session.as_ref());
+                // WP-12: the fork actions under the answer that ends a turn.
+                fork::attach(&theme, chat, index, drawn)
             },
         )
         .virtual_rows_version(chat.keys_version)

@@ -12,13 +12,17 @@
 //! - [`rail`]: the index of the reader's own messages.
 //! - [`text`]: what part of a message body a person should see.
 //! - [`thread`]: a chat as a workspace lists it.
+//! - [`tab`]: a chat as its tab shows it.
+//! - [`context`]: background attached to a new chat's first message.
 //! - [`tunables`]: every number that tunes how a chat behaves.
 
 pub mod busy;
+pub mod context;
 pub mod effort;
 pub mod generation;
 pub mod rail;
 pub mod row;
+pub mod tab;
 pub mod text;
 pub mod thread;
 pub mod timeline;
@@ -27,5 +31,6 @@ pub mod tunables;
 pub use effort::Effort;
 pub use generation::{Generation, SessionFacts, generation};
 pub use row::{Row, RowImage, RowKind, RowOrigin, RowShape, RowStatus, Speaker, StreamState};
+pub use tab::{TabFacts, TabMark};
 pub use thread::{Approval, Plan, ThreadFacts};
 pub use timeline::{Spacing, Timeline};
