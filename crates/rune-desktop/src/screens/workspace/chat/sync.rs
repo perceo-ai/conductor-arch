@@ -8,7 +8,7 @@
 //! - however many changes arrive meanwhile, one more read follows;
 //! - a turn boundary, or the reader opening the chat, reads at once.
 //!
-//! [`Sync`] only decides. `update::on_poll` asks it once per frame and does
+//! [`Sync`] only decides. `chat::on_poll` asks it once per frame and does
 //! what it says, so a burst that lands within one frame is one read.
 
 use crate::domain::chat::tunables::PULL_INTERVAL;

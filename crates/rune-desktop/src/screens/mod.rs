@@ -13,6 +13,7 @@ pub mod placeholder;
 use archductor_core::archcar::protocol::ArchcarEvent;
 use rune::{Cx, El, Tx};
 
+use crate::commands::CommandId;
 use crate::state::{AppState, Route};
 use crate::ui::Ui;
 
@@ -39,18 +40,30 @@ pub trait Screen {
     /// not this screen is showing, so its state stays current.
     fn on_daemon_event(_app: &mut AppState, _event: &ArchcarEvent) {}
 
+    /// Whether this screen can run `command` right now. Asked only while
+    /// the screen is showing, and only for commands the shell does not
+    /// handle itself (see `commands::run`). A command nobody can run is left
+    /// out of the palette and its shortcut does nothing.
+    fn can_run(_app: &AppState, _command: CommandId) -> bool {
+        false
+    }
+
+    /// Run a command this screen said it [can run](Self::can_run).
+    fn run_command(_app: &mut AppState, _command: CommandId, _tx: &mut Tx) {}
+
+    /// The start of a frame, `now` seconds on the app's clock (virtual in
+    /// tests). For work on a timer: keep the next due time in the screen's
+    /// state, do the work once `now` reaches it, and ask to be woken with
+    /// `tx.wake_at_key`. Called for every screen on every frame, so return
+    /// at once when nothing is due. Return whether state changed.
+    fn on_tick(_app: &mut AppState, _now: f64, _tx: &mut Tx) -> bool {
+        false
+    }
+
     /// Announcements were missed: the event stream had a gap and has no
     /// replay. Re-read whatever this screen keeps current from events.
     /// Called for every screen, showing or not.
     fn on_resync(_app: &mut AppState) {}
-
-    /// The start of a frame, with the window's clock in seconds. For work
-    /// that waits on time (a rate limit, a delayed hint) or needs the
-    /// frame's `Tx` (scrolling). Ask for a later call with `tx.wake_at(..)`.
-    /// Return true when state the view reads changed.
-    fn on_poll(_app: &mut AppState, _clock: f64, _tx: &mut Tx) -> bool {
-        false
-    }
 }
 
 registry! {

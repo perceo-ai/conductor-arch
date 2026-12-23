@@ -90,7 +90,7 @@ pub fn update(state: &mut AppState, msg: Msg) {
 /// changed something the view reads.
 pub fn poll(state: &mut AppState, clock: f64, tx: &mut rune::Tx) -> bool {
     let fonts = sync_fonts(state, tx);
-    screens::on_poll(state, clock, tx) || fonts
+    screens::on_tick(state, clock, tx) || fonts
 }
 
 /// The event stream is open. The stream has no replay, so if it was down,
@@ -282,7 +282,7 @@ fn set_appearance(state: &mut AppState, appearance: Appearance) {
 /// Put the chosen font families behind Rune's text slots when they differ
 /// from the ones in use. Runs at the start of every frame; returns whether
 /// anything changed. Sizes need no step here: styles are scaled when drawn.
-fn sync_fonts(state: &mut AppState, tx: &mut rune::Tx) -> bool {
+pub fn sync_fonts(state: &mut AppState, tx: &mut rune::Tx) -> bool {
     let fonts = &state.appearance.fonts;
     if state.fonts_in_use.as_ref() == Some(fonts) {
         return false;
