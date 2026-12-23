@@ -8,6 +8,7 @@
 //! - [`row`]: the row model. Start here if you draw rows.
 //! - [`timeline`]: turning one projection into the rows to show.
 //! - [`generation`]: whether the agent is producing output.
+//! - [`busy`]: whether the chat as a whole is working, and when it stops.
 //! - [`rail`]: the index of the reader's own messages.
 //! - [`text`]: what part of a message body a person should see.
 //! - [`thread`]: a chat as a workspace lists it.
@@ -15,6 +16,7 @@
 //! - [`context`]: background attached to a new chat's first message.
 //! - [`tunables`]: every number that tunes how a chat behaves.
 
+pub mod busy;
 pub mod context;
 pub mod generation;
 pub mod rail;

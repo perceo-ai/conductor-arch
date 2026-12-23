@@ -238,6 +238,7 @@ one of these wired the way a screen wires it; copy from there.
 | App icon | `ui::icons::NAME` (Lucide outlines; add a glyph there, never inline SVG) |
 | File or folder icon | `ui::file_icon(path)`, `ui::folder_icon(path, open)` (Material icon theme, `assets/file-icons/`) |
 | Workspace git state | `ui::git_glyph` |
+| Is this chat on screen, being looked at, finished unseen | `screens::workspace::alerts::{on_screen, viewing, mark, workspace_finished}` |
 
 | Where a workspace stands | `domain::Stage::of(facts)`: the one classifier. `ui::stage_dot`, `ui::stage_color`; the words are `strings::workspaces::stage` |
 | Lines added and removed | `ui::diff_stat(ui, additions, deletions)` |
@@ -424,6 +425,7 @@ for `std::process`, `rune::open_path` or `tx.open_url` themselves.
 | Folder picker | `os::window::pick_folder(tx, title, start_in, \|app, choice\| ..)` |
 | Run `git` or `gh` | `os::run(app, \|host\| github::list_repositories(host), \|app, result\| ..)`. The work runs off the UI thread. |
 | Write to the log | `app.os.log.write(Category::Open, "..")`, in `<state>/logs/rune-desktop.log` |
+| Notify, or play the finished-chat sound | `app.os.alerts.notify(&app.os.log, notice)`, `.chime(..)`, `.disturb()`. Decide *whether* with `domain::alerts` first. Tests read `app.os.alerts.calls()`. |
 | Which platform | `app.os.platform`, never `cfg!` in a view |
 
 Rules:
