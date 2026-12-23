@@ -29,7 +29,10 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         )
         .toolbar(toolbar(app, &ui, cx.is_maximized()))
         .titlebar_inset(cx.titlebar_inset())
-        .frame_inset(size::FRAME_INSET)
+        // The main pane is a plain rectangle that fills what the sidebar
+        // leaves: no card, no gap around it, a hairline where it meets the
+        // sidebar.
+        .flat_main(true)
         .toolbar_in_panel()
         .main_min_width(size::CONTENT_MIN)
         .sidebar_toggle(
