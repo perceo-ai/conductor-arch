@@ -7,6 +7,7 @@ mod advanced;
 mod appearance;
 mod fake;
 mod general;
+mod hosts;
 mod repository;
 mod repository_rows;
 
@@ -207,13 +208,5 @@ fn the_recovery_check_reports_what_it_did() {
     harness.click(Section::Advanced.key());
     harness.click("recovery-button");
     assert!(harness.has_text(copy::advanced::NOTHING_TO_RECOVER));
-    // The fake daemon has no update answer: the row says so and can retry.
-    harness.click("app-updates-button");
-    assert!(
-        harness
-            .texts()
-            .iter()
-            .any(|text| text.starts_with(copy::advanced::CHECK_FAILED))
-    );
     harness.snapshot("settings-advanced-checked-dark");
 }

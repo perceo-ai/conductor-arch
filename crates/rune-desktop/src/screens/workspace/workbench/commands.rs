@@ -7,6 +7,7 @@ use super::update::{Msg, update};
 use crate::commands::CommandId;
 use crate::screens::workspace::terminal;
 use crate::state::AppState;
+use rune::Tx;
 
 /// The panel a "show" command brings on screen.
 const fn revealed(command: CommandId) -> Option<PanelId> {
@@ -36,7 +37,7 @@ pub fn can_run(app: &AppState, command: CommandId) -> bool {
     }
 }
 
-pub fn run(app: &mut AppState, command: CommandId) {
+pub fn run(app: &mut AppState, command: CommandId, tx: &mut Tx) {
     let msg = match command {
         CommandId::EditLayout => Msg::Edit(!app.screens.workspace.workbench.editing()),
         CommandId::NextPanel => Msg::Cycle { forward: true },
@@ -44,7 +45,13 @@ pub fn run(app: &mut AppState, command: CommandId) {
         CommandId::ToggleRightPanel => Msg::ToggleSide,
         CommandId::ToggleTerminal => return toggle_terminal(app),
         other => match revealed(other) {
-            Some(panel) => Msg::Reveal(panel),
+            Some(panel) => {
+                update(app, Msg::Reveal(panel));
+                // The keyboard goes where the eye was sent: to the panel's
+                // tab, one Tab key away from what is in it.
+                tx.focus(format!("tab-{}", panel.id()), true);
+                return;
+            }
             None => return,
         },
     };

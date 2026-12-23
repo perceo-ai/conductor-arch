@@ -100,9 +100,9 @@ fn list(app: &AppState, ui: &Ui, machines: &Machines) -> El {
         .child(machine_row(
             ui,
             "local",
-            connection::THIS_MACHINE,
-            copy::THIS_COMPUTER,
-            standing(ui, machines, &DaemonId::Local, connection::THIS_MACHINE, locked),
+            connection::THIS_COMPUTER,
+            copy::LOCAL_DETAIL,
+            standing(ui, machines, &DaemonId::Local, connection::THIS_COMPUTER, locked),
             None,
         ));
     let rows = machines.saved.iter().fold(rows, |rows, machine| {

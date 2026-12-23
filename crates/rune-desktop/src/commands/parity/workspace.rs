@@ -211,7 +211,7 @@ fn the_keys_of_every_screen_command_reach_the_workspace_screen() {
 #[test]
 fn next_panel_walks_every_panel_and_previous_walks_back() {
     let mut harness = on(fixtures::FIRST_WORKSPACE);
-    let shown = |harness: &Harness| harness.state().screens.workspace.workbench.last_shown;
+    let shown = |harness: &Harness| harness.state().screens.workspace.workbench.current;
     let mut seen = Vec::new();
     // Twelve panels exist, so a walk that has not come round by then is lost.
     for _ in 0..=12 {

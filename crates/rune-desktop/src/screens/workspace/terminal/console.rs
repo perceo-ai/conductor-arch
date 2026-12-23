@@ -6,6 +6,7 @@ use archductor_core::archcar::protocol::{
 };
 use rune_kit::AnsiLog;
 
+use super::super::chats;
 use super::limits::RUN_LOG_LINES;
 use super::scripts::{Pending, RunScript, ScriptKind};
 use super::seams::Notice;
@@ -263,21 +264,26 @@ fn settled(app: &mut AppState, workspace: String, notice: Notice) {
 }
 
 fn add_prompt_to_chat(app: &mut AppState, workspace: String, kind: ScriptKind) {
+    // The chat the workspace's pane has on show, and the agent it talks to.
+    let chat = app.inventory.workspace(&workspace).map(|facts| facts.id).and_then(|id| {
+        let chats = app.screens.workspace.chats.get(&id)?;
+        chats::selected(app, chats, id).map(|chat| (chat.id.0, chat.agent))
+    });
     let dock = docks(app).dock_mut(&workspace);
     let prompt = dock.console(kind).prompt.text().trim().to_owned();
     if prompt.is_empty() {
         return;
     }
-    let Some(chat) = dock.chat else {
+    let Some((thread_id, agent)) = chat else {
         dock.notice = Some(Notice::info(copy::OPEN_A_CHAT_FIRST));
         return;
     };
     let request = ArchcarRequest::QueueChatInput {
-        thread_id: chat.thread_id,
+        thread_id,
         visible_input: Some(prompt.clone()),
         input: prompt,
         kind: ArchcarInputKind::User,
-        session_kind: chat.agent,
+        session_kind: agent,
         verbatim: false,
     };
     app.daemon.request(request, move |app, response| {

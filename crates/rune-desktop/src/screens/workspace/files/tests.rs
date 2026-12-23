@@ -1,6 +1,8 @@
 //! The Files panel through the real window: the tree, its keyboard, its
 //! context menu and its three quiet states.
 
+mod parity;
+
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use rune::{Key, Mods};
 

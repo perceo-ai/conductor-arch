@@ -8,7 +8,7 @@ use super::handoff::{self, Handoff};
 use super::peeks;
 use crate::daemon::DaemonId;
 use crate::state::{AppState, Route};
-use crate::strings::connection::THIS_MACHINE;
+use crate::strings::connection::THIS_COMPUTER;
 use crate::strings::sidebar_peeks as copy;
 use crate::theme::{size, space, typography};
 use crate::ui::menu::{Entry, Item, Menu};
@@ -64,7 +64,7 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
 fn entries(app: &AppState) -> Vec<Entry> {
     let current = app.daemon.identity();
     let choose = |daemon: DaemonId| shell::send(shell::Msg::SwitchMachine(daemon));
-    let local = Item::new("local", THIS_MACHINE, choose(DaemonId::Local))
+    let local = Item::new("local", THIS_COMPUTER, choose(DaemonId::Local))
         .icon(&icons::MONITOR)
         .checked(current.is_local());
     let state = &app.shell.sidebar_state;

@@ -1,7 +1,7 @@
 //! The Checks panel: the review decision, the pull request's checks, and
 //! the branch's workflow runs.
 
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, ScrollSpec, Tx, col, row};
 use rune_kit::{Button, ButtonVariant};
 
 use super::rows::{self, Row};
@@ -9,6 +9,7 @@ use super::state::{Entry, Loaded, Panel};
 use super::update::{Msg, update};
 use super::{model, review};
 use crate::domain::pull_request::{Outcome, Readiness, SHOWN_RUNS, run_outcome};
+use crate::os;
 use crate::state::AppState;
 use crate::strings::connection::RETRY;
 use crate::strings::pull_request::checks as copy;
@@ -49,7 +50,7 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
         col()
             .w_full()
             .gap(space::XL)
-            .child(review_section(ui, entry, has_pull_request))
+            .child(review_section(app, ui, workspace, entry, has_pull_request))
             .child(checks_section(ui, workspace, entry))
             .child(runs_section(ui, workspace, &entry.panel))
     };
@@ -97,7 +98,7 @@ fn section(ui: &Ui, title: &str, key: &'static str, body: Vec<El>) -> El {
         .key(key)
 }
 
-fn review_section(ui: &Ui, entry: &Entry, has_pull_request: bool) -> El {
+fn review_section(app: &AppState, ui: &Ui, workspace: &str, entry: &Entry, has_pull_request: bool) -> El {
     let readiness = entry.panel.readiness.value.as_ref();
     let decision = readiness.map(|readiness| &readiness.review);
     let (tone, words) = match decision {
@@ -105,8 +106,20 @@ fn review_section(ui: &Ui, entry: &Entry, has_pull_request: bool) -> El {
         None if has_pull_request => (StatusTone::Neutral, copy::WAITING_FOR_REVIEW.to_owned()),
         None => (StatusTone::Neutral, copy::NO_PULL_REQUEST.to_owned()),
     };
+    // The pull request itself is one press from what GitHub decided.
+    let open = model::pull_request_url(app, workspace).map(|url| {
+        let url = url.to_owned();
+        ui::icon_button(&icons::EXTERNAL, crate::strings::workspace::OPEN_PULL_REQUEST)
+            .on_press(move |app: &mut AppState, tx: &mut Tx| os::open::open_url(app, tx, &url))
+            .build(&ui.kit)
+            .key("checks-open-pull-request")
+    });
     let pill = row()
-        .child(ui::status_pill(ui, tone, &words))
+        .w_full()
+        .items_center()
+        .gap(space::MD)
+        .child(row().grow(1.0).child(ui::status_pill(ui, tone, &words)))
+        .children(open)
         .key("checks-review-decision");
     section(ui, copy::REVIEW_SECTION, "checks-review", vec![pill])
 }

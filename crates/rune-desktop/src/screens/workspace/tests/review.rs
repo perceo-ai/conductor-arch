@@ -199,9 +199,7 @@ fn changes_lists_files_with_labelled_counts() {
         app.state().screens.workspace.changes.listed_count(WORKSPACE),
         Some(5)
     );
-    // With nothing opened the diff viewer is not drawn: the chat keeps its
-    // place.
-    assert!(!app.has("diff-viewer"));
+    assert!(!app.has("diff-viewer") && !app.has("file-tab"), "nothing is open yet");
     app.assert_accessible();
     app.snapshot("changes-all-dark");
     start(true).snapshot("changes-all-light");
