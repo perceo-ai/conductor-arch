@@ -25,16 +25,29 @@ struct Context {
     provider: Option<String>,
 }
 
-/// The chat `event` is about, if it is an event that notifies: `Some(None)`
-/// for one that names no chat.
-const fn subject(event: &ArchcarEvent) -> Option<Option<i64>> {
+/// What a notifying event is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Subject {
+    Chat(i64),
+    /// A background task, or an error that names no chat.
+    NoChat,
+}
+
+/// What `event` is about, if it is an event that notifies.
+const fn subject(event: &ArchcarEvent) -> Option<Subject> {
     match event {
         ArchcarEvent::ProviderInteractionRequested { interaction } => {
-            Some(Some(interaction.thread_id))
+            Some(Subject::Chat(interaction.thread_id))
         }
-        ArchcarEvent::TurnCompleted { thread_id, .. } => Some(Some(*thread_id)),
-        ArchcarEvent::SessionError { thread_id, .. } => Some(*thread_id),
-        ArchcarEvent::BackgroundTaskUpdated { .. } => Some(None),
+        ArchcarEvent::TurnCompleted { thread_id, .. }
+        | ArchcarEvent::SessionError {
+            thread_id: Some(thread_id),
+            ..
+        } => Some(Subject::Chat(*thread_id)),
+        ArchcarEvent::SessionError {
+            thread_id: None, ..
+        }
+        | ArchcarEvent::BackgroundTaskUpdated { .. } => Some(Subject::NoChat),
         _ => None,
     }
 }
@@ -44,14 +57,14 @@ pub fn on_event(app: &mut AppState, event: &ArchcarEvent) {
         return;
     };
     let sight = match subject {
-        None => Sight::NoChat,
-        Some(thread_id) if model::on_screen(app, thread_id) => Sight::OnScreen,
-        Some(_) => Sight::OffScreen,
+        Subject::NoChat => Sight::NoChat,
+        Subject::Chat(thread_id) if model::on_screen(app, thread_id) => Sight::OnScreen,
+        Subject::Chat(_) => Sight::OffScreen,
     };
     if !notifies(app.os.window_focused, sight) {
         return;
     }
-    let Some(thread_id) = subject else {
+    let Subject::Chat(thread_id) = subject else {
         post(app, event, &Context::default());
         return;
     };
