@@ -11,7 +11,7 @@
 #   wrong-team        macOS: an app signed by someone else is refused
 #   install           the older version installs the newer one and starts it,
 #                     and the background service it started is still running
-#   older             a feed numbered below the one just accepted is ignored
+#   older             a feed numbered below the one just accepted is refused
 #
 # It never touches the published feed or the release key: the feed address
 # and the key are compiled into the two builds it makes, and those builds are
@@ -126,7 +126,11 @@ if [[ "$os" == macos ]]; then
   feed wrong-team "$work/package-adhoc/$payload" "$work/run.seed" "$new" 2
 fi
 feed install "$good" "$work/run.seed" "$new" 2
-feed older "$good" "$work/run.seed" "$newer" 1
+# A different file from the one installed, or the updater would see what it
+# already has and call itself up to date before it looked at the number.
+cp "$good" "$work/newer-$payload"
+printf 'X' >>"$work/newer-$payload"
+feed older "$work/newer-$payload" "$work/run.seed" "$newer" 1
 
 serve="$work/serve"
 mkdir -p "$serve"
@@ -307,6 +311,9 @@ install_case() {
     return
   fi
   # The app starts its background service; an update must leave it alone.
+  # Read which process that is once the service has settled, not while it
+  # is still starting.
+  wait_for_log "$dir" "updates: Checking" 60 || true
   local before="" after=""
   for _ in $(seq 60); do
     before="$(daemon_pid || true)"
@@ -356,17 +363,18 @@ older_case() {
     [[ "$(grep -Fc "started $new" "$(app_log "$dir")")" -gt "$starts" ]] && break
     sleep 1
   done
-  # Ignored, not shouted about: a server can hand out a stale feed.
-  if wait_for_log "$dir" "ignored a feed numbered below one already accepted" 180; then
-    sleep 5
-    if grep -Fq "$newer" "$(app_log "$dir")"; then
-      report older FAILED "the app took up $newer from the older feed"
-      show_log install
+  if wait_for_log "$dir" "update refused (Older)" 180; then
+    sleep 3
+    stop_everything
+    local now
+    now="$(installed_version)"
+    if [[ "$now" == "$new" ]]; then
+      report older ok "a feed numbered below the accepted one was refused; still $new"
     else
-      report older ok "a feed numbered below the accepted one was ignored"
+      report older FAILED "refused, but $now is installed"
     fi
   else
-    report older FAILED "the app never said it ignored the older feed"
+    report older FAILED "the app never refused the older feed"
     show_log install
   fi
   stop_everything
