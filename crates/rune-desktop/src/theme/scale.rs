@@ -113,6 +113,13 @@ pub mod size {
     /// The pairing code, and the window it is shown in.
     pub const PAIRING_CODE: f32 = 232.0;
     pub const PAIRING_WINDOW: (f32, f32) = (360.0, 480.0);
+    /// The list of sections beside a settings page.
+    pub const SETTINGS_RAIL: f32 = 216.0;
+    /// The widest a column of settings rows grows; past it, lines of help
+    /// text get too long to read.
+    pub const SETTINGS_PAGE: f32 = 760.0;
+    /// The field, select or recorder at the end of a settings row.
+    pub const SETTINGS_CONTROL: f32 = 260.0;
 }
 
 /// How long things wait, in seconds. These are reading and resting times,
