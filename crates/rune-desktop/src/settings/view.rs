@@ -44,6 +44,10 @@ pub struct PaneLayout {
 }
 
 impl PaneLayout {
+    /// The most panes there ever are. A third would leave each too narrow
+    /// to work in.
+    pub const MAX: usize = 2;
+
     const fn new() -> Self {
         Self {
             workspaces: Vec::new(),
@@ -52,13 +56,16 @@ impl PaneLayout {
         }
     }
 
-    /// Keep only the panes `keep` accepts, each workspace once, and keep
-    /// focus on the pane that had it when that pane survives.
+    /// Keep only the panes `keep` accepts, each workspace once and no more
+    /// than [`Self::MAX`], and keep focus on the pane that had it when that
+    /// pane survives. A file written by hand or by another build may hold
+    /// more.
     pub fn retain(&mut self, mut keep: impl FnMut(WorkspaceId) -> bool) {
         let focused = self.workspaces.get(self.focused).copied();
         let mut seen = BTreeSet::new();
-        self.workspaces
-            .retain(|workspace| keep(*workspace) && seen.insert(*workspace));
+        self.workspaces.retain(|workspace| {
+            seen.len() < Self::MAX && keep(*workspace) && seen.insert(*workspace)
+        });
         let last = self.workspaces.len().saturating_sub(1);
         self.focused = focused
             .and_then(|focused| self.workspaces.iter().position(|kept| *kept == focused))

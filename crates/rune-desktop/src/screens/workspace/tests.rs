@@ -2,6 +2,7 @@
 
 mod chat_pane;
 mod drag;
+mod parity_panes;
 mod restore;
 pub(in crate::screens::workspace) mod review;
 mod terminal_dock;
@@ -296,8 +297,11 @@ fn a_pull_request_can_be_opened_from_the_bar() {
     assert_eq!(app.state().shell.notice, None);
     assert_eq!(app.runtime().take_url_requests().len(), 1);
 
-    let app = showing(PAYMENTS);
-    assert!(!app.has("pane-open-1-trigger"), "nowhere to open it: no menu");
+    // A workspace with no pull request still has its folder to open.
+    let mut app = showing(PAYMENTS);
+    app.click("pane-open-1-trigger");
+    assert!(!app.has("pane-open-1-pull-request"));
+    assert!(app.has("pane-open-1-folder-0"));
 }
 
 #[test]
