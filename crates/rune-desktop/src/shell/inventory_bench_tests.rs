@@ -1,7 +1,7 @@
-//! How the shell behaves with 2,000 workspaces. The claim under test: a
-//! person with a hundred times the usual inventory still gets frames the
-//! eye reads as smooth, in the sidebar and on the pages that list
-//! everything.
+//! How the shell behaves as the inventory grows: 20 to 200 workspaces, in
+//! the sidebar and on the pages that list everything. It measures, writes
+//! `inventory-bench.txt` beside the snapshots, and fails if a scroll step
+//! grows faster than the inventory does.
 
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ use crate::testing::{FakeDaemon, FakeInventory, Harness, fixtures};
 use crate::theme::size;
 
 const REPOSITORIES: usize = 20;
-const FRAMES: usize = 60;
+const FRAMES: usize = 20;
 /// One notch of a mouse wheel, in points.
 const NOTCH: f32 = 220.0;
 
@@ -30,6 +30,10 @@ fn inventory(workspaces: usize) -> FakeInventory {
         archductors: Vec::new(),
     }
 }
+
+/// Where the 200-workspace measurement sits among the sizes: ten times
+/// the first.
+const TENFOLD: usize = 2;
 
 /// How long one measurement may take before the bench stops waiting for
 /// it. A size that blows this is the finding; later sizes are skipped.
@@ -60,7 +64,7 @@ fn summary(times: &mut [Duration]) -> (usize, Duration, Duration, Duration) {
 }
 
 #[test]
-fn two_thousand_workspaces_are_listed_and_scrolled() {
+fn a_scroll_step_grows_no_faster_than_the_inventory() {
     let (width, height) = size::WINDOW_DEFAULT;
     let sidebar = (size::SIDEBAR_DEFAULT / 2.0, height / 2.0);
     let page = (
@@ -70,7 +74,8 @@ fn two_thousand_workspaces_are_listed_and_scrolled() {
     let mut report = String::from(
         "workspaces | page | elements | open | sidebar frames, p50, p95, max | page frames, p50, p95, max\n",
     );
-    'sizes: for workspaces in [20, 100, 200, 500] {
+    let mut medians = Vec::new();
+    'sizes: for workspaces in [20, 100, 200] {
         for route in [Route::Dashboard, Route::History] {
             let daemon = FakeDaemon::with_inventory(inventory(workspaces));
             let started = Instant::now();
@@ -83,6 +88,9 @@ fn two_thousand_workspaces_are_listed_and_scrolled() {
 
             let elements = harness.keys().len();
             let side = summary(&mut scroll(&mut harness, sidebar));
+            if route == Route::Dashboard {
+                medians.push(side.1);
+            }
             let main = summary(&mut scroll(&mut harness, page));
             let _ = writeln!(
                 report,
@@ -102,4 +110,16 @@ fn two_thousand_workspaces_are_listed_and_scrolled() {
     }
     let path = Harness::new().write_report("inventory-bench", &report);
     assert!(path.exists());
+    // The lists are not virtual yet, so a step costs more with every
+    // workspace (see the WP-30 checklist). This holds the line at "no worse
+    // than in step with the inventory": ten times the workspaces may not
+    // cost more than ten times the step.
+    if let (Some(small), Some(large)) = (medians.first(), medians.get(TENFOLD)) {
+        assert!(
+            *large <= *small * 10,
+            "20 workspaces: {small:?} a step; 200: {large:?}\n{report}"
+        );
+    } else {
+        panic!("the bench stopped before 200 workspaces:\n{report}");
+    }
 }

@@ -189,8 +189,8 @@ These cut across every screen. The lead (slice E) owns them.
 | Keyboard only: every action reachable, focus always visible | todo | | |
 | Accessibility tree: a role and a label on every interactive element, on every screen | todo | | |
 | Screen readers: VoiceOver, NVDA and Orca on the main flows | todo | | |
-| Performance: a long chat, in the real binary | todo | | |
-| Performance: a large inventory, in the real binary | todo | | |
+| Performance: a long chat, in the real binary | todo | `src/screens/workspace/chat/tests/bench.rs::ten_thousand_rows_scroll_without_laying_out_the_rows_off_screen` | Headless: the list is virtual and 10,000 rows cost no more per frame than 1,000. The real-window measurement waits for the dev build |
+| Performance: a large inventory, in the real binary | fail | `src/shell/inventory_bench_tests.rs::a_scroll_step_grows_no_faster_than_the_inventory`<br>[Large inventory](#large-inventory) | The sidebar, Dashboard and History draw every workspace; cost grows in step with the inventory. Needs an issue and a real-window measurement |
 | Manual smoke: macOS | todo | | |
 | Manual smoke: Windows | todo | | |
 | Manual smoke: Linux X11 | todo | | |
@@ -202,6 +202,30 @@ These cut across every screen. The lead (slice E) owns them.
 | Side-by-side dev build: "Archductor Rune Dev" with its own bundle id and app-data folder, the same daemon, and no auto-update to or from the production channel; a CI workflow or script produces a signed macOS build | todo | | Starts only when every row above is done and every lane is green |
 | Owner dogfooding: the coordinator installs the dev build next to the Electron app; every gap the owner reports is fixed or has an issue | todo | | |
 | Switch-over: `desktop/` moved to `archive/desktop/`, out of active CI and release jobs; v1.0.0 release changes | todo | | A draft pull request only, until the owner gives an explicit go-ahead |
+
+## Large inventory
+
+Headless, on the CI runner (CPU renderer, debug build), one wheel notch
+and the frames it takes to settle. Run of 2026-12-23; the numbers are in
+`inventory-bench.txt` in the `rune-desktop-snapshots` artifact of every
+run.
+
+| Workspaces | Elements mounted | Open | Sidebar step, median | Dashboard step, median |
+|---|---|---|---|---|
+| 20 | 545 | 0.8 s | 293 ms | 273 ms |
+| 100 | 1,185 | 1.0 s | 372 ms | 362 ms |
+| 200 | 1,985 | 1.7 s | 615 ms | 611 ms |
+| 500 | 4,385 | 3.7 s | 1,550 ms | 1,372 ms |
+
+A first attempt at 2,000 workspaces did not finish inside the job's
+30 minutes. Every workspace adds about eight elements and about 2.6 ms to
+a step: nothing in the sidebar, the Dashboard or History is virtual. The
+chat timeline is, and does not grow this way. The Electron app drew every
+row too, so this is not a regression against it, but the owner asked for
+better. Headless times overstate a real window by a wide margin; what a
+person with a few hundred workspaces feels has to be measured in the dev
+build. The test holds the line at "no faster than the inventory" until
+the lists are made virtual.
 
 ## Manual checks
 
