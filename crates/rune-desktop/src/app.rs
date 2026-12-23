@@ -11,7 +11,8 @@ use rune::{App, AppSpec, Chrome, Tx, WindowHandle};
 use crate::daemon::fake::FakeDaemon;
 use crate::daemon::live::LiveTransport;
 use crate::daemon::{Bounded, Daemon, Execution, Limits, Transport, events};
-use crate::settings::PrefsStore;
+use crate::screens::workspace;
+use crate::settings::{PrefsStore, SplitDirection};
 use crate::state::{AppState, Route};
 use crate::testing::fixtures;
 use crate::theme::{self, size};
@@ -59,6 +60,10 @@ const SCENES: &[Scene] = &[
         let name = fixtures::FIRST_WORKSPACE.to_owned();
         update(state, Msg::Navigate(Route::Workspace { name }));
     }),
+    ("split", |state| split_scene(state, SplitDirection::Right)),
+    ("split-down", |state| {
+        split_scene(state, SplitDirection::Down)
+    }),
     ("archductor", |state| {
         let id = fixtures::FIRST_ARCHDUCTOR;
         update(state, Msg::Navigate(Route::Archductor { id }));
@@ -70,6 +75,14 @@ const SCENES: &[Scene] = &[
         state.shell.filter = rune::TextEdit::new("pay");
     }),
 ];
+
+/// Two workspaces on show, the second beside or under the first.
+fn split_scene(state: &mut AppState, direction: SplitDirection) {
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    update(state, Msg::Navigate(Route::Workspace { name }));
+    let name = fixtures::SECOND_WORKSPACE.to_owned();
+    workspace::update(state, workspace::Msg::OpenInSplit { name, direction });
+}
 
 /// The app, ready to run in a window or to become a headless runtime.
 #[must_use]
