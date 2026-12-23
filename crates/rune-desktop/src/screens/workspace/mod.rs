@@ -169,7 +169,9 @@ impl Screen for Registration {
             CommandId::StartReview => {
                 pull_request::update(app, pull_request::Msg::Review(workspace));
             }
-            _ => workbench::commands::run(app, command),
+            // The workbench already had its turn above; running it again
+            // here would undo every toggle.
+            _ => {}
         }
     }
 
