@@ -71,6 +71,15 @@ impl Screen for Registration {
             _ => {}
         }
     }
+
+    /// Git activity may have been among the missed events, so the workspace
+    /// on screen is read again as if it had been announced.
+    fn on_resync(app: &mut AppState) {
+        if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
+            changes::update(app, changes::Msg::GitChanged(workspace.clone()));
+            diff_viewer::update(app, diff_viewer::Msg::GitChanged(workspace));
+        }
+    }
 }
 
 /// Whether `workspace` is the one on screen. Reading a workspace's changes

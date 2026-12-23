@@ -78,7 +78,7 @@ fn a_failed_first_read_can_be_retried_and_a_failed_reread_keeps_the_list() {
     let tree = app.tree();
     assert_eq!(tree.find("changes-failed").unwrap().role, "alert");
     assert!(app.has_text(copy::FAILED));
-    assert!(app.has_text("The background service is not running"));
+    assert!(app.has_text(crate::strings::connection::NOT_ANSWERING));
     app.assert_accessible();
     app.snapshot("changes-failed-dark");
 

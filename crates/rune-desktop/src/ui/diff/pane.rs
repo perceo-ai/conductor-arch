@@ -46,8 +46,15 @@ impl DiffPane {
     }
 
     /// Forget everything shown.
+    ///
+    /// The kit's state is emptied, not replaced: it counts its revisions,
+    /// the view remembers rows by that count, and a fresh state would start
+    /// the count over and bring back rows of the diff before.
     pub fn clear(&mut self) {
-        *self = Self::default();
+        self.commit = None;
+        self.notes.clear();
+        self.truncated = None;
+        self.state.set_files(Vec::new());
     }
 
     #[must_use]

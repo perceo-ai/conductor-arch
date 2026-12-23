@@ -35,6 +35,9 @@ pub fn view(ui: &mut Ui, workspace: &str, panel: &Panel) -> El {
         .label(copy::SCOPE)
         .help(copy::SCOPE)
         .current(current.as_deref())
+        // The control says "Commit c7fec7f"; the subject, which can be
+        // longer than the panel is wide, is in the list.
+        .current_label(Some(copy::scope(&panel.scope)))
         .open_state(&panel.picker, move |app: &mut AppState| {
             &mut app.screens.workspace.changes.panel_mut(&opener).picker
         })

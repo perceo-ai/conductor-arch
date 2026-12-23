@@ -8,7 +8,7 @@ use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarRe
 use archductor_core::workspace::DiffFileSummary;
 
 use crate::state::Route;
-use crate::strings::{changes as copy, diff_viewer as viewer_copy};
+use crate::strings::{changes as copy, diff as diff_copy, diff_viewer as viewer_copy};
 use crate::testing::{FakeDaemon, Harness, fixtures};
 
 pub(super) const WORKSPACE: &str = fixtures::FIRST_WORKSPACE;
@@ -266,4 +266,32 @@ fn a_renamed_workspace_keeps_its_panel() {
             .is_some()
     );
     assert!(app.has("diff"));
+}
+
+#[test]
+fn a_gap_in_events_rereads_what_is_on_screen() {
+    let mut app = start(false);
+    open(&mut app, RETRY);
+    let diffs = |app: &Harness| {
+        asked(app, |request| {
+            matches!(request, ArchcarRequest::GetWorkspaceDiff { .. })
+        })
+    };
+    let (lists, shown) = (scope_requests(&app, &WorkspaceChangeScope::All), diffs(&app));
+    app.dispatch(crate::update::Msg::Resync);
+    assert_eq!(scope_requests(&app, &WorkspaceChangeScope::All), lists + 1);
+    assert_eq!(diffs(&app), shown + 1);
+}
+
+#[test]
+fn another_workspaces_diff_never_shows_through() {
+    let mut app = start(false);
+    open(&mut app, CURVE);
+    assert!(app.has_text(diff_copy::BINARY_FILE));
+    app.dispatch(crate::update::Msg::Navigate(Route::Workspace {
+        name: "sidebar-polish".to_owned(),
+    }));
+    open(&mut app, RENAMED);
+    assert!(app.has_text(diff_copy::MOVED_UNCHANGED));
+    assert!(!app.has_text(diff_copy::BINARY_FILE));
 }

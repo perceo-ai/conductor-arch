@@ -133,7 +133,7 @@ fn binary_and_renamed_files_say_what_they_are() {
             "{names}"
         );
         assert!(app.has_text(diff_copy::RENAMED));
-        assert!(app.has_text(diff_copy::MOVED_UNCHANGED));
+        assert!(app.has_text(diff_copy::MOVED_UNCHANGED), "{names}");
         app.assert_accessible();
         app.snapshot(&format!("diff-rename-{suffix}"));
     }

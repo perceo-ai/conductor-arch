@@ -101,7 +101,7 @@ fn pane(app: &AppState, ui: &Ui, workspace: &str) -> El {
         workspace.to_owned(),
         workspace.to_owned(),
     );
-    DiffPaneView::new(
+    let pane = DiffPaneView::new(
         "diff",
         move |app: &AppState| &app.screens.workspace.diff_viewer.viewer(&reader).pane,
         move |app: &mut AppState| {
@@ -122,7 +122,16 @@ fn pane(app: &AppState, ui: &Ui, workspace: &str) -> El {
             },
         );
     })
-    .build(app, ui)
+    .build(app, ui);
+    // Each workspace keeps its own diff, and the kit remembers drawn rows
+    // by where they sit in the tree and a revision each diff counts for
+    // itself. A place per workspace keeps one's rows out of another's.
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .key(format!("diff-of-{workspace}"))
+        .child(pane)
 }
 
 fn failed(ui: &Ui, workspace: &str, reason: &str) -> El {

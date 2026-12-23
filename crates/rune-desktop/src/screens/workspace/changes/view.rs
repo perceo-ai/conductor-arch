@@ -39,7 +39,6 @@ fn header(ui: &mut Ui, workspace: &str, panel: &Panel) -> El {
     let title = row()
         .gap(space::SM)
         .items_center()
-        .grow(1.0)
         .child(ui::label(copy::TITLE, typography::HEADING, theme.text.heading));
     let title = match panel.files.ready() {
         Some(files) if !files.is_empty() => title.child(
@@ -59,7 +58,15 @@ fn header(ui: &mut Ui, workspace: &str, panel: &Panel) -> El {
         .gap(space::XS)
         .items_center()
         .child(title)
-        .child(scope_picker::view(ui, workspace, panel));
+        // The picker takes what the title leaves and shortens its label
+        // to fit: a commit's subject can be longer than the panel is wide.
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .justify_end()
+                .child(scope_picker::view(ui, workspace, panel)),
+        );
     match &panel.scope {
         WorkspaceChangeScope::Commit { sha } => {
             let open = diff_viewer::Msg::OpenCommit {
@@ -143,6 +150,11 @@ fn counts(ui: &Ui, file: &ChangedFile) -> El {
         None => trailing,
     };
     match file.counts {
+        // A file that only moved has no lines to count.
+        LineCounts::Text {
+            added: 0,
+            removed: 0,
+        } => trailing,
         LineCounts::Text { added, removed } => trailing
             .child(ui::label(
                 &copy::added(added),
