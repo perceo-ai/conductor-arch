@@ -1,0 +1,112 @@
+name: Rune Dev Build
+
+# Builds "Archductor Rune Dev": the Rune desktop app (crates/rune-desktop)
+# as a signed, notarized macOS app that installs beside the released
+# Electron app and is used with it, on the same background service, before
+# the switch-over (docs/rune/PARITY.md, WP-30).
+#
+# What keeps the two apart is compiled in by the `dev-flavor` feature
+# (crates/rune-desktop/src/os/flavor.rs): its own name, its own bundle
+# identifier, its own folder for what the app remembers, and no updater. It
+# is never attached to a release and never listed in the update feed, so no
+# installed copy of either app can update to or from it.
+#
+# Started by hand. The app is kept as a workflow artifact for 14 days.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/rune-dev-build.yml"
+      - "crates/rune-desktop/src/os/flavor.rs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rune-dev-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The other end of `Flavor::DEV` in crates/rune-desktop/src/os/flavor.rs.
+  RUNE_APP_NAME: Archductor Rune Dev
+  RUNE_APP_ID: ai.perceo.archductor.rune-dev
+  RUNE_APP_SLUG: archductor-rune-dev
+
+jobs:
+  build:
+    name: Signed macOS dev build
+    runs-on: macos-15
+    timeout-minutes: 120 # notarization can add 5-30 min
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Packaging setup
+        id: setup
+        uses: ./.github/actions/rune-packaging-setup
+        with:
+          cache-key: dev
+
+      - name: Build the background service and the command line tool
+        run: cargo build --release --locked --bin archcar --bin archductor
+
+      # No ARCHDUCTOR_RELEASE_VERSION: this is not a release, and the app
+      # must not think it is one.
+      - name: Build the app
+        working-directory: crates/rune-desktop
+        run: cargo build --release --locked --features dev-flavor --bin archductor-rune
+
+      # After the builds, so the signing secrets are never in the environment
+      # of a build script.
+      - name: Signing setup
+        id: signing
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_APPLE_ID: ${{ secrets.APPLE_ID }}
+          MACOS_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          MACOS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/rune-macos-signing.sh
+
+      - name: Package
+        env:
+          RUNE_TOOLS: ${{ steps.setup.outputs.tools }}
+          APPLE_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+          APPLE_NOTARY_PROFILE: ${{ steps.signing.outputs.notary_profile }}
+          # A bundle needs a numeric version; the run number tells two dev
+          # builds apart.
+          VERSION: 0.${{ github.run_number }}.0
+        run: |
+          set -euo pipefail
+          scripts/rune-package.sh --version "$VERSION" \
+            --app crates/rune-desktop/target/release/archductor-rune \
+            --sidecars target/release --out "$RUNNER_TEMP/rune-dev"
+
+      - name: The app is the dev flavor, not the released app
+        run: |
+          set -euo pipefail
+          plist="$RUNNER_TEMP/rune-dev/$RUNE_APP_NAME.app/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = "$RUNE_APP_ID"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$plist")" = "$RUNE_APP_NAME"
+
+      - name: Gatekeeper accepts the app
+        run: |
+          set -euo pipefail
+          spctl --assess --type execute --verbose=2 "$RUNNER_TEMP/rune-dev/$RUNE_APP_NAME.app"
+          xcrun stapler validate "$RUNNER_TEMP/rune-dev/$RUNE_APP_NAME.app"
+
+      - name: Upload the app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archductor-rune-dev-macos
+          path: |
+            ${{ runner.temp }}/rune-dev/*.app.zip
+            ${{ runner.temp }}/rune-dev/*.dmg
+          if-no-files-found: error
+          retention-days: 14
