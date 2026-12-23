@@ -10,7 +10,9 @@ pub mod file_tab;
 pub mod files;
 pub mod terminal;
 
+// Named `tests.rs` so the quality checks read it as test code.
 #[cfg(test)]
+#[path = "file_host/tests.rs"]
 mod file_tests;
 #[cfg(test)]
 mod tests;

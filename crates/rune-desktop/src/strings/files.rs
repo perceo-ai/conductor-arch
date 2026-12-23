@@ -15,7 +15,7 @@ pub const OPEN_MENU: &str = "Open with";
 pub const TAB: &str = "File";
 pub const NOTHING_OPEN: &str = "No file open";
 pub const NOTHING_OPEN_DETAIL: &str =
-    "Choose a file in the Files panel to see its changes, edit it or preview it.";
+    "Choose a file from the list to see its changes, edit it or preview it.";
 pub const CLOSE: &str = "Close file";
 /// The name of the Diff, Edit and Preview switch.
 pub const MODES: &str = "File view";
