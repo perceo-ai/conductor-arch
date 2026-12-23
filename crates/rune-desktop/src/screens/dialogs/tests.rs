@@ -10,10 +10,9 @@ use rune::{Key, Mods};
 use super::form::Submit;
 use super::picker::Fetch;
 use super::{Dialog, add_repository, background_task, new_workspace, open, workspace_actions};
-use crate::daemon::FakeDaemon;
 use crate::os::github::{GithubRepository, WorkItem, WorkKind};
 use crate::strings::dialogs as copy;
-use crate::testing::{Harness, fixtures};
+use crate::testing::{FakeDaemon, Harness, fixtures};
 
 const REFUSAL: &str = "the daemon said no";
 
@@ -315,7 +314,7 @@ fn the_search_inputs_have_labels() {
     let search = tree
         .find("add-repository-picker-search")
         .expect("the repository search");
-    assert_eq!(search.name, copy::add_repository::SEARCH);
+    assert_eq!(search.name.as_deref(), Some(copy::add_repository::SEARCH));
 
     let mut harness = start(true, new_workspace());
     show_source(&mut harness, new_workspace::Source::Github);
@@ -323,7 +322,7 @@ fn the_search_inputs_have_labels() {
     let search = tree
         .find("new-workspace-work-search")
         .expect("the issue search");
-    assert_eq!(search.name, copy::new_workspace::SEARCH);
+    assert_eq!(search.name.as_deref(), Some(copy::new_workspace::SEARCH));
 }
 
 // ---- Add repository ----
@@ -452,8 +451,8 @@ fn a_branch_workspace_sends_what_was_typed() {
         sent(&harness, is_create),
         Some(ArchcarRequest::CreateWorkspace {
             repository: "conductor".to_owned(),
-            name: Some("tidy-up".to_owned()),
-            branch: Some("ada/tidy-up".to_owned()),
+            name: "tidy-up".to_owned(),
+            branch: "ada/tidy-up".to_owned(),
             base_ref: Some("release".to_owned()),
         })
     );
@@ -492,8 +491,8 @@ fn a_prompt_creates_the_workspace_then_sends_the_first_message() {
         sent(&harness, is_create),
         Some(ArchcarRequest::CreateWorkspace {
             repository: "conductor".to_owned(),
-            name: None,
-            branch: None,
+            name: String::new(),
+            branch: String::new(),
             base_ref: None,
         })
     );
