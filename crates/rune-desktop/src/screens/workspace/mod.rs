@@ -13,6 +13,7 @@
 pub mod alerts;
 pub mod changes;
 pub mod chat;
+pub mod chat_tabs;
 mod chats;
 pub mod composer;
 pub mod diff_viewer;
@@ -91,6 +92,7 @@ impl Screen for Registration {
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         update::on_daemon_event(app, event);
         chat::on_daemon_event(app, event);
+        chat_tabs::on_daemon_event(app, event);
         composer::on_daemon_event(app, event);
         alerts::on_daemon_event(app, event);
         panels::on_daemon_event(app, event);
@@ -102,6 +104,7 @@ impl Screen for Registration {
 
     fn on_inventory(app: &mut AppState) {
         update::on_inventory(app);
+        chat_tabs::on_inventory(app);
         // The inventory may have just named the workspace on show, and with
         // it the repository whose default layout applies.
         if Self::handles(app.nav.current()) {
@@ -112,6 +115,7 @@ impl Screen for Registration {
     fn on_resync(app: &mut AppState) {
         chats::reload(app);
         chat::on_resync(app);
+        chat_tabs::on_resync(app);
         composer::on_resync(app);
         panels::on_resync(app);
         pull_request::on_resync(app);
@@ -124,6 +128,7 @@ impl Screen for Registration {
     fn can_run(app: &AppState, command: CommandId) -> bool {
         if workbench::commands::can_run(app, command)
             || file_hooks::can_run(app, command)
+            || chat_tabs::can_run(app, command)
             || composer::can_run(app, command)
         {
             return true;
@@ -143,6 +148,7 @@ impl Screen for Registration {
     fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
         workbench::commands::run(app, command);
         file_hooks::run_command(app, command);
+        chat_tabs::run_command(app, command);
         composer::run_command(app, command, tx);
         let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
             return;
@@ -161,6 +167,7 @@ impl Screen for Registration {
         chat::showing(app, &chats::drawn(app));
         composer::showing(app);
         let chat = chat::on_tick(app, now, tx);
+        let chat = chat_tabs::on_tick(app, tx) || chat;
         let alerts = alerts::on_tick(app);
         let pull_request = pull_request::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);

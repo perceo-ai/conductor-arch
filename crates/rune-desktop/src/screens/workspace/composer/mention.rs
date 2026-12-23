@@ -183,7 +183,7 @@ mod tests {
         assert_eq!(offered[0].detail, "src/main.rs");
         assert_eq!(offered[0].title, "main.rs");
         assert_eq!(files(&paths, "").first().map(|row| row.detail.as_str()), Some("README.md"));
-        assert!(files(&paths, "zzz").is_empty());
+        assert_eq!(files(&paths, "zzz"), Vec::new());
     }
 
     #[test]
@@ -198,7 +198,7 @@ mod tests {
         assert_eq!(names, ["/review", "/deploy"]);
         assert_eq!(commands(&skills, "claude", "re").len(), 1, "two letters search names only");
         assert_eq!(commands(&skills, "claude", "").len(), 2);
-        assert!(commands(&skills, "shell", "").is_empty());
+        assert_eq!(commands(&skills, "shell", ""), Vec::new());
     }
 
     #[test]

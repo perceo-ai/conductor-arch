@@ -19,6 +19,13 @@ fn now() -> i64 {
         .unwrap_or(0)
 }
 
+/// A time the daemon sent, as the words for how long ago it was: for copy
+/// that has a time inside it, such as a menu row.
+#[must_use]
+pub fn ago(value: &str) -> String {
+    copy::relative(value, now())
+}
+
 /// A time the daemon sent, shown as how long ago it was. Resting on it
 /// shows the date.
 #[must_use]

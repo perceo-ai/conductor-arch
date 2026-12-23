@@ -18,6 +18,7 @@ pub mod archductor;
 pub mod attention;
 pub mod changes;
 pub mod chat;
+pub mod chat_tabs;
 pub mod checkpoints;
 pub mod commands;
 pub mod composer;

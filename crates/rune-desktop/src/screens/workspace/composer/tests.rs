@@ -117,7 +117,7 @@ fn a_blank_message_is_not_sent() {
     let mut harness = Desk::default().open();
     type_text(&mut harness, "   ");
     harness.press(Key::Enter, Mods::NONE);
-    assert!(sent(&harness).is_empty());
+    assert_eq!(sent(&harness), Vec::new());
 }
 
 #[test]

@@ -471,6 +471,16 @@ Row numbers here may collide with rows other packages add in parallel; renumber 
 | 66 | A sent message keeps its files as `{name}` markers in the visible text, which the timeline turns back into chips by guessing the path from the name. | `visible_input`; `desktop/src/lib/fileChip.ts` | Send attachments as fields beside the text (see 59). | Open (daemon). Rune: the composer keeps typed chips until it sends and writes the two forms in `composer/document.rs`, the only place. |
 | 67 | The effort words (`low`, `medium`, `high`) are free strings on the wire and a list compiled into each client. | `SetSessionEffort`, `ArchcarChatThread.effort_mode` | An enum in the protocol, or per-model choices from the registry. | Open (core). Rune: `domain::chat::Effort`. |
 
+## Chat tabs (found while building WP-12)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 68 | Listing a workspace's chats returns terminals and closed chats too, so every client filters the list itself. Electron wrote the filter three times. | `list_chat_threads` | The daemon lists what a chat pane shows, or takes a filter. | Open (core). Rune: filtered once, in `screens/workspace/chats.rs`, by `ThreadFacts::is_chat`. |
+| 69 | Nothing is announced when a chat is opened, closed or reopened. A chat closed from the CLI stays on screen until the next read. | daemon events | `chat_thread_opened`, `chat_thread_closed`. | Open (core). Rune: the list is read again on session events, on every inventory read and when the window comes back. |
+| 70 | The placeholder title of a new chat is a string each client sends and then recognises by comparing text. | `create_chat_thread { title }` | The title is optional; an unnamed chat has none. | Open (core). Rune: one constant, `strings::chat_tabs::NEW_CHAT`, compared in `domain::chat::tab::own_title`. |
+| 71 | A message sent with attached context carries it as a text prefix the agent reads, and `{label}` markers in the visible text. | `domain/chat/context.rs` (was `lib/newChatContext.ts`) | A typed attachment list on the send request, so the CLI can attach the same things. | Open (core). Rune: built in one module, ready to move. |
+| 72 | Closing a chat leaves its agent session running with no way to see it short of reopening the chat. | `close_chat_thread` | Decide: stop the session, or keep it and say so. | Open (owner). Rune: asks first when the agent is working, and says it keeps going. |
+
 ## Busy state, sound and notifications (WP-14)
 
 Not numbered, so parallel packages do not collide on the next number.

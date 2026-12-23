@@ -82,7 +82,7 @@ pub(super) fn load(app: &mut AppState, archductor: i64) {
         let listed = threads.ok().into_iter().flatten();
         if let Some(thread) = listed.into_iter().find(|thread| thread.id == thread_id) {
             let chats = &mut app.screens.archductor.chats;
-            chats.insert(thread_id, chat_summary(thread));
+            chats.insert(thread_id, chat_summary(thread.into()));
         }
     });
 }

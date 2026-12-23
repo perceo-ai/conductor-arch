@@ -190,10 +190,10 @@ impl Desk {
         }
     }
 
-    fn refused() -> Option<ArchcarResponse> {
-        Some(ArchcarResponse::Error {
+    fn refused() -> ArchcarResponse {
+        ArchcarResponse::Error {
             message: "the agent is not signed in".to_owned(),
-        })
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -209,7 +209,7 @@ impl Desk {
                 | ArchcarRequest::SaveChatPaste { .. }
         );
         if changes && inner.refuse {
-            return Self::refused();
+            return Some(Self::refused());
         }
         match request {
             ArchcarRequest::ListChatThreads { workspace } if workspace == fixtures::FIRST_WORKSPACE => {
