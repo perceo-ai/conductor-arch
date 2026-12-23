@@ -4,6 +4,8 @@
 //! list. Reads of one resource can overlap; only the latest one's answer is
 //! taken, so a slow earlier answer never replaces a newer one.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 
 use super::Panels;
@@ -19,9 +21,20 @@ pub struct Resource<T> {
 }
 
 /// Which read of a [`Resource`] an answer is for: [`Resource::begin`] hands
-/// one out and [`Resource::settle`] takes it back.
+/// one out and [`Resource::settle`] takes it back. No two are alike, in any
+/// resource: one made afresh for something closed and opened again, such
+/// as a checkpoint's comparison, cannot take an answer meant for the one
+/// it replaced.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Ticket(u64);
+
+impl Ticket {
+    /// One never handed out before. The default, 0, never is.
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
 
 impl<T> Default for Resource<T> {
     fn default() -> Self {
@@ -74,13 +87,13 @@ impl<T> Resource<T> {
 
     /// A read is going out. What is on screen stays until it answers. Any
     /// read still out is overtaken: its answer will be dropped.
-    pub const fn begin(&mut self) -> Ticket {
+    pub fn begin(&mut self) -> Ticket {
         self.loading = true;
         self.overtake()
     }
 
     /// No read is wanted any more: the answer to one still out is dropped.
-    pub const fn cancel(&mut self) {
+    pub fn cancel(&mut self) {
         self.loading = false;
         self.overtake();
     }
@@ -93,8 +106,8 @@ impl<T> Resource<T> {
         self.error = None;
     }
 
-    const fn overtake(&mut self) -> Ticket {
-        self.latest = Ticket(self.latest.0.wrapping_add(1));
+    fn overtake(&mut self) -> Ticket {
+        self.latest = Ticket::next();
         self.latest
     }
 
@@ -245,5 +258,17 @@ mod tests {
         assert!(!resource.is_loading());
         resource.settle(read, Ok(false));
         assert_eq!(resource.value(), Some(&true));
+    }
+
+    #[test]
+    fn a_resource_made_afresh_takes_no_answer_meant_for_the_one_it_replaced() {
+        let mut first: Resource<u8> = Resource::default();
+        let before = first.begin();
+        let mut again = Resource::default();
+        let now = again.begin();
+        assert_ne!(before, now);
+        again.settle(now, Ok(2));
+        again.settle(before, Ok(1));
+        assert_eq!(again.value(), Some(&2));
     }
 }
