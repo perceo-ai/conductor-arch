@@ -10,7 +10,7 @@ use rune::{Cx, El, Icon, col, icon, row};
 use super::model::{PanelId, PanelKind, limits};
 use crate::domain::WorkspaceFacts;
 use crate::screens::workspace::model::{ChatLine, Pane};
-use crate::screens::workspace::{pull_request, review, terminal};
+use crate::screens::workspace::{chat as timeline, pull_request, review, terminal};
 use crate::state::AppState;
 use crate::strings::workbench as copy;
 use crate::strings::workspace as pane_copy;
@@ -78,14 +78,14 @@ pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui,
         // here its group decides how tall it is. Its state is that of the
         // pane with focus, the only one that draws it.
         PanelId::Terminal => terminal::view(app, ui, &pane.facts.name).h_full(),
-        // STAND-IN(WP-09 chat): the chat the pane's workspace was left on,
-        // by name.
         // WP-16: an open file takes the chat's place, as a file tab does.
         PanelId::Chat if super::super::file_tab::is_open(app, &pane.facts.name) => {
             super::super::file_tab::view(app, ui, &pane.facts.name).h_full()
         }
         // WP-15: an open diff takes the chat's place until it is closed.
-        PanelId::Chat => review::center(app, ui, &pane.facts.name).unwrap_or_else(|| chat(ui, pane)),
+        // WP-09: otherwise the timeline of the chat the pane's workspace was
+        // left on.
+        PanelId::Chat => review::center(app, ui, &pane.facts.name).unwrap_or_else(|| chat(app, ui, pane)),
         // WP-16: the Files panel.
         PanelId::Files => super::super::files::view(app, ui, &pane.facts.name),
         // WP-17: the pull request strip, absent while there is nothing to
@@ -109,14 +109,33 @@ pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui,
     }
 }
 
-/// The chat stand-in: which chat the pane shows, or why none.
-fn chat(ui: &Ui, pane: &Pane<'_>) -> El {
+/// The chat the pane's workspace was left on (WP-09 draws the timeline),
+/// or why there is none.
+fn chat(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
     let theme = &ui.theme;
+    let id = pane.facts.id.0;
     let (title, detail) = match pane.chat {
+        ChatLine::Showing(chat) => {
+            // `stand-in`: replace with WP-12 chat tabs. Until then one line
+            // says which chat the timeline under it is.
+            let title = label(&chat.title, typography::SMALL_STRONG, theme.text.label)
+                .truncate()
+                .px(space::PAGE)
+                .py(space::SM)
+                .key(format!("pane-chat-{id}"));
+            let rows = timeline::view(app, ui, chat.id.0).grow(1.0).min_h(0.0);
+            return col()
+                .w_full()
+                .h_full()
+                .min_w(0.0)
+                .min_h(0.0)
+                .clip_rounded(0.0)
+                .child(title)
+                .child(rows);
+        }
         ChatLine::Loading => (pane_copy::CHATS_LOADING, ""),
         ChatLine::Failed(reason) => (pane_copy::CHATS_FAILED, reason),
         ChatLine::None => (pane_copy::NO_CHATS, pane_copy::NO_CHATS_DETAIL),
-        ChatLine::Showing(chat) => (chat.title.as_str(), pane_copy::CHAT_STAND_IN),
     };
     col()
         .w_full()
@@ -126,7 +145,7 @@ fn chat(ui: &Ui, pane: &Pane<'_>) -> El {
         .padding(space::XXL)
         .clip_rounded(0.0)
         .child(icon(&icons::CIRCLE_DASHED, size::ICON_LARGE).color(theme.text.faint.into()))
-        .child(label(title, typography::HEADING, theme.text.heading).key(format!("pane-chat-{}", pane.facts.id.0)))
+        .child(label(title, typography::HEADING, theme.text.heading).key(format!("pane-chat-{id}")))
         .child(label(detail, typography::SMALL, theme.text.label).wrap())
 }
 

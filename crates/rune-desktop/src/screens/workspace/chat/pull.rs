@@ -1,0 +1,141 @@
+//! One read of a chat: four requests, decoded off the UI thread.
+//!
+//! The daemon's events carry ids only, so every change is answered by
+//! reading the chat again. Four requests per read is what the protocol
+//! offers today; CLEANUP.md §3 asks the daemon for one.
+
+use archductor_core::archcar::harness_contract::ProviderInteractionKind;
+use archductor_core::archcar::protocol::{
+    ArchcarChatLiveSession, ArchcarRequest, ArchcarResponse, QueuedArchcarInput,
+};
+use archductor_core::provider_interactions::ProviderInteractionRecord;
+
+use crate::daemon::{DaemonError, Transport};
+use crate::domain::chat::rail::{self, Mark};
+use crate::domain::chat::{Approval, Plan, SessionFacts, Timeline};
+use crate::expect_response;
+
+/// The wire value of the role of a message the reader sent.
+const USER_ROLE: &str = "user";
+
+/// Everything one read brings back, already decoded.
+#[derive(Debug, Clone)]
+pub struct Pulled {
+    pub timeline: Timeline,
+    pub marks: Vec<Mark>,
+    /// Top-level rows in the whole chat, held or not.
+    pub total_top_level: usize,
+    pub leading_user_turn: bool,
+    pub active_subagents: usize,
+    pub queue: Vec<QueuedArchcarInput>,
+    pub session: Option<SessionFacts>,
+    pub approval: Approval,
+    /// The reader's messages, `(id, text)`, for retiring pending ones.
+    pub user_messages: Vec<(i64, String)>,
+    /// The id of the newest message of any kind.
+    pub newest_message: i64,
+    /// `None` when this part of the read failed: keep what was known.
+    pub interactions: Option<Vec<ProviderInteractionRecord>>,
+    pub plan: Option<Plan>,
+}
+
+/// Whether `interaction` is a plan waiting for approval.
+#[must_use]
+pub fn is_plan(interaction: &ProviderInteractionRecord) -> bool {
+    interaction.kind == ProviderInteractionKind::PlanApproval
+}
+
+/// Read chat `thread_id`, asking for its newest `limit` top-level rows.
+///
+/// # Errors
+/// When the messages or the rows cannot be read. The pending questions and
+/// the plan are optional: a daemon that cannot answer them still has a chat
+/// worth showing.
+pub fn read(transport: &dyn Transport, thread_id: i64, limit: usize) -> Result<Pulled, DaemonError> {
+    let snapshot = expect_response!(
+        transport.send(ArchcarRequest::GetChatSnapshot {
+            thread_id,
+            include_provider_events: Some(false),
+        })?,
+        ArchcarResponse::ChatSnapshot { snapshot } => snapshot
+    )?;
+    let (items, total_top_level, active_subagents, leading_user_turn) = expect_response!(
+        transport.send(ArchcarRequest::GetChatProjection {
+            thread_id,
+            limit: Some(limit),
+        })?,
+        ArchcarResponse::ChatProjection {
+            items,
+            total_top_level,
+            active_subagent_count,
+            leading_user_turn,
+            ..
+        } => (items, total_top_level, active_subagent_count, leading_user_turn)
+    )?;
+    let interactions = transport
+        .send(ArchcarRequest::ListProviderInteractions {
+            thread_id: Some(thread_id),
+            pending_only: true,
+        })
+        .and_then(|response| {
+            expect_response!(
+                response,
+                ArchcarResponse::ProviderInteractions { interactions } => interactions
+            )
+        })
+        .ok();
+    let plan = transport
+        .send(ArchcarRequest::GetChatPlan { thread_id })
+        .and_then(|response| {
+            expect_response!(
+                response,
+                ArchcarResponse::ChatPlan { plan_mode, plan_path, .. } => Plan {
+                    planning: plan_mode,
+                    path: plan_path,
+                }
+            )
+        })
+        .ok();
+
+    let pending_plan = interactions
+        .iter()
+        .flatten()
+        .find(|interaction| is_plan(interaction))
+        .map(|interaction| interaction.detail.as_str());
+    let timeline = Timeline::build(items, pending_plan);
+    let marks = rail::marks(&timeline.rows);
+    let newest_message = snapshot
+        .messages
+        .iter()
+        .map(|message| message.id)
+        .max()
+        .unwrap_or_default();
+    let user_messages = snapshot
+        .messages
+        .into_iter()
+        .filter(|message| message.role == USER_ROLE)
+        .map(|message| (message.id, message.content))
+        .collect();
+    Ok(Pulled {
+        timeline,
+        marks,
+        total_top_level,
+        leading_user_turn,
+        active_subagents,
+        queue: snapshot.queued_inputs,
+        session: snapshot.live_session.as_ref().map(session_facts),
+        approval: Approval::from_wire(snapshot.approval_mode.as_deref()),
+        user_messages,
+        newest_message,
+        interactions,
+        plan,
+    })
+}
+
+const fn session_facts(session: &ArchcarChatLiveSession) -> SessionFacts {
+    SessionFacts {
+        id: session.session_id,
+        runtime: session.runtime_state,
+        ready: session.ready,
+    }
+}

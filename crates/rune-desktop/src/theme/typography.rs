@@ -92,6 +92,30 @@ const fn mono(size: f32) -> TextStyle {
     }
 }
 
+impl TextStyle {
+    /// The height of one line, in points.
+    #[must_use]
+    pub const fn line(self) -> f32 {
+        self.size * self.line_height
+    }
+
+    /// Roughly how many characters fit on a line `width` points wide. For
+    /// estimating the height of text that has not been laid out yet; never
+    /// for layout itself.
+    #[must_use]
+    pub fn characters_in(self, width: f32) -> usize {
+        // An average glyph is about half an em wide in a text face, and
+        // exactly six tenths in the mono face.
+        let advance = match self.family {
+            Family::Sans => 0.5,
+            Family::Mono | Family::Terminal => 0.6,
+        };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let characters = (width / (self.size * advance)).floor() as usize;
+        characters.max(1)
+    }
+}
+
 /// The size body text, code and terminal output are written at. A person's
 /// font size settings are multiples of this.
 pub const BASE_SIZE: f32 = 13.0;

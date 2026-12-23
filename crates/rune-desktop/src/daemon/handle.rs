@@ -102,8 +102,12 @@ impl Daemon {
     /// Queue a state change from any thread. It runs on the UI thread, in
     /// order, before the next frame.
     pub fn apply(&self, change: impl FnOnce(&mut AppState) + Send + 'static) {
-        self.ui
-            .update(move |state: &mut AppState, _: &mut Tx| change(state));
+        self.ui.update(move |state: &mut AppState, tx: &mut Tx| {
+            change(state);
+            // The change may have queued work for `Screen::on_tick`; without
+            // this an idle window would not run it until the next input.
+            tx.request_poll();
+        });
     }
 
     /// Send one request and hand the answer to `apply` on the UI thread.
