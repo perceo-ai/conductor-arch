@@ -154,16 +154,27 @@ fn panes(app: &AppState) -> Vec<String> {
 }
 
 /// The panels the workbench is drawing for `workspace`, in its own layout:
-/// the tab showing in each group that is not folded away. Empty for a
-/// workspace in no pane.
+/// the tab showing in each group that is not folded away. A pane without
+/// focus draws only the group holding its chat, as the workbench view does,
+/// or the whole layout when it has no chat. Empty for a workspace in no
+/// pane.
 fn showing(app: &AppState, workspace: &str) -> Vec<Panel> {
     if !panes(app).iter().any(|name| name == workspace) {
         return Vec::new();
     }
-    workbench::active_for(app, app.inventory.workspace(workspace))
-        .layout
+    let facts = app.inventory.workspace(workspace);
+    let panes = super::update::layout(app);
+    let focused = facts.is_some_and(|facts| panes.workspaces.get(panes.focused) == Some(&facts.id));
+    let layout = &workbench::active_for(app, facts).layout;
+    let only = if focused {
+        None
+    } else {
+        layout.leaf_of(PanelId::Chat).map(|leaf| leaf.id.as_str())
+    };
+    layout
         .leaves()
         .into_iter()
+        .filter(|leaf| only.is_none_or(|id| leaf.id == id))
         .filter(|leaf| !leaf.collapsed)
         .filter_map(|leaf| leaf.active_panel().and_then(Panel::of))
         .collect()
