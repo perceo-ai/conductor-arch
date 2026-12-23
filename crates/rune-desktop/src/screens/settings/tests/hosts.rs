@@ -31,7 +31,7 @@ const SECTIONS: [(Section, &str, &[&str]); 3] = [
     (
         Section::Machines,
         "machines",
-        &["service-card", "update-card", "pairing-card"],
+        &["service-card", "pairing-card"],
     ),
     (
         Section::Agents,
@@ -64,6 +64,39 @@ fn every_host_card_is_in_its_settings_section_dark_and_light() {
             harness.assert_accessible();
         }
     }
+}
+
+#[test]
+fn the_machines_update_card_is_under_advanced_and_works_from_there() {
+    let mut harness = settings(true, &Files::default());
+    let reads = |harness: &Harness| {
+        asked(harness, |request| matches!(request, ArchcarRequest::GetUpdateStatus))
+    };
+    harness.click(Section::Machines.key());
+    assert!(!harness.has("update-card"), "not under Machines");
+
+    let before = reads(&harness);
+    harness.click(Section::Advanced.key());
+    assert!(harness.has("update-card"));
+    assert!(reads(&harness) > before, "opening Advanced reads the machine's version");
+    assert!(harness.has("app-updates-button"), "beside the app's own check");
+    let (title, _) = host_setup::Section::UPDATE_TOPIC;
+    assert!(harness.has_text(title));
+    assert!(
+        search::find(title).iter().any(|entry| entry.section == Section::Advanced),
+        "search leads to Advanced"
+    );
+
+    click(&mut harness, "update-auto");
+    assert_eq!(
+        asked(&harness, |request| {
+            matches!(request, ArchcarRequest::SetAutoUpdate { enabled: false })
+        }),
+        1,
+        "the switch works from here"
+    );
+    harness.snapshot("settings-advanced-machine-update-dark");
+    harness.assert_accessible();
 }
 
 #[test]

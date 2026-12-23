@@ -27,7 +27,12 @@ pub fn view(app: &AppState, _: &mut Cx<AppState>, ui: &mut Ui) -> El {
                 show(app, *section);
             }
         });
-    let cards = cards(app, ui, state.section);
+    let mut cards = cards(app, ui, state.section);
+    if state.section == Section::Machine {
+        // On this page the machine's updates sit between its service and
+        // its pairing; Settings draws that card under Advanced.
+        cards.insert(1, daemon_update::view(app, ui));
+    }
     col()
         .w_full()
         .h_full()
@@ -57,14 +62,11 @@ pub fn view(app: &AppState, _: &mut Cx<AppState>, ui: &mut Ui) -> El {
 }
 
 /// The cards of one section, in reading order. The settings screen draws
-/// the same cards in its own sections.
+/// the same cards in its own sections, and the machine's update card
+/// (`daemon_update::view`) under Advanced.
 pub fn cards(app: &AppState, ui: &mut Ui, section: Section) -> Vec<El> {
     match section {
-        Section::Machine => vec![
-            service::view(app, ui),
-            daemon_update::view(app, ui),
-            pairing::view(app, ui),
-        ],
+        Section::Machine => vec![service::view(app, ui), pairing::view(app, ui)],
         Section::Agents => vec![
             readiness::view(app, ui),
             mcp::view(app, ui),

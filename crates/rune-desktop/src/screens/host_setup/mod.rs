@@ -72,7 +72,6 @@ impl Section {
         match self {
             Self::Machine => &[
                 (copy::service::TITLE, copy::service::DETAIL),
-                (copy::daemon_update::TITLE, copy::daemon_update::DETAIL),
                 (copy::pairing::TITLE, copy::pairing::DETAIL),
             ],
             Self::Agents => &[
@@ -83,6 +82,11 @@ impl Section {
             Self::Usage => &[(copy::usage::TITLE, copy::usage::DETAIL)],
         }
     }
+
+    /// What the machine's update card is called and is for. Settings draws
+    /// that card under Advanced, apart from the rest of this section.
+    pub const UPDATE_TOPIC: (&'static str, &'static str) =
+        (copy::daemon_update::TITLE, copy::daemon_update::DETAIL);
 
     /// The key of this section's cards where the settings screen draws them.
     #[must_use]

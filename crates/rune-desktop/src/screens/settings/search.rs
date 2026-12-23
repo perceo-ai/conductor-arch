@@ -62,6 +62,10 @@ pub fn index() -> Vec<Entry> {
             title,
             detail,
         }));
+        if section == Section::Advanced {
+            let (title, detail) = host_setup::Section::UPDATE_TOPIC;
+            entries.push(Entry { section, row: None, title, detail });
+        }
     }
     entries
 }

@@ -112,7 +112,12 @@ fn section(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, section: Section)
     match section {
         Section::General => general::view(app, ui),
         Section::Repository => repository::view(app, cx, ui),
-        Section::Advanced => advanced::view(app, ui),
+        // The app's own update check and repair, then the machine's updates.
+        Section::Advanced => col()
+            .w_full()
+            .gap(space::XL)
+            .child(advanced::view(app, ui))
+            .child(host_setup::daemon_update::view(app, ui)),
         Section::Appearance => appearance::view(app, ui),
         // The saved machines, then what keeps the one in use running.
         Section::Machines => col()

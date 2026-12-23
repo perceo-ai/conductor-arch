@@ -10,8 +10,8 @@
 - Found and fixed: Settings showed "This section is not here yet" under
   Agents and Usage, and the background service, update, phone pairing,
   tools for agents, skills and readiness cards could only be reached at a
-  route nothing links to. Settings now draws them under Machines, Agents
-  and Usage, reads them when the section opens, and finds them in search.
+  route nothing links to. Settings now draws them under Machines, Agents,
+  Usage and (the machine update card, as in Electron) Advanced, reads them when the section opens, and finds them in search.
   This supersedes the "stand-in route" and "empty hosts" notes in the
   WP-27 and WP-24 entries below.
 - New tests: the cards through Settings, the app update check, General's

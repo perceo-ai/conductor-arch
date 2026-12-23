@@ -35,7 +35,7 @@ Results:
 | Usage | Pass | `screens/host_setup/usage/tests.rs`, all eight tests. Reached from Settings: `screens/settings/tests/hosts.rs`: `a_section_reads_its_cards_when_it_opens_and_not_before` |
 | Repository behavior | Changed | `screens/settings/tests/repository.rs`, all six tests. `screens/settings/repository/draft.rs` (four). `settings/source.rs` (seven: only the edited key changes; comments and unknown keys are kept). `screens/settings/repository/table.rs`: `every_value_a_row_writes_is_one_the_cli_and_the_daemon_read` |
 | Advanced: app update check | Changed | `screens/settings/tests/hosts.rs`: `the_update_check_says_up_to_date_behind_or_why_it_could_not_tell`. Installing the update is WP-29's row |
-| Advanced: daemon update card | Changed | `screens/host_setup/daemon_update/tests.rs`, all seven tests |
+| Advanced: daemon update card | Pass | `screens/host_setup/daemon_update/tests.rs`, all seven tests. Under Advanced in Settings: `screens/settings/tests/hosts.rs`: `the_machines_update_card_is_under_advanced_and_works_from_there` |
 | Sections stay current | Pass | `screens/settings/tests/hosts.rs`: `the_open_sections_cards_are_read_again_after_a_gap_and_on_coming_back`. `screens/host_setup/tests.rs`: `a_machine_switch_forgets_what_the_old_machine_said` |
 
 ## 1.8 Appearance and motion
@@ -105,7 +105,7 @@ PARITY.md §3.5. The owner has not signed this list off yet.
 | Access token | Reveal and hide as text | Never drawn as text; copy to the clipboard, marked secret |
 | Pairing window | Separate light page, nothing focusable, no Escape | Themed window with a close button and Escape |
 | Destructive actions | Remove service, rotate token, remove registration, "Update anyway" act on one click | Each asks first |
-| Where cards live | MCP registration under Clients; daemon update under Advanced; recovery under Agents | Tools for agents under Agents; updates for a machine under Machines; recovery under Advanced |
+| Where cards live | MCP registration under Clients; daemon update under Advanced; recovery under Agents | Tools for agents under Agents; updates for a machine under Advanced, as in Electron; recovery under Advanced |
 | Repository settings | Leaving with unsaved edits discards them silently; a failed load can be saved over | Leaving asks first; a failed load offers a retry and nothing to edit |
 | Setup gate | A scrim that does not hold keyboard focus | A modal dialog that keeps focus until the machine is ready |
 | "Multiple clients" note | A static paragraph under Clients | Dropped; the service and pairing cards say what a listener is for |
@@ -117,8 +117,8 @@ PARITY.md §3.5. The owner has not signed this list off yet.
   skills and readiness cards could not be reached.** They were built
   (WP-27) at a stand-in route that nothing links to, and the settings
   screen still showed "This section is not here yet". Settings now draws
-  them under Machines, Agents and Usage, reads them when the section
-  opens, and finds them in search.
+  them under Machines, Agents, Usage and (the update card) Advanced, reads
+  them when the section opens, and finds them in search.
 
 - **"First tab shown" offered two values the daemon refuses.** Electron
   offers Changes, Files, Intel and Terminal, and the Rune table copied
@@ -163,7 +163,7 @@ silently:
 | WP-27: install links keyed by display name | Agents are keyed by provider key. The GitHub row is still recognised by its name, in one place (`readiness/links.rs`) | The daemon gives that row no key. `CLEANUP.md` records the follow-up |
 | WP-27: `resets_at` decoded at the boundary | Typed and clamped where it arrives, but still seconds as an integer rather than a shared time type | No shared time type exists yet; every other timestamp is a string |
 | WP-27: one refresh verb | Seven verbs became four, each with its own meaning: "Refresh" reads again, "Try again" follows a failure, "Check again" runs the readiness checks, "Check now" runs the recovery check | Owner's call whether four is one too many |
-| WP-26: "Forget" for a machine, "Remove" elsewhere | Kept: forgetting a machine removes nothing from that machine | Owner's call, as PARITY.md says |
+| WP-26: "Forget" for a machine, "Remove" elsewhere | Kept: "Forget" is Electron's word, and forgetting a machine removes nothing from that machine | Owner default: match Electron |
 | WP-26: tokens in plain text in `clients.json` | Unchanged. UI code never reads a token back | The CLI and the Electron app read the same file; changes with them. `CLEANUP.md` §1 |
 | A5 §12: focus when a settings section opens | Opening a section moves no focus | Not decided: moving it would take a keyboard user out of the list they are walking |
 | A5 §12: the pairing window is announced | The window takes focus and its close button is focused. No test proves a screen reader announces it | Manual check M5 |

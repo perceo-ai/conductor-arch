@@ -2,10 +2,10 @@
 //! the section that is open.
 //!
 //! General, Repository behavior and Advanced are built here, Appearance in
-//! `appearance` and Machines in `machines`. Agents, Usage and the lower
-//! half of Machines are host setup's cards (`screens::host_setup`): this
-//! screen draws them, and asks host setup to read what they show whenever
-//! one of those sections opens.
+//! `appearance` and Machines in `machines`. Agents, Usage, the lower half
+//! of Machines and the machine's update card under Advanced are host
+//! setup's cards (`screens::host_setup`): this screen draws them, and asks
+//! host setup to read what they show whenever one of those sections opens.
 //!
 //! A row is drawn by [`row::SettingRow`], so every section's rows look and
 //! read the same; `search::index` lists them, so a new row is found by
@@ -180,8 +180,13 @@ pub fn update(app: &mut AppState, msg: Msg) {
 
 /// Read what the open section's host setup cards show, when it has any.
 fn load_host(app: &mut AppState) {
-    if let Some(section) = app.screens.settings.section.host() {
-        host_setup::show(app, section);
+    let section = app.screens.settings.section;
+    if let Some(cards) = section.host() {
+        host_setup::show(app, cards);
+    }
+    // The machine's update card is under Advanced.
+    if section == Section::Advanced {
+        host_setup::daemon_update::load(app);
     }
 }
 
