@@ -258,6 +258,7 @@ impl FakeChat {
     }
 
     /// The agent asks something. Returns the event the daemon sends.
+    #[must_use]
     pub fn ask(&self, record: ProviderInteractionRecord) -> ArchcarEvent {
         self.lock().asks.push(record.clone());
         ArchcarEvent::ProviderInteractionRequested {

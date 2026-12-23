@@ -45,15 +45,15 @@ fn one_match_per_row_whatever_the_case_and_however_often() {
     let index = chat();
     assert_eq!(rows(&index, "queue"), ["u1", "agent", "a1"]);
     assert_eq!(rows(&index, "  QUEUE "), ["u1", "agent", "a1"]);
-    assert!(index.search("").is_empty());
-    assert!(index.search("   ").is_empty());
-    assert!(index.search("absent").is_empty());
+    assert_eq!(index.search("").len(), 0);
+    assert_eq!(index.search("   ").len(), 0);
+    assert_eq!(index.search("absent").len(), 0);
 }
 
 #[test]
 fn rows_the_timeline_does_not_show_are_not_searched() {
     let index = chat();
-    assert!(rows(&index, "session started").is_empty());
+    assert_eq!(rows(&index, "session started").len(), 0);
     assert_eq!(index.len(), 4);
 }
 
@@ -81,7 +81,7 @@ fn the_answer_a_pending_plan_was_lifted_from_is_not_searched() {
     ];
     assert_eq!(rows(&Index::build(items.clone(), None), "migrate"), ["a"]);
     let index = Index::build(items, Some("Step one: migrate"));
-    assert!(rows(&index, "migrate").is_empty());
+    assert_eq!(rows(&index, "migrate").len(), 0);
 }
 
 #[test]

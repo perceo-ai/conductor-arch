@@ -9,7 +9,7 @@ use rune::{LiveRegion, Tx};
 use super::super::keys;
 use super::super::state::Chat;
 use super::super::update::chats;
-use super::state::State;
+use super::state::{Freshness, State};
 use crate::daemon::{DaemonError, Transport};
 use crate::domain::chat::ask;
 use crate::domain::chat::search::{self, Index, Match};
@@ -166,7 +166,7 @@ fn searched(app: &mut AppState, thread_id: i64, result: Result<Found, DaemonErro
         }
     };
     find.failed = None;
-    find.stale = false;
+    find.index_is = Freshness::Current;
     let held = find.current_row.take();
     let place = held
         .as_deref()
@@ -230,7 +230,7 @@ fn start(app: &mut AppState, thread_id: i64) {
         return;
     }
     chat.find.searching = true;
-    let held = chat.find.index.clone().filter(|_| !chat.find.stale);
+    let held = chat.find.index.clone().filter(|_| chat.find.index_is == Freshness::Current);
     let plan = ask::plan(&chat.interactions).map(|record| record.detail.clone());
     app.daemon.clone().run(
         move |transport| {
@@ -263,7 +263,7 @@ pub fn on_tick(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
             continue;
         }
         let typed = find.typing.poll(clock, tx);
-        let rescan = find.rescan.poll(clock, tx) && find.stale;
+        let rescan = find.rescan.poll(clock, tx) && find.index_is == Freshness::Stale;
         if typed || rescan {
             due.push(chat.thread_id);
         }
