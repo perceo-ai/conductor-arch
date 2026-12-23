@@ -85,6 +85,11 @@ outline!(
     r#"<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>"#
 );
 outline!(
+    EXTERNAL_LINK,
+    "external-link",
+    r#"<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#
+);
+outline!(
     GIT_BRANCH,
     "git-branch",
     r#"<path d="M15 6a9 9 0 0 0-9 9V3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>"#
@@ -293,6 +298,7 @@ outline!(
 outline!(CHECK, "check", r#"<path d="M20 6 9 17l-5-5"/>"#);
 
 /// Every icon, in name order: for the component gallery and for tests.
+/// `tests/quality/icons_listed.rs` fails when one above is missing here.
 pub static ALL: &[&Icon] = &[
     &ALERT,
     &ALERT_CIRCLE,
@@ -319,6 +325,7 @@ pub static ALL: &[&Icon] = &[
     &CLOUD,
     &ELLIPSIS,
     &EXTERNAL,
+    &EXTERNAL_LINK,
     &EYE,
     &FILE,
     &FILE_CODE,
@@ -334,6 +341,7 @@ pub static ALL: &[&Icon] = &[
     &LAYOUT_DASHBOARD,
     &LOADER_CIRCLE,
     &MESSAGE_CIRCLE,
+    &MINUS,
     &MONITOR,
     &PANEL_LEFT,
     &PANEL_RIGHT,
@@ -343,6 +351,7 @@ pub static ALL: &[&Icon] = &[
     &PLUS,
     &RADAR,
     &REFRESH,
+    &RESTORE,
     &SEARCH,
     &SEND,
     &SETTINGS,

@@ -38,6 +38,7 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .grip_labels(strings::sidebar::RESIZE, strings::sidebar::RESIZE)
         .reduced_motion(cx.is_reduced_motion())
         .build(&ui.kit);
+    ui::overlay::host(app, &mut ui);
     hints::view(app, &mut ui);
     palette::view(app, &mut ui);
     shortcuts::view(app, &mut ui);

@@ -5,6 +5,7 @@ use rune_kit::shell::{RowStatus, SidebarRow};
 
 use super::model::{ArchductorRow, Watch, WorkspaceRow};
 use super::{ask, menus, peeks};
+use crate::domain::WorkspaceDrag;
 use crate::state::{AppState, Route};
 use crate::strings::sidebar as copy;
 use crate::strings::{sidebar_menus, sidebar_peeks};
@@ -96,7 +97,14 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
     let name = row.name.clone();
     // No tooltip here: the peek card says the same and more, and the two
     // would open on top of each other.
-    let built = built.build(&ui.kit).description(summary);
+    let built = built
+        .build(&ui.kit)
+        .description(summary)
+        // Dropped on a workspace pane, it opens there or beside it.
+        .drag_payload(WorkspaceDrag {
+            name: row.name.clone(),
+        })
+        .drag_preview_label(row.title.clone());
     let built = context(built, &key, sidebar_menus::WORKSPACE_MENU, move |app| {
         menus::workspace(app, &name)
     })

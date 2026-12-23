@@ -1,0 +1,245 @@
+//! History against the fake daemon: the filter, the order, and restoring.
+
+use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse, ArchcarWorkspaceSummary};
+use rune::{Key, Mods};
+
+use super::model::rows;
+use super::{Filter, Msg, update};
+use crate::daemon::fake::{FakeDaemon, FakeInventory};
+use crate::domain::Stage;
+use crate::state::{Inventory, Route};
+use crate::strings::history as copy;
+use crate::testing::{Harness, fixtures};
+
+fn history(daemon: FakeDaemon, dark: bool) -> Harness {
+    let builder = Harness::builder().daemon(daemon).route(Route::History);
+    if dark { builder } else { builder.light() }.start()
+}
+
+fn fixture_daemon() -> FakeDaemon {
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    daemon.respond(|request| match request {
+        ArchcarRequest::RestoreWorkspace { .. } => Some(ArchcarResponse::Ack),
+        _ => None,
+    });
+    daemon
+}
+
+fn inventory(workspaces: Vec<ArchcarWorkspaceSummary>) -> Inventory {
+    let mut inventory = Inventory::default();
+    inventory.set_workspaces(workspaces);
+    inventory
+}
+
+#[test]
+fn rows_run_from_most_urgent_to_archived_and_newest_first_within_a_stage() {
+    let mut workspaces = fixtures::inventory().workspaces;
+    // payments-audit and old-experiment are both ready; make the later one
+    // in the daemon's order the more recently changed.
+    for workspace in &mut workspaces {
+        if workspace.name == "payments-audit" {
+            workspace.updated_at = "1766403600".to_owned();
+        }
+    }
+    let inventory = inventory(workspaces);
+    let listed = rows(&inventory, Filter::All);
+    let order: Vec<(&str, Stage)> = listed
+        .iter()
+        .map(|row| (row.name.as_str(), row.stage))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            ("sidebar-polish", Stage::NeedsYou),
+            ("payments-retry", Stage::Running),
+            ("daemon-logs", Stage::Review),
+            ("fix-flaky-sync", Stage::Review),
+            ("checkout-copy", Stage::Review),
+            ("payments-audit", Stage::Ready),
+            ("old-experiment", Stage::Ready),
+            ("shelved-idea", Stage::Archived),
+        ]
+    );
+    let names = |filter: Filter| -> Vec<String> {
+        rows(&inventory, filter)
+            .into_iter()
+            .map(|row| row.name)
+            .collect()
+    };
+    assert_eq!(names(Filter::Archived), ["shelved-idea"]);
+    assert_eq!(names(Filter::Active).len(), 7);
+    assert!(!names(Filter::Active).contains(&"shelved-idea".to_owned()));
+}
+
+#[test]
+fn a_workspace_being_deleted_is_not_listed() {
+    let mut workspaces = fixtures::inventory().workspaces;
+    workspaces[0].status = "deleting".to_owned();
+    let inventory = inventory(workspaces);
+    assert!(
+        rows(&inventory, Filter::All)
+            .iter()
+            .all(|row| row.name != fixtures::FIRST_WORKSPACE)
+    );
+}
+
+#[test]
+fn every_filter_renders_dark_and_light() {
+    for (dark, mode) in [(true, "dark"), (false, "light")] {
+        let mut harness = history(fixture_daemon(), dark);
+        for (filter, name) in [
+            (Filter::All, "all"),
+            (Filter::Active, "active"),
+            (Filter::Archived, "archived"),
+        ] {
+            harness.change(|app| update(app, Msg::Show(filter)));
+            assert!(
+                harness
+                    .snapshot(&format!("history-{name}-{mode}"))
+                    .exists()
+            );
+            harness.assert_accessible();
+        }
+    }
+}
+
+#[test]
+fn the_list_is_named_and_each_row_is_one_button_with_its_actions_beside_it() {
+    let harness = history(fixture_daemon(), true);
+    let tree = harness.dump_tree("history");
+    let list = tree.find("history-list").expect("the list");
+    assert_eq!(list.role, "list");
+    assert_eq!(list.name.as_deref(), Some(copy::LIST));
+    let row = tree.find("history-row-daemon-logs").expect("a row");
+    assert_eq!(row.role, "button");
+    let name = row.name.as_deref().unwrap_or_default();
+    assert!(name.starts_with("Daemon Logs"), "{name}");
+    assert_eq!(
+        row.description.as_deref(),
+        Some("conductor \u{b7} work/daemon-logs \u{b7} Review")
+    );
+    assert!(
+        !row.walk().skip(1).any(|node| node.can("click")),
+        "nothing pressable is nested inside the row"
+    );
+    let menu = tree
+        .find("history-menu-daemon-logs-button")
+        .expect("the row's menu button");
+    assert_eq!(menu.name.as_deref(), Some("Actions for Daemon Logs"));
+    let restore = tree
+        .find("history-restore-shelved-idea")
+        .expect("an archived row offers Restore outright");
+    assert_eq!(restore.role, "button");
+    assert!(tree.find("history-restore-daemon-logs").is_none());
+    let filter = tree.find("history-filter-0").expect("the first filter");
+    assert!(filter.has_state("selected") || filter.has_state("checked"), "{filter:?}");
+    harness.assert_accessible();
+}
+
+#[test]
+fn the_filter_narrows_the_list() {
+    let mut harness = history(fixture_daemon(), true);
+    assert!(harness.has("history-row-shelved-idea"));
+    assert!(harness.has("history-row-payments-retry"));
+    harness.click("history-filter-1");
+    assert_eq!(harness.state().screens.history.filter, Filter::Active);
+    assert!(!harness.has("history-row-shelved-idea"));
+    harness.click("history-filter-2");
+    assert!(harness.has("history-row-shelved-idea"));
+    assert!(!harness.has("history-row-payments-retry"));
+}
+
+#[test]
+fn restoring_is_one_press_and_the_row_leaves_the_archived_list() {
+    let mut harness = history(fixture_daemon(), true);
+    harness.click("history-filter-2");
+    // The daemon restores it; the next read shows it active.
+    harness.daemon.update_inventory(|inventory| {
+        for workspace in &mut inventory.workspaces {
+            if workspace.name == "shelved-idea" {
+                workspace.status = "active".to_owned();
+            }
+        }
+    });
+    harness.click("history-restore-shelved-idea");
+    assert!(harness.daemon.requests().iter().any(|request| matches!(
+        request,
+        ArchcarRequest::RestoreWorkspace { workspace } if workspace == "shelved-idea"
+    )));
+    assert_eq!(harness.state().overlays.toasts.len(), 1);
+    assert!(harness.has("history-empty"));
+    assert!(harness.has_text(copy::NO_ARCHIVED));
+}
+
+#[test]
+fn a_refused_restore_says_why() {
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    daemon.respond(|request| match request {
+        ArchcarRequest::RestoreWorkspace { .. } => Some(ArchcarResponse::Error {
+            message: "the branch is checked out elsewhere".to_owned(),
+        }),
+        _ => None,
+    });
+    let mut harness = history(daemon, true);
+    harness.click("history-restore-shelved-idea");
+    assert!(harness.has_text(crate::strings::workspaces::RESTORE_FAILED));
+    assert!(harness.has("history-restore-shelved-idea"));
+}
+
+/// Give keyboard focus to the button with this key, as Tab would.
+fn focus(harness: &mut Harness, key: &str) {
+    let name = harness
+        .dump_tree("focus")
+        .find(key)
+        .and_then(|node| node.name.clone())
+        .expect("a named button");
+    harness.focus_by_role("button", &name);
+}
+
+#[test]
+fn a_row_opens_its_workspace_by_pointer_and_by_keyboard() {
+    let mut harness = history(fixture_daemon(), true);
+    harness.click("history-row-daemon-logs");
+    assert_eq!(harness.state().nav.workspace(), Some("daemon-logs"));
+    harness.dispatch(crate::update::Msg::Back);
+    focus(&mut harness, "history-row-checkout-copy");
+    harness.press(Key::Enter, Mods::default());
+    assert_eq!(harness.state().nav.workspace(), Some("checkout-copy"));
+}
+
+#[test]
+fn deleting_from_the_row_menu_asks_first() {
+    let daemon = fixture_daemon();
+    daemon.respond(|request| match request {
+        ArchcarRequest::DeleteWorkspace { .. } => Some(ArchcarResponse::Ack),
+        _ => None,
+    });
+    let mut harness = history(daemon, true);
+    harness.click("history-menu-old-experiment-trigger");
+    harness.click("history-menu-old-experiment-delete");
+    let deletes = |harness: &Harness| {
+        harness.daemon.requests().iter().any(|request| {
+            matches!(
+                request,
+                ArchcarRequest::DeleteWorkspace {
+                    workspace,
+                    remove_worktree: true,
+                    delete_branch: true
+                } if workspace == "old-experiment"
+            )
+        })
+    };
+    assert!(!deletes(&harness));
+    assert!(harness.has_text(&crate::strings::workspaces::delete_detail("work/old-experiment")));
+    harness.snapshot("history-delete-confirm");
+    harness.click("prompt-confirm");
+    assert!(deletes(&harness));
+}
+
+#[test]
+fn an_empty_daemon_says_there_is_nothing_yet() {
+    let mut harness = history(FakeDaemon::with_inventory(FakeInventory::default()), true);
+    assert!(harness.has_text(copy::NO_WORKSPACES));
+    harness.snapshot("history-empty-dark");
+    harness.assert_accessible();
+}
