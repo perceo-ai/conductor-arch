@@ -228,6 +228,7 @@ one of these wired the way a screen wires it; copy from there.
 | App icon | `ui::icons::NAME` (Lucide outlines; add a glyph there, never inline SVG) |
 | File or folder icon | `ui::file_icon(path)`, `ui::folder_icon(path, open)` (Material icon theme, `assets/file-icons/`) |
 | Workspace git state | `ui::git_glyph` |
+
 | Where a workspace stands | `domain::Stage::of(facts)`: the one classifier. `ui::stage_dot`, `ui::stage_color`; the words are `strings::workspaces::stage` |
 | Lines added and removed | `ui::diff_stat(ui, additions, deletions)` |
 | A workspace's menu (open, pin, rename, archive, restore, delete) | `ui::workspace_menu::context(row, key, name)` on the row and `ui::workspace_menu::button(app, ui, key, name)` beside it |
@@ -493,6 +494,23 @@ Sentence case; Title Case only for product names; one word per thing
     Chromium's storage, which this app cannot read, so a person switching
     over starts with defaults for these. Everything the daemon stores
     carries over.
+
+### The settings screen
+
+`screens/settings/` draws the section list, the search field and the open
+section. To add a section, add a `Section` variant and an arm in
+`view::section`. To add a row:
+
+- Draw it with `row::SettingRow`, and give the control the row's title as
+  its label. A test checks that every row's control carries its title.
+- List it in the section's `entries()`, so search finds it and can scroll
+  to it.
+
+Repository behavior is a table (`repository/table.rs`): a new setting the
+daemon keeps in its TOML is one new entry there, and the page, search and
+save follow. Layer text is read and changed through
+`settings::SettingsSource`, never as strings. Edits stay on the page until
+Save, which reads the layer again and changes only the edited keys.
 
 ## Testing
 
