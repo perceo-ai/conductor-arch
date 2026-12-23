@@ -2282,6 +2282,14 @@ What the full package must handle, found during the spike:
   equivalent.
 - Update `docs/manual-testing-checklist.md`, `progress.md` and
   `CLAUDE.md` for the new desktop surface.
+- **Owner gate (2026-12-22): side-by-side dogfooding before switch-over.**
+  When the checklist is complete and every lane is green, ship a dev
+  build of the Rune app the owner can install next to the Electron app:
+  its own name ("Archductor Rune Dev"), bundle id and app-data folder,
+  talking to the same daemon, with no auto-update to or from the
+  production channel. The owner uses both for a while and reports parity
+  gaps; those get fixed. The switch-over below (archiving `desktop/`,
+  release changes, v1.0.0) waits for the owner's explicit go-ahead.
 - **Owner decision (2026-12-22): don't delete the Electron app.** Move
   `desktop/` to `archive/desktop/` with `git mv` (history kept), drop it
   from active CI and release jobs, and leave it buildable by hand as a
