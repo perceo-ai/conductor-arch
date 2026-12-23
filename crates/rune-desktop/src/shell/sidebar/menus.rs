@@ -195,10 +195,7 @@ fn open_in(app: &AppState, folder: &str) -> Vec<Entry> {
             .disabled(!entry.availability.is_available())
             .into()
         });
-    [Entry::Separator, Entry::Heading(copy::OPEN_IN.to_owned())]
-        .into_iter()
-        .chain(items)
-        .collect()
+    std::iter::once(Entry::Separator).chain(items).collect()
 }
 
 /// Where else the workspace can go: each machine other than the one it is

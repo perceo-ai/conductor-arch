@@ -16,7 +16,6 @@ pub const DUPLICATE: &str = "Duplicate…";
 pub const ARCHIVE: &str = "Archive…";
 pub const RESTORE: &str = "Restore";
 pub const DELETE: &str = "Delete…";
-pub const OPEN_IN: &str = "Open in";
 pub const TRANSFER: &str = "Move to another machine";
 
 pub const REPOSITORY_MENU: &str = "Repository actions";

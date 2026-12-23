@@ -94,10 +94,9 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
     };
     let key = ask::workspace_key(&row.name);
     let name = row.name.clone();
-    let built = built
-        .build(&ui.kit)
-        .description(summary.clone())
-        .help(summary);
+    // No tooltip here: the peek card says the same and more, and the two
+    // would open on top of each other.
+    let built = built.build(&ui.kit).description(summary);
     let built = context(built, &key, sidebar_menus::WORKSPACE_MENU, move |app| {
         menus::workspace(app, &name)
     })
