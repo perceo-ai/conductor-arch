@@ -33,6 +33,17 @@ pub const WORKSPACES: &str = "Workspaces";
 pub const REMOTE: &str = "Remote";
 pub const FOLDER: &str = "Folder";
 
+/// The menu item for a machine found on Tailscale and not saved yet. It
+/// opens the add-machine dialog, filled in.
+#[must_use]
+pub fn connect_nearby(machine: &str, needs_token: bool) -> String {
+    if needs_token {
+        format!("Connect {machine} (Tailscale, needs its access token)…")
+    } else {
+        format!("Connect {machine} (Tailscale)…")
+    }
+}
+
 /// What a screen reader calls the machine switcher.
 #[must_use]
 pub fn machine_button(machine: &str) -> String {

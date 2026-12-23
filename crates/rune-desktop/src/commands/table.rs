@@ -139,6 +139,8 @@ pub const COMMANDS: &[Command] = &[
     row!(ShowProcesses, View, SHOW_PROCESSES, ""),
     row!(ShowTimeline, View, SHOW_TIMELINE, ""),
     row!(ShowContext, View, SHOW_CONTEXT, ""),
+    row!(SwitchTheme, View, SWITCH_THEME, ""),
+    row!(NextAccent, View, NEXT_ACCENT, ""),
     row!(FocusWorkspace, View, FOCUS_WORKSPACE, "mod+alt+l"),
     row!(NewWorkspace, Workspace, NEW_WORKSPACE, "mod+n, mod+shift+n"),
     row!(
