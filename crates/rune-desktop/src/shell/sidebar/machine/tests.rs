@@ -151,3 +151,45 @@ fn with_nothing_found_the_switcher_lists_only_what_is_saved() {
     assert!(app.has("machine-switcher-saved-studio"));
     assert!(!app.has("machine-switcher-nearby-0"));
 }
+
+/// The switcher's glyph and name start where the page rows' do, so the
+/// column of icons under it is one straight line.
+fn assert_in_line_with_the_pages(app: &Harness, row: &str) {
+    let page = app
+        .rect_in("page-dashboard", "icon")
+        .expect("the Dashboard row's icon");
+    let glyph = app.rect_in(row, "machine-glyph").expect("the glyph");
+    assert!(
+        (glyph[0] - page[0]).abs() < 0.01 && (glyph[2] - page[2]).abs() < 0.01,
+        "the glyph is at {glyph:?}, the Dashboard icon at {page:?}"
+    );
+    let page_label = app.rect_in("page-dashboard", "label").expect("its label");
+    let name = app.rect_in(row, "machine-name").expect("the name");
+    assert!(
+        (name[0] - page_label[0]).abs() < 0.01,
+        "the name starts at {}, the Dashboard label at {}",
+        name[0],
+        page_label[0]
+    );
+    let (page_row, this_row) = (app.rect("page-dashboard").unwrap(), app.rect(row).unwrap());
+    assert!(
+        (page_row[3] - this_row[3]).abs() < 0.01,
+        "the rows are {} and {} tall",
+        this_row[3],
+        page_row[3]
+    );
+}
+
+#[test]
+fn the_switcher_lines_up_with_the_page_rows_under_it() {
+    let app = Harness::builder().daemon(with_machines()).start();
+    assert_in_line_with_the_pages(&app, "machine-switcher-button");
+}
+
+#[test]
+fn the_pinned_machine_line_lines_up_with_the_page_rows_under_it() {
+    let daemon = with_machines();
+    daemon.set_identity(DaemonId::EnvPinned("10.0.0.5:7420".into()));
+    let app = Harness::builder().daemon(daemon).start();
+    assert_in_line_with_the_pages(&app, "machine-pinned");
+}
