@@ -6,7 +6,7 @@ use rune::{Cx, El, col, el, row};
 use rune_kit::shell::{SplitAxis, SplitPane};
 
 use super::super::model::sizing::{self, Share};
-use super::super::model::{Direction, Node, Split, limits};
+use super::super::model::{Direction, Node, PanelId, Split, limits};
 use super::super::seams;
 use super::super::update::{Msg, update};
 use super::{Frame, leaf};
@@ -34,7 +34,15 @@ fn split(frame: &Frame, app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, spli
         return node(frame, app, cx, ui, side, false);
     }
     let direction = split.direction;
-    let (first_share, second_share) = sizing::shares(&split.first, &split.second, direction, false);
+    let (first_share, second_share) = match sizing::shares(&split.first, &split.second, direction, false) {
+        // The terminal dock folded to its bar gives the room back.
+        (Share::Ratio, Share::Ratio) => match (folded_dock(app, &split.first, direction), folded_dock(app, &split.second, direction)) {
+            (Some(bar), _) => (Share::Fixed(bar), Share::Rest),
+            (None, Some(bar)) => (Share::Rest, Share::Fixed(bar)),
+            (None, None) => (Share::Ratio, Share::Ratio),
+        },
+        shares => shares,
+    };
     let is_rail = |share: Share| {
         rail || (direction == Direction::Row && share == Share::Fixed(limits::COLLAPSED_RAIL))
     };
@@ -61,6 +69,20 @@ fn split(frame: &Frame, app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, spli
         .child(line)
         .child(sized(second, second_share))
         .key(key)
+}
+
+/// The height of a group that is the terminal dock alone, stacked, while
+/// the dock is folded to its bar with its own toggle.
+fn folded_dock(app: &AppState, node: &Node, direction: Direction) -> Option<f32> {
+    let Node::Leaf(leaf) = node else {
+        return None;
+    };
+    let folded = direction == Direction::Column
+        && leaf.panels == [PanelId::Terminal]
+        && !leaf.shows_tabs()
+        && !leaf.collapsed
+        && !app.prefs.window.terminal_dock_open;
+    folded.then_some(size::DOCK_BAR)
 }
 
 /// Two open subtrees with a handle between. The handle works only while

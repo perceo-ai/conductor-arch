@@ -13,10 +13,12 @@
 //! - [`seams`] holds the stand-ins for packages that have not landed and
 //!   the owner decisions this package took a side on.
 //!
-//! Other packages use [`Msg::Reveal`] to bring a panel on screen (the
-//! "show changes" shortcut, opening a file), [`Msg::Cycle`], [`Msg::Edit`]
-//! and [`Msg::ToggleSide`] for their shortcuts and palette entries.
+//! - [`commands`] answers for the layout shortcuts and palette entries.
+//!
+//! Other packages send [`Msg::Reveal`] to bring a panel on screen, as
+//! opening a file does.
 
+pub mod commands;
 pub mod model;
 pub mod registry;
 pub mod seams;
@@ -25,6 +27,8 @@ mod sync;
 mod update;
 mod view;
 
+#[cfg(test)]
+mod render_tests;
 #[cfg(test)]
 pub(super) mod tests;
 

@@ -9,6 +9,7 @@ use rune::{Cx, El, Icon, icon, row};
 
 use super::model::{PanelId, PanelKind, limits};
 use crate::domain::WorkspaceFacts;
+use crate::screens::workspace::terminal;
 use crate::state::AppState;
 use crate::strings::workbench as copy;
 use crate::theme::{size, space, typography};
@@ -68,20 +69,25 @@ pub fn badge(panel: PanelId, workspace: &WorkspaceFacts) -> Option<String> {
 }
 
 /// Draw a panel's body. One arm per panel: a panel's package replaces its
-/// arm with its own view.
-pub fn body(panel: PanelId, _app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
+/// placeholder arm with its own view.
+pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
     match panel {
+        // The dock brings its own height for standing alone under a page;
+        // here its group decides how tall it is.
+        PanelId::Terminal => match app.nav.workspace() {
+            Some(workspace) => terminal::view(app, ui, workspace).h_full(),
+            None => placeholder(panel, ui),
+        },
         // STAND-IN(WP-09 chat, WP-12 pull request bar, WP-13 summary,
-        // WP-14 files, WP-15 changes, WP-16 checks, WP-18 terminal, and the
-        // packages for todos, checkpoints, processes, timeline and context):
-        // each takes its arm when it lands.
+        // WP-14 files, WP-15 changes, WP-16 checks, and the packages for
+        // todos, checkpoints, processes, timeline and context): each takes
+        // its arm when it lands.
         PanelId::Chat
         | PanelId::Pr
         | PanelId::Summary
         | PanelId::Files
         | PanelId::Changes
         | PanelId::Checks
-        | PanelId::Terminal
         | PanelId::Todos
         | PanelId::Checkpoints
         | PanelId::Processes
