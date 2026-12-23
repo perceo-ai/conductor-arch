@@ -51,6 +51,15 @@ pub trait Screen {
     /// Run a command this screen said it [can run](Self::can_run).
     fn run_command(_app: &mut AppState, _command: CommandId, _tx: &mut Tx) {}
 
+    /// The start of a frame, `now` seconds on the app's clock (virtual in
+    /// tests). For work on a timer: keep the next due time in the screen's
+    /// state, do the work once `now` reaches it, and ask to be woken with
+    /// `tx.wake_at_key`. Called for every screen on every frame, so return
+    /// at once when nothing is due. Return whether state changed.
+    fn on_tick(_app: &mut AppState, _now: f64, _tx: &mut Tx) -> bool {
+        false
+    }
+
     /// Announcements were missed: the event stream had a gap and has no
     /// replay. Re-read whatever this screen keeps current from events.
     /// Called for every screen, showing or not.
