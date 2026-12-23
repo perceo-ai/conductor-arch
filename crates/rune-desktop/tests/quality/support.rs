@@ -32,7 +32,14 @@ pub fn sources() -> Vec<Source> {
     files.sort();
     files
         .into_iter()
-        .filter(|path| path.file_name().is_none_or(|name| name != "tests.rs"))
+        .filter(|path| {
+            // `tests.rs`, and the files a long one is split into: `tests/*.rs`.
+            let in_tests = path
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|folder| folder == "tests");
+            !in_tests && path.file_name().is_none_or(|name| name != "tests.rs")
+        })
         .map(|path| {
             let text = fs::read_to_string(&path).unwrap();
             Source {
