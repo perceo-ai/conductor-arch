@@ -5,13 +5,23 @@ use rune::{Align, El, Side, row};
 use rune_kit::Keybind;
 
 use crate::commands::{self, CommandId};
-use crate::state::AppState;
+use crate::screens::workspace::workbench::{self, model::PanelId};
+use crate::state::{AppState, Route};
 use crate::strings::shortcuts as copy;
 use crate::theme::{radius, space};
 use crate::ui::Ui;
 
 /// How many workspace rows get a numbered hint: one per numbered shortcut.
 const NUMBERED: usize = 9;
+
+/// The workbench tabs a shortcut brings on screen, each with its command.
+const TABS: [(PanelId, CommandId); 5] = [
+    (PanelId::Changes, CommandId::ShowChanges),
+    (PanelId::Files, CommandId::ShowFiles),
+    (PanelId::Checks, CommandId::ShowChecks),
+    (PanelId::Summary, CommandId::ShowSummary),
+    (PanelId::Terminal, CommandId::ToggleTerminal),
+];
 
 pub fn view(app: &AppState, ui: &mut Ui) {
     if !app.shell.hints {
@@ -40,6 +50,7 @@ pub fn view(app: &AppState, ui: &mut Ui) {
         ));
         targets.extend(numbered_workspaces(app));
     }
+    targets.extend(workbench_tabs(app));
     for (anchor, command, side) in targets {
         if let Some(hint) = hint(app, ui, &anchor, command, side) {
             ui.overlays.push(hint);
@@ -59,6 +70,31 @@ fn numbered_workspaces(app: &AppState) -> Vec<(String, CommandId, Side)> {
             let command = CommandId::for_workspace_slot(slot)?;
             (!folded.contains(&format!("repository-{repository}")))
                 .then(|| (format!("workspace-{name}"), command, Side::Right))
+        })
+        .collect()
+}
+
+/// The tabs of the workspace on show that have a shortcut. A tab is only
+/// hinted while it is drawn: its panel is in the layout and its group is
+/// not folded away.
+fn workbench_tabs(app: &AppState) -> Vec<(String, CommandId, Side)> {
+    if !matches!(app.nav.current(), Route::Workspace { .. }) || workbench::workspace(app).is_none()
+    {
+        return Vec::new();
+    }
+    let layout = &workbench::active(app).layout;
+    TABS.iter()
+        .filter_map(|&(panel, command)| {
+            let leaf = layout.leaf_of(panel).filter(|leaf| !leaf.collapsed)?;
+            // The terminal on show has no tab of its own to point at; its
+            // shortcut folds the dock, so the hint sits by the button that
+            // does the same.
+            let docked = panel == PanelId::Terminal && leaf.active_panel() == Some(panel);
+            Some(if docked {
+                ("dock-toggle".to_owned(), command, Side::Left)
+            } else {
+                (format!("tab-{}", panel.id()), command, Side::Bottom)
+            })
         })
         .collect()
 }
