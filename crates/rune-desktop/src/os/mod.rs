@@ -102,3 +102,5 @@ pub fn run<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod window_tests;
