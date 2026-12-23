@@ -20,15 +20,21 @@
 #   APPLE_NOTARY_PROFILE  macOS: a notarytool keychain profile. Set: the app
 #                         and the dmg are notarized and stapled.
 #   APPIMAGETOOL          Linux: path to appimagetool. Default: on PATH.
+#   RUNE_APP_NAME, RUNE_APP_ID, RUNE_APP_SLUG
+#                         The app's name, identifier and file name. Default:
+#                         the released app's.
 #
 # The names below are the other end of `src/os/updater/identity.rs` and
 # `src/daemon/sidecar.rs` in crates/rune-desktop: the updater finds an
 # install by them, and the app finds its background service by them.
 set -euo pipefail
 
-app_name="Archductor"
-app_id="ai.perceo.archductor"
-slug="archductor-desktop"
+# Overridable for a build that installs beside the released app under its
+# own name (the dev flavor, `src/os/flavor.rs`). The app it packages must
+# have been compiled to match.
+app_name="${RUNE_APP_NAME:-Archductor}"
+app_id="${RUNE_APP_ID:-ai.perceo.archductor}"
+slug="${RUNE_APP_SLUG:-archductor-desktop}"
 
 version="" app="" sidecars="" out="" formats=""
 while [[ $# -gt 0 ]]; do

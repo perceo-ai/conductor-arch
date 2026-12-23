@@ -157,8 +157,10 @@ pub struct WatchedFeed {
 }
 
 impl WatchedFeed {
-    /// Whether `outcome` offers a release numbered below one already seen.
-    /// The updater refuses such a release itself; this only notes why.
+    /// Whether `outcome` offers a release numbered below one already seen,
+    /// or a different download under the number of the one already seen
+    /// (a feed that says two things at once). The updater refuses both
+    /// itself, after this read has returned; this only notes why.
     fn is_behind(&self, outcome: &FeedOutcome) -> bool {
         let FeedOutcome::Available(candidate) = outcome else {
             return false;
@@ -166,9 +168,20 @@ impl WatchedFeed {
         let Some(offered) = candidate.offer.sequence else {
             return false;
         };
+        let digest = candidate
+            .offer
+            .payload
+            .as_ref()
+            .map(|payload| payload.checksum.to_tagged_string());
         self.store.load().is_ok_and(|data| {
             data.sequence_for_channel(&self.channel, &self.channel)
-                .is_some_and(|seen| offered < seen.last_sequence)
+                .is_some_and(|seen| {
+                    let renumbered = offered == seen.last_sequence
+                        && digest
+                            .as_deref()
+                            .is_some_and(|digest| !digest.eq_ignore_ascii_case(&seen.last_digest));
+                    offered < seen.last_sequence || renumbered
+                })
         })
     }
 }

@@ -48,13 +48,13 @@ thiserror = "2"
 toml_edit = "0.25"
 tracing = "0.1"
 
+[dev-dependencies]
+regex = "1"
+
 # The Windows installer is the app's own executable with the files appended;
 # this is the part of the updater that unpacks them and registers the app.
 [target.'cfg(windows)'.dependencies]
 rune-update = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424", features = ["win-install"] }
-
-[dev-dependencies]
-regex = "1"
 
 # docs/rune/QUALITY.md, "Structure". Pedantic is on; the few opt-outs are the
 # ones that fight builder-style view code.
