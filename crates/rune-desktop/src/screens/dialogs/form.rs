@@ -170,6 +170,7 @@ const AREA_ROWS: (usize, usize) = (3, 8);
 
 /// What the background service said when it turned the form down. It is an
 /// alert, so it is read out as it appears; what was typed stays.
+#[must_use]
 pub fn failure(ui: &Ui, key: &str, reason: &str) -> El {
     Callout::danger()
         .title(copy::PROBLEM)
@@ -182,6 +183,7 @@ pub fn failure(ui: &Ui, key: &str, reason: &str) -> El {
 }
 
 /// A hint that is not an error: why something is off, what happens next.
+#[must_use]
 pub fn note(ui: &Ui, key: &str, words: &str) -> El {
     label(words, typography::SMALL, ui.theme.text.label)
         .wrap()
@@ -190,6 +192,7 @@ pub fn note(ui: &Ui, key: &str, words: &str) -> El {
 }
 
 /// A titled group inside a dialog.
+#[must_use]
 pub fn section(ui: &Ui, key: &str, title: &str, detail: Option<&str>, children: Vec<El>) -> El {
     let theme = &ui.theme;
     let heading = col()
@@ -211,6 +214,7 @@ pub fn section(ui: &Ui, key: &str, title: &str, detail: Option<&str>, children: 
 }
 
 /// The Cancel button every dialog here ends with.
+#[must_use]
 pub fn cancel(ui: &Ui, dialog: &'static str) -> El {
     Button::new(dialog_copy::CANCEL)
         .variant(ButtonVariant::Ghost)

@@ -49,8 +49,7 @@ pub enum Handoff {
 pub struct Requested(pub Option<Handoff>);
 
 pub fn open(app: &mut AppState, handoff: Handoff) {
-    app.shell.sidebar_state.requested = Requested(Some(handoff.clone()));
-    match handoff {
+    match &handoff {
         Handoff::NewArchductor => archductor::update(
             app,
             archductor::Msg::OpenCreate {
@@ -60,12 +59,13 @@ pub fn open(app: &mut AppState, handoff: Handoff) {
         Handoff::EditTargets { archductor: id } => archductor::update(
             app,
             archductor::Msg::OpenWatch {
-                archductor: id,
-                opener: Some(super::ask::archductor_key(id)),
+                archductor: *id,
+                opener: Some(super::ask::archductor_key(*id)),
             },
         ),
         _ => overlay::toast(app, Toast::info(copy::NOT_REBUILT)),
     }
+    app.shell.sidebar_state.requested = Requested(Some(handoff));
 }
 
 /// A handler that asks for `handoff`.
