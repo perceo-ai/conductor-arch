@@ -155,7 +155,7 @@ Packages WP-01 to WP-03, WP-05, WP-28, WP-29. 24 rows.
 | 1.2.17 | Link policy | WP-28 | changed | `src/os/links.rs::the_policy_table`<br>`src/os/tests.rs::other_links_are_refused_with_a_notice`<br>`src/screens/workspace/chat/tests/cards.rs::a_file_name_in_a_message_is_a_link_that_opens_the_file` | A refused link says so in a notice instead of being swallowed silently |
 | 1.2.20 | App updater | WP-29 | pass | `src/os/updater/tests.rs::a_ready_update_is_offered_once_nothing_is_running`<br>`src/os/updater/tests.rs::the_prompt_waits_while_an_agent_is_working`<br>`src/os/updater/tests.rs::restart_to_update_installs_and_closing_is_not_now_for_that_version`<br>`src/os/updater/tests.rs::restart_is_refused_when_an_agent_started_after_the_prompt`<br>`src/os/updater/tests.rs::a_refused_update_says_so_once_and_offers_nothing`<br>`src/os/updater/tests.rs::the_settings_row_checks_and_installs`<br>`src/os/updater/verdict.rs::a_refused_signature_is_not_trusted_whatever_else_happened`<br>`src/os/updater/platform.rs::the_first_look_and_the_interval_are_the_named_ones` | The real install and relaunch, and the refusals of a wrong key, a changed download and an older feed, are run on Linux, Windows and macOS by `scripts/rune-update-proof.sh` (workflow Rune Update Proof); see `docs/rune/UPDATES.md` |
 | 1.2.21 | Logging | WP-01 | changed | `src/os/log.rs::entries_are_appended_and_the_directory_is_created`<br>`src/os/log.rs::a_full_file_rotates_and_old_files_are_capped`<br>`src/os/tests.rs::caption_buttons_act_on_the_window` | `logs/rune-desktop.log` with a fixed set of categories, rotated at 1 MiB with 3 files kept (CLEANUP.md §1). Window, open and error entries only: requests and events are not logged one by one |
-| 1.2.22 | Packaging | WP-29 | todo | | |
+| 1.2.22 | Packaging | WP-29 | changed | `src/daemon/sidecar.rs::the_packaged_daemon_is_found_from_the_executable`<br>`src/os/updater/platform.rs::the_updater_is_told_who_the_app_is_and_whom_to_trust`<br>`src/os/updater/platform.rs::the_update_helper_is_told_to_leave_the_service_and_the_tool_alone` | Built by `scripts/rune-package.sh` over `rune bundle`, with the daemon and the command line tool inside each package: a signed and notarized `.app`, zip and dmg on macOS, an AppImage and a deb on Linux, a zip and Rune's setup program on Windows. No rpm, no NSIS installer, and the deb declares no dependencies; why is under Intentional differences. The packages themselves are built and checked on CI, not by a cargo test: [M-E7](#m-e7-the-packages-build-are-signed-and-update). See `docs/rune/UPDATES.md` |
 | 1.3.12 | Context menus | WP-02 | pass | `src/ui/overlay/tests.rs::a_context_menu_opens_on_right_click_and_from_the_keyboard`<br>`src/screens/workspace/workbench/tests.rs::a_panel_is_hidden_from_its_tab_and_restored_from_the_layout_menu` | The shared menu and its keyboard path. Each menu's items belong to the row of the screen that owns it |
 | 1.3.15 | Toasts | WP-02 | pass | `src/ui/overlay/tests.rs::an_error_toast_is_an_alert_and_goes_away_on_its_own`<br>`src/ui/overlay/tests.rs::an_info_toast_waits_its_turn_and_leaves_before_an_error_does`<br>`src/ui/overlay/tests.rs::a_sticky_toast_stays_until_it_is_closed`<br>`src/ui/overlay/tests.rs::a_toast_waits_while_the_pointer_is_on_it_and_its_button_closes_it` | Rune adds success and warning levels |
 | 1.8.01 | Themes | WP-05 | changed | `src/settings/appearance/live_tests.rs::system_mode_follows_the_computer_while_the_app_runs`<br>`src/settings/appearance/live_tests.rs::a_change_saved_in_the_daemon_is_drawn_on_the_next_frame`<br>`src/settings/appearance/live_tests.rs::the_first_frame_uses_the_look_this_device_remembers`<br>`src/daemon/inventory/tests.rs::another_machine_does_not_bring_its_own_look` | The look always comes from this computer, never from the machine connected to (PARITY.md 3.5) |
@@ -355,6 +355,35 @@ the sidebar, the Dashboard and History end to end and read the frame times
 in the log. Headless numbers are in [Large inventory](#large-inventory).
 Result: not run.
 
+### M-E7: The packages build, are signed, and update
+
+Steps: the Package jobs of the Rune Desktop Release workflow run
+`scripts/rune-package.sh` on each system and check what comes out; the Rune
+Update Proof workflow then installs version 0.0.1 from such a package,
+updates it to 0.0.2 from a signed feed, and checks that the daemon kept
+running and that a wrong key, a changed download, an older feed and (macOS)
+another signing team are refused. Both ran on pull request #391,
+2026-12-23, on GitHub's hosted runners.
+
+- macOS 15, Apple silicon: [package job](https://github.com/perceo-ai/conductor-arch/actions/runs/51321438195/job/158545463541)
+  passed. Signed with the Developer ID, notarized and stapled; Gatekeeper
+  answers "accepted, source=Notarized Developer ID" for the app. Update
+  proof passed, 5 of 5: [run 51326442974](https://github.com/perceo-ai/conductor-arch/actions/runs/51326442974).
+- Ubuntu 24.04, x86-64: [package job](https://github.com/perceo-ai/conductor-arch/actions/runs/51321438195/job/158545463643)
+  passed (AppImage and deb). Update proof passed in the same run as above.
+- Windows Server 2025, x86-64:
+  [package job](https://github.com/perceo-ai/conductor-arch/actions/runs/51321438195/job/158545463608) passed (zip and setup
+  program, not Authenticode signed). Update proof passed in the same run.
+
+The package jobs ran on the commit before the last one of #391; that last
+commit changed only how a refusal is worded, and the Linux and Windows
+package jobs passed on it again while the macOS one was not given a runner.
+
+Not run: opening the dmg, installing the deb and running the setup program
+by hand on a person's own computer, and updating from a published release.
+No release has been published from these packages. Result: passed on CI;
+by hand, not run.
+
 ## Intentional differences
 
 Everything marked `changed` above, in one list for the owner to agree to.
@@ -383,6 +412,7 @@ Everything marked `changed` above, in one list for the owner to agree to.
 | 1.2.08 | The event stream reconnects every 500 ms, forever | Waits 500 ms, then doubles up to 15 s | A machine that is off is not asked twice a second for hours | |
 | 1.2.17 | A link with an unknown scheme does nothing | It does nothing and a notice says the link was not opened | A click that does nothing reads as a bug | |
 | 1.2.21 | `desktop.log`, growing without bound, one line per request, event and UI action | `logs/rune-desktop.log`, rotated at 1 MiB, 3 files kept; window, open and error entries | CLEANUP.md §1: unbounded file, free-text categories | |
+| 1.2.22 | electron-builder: dmg and zip on macOS; AppImage, deb and rpm on Linux, the deb and rpm depending on `git`, `gh` and the SSH client; an NSIS installer on Windows | `rune bundle`: dmg and zip on macOS, signed and notarized; AppImage and deb on Linux, no rpm, and the deb declares no dependencies; a zip and Rune's setup program on Windows | `rune bundle` at the pinned Rune revision makes no rpm and no NSIS installer, and has no setting for a deb's dependencies. Fedora and openSUSE use the AppImage; the app's setup screen checks for the three tools. Rune's setup program is also what its updater installs with | |
 | 1.2.06 | The app spawns `archcar` detached and waits for its socket | Core's client starts it, as for the CLI; the app, asked to serve, replaces itself with `archcar` | One way to find and start the daemon for every surface (CLEANUP.md §7) | |
 | 1.2.14 | Notifications play the system sound and stack; a chat nothing is known about is titled "Thread 42" | Silent (the app has its own chime), carry an id so a repeat replaces the banner, never titled by number | One sound per event; a number means nothing to the reader | |
 | 1.2.15 | Do-not-disturb read on GNOME only | Read on Windows, Linux and (with Focus access) macOS | The chime should respect it everywhere | |
@@ -430,3 +460,4 @@ Every `fail` row and every bug the sweep found that is not fixed yet.
 | 1.4.09 | Not filed (CLEANUP.md #81) | The diff card in a chat is a fenced `diff` block: no per-file or per-hunk folding and no word-level marks, which Electron's card had |
 | 1.4.14 | Not filed (CLEANUP.md #78) | A find match inside a closed card or nested row outlines the top-level row but does not open it. Electron did the same |
 | 1.2.14 | Not filed (CLEANUP.md, busy state) | No switch for system notifications in the app. Same as Electron |
+| 1.2.22 | Not filed (`docs/rune/UPDATES.md`, known limits) | The deb declares no dependencies and there is no rpm, because `rune bundle` cannot make either. Installing the deb on a computer without `git`, `gh` or an SSH client succeeds and the setup screen then asks for them |
