@@ -39,7 +39,7 @@ pub fn listening(address: &str, network: bool) -> String {
 pub const INSTALL_TITLE: &str = "Run in the background";
 pub const REINSTALL_TITLE: &str = "Install again";
 pub const INSTALL_DETAIL: &str = "Installs the service and starts it now.";
-pub const REINSTALL_DETAIL: &str = "Replaces the service with a fresh one, using the address below and the tools this machine has now.";
+pub const REINSTALL_DETAIL: &str = "Replaces the service with a fresh one, using the address above and the tools this machine has now.";
 pub const INSTALL: &str = "Install";
 pub const REINSTALL: &str = "Reinstall";
 pub const INSTALLING: &str = "Installing…";
