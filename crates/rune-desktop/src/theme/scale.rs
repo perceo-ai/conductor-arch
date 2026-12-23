@@ -71,8 +71,9 @@ pub mod size {
     pub const DOCK: f32 = 300.0;
     /// A tab in the terminal dock.
     pub const DOCK_TAB: f32 = 26.0;
-    pub const WINDOW_DEFAULT: (f32, f32) = (1280.0, 820.0);
-    pub const WINDOW_MIN: (f32, f32) = (900.0, 560.0);
+    /// The window's size on first launch, and the smallest it can be made.
+    pub const WINDOW_DEFAULT: (f32, f32) = (1280.0, 800.0);
+    pub const WINDOW_MIN: (f32, f32) = (900.0, 600.0);
 }
 
 /// How much room rows and controls take. Compact is the default.

@@ -56,13 +56,6 @@ outline!(
     r#"<circle cx="12" cy="12" r="10"/><path d="M12 8v8"/><path d="m8 12 4 4 4-4"/>"#
 );
 outline!(
-    BOLT,
-    "bolt",
-    r#"<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>"#
-);
-outline!(CHEVRON_DOWN, "chevron-down", r#"<path d="m6 9 6 6 6-6"/>"#);
-outline!(CHEVRON_UP, "chevron-up", r#"<path d="m18 15-6-6-6 6"/>"#);
-outline!(
     /// "Nothing here yet": lighter than any solid ring, so an untouched
     /// workspace recedes in a long list.
     CIRCLE_DASHED, "circle-dashed", r#"<path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/>"#);
@@ -120,10 +113,9 @@ outline!(
     /// A broken ring: the gap is what makes "in progress" legible.
     LOADER_CIRCLE, "loader-circle", r#"<path d="M21 12a9 9 0 1 1-6.219-8.56"/>"#);
 outline!(
-    PLAY,
-    "play",
-    r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>"#
-);
+    /// Two stacked windows: "restore" on a maximized window.
+    RESTORE, "restore", r#"<rect width="14" height="14" x="3" y="7" rx="2"/><path d="M7 7V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2"/>"#);
+outline!(MINUS, "minus", r#"<path d="M5 12h14"/>"#);
 outline!(PLUS, "plus", r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#);
 outline!(
     RADAR,
@@ -143,12 +135,7 @@ outline!(
 outline!(
     SQUARE,
     "square",
-    r#"<rect width="14" height="14" x="5" y="5" rx="2"/>"#
-);
-outline!(
-    TERMINAL,
-    "terminal",
-    r#"<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>"#
+    r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#
 );
 outline!(
     TROPHY,
@@ -156,3 +143,20 @@ outline!(
     r#"<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0z"/>"#
 );
 outline!(X, "x", r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#);
+outline!(
+    BOLT,
+    "bolt",
+    r#"<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>"#
+);
+outline!(CHEVRON_DOWN, "chevron-down", r#"<path d="m6 9 6 6 6-6"/>"#);
+outline!(CHEVRON_UP, "chevron-up", r#"<path d="m18 15-6-6-6 6"/>"#);
+outline!(
+    PLAY,
+    "play",
+    r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>"#
+);
+outline!(
+    TERMINAL,
+    "terminal",
+    r#"<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>"#
+);

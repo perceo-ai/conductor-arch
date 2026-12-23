@@ -7,8 +7,6 @@ pub const MAX_TERMINALS: usize = 6;
 /// seconds. The daemon does not announce new output, so the dock asks.
 pub const RUN_LOG_POLL_SECONDS: f64 = 1.5;
 
-/// How many lines of history a terminal keeps when no setting says otherwise.
-
 /// The smallest terminal worth telling a shell about. A dock dragged almost
 /// shut would otherwise ask programs to draw in two columns.
 pub const MIN_COLS: u16 = 20;
