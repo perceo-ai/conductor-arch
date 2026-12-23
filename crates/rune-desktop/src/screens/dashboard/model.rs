@@ -138,12 +138,12 @@ impl Card {
             .has_diff()
             .then(|| strings::workspaces::diff_summary(self.additions, self.deletions));
         let badges = self.badges.iter().map(|badge| badge.detail());
-        [stage, git]
+        let parts: Vec<String> = [stage, git]
             .into_iter()
             .chain(diff)
             .chain(badges)
-            .collect::<Vec<_>>()
-            .join(" \u{b7} ")
+            .collect();
+        strings::workspaces::joined(&parts)
     }
 }
 

@@ -41,6 +41,11 @@ pub fn update(app: &mut AppState, msg: Msg) {
     match msg {
         Msg::ShowRepository(repository) => app.screens.dashboard.repository = repository,
         Msg::LoadTasks => load_tasks(app),
+        Msg::TasksLoaded(Ok(_)) if announced_since_read(app) => {
+            // A task moved on while this read was in flight, so the read may
+            // be older than what is shown. Ask again and keep what is shown.
+            load_tasks(app);
+        }
         Msg::TasksLoaded(Ok(tasks)) => {
             let state = &mut app.screens.dashboard;
             state.tasks = tasks.iter().map(BackgroundTaskFacts::from_record).collect();
@@ -52,7 +57,10 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::TasksLoaded(Err(error)) => {
             app.screens.dashboard.tasks_load = Load::Failed(error.to_string());
         }
-        Msg::TaskChanged(task) => keep(app, &task),
+        Msg::TaskChanged(task) => {
+            app.screens.dashboard.announced += 1;
+            keep(app, &task);
+        }
         Msg::AskCancel { task, opener } => ask_cancel(app, task, &opener),
         Msg::Cancel(task) => cancel(app, task),
         Msg::Cancelled(task, Ok(record)) => {
@@ -72,8 +80,15 @@ pub fn update(app: &mut AppState, msg: Msg) {
     }
 }
 
+fn announced_since_read(app: &AppState) -> bool {
+    let state = &app.screens.dashboard;
+    state.announced != state.read_began_at
+}
+
 fn load_tasks(app: &mut AppState) {
-    app.screens.dashboard.asked = true;
+    let state = &mut app.screens.dashboard;
+    state.asked = true;
+    state.read_began_at = state.announced;
     app.daemon.clone().request(
         ArchcarRequest::ListBackgroundTasks { active_only: false },
         |app, response| {

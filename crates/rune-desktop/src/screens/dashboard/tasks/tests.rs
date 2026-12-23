@@ -1,7 +1,18 @@
 //! The background-task strip: what it lists, cancelling, opening, and
 //! keeping up with the daemon.
 
-use super::*;
+use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
+use archductor_core::background_tasks::BackgroundTask;
+
+use super::super::model::visible_tasks;
+use super::super::tests::{daemon_with_tasks, dashboard, list_requests, task, tasks};
+use super::super::update::TASK_REFRESH_SECONDS;
+use super::super::{Msg, update};
+use crate::domain::BackgroundTaskFacts;
+use crate::state::Route;
+use crate::strings::dashboard as copy;
+use crate::testing::{Harness, fixtures};
+use crate::theme::size;
 
 #[test]
 fn the_strip_lists_everything_under_way_and_the_last_three_finished() {
@@ -119,7 +130,44 @@ fn a_failed_read_keeps_the_tasks_and_says_so() {
     let daemon = daemon_with_tasks(tasks());
     let mut harness = dashboard(daemon, true);
     harness.daemon.set_unreachable(Some("no route"));
-    harness.change(|app| super::super::update(app, super::super::Msg::LoadTasks));
+    harness.change(|app| update(app, Msg::LoadTasks));
     assert!(harness.has("background-tasks-failed"));
     assert!(harness.has("background-task-3"), "what was known stays on show");
+}
+
+#[test]
+fn a_read_overtaken_by_an_announcement_is_asked_again() {
+    let mut harness = dashboard(daemon_with_tasks(tasks()), true);
+    let read = list_requests(&harness);
+    harness.change(|app| {
+        let late = task(9, "Late arrival", "running");
+        update(app, Msg::TaskChanged(Box::new(late)));
+        // The answer to a read that began before the announcement.
+        update(app, Msg::TasksLoaded(Ok(Vec::new())));
+    });
+    assert!(
+        list_requests(&harness) > read,
+        "the older answer is not trusted"
+    );
+    assert!(!harness.state().screens.dashboard.tasks.is_empty());
+}
+
+#[test]
+fn many_tasks_scroll_inside_the_strip_and_leave_the_board_in_view() {
+    let many = (1..=30)
+        .map(|id| task(id, "Queued work", "running"))
+        .collect();
+    let harness = dashboard(daemon_with_tasks(many), true);
+    let tree = harness.dump_tree("dashboard-many-tasks");
+    let list = tree
+        .find_role("list", copy::TASKS)
+        .expect("the list of tasks");
+    assert!(list.bounds[3] <= size::POPUP_MAX_HEIGHT, "{:?}", list.bounds);
+    let window = tree.bounds;
+    let board = tree.find("dashboard-board").expect("the board");
+    assert!(
+        board.bounds[1] < window[1] + window[3],
+        "the board starts inside the window: {:?}",
+        board.bounds
+    );
 }

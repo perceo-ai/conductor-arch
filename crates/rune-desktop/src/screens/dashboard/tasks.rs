@@ -1,6 +1,6 @@
 //! The background-task strip: agents working with nobody at the keyboard.
 
-use rune::{El, col, row};
+use rune::{El, ScrollSpec, col, row};
 use rune_kit::{Button, ButtonVariant};
 
 use super::model::visible_tasks;
@@ -50,7 +50,7 @@ pub fn strip(app: &AppState, ui: &Ui, repository: Option<&str>) -> Option<El> {
     let body = match failure {
         Some(reason) => body.child(
             label(
-                &format!("{}: {reason}", copy::TASKS_FAILED),
+                &copy::tasks_failed(reason),
                 typography::SMALL,
                 theme.status.error,
             )
@@ -69,6 +69,12 @@ pub fn strip(app: &AppState, ui: &Ui, repository: Option<&str>) -> Option<El> {
             col()
                 .w_full()
                 .gap(space::MD)
+                // Many tasks scroll inside the strip, so the board below is
+                // never pushed out of the window. The cap is a popup list's.
+                .max_h(size::POPUP_MAX_HEIGHT)
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
                 .role("list")
                 .label(copy::TASKS)
                 .children(tasks.into_iter().map(|task| task_row(app, ui, task))),
@@ -175,3 +181,6 @@ fn task_row(app: &AppState, ui: &Ui, task: &BackgroundTaskFacts) -> El {
         .label(copy::task_summary(task.status, task.detail.as_deref()))
         .key(format!("background-task-{id}"))
 }
+
+#[cfg(test)]
+mod tests;

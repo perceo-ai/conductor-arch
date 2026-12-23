@@ -1,22 +1,18 @@
 //! The Dashboard against the fake daemon: the board, the task strip, and
 //! everything a person can press on them.
 
-use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
+use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use archductor_core::background_tasks::BackgroundTask;
 use rune::{Key, Mods};
 
-use super::model::{Badge, board, visible_tasks};
-use super::update::TASK_REFRESH_SECONDS;
+use super::model::{Badge, board};
 use crate::daemon::fake::{FakeDaemon, FakeInventory};
-use crate::domain::{BackgroundTaskFacts, Stage, WorkspaceFacts};
-use crate::state::Route;
+use crate::domain::{Stage, WorkspaceFacts};
 use crate::strings::{dashboard as copy, workspaces};
 use crate::testing::{Harness, fixtures};
 use crate::ui::overlay::CONTEXT_MENU_KEY;
 
-mod strip;
-
-fn task(id: i64, title: &str, status: &str) -> BackgroundTask {
+pub(super) fn task(id: i64, title: &str, status: &str) -> BackgroundTask {
     BackgroundTask {
         id,
         repository_name: "conductor".to_owned(),
@@ -36,7 +32,7 @@ fn task(id: i64, title: &str, status: &str) -> BackgroundTask {
     }
 }
 
-fn tasks() -> Vec<BackgroundTask> {
+pub(super) fn tasks() -> Vec<BackgroundTask> {
     vec![
         BackgroundTask {
             detail: "Checks passed".to_owned(),
@@ -59,7 +55,7 @@ fn tasks() -> Vec<BackgroundTask> {
 }
 
 /// A daemon that serves `tasks` and accepts a cancel.
-fn daemon_with_tasks(tasks: Vec<BackgroundTask>) -> FakeDaemon {
+pub(super) fn daemon_with_tasks(tasks: Vec<BackgroundTask>) -> FakeDaemon {
     let daemon = FakeDaemon::with_inventory(fixtures::inventory());
     daemon.respond(move |request| match request {
         ArchcarRequest::ListBackgroundTasks { .. } => Some(ArchcarResponse::BackgroundTasks {
@@ -81,14 +77,14 @@ fn daemon_with_tasks(tasks: Vec<BackgroundTask>) -> FakeDaemon {
     daemon
 }
 
-fn dashboard(daemon: FakeDaemon, dark: bool) -> Harness {
+pub(super) fn dashboard(daemon: FakeDaemon, dark: bool) -> Harness {
     let builder = Harness::builder().daemon(daemon);
     let builder = if dark { builder } else { builder.light() };
     // The app opens on the Dashboard, which reads the tasks on its own.
     builder.start()
 }
 
-fn list_requests(harness: &Harness) -> usize {
+pub(super) fn list_requests(harness: &Harness) -> usize {
     harness
         .daemon
         .requests()

@@ -22,6 +22,12 @@ pub const fn stage(stage: Stage) -> &'static str {
     }
 }
 
+/// Short facts about one workspace, read as one line.
+#[must_use]
+pub fn joined(parts: &[String]) -> String {
+    parts.join(" \u{b7} ")
+}
+
 pub const OPEN: &str = "Open";
 pub const PIN: &str = "Pin to top";
 pub const UNPIN: &str = "Unpin";

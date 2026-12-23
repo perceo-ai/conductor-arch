@@ -22,6 +22,12 @@ pub const TASKS: &str = "Background tasks";
 pub const NEW_TASK: &str = "New background task";
 pub const NO_TASKS: &str = "No background tasks in this repository";
 pub const TASKS_FAILED: &str = "Couldn't load background tasks";
+
+/// The line shown when the tasks could not be read, with the reason.
+#[must_use]
+pub fn tasks_failed(reason: &str) -> String {
+    format!("{TASKS_FAILED}: {reason}")
+}
 pub const OPEN_TASK: &str = "Open";
 pub const CANCEL_TASK: &str = "Cancel";
 pub const CANCELLING: &str = "Cancelling…";

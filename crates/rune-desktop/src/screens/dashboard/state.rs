@@ -14,6 +14,11 @@ pub struct State {
     /// daemon's announcements.
     pub tasks: Vec<BackgroundTaskFacts>,
     pub tasks_load: Load,
+    /// How many announcements have been taken in. A read that started
+    /// before the latest one may be older than it.
+    pub announced: u64,
+    /// `announced` when the read in flight began.
+    pub read_began_at: u64,
     /// Whether the tasks have been asked for since this state was made.
     pub asked: bool,
     /// Tasks a cancel is in flight for, so it cannot be asked twice.
