@@ -24,7 +24,7 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
     let rows = chat.queue.iter().enumerate().map(|(index, queued)| {
         item(ui, target, queued, index, last)
     });
-    let list = col()
+    let scroller = col()
         .role("list")
         .label(copy::QUEUE_LABEL)
         .gap(space::HAIR)
@@ -37,7 +37,7 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
             .w_full()
             .gap(space::XS)
             .child(ui::label(copy::QUEUE_HEADING, typography::CAPTION_STRONG, theme.text.label))
-            .child(list),
+            .child(scroller),
     )
 }
 

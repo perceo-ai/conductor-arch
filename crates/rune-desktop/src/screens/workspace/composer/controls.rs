@@ -50,12 +50,11 @@ pub fn toggle_fast(app: &mut AppState, thread_id: i64) {
 /// Take a choice: tell the session if there is one, otherwise owe it.
 fn choose(app: &mut AppState, thread_id: i64, choice: Choices) {
     let session = model::target(app, thread_id).and_then(|target| target.session);
-    match session {
-        Some(session) => tell(app, thread_id, session.id, choice),
-        None => {
-            let owed = &mut app.screens.workspace.composer.chat_mut(thread_id).owed;
-            merge(owed, choice);
-        }
+    if let Some(session) = session {
+        tell(app, thread_id, session.id, choice);
+    } else {
+        let owed = &mut app.screens.workspace.composer.chat_mut(thread_id).owed;
+        merge(owed, choice);
     }
 }
 

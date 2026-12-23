@@ -178,17 +178,16 @@ impl Host {
     /// [`ReadError`] when the file is bigger than that or cannot be read.
     pub fn read_file(&self, path: &Path, limit: u64) -> Result<Vec<u8>, ReadError> {
         let scripted = self.script(|script| script.contents.get(path).cloned());
-        let bytes = match scripted {
-            Some(found) => found.ok_or(ReadError::Unreadable)?,
-            None => {
-                let size = std::fs::metadata(path)
-                    .map_err(|_| ReadError::Unreadable)?
-                    .len();
-                if size > limit {
-                    return Err(ReadError::TooBig);
-                }
-                std::fs::read(path).map_err(|_| ReadError::Unreadable)?
+        let bytes = if let Some(found) = scripted {
+            found.ok_or(ReadError::Unreadable)?
+        } else {
+            let size = std::fs::metadata(path)
+                .map_err(|_| ReadError::Unreadable)?
+                .len();
+            if size > limit {
+                return Err(ReadError::TooBig);
             }
+            std::fs::read(path).map_err(|_| ReadError::Unreadable)?
         };
         if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
             return Err(ReadError::TooBig);

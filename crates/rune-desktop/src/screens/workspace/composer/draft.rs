@@ -154,7 +154,7 @@ mod tests {
         assert!(draft.trigger().is_none(), "the caret sits right after the chip");
         draft.edit.replace_text("");
         assert!(draft.is_blank());
-        assert!(draft.document().0.is_empty());
+        assert_eq!(draft.document().0, Vec::new());
     }
 
     #[test]
