@@ -2,8 +2,8 @@
 
 /// Declares the screen modules and generates, from the one list:
 /// `Screens` (a field of state per screen), and the `view`, `title`,
-/// `on_enter`, `on_daemon_event`, `on_inventory`, `on_resync` and `on_tick`
-/// dispatchers the shell calls.
+/// `on_enter`, `on_daemon_event`, `on_inventory`, `on_resync`, `on_tick`,
+/// `can_run` and `run_command` dispatchers the shell calls.
 macro_rules! registry {
     ($($name:ident),* $(,)?) => {
         $(pub mod $name;)*
@@ -54,6 +54,27 @@ macro_rules! registry {
         /// Tell every screen the inventory was read afresh.
         pub fn on_inventory(app: &mut AppState) {
             $(<$name::Registration as Screen>::on_inventory(app);)*
+        }
+
+        /// Whether the screen that owns the current route can run `command`.
+        #[must_use]
+        pub fn can_run(app: &AppState, command: CommandId) -> bool {
+            let route = app.nav.current();
+            $(
+                if <$name::Registration as Screen>::handles(route) {
+                    return <$name::Registration as Screen>::can_run(app, command);
+                }
+            )*
+            false
+        }
+
+        /// Hand `command` to the screen that owns the current route.
+        pub fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
+            $(
+                if <$name::Registration as Screen>::handles(app.nav.current()) {
+                    return <$name::Registration as Screen>::run_command(app, command, tx);
+                }
+            )*
         }
 
         /// Tell every screen that daemon events were missed.

@@ -13,6 +13,7 @@ pub mod placeholder;
 use archductor_core::archcar::protocol::ArchcarEvent;
 use rune::{Cx, El, Tx};
 
+use crate::commands::CommandId;
 use crate::state::{AppState, Route};
 use crate::ui::Ui;
 
@@ -44,6 +45,17 @@ pub trait Screen {
     /// workspaces that no longer exist are dropped. Bring what the screen
     /// holds about workspaces in line with `app.inventory`.
     fn on_inventory(_app: &mut AppState) {}
+
+    /// Whether this screen can run `command` right now. Asked only while
+    /// the screen is showing, and only for commands the shell does not
+    /// handle itself (see `commands::run`). A command nobody can run is left
+    /// out of the palette and its shortcut does nothing.
+    fn can_run(_app: &AppState, _command: CommandId) -> bool {
+        false
+    }
+
+    /// Run a command this screen said it [can run](Self::can_run).
+    fn run_command(_app: &mut AppState, _command: CommandId, _tx: &mut Tx) {}
 
     /// The start of a frame, `now` seconds on the app's clock (virtual in
     /// tests). For work on a timer: keep the next due time in the screen's

@@ -1,22 +1,20 @@
-//! App-wide keyboard shortcuts. Screens handle their own keys on their own
-//! elements; only what works everywhere belongs here.
+//! Keys the keymap does not cover: modifier presses on their own. Every
+//! shortcut is a command, declared in `commands` and matched by Rune.
 
-use rune::{KeyEvent, Tx};
+use rune::{Key, KeyEvent, Modifier, Tx};
 
 use crate::state::AppState;
-use crate::update::{Msg, update};
 
-/// Returns whether the key was used.
+/// Show shortcut hints while Alt is held. Never uses the key, so Alt keeps
+/// working as a modifier for everything else.
 pub fn on_key(state: &mut AppState, event: &KeyEvent, _: &mut Tx) -> bool {
-    let msg = if rune_kit::shell::is_sidebar_toggle(event) {
-        Msg::ToggleSidebar
-    } else if event.is_command('[') {
-        Msg::Back
-    } else if event.is_command(']') {
-        Msg::Forward
-    } else {
-        return false;
-    };
-    update(state, msg);
-    true
+    if let Key::Modifier { modifier, pressed } = event.key
+        && matches!(modifier, Modifier::AltLeft | Modifier::AltRight)
+    {
+        state.shell.hints = pressed;
+    } else if state.shell.hints {
+        // Alt went on to be part of a shortcut: the hints have done their job.
+        state.shell.hints = false;
+    }
+    false
 }
