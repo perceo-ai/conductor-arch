@@ -26,30 +26,13 @@ pub fn workspace(app: &AppState, name: &str) -> Vec<Entry> {
         .view(&app.daemon.identity())
         .pinned_workspaces
         .contains(&facts.id);
-    let split = |direction| {
-        handoff::ask(Handoff::OpenInSplit {
-            workspace: name.to_owned(),
-            direction,
-        })
-    };
     let route = Route::Workspace {
         name: name.to_owned(),
     };
-    let mut entries: Vec<Entry> = vec![
-        Item::new("open", copy::OPEN, shell::send(shell::Msg::Navigate(route))).into(),
-        Item::new(
-            "split-right",
-            copy::OPEN_SPLIT_RIGHT,
-            split(SplitDirection::Right),
-        )
-        .icon(&icons::PANEL_RIGHT)
-        .into(),
-        Item::new(
-            "split-down",
-            copy::OPEN_SPLIT_DOWN,
-            split(SplitDirection::Down),
-        )
-        .into(),
+    let mut entries: Vec<Entry> =
+        vec![Item::new("open", copy::OPEN, shell::send(shell::Msg::Navigate(route))).into()];
+    entries.extend(splits(name));
+    entries.extend([
         Entry::Separator,
         Item::new(
             "pin",
@@ -65,15 +48,8 @@ pub fn workspace(app: &AppState, name: &str) -> Vec<Entry> {
         )
         .icon(&icons::PENCIL)
         .into(),
-        Item::new(
-            "duplicate",
-            copy::DUPLICATE,
-            send(Msg::AskDuplicate(name.to_owned())),
-        )
-        .into(),
-    ];
-    entries.extend(open_in(app, &facts.path));
-    entries.extend(machines(app, name));
+    ]);
+    entries.extend(places(app, name));
     entries.extend([
         Entry::Separator,
         Item::new(
@@ -90,16 +66,68 @@ pub fn workspace(app: &AppState, name: &str) -> Vec<Entry> {
         .destructive()
         .into(),
         Entry::Separator,
-        Item::new(
-            "more",
-            copy::MORE_ACTIONS,
-            handoff::ask(Handoff::WorkspaceActions {
-                workspace: name.to_owned(),
-            }),
-        )
-        .into(),
+        more_actions(name),
     ]);
     entries
+}
+
+/// "Open in split right" and "Open in split down" for a workspace.
+#[must_use]
+pub fn splits(name: &str) -> Vec<Entry> {
+    let split = |direction| {
+        handoff::ask(Handoff::OpenInSplit {
+            workspace: name.to_owned(),
+            direction,
+        })
+    };
+    vec![
+        Item::new(
+            "split-right",
+            copy::OPEN_SPLIT_RIGHT,
+            split(SplitDirection::Right),
+        )
+        .icon(&icons::PANEL_RIGHT)
+        .into(),
+        Item::new(
+            "split-down",
+            copy::OPEN_SPLIT_DOWN,
+            split(SplitDirection::Down),
+        )
+        .into(),
+    ]
+}
+
+/// Where a workspace can be copied or taken: a duplicate, the file manager
+/// and editors, and other machines. Empty when the workspace is gone.
+#[must_use]
+pub fn places(app: &AppState, name: &str) -> Vec<Entry> {
+    let Some(facts) = app.inventory.workspace(name) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<Entry> = vec![
+        Item::new(
+            "duplicate",
+            copy::DUPLICATE,
+            send(Msg::AskDuplicate(name.to_owned())),
+        )
+        .into(),
+    ];
+    entries.extend(open_in(app, &facts.path));
+    entries.extend(machines(app, name));
+    entries
+}
+
+/// "More actions…", which opens the Workspace actions dialog.
+#[must_use]
+pub fn more_actions(name: &str) -> Entry {
+    Item::new(
+        "more",
+        copy::MORE_ACTIONS,
+        handoff::ask(Handoff::WorkspaceActions {
+            workspace: name.to_owned(),
+        }),
+    )
+    .into()
 }
 
 /// Everything that can be done to a repository from its heading.

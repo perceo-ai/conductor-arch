@@ -9,6 +9,13 @@ pub const MACHINES_UNREADABLE: &str = "Your saved machines couldn't be read";
 pub const MACHINE_PINNED: &str =
     "Archductor was started for this machine only, so it can't switch to another";
 
+pub const MACHINE_DETAILS: &str = "Machine details";
+pub const CONNECTION: &str = "Connection";
+pub const ON_THIS_COMPUTER: &str = "Archductor's background service on this computer";
+pub const PLACE: &str = "Where";
+pub const THIS_COMPUTER: &str = "This computer";
+pub const REMOTE_MACHINE: &str = "Another machine";
+
 pub const WORKSPACE_DETAILS: &str = "Workspace details";
 pub const NEEDS_INPUT: &str = "Needs input";
 pub const ACTIVE: &str = "Active";

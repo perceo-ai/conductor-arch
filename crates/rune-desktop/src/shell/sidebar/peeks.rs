@@ -3,6 +3,7 @@
 
 use rune::{El, col, row};
 
+use crate::daemon::DaemonId;
 use crate::domain::WorkspaceFacts;
 use crate::state::AppState;
 use crate::strings::sidebar as rows;
@@ -85,6 +86,32 @@ pub fn repository(app: &AppState, ui: &Ui, name: &str) -> El {
             facts.remote_url.as_deref().unwrap_or(copy::NONE),
         ))
         .child(fact(ui, copy::FOLDER, &facts.root_path))
+}
+
+/// Which machine the app is showing and how it reaches it.
+pub fn machine(app: &AppState, ui: &Ui) -> El {
+    let theme = &ui.theme;
+    let current = app.daemon.identity();
+    let saved = app
+        .shell
+        .sidebar_state
+        .machines
+        .iter()
+        .find(|machine| current == DaemonId::Saved(machine.id.clone()));
+    let connection = saved.map_or(copy::ON_THIS_COMPUTER, |machine| machine.address.as_str());
+    let place = if app.daemon.is_remote() {
+        copy::REMOTE_MACHINE
+    } else {
+        copy::THIS_COMPUTER
+    };
+    card()
+        .child(label(
+            &app.daemon.label(),
+            typography::HEADING,
+            theme.text.heading,
+        ))
+        .child(fact(ui, copy::CONNECTION, connection))
+        .child(fact(ui, copy::PLACE, place))
 }
 
 fn card() -> El {

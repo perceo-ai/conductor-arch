@@ -5,17 +5,20 @@ use rune::{El, icon, row};
 use rune_kit::{Button, ButtonVariant};
 
 use super::handoff::{self, Handoff};
+use super::peeks;
 use crate::daemon::DaemonId;
 use crate::state::{AppState, Route};
 use crate::strings::connection::THIS_COMPUTER;
 use crate::strings::sidebar_peeks as copy;
 use crate::theme::{size, space, typography};
 use crate::ui::menu::{Entry, Item, Menu};
-use crate::ui::{Ui, icons, label};
+use crate::ui::{PeekCard, Ui, icons, label};
 use crate::update as shell;
 
 /// The key of the switcher's menu. Its button is `machine-switcher-button`.
 pub const KEY: &str = "machine-switcher";
+/// The key of the card that says more about the machine on show.
+pub const PEEK_KEY: &str = "peek-machine";
 
 pub fn view(app: &AppState, ui: &mut Ui) -> El {
     let name = app.daemon.label();
@@ -50,9 +53,11 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
         .help(copy::machine_button(&name))
         .build(&ui.kit)
         .label(copy::machine_button(&name));
-    Menu::new(KEY, copy::MACHINES)
+    let menu = Menu::new(KEY, copy::MACHINES)
         .entries(entries(app))
-        .build(app, ui, trigger)
+        .build(app, ui, trigger);
+    PeekCard::new(PEEK_KEY, copy::MACHINE_DETAILS)
+        .build(app, ui, menu, |ui| peeks::machine(app, ui))
 }
 
 /// The machines the switcher offers, the current one checked.

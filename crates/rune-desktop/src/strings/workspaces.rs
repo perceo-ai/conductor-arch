@@ -35,6 +35,9 @@ pub const RENAME: &str = "Rename…";
 pub const ARCHIVE: &str = "Archive";
 pub const RESTORE: &str = "Restore";
 pub const DELETE: &str = "Delete";
+/// The menu items: each asks before it acts, so each ends in an ellipsis.
+pub const ARCHIVE_ITEM: &str = "Archive…";
+pub const DELETE_ITEM: &str = "Delete…";
 
 pub const NEW_NAME: &str = "New name";
 pub const RENAME_CONFIRM: &str = "Rename";
