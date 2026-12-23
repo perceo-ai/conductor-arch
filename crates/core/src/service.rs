@@ -449,6 +449,9 @@ pub fn status(paths: &AppPaths) -> Result<ServiceStatus> {
             manager.default_path()
         ));
     }
+    if installed && manager == ServiceManager::Launchd {
+        warnings.extend(launchd_priority_warning(&contents));
+    }
     Ok(ServiceStatus {
         manager: manager.as_str().to_owned(),
         installed,
@@ -1138,6 +1141,39 @@ fn finish(mut command: Command, label: &str) -> Result<String> {
 /// macOS accepts for every process regardless of `kern.maxfilesperproc`.
 pub const SERVICE_NUMBER_OF_FILES: u64 = crate::fd_limit::DARWIN_OPEN_MAX;
 
+/// The launchd process type the job asks for.
+///
+/// A job that names none is `Standard`, and macOS clamps a standard job — and
+/// every process it starts, so every agent and every `git` — to utility
+/// quality of service. Utility threads run only when nothing at the default
+/// priority wants the processor, so on a machine busy with builds the daemon
+/// was starved: measured with twelve default-priority spinners on a ten-core
+/// Mac, a request that does no work at all (`list_agent_providers`) went from
+/// under 1 ms to 650 ms and `list_workspaces` to 1.5 s, where the same daemon
+/// started as `Interactive` stayed under 85 ms. A process cannot lift the
+/// clamp itself (`setpriority(PRIO_DARWIN_ROLE, ..)` answers `ENOTSUP`), so
+/// the plist is the only place to ask. The daemon answers a person at a
+/// screen; `Interactive` is what launchd calls that.
+const LAUNCHD_PROCESS_TYPE: &str = "Interactive";
+
+/// What to tell the owner of a launchd job installed before
+/// [`LAUNCHD_PROCESS_TYPE`] was written: the daemon is still clamped, and only
+/// rewriting the plist and starting the job again lifts it.
+fn launchd_priority_warning(plist: &str) -> Option<String> {
+    let asks = plist
+        .split_once("<key>ProcessType</key>")
+        .and_then(|(_, rest)| rest.split_once("<string>"))
+        .and_then(|(_, rest)| rest.split_once("</string>"))
+        .is_some_and(|(value, _)| value.trim() == LAUNCHD_PROCESS_TYPE);
+    (!asks).then(|| {
+        "this service was installed without an interactive process type, so macOS runs the \
+         daemon and the agents it starts at utility priority and it answers slowly while the \
+         machine is busy. Reinstall with `archductor service install` (add `--listen` if you \
+         use one) to fix it; that restarts the daemon, so let running agents finish first."
+            .to_owned()
+    })
+}
+
 pub fn launchd_plist(
     binary: &Path,
     listen: Option<&str>,
@@ -1172,6 +1208,8 @@ pub fn launchd_plist(
   <true/>
   <key>ThrottleInterval</key>
   <integer>2</integer>
+  <key>ProcessType</key>
+  <string>{process_type}</string>
   <key>SoftResourceLimits</key>
   <dict>
     <key>NumberOfFiles</key>
@@ -1193,6 +1231,7 @@ pub fn launchd_plist(
         binary = binary.display(),
         logs = logs_dir.display(),
         nofile = SERVICE_NUMBER_OF_FILES,
+        process_type = LAUNCHD_PROCESS_TYPE,
     )
 }
 
@@ -2107,6 +2146,54 @@ mod tests {
             env_from_unit(&plist, remote::LISTEN_ENV).as_deref(),
             Some("0.0.0.0:7420")
         );
+    }
+
+    #[test]
+    fn launchd_plist_asks_for_interactive_priority() {
+        let plist = launchd_plist(
+            Path::new("/opt/archductor/archcar"),
+            None,
+            Path::new("/home/u/.local/state/archductor/logs"),
+            NO_PATH,
+            &[],
+        );
+
+        // Without it launchd clamps the daemon to utility priority and a busy
+        // machine starves every request.
+        assert!(
+            plist.contains("<key>ProcessType</key>\n  <string>Interactive</string>"),
+            "{plist}"
+        );
+        assert_eq!(launchd_priority_warning(&plist), None);
+    }
+
+    #[test]
+    fn a_plist_installed_before_the_process_type_is_reported() {
+        let current = launchd_plist(
+            Path::new("/opt/archductor/archcar"),
+            None,
+            Path::new("/home/u/.local/state/archductor/logs"),
+            NO_PATH,
+            &[],
+        );
+        let older = current.replace(
+            "  <key>ProcessType</key>\n  <string>Interactive</string>\n",
+            "",
+        );
+        assert_ne!(older, current);
+
+        let warning = launchd_priority_warning(&older).expect("an older plist is reported");
+        assert!(warning.contains("archductor service install"), "{warning}");
+        // Another process type is still the clamp, or worse.
+        let background = current.replace(
+            "<string>Interactive</string>",
+            "<string>Background</string>",
+        );
+        assert!(launchd_priority_warning(&background).is_some());
+        // `plutil` rewrites the file with tabs and its own key order.
+        let reformatted =
+            "<dict>\n\t<key>ProcessType</key>\n\t<string>Interactive</string>\n</dict>";
+        assert_eq!(launchd_priority_warning(reformatted), None);
     }
 
     #[test]

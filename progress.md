@@ -1,5 +1,23 @@
 # Progress
 
+## Daemon Priority Under launchd (2026-12-23)
+
+- The owner's daemon took 10 to 23 s to answer read requests that the same
+  process answers in 1 to 60 ms when it gets a core. launchd clamps a job
+  with no `ProcessType` to utility priority, so the daemon (and its agents
+  and `git`) only ran when nothing at default priority wanted a processor.
+  The plist now asks for `Interactive`.
+- Measured on the owner's Mac against a copy of the 3.6 GB database, with
+  twelve default-priority spinners: the clamped daemon took up to 646 ms for
+  `list_agent_providers` and 1,511 ms for `list_workspaces`; the same binary
+  as an `Interactive` job took 13 ms and 85 ms.
+- An installed service keeps its old plist until `archductor service install`
+  runs again, which restarts the daemon. `service status` (CLI, Electron and
+  Rune service cards) warns until then. A process cannot lift the clamp
+  itself, so an in-place update alone does not fix it.
+- Not changed: the Windows task still asks for priority 7 (below normal),
+  which is unmeasured.
+
 ## Rune App Updater, Packaging and Signing, WP-29 (2026-12-22)
 
 - WP-29 of the Rune rewrite. The Rune app updates itself from a signed
