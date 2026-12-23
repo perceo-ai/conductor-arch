@@ -70,6 +70,7 @@ pub mod prefs {
 
 // Window chrome and operating-system copy (WP-28) lives in `strings/`.
 pub mod os;
+pub mod settings;
 pub mod window;
 
 /// The connection to a machine's background service.
