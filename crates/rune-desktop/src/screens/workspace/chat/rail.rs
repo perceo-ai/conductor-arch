@@ -1,6 +1,6 @@
 //! The message rail: one tick per message the reader sent, down the right
 //! edge. Press a tick to jump to its message; with the rail focused the
-//! arrow keys, Home and End move between messages.
+//! four arrow keys, Home and End move between messages.
 
 use rune::{El, Key, KeyEvent, Tx, col, el, row};
 
@@ -36,8 +36,8 @@ pub fn view(theme: &Theme, chat: &Chat) -> Option<El> {
         .radius(radius::XS)
         .on_key(move |app: &mut AppState, event: &KeyEvent, _: &mut Tx| {
             let step = match event.key {
-                Key::Up => MarkStep::Previous,
-                Key::Down => MarkStep::Next,
+                Key::Up | Key::Left => MarkStep::Previous,
+                Key::Down | Key::Right => MarkStep::Next,
                 Key::Home => MarkStep::First,
                 Key::End => MarkStep::Last,
                 _ => return false,

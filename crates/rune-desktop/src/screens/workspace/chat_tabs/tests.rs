@@ -2,6 +2,7 @@
 //! keeps a workspace's chats the way the real one does.
 
 mod intro;
+mod parity;
 mod strip;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -302,3 +303,5 @@ pub fn finish_unread(harness: &mut Harness, chats: &Chats, id: i64) {
     });
     harness.settle();
 }
+
+mod refusals;
