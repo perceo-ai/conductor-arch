@@ -19,6 +19,7 @@ mod view;
 
 use rune::{Cx, El, Icon, TextEdit, Tx};
 
+use crate::commands::CommandId;
 use crate::screens::Screen;
 use crate::state::{AppState, Route};
 use crate::strings::settings as copy;
@@ -190,6 +191,20 @@ impl Screen for Registration {
     fn on_enter(app: &mut AppState) {
         general::load(app);
         repository::enter(app);
+    }
+
+    /// Save, while Repository behavior has changes to save.
+    fn can_run(app: &AppState, command: CommandId) -> bool {
+        let state = &app.screens.settings;
+        command == CommandId::SaveFile
+            && state.section == Section::Repository
+            && state.repository.changed() > 0
+    }
+
+    fn run_command(app: &mut AppState, command: CommandId, _: &mut Tx) {
+        if command == CommandId::SaveFile {
+            update(app, Msg::Repository(repository::Msg::Save));
+        }
     }
 
     fn on_resync(app: &mut AppState) {

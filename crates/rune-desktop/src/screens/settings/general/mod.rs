@@ -2,7 +2,6 @@
 //! shortcuts. All of it is remembered on this computer (`app.prefs`), not
 //! by the daemon.
 
-mod commands;
 mod shortcuts;
 mod view;
 
@@ -15,12 +14,10 @@ use super::search::Entry;
 use super::{Loaded, Section};
 use crate::domain::models;
 use crate::expect_response;
+use crate::commands::{COMMANDS, CommandId};
 use crate::settings::{Keymap, ModelChoice};
 use crate::state::AppState;
 use crate::strings::settings::general as copy;
-use crate::ui::overlay;
-use crate::ui::prompt::Prompt;
-use crate::ui::toast::Toast;
 use crate::update::save_prefs;
 
 pub use view::view;
@@ -40,8 +37,10 @@ pub struct Agent {
 pub struct State {
     /// The agents this machine can launch that have a model to choose.
     pub agents: Loaded<Vec<Agent>>,
-    /// What each shortcut row's recorder shows, by command id.
-    pub recorders: HashMap<&'static str, ShortcutRecorderState>,
+    /// What each shortcut row's recorder shows.
+    pub recorders: HashMap<CommandId, ShortcutRecorderState>,
+    /// The last shortcut that was refused, and why.
+    pub refusal: shortcuts::Refusal,
 }
 
 impl Default for State {
@@ -49,6 +48,7 @@ impl Default for State {
         Self {
             agents: Loaded::Loading,
             recorders: shortcuts::recorders(&Keymap::default()),
+            refusal: None,
         }
     }
 }
@@ -60,9 +60,6 @@ pub enum Msg {
     PickModel(String),
     FlipTurnSound,
     FlipQuiet,
-    ResetShortcut(&'static str),
-    AskResetAll,
-    ResetAll,
 }
 
 /// The rows search can find.
@@ -75,9 +72,9 @@ pub fn entries() -> Vec<Entry> {
         row(QUIET_ROW, copy::QUIET, copy::QUIET_DETAIL),
     ];
     entries.extend(
-        commands::COMMANDS
+        COMMANDS
             .iter()
-            .map(|command| row(command.id, command.label, copy::KEYBOARD)),
+            .map(|command| row(command.id.id(), command.label, copy::KEYBOARD)),
     );
     entries
 }
@@ -87,6 +84,7 @@ pub fn entries() -> Vec<Entry> {
 pub fn load(app: &mut AppState) {
     let state = &mut app.screens.settings.general;
     state.recorders = shortcuts::recorders(&app.prefs.keymap);
+    state.refusal = None;
     if !matches!(state.agents, Loaded::Ready(_)) {
         state.agents = Loaded::Loading;
     }
@@ -139,24 +137,6 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::FlipQuiet => {
             app.prefs.sounds.quiet_when_viewing = !app.prefs.sounds.quiet_when_viewing;
             save_prefs(app);
-        }
-        Msg::ResetShortcut(id) => shortcuts::reset(app, id),
-        Msg::AskResetAll => overlay::ask(
-            app,
-            Prompt::confirm(
-                copy::RESET_ALL_TITLE,
-                copy::RESET_ALL_MESSAGE,
-                copy::RESET_ALL_CONFIRM,
-                |app| update(app, Msg::ResetAll),
-            )
-            .destructive()
-            .opener("shortcuts-reset-all"),
-        ),
-        Msg::ResetAll => {
-            app.prefs.keymap.reset_all();
-            app.screens.settings.general.recorders = shortcuts::recorders(&app.prefs.keymap);
-            save_prefs(app);
-            overlay::toast(app, Toast::success(copy::SHORTCUTS_RESET));
         }
     }
 }

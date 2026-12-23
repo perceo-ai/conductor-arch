@@ -138,9 +138,9 @@ fn a_shortcut_is_rebound_refused_when_taken_and_reset() {
         logo: cfg!(target_os = "macos"),
         ..Mods::default()
     };
-    let palette = CommandId::new("open-palette").expect("a valid id");
+    let palette = CommandId::new("palette-open").expect("a valid id");
 
-    harness.click("shortcut-open-palette");
+    harness.click("shortcut-palette-open");
     harness.press_physical(PhysicalKeyCode::KeyY, primary);
     let bound: Vec<String> = harness
         .state()
@@ -152,25 +152,25 @@ fn a_shortcut_is_rebound_refused_when_taken_and_reset() {
         .map(ToString::to_string)
         .collect();
     assert_eq!(bound, ["mod+y"]);
-    assert!(harness.has("shortcut-open-palette-reset"));
+    assert!(harness.has("shortcut-palette-open-reset"));
 
     // Mod+B belongs to the sidebar: it is refused, and says who has it.
-    harness.click("shortcut-open-palette");
+    harness.click("shortcut-palette-open");
     harness.press_physical(PhysicalKeyCode::KeyB, primary);
     assert_eq!(harness.state().prefs.keymap.chords(&palette).map(<[_]>::len), Some(1));
     assert!(
         harness
             .texts()
             .iter()
-            .any(|text| text.contains(copy::general::TOGGLE_SIDEBAR)),
+            .any(|text| text.contains(crate::strings::commands::TOGGLE_SIDEBAR)),
         "the refusal names the other command: {:?}",
         harness.texts()
     );
     harness.snapshot("settings-shortcut-refused-dark");
 
-    harness.click("shortcut-open-palette-reset");
+    harness.click("shortcut-palette-open-reset");
     assert!(harness.state().prefs.keymap.is_default());
-    assert!(!harness.has("shortcut-open-palette-reset"));
+    assert!(!harness.has("shortcut-palette-open-reset"));
 }
 
 #[test]

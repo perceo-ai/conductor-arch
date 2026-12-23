@@ -76,12 +76,13 @@ pub mod general {
         "Skip the chime for the chat you are looking at. Other chats still ring.";
 
     pub const KEYBOARD: &str = "Keyboard";
-    pub const RESET_ALL: &str = "Reset all shortcuts";
-    pub const RESET_ALL_TITLE: &str = "Reset every shortcut?";
-    pub const RESET_ALL_MESSAGE: &str = "Every shortcut goes back to its original keys.";
-    pub const RESET_ALL_CONFIRM: &str = "Reset shortcuts";
-    pub const SHORTCUTS_RESET: &str = "Shortcuts reset";
     pub const CHANGED: &str = "Changed";
+
+    /// The heading over one group of shortcut rows: `Keyboard: chat`.
+    #[must_use]
+    pub fn shortcuts_for(group: &str) -> String {
+        format!("{KEYBOARD}: {}", group.to_lowercase())
+    }
 
     /// The reset button on one shortcut row.
     #[must_use]
@@ -109,18 +110,6 @@ pub mod general {
             None => format!("{command} has no shortcut now"),
         }
     }
-
-    // The stand-in command list, until the commands package lands.
-    pub const OPEN_PALETTE: &str = "Open command palette";
-    pub const SHOW_SHORTCUTS: &str = "Show keyboard shortcuts";
-    pub const GO_TO_SETTINGS: &str = "Go to settings";
-    pub const TOGGLE_SIDEBAR: &str = "Show or hide the sidebar";
-    pub const TOGGLE_TERMINAL: &str = "Show or hide the terminal";
-    pub const NEW_WORKSPACE: &str = "New workspace";
-    pub const NEW_CHAT: &str = "New chat";
-    pub const CLOSE_CHAT: &str = "Close chat";
-    pub const FOCUS_COMPOSER: &str = "Go to the message box";
-    pub const SAVE_FILE: &str = "Save";
 }
 
 /// The Repository behavior section.

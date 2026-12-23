@@ -22,20 +22,13 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
         .detail(page::GENERAL_DETAIL)
         .build(ui);
     let chats = chats(app, ui);
-    let reset_all = Button::new(copy::RESET_ALL)
-        .variant(ButtonVariant::Neutral)
-        .disabled(app.prefs.keymap.is_default())
-        .on_press(say(Msg::AskResetAll))
-        .build(&ui.kit)
-        .key("shortcuts-reset-all");
     col()
         .w_full()
         .gap(space::XL)
         .child(header)
         .child(group(ui, copy::CHATS, chats))
         .child(group(ui, copy::SOUNDS, sounds(app, ui)))
-        .child(group(ui, copy::KEYBOARD, shortcuts::rows(app, ui)))
-        .child(rune::row().w_full().justify_end().child(reset_all))
+        .children(shortcuts::groups(app, ui))
 }
 
 fn chats(app: &AppState, ui: &mut Ui) -> Vec<El> {
