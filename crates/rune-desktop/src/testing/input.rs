@@ -4,12 +4,6 @@
 use super::Harness;
 
 impl Harness {
-    /// The key of the element that has keyboard focus.
-    #[must_use]
-    pub fn focused(&self) -> Option<String> {
-        self.runtime.presented_focus_key().map(str::to_owned)
-    }
-
     /// The centre of the element with this key, in window points.
     ///
     /// # Panics
@@ -91,12 +85,6 @@ impl Harness {
     pub fn click_role(&mut self, role: &str, name: &str) {
         self.settle();
         self.runtime.click_by_role(role, name);
-        self.settle();
-    }
-
-    /// Let this many seconds pass on the app's clock.
-    pub fn advance(&mut self, seconds: f64) {
-        self.runtime.frame(seconds);
         self.settle();
     }
 
