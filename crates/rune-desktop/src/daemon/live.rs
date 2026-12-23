@@ -132,7 +132,7 @@ impl Transport for LiveTransport {
 
     fn label(&self) -> String {
         match self.identity() {
-            DaemonId::Local => strings::connection::THIS_MACHINE.to_owned(),
+            DaemonId::Local => strings::connection::THIS_COMPUTER.to_owned(),
             DaemonId::Saved(id) => machines::label_of(&self.paths, &id).unwrap_or(id),
             DaemonId::EnvPinned(address) => address,
         }

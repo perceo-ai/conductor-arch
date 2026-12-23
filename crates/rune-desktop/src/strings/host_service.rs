@@ -1,5 +1,6 @@
 //! The background service card.
 
+use crate::daemon::limits::DEFAULT_PORT;
 use crate::screens::host_setup::service::{Manager, ToolState};
 
 pub const TITLE: &str = "Background service";
@@ -19,7 +20,7 @@ pub const UNSUPPORTED: &str = "This machine has no service manager Archductor ca
 pub const fn manager(manager: Manager) -> &'static str {
     match manager {
         Manager::Launchd => "macOS, as a launch agent",
-        Manager::Systemd => "Linux, as a systemd user service",
+        Manager::Systemd => "Linux, as a user service",
         Manager::ScheduledTask => "Windows, as a scheduled task",
         Manager::Unsupported | Manager::Unknown => "Nothing on this machine",
     }
@@ -47,7 +48,11 @@ pub const INSTALLED: &str = "The service is installed and running.";
 pub const INSTALLED_STOPPED: &str = "The service is installed, but it has not started yet.";
 
 pub const LISTEN_LABEL: &str = "Address for other devices (optional)";
-pub const LISTEN_PLACEHOLDER: &str = "7420";
+/// The port a machine listens on unless told otherwise, as an example.
+#[must_use]
+pub fn listen_placeholder() -> String {
+    DEFAULT_PORT.to_string()
+}
 pub const LISTEN_INVALID: &str =
     "Enter a port number, or an address and a port separated by a colon.";
 pub const LISTEN_OFF: &str = "Left blank, no other device can connect.";
@@ -58,8 +63,10 @@ pub const LISTEN_NETWORK: &str =
 /// An example of the form that opens the service to other devices. The
 /// address is data, not a sentence.
 #[must_use]
-pub const fn listen_help() -> &'static str {
-    "A port alone, such as 7420, keeps the service to this machine. An address and a port, such as 0.0.0.0:7420, lets other devices connect."
+pub fn listen_help() -> String {
+    format!(
+        "A port alone, such as {DEFAULT_PORT}, keeps the service to this machine. An address and a port, such as 0.0.0.0:{DEFAULT_PORT}, lets other devices connect."
+    )
 }
 
 // ---- Remove ----

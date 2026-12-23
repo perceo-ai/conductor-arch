@@ -4,13 +4,16 @@ use rune::{El, ScrollSpec, col, row};
 use rune_kit::{Button, ButtonVariant};
 
 use super::model::visible_tasks;
-use super::seams::Dialog;
 use super::update::{Msg, update};
 use crate::domain::{BackgroundTaskFacts, TaskStatus};
+use crate::screens::dialogs::Dialog;
 use crate::state::{AppState, Load, Route};
 use crate::strings::dashboard as copy;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, StatusTone, Ui, label};
+
+/// The button that opens the new-task dialog, which gets focus back.
+const NEW_TASK_KEY: &str = "background-task-new";
 
 /// The strip for `repository`, or `None` when there is nothing to show:
 /// every repository, and no task to list.
@@ -33,15 +36,18 @@ pub fn strip(app: &AppState, ui: &Ui, repository: Option<&str>) -> Option<El> {
         .child(col().grow(1.0).shrink().child(heading));
     let head = match repository {
         Some(repository) => {
-            let dialog = Dialog::NewBackgroundTask {
+            let dialog = Dialog::BackgroundTask {
                 repository: repository.to_owned(),
             };
             head.child(
                 Button::new(copy::NEW_TASK)
                     .variant(ButtonVariant::Neutral)
-                    .on_press(move |app: &mut AppState| update(app, Msg::Open(dialog.clone())))
+                    .on_press(move |app: &mut AppState| {
+                        let dialog = dialog.clone();
+                        update(app, Msg::Open { dialog, opener: NEW_TASK_KEY });
+                    })
                     .build(&ui.kit)
-                    .key("background-task-new"),
+                    .key(NEW_TASK_KEY),
             )
         }
         None => head,

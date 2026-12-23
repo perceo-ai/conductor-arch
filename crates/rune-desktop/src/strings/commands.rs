@@ -50,6 +50,8 @@ pub const SHOW_CHECKPOINTS: &str = "Show checkpoints";
 pub const SHOW_PROCESSES: &str = "Show processes";
 pub const SHOW_TIMELINE: &str = "Show timeline";
 pub const SHOW_CONTEXT: &str = "Show context";
+pub const SWITCH_THEME: &str = "Switch theme";
+pub const NEXT_ACCENT: &str = "Next accent color";
 pub const FOCUS_WORKSPACE: &str = "Focus workspace";
 
 pub const NEW_WORKSPACE: &str = "New workspace";
@@ -83,6 +85,9 @@ pub const MERGE_DETAIL: &str =
 pub const MERGE_ACTION: &str = "Merge";
 pub const PUSH_DETAIL: &str = "This sends the branch's commits to the remote repository.";
 pub const PUSH_ACTION: &str = "Push";
+
+pub const PULL_REQUEST_LINK_COPIED: &str = "Pull request link copied";
+pub const WORKSPACE_PATH_COPIED: &str = "Workspace path copied";
 
 pub const ARCHIVE_FAILED: &str = "The workspace could not be archived";
 pub const PUSH_FAILED: &str = "The branch could not be pushed";

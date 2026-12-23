@@ -2,9 +2,10 @@
 //! the section that is open.
 //!
 //! General, Repository behavior and Advanced are built here, Appearance in
-//! `appearance` and Machines in `machines`. Agents and Usage belong to
-//! later packages: each is one arm in `view::section`, and until its
-//! package lands it shows `hosted::view`.
+//! `appearance` and Machines in `machines`. Agents, Usage, the lower half
+//! of Machines and the machine's update card under Advanced are host
+//! setup's cards (`screens::host_setup`): this screen draws them, and asks
+//! host setup to read what they show whenever one of those sections opens.
 //!
 //! A row is drawn by [`row::SettingRow`], so every section's rows look and
 //! read the same; `search::index` lists them, so a new row is found by
@@ -12,8 +13,9 @@
 
 mod advanced;
 mod appearance;
+/// The two changes to the look that are commands, for the palette.
+pub use appearance::{next_accent, next_theme};
 mod general;
-mod hosted;
 pub mod machines;
 mod repository;
 pub mod row;
@@ -23,7 +25,7 @@ mod view;
 use rune::{Cx, El, Icon, TextEdit, Tx};
 
 use crate::commands::CommandId;
-use crate::screens::Screen;
+use crate::screens::{Screen, host_setup};
 use crate::state::{AppState, Route};
 use crate::strings::settings as copy;
 use crate::ui::{Ui, icons};
@@ -75,6 +77,17 @@ impl Section {
             Self::Usage => &icons::GAUGE,
             Self::Repository => &icons::FOLDER,
             Self::Advanced => &icons::WRENCH,
+        }
+    }
+
+    /// Which of host setup's cards this section shows, if any.
+    #[must_use]
+    pub const fn host(self) -> Option<host_setup::Section> {
+        match self {
+            Self::Machines => Some(host_setup::Section::Machine),
+            Self::Agents => Some(host_setup::Section::Agents),
+            Self::Usage => Some(host_setup::Section::Usage),
+            Self::General | Self::Appearance | Self::Repository | Self::Advanced => None,
         }
     }
 
@@ -150,18 +163,32 @@ pub fn update(app: &mut AppState, msg: Msg) {
             let state = &mut app.screens.settings;
             state.section = section;
             state.found = None;
+            load_host(app);
         }
         Msg::Jump(section, row) => {
             let state = &mut app.screens.settings;
             state.section = section;
             state.found = row;
             state.search = TextEdit::new("");
+            load_host(app);
         }
         Msg::ClearSearch => app.screens.settings.search = TextEdit::new(""),
         Msg::General(msg) => general::update(app, msg),
         Msg::Repository(msg) => repository::update(app, msg),
         Msg::Advanced(msg) => advanced::update(app, msg),
         Msg::Appearance(msg) => appearance::update(app, msg),
+    }
+}
+
+/// Read what the open section's host setup cards show, when it has any.
+fn load_host(app: &mut AppState) {
+    let section = app.screens.settings.section;
+    if let Some(cards) = section.host() {
+        host_setup::show(app, cards);
+    }
+    // The machine's update card is under Advanced.
+    if section == Section::Advanced {
+        host_setup::daemon_update::load(app);
     }
 }
 
@@ -202,6 +229,7 @@ impl Screen for Registration {
         repository::enter(app);
         appearance::enter(app);
         machines::update(app, machines::Msg::Load);
+        load_host(app);
     }
 
     /// Save, while the section on show has changes to save.
@@ -234,6 +262,7 @@ impl Screen for Registration {
         if matches!(app.nav.current(), Route::Settings) {
             general::load(app);
             machines::update(app, machines::Msg::Load);
+            load_host(app);
         }
     }
 }

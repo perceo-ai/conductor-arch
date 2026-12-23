@@ -1101,6 +1101,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-rand"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "rune-render-core"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424"
@@ -1398,10 +1406,12 @@ dependencies = [
  "libc",
  "rune-base64",
  "rune-core",
+ "rune-deflate",
  "rune-http",
  "rune-json",
  "rune-objc",
  "rune-patch",
+ "rune-rand",
  "rune-sha",
  "rune-win32",
  "rune-zstd",

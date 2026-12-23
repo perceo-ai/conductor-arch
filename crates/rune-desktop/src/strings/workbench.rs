@@ -206,9 +206,3 @@ pub fn hidden(title: &str) -> String {
 pub fn moved(title: &str) -> String {
     format!("{title} moved.")
 }
-
-/// The body of a panel whose package has not landed.
-#[must_use]
-pub fn panel_pending(title: &str) -> String {
-    format!("{title} will show here.")
-}

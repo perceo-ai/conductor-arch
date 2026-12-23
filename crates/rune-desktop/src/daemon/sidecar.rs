@@ -48,11 +48,29 @@ pub fn run() -> ExitCode {
     ExitCode::FAILURE
 }
 
-/// Beside the app first (the bundled copy), then the login-shell `PATH`.
+/// The copy packaged with the app first, then one beside the executable,
+/// then the login-shell `PATH`.
 fn locate(login_path: &str) -> Option<PathBuf> {
-    service::resolve_archcar_binary(None)
+    std::env::current_exe()
         .ok()
+        .and_then(|exe| packaged(&exe))
+        .or_else(|| service::resolve_archcar_binary(None).ok())
         .or_else(|| on_path(login_path))
+}
+
+/// Where packaging puts the daemon and the CLI, from the folder the
+/// executable is in: `Contents/Resources/bin` in a macOS app, and
+/// `share/archductor-desktop/bin` beside `bin` in an `AppImage` or a
+/// Debian package. On Windows they sit beside the executable, which core
+/// finds on its own. `scripts/rune-package.sh` is the other end of this.
+const PACKAGED: &[&str] = &["../Resources/bin", "../share/archductor-desktop/bin"];
+
+fn packaged(exe: &std::path::Path) -> Option<PathBuf> {
+    let folder = exe.parent()?;
+    PACKAGED
+        .iter()
+        .map(|relative| folder.join(relative).join(BINARY))
+        .find(|candidate| candidate.is_file())
 }
 
 fn on_path(path: &str) -> Option<PathBuf> {
@@ -92,6 +110,28 @@ mod tests {
         assert!(!requested(["archductor-rune"]));
         assert!(!requested(["archductor-rune", "--snap", SERVE_FLAG]));
         assert!(!requested([SERVE_FLAG]));
+    }
+
+    #[test]
+    fn the_packaged_daemon_is_found_from_the_executable() {
+        let scratch = crate::testing::scratch::Scratch::new("sidecar-packaged");
+        for (exe, daemon) in [
+            ("App.app/Contents/MacOS", "App.app/Contents/Resources/bin"),
+            ("usr/bin", "usr/share/archductor-desktop/bin"),
+        ] {
+            let exe = scratch.root().join(exe);
+            let daemon = scratch.root().join(daemon);
+            std::fs::create_dir_all(&exe).unwrap();
+            std::fs::create_dir_all(&daemon).unwrap();
+            let exe = exe.join("archductor-desktop");
+            assert_eq!(packaged(&exe), None);
+            std::fs::write(daemon.join(BINARY), "").unwrap();
+            let found = packaged(&exe).expect("the packaged daemon");
+            assert_eq!(
+                found.canonicalize().unwrap(),
+                daemon.join(BINARY).canonicalize().unwrap()
+            );
+        }
     }
 
     #[test]

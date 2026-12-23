@@ -246,7 +246,7 @@ impl Transport for FakeDaemon {
 
     fn label(&self) -> String {
         match self.identity() {
-            DaemonId::Local => crate::strings::connection::THIS_MACHINE.to_owned(),
+            DaemonId::Local => crate::strings::connection::THIS_COMPUTER.to_owned(),
             DaemonId::Saved(id) => self.saved_label(&id).unwrap_or_else(|| {
                 let inner = self.lock();
                 let saved = inner.machines.iter().find(|machine| machine.id == id);

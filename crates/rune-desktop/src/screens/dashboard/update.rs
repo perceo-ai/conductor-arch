@@ -4,10 +4,10 @@ use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use archductor_core::background_tasks::BackgroundTask;
 use rune::Tx;
 
-use super::seams::{self, Dialog};
 use crate::daemon::DaemonError;
 use crate::domain::BackgroundTaskFacts;
 use crate::expect_response;
+use crate::screens::dialogs::{self, Dialog};
 use crate::state::{AppState, Load, Route};
 use crate::strings::dashboard as copy;
 use crate::ui::overlay;
@@ -33,8 +33,12 @@ pub enum Msg {
     AskCancel { task: i64, opener: String },
     Cancel(i64),
     Cancelled(i64, Result<Box<BackgroundTask>, DaemonError>),
-    /// Open a dialog another package owns.
-    Open(Dialog),
+    /// Open a repository or workspace dialog. `opener` is the key of the
+    /// button pressed, which gets focus back.
+    Open {
+        dialog: Dialog,
+        opener: &'static str,
+    },
 }
 
 pub fn update(app: &mut AppState, msg: Msg) {
@@ -76,7 +80,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
             // It may have finished on its own meanwhile: show where it stands.
             load_tasks(app);
         }
-        Msg::Open(dialog) => seams::open(app, &dialog),
+        Msg::Open { dialog, opener } => dialogs::open(app, dialog, Some(opener)),
     }
 }
 

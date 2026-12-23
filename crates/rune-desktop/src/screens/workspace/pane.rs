@@ -1,6 +1,6 @@
 //! One pane: a bar naming the workspace, and the workbench under it.
 
-use rune::{Cx, El, Tx, col, icon, row};
+use rune::{Cx, El, Key, KeyEvent, Tx, col, icon, row};
 use rune_kit::{Menu, MenuItem};
 
 use super::model::Pane;
@@ -52,6 +52,21 @@ pub fn view(
     // A press anywhere that is not a control, or keyboard focus arriving
     // inside, gives the pane the focus. Workbench content that handles its
     // own presses sends `Msg::FocusPane` itself.
+    // Escape ends layout editing from the pane's bar too: "Edit layout"
+    // leaves the keyboard on the layout button up there. A drag in progress
+    // takes Escape itself, to cancel only the drag.
+    let body = if pane.focused {
+        body.on_key(|app: &mut AppState, event: &KeyEvent, _: &mut Tx| {
+            let workbench = &app.screens.workspace.workbench;
+            if event.key != Key::Escape || !workbench.editing() || workbench.drag.is_some() {
+                return false;
+            }
+            workbench::update(app, workbench::Msg::Edit(false));
+            true
+        })
+    } else {
+        body
+    };
     body.role("region")
         .label(copy::pane_label(&title, pane.split && pane.focused))
         .on_background_press(send(Msg::FocusPane(index)))
@@ -60,7 +75,7 @@ pub fn view(
                 update(app, Msg::FocusPane(index));
             }
         })
-        .key(format!("pane-{}", pane.facts.id.0))
+        .key(super::pane_key(pane.facts.id))
 }
 
 fn bar(app: &AppState, ui: &mut Ui, pane: &Pane<'_>, title: &str, direction: SplitDirection) -> El {
@@ -117,7 +132,7 @@ fn bar(app: &AppState, ui: &mut Ui, pane: &Pane<'_>, title: &str, direction: Spl
 
 /// Where the workspace can be opened. Absent when there is nowhere.
 fn open_menu(app: &AppState, ui: &mut Ui, pane: &Pane<'_>, title: &str) -> Option<El> {
-    let actions = open_in::actions(pane);
+    let actions = open_in::actions(app, pane);
     if actions.is_empty() {
         return None;
     }
@@ -129,9 +144,15 @@ fn open_menu(app: &AppState, ui: &mut Ui, pane: &Pane<'_>, title: &str) -> Optio
             .label(copy::open_label(title))
             .trigger(trigger),
         |menu, action| {
-            let label = open_in::label(&action);
             let key = format!("pane-open-{}-{}", id.0, open_in::key(&action));
-            menu.item(MenuItem::new(label).key(key).on_select_tx(
+            let item = MenuItem::new(open_in::label(&action)).key(key);
+            // Listed, turned off and explained, rather than failing when
+            // chosen.
+            let item = match open_in::unavailable(&action) {
+                Some(reason) => item.aria_disabled(true).help(reason),
+                None => item,
+            };
+            menu.item(item.on_select_tx(
                 move |app: &mut AppState, tx: &mut Tx| {
                     update(app, Msg::CloseMenu);
                     open_in::perform(&action, app, tx);

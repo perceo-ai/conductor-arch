@@ -8,6 +8,7 @@ use rune::{Key, Mods};
 use super::model::{Badge, board};
 use crate::daemon::fake::{FakeDaemon, FakeInventory};
 use crate::domain::{Stage, WorkspaceFacts};
+use crate::screens::dialogs::{self, Dialog};
 use crate::strings::{dashboard as copy, workspaces};
 use crate::testing::{Harness, fixtures};
 use crate::ui::overlay::CONTEXT_MENU_KEY;
@@ -179,7 +180,12 @@ fn an_empty_daemon_offers_the_way_to_start() {
     }
     let mut harness = dashboard(FakeDaemon::with_inventory(FakeInventory::default()), true);
     harness.click("dashboard-add-repository");
-    assert_eq!(harness.state().overlays.toasts.len(), 1);
+    assert!(harness.state().overlays.is_open(Dialog::AddRepository.key()));
+    assert!(harness.has("add-repository-path"), "the dialog's own field");
+    // Closing it puts the keyboard back on the button that opened it.
+    harness.press(Key::Escape, Mods::NONE);
+    assert_eq!(dialogs::on_show(harness.state()), None);
+    assert_eq!(harness.focused().as_deref(), Some("dashboard-add-repository"));
 }
 
 #[test]
@@ -244,8 +250,20 @@ fn a_repository_tab_narrows_the_board_and_offers_a_new_workspace() {
     assert!(!harness.has("dashboard-card-payments-retry"));
     assert!(harness.has("dashboard-new-workspace"));
     assert!(harness.has_text(copy::NO_TASKS), "a repository shows its strip");
+    // Both buttons open their dialog for the repository on show.
     harness.click("background-task-new");
-    assert_eq!(harness.state().overlays.toasts.len(), 1);
+    let task = Dialog::BackgroundTask {
+        repository: "storefront".into(),
+    };
+    assert_eq!(dialogs::on_show(harness.state()), Some(task));
+    harness.press(Key::Escape, Mods::NONE);
+    harness.click("dashboard-new-workspace");
+    let workspace = Dialog::NewWorkspace {
+        repository: "storefront".into(),
+    };
+    assert_eq!(dialogs::on_show(harness.state()), Some(workspace));
+    harness.press(Key::Escape, Mods::NONE);
+    assert_eq!(dialogs::on_show(harness.state()), None);
 
     // A repository that goes away takes its tab with it.
     harness
@@ -313,4 +331,29 @@ fn archived(harness: &Harness, name: &str) -> bool {
                 if workspace == name
         )
     })
+}
+
+#[test]
+fn a_card_offers_everything_its_sidebar_row_does() {
+    let mut harness = dashboard(daemon_with_tasks(Vec::new()), true);
+    harness.click("dashboard-menu-payments-retry-trigger");
+    for item in [
+        "open",
+        "split-right",
+        "split-down",
+        "pin",
+        "rename",
+        "duplicate",
+        "archive",
+        "delete",
+        "more",
+    ] {
+        let key = format!("dashboard-menu-payments-retry-{item}");
+        assert!(harness.has(&key), "no {item} in {:?}", harness.keys());
+    }
+    harness.click("dashboard-menu-payments-retry-more");
+    let actions = Dialog::WorkspaceActions {
+        workspace: "payments-retry".to_owned(),
+    };
+    assert_eq!(dialogs::on_show(harness.state()), Some(actions));
 }

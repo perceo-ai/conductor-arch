@@ -14,10 +14,13 @@
 mod actions;
 pub mod keymap;
 pub mod menu;
+#[cfg(test)]
+mod parity;
 mod run;
 mod table;
 #[cfg(test)]
 mod tests;
+mod workspace;
 
 pub use run::{
     Confirmation, attach, available, cancel_confirmation, confirm, confirmation, invoke,
@@ -104,6 +107,8 @@ command_ids! {
     ShowProcesses => "view-show-processes",
     ShowTimeline => "view-show-timeline",
     ShowContext => "view-show-context",
+    SwitchTheme => "view-switch-theme",
+    NextAccent => "view-next-accent",
     FocusWorkspace => "view-focus-workspace",
 
     AddRepository => "repository-add",

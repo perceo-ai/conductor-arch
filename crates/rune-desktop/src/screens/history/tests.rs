@@ -243,3 +243,26 @@ fn an_empty_daemon_says_there_is_nothing_yet() {
     harness.snapshot("history-empty-dark");
     harness.assert_accessible();
 }
+
+#[test]
+fn a_row_menu_duplicates_and_opens_beside_like_the_sidebar_does() {
+    let daemon = fixture_daemon();
+    daemon.respond(|request| match request {
+        ArchcarRequest::DuplicateWorkspace { .. } => Some(ArchcarResponse::Ack),
+        _ => None,
+    });
+    let mut harness = history(daemon, true);
+    harness.click("history-menu-old-experiment-trigger");
+    assert!(harness.has("history-menu-old-experiment-more"));
+    harness.click("history-menu-old-experiment-duplicate");
+    assert!(harness.has("prompt-input"), "duplicating asks for a name");
+    harness.click("prompt-confirm");
+    assert!(harness.daemon.requests().iter().any(|request| matches!(
+        request,
+        ArchcarRequest::DuplicateWorkspace { workspace, .. } if workspace == "old-experiment"
+    )));
+
+    harness.click("history-menu-old-experiment-trigger");
+    harness.click("history-menu-old-experiment-split-right");
+    assert_eq!(harness.state().nav.workspace(), Some("old-experiment"));
+}
