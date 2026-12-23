@@ -2,6 +2,8 @@
 
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
 
+use crate::daemon::DaemonId;
+use crate::domain::WorkspaceId;
 use crate::state::{Connection, Load, Route};
 use crate::strings::sidebar as copy;
 use crate::testing::{FakeDaemon, Harness, fixtures};
@@ -151,6 +153,7 @@ fn folding_a_section_hides_its_rows_and_is_remembered() {
         harness
             .state()
             .prefs
+            .view(&DaemonId::Local)
             .collapsed_sections
             .contains("repository-conductor")
     );
@@ -216,8 +219,10 @@ fn a_rename_is_followed_everywhere() {
         harness
             .state()
             .prefs
+            .view(&DaemonId::Local)
             .pinned_workspaces
-            .contains("daemon-journal")
+            .contains(&WorkspaceId(3)),
+        "the pin is on the workspace, whatever it is called"
     );
     assert!(
         harness

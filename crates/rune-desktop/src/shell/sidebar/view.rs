@@ -18,13 +18,14 @@ use crate::update::{Msg, send, update};
 const ARCHDUCTORS_KEY: &str = "archductors";
 
 pub fn view(app: &AppState, ui: &Ui) -> El {
+    let remembered = app.prefs.view(&app.daemon.identity());
     let model = SidebarModel::build(SidebarInput {
         inventory: &app.inventory,
         route: app.nav.current(),
         filter: &app.shell.filter.text,
-        pinned: &app.prefs.pinned_workspaces,
+        pinned: &remembered.pinned_workspaces,
     });
-    let collapsed = &app.prefs.collapsed_sections;
+    let collapsed = &remembered.collapsed_sections;
     let route = app.nav.current();
     let sidebar = Sidebar::new()
         .label(copy::LABEL)

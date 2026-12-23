@@ -8,9 +8,11 @@ pub mod changes;
 pub mod commits;
 pub mod fuzzy;
 pub mod git_state;
+pub mod ids;
 pub mod patch;
 pub mod text;
 pub mod workspace;
 
 pub use git_state::{GitState, GitStateKind, Tone};
+pub use ids::{ChatId, LayoutPresetId, WorkspaceId};
 pub use workspace::{Activity, Lifecycle, WorkspaceFacts};
