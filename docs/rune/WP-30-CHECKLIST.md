@@ -107,7 +107,7 @@ Packages WP-04, WP-06, WP-20 to WP-22. 13 rows.
 | 1.3.03 | Workspace row | WP-06 | todo | | |
 | 1.3.04 | Peeks | WP-06 | todo | | |
 | 1.3.05 | Client switcher | WP-06 | todo | | |
-| 1.3.10 | Command palette | WP-04 | pass | `src/shell/palette/tests.rs::either_shortcut_opens_it_and_the_same_shortcut_closes_it`<br>`src/shell/palette/tests.rs::typing_filters_and_enter_runs_the_command`<br>`src/shell/palette/tests.rs::arrows_move_the_highlight_and_typing_puts_it_back_on_the_best_match`<br>`src/shell/palette/tests.rs::lists_workspaces_and_archductors_but_never_archived_ones`<br>`src/shell/palette/tests.rs::offers_only_what_can_run_now`<br>`src/shell/palette/tests.rs::what_was_run_is_listed_first_next_time`<br>`src/shell/palette/tests.rs::is_a_dialog_with_a_combobox_that_announces_the_active_option`<br>`src/shell/palette/tests.rs::a_file_of_the_workspace_on_screen_is_found_and_opens_in_its_file_tab`<br>`src/shell/palette/tests.rs::files_are_not_offered_away_from_a_workspace`<br>`src/shell/palette/tests.rs::new_archductor_is_a_command_that_opens_its_dialog` | Archived workspaces are left out and recent commands lead (PARITY.md WP-04 cleanup). "Switch theme" and "Cycle accent" are not palette entries; Appearance settings change them |
+| 1.3.10 | Command palette | WP-04 | todo | | |
 | 1.3.11 | Shortcuts | WP-04 | todo | | |
 | 1.3.13 | Dialogs | WP-20 | todo | | |
 | 1.6.01 | Dashboard | WP-21 | todo | | |
