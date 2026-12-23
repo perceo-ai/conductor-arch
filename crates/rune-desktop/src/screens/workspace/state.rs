@@ -89,8 +89,9 @@ pub struct State {
     /// top of them, unless they have gone somewhere else since.
     pub waiting: Vec<(Msg, Route)>,
     /// The workspace the app went to on its own when it put the panes back,
-    /// by name. Not somewhere the person chose to go.
-    pub reopened: Option<String>,
+    /// before the daemon had said which daemon it is. Not somewhere the
+    /// person chose to go. Cleared once the daemon has named itself.
+    pub reopened: Option<WorkspaceId>,
     /// Chats of the workspaces in panes, by workspace.
     pub chats: BTreeMap<WorkspaceId, Chats>,
     /// The chat tabs: closed chats, new-chat context, tab marks (WP-12).

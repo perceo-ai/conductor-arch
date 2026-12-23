@@ -331,6 +331,9 @@ fn apply_repositories(
             screens::on_inventory(state);
         }
     }
+    // Whatever was reopened has now been checked against the daemon that
+    // answers. From here on it is simply where the person is.
+    state.screens.workspace.reopened = None;
     read_again_if_asked(state, List::Repositories);
 }
 

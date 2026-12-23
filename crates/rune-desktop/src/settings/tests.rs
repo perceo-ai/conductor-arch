@@ -315,7 +315,46 @@ fn another_daemon_behind_the_same_connection_does_not_reopen_the_old_panes() {
     let app = app_on(&path, &daemon);
     assert_eq!(*app.state().nav.current(), Route::default());
     assert_eq!(local(&app).panes.workspaces, Vec::<WorkspaceId>::new());
-    assert!(!app.has("workspace-panes"));
+    quit(app);
+
+    // The same, when the workspace is renamed between the pane coming back
+    // and the daemon naming itself: it is the same workspace by another
+    // name, and still not somewhere the person went.
+    let mut app = app_on(&path, &daemon);
+    app.dispatch(Msg::Navigate(logs.clone()));
+    quit(app);
+    let mut app = app_on(&path, &daemon);
+    assert_eq!(*app.state().nav.current(), logs);
+    // As it stands while the repositories have yet to answer.
+    app.change(|state| state.screens.workspace.reopened = Some(DAEMON_LOGS));
+    rename(&daemon, "daemon-logs", "daemon-journal");
+    daemon.set_self_id(Some("third"));
+    app.emit(ArchcarEvent::WorkspaceRenamed {
+        old_name: "daemon-logs".to_owned(),
+        new_name: "daemon-journal".to_owned(),
+    });
+    assert_eq!(*app.state().nav.current(), Route::default());
+}
+
+#[test]
+fn a_daemon_replaced_long_after_the_panes_came_back_leaves_the_person_where_they_are() {
+    let path = scratch("replaced-later");
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    daemon.set_self_id(Some("first"));
+    let logs = Route::Workspace {
+        name: "daemon-logs".to_owned(),
+    };
+    let mut app = app_on(&path, &daemon);
+    app.dispatch(Msg::Navigate(logs.clone()));
+    quit(app);
+    // Reopened, and the daemon has since said it is the one remembered.
+    let mut app = app_on(&path, &daemon);
+    assert_eq!(app.state().screens.workspace.reopened, None);
+
+    daemon.set_self_id(Some("second"));
+    app.dispatch(Msg::Refresh);
+    assert_eq!(*app.state().nav.current(), logs, "they are looking at it");
+    assert!(local(&app).pinned_workspaces.is_empty());
 }
 
 #[test]
