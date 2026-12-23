@@ -122,6 +122,16 @@ writing the layout yourself. One rule ties it to the route:
   follows the focus without adding history, so Back never just hops panes.
 - Closing the last pane replaces the route with the dashboard.
 
+**Chats.** Which chat a pane is on is `prefs.view(&daemon_id).last_chats`,
+read with `chats::selected`. Everything that changes it goes through
+`screens::workspace::chat_tabs::Msg`: `New { workspace, agent }` opens a chat
+(pass `agent: Some(key)` to pick the agent, as the composer does when a person
+picks a model of another agent), `Select`, `Close`. What a person attached on
+a new chat's first screen leaves with the next message: the sender calls
+`chat_tabs::context::take(app, chat)`, puts `domain::chat::context::preamble`
+in front of what the agent gets and `markers` after what the reader sees, and
+calls `restore` if the send fails.
+
 Panes are restored once per machine, on the first *current* inventory read
 (`Screen::on_inventory`), never from cached lists: a workspace that no longer
 exists is dropped, and anything that tries to open a workspace before then is
@@ -132,10 +142,9 @@ the affected routes for you.
 
 ## Adding a screen
 
-Every route already has a screen folder holding a placeholder. To build one:
+Every route has a screen folder. To add one:
 
-1. Open `src/screens/<name>/mod.rs`. Replace the `placeholder_screen!` call
-   with your registration:
+1. Create `src/screens/<name>/mod.rs` with your registration:
 
    ```rust
    mod state;

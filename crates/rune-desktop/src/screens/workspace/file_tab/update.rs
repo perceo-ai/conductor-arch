@@ -75,6 +75,8 @@ pub enum Msg {
 pub fn update(app: &mut AppState, msg: Msg) {
     match msg {
         Msg::Open { workspace, path } => {
+            // WP-12: a file opened again comes back in front of the chat.
+            super::super::chat_tabs::file_opened(app, &workspace);
             let tab = app.screens.workspace.file_tab.tab_mut(&workspace);
             if tab.open.as_ref().is_some_and(|file| file.path == path) {
                 return;

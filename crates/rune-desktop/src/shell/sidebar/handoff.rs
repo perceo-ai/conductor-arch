@@ -6,10 +6,14 @@
 //! Replace one arm at a time: when a package lands, its arm calls into it
 //! and the stand-in toast goes away with the last one.
 
+use crate::screens::archductor;
 use crate::state::AppState;
 use crate::strings::sidebar_menus as copy;
 use crate::ui::overlay;
 use crate::ui::toast::Toast;
+
+/// The sidebar button that opens the new-Archductor dialog.
+const NEW_ARCHDUCTOR_KEY: &str = "new-archductor";
 
 /// Where a split puts the workspace it opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,8 +49,23 @@ pub enum Handoff {
 pub struct Requested(pub Option<Handoff>);
 
 pub fn open(app: &mut AppState, handoff: Handoff) {
-    app.shell.sidebar_state.requested = Requested(Some(handoff));
-    overlay::toast(app, Toast::info(copy::NOT_REBUILT));
+    app.shell.sidebar_state.requested = Requested(Some(handoff.clone()));
+    match handoff {
+        Handoff::NewArchductor => archductor::update(
+            app,
+            archductor::Msg::OpenCreate {
+                opener: Some(NEW_ARCHDUCTOR_KEY.to_owned()),
+            },
+        ),
+        Handoff::EditTargets { archductor: id } => archductor::update(
+            app,
+            archductor::Msg::OpenWatch {
+                archductor: id,
+                opener: Some(super::ask::archductor_key(id)),
+            },
+        ),
+        _ => overlay::toast(app, Toast::info(copy::NOT_REBUILT)),
+    }
 }
 
 /// A handler that asks for `handoff`.

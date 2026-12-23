@@ -8,6 +8,7 @@ use std::ops::Range;
 use rune::{El, GrowthSpec, ScrollPos, ScrollSpec, Tx, col};
 use rune_kit::{Button, ButtonVariant};
 
+use super::super::chat_tabs::fork;
 use super::state::Chat;
 use super::{estimate, find, frame, keys, loader, prompts, rows};
 use crate::state::AppState;
@@ -93,14 +94,17 @@ fn rows(theme: &Theme, chat: &Chat) -> El {
                     return rune::el();
                 };
                 let previous = index.checked_sub(1).and_then(|above| chat.row(above));
-                let row = rows::view(&theme, this, previous, chat.session.as_ref());
-                if chat.find.is_current(&this.id) {
-                    find::mark(&theme, row)
+                let drawn = rows::view(&theme, this, previous, chat.session.as_ref());
+                // WP-13: the match find in chat is on, or the one it left.
+                let drawn = if chat.find.is_current(&this.id) {
+                    find::mark(&theme, drawn)
                 } else if chat.find.is_landing(&this.id) {
-                    find::landing(row)
+                    find::landing(drawn)
                 } else {
-                    row
-                }
+                    drawn
+                };
+                // WP-12: the fork actions under the answer that ends a turn.
+                fork::attach(&theme, chat, index, drawn)
             },
         )
         .virtual_rows_version(chat.keys_version)

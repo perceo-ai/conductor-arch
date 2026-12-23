@@ -6,12 +6,11 @@
 
 use archductor_core::archcar::protocol::{ArchcarChatThread, ArchcarRequest, ArchcarResponse};
 
-use archductor_core::session_kind::SessionKind;
-
+use super::chat_tabs;
 use super::state::{ChatSummary, Chats};
 use super::update::layout;
 use crate::daemon::DaemonError;
-use crate::domain::chat::Effort;
+use crate::domain::chat::ThreadFacts;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::expect_response;
 use crate::state::{AppState, Load};
@@ -42,6 +41,31 @@ pub fn reload(app: &mut AppState) {
     }
 }
 
+/// Read one workspace's chats again.
+pub fn refresh(app: &mut AppState, workspace: WorkspaceId) {
+    if app.screens.workspace.chats.contains_key(&workspace) {
+        read(app, workspace);
+    }
+}
+
+/// Take in a chat the daemon just opened, or reopened, ahead of the next
+/// read.
+pub fn add(app: &mut AppState, workspace: WorkspaceId, chat: ChatSummary) {
+    let Some(chats) = app.screens.workspace.chats.get_mut(&workspace) else {
+        return;
+    };
+    if chats.threads.iter().all(|thread| thread.id != chat.id) {
+        chats.threads.push(chat);
+    }
+}
+
+/// Drop a chat the daemon just closed, ahead of the next read.
+pub fn remove(app: &mut AppState, workspace: WorkspaceId, chat: ChatId) {
+    if let Some(chats) = app.screens.workspace.chats.get_mut(&workspace) {
+        chats.threads.retain(|thread| thread.id != chat);
+    }
+}
+
 fn read(app: &mut AppState, workspace: WorkspaceId) {
     let mut listed = app.inventory.workspaces().iter();
     let Some(name) = listed.find_map(|facts| (facts.id == workspace).then(|| facts.name.clone()))
@@ -58,6 +82,19 @@ fn read(app: &mut AppState, workspace: WorkspaceId) {
         });
         loaded(app, workspace, asked, threads);
     });
+}
+
+/// One chat as the daemon lists it, as the app keeps it.
+#[must_use]
+pub fn summary(thread: ThreadFacts) -> ChatSummary {
+    ChatSummary {
+        id: ChatId(thread.id),
+        title: thread.title,
+        agent: thread.agent,
+        model: thread.model,
+        effort: thread.effort,
+        fast: thread.fast,
+    }
 }
 
 fn loaded(
@@ -79,19 +116,17 @@ fn loaded(
         Err(DaemonError::Superseded) => {}
         Err(error) => chats.load = Load::Failed(error.to_string()),
         Ok(threads) => {
+            // The one place the list is narrowed to what a chat pane
+            // shows: open, and run by an agent rather than a terminal.
             chats.threads = threads
                 .into_iter()
-                .map(|thread| ChatSummary {
-                    id: ChatId(thread.id),
-                    title: thread.title,
-                    agent: SessionKind::new(&thread.provider),
-                    model: thread.model,
-                    effort: thread.effort_mode.as_deref().and_then(Effort::from_wire),
-                    fast: thread.fast_mode,
-                })
+                .map(ThreadFacts::from)
+                .filter(ThreadFacts::is_chat)
+                .map(summary)
                 .collect();
             chats.load = Load::Ready;
             forget_closed_chat(app, workspace);
+            chat_tabs::on_listed(app, workspace);
         }
     }
 }
@@ -157,6 +192,15 @@ pub fn focused(app: &AppState) -> Option<i64> {
     selected(app, chats, *workspace).map(|chat| chat.id.0)
 }
 
+/// Every chat drawn this frame: those of the panes, and the chat of the
+/// Archductor page, which belongs to no pane.
+#[must_use]
+pub fn drawn(app: &AppState) -> Vec<i64> {
+    let mut drawn = on_screen(app);
+    drawn.extend(crate::screens::archductor::chat_on_screen(app));
+    drawn
+}
+
 /// Follow a chat's new title ahead of the next read.
 pub fn renamed(app: &mut AppState, chat: ChatId, title: &str) {
     for chats in app.screens.workspace.chats.values_mut() {
@@ -171,6 +215,7 @@ pub fn renamed(app: &mut AppState, chat: ChatId, title: &str) {
 /// The daemon accepted a change to how `chat` runs: show it ahead of the
 /// next read.
 pub fn changed(app: &mut AppState, chat: ChatId, change: impl Fn(&mut ChatSummary)) {
+    crate::screens::archductor::chat_changed(app, chat, &change);
     for chats in app.screens.workspace.chats.values_mut() {
         for thread in &mut chats.threads {
             if thread.id == chat {

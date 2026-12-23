@@ -177,6 +177,34 @@ pub fn turn_ends(rows: &[Row], idle: bool, leading_user_turn: bool) -> Vec<usize
     ends
 }
 
+/// Whether the row at `index` ends a finished turn: [`turn_ends`] asked of
+/// one row. It looks only as far as the turn reaches, so a list can ask it
+/// of each row it draws without walking the whole chat.
+#[must_use]
+pub fn ends_turn(rows: &[Row], index: usize, idle: bool, leading_user_turn: bool) -> bool {
+    let is_answer = |row: &Row| {
+        row.kind == RowKind::Assistant
+            && row.stream == StreamState::Complete
+            && row.timeline_seq.is_some()
+    };
+    if !rows.get(index).is_some_and(is_answer) {
+        return false;
+    }
+    let mut before = rows.iter().take(index).rev();
+    if !leading_user_turn && !before.any(|row| row.kind == RowKind::User) {
+        return false;
+    }
+    for later in rows.iter().skip(index + 1) {
+        if later.kind == RowKind::User {
+            return true;
+        }
+        if is_answer(later) {
+            return false;
+        }
+    }
+    idle
+}
+
 #[cfg(test)]
 #[path = "timeline_tests.rs"]
 pub(crate) mod tests;
