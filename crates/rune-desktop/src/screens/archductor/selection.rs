@@ -212,6 +212,6 @@ mod tests {
                 ArchductorTargetSpec::Chat { thread_id: 9 },
             ]
         );
-        assert!(Selection::default().specs().is_empty());
+        assert_eq!(Selection::default().specs(), []);
     }
 }
