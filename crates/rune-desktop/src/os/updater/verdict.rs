@@ -10,9 +10,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use rune_update::feed::ChannelSwitch;
 use rune_update::feed::{CheckCtx, Feed, FeedOutcome, VersionPolicy};
+use rune_update::machine::Target;
 use rune_update::model::{UpdateError, UpdateErrorKind};
-use rune_update::platform::{Platform, StageStep};
+use rune_update::platform::{LastApplyFailure, Platform, Report, StageStep};
 use rune_update::store::UpdateStore;
 use rune_update::{SignatureVerifier, VerificationKey};
 
@@ -41,6 +43,10 @@ pub struct Evidence {
     /// The feed's own reading of the release list failed in a way that
     /// means "do not trust this", not "try again".
     feed_refused: AtomicBool,
+    /// The last step of the download the backend said it had reached. The
+    /// updater's own progress is only sampled, and a check that fails in a
+    /// moment is over before the next sample.
+    last_step: Mutex<Option<StageStep>>,
     /// The updater's backend, once it exists, to ask whether a failed
     /// download was refused outright.
     platform: Mutex<Option<Arc<dyn Platform>>>,
@@ -52,6 +58,21 @@ impl Evidence {
         self.signature_refused.store(false, Ordering::Release);
         self.sequence_behind.store(false, Ordering::Release);
         self.feed_refused.store(false, Ordering::Release);
+        self.note_step(None);
+    }
+
+    fn note_step(&self, step: Option<StageStep>) {
+        *self
+            .last_step
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = step;
+    }
+
+    fn last_step(&self) -> Option<StageStep> {
+        *self
+            .last_step
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn attach(&self, platform: Arc<dyn Platform>) {
@@ -69,11 +90,13 @@ impl Evidence {
     }
 
     /// Everything [`classify`] needs, read at the moment of failure.
+    /// `sampled` is the last step the updater's progress showed; the step
+    /// the backend itself reported wins when there is one.
     #[must_use]
-    pub fn observed(&self, phase: Phase, step: Option<StageStep>) -> Observed {
+    pub fn observed(&self, phase: Phase, sampled: Option<StageStep>) -> Observed {
         Observed {
             phase,
-            step,
+            step: self.last_step().or(sampled),
             signature_refused: self.signature_refused.load(Ordering::Acquire),
             sequence_behind: self.sequence_behind.load(Ordering::Acquire),
             feed_refused: self.feed_refused.load(Ordering::Acquire),
@@ -120,6 +143,133 @@ pub fn classify(seen: Observed) -> FailureKind {
         },
         Phase::Stage => FailureKind::DownloadFailed,
         Phase::Install => FailureKind::InstallFailed,
+    }
+}
+
+/// The backend, with a note taken of each step of a download as it is
+/// reached. Everything else goes straight through.
+pub struct WatchedPlatform {
+    pub inner: Arc<dyn Platform>,
+    pub evidence: Arc<Evidence>,
+}
+
+impl Platform for WatchedPlatform {
+    fn version(&self) -> &str {
+        self.inner.version()
+    }
+
+    fn check(&self) -> Result<Option<Target>, String> {
+        self.inner.check()
+    }
+
+    fn stage(&self, report: Report<'_>) -> Result<(), String> {
+        self.evidence.note_step(None);
+        self.inner.stage(&|step, done, total| {
+            self.evidence.note_step(Some(step));
+            report(step, done, total);
+        })
+    }
+
+    fn install(&self) -> Result<(), String> {
+        self.inner.install()
+    }
+
+    fn install_with_click_epoch_us(&self, click_epoch_us: Option<u64>) -> Result<(), String> {
+        self.inner.install_with_click_epoch_us(click_epoch_us)
+    }
+
+    fn relaunches(&self) -> bool {
+        self.inner.relaunches()
+    }
+
+    fn supports_install_on_quit(&self) -> bool {
+        self.inner.supports_install_on_quit()
+    }
+
+    fn installs_on_quit(&self) -> bool {
+        self.inner.installs_on_quit()
+    }
+
+    fn install_on_quit(&self) {
+        self.inner.install_on_quit();
+    }
+
+    fn auto_install(&self) -> bool {
+        self.inner.auto_install()
+    }
+
+    fn external(&self) -> bool {
+        self.inner.external()
+    }
+
+    fn external_install(&self, url: &str) -> Result<(), String> {
+        self.inner.external_install(url)
+    }
+
+    fn external_install_system(&self, url: &str) -> Result<(), String> {
+        self.inner.external_install_system(url)
+    }
+
+    fn fallback_download_url(&self) -> Option<String> {
+        self.inner.fallback_download_url()
+    }
+
+    fn has_staged(&self) -> bool {
+        self.inner.has_staged()
+    }
+
+    fn take_last_error(&self) -> Option<String> {
+        self.inner.take_last_error()
+    }
+
+    fn peek_last_apply_failure(&self) -> Option<LastApplyFailure> {
+        self.inner.peek_last_apply_failure()
+    }
+
+    fn clear_last_apply_failure(&self) {
+        self.inner.clear_last_apply_failure();
+    }
+
+    fn take_last_apply_failure(&self) -> Option<LastApplyFailure> {
+        self.inner.take_last_apply_failure()
+    }
+
+    fn pending_version_digest(&self) -> Option<(String, Option<String>)> {
+        self.inner.pending_version_digest()
+    }
+
+    fn staged_digest(&self) -> Option<String> {
+        self.inner.staged_digest()
+    }
+
+    fn is_install_intact(&self) -> bool {
+        self.inner.is_install_intact()
+    }
+
+    fn stage_allows_external_fallback(&self) -> bool {
+        self.inner.stage_allows_external_fallback()
+    }
+
+    fn cancel_in_flight(&self) {
+        self.inner.cancel_in_flight();
+    }
+
+    fn resolve_feed_channel(
+        &self,
+        channel: &str,
+        switch: ChannelSwitch,
+        feed: Option<&Arc<dyn Feed>>,
+    ) -> Option<Result<Arc<dyn Feed>, String>> {
+        self.inner.resolve_feed_channel(channel, switch, feed)
+    }
+
+    fn set_feed_channel(
+        &self,
+        channel: &str,
+        switch: ChannelSwitch,
+        feed: Option<Arc<dyn Feed>>,
+    ) -> Result<(), String> {
+        self.inner.set_feed_channel(channel, switch, feed)
     }
 }
 
@@ -246,10 +396,63 @@ impl Feed for WatchedFeed {
 
 #[cfg(test)]
 mod tests {
-    use rune_update::platform::StageStep;
+    use std::sync::Arc;
 
-    use super::{Observed, Phase, classify};
+    use rune_update::machine::Target;
+    use rune_update::platform::{Platform, Report, StageStep};
+
+    use super::{Evidence, Observed, Phase, WatchedPlatform, classify};
     use crate::domain::updates::FailureKind;
+
+    /// A backend that downloads, unpacks, then refuses the app inside.
+    struct RefusesTheApp;
+
+    impl Platform for RefusesTheApp {
+        fn version(&self) -> &'static str {
+            "0.0.1"
+        }
+
+        fn check(&self) -> Result<Option<Target>, String> {
+            Ok(None)
+        }
+
+        fn stage(&self, report: Report<'_>) -> Result<(), String> {
+            report(StageStep::Downloading { delta: false }, 1, 1);
+            report(StageStep::Unpacking, 0, 0);
+            report(StageStep::Verifying, 0, 0);
+            Err("the app inside is signed by someone else".to_owned())
+        }
+
+        fn install(&self) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn stage_allows_external_fallback(&self) -> bool {
+            false
+        }
+    }
+
+    /// The updater's progress is sampled, so a check that fails at once is
+    /// over while the last sample still says "downloading". The step the
+    /// backend reported is what counts: found on macOS CI, where an app
+    /// from another developer was called damaged.
+    #[test]
+    fn a_refusal_right_after_unpacking_is_judged_by_the_step_the_backend_reached() {
+        let evidence = Arc::new(Evidence::default());
+        let inner: Arc<dyn Platform> = Arc::new(RefusesTheApp);
+        evidence.attach(Arc::clone(&inner));
+        let watched = WatchedPlatform {
+            inner,
+            evidence: Arc::clone(&evidence),
+        };
+
+        assert!(watched.stage(&|_, _, _| {}).is_err());
+
+        let stale = Some(StageStep::Downloading { delta: false });
+        let seen = evidence.observed(Phase::Stage, stale);
+        assert_eq!(seen.step, Some(StageStep::Verifying));
+        assert_eq!(classify(seen), FailureKind::NotTrusted);
+    }
 
     fn during(phase: Phase) -> Observed {
         Observed {

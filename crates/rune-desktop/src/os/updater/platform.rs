@@ -25,7 +25,7 @@ use rune_update::transport::UreqTransport;
 use rune_update::trust::{MacTeamPolicy, SignatureMode, TrustPolicy};
 
 use super::identity;
-use super::verdict::{Evidence, WatchedFeed, WatchedVerifier};
+use super::verdict::{Evidence, WatchedFeed, WatchedPlatform, WatchedVerifier};
 
 /// The file the updater keeps what it has seen in, inside its folder.
 const STORE_FILE: &str = "updater-store.json";
@@ -145,7 +145,10 @@ pub fn make(
     let engine = engine(config, evidence)?;
     let platform = backend(&exe, config, engine, hooks)?;
     evidence.attach(Arc::clone(&platform));
-    Some(platform)
+    Some(Arc::new(WatchedPlatform {
+        inner: platform,
+        evidence: Arc::clone(evidence),
+    }))
 }
 
 #[cfg(target_os = "macos")]
