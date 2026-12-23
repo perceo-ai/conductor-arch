@@ -232,7 +232,9 @@ pub fn on_inventory(app: &mut AppState) {
     } else if closed {
         follow_focus(app);
     }
-    chats::sync(app);
+    // Every fresh read of the inventory (a daemon event, a reconnect, the
+    // window coming back) is also when the chat lists may have moved on.
+    chats::reload(app);
 }
 
 /// Put back what was on screen when the app last showed this machine.
@@ -269,10 +271,11 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
             chats::renamed(app, ChatId(*thread_id), title);
         }
         // The daemon does not announce a chat being opened or closed; these
-        // are the events that come with one.
-        ArchcarEvent::SessionStarted { .. }
-        | ArchcarEvent::SessionExited { .. }
-        | ArchcarEvent::InventoryChanged { .. } => chats::reload(app),
+        // are the events that come with one. An inventory change is covered
+        // by `on_inventory`, which the read it causes ends in.
+        ArchcarEvent::SessionStarted { .. } | ArchcarEvent::SessionExited { .. } => {
+            chats::reload(app);
+        }
         _ => {}
     }
 }

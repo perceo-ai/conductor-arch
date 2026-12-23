@@ -151,6 +151,20 @@ impl Harness {
         self.settle();
     }
 
+    /// Change state as a handler that also talks to the window would: with
+    /// the transaction that opens links and dialogs.
+    pub fn change_with(&mut self, change: impl FnOnce(&mut AppState, &mut Tx)) {
+        self.runtime.update(change);
+        self.settle();
+    }
+
+    /// The headless runtime, for what the harness has no call of its own:
+    /// window state (`set_maximized`) and what the app asked the operating
+    /// system for (`take_url_requests`, `file_dialog`).
+    pub const fn runtime(&mut self) -> &mut Runtime<AppState> {
+        &mut self.runtime
+    }
+
     /// Deliver a daemon event, as the live event stream would.
     pub fn emit(&mut self, event: ArchcarEvent) {
         self.dispatch(Msg::Daemon(Box::new(event)));

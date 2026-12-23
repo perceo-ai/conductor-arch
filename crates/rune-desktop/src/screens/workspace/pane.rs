@@ -13,7 +13,6 @@ use crate::state::AppState;
 use crate::strings::workspace as copy;
 use crate::theme::{size, space, typography};
 use crate::ui::{self, Ui, icons};
-use crate::update::save_prefs;
 
 fn send(msg: Msg) -> impl Fn(&mut AppState) + 'static {
     move |app| update(app, msg.clone())
@@ -126,10 +125,7 @@ fn open_menu(app: &AppState, ui: &mut Ui, pane: &Pane<'_>, title: &str) -> Optio
             menu.item(MenuItem::new(label).key(key).on_select_tx(
                 move |app: &mut AppState, tx: &mut Tx| {
                     update(app, Msg::CloseMenu);
-                    if let Err(problem) = open_in::perform(&action, tx) {
-                        app.shell.notice = Some(problem);
-                        save_prefs(app);
-                    }
+                    open_in::perform(&action, app, tx);
                 },
             ))
         },

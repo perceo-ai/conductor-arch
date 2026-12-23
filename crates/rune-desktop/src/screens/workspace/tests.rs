@@ -283,6 +283,7 @@ fn a_pull_request_can_be_opened_from_the_bar() {
     app.click("pane-open-3-pull-request");
     assert_eq!(app.state().screens.workspace.menu, None);
     assert_eq!(app.state().shell.notice, None);
+    assert_eq!(app.runtime().take_url_requests().len(), 1);
 
     let app = showing(PAYMENTS);
     assert!(!app.has("pane-open-1-trigger"), "nowhere to open it: no menu");

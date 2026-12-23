@@ -68,6 +68,10 @@ pub mod prefs {
     }
 }
 
+// Window chrome and operating-system copy (WP-28) lives in `strings/`.
+pub mod os;
+pub mod window;
+
 /// The connection to a machine's background service.
 ///
 /// One word per thing: the computer in front of the person is "this
@@ -325,7 +329,6 @@ pub mod workspace {
     pub const CLOSE_PANE: &str = "Close pane";
 
     pub const OPEN_PULL_REQUEST: &str = "Open pull request";
-    pub const OPEN_PULL_REQUEST_FAILED: &str = "The pull request could not be opened in a browser";
 
     pub const DROP_HERE: &str = "Show here";
     pub const DROP_SPLIT_RIGHT: &str = "Split right";

@@ -29,19 +29,19 @@ pub fn sync(app: &mut AppState) {
     }
 }
 
-/// Read every open pane's chats again.
+/// Forget a closed pane's chats and read every open pane's again.
 pub fn reload(app: &mut AppState) {
-    for workspace in layout(app).workspaces.clone() {
+    let open = layout(app).workspaces.clone();
+    let chats = &mut app.screens.workspace.chats;
+    chats.retain(|workspace, _| open.contains(workspace));
+    for workspace in open {
         read(app, workspace);
     }
 }
 
 fn read(app: &mut AppState, workspace: WorkspaceId) {
-    let listed = app.inventory.workspaces().iter();
-    let Some(name) = listed
-        .filter(|facts| facts.id == workspace)
-        .map(|facts| facts.name.clone())
-        .next()
+    let mut listed = app.inventory.workspaces().iter();
+    let Some(name) = listed.find_map(|facts| (facts.id == workspace).then(|| facts.name.clone()))
     else {
         return;
     };
