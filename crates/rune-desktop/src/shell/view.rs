@@ -4,14 +4,14 @@
 use rune::{Cx, El, Tx, row};
 use rune_kit::shell::{SplitView, Toolbar};
 
-use super::{caption, sidebar};
+use super::{caption, confirm, hints, palette, shortcuts, sidebar};
 use crate::os::{self, WindowControls};
-use crate::screens;
 use crate::state::AppState;
 use crate::strings;
 use crate::theme::{System, size, space};
 use crate::ui::{self, Ui, icons};
 use crate::update::{Msg, send};
+use crate::{commands, screens};
 
 pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     let system = System {
@@ -35,7 +35,11 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .reduced_motion(cx.is_reduced_motion())
         .build(&ui.kit);
     ui::overlay::host(app, &mut ui);
-    rune_kit::root(frame, ui.overlays).on_window_focus(
+    hints::view(app, &mut ui);
+    palette::view(app, &mut ui);
+    shortcuts::view(app, &mut ui);
+    confirm::view(app, &mut ui);
+    commands::attach(rune_kit::root(frame, ui.overlays)).on_window_focus(
         |app: &mut AppState, focused: bool, _: &mut Tx| os::window::focus_changed(app, focused),
     )
 }
