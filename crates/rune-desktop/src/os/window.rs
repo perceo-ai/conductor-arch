@@ -39,7 +39,9 @@ pub fn focus_changed(app: &mut AppState, focused: bool) {
     }
     app.os.window_focused = focused;
     if focused {
-        update(app, update::Msg::Refresh);
+        // Not just `Refresh`: screens keep their own data current from
+        // events too (an open chat), and re-read it on a resync.
+        update(app, update::Msg::Resync);
     }
 }
 

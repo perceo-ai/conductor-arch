@@ -1,0 +1,176 @@
+//! Tests for `timeline`.
+
+use archductor_core::archcar::protocol::ArchcarProjectionItem;
+use archductor_core::session_state::AgentSessionState;
+
+use super::{Spacing, Timeline, is_running, spacing, turn_ends};
+use crate::domain::chat::{Row, RowShape, SessionFacts};
+
+pub(crate) use crate::testing::chat::item;
+
+fn child(id: &str, class: &str, parent: &str) -> ArchcarProjectionItem {
+    ArchcarProjectionItem {
+        parent_id: Some(parent.to_owned()),
+        ..item(id, class, id)
+    }
+}
+
+fn ids(rows: &[Row]) -> Vec<&str> {
+    rows.iter().map(|row| row.id.as_str()).collect()
+}
+
+#[test]
+fn rows_the_timeline_does_not_show_are_dropped() {
+    let timeline = Timeline::build(
+        vec![
+            item("u", "user_chat", "hi"),
+            item("s", "status_card", "session started"),
+            item("x", "hologram_card", "?"),
+            item("a", "assistant_chat", "hello"),
+        ],
+        None,
+    );
+    assert_eq!(ids(&timeline.rows), ["u", "a"]);
+    assert_eq!(timeline.fetched_top_level, 4);
+}
+
+#[test]
+fn rows_nest_under_the_row_that_spawned_them() {
+    let timeline = Timeline::build(
+        vec![
+            item("u", "user_chat", "go"),
+            item("agent", "subagent_card", "explore"),
+            child("c1", "command_card", "agent"),
+            item("a", "assistant_chat", "done"),
+            child("inner", "subagent_card", "agent"),
+            child("c2", "file_card", "inner"),
+        ],
+        None,
+    );
+    assert_eq!(ids(&timeline.rows), ["u", "agent", "a"]);
+    let agent = &timeline.rows[1];
+    assert_eq!(ids(&agent.children), ["c1", "inner"]);
+    assert_eq!(ids(&agent.children[1].children), ["c2"]);
+    assert_eq!(timeline.fetched_top_level, 3);
+}
+
+#[test]
+fn an_orphan_stays_top_level() {
+    let timeline = Timeline::build(
+        vec![
+            child("c", "command_card", "missing"),
+            child("own", "command_card", "own"),
+            child("hidden-child", "command_card", "status"),
+            item("status", "status_card", ""),
+        ],
+        None,
+    );
+    assert_eq!(ids(&timeline.rows), ["c", "own", "hidden-child"]);
+}
+
+#[test]
+fn rows_that_name_each_other_are_kept() {
+    let timeline = Timeline::build(
+        vec![
+            child("a", "command_card", "b"),
+            child("b", "command_card", "a"),
+        ],
+        None,
+    );
+    assert_eq!(ids(&timeline.rows), ["a", "b"]);
+}
+
+#[test]
+fn a_nested_change_changes_the_parents_revision() {
+    let build = |body: &str| {
+        let mut nested = child("c", "command_card", "agent");
+        nested.body = body.to_owned();
+        Timeline::build(vec![item("agent", "subagent_card", ""), nested], None)
+    };
+    assert_ne!(
+        build("ls").rows[0].revision,
+        build("ls -la").rows[0].revision
+    );
+    assert_eq!(build("ls").rows[0].revision, build("ls").rows[0].revision);
+}
+
+#[test]
+fn the_answer_a_pending_plan_was_lifted_from_is_dropped_once() {
+    let items = || {
+        vec![
+            item("a1", "assistant_chat", "The plan"),
+            item("u", "user_chat", "again"),
+            item("a2", "assistant_chat", " The plan\n"),
+        ]
+    };
+    assert_eq!(
+        ids(&Timeline::build(items(), Some("The plan")).rows),
+        ["a1", "u"]
+    );
+    assert_eq!(
+        ids(&Timeline::build(items(), Some("Another plan")).rows).len(),
+        3
+    );
+    assert_eq!(ids(&Timeline::build(items(), Some("  ")).rows).len(), 3);
+}
+
+#[test]
+fn spacing_groups_event_rows_into_runs() {
+    use RowShape::{AssistantMessage, Event, Reasoning, UserMessage};
+    assert_eq!(spacing(None, UserMessage), Spacing::None);
+    assert_eq!(spacing(Some(UserMessage), Event), Spacing::EventRun);
+    assert_eq!(spacing(Some(Event), Event), Spacing::EventStack);
+    assert_eq!(spacing(Some(Event), Reasoning), Spacing::ThoughtAfterEvent);
+    assert_eq!(spacing(Some(Event), AssistantMessage), Spacing::Prose);
+    assert_eq!(spacing(Some(Reasoning), Reasoning), Spacing::Prose);
+}
+
+#[test]
+fn a_running_row_stops_when_the_agent_is_idle_unless_it_is_in_the_background() {
+    let running = |class: &str| {
+        let mut item = item("r", class, "");
+        item.status = "running".to_owned();
+        Row::from_item(item)
+    };
+    let session = |ready| SessionFacts {
+        id: 1,
+        runtime: AgentSessionState::Running,
+        ready,
+    };
+    let command = running("command_card");
+    assert!(is_running(&command, Some(&session(false))));
+    assert!(!is_running(&command, Some(&session(true))));
+    assert!(!is_running(&command, None));
+    let background = running("background_card");
+    assert!(is_running(&background, Some(&session(true))));
+    assert!(!is_running(&background, None));
+    let done = Row::from_item(item("d", "command_card", ""));
+    assert!(!is_running(&done, Some(&session(false))));
+}
+
+#[test]
+fn a_turn_ends_at_its_last_whole_answer() {
+    let rows: Vec<Row> = [
+        ("u1", "user_chat"),
+        ("a1", "assistant_chat"),
+        ("c1", "command_card"),
+        ("a2", "assistant_chat"),
+        ("u2", "user_chat"),
+        ("a3", "assistant_chat"),
+    ]
+    .into_iter()
+    .map(|(id, class)| Row::from_item(item(id, class, id)))
+    .collect();
+    assert_eq!(turn_ends(&rows, false, false), [3]);
+    assert_eq!(turn_ends(&rows, true, false), [3, 5]);
+}
+
+#[test]
+fn rows_before_the_first_message_end_a_turn_only_when_the_window_starts_mid_turn() {
+    let rows: Vec<Row> = [("a0", "assistant_chat"), ("u1", "user_chat")]
+        .into_iter()
+        .map(|(id, class)| Row::from_item(item(id, class, id)))
+        .collect();
+    assert_eq!(turn_ends(&rows, true, false), Vec::<usize>::new());
+    assert_eq!(turn_ends(&rows, true, true), [0]);
+}

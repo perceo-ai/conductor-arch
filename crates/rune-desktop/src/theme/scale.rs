@@ -65,6 +65,33 @@ pub mod size {
     pub const SIDEBAR_MAX: f32 = 420.0;
     /// The narrowest the main column may get.
     pub const CONTENT_MIN: f32 = 360.0;
+    /// The widest the chat's column of rows grows.
+    pub const CHAT_COLUMN: f32 = 820.0;
+    /// The widest a line of chat prose runs: about 72 characters.
+    pub const CHAT_MEASURE: f32 = 620.0;
+    /// The measure of quieter running text, such as the agent's reasoning.
+    pub const CHAT_MEASURE_QUIET: f32 = 540.0;
+    /// The widest a sent message's bubble grows.
+    pub const CHAT_BUBBLE: f32 = 560.0;
+    /// A one-line event row in the chat, and the estimate for a row that
+    /// has not been measured.
+    pub const CHAT_EVENT_ROW: f32 = 26.0;
+    /// The line down the side of the agent's reasoning.
+    pub const QUOTE_RULE: f32 = 2.0;
+    /// The column the chat's message rail sits in.
+    pub const RAIL: f32 = 18.0;
+    /// Centre-to-centre distance between two rail ticks: a tick plus enough
+    /// air that ticks stay countable instead of merging into a scroll bar.
+    pub const RAIL_PITCH: f32 = 6.0;
+    /// A rail tick, `(length, thickness)`.
+    pub const RAIL_TICK: (f32, f32) = (11.0, 2.0);
+    /// The tick for the message being read.
+    pub const RAIL_TICK_ACTIVE: (f32, f32) = (16.0, 3.0);
+    /// One cell of the generation loader's dot grid, and the dot in it.
+    pub const LOADER_CELL: f32 = 6.0;
+    pub const LOADER_DOT: f32 = 3.5;
+    /// The loader's grid, `(rows, columns)`.
+    pub const LOADER_GRID: (usize, usize) = (4, 14);
     /// The band naming each file in a diff.
     pub const DIFF_FILE_HEADER: f32 = 34.0;
     /// The bar across the top of a workspace pane.

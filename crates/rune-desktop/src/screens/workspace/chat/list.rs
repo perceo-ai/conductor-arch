@@ -1,0 +1,106 @@
+//! The scrolling list of a chat's rows. Only rows near the view are built
+//! and laid out; the rest are an estimated height until someone scrolls to
+//! them.
+
+use std::borrow::Cow;
+use std::ops::Range;
+
+use rune::{El, GrowthSpec, ScrollPos, ScrollSpec, Tx, col};
+use rune_kit::{Button, ButtonVariant};
+
+use super::state::Chat;
+use super::{estimate, frame, keys, loader, rows};
+use crate::state::AppState;
+use crate::strings::chat as copy;
+use crate::theme::{Theme, size, space};
+use crate::ui::Ui;
+
+fn chat(app: &AppState, thread_id: i64) -> Option<&Chat> {
+    app.screens.workspace.chat.chat(thread_id)
+}
+
+/// The viewport: "Show earlier messages", the rows, then the loader.
+#[must_use]
+pub fn view(ui: &Ui, chat: &Chat) -> El {
+    let thread_id = chat.thread_id;
+    let mut column = col()
+        .w_full()
+        .max_w(size::CHAT_COLUMN)
+        .px(space::PAGE)
+        .py(space::XL);
+    if chat.withheld > 0 {
+        column = column.child(show_earlier(ui, chat));
+    }
+    column = column.child(rows(&ui.theme, chat));
+    if let Some(loader) = loader::view(&ui.theme, chat.generation(), chat.slow_start) {
+        column = column.child(loader);
+    }
+    col()
+        .key(keys::scroll(thread_id))
+        .grow(1.0)
+        .min_h(0.0)
+        .items_center()
+        .scroll(ScrollSpec::stick_bottom())
+        .scroll_anchor()
+        .role("log")
+        .label(copy::LOG_LABEL)
+        .on_scroll_offset_state(move |app: &mut AppState, position: ScrollPos, tx: &mut Tx| {
+            frame::scrolled(app, thread_id, position, tx);
+        })
+        .child(column)
+}
+
+fn show_earlier(ui: &Ui, chat: &Chat) -> El {
+    let thread_id = chat.thread_id;
+    let button = Button::new(copy::show_earlier(chat.withheld))
+        .variant(ButtonVariant::Ghost)
+        .on_press(move |_: &mut AppState, tx: &mut Tx| frame::show_earlier(thread_id, tx))
+        .build(&ui.kit)
+        .key(format!("chat-show-earlier-{thread_id}"));
+    col()
+        .w_full()
+        .items_center()
+        .pb(space::LG)
+        .no_scroll_anchor()
+        .child(button)
+}
+
+fn rows(theme: &Theme, chat: &Chat) -> El {
+    // The row builder outlives this frame's `Ui`, so it keeps its own copy.
+    let theme = *theme;
+    let thread_id = chat.thread_id;
+    col()
+        .key(keys::rows(thread_id))
+        .w_full()
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            chat.len(),
+            size::CHAT_EVENT_ROW,
+            move |app: &AppState, index: usize| -> Cow<'_, str> {
+                let id = self::chat(app, thread_id)
+                    .and_then(|chat| chat.row(index))
+                    .map_or("", |row| row.id.as_str());
+                Cow::Owned(keys::row(id))
+            },
+            move |app: &AppState, index: usize| {
+                let Some(chat) = self::chat(app, thread_id) else {
+                    return rune::el();
+                };
+                let Some(this) = chat.row(index) else {
+                    return rune::el();
+                };
+                let previous = index.checked_sub(1).and_then(|above| chat.row(above));
+                rows::view(&theme, this, previous, chat.session.as_ref())
+            },
+        )
+        .virtual_rows_version(chat.keys_version)
+        .virtual_rows_append_only()
+        .virtual_row_estimates(move |app: &AppState, index: usize| {
+            self::chat(app, thread_id)
+                .and_then(|chat| chat.row(index))
+                .map(estimate::height)
+        })
+        .on_visible_rows(move |app: &mut AppState, visible: Range<usize>| {
+            frame::visible_rows(app, thread_id, &visible)
+        })
+}

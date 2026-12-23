@@ -1,0 +1,27 @@
+//! What a chat's records mean, as typed values.
+//!
+//! The daemon projects a chat into flat rows whose class, status and stream
+//! state travel as strings. They are decoded here, once, into [`Row`]s that
+//! the timeline lists and the row views draw. Nothing outside this module
+//! compares a render class as text.
+//!
+//! - [`row`]: the row model. Start here if you draw rows.
+//! - [`timeline`]: turning one projection into the rows to show.
+//! - [`generation`]: whether the agent is producing output.
+//! - [`rail`]: the index of the reader's own messages.
+//! - [`text`]: what part of a message body a person should see.
+//! - [`thread`]: a chat as a workspace lists it.
+//! - [`tunables`]: every number that tunes how a chat behaves.
+
+pub mod generation;
+pub mod rail;
+pub mod row;
+pub mod text;
+pub mod thread;
+pub mod timeline;
+pub mod tunables;
+
+pub use generation::{Generation, SessionFacts, generation};
+pub use row::{Row, RowImage, RowKind, RowOrigin, RowShape, RowStatus, Speaker, StreamState};
+pub use thread::{Approval, Plan, ThreadFacts};
+pub use timeline::{Spacing, Timeline};

@@ -11,6 +11,7 @@
 //! beside what is showing", and plain `update::Msg::Navigate` for "open here".
 
 pub mod changes;
+pub mod chat;
 mod chats;
 pub mod diff_viewer;
 mod drop_zones;
@@ -86,6 +87,7 @@ impl Screen for Registration {
 
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         update::on_daemon_event(app, event);
+        chat::on_daemon_event(app, event);
         panels::on_daemon_event(app, event);
         pull_request::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
@@ -104,6 +106,7 @@ impl Screen for Registration {
 
     fn on_resync(app: &mut AppState) {
         chats::reload(app);
+        chat::on_resync(app);
         panels::on_resync(app);
         pull_request::on_resync(app);
         terminal::on_resync(app);
@@ -143,8 +146,10 @@ impl Screen for Registration {
     }
 
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+        chat::showing(app, &chats::on_screen(app));
+        let chat = chat::on_tick(app, now, tx);
         let pull_request = pull_request::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);
-        pull_request || terminal
+        chat || pull_request || terminal
     }
 }

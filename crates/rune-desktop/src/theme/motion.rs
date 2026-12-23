@@ -70,6 +70,19 @@ impl Motion {
     pub const STILL_OPACITY: f32 = 0.55;
 }
 
+/// The chat's generation loader: a wave crossing a grid of dots.
+pub mod loader {
+    /// One dot's loop: `(fraction of the loop, opacity)`. One crest per
+    /// loop, with a long quiet tail so the crest reads as moving.
+    pub const WAVE: &[(f32, f32)] = &[(0.0, 0.22), (0.18, 1.0), (0.5, 0.22), (1.0, 0.22)];
+    /// How much of one loop is spread across the grid. At `1.0` the first
+    /// and last dots are in phase and the wave disappears.
+    pub const SPREAD: f32 = 0.62;
+    /// Row-to-row phase offset, as a share of the column step. `0.0` gives
+    /// vertical bars marching sideways; more tilts the crest.
+    pub const SKEW: f32 = 0.55;
+}
+
 /// The three curves. Each has one job; do not pick by feel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Easing {
