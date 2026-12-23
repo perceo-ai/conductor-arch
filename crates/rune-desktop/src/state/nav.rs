@@ -58,6 +58,32 @@ impl Nav {
         self.index += 1;
     }
 
+    /// Point the current entry somewhere else without adding to the history.
+    /// For when what is on show changes by itself: focus moved to the other
+    /// workspace pane, or the pane on show closed. A neighbour that would
+    /// repeat the new route is folded into it, so Back never lands on the
+    /// place it left.
+    pub fn replace(&mut self, route: Route) {
+        let Some(current) = self.entries.get_mut(self.index) else {
+            return;
+        };
+        *current = route;
+        if self.entries.get(self.index + 1) == self.entries.get(self.index) {
+            self.entries.remove(self.index + 1);
+        }
+        let before = self.index.checked_sub(1);
+        if before.is_some_and(|before| self.entries.get(before) == self.entries.get(self.index)) {
+            self.entries.remove(self.index);
+            self.index -= 1;
+        }
+    }
+
+    /// Whether nothing has been visited yet: the app is where it opened.
+    #[must_use]
+    pub fn is_untouched(&self) -> bool {
+        self.entries.len() == 1 && *self.current() == HOME
+    }
+
     #[must_use]
     pub const fn can_go_back(&self) -> bool {
         self.index > 0
@@ -142,6 +168,42 @@ mod tests {
         nav.go(workspace("a"));
         nav.back();
         assert!(!nav.can_go_back());
+    }
+
+    #[test]
+    fn replacing_the_current_route_adds_no_history() {
+        let mut nav = Nav::default();
+        assert!(nav.is_untouched());
+        nav.go(workspace("a"));
+        nav.go(Route::Settings);
+        nav.back();
+        nav.replace(workspace("b"));
+        assert_eq!(nav.current(), &workspace("b"));
+        assert!(nav.can_go_forward(), "forward history is kept");
+        assert!(!nav.is_untouched());
+        nav.back();
+        assert_eq!(nav.current(), &Route::Dashboard);
+        assert!(!nav.can_go_back());
+    }
+
+    #[test]
+    fn a_replacement_that_repeats_a_neighbour_folds_into_it() {
+        let mut nav = Nav::default();
+        nav.go(workspace("a"));
+        nav.go(workspace("b"));
+        nav.replace(workspace("a"));
+        assert_eq!(nav.current(), &workspace("a"));
+        nav.back();
+        assert_eq!(nav.current(), &Route::Dashboard, "not a second stop on a");
+
+        let mut nav = Nav::default();
+        nav.go(workspace("a"));
+        nav.go(Route::Settings);
+        nav.back();
+        nav.replace(Route::Settings);
+        assert!(!nav.can_go_forward(), "the entry ahead was the same place");
+        nav.back();
+        assert_eq!(nav.current(), &Route::Dashboard);
     }
 
     #[test]

@@ -83,6 +83,7 @@ impl HarnessBuilder {
         let mut harness = Harness {
             daemon: self.daemon,
             runtime,
+            held: None,
         };
         harness.settle();
         if let Some(route) = self.route {
@@ -97,6 +98,9 @@ impl HarnessBuilder {
 pub struct Harness {
     pub daemon: FakeDaemon,
     runtime: Runtime<AppState>,
+    /// Where the pointer is holding a drag, between `drag_start` and
+    /// `drag_end`.
+    held: Option<(f32, f32)>,
 }
 
 impl Harness {
@@ -173,6 +177,55 @@ impl Harness {
     /// Press a key, with modifiers.
     pub fn press(&mut self, key: Key, mods: Mods) {
         self.runtime.key(KeyEvent { key, mods });
+        self.settle();
+    }
+
+    /// The middle of the element with this key, in points.
+    fn middle_of(&self, key: &str) -> (f32, f32) {
+        self.runtime.find(key).unwrap_or_else(|| {
+            panic!(
+                "nothing with key {key:?}\nkeys on screen: {:?}",
+                self.keys()
+            )
+        })
+    }
+
+    /// Press on the element with this key and start dragging it, without
+    /// letting go. Follow with [`Self::drag_to`] and [`Self::drag_end`].
+    pub fn drag_start(&mut self, key: &str) {
+        self.settle();
+        let (left, top) = self.middle_of(key);
+        self.runtime.pointer_move(left, top);
+        self.runtime.pointer_down(left, top);
+        // Far enough to count as a drag and not a press.
+        for step in 1..=4_u8 {
+            let moved = f32::from(step) * size::ICON;
+            self.runtime.pointer_move(left + moved, top + moved);
+            self.runtime.frame(FRAME);
+        }
+        self.held = Some((left + 4.0 * size::ICON, top + 4.0 * size::ICON));
+        self.runtime.frame(FRAME);
+    }
+
+    /// Move what is being dragged over the element with this key.
+    pub fn drag_to(&mut self, key: &str) {
+        let (left, top) = self.middle_of(key);
+        self.runtime.pointer_move(left, top);
+        self.runtime.frame(FRAME);
+        self.runtime.frame(FRAME);
+        self.held = Some((left, top));
+    }
+
+    /// Let go of what is being dragged, where it is.
+    pub fn drag_end(&mut self) {
+        let (left, top) = self.held.take().expect("nothing is being dragged");
+        self.runtime.pointer_up(left, top);
+        self.settle();
+    }
+
+    /// Give the window the focus, or take it away.
+    pub fn set_window_focused(&mut self, focused: bool) {
+        self.runtime.window_focus(focused);
         self.settle();
     }
 

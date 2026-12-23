@@ -10,7 +10,7 @@ use crate::state::AppState;
 use crate::strings;
 use crate::theme::{System, size, space};
 use crate::ui::{self, Ui, icons};
-use crate::update::{Msg, send};
+use crate::update::{Msg, send, update};
 
 pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     let system = System {
@@ -33,7 +33,16 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .main_min_width(size::CONTENT_MIN)
         .reduced_motion(cx.is_reduced_motion())
         .build(&ui.kit);
-    rune_kit::root(frame, ui.overlays)
+    rune_kit::root(frame, ui.overlays).on_window_focus(came_back)
+}
+
+/// The window has focus again. Whatever the daemon announced while the person
+/// was elsewhere may have been missed (a sleeping laptop drops the event
+/// stream without closing it), so everything on show is read again.
+fn came_back(state: &mut AppState, focused: bool, _: &mut rune::Tx) {
+    if focused {
+        update(state, Msg::Resync);
+    }
 }
 
 fn toolbar(app: &AppState, ui: &Ui) -> Toolbar {

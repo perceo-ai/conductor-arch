@@ -65,6 +65,16 @@ pub mod size {
     pub const SIDEBAR_MAX: f32 = 420.0;
     /// The narrowest the main column may get.
     pub const CONTENT_MIN: f32 = 360.0;
+    /// The bar across the top of a workspace pane.
+    pub const PANE_BAR: f32 = 38.0;
+    /// How many times wider than its neighbour the workspace pane with focus
+    /// is, side by side: it carries the whole workbench, the other a chat.
+    pub const PANE_FOCUS_SHARE: f32 = 1.7;
+    /// The share of a lone pane's width and height that its "split right" and
+    /// "split down" drop targets take.
+    pub const DROP_EDGE: f32 = 0.3;
+    /// The panels beside the chat in the pane with focus.
+    pub const PANE_PANELS: f32 = 300.0;
     pub const WINDOW_DEFAULT: (f32, f32) = (1280.0, 820.0);
     pub const WINDOW_MIN: (f32, f32) = (900.0, 560.0);
 }
