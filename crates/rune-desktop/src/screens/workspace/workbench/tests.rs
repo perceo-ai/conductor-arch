@@ -432,8 +432,13 @@ fn a_save_that_fails_keeps_the_layout_and_offers_to_try_again() {
     assert_eq!(wire::read(&presets.saved()[0].layout_json).layout, presets::code_layout());
 
     presets.refuse_saves(false);
-    // The Changes panel has a button of the same name; this is the toast's.
-    harness.click("toast-1-action");
+    // The Changes panel has a "Try again" of its own; this is the toast's.
+    let retry = harness
+        .keys()
+        .into_iter()
+        .find(|key| key.starts_with("toast-") && key.ends_with("-action"))
+        .expect("the toast's button");
+    harness.click(&retry);
     assert_eq!(wire::read(&presets.saved()[0].layout_json).layout, layout(&harness));
 }
 

@@ -154,7 +154,8 @@ fn a_second_workspace_opens_in_a_split_and_takes_focus_and_the_workbench() {
     assert!(app.snapshot("workspace-split-right-dark").exists());
 
     // Pressing the other pane moves the focus, and the workbench with it.
-    app.click("pane-title-1");
+    let [x, y, width, height] = app.rect("pane-title-1").expect("the other pane's title");
+    app.click_at(x + width / 2.0, y + height / 2.0);
     assert_eq!(panes(&app), (vec![1, 2], 0));
     assert_eq!(route(&app), Some(PAYMENTS));
     assert!(app.has("pane-panels-1") && !app.has("pane-panels-2"));

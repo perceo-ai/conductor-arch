@@ -45,6 +45,12 @@ thiserror = "2"
 toml_edit = "0.25"
 tracing = "0.1"
 
+[features]
+# The build the owner runs beside the released app before the switch-over:
+# its own name, identifier and data folder, the same background service.
+# See `src/os/flavor.rs`.
+dev-flavor = []
+
 [dev-dependencies]
 regex = "1"
 # Only `examples/update_spike.rs` uses this (the WP-29 updater spike). The app

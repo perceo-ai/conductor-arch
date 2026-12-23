@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::device::DevicePrefs;
+use crate::os::flavor::Flavor;
 use archductor_core::paths::AppPaths;
 
 pub use load::{LoadReport, Loaded};
@@ -121,7 +122,7 @@ impl PrefsStore {
     /// rules and the same `XDG_STATE_HOME` they do.
     #[must_use]
     pub fn for_paths(paths: &AppPaths) -> Self {
-        Self::file(paths.state_dir.join(FILE_NAME))
+        Self::file(Flavor::CURRENT.state_dir(paths).join(FILE_NAME))
     }
 
     fn with_delay(path: PathBuf, delay: Option<Duration>) -> Self {
