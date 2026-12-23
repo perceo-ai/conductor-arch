@@ -10,6 +10,7 @@
 //! Other code opens workspaces through [`Msg`]: `Msg::OpenInSplit` for "open
 //! beside what is showing", and plain `update::Msg::Navigate` for "open here".
 
+pub mod alerts;
 pub mod changes;
 pub mod chat;
 mod chats;
@@ -88,6 +89,7 @@ impl Screen for Registration {
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         update::on_daemon_event(app, event);
         chat::on_daemon_event(app, event);
+        alerts::on_daemon_event(app, event);
         panels::on_daemon_event(app, event);
         pull_request::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
@@ -149,8 +151,9 @@ impl Screen for Registration {
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         chat::showing(app, &chats::on_screen(app));
         let chat = chat::on_tick(app, now, tx);
+        let alerts = alerts::on_tick(app);
         let pull_request = pull_request::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);
-        chat || pull_request || terminal
+        chat || alerts || pull_request || terminal
     }
 }
