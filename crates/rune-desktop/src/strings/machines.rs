@@ -14,8 +14,12 @@ pub const TITLE: &str = "Machines";
 pub const DETAIL: &str = "Work on this computer, or on another machine that runs Archductor.";
 /// Under "This computer", where a saved machine shows its address.
 pub const LOCAL_DETAIL: &str = "Where this app is running";
-/// This computer, in the middle of a sentence.
-pub const HERE: &str = "this computer";
+/// This computer, in the middle of a sentence: a fragment, so it starts
+/// small.
+#[must_use]
+pub const fn here() -> &'static str {
+    "this computer"
+}
 pub const IN_USE: &str = "In use";
 pub const SWITCH: &str = "Switch";
 pub const SWITCHING: &str = "Switching…";

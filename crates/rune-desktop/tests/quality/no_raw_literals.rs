@@ -141,7 +141,9 @@ fn copy_lives_in_the_strings_module() {
                 .unwrap_or_default()
                 .trim_end();
             let is_key = before.ends_with(".key(") || before.ends_with(".key(format!(");
-            !captures[0].contains(' ') || is_key
+            // A separator or a space has no words in it to move.
+            let has_words = captures[0].chars().any(char::is_alphabetic);
+            !captures[0].contains(' ') || !has_words || is_key
         },
     );
     report(
