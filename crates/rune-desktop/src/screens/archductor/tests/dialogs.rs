@@ -93,7 +93,7 @@ fn a_new_archductor_needs_a_name() {
     let (mut app, _) = creating();
     app.click("archductor-create-submit");
     assert!(app.has_text(copy::NAME_NEEDED));
-    assert!(changes(&app).is_empty());
+    assert_eq!(changes(&app), []);
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn watching_nothing_can_be_saved() {
     app.click("archductor-pick-workspace-daemon-logs");
     assert!(app.has_text(copy::NOTHING_PICKED));
     app.click("archductor-watch-submit");
-    assert!(served.get(FIRST).targets.is_empty());
+    assert_eq!(served.get(FIRST).targets, []);
     assert!(app.has("watching-nothing"));
 }
 
