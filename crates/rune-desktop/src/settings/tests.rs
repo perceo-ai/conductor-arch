@@ -314,7 +314,7 @@ fn another_daemon_behind_the_same_connection_does_not_reopen_the_old_panes() {
     daemon.set_self_id(Some("second"));
     let app = app_on(&path, &daemon);
     assert_eq!(*app.state().nav.current(), Route::default());
-    assert!(local(&app).panes.workspaces.is_empty());
+    assert_eq!(local(&app).panes.workspaces, Vec::<WorkspaceId>::new());
     assert!(!app.has("workspace-panes"));
 }
 
