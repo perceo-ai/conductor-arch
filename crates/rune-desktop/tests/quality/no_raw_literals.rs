@@ -115,6 +115,9 @@ fn json_values_stay_at_the_edge() {
             !source.is_under("src/daemon/")
                 && !source.is_under("src/settings/")
                 && source.path != "src/testing/tree.rs"
+                // Builds core's own record for a test, and that record has
+                // a raw field to fill.
+                && source.path != "src/testing/chat.rs"
         },
         |_, _| false,
     );
@@ -141,7 +144,9 @@ fn copy_lives_in_the_strings_module() {
                 .unwrap_or_default()
                 .trim_end();
             let is_key = before.ends_with(".key(") || before.ends_with(".key(format!(");
-            !captures[0].contains(' ') || is_key
+            // A separator or a space has no words in it to move.
+            let has_words = captures[0].chars().any(char::is_alphabetic);
+            !captures[0].contains(' ') || !has_words || is_key
         },
     );
     report(

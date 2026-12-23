@@ -13,6 +13,8 @@
 
 mod advanced;
 mod appearance;
+/// The two changes to the look that are commands, for the palette.
+pub use appearance::{next_accent, next_theme};
 mod general;
 pub mod machines;
 mod repository;

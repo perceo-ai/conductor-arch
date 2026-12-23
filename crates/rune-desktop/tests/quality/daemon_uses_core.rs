@@ -29,7 +29,10 @@ const CORES_ALONE: &[(&str, &str)] = &[
 #[test]
 fn nothing_about_finding_the_daemon_is_spelled_out_here() {
     let mut found = Vec::new();
-    for source in sources() {
+    // Copy may name a port or a service manager to the person reading it;
+    // that is wording, not a way of reaching the daemon.
+    let is_copy = |path: &str| path == "src/strings.rs" || path.starts_with("src/strings/");
+    for source in sources().iter().filter(|source| !is_copy(&source.path)) {
         for (number, line) in &source.code {
             for (needle, what) in CORES_ALONE {
                 if line.contains(needle) {
