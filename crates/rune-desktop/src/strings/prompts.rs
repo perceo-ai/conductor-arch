@@ -12,8 +12,7 @@ pub const PLAN: &str = "Proposed plan";
 
 pub const ALLOW_ONCE: &str = "Allow once";
 pub const ALLOW_SESSION: &str = "Allow for this session";
-pub const ALLOW_SESSION_HELP: &str =
-    "Allow this and anything like it until the agent session ends";
+pub const ALLOW_SESSION_HELP: &str = "Allow this and anything like it until the agent session ends";
 pub const DENY: &str = "Deny";
 pub const PERMISSION_KEYS: &str = "Press 1, 2 or 3 to answer";
 

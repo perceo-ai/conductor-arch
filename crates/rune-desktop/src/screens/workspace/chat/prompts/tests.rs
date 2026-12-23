@@ -10,7 +10,6 @@ use rune::{Key, Mods};
 use super::super::keys;
 use super::super::tests::{THREAD, open};
 use super::wizard::Wizard;
-use super::{Msg, update};
 use crate::commands::{self, CommandId};
 use crate::strings::prompts as copy;
 use crate::testing::chat::{FakeChat, interaction, question};
@@ -337,24 +336,6 @@ fn approve_plan_has_nothing_to_do_without_a_plan() {
     harness.change_with(|app, tx| {
         assert!(!commands::invoke(app, tx, CommandId::ApprovePlan));
     });
-}
-
-#[test]
-fn a_plan_is_sent_back_with_what_should_change() {
-    let (chat, mut harness) = asked(plan("ask-3"));
-    harness.change(|app| {
-        let feedback = "  Keep the old column too  ".to_owned();
-        update(app, Msg::RevisePlan { thread_id: THREAD, feedback });
-    });
-    assert_eq!(
-        chat.answers(),
-        [(
-            "ask-3".to_owned(),
-            ProviderInteractionResolution::Deny {
-                reason: Some("Keep the old column too".to_owned())
-            }
-        )]
-    );
 }
 
 #[test]

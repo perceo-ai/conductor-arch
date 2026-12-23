@@ -41,9 +41,6 @@ pub enum Msg {
     Advance { thread_id: i64 },
     /// Approve the plan that is waiting.
     ApprovePlan { thread_id: i64 },
-    /// Send the plan back with what should change. The composer sends this
-    /// when the reader replies while a plan is waiting.
-    RevisePlan { thread_id: i64, feedback: String },
     /// Open the waiting plan's file beside the chat.
     OpenPlan { thread_id: i64 },
 }
@@ -86,18 +83,6 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::ApprovePlan { thread_id } => {
             if let Some(interaction) = plan_id(app, thread_id) {
                 resolve(app, thread_id, interaction, ProviderInteractionResolution::Approve);
-            }
-        }
-        Msg::RevisePlan {
-            thread_id,
-            feedback,
-        } => {
-            let feedback = feedback.trim().to_owned();
-            if let Some(interaction) = plan_id(app, thread_id).filter(|_| !feedback.is_empty()) {
-                let resolution = ProviderInteractionResolution::Deny {
-                    reason: Some(feedback),
-                };
-                resolve(app, thread_id, interaction, resolution);
             }
         }
         Msg::OpenPlan { thread_id } => open_plan(app, thread_id),

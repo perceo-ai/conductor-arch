@@ -17,7 +17,9 @@ use archductor_core::archcar::protocol::{
     ArchcarChatLiveSession, ArchcarChatSnapshot, ArchcarChatThread, ArchcarEvent,
     ArchcarProjectionItem, ArchcarRequest, ArchcarResponse,
 };
-use archductor_core::provider_interactions::{ProviderInteractionRecord, ProviderInteractionStatus};
+use archductor_core::provider_interactions::{
+    ProviderInteractionRecord, ProviderInteractionStatus,
+};
 use archductor_core::session_state::AgentSessionState;
 use archductor_core::workspace::ChatMessageRecord;
 
@@ -344,13 +346,18 @@ impl FakeChat {
                 interaction_id,
                 resolution,
             } => {
-                let at = inner.asks.iter().position(|ask| ask.id == *interaction_id)?;
+                let at = inner
+                    .asks
+                    .iter()
+                    .position(|ask| ask.id == *interaction_id)?;
                 if let Some(message) = inner.refusal.clone() {
                     return Some(ArchcarResponse::Error { message });
                 }
                 let mut interaction = inner.asks.remove(at);
                 interaction.resolution = Some(resolution.clone());
-                inner.answers.push((interaction_id.clone(), resolution.clone()));
+                inner
+                    .answers
+                    .push((interaction_id.clone(), resolution.clone()));
                 Some(ArchcarResponse::ProviderInteraction { interaction })
             }
             ArchcarRequest::GetChatPlan { thread_id } if *thread_id == mine => {

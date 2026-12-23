@@ -21,7 +21,11 @@ fn chat() -> Index {
             item("s", "status_card", "queue session started"),
             item("agent", "subagent_card", "Look around"),
             child("c1", "command_card", "agent", "rg QUEUE crates/"),
-            item("a1", "assistant_chat", "The timer restarts.\n\nNothing about a  queue here? Yes: queue, queue."),
+            item(
+                "a1",
+                "assistant_chat",
+                "The timer restarts.\n\nNothing about a  queue here? Yes: queue, queue.",
+            ),
             item("u2", "user_chat", "Thanks"),
         ],
         None,
@@ -86,9 +90,15 @@ fn a_snippet_is_centred_on_the_hit_and_cut_on_characters() {
     let index = Index::build(vec![item("a", "assistant_chat", &long)], None);
     let found = index.search("NEEDLE")[0];
     let snippet = index.snippet(found, "NEEDLE");
-    assert!(snippet.starts_with('…') && snippet.ends_with('…'), "{snippet}");
+    assert!(
+        snippet.starts_with('…') && snippet.ends_with('…'),
+        "{snippet}"
+    );
     assert!(snippet.contains(" needle "), "{snippet}");
-    assert_eq!(snippet.chars().count(), SNIPPET_CONTEXT * 2 + "needle".len() + 2);
+    assert_eq!(
+        snippet.chars().count(),
+        SNIPPET_CONTEXT * 2 + "needle".len() + 2
+    );
 
     let index = Index::build(vec![item("a", "assistant_chat", "a needle")], None);
     let found = index.search("needle")[0];
@@ -101,8 +111,16 @@ fn a_search_starts_from_where_the_reader_is() {
     let matches = index.search("queue");
     assert_eq!(index.nearest(&matches, Some("u1")), Some(0));
     assert_eq!(index.nearest(&matches, Some("agent")), Some(1));
-    assert_eq!(index.nearest(&matches, Some("u2")), Some(2), "all earlier: the last");
-    assert_eq!(index.nearest(&matches, None), Some(2), "at the end: the newest");
+    assert_eq!(
+        index.nearest(&matches, Some("u2")),
+        Some(2),
+        "all earlier: the last"
+    );
+    assert_eq!(
+        index.nearest(&matches, None),
+        Some(2),
+        "at the end: the newest"
+    );
     assert_eq!(index.nearest(&[], Some("u1")), None);
 }
 

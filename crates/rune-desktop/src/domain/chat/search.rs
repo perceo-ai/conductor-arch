@@ -162,7 +162,10 @@ impl Index {
         };
         // Counted in characters: lower-casing can change a character's
         // length in bytes, and a byte offset could land inside one.
-        let before = entry.folded.get(..at).map_or(0, |head| head.chars().count());
+        let before = entry
+            .folded
+            .get(..at)
+            .map_or(0, |head| head.chars().count());
         let length = needle.chars().count();
         let from = before.saturating_sub(SNIPPET_CONTEXT);
         let kept = before - from + length + SNIPPET_CONTEXT;
