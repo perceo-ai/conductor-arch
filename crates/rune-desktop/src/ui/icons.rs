@@ -298,6 +298,7 @@ outline!(
 outline!(CHECK, "check", r#"<path d="M20 6 9 17l-5-5"/>"#);
 
 /// Every icon, in name order: for the component gallery and for tests.
+/// `tests/quality/icons_listed.rs` fails when one above is missing here.
 pub static ALL: &[&Icon] = &[
     &ALERT,
     &ALERT_CIRCLE,
@@ -324,6 +325,7 @@ pub static ALL: &[&Icon] = &[
     &CLOUD,
     &ELLIPSIS,
     &EXTERNAL,
+    &EXTERNAL_LINK,
     &EYE,
     &FILE,
     &FILE_CODE,
@@ -339,6 +341,7 @@ pub static ALL: &[&Icon] = &[
     &LAYOUT_DASHBOARD,
     &LOADER_CIRCLE,
     &MESSAGE_CIRCLE,
+    &MINUS,
     &MONITOR,
     &PANEL_LEFT,
     &PANEL_RIGHT,
@@ -348,6 +351,7 @@ pub static ALL: &[&Icon] = &[
     &PLUS,
     &RADAR,
     &REFRESH,
+    &RESTORE,
     &SEARCH,
     &SEND,
     &SETTINGS,
