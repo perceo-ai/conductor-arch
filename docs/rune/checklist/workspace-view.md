@@ -109,7 +109,7 @@ Not one of the WP-30B rows. These behaviours were checked with the workspace pan
 | Open menu entries are disabled, with the reason, under a remote machine | pass | `src/screens/workspace/tests/parity_panes.rs::on_another_machine_the_open_menu_turns_off_what_needs_this_computer`<br>`src/os/tests.rs::local_actions_are_disabled_and_explained_on_a_remote_machine` | Fixed in WP-30B: entries that need this computer are disabled, with the reason, on a remote machine |
 | "Open pull request" entry when the workspace has one | pass | `src/screens/workspace/tests.rs::a_pull_request_can_be_opened_from_the_bar` |  |
 | "Open pull request" still works under a remote machine | pass | `src/screens/workspace/tests/parity_panes.rs::a_pull_request_still_opens_in_the_browser_on_another_machine` |  |
-| Open menu opens from its shortcut, in the focused pane | fail | none | Owned by slice 30C (sidebar and commands); `CommandId::OpenWorkspaceIn` |
+| Open menu opens from its shortcut, in the focused pane | pass | `src/commands/parity/workspace.rs::open_workspace_in_opens_the_panes_menu_with_or_without_a_pull_request` | The shortcut is on whenever the menu is drawn: with a folder to open, or a pull request |
 | Right-panel toggle, in the focused pane only, with a label that says which way it goes | pass | `src/screens/workspace/workbench/tests.rs::collapsing_a_group_is_this_windows_business_and_is_not_saved`<br>`src/screens/workspace/tests/parity_panes.rs::only_the_pane_with_focus_has_the_layout_controls` |  |
 | Right-panel toggle from its shortcut | pass | `src/screens/workspace/tests/parity_panes.rs::the_right_panel_command_folds_and_unfolds_the_side_panel` | Fixed in WP-30B: workbench commands no longer run twice |
 | Pane grip and close only when split | pass | `src/screens/workspace/tests.rs::one_pane_names_its_workspace_and_branch`<br>`src/screens/workspace/tests.rs::a_second_workspace_opens_in_a_split_and_takes_focus_and_the_workbench` |  |
@@ -118,7 +118,7 @@ Not one of the WP-30B rows. These behaviours were checked with the workspace pan
 | Close button closes its pane and is named for it | pass | `src/screens/workspace/tests/parity_panes.rs::the_close_button_names_its_pane_and_works_from_the_keyboard`<br>`src/screens/workspace/tests.rs::closing_a_pane_leaves_the_other_and_closing_the_last_leaves_the_page` | Label is "Close the <Name> pane" (Electron: "Close <Name> pane") |
 | Close has a keyboard equivalent | pass | `src/screens/workspace/tests/parity_panes.rs::the_close_button_names_its_pane_and_works_from_the_keyboard`<br>`src/screens/workspace/tests.rs::the_grip_menu_does_what_dragging_does_from_the_keyboard` |  |
 | Layout presets load for the focused pane's repository and apply for its workspace | pass | `src/screens/workspace/workbench/tests.rs::the_repository_default_applies_until_the_workspace_has_a_choice_of_its_own`<br>`src/screens/workspace/workbench/tests.rs::saved_presets_load_from_the_daemon_and_a_broken_one_says_so` | WP-08's area; listed because §3.3 names it |
-| The workspace root is the target of the focus-workspace shortcut | fail | none | Owned by slice 30C (sidebar and commands); `CommandId::FocusWorkspace` |
+| The workspace root is the target of the focus-workspace shortcut | pass | `src/commands/parity/workspace.rs::focus_workspace_moves_the_keyboard_from_the_sidebar_into_the_pane` | Added by slice 30C |
 
 ## 1.3.08 Workbench layout
 
@@ -242,7 +242,7 @@ Not one of the WP-30B rows. These behaviours were checked with the workspace pan
 | × "Close file" closes it and shows the chat | pass | `src/screens/workspace/chat_tabs/tests/covered.rs::the_file_tabs_own_button_closes_the_file_and_shows_the_chat_again`<br>`src/screens/workspace/file_tab/tests.rs::a_draft_outlives_a_change_of_view_and_a_change_of_file` |  |
 | The close-chat shortcut closes the file first | pass | `src/screens/workspace/chat_tabs/tests/strip.rs::the_open_file_has_the_first_tab_and_close_closes_what_is_in_front` |  |
 | Opening a file brings its tab to the front | pass | `src/screens/workspace/chat_tabs/tests/covered.rs::opening_a_file_brings_the_file_tab_in_front_of_the_chat` |  |
-| Switching workspace clears the open file | fail | [#433](https://github.com/perceo-ai/conductor-arch/issues/433) | Written as `src/screens/workspace/file_host/tests.rs::each_workspace_keeps_its_own_file` and ignored: Rune's paint cache trips a debug assertion with the diff view on show. The behaviour itself is in place (differs on purpose: Each workspace keeps its own file. No decision on record; flagged for the owner.) |
+| Switching workspace clears the open file | changed | `src/screens/workspace/file_host/tests.rs::each_workspace_keeps_its_own_file` | Each workspace keeps its own file. No decision on record; flagged for the owner. |
 | While a file covers the chat, the chat does not count as on screen (sound, attention) | pass | `src/screens/workspace/chat_tabs/tests/covered.rs::a_chat_behind_an_open_file_is_not_on_screen` | Fixed in WP-30B: a chat behind an open file or an open commit is not on screen for alerts |
 
 ## 1.5.01 Files
@@ -346,12 +346,12 @@ Not one of the WP-30B rows. These behaviours were checked with the workspace pan
 | Each row: where it points (line or whole file) and its words | pass | `src/screens/workspace/file_tab/tests.rs::a_file_opens_on_its_changes_with_its_comments` | "Line 5" and "Whole file" replace `L5` and `file` (WP-16 cleanup, plain words). |
 | Each row shows its status | pass | `src/screens/workspace/file_tab/tests/parity.rs::each_comment_says_whether_it_is_open_or_resolved` | A pill, not `[status]` (WP-16 scope "open and resolved state"). |
 | No comments: says so | pass | `src/screens/workspace/file_tab/tests/parity.rs::a_file_with_no_comments_says_so` |  |
-| Add with a line number | fail | [#433](https://github.com/perceo-ai/conductor-arch/issues/433) | Written as `src/screens/workspace/file_tab/tests.rs::a_comment_can_be_added_on_a_line_or_on_the_whole_file` and ignored: Rune's paint cache trips a debug assertion with the diff view on show. The behaviour itself is in place |
+| Add with a line number | pass | `src/screens/workspace/file_tab/tests.rs::a_comment_can_be_added_on_a_line_or_on_the_whole_file` |  |
 | Add with no line: about the whole file, body trimmed | pass | `src/screens/workspace/file_tab/tests/parity.rs::a_comment_with_no_line_is_about_the_whole_file` |  |
 | Enter in the body submits | pass | `src/screens/workspace/file_tab/tests/parity.rs::enter_in_the_comment_box_adds_the_comment` |  |
 | An empty body does nothing | pass | `src/screens/workspace/file_tab/tests/parity.rs::a_comment_with_no_words_is_not_sent` |  |
-| A line that is not a number is silently dropped (sent as whole-file) | fail | [#433](https://github.com/perceo-ai/conductor-arch/issues/433) | Written as `src/screens/workspace/file_tab/tests.rs::a_comment_can_be_added_on_a_line_or_on_the_whole_file` and ignored: Rune's paint cache trips a debug assertion with the diff view on show. The behaviour itself is in place (differs on purpose: The form says the line is wrong and sends nothing. WP-16 cleanup.) |
-| Success clears both inputs and shows the comment | pass | `src/screens/workspace/file_tab/tests/parity.rs::enter_in_the_comment_box_adds_the_comment` |  |
+| A line that is not a number is silently dropped (sent as whole-file) | changed | `src/screens/workspace/file_tab/tests.rs::a_comment_can_be_added_on_a_line_or_on_the_whole_file` | The form says the line is wrong and sends nothing. WP-16 cleanup. |
+| Success clears both inputs and shows the comment | pass | `src/screens/workspace/file_tab/tests/parity.rs::enter_in_the_comment_box_adds_the_comment`<br>`src/screens/workspace/file_tab/tests.rs::a_comment_can_be_added_on_a_line_or_on_the_whole_file` |  |
 | A failed add is swallowed; the inputs keep their text | changed | `src/screens/workspace/file_tab/tests/parity.rs::a_comment_that_cannot_be_added_says_so_and_keeps_the_words` | A toast says it failed; the text is kept. QUALITY: no silent failures. |
 | A failed list read shows nothing | changed | `src/screens/workspace/file_tab/tests/parity.rs::comments_that_cannot_be_read_say_so` | Says so. |
 | No edit, resolve or delete; not anchored inline | pass | `src/screens/workspace/file_tab/tests.rs::a_file_opens_on_its_changes_with_its_comments` | Nothing to drive: the list has no such controls. |

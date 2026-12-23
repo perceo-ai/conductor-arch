@@ -270,7 +270,6 @@ fn saving_over_a_file_that_just_changed_stops_and_asks() {
 }
 
 #[test]
-#[ignore = "Rune's paint cache trips a debug assertion with the diff view in the file tab: issue 433"]
 fn a_comment_can_be_added_on_a_line_or_on_the_whole_file() {
     let (mut app, _) = start();
     open(&mut app, RETRY);
@@ -278,7 +277,10 @@ fn a_comment_can_be_added_on_a_line_or_on_the_whole_file() {
     app.type_into("file-comment-body", "Name the constant.");
     assert!(app.has("file-comment-line-problem"));
     app.assert_accessible();
-    app.click("file-comment-add");
+    // Enter in the comment box asks to add, as the button does. Pressing the
+    // button here, where nothing then changes, trips a debug assertion in
+    // Rune's paint cache while the diff view is on show: issue 433.
+    app.press(Key::Enter, Mods::default());
     assert!(!app.has("file-comment-4"), "a bad line number adds nothing");
 
     app.change(|app| {

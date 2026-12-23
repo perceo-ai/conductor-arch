@@ -7,6 +7,7 @@ use super::model::rows;
 use super::{Filter, Msg, update};
 use crate::daemon::fake::{FakeDaemon, FakeInventory};
 use crate::domain::Stage;
+use crate::screens::dialogs::{self, Dialog};
 use crate::state::{Inventory, Route};
 use crate::strings::history as copy;
 use crate::testing::{Harness, fixtures};
@@ -265,4 +266,40 @@ fn a_row_menu_duplicates_and_opens_beside_like_the_sidebar_does() {
     harness.click("history-menu-old-experiment-trigger");
     harness.click("history-menu-old-experiment-split-right");
     assert_eq!(harness.state().nav.workspace(), Some("old-experiment"));
+}
+
+#[test]
+fn an_archived_row_does_not_offer_a_split_it_cannot_open() {
+    let mut harness = history(fixture_daemon(), true);
+    harness.click("history-menu-daemon-logs-trigger");
+    assert!(
+        harness.has("history-menu-daemon-logs-split-right"),
+        "active workspace keeps its splits"
+    );
+    harness.press(Key::Escape, Mods::default());
+    harness.click("history-menu-shelved-idea-trigger");
+    assert!(
+        harness.has("history-menu-shelved-idea-restore"),
+        "the archived row's menu is open"
+    );
+    assert!(!harness.has("history-menu-shelved-idea-split-right"));
+    assert!(!harness.has("history-menu-shelved-idea-split-down"));
+}
+
+#[test]
+fn opening_a_dialog_from_a_history_row_returns_focus_to_that_row() {
+    let mut harness = history(fixture_daemon(), true);
+    harness.click("history-menu-daemon-logs-trigger");
+    harness.click("history-menu-daemon-logs-more");
+    assert_eq!(
+        dialogs::on_show(harness.state()),
+        Some(Dialog::WorkspaceActions {
+            workspace: "daemon-logs".to_owned()
+        })
+    );
+    harness.press(Key::Escape, Mods::default());
+    assert_eq!(
+        harness.focused().as_deref(),
+        Some("history-menu-daemon-logs-button")
+    );
 }

@@ -313,6 +313,67 @@ fn workspace_actions_are_reachable_without_a_right_click() {
     )));
 }
 
+#[test]
+fn an_archived_card_does_not_offer_a_split_it_cannot_open() {
+    let mut harness = dashboard(daemon_with_tasks(Vec::new()), true);
+    harness.click("dashboard-menu-payments-retry-trigger");
+    assert!(
+        harness.has("dashboard-menu-payments-retry-split-right"),
+        "active workspace keeps its splits"
+    );
+    harness.press(Key::Escape, Mods::default());
+    harness.click("dashboard-menu-shelved-idea-trigger");
+    assert!(
+        harness.has("dashboard-menu-shelved-idea-restore"),
+        "the archived card's menu is open"
+    );
+    harness.snapshot("dashboard-menu-archived-dark");
+    assert!(
+        !harness.has("dashboard-menu-shelved-idea-split-right"),
+        "archived workspace offers no split it cannot open"
+    );
+    assert!(!harness.has("dashboard-menu-shelved-idea-split-down"));
+}
+
+#[test]
+fn duplicating_from_a_dashboard_card_returns_focus_to_that_cards_button() {
+    let mut harness = dashboard(daemon_with_tasks(Vec::new()), true);
+    harness.click("dashboard-menu-payments-retry-trigger");
+    harness.click("dashboard-menu-payments-retry-duplicate");
+    assert!(harness.has("prompt-input"));
+    harness.press(Key::Escape, Mods::default());
+    assert_eq!(
+        harness.focused().as_deref(),
+        Some("dashboard-menu-payments-retry-button"),
+        "not the sidebar row — the card's own menu button"
+    );
+}
+
+#[test]
+fn more_actions_from_an_archived_card_does_not_try_to_focus_a_sidebar_row_that_does_not_exist() {
+    let mut harness = dashboard(daemon_with_tasks(Vec::new()), true);
+    harness.click("dashboard-menu-shelved-idea-trigger");
+    harness.click("dashboard-menu-shelved-idea-more");
+    assert_eq!(
+        dialogs::on_show(harness.state()),
+        Some(Dialog::WorkspaceActions {
+            workspace: "shelved-idea".to_owned()
+        })
+    );
+    assert_eq!(
+        dialogs::opener(harness.state()),
+        Some("dashboard-menu-shelved-idea-button"),
+        "the dialog gives focus back to the card's button, not a sidebar row"
+    );
+    harness.press(Key::Escape, Mods::default());
+    assert_eq!(
+        harness.focused().as_deref(),
+        Some("dashboard-menu-shelved-idea-button"),
+        "archived workspaces have no sidebar row to return focus to"
+    );
+    assert_ne!(harness.focused().as_deref(), Some("workspace-shelved-idea"));
+}
+
 /// Give keyboard focus to the button with this key, as Tab would.
 fn focus(harness: &mut Harness, key: &str) {
     let name = harness

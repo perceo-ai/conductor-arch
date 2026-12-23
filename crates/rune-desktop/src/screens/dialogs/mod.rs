@@ -8,7 +8,7 @@
 //!
 //! Open one from anywhere with [`open`]:
 //!
-//! ```ignore
+//! ```text
 //! dialogs::open(app, Dialog::NewWorkspace { repository }, Some("new-workspace-button"));
 //! ```
 //!
@@ -109,6 +109,13 @@ impl State {
         Serial(self.serial)
     }
 
+}
+
+/// The key focus goes back to when the open dialog closes.
+#[cfg(test)]
+#[must_use]
+pub fn opener(app: &AppState) -> Option<&str> {
+    app.screens.dialogs.opener.as_deref()
 }
 
 /// Open `dialog`, replacing any other. `opener` is the key of the element

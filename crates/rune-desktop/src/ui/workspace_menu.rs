@@ -25,9 +25,10 @@ use crate::strings::workspaces as copy;
 use crate::update::{Msg, update};
 
 /// The menu's entries for the workspace called `name`, as it stands now.
-/// Empty when the workspace is gone.
+/// Empty when the workspace is gone. `opener` is the key that gets focus
+/// back from a dialog an entry opens.
 #[must_use]
-pub fn entries(app: &AppState, name: &str) -> Vec<Entry> {
+pub fn entries(app: &AppState, name: &str, opener: &str) -> Vec<Entry> {
     let Some(facts) = app.inventory.workspace(name) else {
         return Vec::new();
     };
@@ -40,13 +41,17 @@ pub fn entries(app: &AppState, name: &str) -> Vec<Entry> {
         let name = name.to_owned();
         move |app: &mut AppState| run(app, &name)
     };
-    let lifecycle = if facts.lifecycle == Lifecycle::Archived {
+    let is_archived = facts.lifecycle == Lifecycle::Archived;
+    let lifecycle = if is_archived {
         Item::new("restore", copy::RESTORE, act(restore)).icon(&icons::HISTORY)
     } else {
         Item::new("archive", copy::ARCHIVE_ITEM, act(ask_archive))
     };
     let mut entries: Vec<Entry> = vec![Item::new("open", copy::OPEN, act(open)).into()];
-    entries.extend(sidebar::splits(name));
+    // An archived workspace cannot be opened in a split.
+    if !is_archived {
+        entries.extend(sidebar::splits(name));
+    }
     entries.extend([
         Entry::Separator,
         Item::new(
@@ -59,7 +64,7 @@ pub fn entries(app: &AppState, name: &str) -> Vec<Entry> {
             .icon(&icons::PENCIL)
             .into(),
     ]);
-    entries.extend(sidebar::places(app, name));
+    entries.extend(sidebar::places(app, name, opener));
     entries.extend([
         Entry::Separator,
         lifecycle.into(),
@@ -67,7 +72,7 @@ pub fn entries(app: &AppState, name: &str) -> Vec<Entry> {
             .destructive()
             .into(),
         Entry::Separator,
-        sidebar::more_actions(name),
+        sidebar::more_actions(name, opener),
     ]);
     entries
 }
@@ -78,7 +83,8 @@ pub fn entries(app: &AppState, name: &str) -> Vec<Entry> {
 pub fn context(row: El, opener: &str, name: &str) -> El {
     let label = copy::actions_for(&workspace_title(name));
     let name = name.to_owned();
-    menu::context(row, opener, &label, move |app| entries(app, &name))
+    let key = opener.to_owned();
+    menu::context(row, opener, &label, move |app| entries(app, &name, &key))
 }
 
 /// A "more" button that opens the workspace menu. `key` names this copy of
@@ -87,8 +93,10 @@ pub fn context(row: El, opener: &str, name: &str) -> El {
 pub fn button(app: &AppState, ui: &mut Ui, key: &str, name: &str) -> El {
     let label = copy::actions_for(&workspace_title(name));
     let trigger = icon_button(&icons::ELLIPSIS, &label).build(&ui.kit);
+    // The button the menu itself gives focus back to.
+    let opener = format!("{key}-button");
     Menu::new(key, &label)
-        .entries(entries(app, name))
+        .entries(entries(app, name, &opener))
         .build(app, ui, trigger)
 }
 

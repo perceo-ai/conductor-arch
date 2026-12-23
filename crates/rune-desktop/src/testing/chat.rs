@@ -1,7 +1,7 @@
 //! A chat the fake daemon can serve: rows a test adds to as it goes, read
 //! back through the same four requests the real daemon answers.
 //!
-//! ```ignore
+//! ```text
 //! let chat = FakeChat::conversation(fixtures::FIRST_WORKSPACE, 7, 3);
 //! let harness = Harness::builder().daemon(chat.daemon()).route(..).start();
 //! chat.agent("One more answer");
@@ -71,7 +71,7 @@ pub fn interaction(
         questions: Vec::new(),
         auto_resolution_ms: None,
         plan_path: None,
-        native_request: serde_json::Value::Null,
+        native_request: ().into(),
         request_fingerprint: id.to_owned(),
         status: ProviderInteractionStatus::Pending,
         resolution: None,

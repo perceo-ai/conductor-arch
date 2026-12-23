@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use rune::Tx;
 
 use super::model::Pane;
+use super::pull_request::model::pull_request_url;
+use crate::domain::WorkspaceFacts;
 use crate::os;
 use crate::os::open::{Opener, PathKind};
 use crate::state::AppState;
@@ -31,16 +33,30 @@ pub enum OpenAction {
     PullRequest { url: String },
 }
 
-/// Every place this pane's workspace can be opened, in menu order.
-#[must_use]
-pub fn actions(app: &AppState, pane: &Pane<'_>) -> Vec<OpenAction> {
+/// The folder the menu opens: the workspace's own, or its repository's when
+/// it has none yet.
+fn folder<'a>(app: &'a AppState, workspace: &'a WorkspaceFacts) -> Option<&'a str> {
     let repository = app
         .inventory
         .repositories()
         .iter()
-        .find(|repository| repository.name == pane.facts.repository)
+        .find(|repository| repository.name == workspace.repository)
         .map(|repository| repository.root_path.as_str());
-    let folder = os::open::workspace_folder(Some(&pane.facts.path), repository);
+    os::open::workspace_folder(Some(&workspace.path), repository)
+}
+
+/// Whether `workspace`'s pane has an Open menu: it does whenever there is a
+/// folder or a pull request to offer. The shortcut that opens the menu asks
+/// this, so it is on exactly when the menu is drawn.
+#[must_use]
+pub fn has_menu(app: &AppState, workspace: &WorkspaceFacts) -> bool {
+    folder(app, workspace).is_some() || pull_request_url(app, &workspace.name).is_some()
+}
+
+/// Every place this pane's workspace can be opened, in menu order.
+#[must_use]
+pub fn actions(app: &AppState, pane: &Pane<'_>) -> Vec<OpenAction> {
+    let folder = folder(app, pane.facts);
     let folders = folder.into_iter().flat_map(|folder| {
         os::open::entries(app, PathKind::Folder)
             .into_iter()

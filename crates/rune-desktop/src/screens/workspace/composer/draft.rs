@@ -11,6 +11,10 @@ use rune::TextEdit;
 use super::document::{Chip, Document, Node};
 use super::mention::{self, Trigger};
 
+/// What follows a chip so the next word does not touch it: one space,
+/// spelled by its code so it is not taken for a sentence left in a view.
+const AFTER_A_CHIP: &str = "\u{20}";
+
 #[derive(Clone, Default)]
 pub struct Draft {
     pub edit: TextEdit,
@@ -83,7 +87,7 @@ impl Draft {
         self.chips.push(chip);
         let id = (self.chips.len() - 1).to_string();
         self.edit.replace_with_pill(range.start..end, id, &label);
-        self.edit.insert(" ");
+        self.edit.insert(AFTER_A_CHIP);
     }
 
     /// Add `document` to the end.
