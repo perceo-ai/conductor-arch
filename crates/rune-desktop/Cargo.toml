@@ -56,6 +56,9 @@ dev-flavor = []
 
 [dev-dependencies]
 regex = "1"
+# tests/updater_trust.rs signs feeds of its own, with keys it makes up, to
+# run the real update engine against them.
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424", features = ["manifest-sign"] }
 
 # The Windows installer is the app's own executable with the files appended;
 # this is the part of the updater that unpacks them and registers the app.

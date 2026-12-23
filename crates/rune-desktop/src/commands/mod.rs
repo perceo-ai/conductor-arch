@@ -107,6 +107,8 @@ command_ids! {
     ShowProcesses => "view-show-processes",
     ShowTimeline => "view-show-timeline",
     ShowContext => "view-show-context",
+    SwitchTheme => "view-switch-theme",
+    NextAccent => "view-next-accent",
     FocusWorkspace => "view-focus-workspace",
 
     AddRepository => "repository-add",
