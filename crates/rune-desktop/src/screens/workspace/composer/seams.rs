@@ -40,7 +40,9 @@ pub fn open_chat_with(app: &mut AppState, from: &Target, agent: SessionKind, mod
                 let remembered = &mut app.prefs.view_mut(&daemon).last_chats;
                 remembered.insert(workspace, ChatId(created));
                 save_prefs(app);
-                chats::reload(app);
+                // A list asked for before the chat existed must not be the
+                // one that decides whether it is remembered.
+                chats::refresh(app, workspace);
             }
             Err(DaemonError::Superseded) => {}
             Err(error) => {

@@ -451,3 +451,34 @@ fn a_reconnect_reads_the_lists_and_the_open_chats_again() {
     assert!(after[1] > before[1], "the Archductors");
     assert!(after[2] > before[2], "and the open pane's chats");
 }
+
+#[test]
+fn a_list_asked_for_before_a_chat_was_opened_does_not_take_the_pane_off_it() {
+    let mut app = showing(PAYMENTS);
+    let (payments, fresh) = (WorkspaceId(1), ChatId(99));
+    app.change(|state| {
+        state.daemon.park();
+        // A read of the list goes out, as after any read of the workspaces.
+        chats::reload(state);
+        // Then a chat is opened here, as the tabs do it. The daemon's
+        // answer to the read above was written before it existed.
+        let chat = crate::screens::workspace::ChatSummary {
+            id: fresh,
+            title: "Just opened".to_owned(),
+            agent: archductor_core::session_kind::SessionKind::new("claude"),
+            model: None,
+            effort: None,
+            fast: false,
+        };
+        chats::add(state, payments, chat);
+        chats::select(state, payments, fresh);
+        chats::refresh(state, payments);
+    });
+    assert!(app.state().daemon.release_oldest(), "the older read lands");
+    app.settle();
+
+    let state = app.state();
+    let remembered = state.prefs.view(&DaemonId::Local).last_chats.get(&payments);
+    assert_eq!(remembered, Some(&fresh), "the pane stays on the chat just opened");
+    assert_eq!(chats::focused(state), Some(fresh.0));
+}

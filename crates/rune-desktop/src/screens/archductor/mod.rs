@@ -74,7 +74,7 @@ impl Screen for Registration {
         }
     }
 
-    fn on_inventory(app: &mut AppState) {
+    fn on_archductors(app: &mut AppState) {
         // What is known of a chat whose Archductor is gone is of no use.
         let kept = app.inventory.archductors();
         let chats = &mut app.screens.archductor.chats;

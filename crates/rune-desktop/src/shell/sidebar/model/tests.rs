@@ -99,6 +99,7 @@ fn an_empty_daemon_has_no_repositories_rather_than_no_matches() {
     let mut inventory = Inventory::default();
     inventory.set_repositories(Vec::new());
     inventory.set_workspaces(Vec::new());
+    inventory.set_archductors(Vec::new());
     let model = build(&inventory, &Route::Dashboard, &[]);
     assert_eq!(model.workspaces_empty, Some(Empty::None));
     assert_eq!(model.archductors_empty, Some(Empty::None));

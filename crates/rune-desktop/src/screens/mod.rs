@@ -38,11 +38,16 @@ pub trait Screen {
     /// not this screen is showing, so its state stays current.
     fn on_daemon_event(_app: &mut AppState, _event: &ArchcarEvent) {}
 
-    /// The inventory was just read afresh, and nothing changed while it was
-    /// being read. Called for every screen, showing or not, before routes to
+    /// The workspaces were just read afresh, and nothing changed while they
+    /// were being read. Called for every screen, showing or not, before routes to
     /// workspaces that no longer exist are dropped. Bring what the screen
     /// holds about workspaces in line with `app.inventory`.
     fn on_inventory(_app: &mut AppState) {}
+
+    /// The Archductors were read afresh. They are a list of their own, read
+    /// apart from the workspaces, so this is not a reason to re-read
+    /// anything about a workspace.
+    fn on_archductors(_app: &mut AppState) {}
 
     /// Whether this screen can run `command` right now. Asked only while
     /// the screen is showing, and only for commands the shell does not

@@ -197,6 +197,15 @@ fn delete(daemon: &FakeDaemon, name: &str) {
 }
 
 /// The daemon gives a freed id to the next workspace it makes.
+/// A workspace was added or removed, as the daemon announces it.
+fn workspaces_changed() -> ArchcarEvent {
+    ArchcarEvent::InventoryChanged {
+        scope: "workspaces".to_owned(),
+        workspace: None,
+        repository: None,
+    }
+}
+
 fn create_with_the_id_of_daemon_logs(daemon: &FakeDaemon, name: &str) {
     daemon.update_inventory(|inventory| {
         inventory
@@ -212,9 +221,9 @@ fn a_new_workspace_with_a_deleted_ones_id_does_not_inherit() {
     app.change(remember_daemon_logs);
 
     delete(&daemon, "daemon-logs");
-    app.emit(ArchcarEvent::ArchductorsChanged {});
+    app.emit(workspaces_changed());
     create_with_the_id_of_daemon_logs(&daemon, "brand-new");
-    app.emit(ArchcarEvent::ArchductorsChanged {});
+    app.emit(workspaces_changed());
 
     assert!(app.has("workspace-brand-new"));
     assert!(local(&app).is_empty());
@@ -248,12 +257,12 @@ fn a_delete_that_fails_costs_nothing() {
     let hidden = fixtures::inventory();
 
     delete(&daemon, "daemon-logs");
-    app.emit(ArchcarEvent::ArchductorsChanged {});
+    app.emit(workspaces_changed());
     assert!(!app.has("workspace-daemon-logs"));
     assert_daemon_logs_remembered(&app);
 
     daemon.set_inventory(hidden);
-    app.emit(ArchcarEvent::ArchductorsChanged {});
+    app.emit(workspaces_changed());
     assert_daemon_logs_remembered(&app);
     assert!(leads_the_sidebar(&app, "daemon-logs"));
 }
@@ -286,7 +295,7 @@ fn a_failed_read_forgets_nothing() {
     app.change(remember_daemon_logs);
 
     daemon.set_unreachable(Some("the service stopped"));
-    app.emit(ArchcarEvent::ArchductorsChanged {});
+    app.emit(workspaces_changed());
     assert_daemon_logs_remembered(&app);
 }
 

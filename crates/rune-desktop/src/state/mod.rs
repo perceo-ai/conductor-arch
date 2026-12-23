@@ -16,7 +16,7 @@ use crate::strings;
 use crate::theme::size;
 use crate::ui::overlay::Overlays;
 
-pub use inventory::{Inventory, Load};
+pub use inventory::{Inventory, List, Load};
 pub use nav::{Nav, Route};
 pub use resource::{Deadline, Resource};
 
@@ -32,12 +32,36 @@ pub enum Connection {
     Lost(Option<String>),
 }
 
-/// Bookkeeping for inventory reads: at most one in flight, and one more
+/// Bookkeeping for one kind of read: at most one in flight, and one more
 /// queued behind it however many changes arrive meanwhile.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct InventorySync {
+pub struct ReadSync {
     pub in_flight: bool,
     pub stale: bool,
+}
+
+/// Bookkeeping for inventory reads. Each list is read on its own, so a slow
+/// one holds up nothing but itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InventorySync {
+    pub workspaces: ReadSync,
+    pub repositories: ReadSync,
+    pub archductors: ReadSync,
+    /// The saved look, read beside the lists.
+    pub look: ReadSync,
+    /// The daemon's own id for itself, as the repositories read last gave
+    /// it. `None` before that read, and from a daemon too old to say.
+    pub instance: Option<String>,
+}
+
+impl InventorySync {
+    pub const fn list(&mut self, list: List) -> &mut ReadSync {
+        match list {
+            List::Workspaces => &mut self.workspaces,
+            List::Repositories => &mut self.repositories,
+            List::Archductors => &mut self.archductors,
+        }
+    }
 }
 
 /// State of the window frame itself.
