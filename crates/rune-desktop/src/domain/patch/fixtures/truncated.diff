@@ -1,0 +1,30 @@
+diff --git a/big.txt b/big.txt
+index 95913c1..52aa350 100644
+--- a/big.txt
++++ b/big.txt
+@@ -1,6000 +1,6000 @@
+-line 1 of the generated table, long enough to add up
+-line 2 of the generated table, long enough to add up
+-line 3 of the generated table, long enough to add up
+-line 4 of the generated table, long enough to add up
+-line 5 of the generated table, long enough to add up
+-line 6 of the generated table, long enough to add up
+-line 7 of the generated table, long enough to add up
+-line 8 of the generated table, long enough to add up
+-line 9 of the generated table, long enough to add up
+-line 10 of the generated table, long enough to add up
+-line 11 of the generated table, long enough to add up
+-line 12 of the generated table, long enough to add up
+-line 13 of the generated table, long enough to add up
+-line 14 of the generated table, long enough to add up
+-line 15 of the generated table, long enough to add up
+-line 16 of the generated table, long enough to add up
+-line 17 of the generated table, long enough to add up
+-line 18 of the generated table, long enough to add up
+-line 19 of the generated table, long enough to add up
+-line 20 of the generated table, long enough to add up
+-line 21 of the generated table, long enough to add up
+-line 22 of the generated table, long enough to add up
+-line 23 of the generated table, long enough to add up
+-line 24 of the generated table, 
+[Diff truncated after 200000 bytes. Open the file for full context.]

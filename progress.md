@@ -1,5 +1,26 @@
 # Progress
 
+## Rune Machines, WP-26 (2026-12-22)
+
+- Copying and moving a workspace between two daemons now lives in
+  `archductor-core` (`archcar::transfer`). `archductor remote import` and
+  `archductor remote transfer` call it and print what they printed before;
+  the Rune app calls the same function. Its failures are typed
+  (`TransferError`), so no surface matches a message prefix any more.
+- Rune (`crates/rune-desktop`): the Machines section (this computer, saved
+  machines, the one in use, switch, forget, the notice when the window is
+  tied to one machine), the one add-machine dialog (verifies before saving,
+  no token for SSH, machines found on Tailscale), and "Copy to this
+  computer" and "Move to…" with a progress dialog that asks before stopping
+  agents and asks where to clone a missing repository.
+- A copy or move pins a wire to each machine before its first request, so
+  switching machine half-way cannot redirect it.
+- Stand-in until its package lands: a plain workspace list on the Machines
+  page of settings carries the copy and move menu (the workspace menu takes
+  it over).
+- The Electron app in `desktop/` is unchanged and still runs its own
+  TypeScript copy of the flow; it goes with the Electron app.
+
 ## Rune Workbench Layout, WP-08 (2026-12-22)
 
 - WP-08 of the Rune rewrite, in `crates/rune-desktop` only; the Electron app
@@ -146,6 +167,22 @@
   `Screen::run_command`.
 - Not built: files and chats in the palette (nothing can open them yet), theme
   commands (WP-05), and live enabling of menu-bar items.
+
+## Rune Shared UI Kit (2026-12-22)
+
+- WP-02 of the Rune rewrite: `crates/rune-desktop/src/ui/` now has the shared
+  controls every screen uses: one menu (button and right-click), one select,
+  dialog, confirm and prompt, toasts, peek card, resizable split, segmented
+  control and tab strip, switch and toggle buttons, status pill, page header,
+  empty state, long-running action row, the full app icon set, Material file
+  icons and one relative-time formatter.
+- `app.overlays` is the single owner of what is open above the page, so Escape
+  closes only the top overlay and focus returns to what opened it.
+- The component gallery (`--scene gallery`, route `Gallery`, not in the
+  sidebar) shows and tests all of it. See `docs/rune/ARCHITECTURE.md`,
+  "Drawing".
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged and
+  the CLI is not affected.
 
 ## Rune Updater Spike, WP-29 (2026-12-22)
 

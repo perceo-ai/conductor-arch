@@ -6491,11 +6491,12 @@ fn import_workspace_from_remote(
     let repository = store
         .find_repository_by_remote_url(repository_url)?
         .ok_or_else(|| {
-            // The desktop keys its "choose where to clone" prompt off this
-            // prefix (`MissingLocalRepositoryError`); keep it stable.
+            // Clients key their "choose where to clone" prompt off this
+            // prefix (`TransferError::MissingRepository`); keep it stable.
             anyhow::anyhow!(
-                "no repository here has remote {repository_url} — rerun with \
-                 `--clone-into <dir>` to clone and register it in one step"
+                "{} {repository_url} — rerun with `--clone-into <dir>` to clone and register it \
+                 in one step",
+                crate::archcar::transfer::MISSING_REPOSITORY_PREFIX
             )
         })?;
 

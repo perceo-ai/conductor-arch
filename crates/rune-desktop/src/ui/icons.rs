@@ -261,6 +261,11 @@ outline!(
     r#"<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>"#
 );
 outline!(
+    PIN,
+    "pin",
+    r#"<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>"#
+);
+outline!(
     PLAY,
     "play",
     r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>"#
@@ -296,6 +301,16 @@ outline!(
     r#"<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>"#
 );
 outline!(CHECK, "check", r#"<path d="M20 6 9 17l-5-5"/>"#);
+outline!(
+    COPY,
+    "copy",
+    r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#
+);
+outline!(
+    GIT_COMMIT,
+    "git-commit",
+    r#"<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>"#
+);
 
 /// Every icon, in name order: for the component gallery and for tests.
 /// `tests/quality/icons_listed.rs` fails when one above is missing here.
@@ -323,6 +338,7 @@ pub static ALL: &[&Icon] = &[
     &CIRCLE_SLASH,
     &CIRCLE_X,
     &CLOUD,
+    &COPY,
     &ELLIPSIS,
     &EXTERNAL,
     &EXTERNAL_LINK,
@@ -333,6 +349,7 @@ pub static ALL: &[&Icon] = &[
     &FOLDER,
     &GAUGE,
     &GIT_BRANCH,
+    &GIT_COMMIT,
     &GIT_COMPARE,
     &GIT_MERGE,
     &GIT_PULL_REQUEST,
@@ -347,6 +364,7 @@ pub static ALL: &[&Icon] = &[
     &PANEL_RIGHT,
     &PAPERCLIP,
     &PENCIL,
+    &PIN,
     &PLAY,
     &PLUS,
     &RADAR,

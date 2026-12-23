@@ -1,0 +1,31 @@
+diff --git a/src/retry.rs b/src/retry.rs
+index 795aefd..913921a 100644
+--- a/src/retry.rs
++++ b/src/retry.rs
+@@ -1,15 +1,16 @@
+ use std::time::Duration;
+ 
+-/// How long to wait before trying a request again.
++/// How long to wait before trying a request again, with jitter.
+ pub struct Backoff {
+     base: Duration,
+     max: Duration,
+     attempt: u32,
++    jitter: f32,
+ }
+ 
+ impl Backoff {
+     pub fn new(base: Duration, max: Duration) -> Backoff {
+-        Backoff { base, max, attempt: 0 }
++        Backoff { base, max, attempt: 0, jitter: 0.2 }
+     }
+ 
+     /// The wait before the next attempt.
+@@ -40,6 +41,6 @@ impl Backoff {
+     }
+ 
+     pub fn exhausted(&self, limit: u32) -> bool {
+-        self.attempt >= limit
++        self.attempt > limit
+     }
+ }

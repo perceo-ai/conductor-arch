@@ -5,16 +5,24 @@
 //! here, once, so no view compares strings. See `docs/rune/CLEANUP.md`.
 
 pub mod background_task;
+pub mod changes;
+pub mod commits;
+pub mod context;
 pub mod drag;
 pub mod fuzzy;
 pub mod git_state;
 pub mod ids;
 pub mod models;
+pub mod language;
+pub mod processes;
 pub mod pull_request;
+pub mod patch;
 pub mod stage;
 pub mod text;
 pub mod time;
+pub mod work_items;
 pub mod workspace;
+pub mod workspace_file;
 
 pub use background_task::{BackgroundTaskFacts, TaskStatus};
 pub use drag::WorkspaceDrag;

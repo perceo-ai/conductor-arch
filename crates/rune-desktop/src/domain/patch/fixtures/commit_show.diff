@@ -1,0 +1,82 @@
+commit c7fec7fc0cb5c8cb9d0a2fcbd30015db793ecd0d
+Author: Ada Example <ada@example.com>
+Date:   Tue Dec 1 10:00:00 2026 +0000
+
+    Add jitter to retry backoff
+    
+    Clients that failed together should not retry together.
+---
+ NOTES.md                         |   3 +++
+ assets/curve.png                 | Bin 12 -> 13 bytes
+ legacy.toml                      |   1 -
+ retry.toml                       |   3 ++-
+ src/{old_name.rs => new_name.rs} |   0
+ src/retry.rs                     |   7 ++++---
+ 6 files changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/NOTES.md b/NOTES.md
+new file mode 100644
+index 0000000..974765e
+--- /dev/null
++++ b/NOTES.md
+@@ -0,0 +1,3 @@
++# Retry
++
++Waits double.
+diff --git a/assets/curve.png b/assets/curve.png
+index 981fc64..226d2b1 100644
+Binary files a/assets/curve.png and b/assets/curve.png differ
+diff --git a/legacy.toml b/legacy.toml
+deleted file mode 100644
+index d816600..0000000
+--- a/legacy.toml
++++ /dev/null
+@@ -1 +0,0 @@
+-legacy = true
+diff --git a/retry.toml b/retry.toml
+index 0008209..e761dc0 100644
+--- a/retry.toml
++++ b/retry.toml
+@@ -1,3 +1,4 @@
+ [retry]
+ base_ms = 100
+-max_ms = 1000
+\ No newline at end of file
++max_ms = 2000
++jitter = 0.2
+\ No newline at end of file
+diff --git a/src/old_name.rs b/src/new_name.rs
+similarity index 100%
+rename from src/old_name.rs
+rename to src/new_name.rs
+diff --git a/src/retry.rs b/src/retry.rs
+index 795aefd..913921a 100644
+--- a/src/retry.rs
++++ b/src/retry.rs
+@@ -1,15 +1,16 @@
+ use std::time::Duration;
+ 
+-/// How long to wait before trying a request again.
++/// How long to wait before trying a request again, with jitter.
+ pub struct Backoff {
+     base: Duration,
+     max: Duration,
+     attempt: u32,
++    jitter: f32,
+ }
+ 
+ impl Backoff {
+     pub fn new(base: Duration, max: Duration) -> Backoff {
+-        Backoff { base, max, attempt: 0 }
++        Backoff { base, max, attempt: 0, jitter: 0.2 }
+     }
+ 
+     /// The wait before the next attempt.
+@@ -40,6 +41,6 @@ impl Backoff {
+     }
+ 
+     pub fn exhausted(&self, limit: u32) -> bool {
+-        self.attempt >= limit
++        self.attempt > limit
+     }
+ }
