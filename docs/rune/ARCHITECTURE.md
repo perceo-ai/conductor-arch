@@ -53,7 +53,7 @@ src/
   domain/       what the daemon's records mean, as typed values
   settings/     Appearance (from the daemon) and DevicePrefs (one local file)
   theme/        every design token
-  strings.rs    every word a person reads
+  strings.rs    every word a person reads, one file per screen in strings/
   ui/           shared components
   shell/        window frame: sidebar, toolbar, app-wide keys
   screens/      one folder per screen + the registry
@@ -152,7 +152,8 @@ Every route already has a screen folder holding a placeholder. To build one:
 
 2. Write `state.rs` (`#[derive(Default)] pub struct State`), `update.rs`,
    `view.rs`, `tests.rs`, and `model.rs` if the view needs derived data.
-3. Add `pub mod <name>` to `src/strings.rs` for your copy.
+3. Put your copy in `src/strings/<name>.rs` and add one `pub mod <name>;`
+   line to the sorted list in `src/strings.rs`.
 
 That is all: your screen's state is `app.screens.<name>`, and the shell
 already routes to it. **A brand-new screen** (a route that does not exist yet)
@@ -407,7 +408,8 @@ Rules:
 
 ## Strings
 
-Every word a person reads is in `src/strings.rs`, in your screen's module:
+Every word a person reads is under `src/strings/`, in your screen's own
+file (`src/strings.rs` only lists the modules and holds what all share):
 constants for fixed copy, small functions for copy with values in it.
 Sentence case; Title Case only for product names; one word per thing
 (workspace, repository, chat, pull request). `tests/quality/copy_style.rs` and
