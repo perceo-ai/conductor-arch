@@ -91,13 +91,17 @@ fn everything(app: &AppState) -> impl Iterator<Item = Entry> {
     let sidebar = SidebarModel::build(SidebarInput {
         inventory: &app.inventory,
         route: app.nav.current(),
-        filter: "",
         pinned: &app.prefs.view(&app.daemon.identity()).pinned_workspaces,
     });
     let commands = COMMANDS
         .iter()
         // Offering to open the palette from inside it would be noise.
-        .filter(|command| command.id != CommandId::OpenPalette)
+        .filter(|command| {
+            !matches!(
+                command.id,
+                CommandId::OpenPalette | CommandId::FilterSidebar
+            )
+        })
         .filter(|command| commands::available(app, command.id))
         .map(|command| Entry {
             target: Target::Command(command.id),

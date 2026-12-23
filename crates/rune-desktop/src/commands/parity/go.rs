@@ -46,18 +46,13 @@ fn back_and_forward_walk_the_history_and_stop_at_its_ends() {
 }
 
 #[test]
-fn next_and_previous_workspace_wrap_and_ignore_the_filter_and_the_archive() {
+fn next_and_previous_workspace_wrap_and_ignore_the_archive() {
     let mut harness = Harness::new();
     let order = workspace_order(harness.state());
     assert!(
         !order.iter().any(|name| name == "shelved-idea"),
         "an archived workspace has no place in the order: {order:?}"
     );
-    // A filter that hides every row changes nothing about the walk.
-    harness.type_into("sidebar-filter", "zzz");
-    harness.press(Key::Escape, Mods::NONE);
-    assert_eq!(workspace_order(harness.state()), order);
-
     harness.press(Key::Down, MOD_ALT);
     assert_eq!(
         harness.state().nav.workspace(),
@@ -103,13 +98,14 @@ fn the_numbered_shortcuts_follow_the_sidebar_with_pins_first() {
 }
 
 #[test]
-fn filter_workspaces_reopens_the_sidebar_and_puts_the_caret_in_the_field() {
+fn search_workspaces_opens_the_search_with_the_caret_in_its_field() {
     let mut harness = Harness::new();
+    // The sidebar need not be open: the search is drawn over the window.
     harness.press(Key::Command('b'), MOD);
     assert!(!harness.state().shell.sidebar.is_open());
     harness.press(Key::Command('f'), MOD_SHIFT);
-    assert!(harness.state().shell.sidebar.is_open());
-    assert!(focus_is_in(&harness, "sidebar-filter"));
+    assert!(harness.state().shell.palette.open);
+    assert!(focus_is_in(&harness, crate::shell::palette::INPUT));
     harness.press(Key::Text("audit".into()), Mods::NONE);
-    assert_eq!(harness.state().shell.filter.text, "audit");
+    assert_eq!(harness.state().shell.palette.query.text, "audit");
 }

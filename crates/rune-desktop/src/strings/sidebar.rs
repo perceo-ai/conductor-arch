@@ -10,9 +10,8 @@ pub const HISTORY: &str = "History";
 pub const SETTINGS: &str = "Settings";
 pub const ACHIEVEMENTS: &str = "Achievements";
 
-pub const FILTER_PLACEHOLDER: &str = "Filter";
-pub const FILTER_LABEL: &str = "Filter Archductors and workspaces";
-pub const CLEAR_FILTER: &str = "Clear filter";
+/// The row that opens the search over workspaces, Archductors and commands.
+pub const SEARCH: &str = "Search";
 
 pub const ARCHDUCTORS: &str = "Archductors";
 pub const NEW_ARCHDUCTOR: &str = "New Archductor";
@@ -26,7 +25,6 @@ pub const WORKSPACES: &str = "Workspaces";
 pub const ADD_REPOSITORY: &str = "Add repository";
 pub const NEW_WORKSPACE: &str = "New workspace";
 pub const NO_REPOSITORIES: &str = "No repositories yet";
-pub const NO_MATCHES: &str = "Nothing matches the filter";
 pub const LOADING: &str = "Loading workspaces…";
 
 pub const AWAITING_INPUT: &str = "An agent is waiting for your answer";

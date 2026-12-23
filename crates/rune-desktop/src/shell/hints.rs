@@ -39,7 +39,7 @@ pub fn view(app: &AppState, ui: &mut Ui) {
     ];
     if app.shell.sidebar.is_open() {
         targets.push((
-            "sidebar-filter".to_owned(),
+            "sidebar-search".to_owned(),
             CommandId::FilterSidebar,
             Side::Right,
         ));

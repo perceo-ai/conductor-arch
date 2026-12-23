@@ -158,12 +158,12 @@ fn open_workspace_in_opens_the_panes_menu_with_or_without_a_pull_request() {
 fn focus_workspace_moves_the_keyboard_from_the_sidebar_into_the_pane() {
     let mut harness = on(fixtures::FIRST_WORKSPACE);
     let pane = crate::screens::workspace::pane_key(crate::domain::WorkspaceId(1));
-    harness.press(Key::Command('f'), MOD_SHIFT);
-    assert!(focus_is_in(&harness, "sidebar-filter"));
+    harness.focus("page-dashboard");
+    assert!(focus_is_in(&harness, "page-dashboard"));
     assert!(!focus_is_in(&harness, &pane));
     harness.press(Key::Command('l'), MOD_ALT);
     assert!(focus_is_in(&harness, &pane), "{:?}", harness.focused());
-    assert!(!focus_is_in(&harness, "sidebar-filter"));
+    assert!(!focus_is_in(&harness, "page-dashboard"));
     assert!(!available(Harness::new().state(), Id::FocusWorkspace));
 }
 
