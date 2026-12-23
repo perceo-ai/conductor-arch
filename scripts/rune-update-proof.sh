@@ -144,12 +144,21 @@ stop_everything() {
   if [[ "$os" == windows ]]; then
     taskkill //F //IM "$slug.exe" >/dev/null 2>&1 || true
     taskkill //F //IM archcar.exe >/dev/null 2>&1 || true
-  else
-    pkill -f "$work/case-" 2>/dev/null || true
-    # An AppImage runs from where it is mounted, not from where it is.
-    pkill -f "/usr/bin/$slug" 2>/dev/null || true
-    pkill -x archcar 2>/dev/null || true
+    return
   fi
+  # Ask, wait until they have gone, then insist: the next case must not
+  # find the last one's background service still on its way out.
+  local signal
+  for signal in TERM KILL; do
+    pkill "-$signal" -f "$work/case-" 2>/dev/null || true
+    # An AppImage runs from where it is mounted, not from where it is.
+    pkill "-$signal" -f "/usr/bin/$slug" 2>/dev/null || true
+    pkill "-$signal" -x archcar 2>/dev/null || true
+    for _ in $(seq 10); do
+      pgrep -x archcar >/dev/null || pgrep -f "$work/case-" >/dev/null || return 0
+      sleep 1
+    done
+  done
 }
 trap 'stop_everything; kill "$server" 2>/dev/null || true' EXIT
 
