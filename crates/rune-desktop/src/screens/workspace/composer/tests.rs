@@ -359,3 +359,45 @@ fn a_draft_stays_with_its_chat_and_its_machine() {
     let other = (DaemonId::Local, OTHER_THREAD);
     assert!(harness.state().screens.workspace.composer.draft(&other).is_blank());
 }
+
+/// Paste attachments (WP-30A sweep): text at the limit stays text, and a
+/// longer paste the daemon will not keep goes in as text too. A paste is
+/// never lost.
+#[test]
+fn a_long_paste_that_cannot_be_saved_goes_in_as_text() {
+    let desk = Desk::default();
+    let mut harness = desk.open();
+    let saves = |harness: &Harness| {
+        let asked = harness.daemon.requests().into_iter();
+        asked.filter(|request| matches!(request, ArchcarRequest::SaveChatPaste { .. })).count()
+    };
+    harness.click(&input());
+    let at_limit = "x".repeat(PASTE_AS_FILE_OVER);
+    harness.runtime().paste(at_limit.clone());
+    harness.settle();
+    assert_eq!(draft(&harness), at_limit);
+    assert_eq!(saves(&harness), 0, "text at the limit is not made a file");
+
+    desk.refuse(true);
+    let long = "y".repeat(PASTE_AS_FILE_OVER + 1);
+    harness.runtime().paste(long.clone());
+    harness.settle();
+    assert_eq!(saves(&harness), 1);
+    assert_eq!(draft(&harness), format!("{at_limit}{long}"));
+}
+
+/// Mentions (WP-30A sweep): "hidden when there are no options", and a
+/// click on a row picks it as Enter does.
+#[test]
+fn a_mention_nothing_matches_has_no_menu_and_a_click_picks_a_row() {
+    let mut harness = Desk::default().open();
+    type_text(&mut harness, "See @zzqqzzqq");
+    assert!(!harness.has(&keys::menu(THREAD)), "{:?}", harness.keys());
+
+    let mut harness = Desk::default().open();
+    type_text(&mut harness, "See @retq");
+    harness.click(&keys::menu_row(THREAD, 0));
+    assert_eq!(draft(&harness), "See @crates/payments/src/retry_queue.rs ");
+    assert!(!harness.has(&keys::menu(THREAD)));
+    assert!(sent(&harness).is_empty(), "a click picked the file; it did not send");
+}
