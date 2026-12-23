@@ -19,6 +19,7 @@ pub mod dashboard;
 pub mod dialog;
 pub mod gallery;
 pub mod history;
+pub mod host_setup;
 pub mod os;
 pub mod palette;
 pub mod placeholder;
