@@ -70,7 +70,7 @@ use crate::provider_projection::{
 
 /// Bump whenever the projection, the chat filters, or the row layout change:
 /// rows written under another format are a miss and get rebuilt.
-pub(crate) const FORMAT: i64 = 1;
+pub(crate) const FORMAT: i64 = 2;
 
 /// Tables, indexes and triggers. Run by the workspace schema migration.
 pub(crate) const SCHEMA: &str = "

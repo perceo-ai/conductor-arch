@@ -17,8 +17,8 @@ use crate::provider_adapters::claude_stream::assistant_tool_calls;
 use crate::provider_events::{ProviderEventKind, ProviderEventPhase, ProviderEventRecord};
 use crate::provider_projection::{
     drop_echoed_user_messages, provider_projection_canonical_id, provider_projection_from_records,
-    provider_projection_item_is_relevant_chat_event, ProjectionRenderClass, ProviderProjectionItem,
-    ProviderProjectionStatus,
+    provider_projection_item_is_relevant_transcript_event, ProjectionRenderClass,
+    ProviderProjectionItem, ProviderProjectionStatus,
 };
 
 /// Clip budgets for the default (non `--full`) transcript. Sized so a handful
@@ -163,7 +163,7 @@ pub fn build_chat_transcript(
 
     let items = drop_echoed_user_messages(provider_projection_from_records(records).items)
         .into_iter()
-        .filter(provider_projection_item_is_relevant_chat_event)
+        .filter(provider_projection_item_is_relevant_transcript_event)
         .collect::<Vec<_>>();
     let ids = items
         .iter()
