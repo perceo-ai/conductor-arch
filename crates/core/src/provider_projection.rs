@@ -625,6 +625,26 @@ pub fn drop_echoed_user_messages(
 }
 
 pub fn provider_projection_item_is_relevant_chat_event(item: &ProviderProjectionItem) -> bool {
+    provider_projection_item_is_relevant_transcript_event(item)
+        && !provider_projection_item_is_empty_user_message(item)
+}
+
+/// A user message with no text and no picture. Claude, run with
+/// `--replay-user-messages`, replays a background task's
+/// `<task-notification>` as a user record whose content is a bare string, so
+/// it carries no text block and projects to a bubble with nothing in it. The
+/// task's own card already says what happened; nobody typed this.
+fn provider_projection_item_is_empty_user_message(item: &ProviderProjectionItem) -> bool {
+    item.render_class == ProjectionRenderClass::UserChat
+        && item.body.trim().is_empty()
+        && item.images.is_empty()
+}
+
+/// What the text transcript keeps: every chat row, and the empty user
+/// messages too, which it lists as background task updates.
+pub fn provider_projection_item_is_relevant_transcript_event(
+    item: &ProviderProjectionItem,
+) -> bool {
     if provider_projection_item_is_parser_noise(item) {
         return false;
     }
@@ -1531,6 +1551,50 @@ mod tests {
                 "{title} should not render in normal chat"
             );
         }
+    }
+
+    #[test]
+    fn a_replayed_task_notification_is_not_a_chat_row() {
+        // What claude replays when a background task ends: a user record whose
+        // content is a bare string, so the adapter finds no text in it.
+        let mut event = record(
+            ProviderEventKind::UserInput,
+            ProviderEventPhase::Started,
+            "user",
+        );
+        event.normalized_payload = json!({ "title": "User input", "body": "" });
+        event.raw_json = json!({
+            "type": "user",
+            "isReplay": true,
+            "origin": { "kind": "task-notification" },
+            "message": {
+                "role": "user",
+                "content": "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"
+            }
+        });
+        let item = provider_projection_from_records(&[event])
+            .items
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(item.render_class, ProjectionRenderClass::UserChat);
+        assert!(item.body.trim().is_empty(), "{:?}", item.body);
+
+        assert!(!provider_projection_item_is_relevant_chat_event(&item));
+        // The text transcript still lists it, as a background task update.
+        assert!(provider_projection_item_is_relevant_transcript_event(&item));
+
+        // A message that is only a picture was sent by a person.
+        let mut picture = item.clone();
+        picture.images = vec![ProjectionImage {
+            media_type: "image/png".to_owned(),
+            bytes: 4,
+        }];
+        assert!(provider_projection_item_is_relevant_chat_event(&picture));
+
+        let mut said = item;
+        said.body = "run the tests".to_owned();
+        assert!(provider_projection_item_is_relevant_chat_event(&said));
     }
 
     #[test]
