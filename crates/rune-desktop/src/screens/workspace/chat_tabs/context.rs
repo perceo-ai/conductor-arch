@@ -79,8 +79,12 @@ impl Source {
 pub struct State {
     sources: BTreeMap<WorkspaceId, Sources>,
     picks: BTreeMap<ChatId, Vec<Pick>>,
-    /// Picks whose text is being read.
-    reading: BTreeSet<(ChatId, PickId)>,
+    /// Picks whose text is being read, each with the ticket of the read
+    /// that counts. An answer carrying any other ticket is to a read taken
+    /// back since.
+    reading: BTreeMap<(ChatId, PickId), u64>,
+    /// The ticket the next read is given.
+    next_ticket: u64,
     /// The new chats on screen last frame, each with its workspace.
     shown: Vec<(WorkspaceId, ChatId)>,
 }
@@ -105,7 +109,7 @@ impl State {
     /// The chat is gone: so is what was picked for it.
     pub fn forget(&mut self, chat: ChatId) {
         self.picks.remove(&chat);
-        self.reading.retain(|(owner, _)| *owner != chat);
+        self.reading.retain(|(owner, _), _| *owner != chat);
     }
 
     fn add(&mut self, chat: ChatId, pick: Pick) {
@@ -113,6 +117,24 @@ impl State {
         if picks.iter().all(|have| have.id != pick.id) {
             picks.push(pick);
         }
+    }
+
+    /// A read of `id` for `chat` is starting. Returns its ticket.
+    fn begin_read(&mut self, chat: ChatId, id: PickId) -> u64 {
+        self.next_ticket += 1;
+        self.reading.insert((chat, id), self.next_ticket);
+        self.next_ticket
+    }
+
+    /// The read with `ticket` came back. Returns whether it is still the
+    /// one that counts, and if so it no longer waits.
+    fn end_read(&mut self, chat: ChatId, id: &PickId, ticket: u64) -> bool {
+        let key = (chat, id.clone());
+        if self.reading.get(&key) != Some(&ticket) {
+            return false;
+        }
+        self.reading.remove(&key);
+        true
     }
 }
 
@@ -240,14 +262,15 @@ pub fn toggle(app: &mut AppState, workspace: WorkspaceId, chat: ChatId, source: 
         }
         return;
     }
-    // A second press while the text is on its way takes the pick back.
-    if context.reading.remove(&(chat, id.clone())) {
+    // A second press while the text is on its way takes the pick back. Its
+    // answer still lands, and finds its ticket gone.
+    if context.reading.remove(&(chat, id.clone())).is_some() {
         return;
     }
     match source {
         Source::Summary(note) => context.add(chat, Pick::summary(note.id, &note.label, &note.body)),
         Source::Chat(past) => {
-            context.reading.insert((chat, id.clone()));
+            let ticket = context.begin_read(chat, id.clone());
             let request = ArchcarRequest::GetChatTranscript { thread_id: past.id };
             app.daemon.request(request, move |app, response| {
                 let pick = response.and_then(|response| {
@@ -255,14 +278,14 @@ pub fn toggle(app: &mut AppState, workspace: WorkspaceId, chat: ChatId, source: 
                         Pick::transcript(past.id, &past.title, &messages)
                     })
                 });
-                read(app, chat, &id, pick);
+                read(app, chat, &id, ticket, pick);
             });
         }
         Source::Plan(plan) => {
             let Some(name) = model::name_of(app, workspace) else {
                 return;
             };
-            state(app).reading.insert((chat, id.clone()));
+            let ticket = state(app).begin_read(chat, id.clone());
             let request = ArchcarRequest::ReadWorkspaceFile {
                 workspace: name,
                 path: plan.path.clone(),
@@ -273,16 +296,23 @@ pub fn toggle(app: &mut AppState, workspace: WorkspaceId, chat: ChatId, source: 
                         Pick::plan(&plan.title, &plan.path, &content)
                     })
                 });
-                read(app, chat, &id, pick);
+                read(app, chat, &id, ticket, pick);
             });
         }
     }
 }
 
 /// The text of a pick came back, or did not.
-fn read(app: &mut AppState, chat: ChatId, id: &PickId, pick: Result<Pick, DaemonError>) {
-    // Taken back, or the chat closed, while the text was on its way.
-    if !state(app).reading.remove(&(chat, id.clone())) {
+fn read(
+    app: &mut AppState,
+    chat: ChatId,
+    id: &PickId,
+    ticket: u64,
+    pick: Result<Pick, DaemonError>,
+) {
+    // Taken back, or the chat closed, while the text was on its way; or
+    // taken back and picked again, so a newer read is the one that counts.
+    if !state(app).end_read(chat, id, ticket) {
         return;
     }
     match pick {
