@@ -59,6 +59,13 @@ fn zone(ui: &Ui, zone: DropZone, hover: Option<DropZone>) -> El {
     } else {
         (theme.overlay.scrim, theme.text.heading)
     };
+    // On a plate of its own, so it reads over whatever the pane shows.
+    let name = el()
+        .px(space::MD)
+        .py(space::XS)
+        .radius(radius::MD)
+        .fill(theme.surface.panel.into())
+        .child(ui::label(label, typography::SMALL_STRONG, text));
     let face = el()
         .w_full()
         .h_full()
@@ -66,7 +73,7 @@ fn zone(ui: &Ui, zone: DropZone, hover: Option<DropZone>) -> El {
         .radius(radius::MD)
         .fill(fill.into())
         .border(size::BORDER, theme.accent.edge.into())
-        .child(ui::label(label, typography::SMALL_STRONG, text));
+        .child(name);
     el().padding(space::XS)
         .child(face)
         .label(label)

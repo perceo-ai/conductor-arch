@@ -47,7 +47,13 @@ pub const fn layout_menu(_ui: &Ui, _pane: &Pane<'_>) -> Option<El> {
 
 pub fn view(app: &AppState, ui: &Ui, pane: &Pane<'_>) -> El {
     let id = pane.facts.id.0;
-    let chat = chat(ui, pane).grow(1.0).min_w(0.0);
+    // Clipped: beside a terminal dock in a short pane there is less room
+    // than the stand-in wants.
+    let chat = chat(ui, pane)
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .clip_rounded(0.0);
     let panels = row().min_w(0.0).min_h(0.0).grow(1.0).child(chat);
     let body = col().min_w(0.0);
     let body = match Extent::of(pane) {

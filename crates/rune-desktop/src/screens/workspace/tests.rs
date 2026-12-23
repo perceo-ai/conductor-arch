@@ -41,6 +41,14 @@ fn thread(id: i64, title: &str) -> ArchcarChatThread {
 fn daemon() -> FakeDaemon {
     let daemon = FakeDaemon::with_inventory(fixtures::inventory());
     daemon.respond(|request| {
+        // The terminal dock under the pane with focus asks for this.
+        if let ArchcarRequest::GetWorkspaceScriptPrompt { workspace, kind } = request {
+            return Some(ArchcarResponse::WorkspaceScriptPrompt {
+                workspace: workspace.clone(),
+                kind: kind.clone(),
+                prompt: String::new(),
+            });
+        }
         let ArchcarRequest::ListChatThreads { workspace } = request else {
             return None;
         };
