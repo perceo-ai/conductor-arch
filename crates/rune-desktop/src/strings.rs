@@ -46,7 +46,6 @@ pub const APP_NAME: &str = "Archductor";
 pub fn count(n: usize, singular: &str, plural: &str) -> String {
     format!("{n} {}", if n == 1 { singular } else { plural })
 }
-<<<<<<< HEAD
 
 /// The window chrome and anything not owned by one screen.
 pub mod shell {
@@ -730,5 +729,5 @@ pub mod gallery {
 }
 
 pub mod terminal;
-=======
->>>>>>> origin/main
+/// The workbench: panel titles, the layout menu, edit mode.
+pub mod workbench;

@@ -12,6 +12,8 @@ use rune::{Key, Mods};
 use super::limits::MAX_TERMINALS;
 use super::seams::ChatTarget;
 use super::state::{Dock, Phase, Tab};
+use crate::domain::LayoutPresetId;
+use crate::screens::workspace::workbench::{self, model::presets};
 use crate::state::Route;
 use crate::strings::terminal as copy;
 use crate::testing::{FakeDaemon, Harness, HarnessBuilder, fixtures};
@@ -84,7 +86,7 @@ fn process(kind: &str) -> ArchcarProcessSummary {
     }
 }
 
-fn answer(request: &ArchcarRequest, screen: &str) -> Option<ArchcarResponse> {
+pub fn answer(request: &ArchcarRequest, screen: &str) -> Option<ArchcarResponse> {
     Some(match request {
         ArchcarRequest::GetWorkspaceScriptPrompt { workspace, kind } => {
             ArchcarResponse::WorkspaceScriptPrompt {
@@ -180,6 +182,13 @@ pub fn started(session: i64) -> ArchcarEvent {
         ready: false,
         runtime_state: None,
     }
+}
+
+/// Give the dock the window's width, as the Watch layout does: a dock full
+/// of terminals does not fit the side column.
+pub fn widen_dock(harness: &mut Harness) {
+    let watch = LayoutPresetId(presets::WATCH.to_owned());
+    harness.change(|app| workbench::update(app, workbench::Msg::Select(watch)));
 }
 
 /// Open a terminal and let its shell start as `session`.
@@ -440,6 +449,7 @@ fn shift_escape_moves_focus_from_the_terminal_to_its_tab() {
 fn no_more_than_six_terminals_open() {
     let shell = Shell::new();
     let mut harness = shell.open();
+    widen_dock(&mut harness);
     for session in 0..MAX_TERMINALS {
         open_terminal(&mut harness, 70 + i64::try_from(session).unwrap());
     }
