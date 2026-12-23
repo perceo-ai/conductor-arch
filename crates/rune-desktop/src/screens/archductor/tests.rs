@@ -15,6 +15,7 @@ use crate::screens::Screen;
 use crate::screens::workspace::composer;
 use crate::state::Route;
 use crate::strings::archductor as copy;
+use crate::strings::chat_cards as card_copy;
 use crate::strings::workspaces;
 use crate::testing::chat::FakeChat;
 use crate::testing::{FakeDaemon, Harness, fixtures};
@@ -276,8 +277,12 @@ fn watch_updates_are_cards_in_its_chat() {
         .route(Route::Archductor { id: FIRST })
         .start();
     assert!(app.has_text(&copy::watch_changes(2)), "{:?}", app.texts());
-    assert!(app.has_text("is waiting for input"));
-    assert!(app.has_text(&copy::chat_number(21)));
+    // Each change is one line of the card (WP-10): where, which chat, what.
+    let waiting = card_copy::watch_where("sidebar-polish", "Tighten the row height", "is waiting for input");
+    assert!(app.has_text(&waiting), "{:?}", app.texts());
+    let unnamed = card_copy::watch_chat(None, 21);
+    let finished = card_copy::watch_where("daemon-logs", &unnamed, "finished its turn");
+    assert!(app.has_text(&finished), "{:?}", app.texts());
     assert!(!app.has("archductor-intro"));
     assert!(app.snapshot("archductor-watch-update-dark").exists());
     app.assert_accessible();
