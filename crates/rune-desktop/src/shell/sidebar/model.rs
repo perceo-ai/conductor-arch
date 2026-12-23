@@ -171,7 +171,7 @@ fn repository_groups(input: SidebarInput<'_>, filter: &str) -> Vec<RepositoryGro
 /// Repositories that still have a workspace in the sidebar but no record of
 /// their own, in the order their workspaces appear. Their rows stay
 /// reachable, and keep their place in next/previous and the numbered slots.
-fn unlisted_repositories<'a>(input: SidebarInput<'a>) -> impl Iterator<Item = &'a str> {
+fn unlisted_repositories(input: SidebarInput<'_>) -> impl Iterator<Item = &str> {
     let listed = input.inventory.repositories();
     let mut seen = BTreeSet::new();
     input

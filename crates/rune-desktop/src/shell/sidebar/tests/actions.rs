@@ -79,7 +79,10 @@ fn renaming_updates_the_row_and_keeps_its_pin() {
     choose(&mut app, "workspace-daemon-logs", "pin");
     choose(&mut app, "workspace-daemon-logs", "rename");
     assert!(app.has("prompt-input"), "renaming asks for the new name");
-    assert!(changes(&app).is_empty());
+    assert!(
+        changes(&app).is_empty(),
+        "nothing is sent before the answer"
+    );
     app.type_into("prompt-input", "daemon-journal");
     rename_in_the_daemon(&daemon, "daemon-logs", "daemon-journal");
     app.click("prompt-confirm");
@@ -149,7 +152,10 @@ fn deleting_says_what_is_lost_and_asks_first() {
     let mut app = Harness::builder().daemon(agreeable()).start();
     choose(&mut app, "workspace-daemon-logs", "delete");
     assert!(app.has_text(&copy::delete_detail("work/daemon-logs")));
-    assert!(changes(&app).is_empty());
+    assert!(
+        changes(&app).is_empty(),
+        "nothing is sent before the answer"
+    );
     app.click("prompt-confirm");
     assert_eq!(
         changes(&app),
@@ -194,7 +200,10 @@ fn a_repository_heading_has_a_menu_a_keyboard_can_reach() {
     app.click("repository-conductor-menu-trigger");
     app.click("repository-conductor-menu-remove");
     assert!(app.has_text(&copy::remove_repository_title("conductor")));
-    assert!(changes(&app).is_empty());
+    assert!(
+        changes(&app).is_empty(),
+        "nothing is sent before the answer"
+    );
     app.click("prompt-confirm");
     assert_eq!(
         changes(&app),

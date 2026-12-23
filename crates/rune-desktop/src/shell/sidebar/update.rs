@@ -4,7 +4,7 @@
 use archductor_core::archcar::protocol::ArchcarRequest;
 
 use super::ask;
-use crate::daemon::DaemonError;
+use crate::daemon::{DaemonError, Transport};
 use crate::state::AppState;
 use crate::strings::sidebar_menus as copy;
 use crate::ui::overlay;
@@ -104,20 +104,17 @@ pub fn update(app: &mut AppState, msg: Msg) {
 
 /// Read the saved machines again. Runs beside every inventory read.
 pub fn load_machines(app: &mut AppState) {
-    app.daemon.clone().run(
-        |transport| transport.machines(),
-        |app, outcome| {
-            let sidebar = &mut app.shell.sidebar_state;
-            match outcome {
-                Ok(machines) => {
-                    sidebar.machines = machines;
-                    sidebar.machines_problem = None;
-                }
-                Err(DaemonError::Superseded) => {}
-                Err(error) => sidebar.machines_problem = Some(error.to_string()),
+    app.daemon.clone().run(Transport::machines, |app, outcome| {
+        let sidebar = &mut app.shell.sidebar_state;
+        match outcome {
+            Ok(machines) => {
+                sidebar.machines = machines;
+                sidebar.machines_problem = None;
             }
-        },
-    );
+            Err(DaemonError::Superseded) => {}
+            Err(error) => sidebar.machines_problem = Some(error.to_string()),
+        }
+    });
 }
 
 /// Send a request whose answer only matters as "it worked": the lists are
