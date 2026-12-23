@@ -53,13 +53,6 @@ impl Presets {
     }
 
     fn answer(&self, request: &ArchcarRequest) -> Option<ArchcarResponse> {
-        // The terminal dock in the Terminal panel asks its own questions.
-        self.layouts(request).or_else(|| terminal::answer(request, terminal::SCREEN))
-    }
-
-    /// The answers about presets alone, for another package's fake daemon
-    /// that wants layout changes kept.
-    pub fn layouts(&self, request: &ArchcarRequest) -> Option<ArchcarResponse> {
         match request {
             ArchcarRequest::ListLayoutPresets => Some(ArchcarResponse::LayoutPresets { presets: self.saved() }),
             ArchcarRequest::SaveLayoutPreset { preset } => {
@@ -86,7 +79,8 @@ impl Presets {
                     .unwrap_or_default();
                 Some(ArchcarResponse::Settings { scope: repository.clone(), toml })
             }
-            _ => None,
+            // The terminal dock in the Terminal panel asks its own questions.
+            other => terminal::answer(other, terminal::SCREEN),
         }
     }
 
@@ -436,8 +430,13 @@ fn a_save_that_fails_keeps_the_layout_and_offers_to_try_again() {
     assert_eq!(wire::read(&presets.saved()[0].layout_json).layout, presets::code_layout());
 
     presets.refuse_saves(false);
-    // By key: the Changes panel has a "Try again" of its own.
-    harness.click("toast-1-action");
+    // The Changes panel has a "Try again" of its own; this is the toast's.
+    let retry = harness
+        .keys()
+        .into_iter()
+        .find(|key| key.starts_with("toast-") && key.ends_with("-action"))
+        .expect("the toast's button");
+    harness.click(&retry);
     assert_eq!(wire::read(&presets.saved()[0].layout_json).layout, layout(&harness));
 }
 

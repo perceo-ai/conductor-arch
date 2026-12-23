@@ -209,8 +209,8 @@ pub(super) fn start_with(light: bool) -> (Harness, Disk) {
     };
     // The terminal dock is not this package's: fold it away.
     harness.click("dock-toggle");
-    // The Files panel sits behind a tab in the workbench's default layout.
-    harness.change(|app| workbench::update(app, workbench::Msg::Reveal(PanelId::Files)));
+    // Files shares its group with Changes, which is the tab on show.
+    harness.change(|app| workbench::update(app, workbench::Msg::Activate(PanelId::Files)));
     (harness, disk)
 }
 

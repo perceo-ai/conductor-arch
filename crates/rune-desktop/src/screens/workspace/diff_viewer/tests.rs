@@ -48,9 +48,10 @@ fn opening_a_file_shows_its_diff_in_the_lists_scope() {
     open(&mut light, RETRY);
     light.snapshot("diff-small-light");
 
-    // A closed diff gives its place back to the chat.
+    // A closed diff gives the chat its place back.
     app.click("diff-viewer-close");
-    assert!(!app.has("diff"));
+    assert!(!app.has("diff-viewer"));
+    assert_eq!(app.state().screens.workspace.diff_viewer.viewer(WORKSPACE).target, None);
 }
 
 #[test]
