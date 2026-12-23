@@ -4,10 +4,10 @@
 //! Rune does the matching, the per-platform labels and the conflict search;
 //! this module only decides which keys each command gets.
 
-use rune::{KeyBinding, KeyBindings, KeySequence, Keymap, Tx};
+use rune::{Chord, KeyBinding, KeyBindings, KeySequence, Keymap, Tx};
 
 use super::{COMMANDS, CommandId};
-use crate::settings::KeymapOverrides;
+use crate::settings::Keymap as Overrides;
 use crate::state::AppState;
 use crate::update::save_prefs;
 
@@ -32,22 +32,26 @@ pub fn defaults(command: CommandId) -> Vec<KeySequence> {
 
 /// The shortcuts a command has now: the person's, or else the defaults.
 #[must_use]
-pub fn keys(overrides: &KeymapOverrides, command: CommandId) -> Vec<KeySequence> {
-    overrides
-        .get(command)
-        .map_or_else(|| defaults(command), <[KeySequence]>::to_vec)
+pub fn keys(overrides: &Overrides, command: CommandId) -> Vec<KeySequence> {
+    command
+        .saved()
+        .and_then(|id| overrides.chords(&id))
+        .map_or_else(
+            || defaults(command),
+            |chords| chords.iter().cloned().map(KeySequence::single).collect(),
+        )
 }
 
 /// The first shortcut of a command as key caps for this platform, such as
 /// `["⌘", "K"]`. `None` when the command has no shortcut.
 #[must_use]
-pub fn keycaps(overrides: &KeymapOverrides, command: CommandId) -> Option<Vec<String>> {
+pub fn keycaps(overrides: &Overrides, command: CommandId) -> Option<Vec<String>> {
     keys(overrides, command).first().map(KeySequence::keycaps)
 }
 
 /// The first shortcut of a command as one label, such as `⌘K`.
 #[must_use]
-pub fn label(overrides: &KeymapOverrides, command: CommandId) -> Option<String> {
+pub fn label(overrides: &Overrides, command: CommandId) -> Option<String> {
     keys(overrides, command).first().map(KeySequence::label)
 }
 
@@ -62,7 +66,7 @@ pub fn alt_keycap() -> String {
 
 /// The whole keymap, for Rune to match key presses against.
 #[must_use]
-pub fn build(overrides: &KeymapOverrides) -> Keymap {
+pub fn build(overrides: &Overrides) -> Keymap {
     let mut keymap = Keymap::new();
     for command in COMMANDS {
         for sequence in keys(overrides, command.id) {
@@ -75,7 +79,7 @@ pub fn build(overrides: &KeymapOverrides) -> Keymap {
 /// Pairs of commands that share a shortcut, or where one command's shortcut
 /// is the start of another's.
 #[must_use]
-pub fn conflicts(overrides: &KeymapOverrides) -> Vec<(CommandId, CommandId)> {
+pub fn conflicts(overrides: &Overrides) -> Vec<(CommandId, CommandId)> {
     let keymap = build(overrides);
     let command_at = |index: usize| {
         keymap
@@ -101,13 +105,18 @@ pub fn rebind(
     app: &mut AppState,
     tx: &mut Tx,
     command: CommandId,
-    keys: Vec<KeySequence>,
+    keys: Vec<Chord>,
 ) -> Result<(), RebindError> {
-    if keys.iter().any(KeySequence::types_character) {
+    let types = |chord: &Chord| KeySequence::single(chord.clone()).types_character();
+    if keys.iter().any(types) {
         return Err(RebindError::NeedsModifier);
     }
+    // Every id in the table is one the saved keymap accepts; a test checks.
+    let Some(saved) = command.saved() else {
+        return Ok(());
+    };
     let mut proposed = app.prefs.keymap.clone();
-    proposed.set(command, keys);
+    proposed.bind(saved, keys);
     let taken = conflicts(&proposed)
         .into_iter()
         .find_map(
@@ -127,28 +136,32 @@ pub fn rebind(
 /// Give `command` its default shortcuts back, and save. A default that the
 /// person has since given to another command stays with that command.
 pub fn reset(app: &mut AppState, tx: &mut Tx, command: CommandId) {
+    let Some(saved) = command.saved() else {
+        return;
+    };
     let mut proposed = app.prefs.keymap.clone();
-    proposed.reset(command);
-    let clashes = |proposed: &KeymapOverrides| {
+    proposed.reset(&saved);
+    let clashes = |proposed: &Overrides| {
         conflicts(proposed)
             .iter()
             .any(|(first, second)| *first == command || *second == command)
     };
     if clashes(&proposed) {
-        let free: Vec<KeySequence> = defaults(command)
-            .into_iter()
-            .filter(|sequence| {
+        let free: Vec<Chord> = defaults(command)
+            .iter()
+            .filter_map(|sequence| sequence.chords().first().cloned())
+            .filter(|chord| {
                 let mut alone = proposed.clone();
-                alone.set(command, vec![sequence.clone()]);
+                alone.bind(saved.clone(), [chord.clone()]);
                 !clashes(&alone)
             })
             .collect();
-        proposed.set(command, free);
+        proposed.bind(saved, free);
     }
     apply(app, tx, proposed);
 }
 
-fn apply(app: &mut AppState, tx: &mut Tx, overrides: KeymapOverrides) {
+fn apply(app: &mut AppState, tx: &mut Tx, overrides: Overrides) {
     tx.set_keymap(build(&overrides));
     app.prefs.keymap = overrides;
     save_prefs(app);

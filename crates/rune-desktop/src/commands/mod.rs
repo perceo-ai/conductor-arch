@@ -45,6 +45,12 @@ macro_rules! command_ids {
                 }
             }
 
+            /// The id the saved keymap files this command under.
+            #[must_use]
+            pub fn saved(self) -> Option<crate::settings::CommandId> {
+                crate::settings::CommandId::new(self.id())
+            }
+
             /// The command with this id. `None` for an id this build does
             /// not know, such as one saved by a newer build.
             #[must_use]
@@ -59,66 +65,66 @@ macro_rules! command_ids {
 }
 
 command_ids! {
-    OpenPalette => "palette.open",
-    ShowShortcuts => "help.shortcuts",
+    OpenPalette => "palette-open",
+    ShowShortcuts => "help-shortcuts",
 
-    NavigateBack => "go.back",
-    NavigateForward => "go.forward",
-    GoToDashboard => "go.dashboard",
-    GoToAttention => "go.attention",
-    GoToHistory => "go.history",
-    GoToAchievements => "go.achievements",
-    GoToSettings => "go.settings",
+    NavigateBack => "go-back",
+    NavigateForward => "go-forward",
+    GoToDashboard => "go-dashboard",
+    GoToAttention => "go-attention",
+    GoToHistory => "go-history",
+    GoToAchievements => "go-achievements",
+    GoToSettings => "go-settings",
 
-    NextWorkspace => "workspace.next",
-    PreviousWorkspace => "workspace.previous",
-    SwitchToWorkspace1 => "workspace.switch-1",
-    SwitchToWorkspace2 => "workspace.switch-2",
-    SwitchToWorkspace3 => "workspace.switch-3",
-    SwitchToWorkspace4 => "workspace.switch-4",
-    SwitchToWorkspace5 => "workspace.switch-5",
-    SwitchToWorkspace6 => "workspace.switch-6",
-    SwitchToWorkspace7 => "workspace.switch-7",
-    SwitchToWorkspace8 => "workspace.switch-8",
-    SwitchToWorkspace9 => "workspace.switch-9",
+    NextWorkspace => "workspace-next",
+    PreviousWorkspace => "workspace-previous",
+    SwitchToWorkspace1 => "workspace-switch-1",
+    SwitchToWorkspace2 => "workspace-switch-2",
+    SwitchToWorkspace3 => "workspace-switch-3",
+    SwitchToWorkspace4 => "workspace-switch-4",
+    SwitchToWorkspace5 => "workspace-switch-5",
+    SwitchToWorkspace6 => "workspace-switch-6",
+    SwitchToWorkspace7 => "workspace-switch-7",
+    SwitchToWorkspace8 => "workspace-switch-8",
+    SwitchToWorkspace9 => "workspace-switch-9",
 
-    ToggleSidebar => "view.toggle-sidebar",
-    FilterSidebar => "view.filter-sidebar",
-    ToggleRightPanel => "view.toggle-right-panel",
-    ToggleTerminal => "view.toggle-terminal",
-    EditLayout => "view.edit-layout",
-    NextPanel => "view.next-panel",
-    PreviousPanel => "view.previous-panel",
-    ShowChanges => "view.show-changes",
-    ShowFiles => "view.show-files",
-    ShowChecks => "view.show-checks",
-    ShowSummary => "view.show-summary",
-    FocusWorkspace => "view.focus-workspace",
+    ToggleSidebar => "view-toggle-sidebar",
+    FilterSidebar => "view-filter-sidebar",
+    ToggleRightPanel => "view-toggle-right-panel",
+    ToggleTerminal => "view-toggle-terminal",
+    EditLayout => "view-edit-layout",
+    NextPanel => "view-next-panel",
+    PreviousPanel => "view-previous-panel",
+    ShowChanges => "view-show-changes",
+    ShowFiles => "view-show-files",
+    ShowChecks => "view-show-checks",
+    ShowSummary => "view-show-summary",
+    FocusWorkspace => "view-focus-workspace",
 
-    AddRepository => "repository.add",
-    NewWorkspace => "workspace.new",
-    WorkspaceActions => "workspace.actions",
-    ArchiveWorkspace => "workspace.archive",
-    OpenWorkspaceFolder => "workspace.open-folder",
-    OpenWorkspaceIn => "workspace.open-in",
-    CopyWorkspaceLink => "workspace.copy-link",
+    AddRepository => "repository-add",
+    NewWorkspace => "workspace-new",
+    WorkspaceActions => "workspace-actions",
+    ArchiveWorkspace => "workspace-archive",
+    OpenWorkspaceFolder => "workspace-open-folder",
+    OpenWorkspaceIn => "workspace-open-in",
+    CopyWorkspaceLink => "workspace-copy-link",
 
-    CreatePullRequest => "pull-request.create",
-    RefreshPullRequest => "pull-request.refresh",
-    MergePullRequest => "pull-request.merge",
-    OpenPullRequest => "pull-request.open",
-    PushBranch => "branch.push",
-    StartReview => "review.start",
+    CreatePullRequest => "pull-request-create",
+    RefreshPullRequest => "pull-request-refresh",
+    MergePullRequest => "pull-request-merge",
+    OpenPullRequest => "pull-request-open",
+    PushBranch => "branch-push",
+    StartReview => "review-start",
 
-    NewChat => "chat.new",
-    CloseChat => "chat.close",
-    FocusComposer => "chat.focus-composer",
-    FindInChat => "chat.find",
-    SendImmediately => "chat.send-immediately",
-    TogglePlanMode => "chat.toggle-plan-mode",
-    ApprovePlan => "chat.approve-plan",
+    NewChat => "chat-new",
+    CloseChat => "chat-close",
+    FocusComposer => "chat-focus-composer",
+    FindInChat => "chat-find",
+    SendImmediately => "chat-send-immediately",
+    TogglePlanMode => "chat-toggle-plan-mode",
+    ApprovePlan => "chat-approve-plan",
 
-    SaveFile => "file.save",
+    SaveFile => "file-save",
 }
 
 impl CommandId {

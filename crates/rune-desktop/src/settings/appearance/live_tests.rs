@@ -10,7 +10,7 @@ use crate::settings::{DevicePrefs, PrefsStore};
 use crate::testing::{FakeDaemon, Harness, fixtures};
 use crate::theme::typography::{self, DEFAULT_MONO, DEFAULT_SANS};
 use crate::theme::{Accent, ColorKey, Density, Mode, ModePreference, Rgba, System, Theme, size};
-use crate::update::Msg;
+use crate::update::{Msg, flush_prefs};
 
 /// A point inside the window's frame inset, where only the window shows.
 const CORNER: (f32, f32) = (2.0, 2.0);
@@ -148,18 +148,20 @@ fn settings_the_daemon_cannot_serve_keep_the_current_look() {
 fn the_first_frame_uses_the_look_this_device_remembers() {
     let dir = std::env::temp_dir().join(format!("archductor-rune-look-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let store = PrefsStore::File(dir.join("prefs.json"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prefs.json");
 
     // First run: the daemon says light, and the app remembers it.
     let (daemon, _) = daemon_with_settings("[customization.view]\ntheme = \"light\"\n");
     let launch = Launch {
-        prefs: store.clone(),
+        prefs: PrefsStore::file_without_timer(path.clone()),
         ..Launch::fake(&daemon)
     };
     let mut first = app::build(launch).headless_runtime(size::WINDOW_DEFAULT, Env::new(true, 1.0));
     first.frame(0.0);
     assert_eq!(first.state.appearance.mode, ModePreference::Light);
-    let (remembered, _) = store.clone().load();
+    flush_prefs(&mut first.state);
+    let remembered = PrefsStore::file(path.clone()).load().prefs;
     assert_eq!(
         remembered.last_appearance.map(|look| look.mode),
         Some(ModePreference::Light)
@@ -169,7 +171,7 @@ fn the_first_frame_uses_the_look_this_device_remembers() {
     let down = FakeDaemon::new();
     down.set_unreachable(Some("not running"));
     let launch = Launch {
-        prefs: store,
+        prefs: PrefsStore::file_without_timer(path),
         ..Launch::fake(&down)
     };
     let mut second = app::build(launch).headless_runtime(size::WINDOW_DEFAULT, Env::new(true, 1.0));

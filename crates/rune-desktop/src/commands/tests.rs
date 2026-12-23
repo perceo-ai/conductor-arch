@@ -3,11 +3,11 @@
 
 use std::collections::BTreeSet;
 
-use rune::{Key, KeyBindings, KeySequence, Mods};
+use rune::{Chord, Key, KeyBindings, KeySequence, Mods};
 
 use super::keymap::{self, RebindError};
 use super::{COMMANDS, CommandId};
-use crate::settings::{KeymapOverrides, PrefsStore};
+use crate::settings::{Keymap as Overrides, PrefsStore};
 use crate::state::Route;
 use crate::testing::Harness;
 use crate::update::Msg;
@@ -22,8 +22,8 @@ const PRIMARY_SHIFT: Mods = Mods {
     ..PRIMARY
 };
 
-fn sequence(keys: &str) -> KeySequence {
-    KeySequence::parse(keys).unwrap()
+fn chord(keys: &str) -> Chord {
+    keys.parse().unwrap()
 }
 
 /// A preferences file of this test's own, empty to start with.
@@ -33,7 +33,7 @@ fn scratch(name: &str) -> PrefsStore {
         std::process::id()
     ));
     let _ = std::fs::remove_file(&path);
-    PrefsStore::File(path)
+    PrefsStore::file_without_timer(path)
 }
 
 #[test]
@@ -45,13 +45,14 @@ fn every_command_has_one_row_and_a_unique_id() {
         assert!(ids.insert(id.id()), "{} is used twice", id.id());
         assert_eq!(CommandId::parse(id.id()), Some(id));
         assert_ne!(id.spec().label, "");
+        assert!(id.saved().is_some(), "{} cannot be saved", id.id());
     }
     assert_eq!(COMMANDS.len(), CommandId::ALL.len());
 }
 
 #[test]
 fn default_shortcuts_parse_and_do_not_conflict() {
-    let defaults = KeymapOverrides::default();
+    let defaults = Overrides::default();
     let mut listing = Vec::new();
     for command in COMMANDS {
         if !command.keys.is_empty() {
@@ -128,8 +129,8 @@ fn a_shortcut_typed_in_a_text_field_fires_only_if_the_command_allows_it() {
 fn a_rebound_shortcut_takes_effect_and_survives_a_restart() {
     let store = scratch("rebind");
     let mut harness = Harness::builder().prefs(store.clone()).start();
-    harness.change_tx(|app, tx| {
-        let keys = vec![sequence("mod+shift+u")];
+    harness.change_with(|app, tx| {
+        let keys = vec![chord("mod+shift+u")];
         assert_eq!(
             keymap::rebind(app, tx, CommandId::ToggleSidebar, keys),
             Ok(())
@@ -140,22 +141,20 @@ fn a_rebound_shortcut_takes_effect_and_survives_a_restart() {
     harness.press(Key::Command('u'), PRIMARY_SHIFT);
     assert!(!harness.state().shell.sidebar.is_open(), "new keys work");
 
-    let saved = store.clone().load().0.keymap;
-    assert_eq!(
-        saved.get(CommandId::ToggleSidebar),
-        Some([sequence("mod+shift+u")].as_slice())
-    );
+    let saved = store.clone().load().prefs.keymap;
+    let id = CommandId::ToggleSidebar.saved().unwrap();
+    assert_eq!(saved.chords(&id), Some([chord("mod+shift+u")].as_slice()));
     // The sidebar was left closed, and that is remembered too.
     let mut restarted = Harness::builder().prefs(store.clone()).start();
     assert!(!restarted.state().shell.sidebar.is_open());
     restarted.press(Key::Command('u'), PRIMARY_SHIFT);
     assert!(restarted.state().shell.sidebar.is_open());
 
-    restarted.change_tx(|app, tx| keymap::reset(app, tx, CommandId::ToggleSidebar));
+    restarted.change_with(|app, tx| keymap::reset(app, tx, CommandId::ToggleSidebar));
     restarted.press(Key::Command('b'), PRIMARY);
     assert!(!restarted.state().shell.sidebar.is_open());
-    assert!(store.clone().load().0.keymap.is_empty());
-    if let PrefsStore::File(path) = store {
+    assert!(store.clone().load().prefs.keymap.is_default());
+    if let Some(path) = store.path() {
         let _ = std::fs::remove_file(path);
     }
 }
@@ -163,23 +162,23 @@ fn a_rebound_shortcut_takes_effect_and_survives_a_restart() {
 #[test]
 fn rebinding_refuses_taken_keys_and_keys_that_type() {
     let mut harness = Harness::new();
-    harness.change_tx(|app, tx| {
+    harness.change_with(|app, tx| {
         assert_eq!(
-            keymap::rebind(app, tx, CommandId::NewChat, vec![sequence("mod+k")]),
+            keymap::rebind(app, tx, CommandId::NewChat, vec![chord("mod+k")]),
             Err(RebindError::Taken(CommandId::OpenPalette))
         );
         assert_eq!(
-            keymap::rebind(app, tx, CommandId::NewChat, vec![sequence("a")]),
+            keymap::rebind(app, tx, CommandId::NewChat, vec![chord("a")]),
             Err(RebindError::NeedsModifier)
         );
-        assert!(app.prefs.keymap.is_empty(), "a refusal changes nothing");
+        assert!(app.prefs.keymap.is_default(), "a refusal changes nothing");
         // Freeing the keys first makes them available.
         assert_eq!(
-            keymap::rebind(app, tx, CommandId::OpenPalette, vec![sequence("mod+p")]),
+            keymap::rebind(app, tx, CommandId::OpenPalette, vec![chord("mod+p")]),
             Ok(())
         );
         assert_eq!(
-            keymap::rebind(app, tx, CommandId::NewChat, vec![sequence("mod+k")]),
+            keymap::rebind(app, tx, CommandId::NewChat, vec![chord("mod+k")]),
             Ok(())
         );
         assert_eq!(keymap::conflicts(&app.prefs.keymap), Vec::new());

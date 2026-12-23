@@ -80,7 +80,7 @@ fn everything(app: &AppState) -> impl Iterator<Item = Entry> {
         inventory: &app.inventory,
         route: app.nav.current(),
         filter: "",
-        pinned: &app.prefs.pinned_workspaces,
+        pinned: &app.prefs.view(&app.daemon.identity()).pinned_workspaces,
     });
     let commands = COMMANDS
         .iter()

@@ -49,7 +49,7 @@ pub fn view(app: &AppState, ui: &mut Ui) {
 
 /// The first nine workspaces, as long as their rows are on screen.
 fn numbered_workspaces(app: &AppState) -> Vec<(String, CommandId, Side)> {
-    let folded = &app.prefs.collapsed_sections;
+    let folded = &app.prefs.view(&app.daemon.identity()).collapsed_sections;
     commands::workspace_order(app)
         .into_iter()
         .take(NUMBERED)

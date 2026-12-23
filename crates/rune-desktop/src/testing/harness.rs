@@ -24,7 +24,7 @@ pub struct HarnessBuilder {
     dark: bool,
     scale: f32,
     route: Option<Route>,
-    prefs: Option<PrefsStore>,
+    prefs: PrefsStore,
 }
 
 impl HarnessBuilder {
@@ -56,6 +56,14 @@ impl HarnessBuilder {
         self
     }
 
+    /// Keep preferences in this store instead of nowhere, to test what
+    /// survives a restart: start a second harness on the same file.
+    #[must_use]
+    pub fn prefs(mut self, store: PrefsStore) -> Self {
+        self.prefs = store;
+        self
+    }
+
     /// Open on this route.
     #[must_use]
     pub fn route(mut self, route: Route) -> Self {
@@ -63,22 +71,13 @@ impl HarnessBuilder {
         self
     }
 
-    /// Keep preferences in this store instead of nowhere: for tests of what
-    /// survives a restart. Point it at a scratch file, never the real one.
-    #[must_use]
-    pub fn prefs(mut self, store: PrefsStore) -> Self {
-        self.prefs = Some(store);
-        self
-    }
-
     /// Start the app and let it load.
     #[must_use]
     pub fn start(self) -> Harness {
-        let mut launch = Launch::fake(&self.daemon);
-        if let Some(store) = self.prefs {
-            launch.prefs = store;
-        }
-        let app = app::build(launch);
+        let app = app::build(Launch {
+            prefs: self.prefs,
+            ..Launch::fake(&self.daemon)
+        });
         let mut runtime = app.headless_runtime(self.size, Env::new(self.dark, self.scale));
         snapshot::prepare(&mut runtime);
         let mut harness = Harness {
@@ -115,7 +114,7 @@ impl Harness {
             dark: true,
             scale: 1.0,
             route: None,
-            prefs: None,
+            prefs: PrefsStore::memory(),
         }
     }
 
@@ -148,11 +147,18 @@ impl Harness {
         self.settle();
     }
 
-    /// Change state with the transaction a handler would get: for code that
-    /// moves focus, scrolls or replaces the keymap.
-    pub fn change_tx(&mut self, change: impl FnOnce(&mut AppState, &mut Tx)) {
+    /// Change state as a handler that also talks to the window would: with
+    /// the transaction that opens links and dialogs.
+    pub fn change_with(&mut self, change: impl FnOnce(&mut AppState, &mut Tx)) {
         self.runtime.update(change);
         self.settle();
+    }
+
+    /// The headless runtime, for what the harness has no call of its own:
+    /// window state (`set_maximized`) and what the app asked the operating
+    /// system for (`take_url_requests`, `file_dialog`).
+    pub const fn runtime(&mut self) -> &mut Runtime<AppState> {
+        &mut self.runtime
     }
 
     /// Deliver a daemon event, as the live event stream would.
@@ -326,7 +332,7 @@ mod live {
     fn live_daemon_fills_the_sidebar() {
         let launch = Launch {
             execution: Execution::Inline,
-            prefs: PrefsStore::Memory,
+            prefs: PrefsStore::memory(),
             ..Launch::live()
         };
         let mut runtime =

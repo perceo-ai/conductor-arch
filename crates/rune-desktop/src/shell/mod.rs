@@ -2,6 +2,7 @@
 //! the toolbar above it, and the overlays any screen can raise: the command
 //! palette, the shortcut list, shortcut hints and confirmations.
 
+mod caption;
 mod confirm;
 mod hints;
 mod keys;

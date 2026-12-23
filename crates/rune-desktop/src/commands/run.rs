@@ -195,7 +195,7 @@ pub fn workspace_order(app: &AppState) -> Vec<String> {
         inventory: &app.inventory,
         route: app.nav.current(),
         filter: "",
-        pinned: &app.prefs.pinned_workspaces,
+        pinned: &app.prefs.view(&app.daemon.identity()).pinned_workspaces,
     })
     .workspace_order()
     .map(str::to_owned)

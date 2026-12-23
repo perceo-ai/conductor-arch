@@ -1,10 +1,11 @@
 //! The root view: builds the per-frame [`Ui`], asks the registry for the
 //! current screen, and frames it.
 
-use rune::{Cx, El, row};
+use rune::{Cx, El, Tx, row};
 use rune_kit::shell::{SplitView, Toolbar};
 
-use super::{confirm, hints, palette, shortcuts, sidebar};
+use super::{caption, confirm, hints, palette, shortcuts, sidebar};
+use crate::os::{self, WindowControls};
 use crate::state::AppState;
 use crate::strings;
 use crate::theme::{System, size, space};
@@ -26,7 +27,7 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
             |state: &mut AppState| &mut state.shell.sidebar,
             sidebar,
         )
-        .toolbar(toolbar(app, &ui))
+        .toolbar(toolbar(app, &ui, cx.is_maximized()))
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(size::FRAME_INSET)
         .toolbar_in_panel()
@@ -37,10 +38,12 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     palette::view(app, &mut ui);
     shortcuts::view(app, &mut ui);
     confirm::view(app, &mut ui);
-    commands::attach(rune_kit::root(frame, ui.overlays))
+    commands::attach(rune_kit::root(frame, ui.overlays)).on_window_focus(
+        |app: &mut AppState, focused: bool, _: &mut Tx| os::window::focus_changed(app, focused),
+    )
 }
 
-fn toolbar(app: &AppState, ui: &Ui) -> Toolbar {
+fn toolbar(app: &AppState, ui: &Ui, maximized: bool) -> Toolbar {
     let back = ui::icon_button(&icons::ARROW_LEFT, strings::shell::BACK)
         .disabled(!app.nav.can_go_back())
         .on_press(send(Msg::Back))
@@ -51,7 +54,11 @@ fn toolbar(app: &AppState, ui: &Ui) -> Toolbar {
         .on_press(send(Msg::Forward))
         .build(&ui.kit)
         .key("nav-forward");
-    Toolbar::new()
+    let toolbar = Toolbar::new()
         .leading(row().gap(space::HAIR).child(back).child(forward))
-        .title(screens::title(app))
+        .title(screens::title(app));
+    match app.os.platform.window_controls() {
+        WindowControls::Native => toolbar,
+        WindowControls::Drawn => toolbar.trailing(caption::buttons(ui, maximized)),
+    }
 }

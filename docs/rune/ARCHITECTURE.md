@@ -49,6 +49,7 @@ src/
   state/        AppState, Route, Nav, Inventory
   update.rs     Msg + update: every shell-level state change
   daemon/       the only code that talks to archcar
+  os/           the only code that touches the computer: window, links, files, programs, log
   domain/       what the daemon's records mean, as typed values
   settings/     Appearance (from the daemon) and DevicePrefs (one local file)
   theme/        every design token
@@ -74,6 +75,7 @@ runtime:
 | `appearance` | Mode, accent, density, the colours a person set, fonts and terminal options, as saved in the daemon. |
 | `prefs` | `DevicePrefs`: what this device remembers. |
 | `shell` | Sidebar pane, filter text, the notice line. |
+| `os` | The host (real or scripted), the log, the platform, window focus. |
 | `screens` | One field per screen: `app.screens.<name>` is that screen's `State`. |
 
 Rules:
@@ -328,6 +330,42 @@ one the environment pins it to. That is `app.daemon.identity()`, a
   file, service units, starting a sidecar. `tests/quality/daemon_uses_core.rs`
   fails on a local copy.
 
+## The operating system
+
+`src/os/` is the only code that starts a program, opens a path or a link,
+shows a native dialog or writes the log. Screens call it; they never reach
+for `std::process`, `rune::open_path` or `tx.open_url` themselves.
+
+| Need | Call |
+| --- | --- |
+| Follow a link from agent output | `os::open::follow_link(app, tx, href, folder)`. Web and mail links open outside; a file in the workspace comes back as a `FileLink` for you to show in a file tab; anything else is refused with a notice. The policy table is in `os/links.rs`. |
+| Open a known web link | `os::open::open_url(app, tx, url)` |
+| "Open in" menu rows | `os::open::entries(app, PathKind::Folder)` gives each row's label and `Availability`. Draw unavailable rows disabled, with `reason()` as help text. |
+| Open a path | `os::open::open_path(app, path, Opener::Editor(Editor::Cursor))` |
+| Folder picker | `os::window::pick_folder(tx, title, start_in, \|app, choice\| ..)` |
+| Run `git` or `gh` | `os::run(app, \|host\| github::list_repositories(host), \|app, result\| ..)`. The work runs off the UI thread. |
+| Write to the log | `app.os.log.write(Category::Open, "..")`, in `<state>/logs/rune-desktop.log` |
+| Which platform | `app.os.platform`, never `cfg!` in a view |
+
+Rules:
+
+- **Paths belong to the machine that holds the files.** While a remote
+  machine is connected, `os::open::availability(app, action)` is
+  `Unavailable` with a sentence that says why. Ask before you draw the
+  control, so it is disabled and explained rather than failing on click.
+- **Handlers that open links or dialogs take the transaction:**
+  `.on_press(|app: &mut AppState, tx: &mut Tx| ..)`.
+- **Tests never touch the real computer.** `Launch::fake` gives a scripted
+  host: script it with `app.os.host.answer("gh", "api", Ok(json))`,
+  `.install("code")`, `.create(path)`, and assert on `app.os.host.calls()`.
+  Links and dialogs are read back from the runtime:
+  `harness.runtime().take_url_requests()`, `.file_dialog()`,
+  `.resolve_file_dialog(..)`.
+- **Window controls.** macOS keeps its traffic lights. On Windows and Linux
+  the window has no native title bar and `shell/caption.rs` draws minimize,
+  maximize or restore, and close at the end of the toolbar. To draw another
+  platform's frame in a test, set `state.os.platform`.
+
 ## Strings
 
 Every word a person reads is in `src/strings.rs`, in your screen's module:
@@ -349,9 +387,43 @@ Sentence case; Title Case only for product names; one word per thing
   settings-changed event yet). `DevicePrefs::last_appearance` remembers the
   last look read, only so the window opens in it.
 - **Device preferences** are `settings::DevicePrefs`: one typed, versioned
-  JSON file in Archductor's state directory. To remember something on this
-  device, add a field with a serde default, change it in an update function
-  and call `update::save_prefs(app)`. Do not write another file.
+  JSON file in Archductor's state directory (`rune-desktop-prefs.json`, beside
+  the CLI's and the daemon's state). Do not write another file.
+
+  | Section | Holds |
+  | --- | --- |
+  | `prefs.chat` | The agent and model a new chat starts on. |
+  | `prefs.sounds` | Which sounds play. |
+  | `prefs.keymap` | Changed shortcuts: `CommandId` to `rune::Chord`s. Unchanged commands are absent. |
+  | `prefs.window` | Sidebar width and open state, terminal dock open state. |
+  | `prefs.updates` | The update the person dismissed. |
+  | `prefs.view(&app.daemon.identity())` | Per daemon: pinned workspaces, folded sidebar sections, layout preset and last chat per workspace, open panes. |
+
+  - **To remember something**, add a field with a serde default to the
+    section it belongs to, change it in an update function and call
+    `update::save_prefs(app)`. That returns at once; the file is written a
+    moment later, off the UI thread, once for however many changes arrived.
+  - **Anything about a workspace or a chat goes in the per-daemon view,
+    keyed by its id** (`domain::WorkspaceId`, `domain::ChatId`), never by
+    name and never by a built-up string. Ids survive a rename; names do not.
+    `app.daemon.identity()` is the `DaemonId`, so two daemons never share a
+    pin, and a switch shows the other daemon's view with no code of yours.
+  - **You do not clean up.** After every current inventory read the shell
+    checks the view against the daemon (`settings/view/reconcile.rs`): an id
+    the daemon gave to another workspace, or another daemon behind the same
+    connection, drops what was remembered; a workspace that is only hidden
+    (a delete in progress) keeps it; one gone for 30 days is forgotten.
+    Validate what you read all the same: a remembered chat may have been
+    closed.
+  - **To change what a saved field means**, bump `PREFS_VERSION` and add a
+    step to `settings/migrate.rs`, with a test that reads a file of the old
+    shape.
+  - A file that cannot be read is moved aside and the person is told; a file
+    from a newer build is left alone and nothing is written that run.
+  - Nothing is imported from the Electron app. Its preferences are in
+    Chromium's storage, which this app cannot read, so a person switching
+    over starts with defaults for these. Everything the daemon stores
+    carries over.
 
 ## Testing
 
@@ -383,8 +455,8 @@ fn shows_achievements_and_opens_one() {
 
 | Harness call | Use |
 | --- | --- |
-| `Harness::new()`, `Harness::builder().light().size(w, h).route(r).daemon(d).start()` | Start the app. |
-| `app.daemon` | The `FakeDaemon`: `respond(..)` scripts answers, `update_inventory(..)` edits the lists, `requests()` shows what was asked, `set_unreachable(..)` takes it down, `set_delay(..)` makes it slow, `drop_streams()` cuts the event stream, `set_identity(..)` and `refuse_switch(..)` play another machine. |
+| `Harness::new()`, `Harness::builder().light().size(w, h).route(r).daemon(d).start()` | Start the app. Add `.prefs(store)` to keep preferences in a file and test a restart. |
+| `app.daemon` | The `FakeDaemon`: `respond(..)` scripts answers, `update_inventory(..)` edits the lists, `requests()` shows what was asked, `set_unreachable(..)` takes it down, `set_delay(..)` makes it slow, `drop_streams()` cuts the event stream, `set_identity(..)` and `refuse_switch(..)` play another machine, `set_self_id(..)` plays another daemon behind the same connection. |
 | `app.click(key)`, `app.type_into(key, text)`, `app.press(key, mods)` | Input. |
 | `app.dispatch(Msg)`, `app.change(\|state\| ..)` | Send a shell message; run a screen's `update`. |
 | `app.emit(event)` | Deliver a daemon event. |

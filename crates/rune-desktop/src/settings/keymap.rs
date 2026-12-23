@@ -1,106 +1,229 @@
-//! Keyboard shortcuts the person changed on this device.
+//! The shortcuts a person changed on this device.
 //!
-//! Only changes are saved: a command that is not listed here keeps its
-//! default shortcuts, so a new default reaches everyone who never touched
-//! that command.
+//! Only the changes are kept: a command that is not here uses its default
+//! chords, and a command mapped to no chords is unbound. The command list,
+//! its defaults and conflict handling belong to the commands module; this is
+//! only what is remembered.
+//!
+//! In the file it is a map from a command's id to its chords, each chord in
+//! Rune's canonical spelling:
+//!
+//! ```json
+//! "keymap": { "open-palette": ["mod+p"], "toggle-sidebar": [] }
+//! ```
+//!
+//! The Electron app kept one string in a language of its own
+//! (`"palette=ctrl+p; focus=ctrl+j"`) and re-read it on every key press.
+//! Here every chord is a [`Chord`] from the moment the file is loaded.
 
 use std::collections::BTreeMap;
 
-use rune::KeySequence;
+use rune::Chord;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::commands::CommandId;
+/// The stable id of a command: lowercase words joined by hyphens, as in
+/// `open-palette`. It is what a binding is saved under, so it must not
+/// change when the command's label does.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CommandId(String);
 
-/// The saved shortcuts of each rebound command. An empty list means the
-/// person removed the command's shortcuts.
+impl CommandId {
+    /// `None` unless `id` is lowercase ASCII letters and digits in
+    /// hyphen-separated words.
+    #[must_use]
+    pub fn new(id: &str) -> Option<Self> {
+        let word = |word: &str| {
+            !word.is_empty()
+                && word
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        };
+        id.split('-').all(word).then(|| Self(id.to_owned()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Shortcut changes, by command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct KeymapOverrides(BTreeMap<CommandId, Vec<KeySequence>>);
-
-impl KeymapOverrides {
-    /// What the person chose for `command`, or `None` for its defaults.
-    #[must_use]
-    pub fn get(&self, command: CommandId) -> Option<&[KeySequence]> {
-        self.0.get(&command).map(Vec::as_slice)
-    }
-
-    pub fn set(&mut self, command: CommandId, keys: Vec<KeySequence>) {
-        self.0.insert(command, keys);
-    }
-
-    /// Go back to the defaults for `command`.
-    pub fn reset(&mut self, command: CommandId) {
-        self.0.remove(&command);
-    }
-
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
+pub struct Keymap {
+    changed: BTreeMap<CommandId, Vec<Chord>>,
 }
 
-// On disk this is `{ "<command id>": ["mod+k", ...] }`. Ids and key
-// sequences are text there and typed everywhere else. A command or a key
-// this build does not know is skipped rather than failing the whole file.
+impl Keymap {
+    /// The chords a person chose for `command`: `None` when they left the
+    /// default alone, and an empty list when they unbound it.
+    #[must_use]
+    pub fn chords(&self, command: &CommandId) -> Option<&[Chord]> {
+        self.changed.get(command).map(Vec::as_slice)
+    }
 
-impl Serialize for KeymapOverrides {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let saved: BTreeMap<&str, Vec<String>> = self
-            .0
+    /// Replace the chords for `command`. An empty list unbinds it. A chord
+    /// listed twice is kept once.
+    pub fn bind(&mut self, command: CommandId, chords: impl IntoIterator<Item = Chord>) {
+        self.changed.insert(command, distinct(chords));
+    }
+
+    /// Go back to the default chords for `command`. Returns whether there was
+    /// a change to drop.
+    pub fn reset(&mut self, command: &CommandId) -> bool {
+        self.changed.remove(command).is_some()
+    }
+
+    /// Go back to every default.
+    pub fn reset_all(&mut self) {
+        self.changed.clear();
+    }
+
+    /// Whether every command uses its defaults.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        self.changed.is_empty()
+    }
+
+    /// Every changed command with its chords, in id order.
+    pub fn changes(&self) -> impl Iterator<Item = (&CommandId, &[Chord])> {
+        self.changed
             .iter()
-            .map(|(command, keys)| (command.id(), keys.iter().map(ToString::to_string).collect()))
-            .collect();
-        saved.serialize(serializer)
+            .map(|(command, chords)| (command, chords.as_slice()))
     }
 }
 
-impl<'de> Deserialize<'de> for KeymapOverrides {
+fn distinct(chords: impl IntoIterator<Item = Chord>) -> Vec<Chord> {
+    let mut kept: Vec<Chord> = Vec::new();
+    for chord in chords {
+        if !kept.contains(&chord) {
+            kept.push(chord);
+        }
+    }
+    kept
+}
+
+impl Serialize for Keymap {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.changed.iter().map(|(command, chords)| {
+            let chords: Vec<String> = chords.iter().map(ToString::to_string).collect();
+            (command.as_str(), chords)
+        }))
+    }
+}
+
+/// Reads what it can. A hand-edited entry with a misspelt id or chord is
+/// dropped on its own; it does not cost the person the rest of their
+/// settings. An entry whose chords were all unreadable is dropped whole,
+/// which restores the default rather than unbinding the command.
+impl<'de> Deserialize<'de> for Keymap {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let saved = BTreeMap::<String, Vec<String>>::deserialize(deserializer)?;
-        let known = saved.into_iter().filter_map(|(id, keys)| {
-            let keys = keys
-                .iter()
-                .filter_map(|keys| KeySequence::parse(keys).ok())
-                .collect();
-            Some((CommandId::parse(&id)?, keys))
-        });
-        Ok(Self(known.collect()))
+        let written = BTreeMap::<String, Vec<String>>::deserialize(deserializer)?;
+        let mut keymap = Self::default();
+        for (id, spelled) in written {
+            let Some(command) = CommandId::new(&id) else {
+                continue;
+            };
+            let chords = distinct(spelled.iter().filter_map(|chord| chord.parse().ok()));
+            if chords.is_empty() && !spelled.is_empty() {
+                continue;
+            }
+            keymap.changed.insert(command, chords);
+        }
+        Ok(keymap)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use rune::KeySequence;
+    use rune::Chord;
 
-    use super::KeymapOverrides;
-    use crate::commands::CommandId;
+    use super::{CommandId, Keymap};
 
-    #[test]
-    fn saved_shortcuts_are_read_back() {
-        let mut overrides = KeymapOverrides::default();
-        overrides.set(
-            CommandId::ToggleSidebar,
-            vec![KeySequence::new("mod+shift+b")],
-        );
-        overrides.set(CommandId::NewChat, Vec::new());
-        let text = serde_json::to_string(&overrides).unwrap();
-        assert_eq!(
-            text,
-            r#"{"chat.new":[],"view.toggle-sidebar":["mod+shift+b"]}"#
-        );
-        assert_eq!(
-            serde_json::from_str::<KeymapOverrides>(&text).unwrap(),
-            overrides
-        );
+    fn command(id: &str) -> CommandId {
+        CommandId::new(id).unwrap()
+    }
+
+    fn chord(spelled: &str) -> Chord {
+        spelled.parse().unwrap()
     }
 
     #[test]
-    fn unknown_commands_and_keys_are_skipped_not_fatal() {
-        let text = r#"{"from.a.newer.build":["mod+k"],"chat.new":["not a key","mod+y"]}"#;
-        let overrides: KeymapOverrides = serde_json::from_str(text).unwrap();
+    fn a_command_id_is_hyphenated_lowercase_words() {
+        assert!(CommandId::new("open-palette").is_some());
+        assert!(CommandId::new("switch-workspace-9").is_some());
+        for bad in [
+            "",
+            "Open-Palette",
+            "open palette",
+            "open--palette",
+            "-open",
+            "open=x",
+        ] {
+            assert!(CommandId::new(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn unchanged_unbound_and_rebound_are_three_different_things() {
+        let mut keymap = Keymap::default();
+        assert!(keymap.is_default());
+        assert_eq!(keymap.chords(&command("open-palette")), None);
+
+        keymap.bind(command("open-palette"), [chord("mod+p"), chord("mod+p")]);
+        keymap.bind(command("toggle-sidebar"), []);
         assert_eq!(
-            overrides.get(CommandId::NewChat),
-            Some([KeySequence::new("mod+y")].as_slice())
+            keymap.chords(&command("open-palette")),
+            Some([chord("mod+p")].as_slice()),
+            "a repeated chord is kept once"
         );
-        assert_eq!(overrides.get(CommandId::ToggleSidebar), None);
+        assert_eq!(
+            keymap.chords(&command("toggle-sidebar")),
+            Some([].as_slice())
+        );
+
+        assert!(keymap.reset(&command("toggle-sidebar")));
+        assert!(!keymap.reset(&command("toggle-sidebar")));
+        keymap.reset_all();
+        assert!(keymap.is_default());
+    }
+
+    #[test]
+    fn it_is_written_as_a_map_of_canonical_chords_and_read_back() {
+        let mut keymap = Keymap::default();
+        keymap.bind(
+            command("next-panel"),
+            [chord("Shift+Mod+]"), chord("mod+alt+arrowright")],
+        );
+        keymap.bind(command("toggle-sidebar"), []);
+        let written = serde_json::to_string(&keymap).unwrap();
+        assert_eq!(
+            written,
+            r#"{"next-panel":["mod+shift+]","mod+alt+right"],"toggle-sidebar":[]}"#
+        );
+        assert_eq!(serde_json::from_str::<Keymap>(&written).unwrap(), keymap);
+    }
+
+    #[test]
+    fn one_bad_entry_does_not_cost_the_others() {
+        let read: Keymap = serde_json::from_str(
+            r#"{
+                "open-palette": ["mod+p", "not a chord at all"],
+                "Bad Id": ["mod+k"],
+                "focus-composer": ["nonsense+"],
+                "toggle-sidebar": []
+            }"#,
+        )
+        .unwrap();
+        let changed: Vec<_> = read.changes().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(changed, ["open-palette", "toggle-sidebar"]);
+        assert_eq!(
+            read.chords(&command("open-palette")),
+            Some([chord("mod+p")].as_slice())
+        );
+        assert_eq!(
+            read.chords(&command("focus-composer")),
+            None,
+            "unreadable chords mean the default, not unbound"
+        );
     }
 }

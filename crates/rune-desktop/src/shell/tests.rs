@@ -4,7 +4,7 @@ use archductor_core::archcar::protocol::ArchcarRequest;
 use rune::{Key, Modifier, Mods};
 
 use crate::commands::{self, COMMANDS, CommandId};
-use crate::settings::KeymapOverrides;
+use crate::settings::Keymap as Overrides;
 use crate::state::Route;
 use crate::strings::{commands as command_copy, shortcuts as copy};
 use crate::testing::Harness;
@@ -55,7 +55,7 @@ fn the_shortcut_list_names_every_command_and_its_keys() {
             command.id
         );
     }
-    let unbound = dialog.find("shortcut-go.history").unwrap();
+    let unbound = dialog.find("shortcut-go-history").unwrap();
     assert!(unbound.name.as_deref().unwrap().ends_with(copy::UNASSIGNED));
     harness.assert_accessible();
     harness.press(Key::Escape, Mods::NONE);
@@ -69,11 +69,11 @@ fn the_shortcut_list_names_every_command_and_its_keys() {
 #[test]
 fn holding_alt_shows_hints_and_letting_go_hides_them() {
     let mut harness = Harness::new();
-    assert!(!harness.has("hint-view.filter-sidebar"));
+    assert!(!harness.has("hint-view-filter-sidebar"));
     hold_alt(&mut harness, true);
     assert!(harness.snapshot("hints-dark").exists());
     let tree = harness.dump_tree("hints");
-    let filter = tree.find("hint-view.filter-sidebar").unwrap();
+    let filter = tree.find("hint-view-filter-sidebar").unwrap();
     assert!(
         filter
             .name
@@ -82,11 +82,11 @@ fn holding_alt_shows_hints_and_letting_go_hides_them() {
             .starts_with(command_copy::FILTER_SIDEBAR),
         "{filter:?}"
     );
-    assert!(tree.find("hint-workspace.switch-1").is_some());
-    assert!(tree.find("hint-go.back").is_some());
+    assert!(tree.find("hint-workspace-switch-1").is_some());
+    assert!(tree.find("hint-go-back").is_some());
     harness.assert_accessible();
     hold_alt(&mut harness, false);
-    assert!(!harness.has("hint-view.filter-sidebar"));
+    assert!(!harness.has("hint-view-filter-sidebar"));
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn create_pull_request_creates_one() {
 
 #[test]
 fn the_menu_bar_lists_every_command_under_a_menu() {
-    let items = commands::menu::items(&KeymapOverrides::default());
+    let items = commands::menu::items(&Overrides::default());
     assert_eq!(items.len(), COMMANDS.len());
     for (item, command) in items.iter().zip(COMMANDS) {
         assert_eq!(item.item_id(), command.id.id());

@@ -8,7 +8,7 @@
 use rune::{MenuItem, Shortcut, Tx};
 
 use super::{COMMANDS, Command, CommandId, Group, invoke, keymap};
-use crate::settings::KeymapOverrides;
+use crate::settings::Keymap as Overrides;
 use crate::state::AppState;
 use crate::strings::commands as copy;
 
@@ -34,7 +34,7 @@ const fn menu(command: &Command) -> Option<&'static str> {
 /// system hands an equivalent to the menu before the text field sees it.
 /// Its shortcut still works through the keymap, which knows where focus is.
 #[must_use]
-pub fn items(overrides: &KeymapOverrides) -> Vec<MenuItem<AppState>> {
+pub fn items(overrides: &Overrides) -> Vec<MenuItem<AppState>> {
     COMMANDS
         .iter()
         .map(|command| {
@@ -56,7 +56,7 @@ pub fn items(overrides: &KeymapOverrides) -> Vec<MenuItem<AppState>> {
         .collect()
 }
 
-fn equivalent(overrides: &KeymapOverrides, command: &Command) -> Option<Shortcut> {
+fn equivalent(overrides: &Overrides, command: &Command) -> Option<Shortcut> {
     if !command.while_typing {
         return None;
     }
