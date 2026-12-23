@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
 use archductor_core::workspace::ReviewComment;
 
+use crate::screens::workspace::workbench::{self, model::PanelId};
 use crate::state::Route;
 use crate::strings::files as copy;
 use crate::testing::{FakeDaemon, Harness, fixtures};
@@ -208,6 +209,8 @@ pub(super) fn start_with(light: bool) -> (Harness, Disk) {
     };
     // The terminal dock is not this package's: fold it away.
     harness.click("dock-toggle");
+    // Files shares its group with Changes, which is the tab on show.
+    harness.change(|app| workbench::update(app, workbench::Msg::Activate(PanelId::Files)));
     (harness, disk)
 }
 

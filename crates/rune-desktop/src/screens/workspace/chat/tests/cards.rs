@@ -1,5 +1,7 @@
 //! Rows and cards: every kind and state drawn, named, opened and copied.
 
+mod sweep;
+
 use archductor_core::archcar::protocol::{
     ArchcarProjectionImage, ArchcarProjectionItem, ArchcarRequest, ArchcarResponse,
 };

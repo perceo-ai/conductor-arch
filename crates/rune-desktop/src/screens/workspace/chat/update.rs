@@ -77,7 +77,14 @@ pub fn update(app: &mut AppState, msg: Msg) {
                 return;
             };
             let last = chat.marks.len().saturating_sub(1);
-            let current = rail::active_mark(&chat.marks, chat.top_row).unwrap_or_default();
+            // From the message last jumped to, if the reader has not
+            // scrolled since: the view may have stopped short of it.
+            let jumped = chat.scroll.jumped().and_then(|row| {
+                chat.marks.iter().position(|mark| keys::row(&mark.row_id) == row)
+            });
+            let current = jumped
+                .or_else(|| rail::active_mark(&chat.marks, chat.top_row))
+                .unwrap_or_default();
             let mark = match step {
                 MarkStep::Previous => current.saturating_sub(1),
                 MarkStep::Next => (current + 1).min(last),
