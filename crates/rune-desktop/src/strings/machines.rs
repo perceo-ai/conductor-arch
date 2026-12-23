@@ -12,7 +12,8 @@ use crate::daemon::transfer::Step;
 
 pub const TITLE: &str = "Machines";
 pub const DETAIL: &str = "Work on this computer, or on another machine that runs Archductor.";
-pub const THIS_COMPUTER: &str = "This computer";
+/// Under "This computer", where a saved machine shows its address.
+pub const LOCAL_DETAIL: &str = "Where this app is running";
 /// This computer, in the middle of a sentence.
 pub const HERE: &str = "this computer";
 pub const IN_USE: &str = "In use";
@@ -277,7 +278,7 @@ pub fn stopped(error: &TransferError) -> String {
         E::MissingRepository { machine, .. } => no_repository(
             machine
                 .as_deref()
-                .unwrap_or(super::connection::THIS_MACHINE),
+                .unwrap_or(super::connection::THIS_COMPUTER),
         ),
         E::CloneFailed { machine, message } => match machine {
             Some(machine) => format!("Couldn't clone the repository on {machine}: {message}"),

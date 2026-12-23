@@ -183,6 +183,20 @@ pub fn on_screen(app: &AppState) -> Vec<i64> {
         .collect()
 }
 
+/// The chats a person can see: each pane's chat, unless an open file or
+/// diff stands in front of it.
+#[must_use]
+pub fn in_front(app: &AppState) -> Vec<i64> {
+    let lists = &app.screens.workspace.chats;
+    layout(app)
+        .workspaces
+        .iter()
+        .filter(|workspace| !super::chat_tabs::chat_covered(app, **workspace))
+        .filter_map(|workspace| selected(app, lists.get(workspace)?, *workspace))
+        .map(|chat| chat.id.0)
+        .collect()
+}
+
 /// The chat showing in the pane with focus.
 #[must_use]
 pub fn focused(app: &AppState) -> Option<i64> {

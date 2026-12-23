@@ -49,7 +49,7 @@ pub fn needs_this_computer(action: LocalAction, machine: &str) -> String {
     };
     format!(
         "{what} needs the files on this computer, but Archductor is connected to {machine}. \
-         Switch to this machine in Settings to use it."
+         Switch to this computer in Settings to use it."
     )
 }
 

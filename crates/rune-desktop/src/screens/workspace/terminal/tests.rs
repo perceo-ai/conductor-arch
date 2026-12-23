@@ -1,5 +1,7 @@
 //! The dock, driven through the harness against the fake daemon.
 
+mod parity;
+
 use std::sync::{Arc, Mutex};
 
 use archductor_core::archcar::protocol::{
@@ -10,7 +12,6 @@ use archductor_core::session_kind::SessionKind;
 use rune::{Key, Mods};
 
 use super::limits::MAX_TERMINALS;
-use super::seams::ChatTarget;
 use super::state::{Dock, Phase, Tab};
 use crate::domain::LayoutPresetId;
 use crate::screens::workspace::workbench::{self, model::presets};
@@ -526,25 +527,16 @@ fn setup_runs_from_its_console_and_never_offers_a_stop() {
 }
 
 #[test]
-fn the_prompt_goes_to_the_open_chat_or_says_there_is_none() {
+fn a_prompt_with_no_chat_to_go_to_says_so() {
     let shell = Shell::new();
     let mut harness = shell.open();
     assert!(harness.has_text(PROMPT));
+    // The chats have not been listed: there is nowhere to send it.
+    harness.change(|app| app.screens.workspace.chats.clear());
     harness.click("console-add-prompt");
     assert!(harness.has_text(copy::OPEN_A_CHAT_FIRST));
-    harness.change(|app| {
-        app.screens.workspace.terminal.dock_mut(WORKSPACE).chat = Some(ChatTarget {
-            thread_id: 9,
-            agent: SessionKind::CLAUDE,
-        });
-    });
-    harness.click("console-add-prompt");
     assert_eq!(
-        shell.asked(|request| matches!(
-            request,
-            ArchcarRequest::QueueChatInput { thread_id: 9, input, .. } if input == PROMPT
-        )),
-        1
+        shell.asked(|request| matches!(request, ArchcarRequest::QueueChatInput { .. })),
+        0
     );
-    assert!(harness.has_text(copy::prompt_added(super::ScriptKind::Setup)));
 }
