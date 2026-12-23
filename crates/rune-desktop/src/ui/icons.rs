@@ -112,6 +112,10 @@ outline!(
 outline!(
     /// A broken ring: the gap is what makes "in progress" legible.
     LOADER_CIRCLE, "loader-circle", r#"<path d="M21 12a9 9 0 1 1-6.219-8.56"/>"#);
+outline!(
+    /// Two stacked windows: "restore" on a maximized window.
+    RESTORE, "restore", r#"<rect width="14" height="14" x="3" y="7" rx="2"/><path d="M7 7V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2"/>"#);
+outline!(MINUS, "minus", r#"<path d="M5 12h14"/>"#);
 outline!(PLUS, "plus", r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#);
 outline!(
     RADAR,
@@ -127,6 +131,11 @@ outline!(
     SETTINGS,
     "settings",
     r#"<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>"#
+);
+outline!(
+    SQUARE,
+    "square",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#
 );
 outline!(
     TROPHY,
@@ -260,11 +269,6 @@ outline!(
     SEND,
     "send",
     r#"<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>"#
-);
-outline!(
-    SQUARE,
-    "square",
-    r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#
 );
 outline!(
     TERMINAL,

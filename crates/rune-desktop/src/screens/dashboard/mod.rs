@@ -13,7 +13,7 @@ mod view;
 mod tests;
 
 use archductor_core::archcar::protocol::ArchcarEvent;
-use rune::{Cx, El};
+use rune::{Cx, El, Tx};
 
 use crate::screens::Screen;
 use crate::state::{AppState, Route};
@@ -21,7 +21,7 @@ use crate::strings::dashboard as copy;
 use crate::ui::Ui;
 
 pub use state::State;
-pub use update::{Msg, poll, update};
+pub use update::{Msg, update};
 
 pub struct Registration;
 
@@ -48,6 +48,10 @@ impl Screen for Registration {
         if let ArchcarEvent::BackgroundTaskUpdated { task } = event {
             update(app, Msg::TaskChanged(Box::new(task.clone())));
         }
+    }
+
+    fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+        update::poll(app, now, tx)
     }
 
     fn on_resync(app: &mut AppState) {

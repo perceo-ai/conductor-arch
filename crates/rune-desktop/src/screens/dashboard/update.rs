@@ -138,7 +138,11 @@ fn cancel(app: &mut AppState, task: i64) {
     );
 }
 
-/// The app's frame hook for this screen. It reads the tasks the first time
+/// The wake-up that brings the next read round. The number is "WP21" in
+/// ASCII, so it cannot collide with another screen's key.
+const TASK_WAKE: rune::WakeKey = rune::WakeKey::new(0x5750_3231);
+
+/// This screen's turn at the start of a frame. It reads the tasks the first time
 /// the Dashboard shows (the app opens on it, so nothing "enters" it), then
 /// re-reads every [`TASK_REFRESH_SECONDS`] while the Dashboard is showing a
 /// task that is still under way. Returns whether anything a person can see
@@ -158,7 +162,7 @@ pub fn poll(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     if state.next_read.is_none() || due {
         let next = clock + TASK_REFRESH_SECONDS;
         state.next_read = Some(next);
-        tx.wake_at(next);
+        tx.wake_at_key(TASK_WAKE, next);
     }
     if due {
         load_tasks(app);

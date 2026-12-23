@@ -135,6 +135,33 @@ impl Harness {
         }
     }
 
+    /// Let `seconds` pass on the app's clock, so timers come due.
+    pub fn advance(&mut self, seconds: f64) {
+        self.runtime.frame_after_gap(seconds);
+        self.settle();
+    }
+
+    /// Resize the window, in points.
+    pub fn resize(&mut self, width: f32, height: f32) {
+        let scale = self.runtime.env().scale;
+        self.runtime.set_viewport((width, height), scale);
+        self.settle();
+    }
+
+    /// Give keyboard focus to the element with this key.
+    pub fn focus(&mut self, key: &str) {
+        let key = key.to_owned();
+        self.runtime
+            .update(move |_: &mut AppState, tx: &mut Tx| tx.focus(key, true));
+        self.settle();
+    }
+
+    /// The key of the element with keyboard focus.
+    #[must_use]
+    pub fn focused(&self) -> Option<String> {
+        self.runtime.presented_focus_key().map(str::to_owned)
+    }
+
     /// Send a shell message, as a view handler would.
     pub fn dispatch(&mut self, msg: Msg) {
         self.change(|state| update(state, msg));
@@ -145,6 +172,20 @@ impl Harness {
         self.runtime
             .update(|state: &mut AppState, _: &mut Tx| change(state));
         self.settle();
+    }
+
+    /// Change state as a handler that also talks to the window would: with
+    /// the transaction that opens links and dialogs.
+    pub fn change_with(&mut self, change: impl FnOnce(&mut AppState, &mut Tx)) {
+        self.runtime.update(change);
+        self.settle();
+    }
+
+    /// The headless runtime, for what the harness has no call of its own:
+    /// window state (`set_maximized`) and what the app asked the operating
+    /// system for (`take_url_requests`, `file_dialog`).
+    pub const fn runtime(&mut self) -> &mut Runtime<AppState> {
+        &mut self.runtime
     }
 
     /// Deliver a daemon event, as the live event stream would.
