@@ -163,6 +163,10 @@ pub mod size {
     pub const SETTINGS_PAGE: f32 = 760.0;
     /// The field, select or recorder at the end of a settings row.
     pub const SETTINGS_CONTROL: f32 = 260.0;
+    /// The same, for a value a few characters long: a number, a hex color.
+    pub const SETTINGS_CONTROL_SHORT: f32 = 120.0;
+    /// The square that shows one color beside its name or its value.
+    pub const COLOR_CHIP: f32 = 18.0;
 }
 
 /// How long things wait, in seconds. These are reading and resting times,
