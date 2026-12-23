@@ -3,22 +3,54 @@
 ## Rune Host Setup, WP-27 (2026-12-22)
 
 - WP-27 of the Rune rewrite: `crates/rune-desktop/src/screens/host_setup/` has
-  the cards that get a machine ready and keep it that way: background service
-  (install with a listen choice, remove, tool check), daemon update (apply,
-  automatic updates, the "agents are working" warning), phone pairing with the
-  code in its own window, MCP registration per agent, skills and the sync
-  dialog, the readiness checks with the blocking setup gate (this computer,
-  file access only, another machine) and the macOS file-access steps, and
-  provider usage meters.
+  the cards that get a machine ready and keep it that way: background service,
+  daemon update, phone pairing with the code in its own window, MCP
+  registration per agent, skills and the sync dialog, the readiness checks with
+  the blocking setup gate and the macOS file-access steps, and provider usage.
 - The cards live at a stand-in route (`Route::HostSetup`, `--scene
   host-setup`, not in the sidebar) until the settings screen (WP-24) lays them
   out. The setup gate is drawn by the shell above every screen.
 - The access token is a type that cannot be printed and is never drawn as
-  text. Removing the service, replacing the token, removing a registration and
-  updating while agents work all ask first.
+  text. Destructive actions ask first.
 - Nothing user-visible moved: the Electron app in `desktop/` is unchanged and
-  the CLI is not affected. See `docs/rune/CLEANUP.md`, "Host setup (WP-27)",
-  for what should move into core.
+  the CLI is not affected. See `docs/rune/CLEANUP.md`, "Host setup (WP-27)".
+
+## Rune Workspace Panes, WP-07 (2026-12-22)
+
+- The Rune app's workspace screen now has panes: one or two workspaces, split
+  right or down, opened from the sidebar by click or drag, with a top bar per
+  pane. Back and forward walk routes; pane focus changes add no history.
+- Panes and the last chat per workspace are restored on launch and on a
+  machine switch, once the first current inventory read is in; workspaces that
+  are gone are dropped.
+- Stand-ins until their packages land: the workbench and chat body (WP-08,
+  WP-09), the sidebar's "open in split" menu entry (WP-06), and the pane's
+  "open in" menu beyond the pull request (WP-28's `os` module).
+- Rune only. The Electron app and the CLI are unchanged.
+
+## Rune Dashboard And History, WP-21 (2026-12-22)
+
+- The Rune app's Dashboard and History pages are built
+  (`crates/rune-desktop/src/screens/dashboard`, `.../history`). The Dashboard
+  is the board of workspaces with repository tabs and the background-task
+  strip; History lists every workspace with an All, Active or Archived filter.
+- One classifier, `domain::Stage`, says where a workspace stands: Needs you,
+  Running, Review, Ready or Archived. The board's columns, the cards and
+  History all use it. Electron has three that disagree. Two things read
+  differently from Electron on purpose: a blocked task now puts a workspace
+  under Needs you, and History shows and sorts by Needs you.
+- Archive, restore, rename and delete are on a menu button beside each card
+  and row (also right-click and the Menu key). Archive, delete and cancelling
+  a background task ask first. An archived row in History has a Restore
+  button.
+- The strip follows the daemon's `background_task_updated` events and re-reads
+  every 5 seconds only while a task is under way.
+- Not built here: "Add repository", "New workspace" and "New background task"
+  open dialogs that belong to WP-20; until it lands they show a notice. The
+  workspace menu leaves out split, close, duplicate, copy and transfer, which
+  belong to WP-07, WP-20 and WP-26.
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged and
+  the CLI is not affected.
 
 ## Rune Shared UI Kit (2026-12-22)
 
