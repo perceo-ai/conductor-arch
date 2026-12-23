@@ -538,3 +538,12 @@ pub mod gallery {
         format!("Renamed to {name}")
     }
 }
+
+/// The workspace's smaller panels (PARITY.md WP-19), one module each.
+pub mod checkpoints;
+pub mod context;
+pub mod panels;
+pub mod processes;
+pub mod summary;
+pub mod timeline;
+pub mod todos;
