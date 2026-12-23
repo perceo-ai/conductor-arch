@@ -36,7 +36,7 @@ pub fn open(store: Store, panel: Panel, dark: bool) -> (Harness, Shared) {
             .or_else(|| store.runtime(request))
             .or_else(|| store.intel(request))
     });
-    let builder = Harness::builder().daemon(daemon).size(960.0, 760.0);
+    let builder = Harness::builder().daemon(daemon).size(1280.0, 800.0);
     let builder = if dark { builder } else { builder.light() };
     let mut harness = builder.start();
     // The stand-in for "the chat this workspace has open" reads the device's

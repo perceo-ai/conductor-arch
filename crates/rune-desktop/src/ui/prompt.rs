@@ -39,6 +39,7 @@ pub struct Prompt {
     title: String,
     message: String,
     confirm_label: String,
+    dismiss_label: Option<String>,
     tone: PromptTone,
     input: Option<PromptInput>,
     opener: Option<String>,
@@ -58,6 +59,7 @@ impl Prompt {
             title: title.to_owned(),
             message: message.to_owned(),
             confirm_label: confirm_label.to_owned(),
+            dismiss_label: None,
             tone: PromptTone::Normal,
             input: None,
             opener: None,
@@ -82,6 +84,7 @@ impl Prompt {
             title: title.to_owned(),
             message: String::new(),
             confirm_label: confirm_label.to_owned(),
+            dismiss_label: None,
             tone: PromptTone::Normal,
             input: Some(PromptInput {
                 label: field_label.to_owned(),
@@ -100,6 +103,14 @@ impl Prompt {
     #[must_use]
     pub fn message(mut self, message: &str) -> Self {
         message.clone_into(&mut self.message);
+        self
+    }
+
+    /// What the button that backs out says, when "Cancel" would be
+    /// misread: a prompt about cancelling something offers "Keep running".
+    #[must_use]
+    pub fn dismiss_label(mut self, label: &str) -> Self {
+        self.dismiss_label = Some(label.to_owned());
         self
     }
 
@@ -149,7 +160,7 @@ fn confirm(app: &mut AppState) {
 pub(super) fn draw_prompt(prompt: &Prompt, ui: &mut Ui) {
     let theme = ui.theme;
     let destructive = prompt.tone == PromptTone::Destructive;
-    let cancel = Button::new(copy::CANCEL)
+    let cancel = Button::new(prompt.dismiss_label.as_deref().unwrap_or(copy::CANCEL))
         .variant(ButtonVariant::Ghost)
         .on_press(overlay::close(PROMPT_KEY))
         .build(&ui.kit)

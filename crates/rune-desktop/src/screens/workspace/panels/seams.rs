@@ -3,20 +3,25 @@
 
 use rune::{El, col};
 
+use super::super::chats;
 use crate::domain::ChatId;
 use crate::state::AppState;
 use crate::strings::checkpoints as copy;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{Ui, label};
 
-/// The chat a workspace has open.
-/// replace with WP-07 panes (the selected chat tab of the focused pane);
-/// until then this is the chat the device last had open there, which
-/// nothing writes yet.
+/// The chat a workspace's pane shows (WP-07): the one it was left on, or
+/// its first. Before the chat list has been read, the one remembered.
 pub fn current_chat(app: &AppState, workspace: &str) -> Option<ChatId> {
     let id = app.inventory.workspace(workspace)?.id;
-    let view = app.prefs.view(&app.daemon.identity());
-    view.last_chats.get(&id).copied()
+    let listed = app.screens.workspace.chats.get(&id);
+    match listed.and_then(|chats| chats::selected(app, chats, id)) {
+        Some(chat) => Some(chat.id),
+        None => {
+            let view = app.prefs.view(&app.daemon.identity());
+            view.last_chats.get(&id).copied()
+        }
+    }
 }
 
 /// Agent-written markdown, drawn as plain paragraphs with its headings set

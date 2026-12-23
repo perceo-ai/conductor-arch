@@ -10,6 +10,8 @@ use crate::daemon::fake::FakeInventory;
 
 /// A workspace every fixture inventory has.
 pub const FIRST_WORKSPACE: &str = "payments-retry";
+/// Another workspace every fixture inventory has.
+pub const SECOND_WORKSPACE: &str = "sidebar-polish";
 /// An Archductor every fixture inventory has.
 pub const FIRST_ARCHDUCTOR: i64 = 1;
 
@@ -31,7 +33,7 @@ pub fn inventory() -> FakeInventory {
             ArchcarWorkspaceSummary {
                 active_sessions: 1,
                 awaiting_input: true,
-                ..workspace(2, "sidebar-polish", "conductor")
+                ..workspace(2, SECOND_WORKSPACE, "conductor")
             },
             with_pull_request(
                 workspace(3, "daemon-logs", "conductor"),
