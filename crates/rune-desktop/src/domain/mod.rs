@@ -6,15 +6,18 @@
 
 pub mod background_task;
 pub mod chat;
+pub mod context;
 pub mod drag;
 pub mod fuzzy;
 pub mod git_state;
 pub mod ids;
+pub mod processes;
 pub mod pull_request;
 pub mod models;
 pub mod stage;
 pub mod text;
 pub mod time;
+pub mod work_items;
 pub mod workspace;
 
 pub use background_task::{BackgroundTaskFacts, TaskStatus};
