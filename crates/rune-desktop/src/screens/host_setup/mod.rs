@@ -5,10 +5,12 @@
 //! is used.
 //!
 //! Each of those is one folder here with the same shape: `State`, `load`,
-//! and `view` drawing one card. This screen is a stand-in home for them,
-//! reached at [`Route::HostSetup`], until the settings screen (WP-24) lays
-//! the same cards out in its own sections; nothing in a card knows where it
-//! is drawn.
+//! and `view` drawing one card. Nothing in a card knows where it is drawn.
+//! The settings screen is where a person finds them: it draws [`cards`]
+//! under Machines, Agents and Usage, reads what they need with [`show`],
+//! and lists them in its search through [`topics`]. [`Route::HostSetup`]
+//! shows the same cards on a page of their own, for `--scene host-setup`
+//! and the cards' tests; nothing in the app links to it.
 //!
 //! The setup gate is not part of the page. The shell draws it above every
 //! screen through [`gate`], and [`poll`] runs the checks behind it.
@@ -29,9 +31,11 @@ pub mod skills;
 pub mod usage;
 
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 use rune::{Cx, El, Tx};
+
+pub use view::cards;
 
 use crate::screens::Screen;
 use crate::state::{AppState, Route};
@@ -58,6 +62,35 @@ impl Section {
             Self::Machine => copy::MACHINE,
             Self::Agents => copy::AGENTS,
             Self::Usage => copy::USAGE,
+        }
+    }
+
+    /// What this section's cards are called and are for, in reading order:
+    /// what a search over the settings looks through.
+    #[must_use]
+    pub const fn topics(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Machine => &[
+                (copy::service::TITLE, copy::service::DETAIL),
+                (copy::daemon_update::TITLE, copy::daemon_update::DETAIL),
+                (copy::pairing::TITLE, copy::pairing::DETAIL),
+            ],
+            Self::Agents => &[
+                (copy::readiness::TITLE, copy::readiness::DETAIL),
+                (copy::mcp::TITLE, copy::mcp::DETAIL),
+                (copy::skills::TITLE, copy::skills::DETAIL),
+            ],
+            Self::Usage => &[(copy::usage::TITLE, copy::usage::DETAIL)],
+        }
+    }
+
+    /// The key of this section's cards where the settings screen draws them.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Machine => "settings-host-machine",
+            Self::Agents => "settings-host-agents",
+            Self::Usage => "settings-host-usage",
         }
     }
 

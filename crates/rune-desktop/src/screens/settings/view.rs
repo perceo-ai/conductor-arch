@@ -5,7 +5,8 @@ use rune::{Current, Cx, El, ScrollSpec, Tx, col, row};
 use rune_kit::TextInput;
 use rune_kit::shell::SidebarRow;
 
-use super::{Msg, Section, advanced, appearance, general, hosted, machines, repository, search, send, update};
+use super::{Msg, Section, advanced, appearance, general, machines, repository, search, send, update};
+use crate::screens::host_setup;
 use crate::state::AppState;
 use crate::strings::settings as copy;
 use crate::theme::{size, space};
@@ -112,12 +113,31 @@ fn section(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, section: Section)
         Section::General => general::view(app, ui),
         Section::Repository => repository::view(app, cx, ui),
         Section::Advanced => advanced::view(app, ui),
-        Section::Machines => machines::page(app, ui),
         Section::Appearance => appearance::view(app, ui),
-        Section::Agents | Section::Usage => col()
+        // The saved machines, then what keeps the one in use running.
+        Section::Machines => col()
             .w_full()
-            .gap(space::XL)
-            .child(PageHeader::new(section.title()).build(ui))
-            .child(col().w_full().h(size::SWATCH + size::SWATCH).child(hosted::view(ui, section))),
+            .gap(space::XXL)
+            .child(machines::page(app, ui))
+            .child(host_cards(app, ui, host_setup::Section::Machine)),
+        Section::Agents => hosted(app, ui, section, host_setup::Section::Agents),
+        Section::Usage => hosted(app, ui, section, host_setup::Section::Usage),
     }
+}
+
+/// A section made of host setup's cards under this screen's heading.
+fn hosted(app: &AppState, ui: &mut Ui, section: Section, cards: host_setup::Section) -> El {
+    col()
+        .w_full()
+        .gap(space::XL)
+        .child(PageHeader::new(section.title()).build(ui))
+        .child(host_cards(app, ui, cards))
+}
+
+fn host_cards(app: &AppState, ui: &mut Ui, section: host_setup::Section) -> El {
+    col()
+        .w_full()
+        .gap(space::XL)
+        .children(host_setup::cards(app, ui, section))
+        .key(section.key())
 }

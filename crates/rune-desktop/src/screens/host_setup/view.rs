@@ -27,19 +27,7 @@ pub fn view(app: &AppState, _: &mut Cx<AppState>, ui: &mut Ui) -> El {
                 show(app, *section);
             }
         });
-    let cards = match state.section {
-        Section::Machine => vec![
-            service::view(app, ui),
-            daemon_update::view(app, ui),
-            pairing::view(app, ui),
-        ],
-        Section::Agents => vec![
-            readiness::view(app, ui),
-            mcp::view(app, ui),
-            skills::view(app, ui),
-        ],
-        Section::Usage => vec![usage::view(app, ui)],
-    };
+    let cards = cards(app, ui, state.section);
     col()
         .w_full()
         .h_full()
@@ -66,4 +54,22 @@ pub fn view(app: &AppState, _: &mut Cx<AppState>, ui: &mut Ui) -> El {
                 .key("setup-page"),
         )
         .key("host-setup")
+}
+
+/// The cards of one section, in reading order. The settings screen draws
+/// the same cards in its own sections.
+pub fn cards(app: &AppState, ui: &mut Ui, section: Section) -> Vec<El> {
+    match section {
+        Section::Machine => vec![
+            service::view(app, ui),
+            daemon_update::view(app, ui),
+            pairing::view(app, ui),
+        ],
+        Section::Agents => vec![
+            readiness::view(app, ui),
+            mcp::view(app, ui),
+            skills::view(app, ui),
+        ],
+        Section::Usage => vec![usage::view(app, ui)],
+    }
 }

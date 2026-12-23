@@ -8,6 +8,7 @@ use rune::{El, col};
 use rune_kit::shell::SidebarRow;
 
 use super::{Section, advanced, appearance, general, jump, repository};
+use crate::screens::host_setup;
 use crate::strings::settings as copy;
 use crate::theme::{space, typography};
 use crate::ui::{Ui, empty_state, icons, label};
@@ -52,6 +53,15 @@ pub fn index() -> Vec<Entry> {
             Section::Appearance => entries.extend(appearance::entries()),
             Section::Machines | Section::Agents | Section::Usage => {}
         }
+        // A card is found by what it is called and is for, and opens the
+        // section it is in.
+        let cards = section.host().map_or(&[][..], host_setup::Section::topics);
+        entries.extend(cards.iter().map(|(title, detail)| Entry {
+            section,
+            row: None,
+            title,
+            detail,
+        }));
     }
     entries
 }

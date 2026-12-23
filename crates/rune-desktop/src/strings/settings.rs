@@ -43,9 +43,6 @@ pub fn result_in(section: &str) -> String {
     format!("In {section}")
 }
 
-pub const NOT_BUILT_TITLE: &str = "This section is not here yet";
-pub const NOT_BUILT_DETAIL: &str = "It is being moved over from the previous app.";
-
 /// A failure with its reason: `The settings could not be loaded: <reason>`.
 #[must_use]
 pub fn because(what: &str, reason: &str) -> String {
