@@ -112,6 +112,10 @@ outline!(
 outline!(
     /// A broken ring: the gap is what makes "in progress" legible.
     LOADER_CIRCLE, "loader-circle", r#"<path d="M21 12a9 9 0 1 1-6.219-8.56"/>"#);
+outline!(
+    /// Two stacked windows: "restore" on a maximized window.
+    RESTORE, "restore", r#"<rect width="14" height="14" x="3" y="7" rx="2"/><path d="M7 7V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2"/>"#);
+outline!(MINUS, "minus", r#"<path d="M5 12h14"/>"#);
 outline!(PLUS, "plus", r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#);
 outline!(
     RADAR,
