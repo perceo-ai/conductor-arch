@@ -573,9 +573,12 @@ fn shows_achievements_and_opens_one() {
 fixtures for your screen's data beside your tests, not to the shared file,
 unless two screens need them.
 
-To see the whole app on your real daemon without opening a window, run
-`cargo test -- --ignored live_daemon`: it is read-only and writes
-`target/rune-snapshots/live.png`.
+`a_real_daemon_fills_the_sidebar` runs the whole app, with no window, against
+a real daemon: core's server started inside the test on scratch directories.
+It runs with every other test and writes `target/rune-snapshots/live.png`.
+No test is `#[ignore]`d in this crate; a test that needs something builds or
+starts it (`the_real_cli_and_the_app_agree_in_both_directions` builds the
+CLI, or takes the one named by `ARCHDUCTOR_CLI`).
 
 Render dark and light, and **look at the PNGs**. CI uploads them as the
 `rune-desktop-snapshots` artifact. For the PR body, commit the ones worth

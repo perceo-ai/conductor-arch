@@ -1,6 +1,9 @@
 //! Saved machines against real files in a scratch state directory, read
 //! back the way the CLI reads them.
 
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
 use archductor_core::archcar::remote;
 
 use super::*;
@@ -161,9 +164,41 @@ fn summaries_carry_no_token() {
     assert!(!shown.contains("s3cret-token"), "{shown}");
 }
 
-/// The installed CLI, pointed at the scratch directories only.
+/// Where the real CLI is. `ARCHDUCTOR_CLI` names one already built;
+/// otherwise it is built here from this repository, once per test run, into
+/// its own folder so it never waits on the build that is running the tests.
+fn cli_binary() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT.get_or_init(|| {
+        if let Some(given) = std::env::var_os("ARCHDUCTOR_CLI") {
+            return PathBuf::from(given);
+        }
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/cli-for-tests");
+        let status = std::process::Command::new(env!("CARGO"))
+            .args([
+                "build",
+                "--locked",
+                "--package",
+                "archductor",
+                "--bin",
+                "archductor",
+            ])
+            .arg("--manifest-path")
+            .arg(repository.join("Cargo.toml"))
+            .env("CARGO_TARGET_DIR", &target)
+            .status()
+            .expect("run cargo to build the archductor CLI");
+        assert!(status.success(), "the archductor CLI did not build");
+        target
+            .join("debug")
+            .join(format!("archductor{}", std::env::consts::EXE_SUFFIX))
+    })
+}
+
+/// The real CLI, pointed at the scratch directories only.
 fn cli(scratch: &Scratch, args: &[&str]) -> String {
-    let output = std::process::Command::new("archductor")
+    let output = std::process::Command::new(cli_binary())
         .args(args)
         .env("HOME", scratch.root())
         .env("XDG_STATE_HOME", scratch.xdg("state"))
@@ -188,11 +223,10 @@ fn starred(listing: &str, address: &str) -> bool {
     line.trim_start().starts_with('*')
 }
 
-/// The same agreement as above, with the real CLI binary on both sides:
-/// `cargo test -- --ignored the_installed_cli`. Touches only scratch files.
+/// The same agreement as above, with the real CLI binary on the other side.
+/// Touches only scratch files.
 #[test]
-#[ignore = "needs the archductor CLI on PATH"]
-fn the_installed_cli_and_the_app_agree_in_both_directions() {
+fn the_real_cli_and_the_app_agree_in_both_directions() {
     let scratch = Scratch::new("machines-cli");
     let paths = scratch.paths();
 

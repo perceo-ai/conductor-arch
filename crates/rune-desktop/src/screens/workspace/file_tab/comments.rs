@@ -105,7 +105,17 @@ fn item(ui: &Ui, comment: &FileComment) -> El {
 
 fn form(ui: &Ui, workspace: &str, comments: &Comments) -> El {
     let line_invalid = LineEntry::parse(&comments.line.text) == LineEntry::Invalid;
-    let can_add = !comments.body.text.trim().is_empty() && !line_invalid && !comments.adding;
+    let no_words = comments.body.text.trim().is_empty();
+    let can_add = !no_words && !line_invalid && !comments.adding;
+    // The button stays reachable and says why it does nothing; pressing it
+    // then adds nothing (`add_comment` checks again).
+    let why_not = if line_invalid {
+        Some(copy::LINE_INVALID)
+    } else if no_words {
+        Some(copy::COMMENT_NEEDS_WORDS)
+    } else {
+        None
+    };
     let (line_lens, body_lens, submit, press) = (
         workspace.to_owned(),
         workspace.to_owned(),
@@ -141,8 +151,9 @@ fn form(ui: &Ui, workspace: &str, comments: &Comments) -> El {
         .child(
             Button::new(copy::ADD_COMMENT)
                 .variant(ButtonVariant::Neutral)
-                .disabled(!can_add)
                 .on_press(move |app: &mut AppState| update(app, press.clone()))
+                .aria_disabled(!can_add)
+                .help(why_not.unwrap_or(copy::ADD_COMMENT))
                 .build(&ui.kit)
                 .key("file-comment-add"),
         );

@@ -4,7 +4,7 @@
 use archductor_core::archcar::protocol::ArchcarRequest;
 
 use super::ask;
-use crate::daemon::{DaemonError, Transport};
+use crate::daemon::{DaemonError, Nearby, Transport};
 use crate::state::AppState;
 use crate::strings::sidebar_menus as copy;
 use crate::ui::overlay;
@@ -108,13 +108,31 @@ pub fn load_machines(app: &mut AppState) {
         let sidebar = &mut app.shell.sidebar_state;
         match outcome {
             Ok(machines) => {
+                let look = !sidebar.looked_nearby || sidebar.machines.len() != machines.len();
                 sidebar.machines = machines;
                 sidebar.machines_problem = None;
+                if look {
+                    sidebar.looked_nearby = true;
+                    look_nearby(app);
+                }
             }
             Err(DaemonError::Superseded) => {}
             Err(error) => sidebar.machines_problem = Some(error.to_string()),
         }
     });
+}
+
+/// Look for machines on the person's Tailscale network. Finding none, or
+/// having no Tailscale, is the usual case and is not worth a message.
+fn look_nearby(app: &mut AppState) {
+    app.daemon.clone().run(
+        |transport| transport.directory().nearby(),
+        |app, outcome: Result<Vec<Nearby>, DaemonError>| {
+            if let Ok(found) = outcome {
+                app.shell.sidebar_state.nearby = found;
+            }
+        },
+    );
 }
 
 /// Send a request whose answer only matters as "it worked": the lists are

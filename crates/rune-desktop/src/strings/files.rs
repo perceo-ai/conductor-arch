@@ -59,6 +59,7 @@ pub const LINE_LABEL: &str = "Line";
 pub const BODY_LABEL: &str = "Comment";
 pub const BODY_PLACEHOLDER: &str = "Add a comment on this file";
 pub const ADD_COMMENT: &str = "Add comment";
+pub const COMMENT_NEEDS_WORDS: &str = "Write a comment first";
 pub const LINE_INVALID: &str =
     "Enter a line number, or leave the line empty to comment on the whole file.";
 pub const COMMENT_NOT_ADDED: &str = "The comment was not added";
