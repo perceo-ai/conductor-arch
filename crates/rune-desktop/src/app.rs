@@ -17,7 +17,7 @@ use crate::state::{AppState, Route};
 use crate::testing::fixtures;
 use crate::theme::{self, size};
 use crate::update::{Msg, flush_prefs, sync_fonts, update};
-use crate::{commands, screens, shell, strings};
+use crate::{commands, screens, shell, strings, ui};
 
 /// What the app runs against.
 pub struct Launch {
@@ -68,8 +68,14 @@ const SCENES: &[Scene] = &[
         let id = fixtures::FIRST_ARCHDUCTOR;
         update(state, Msg::Navigate(Route::Archductor { id }));
     }),
+    ("history", |state| {
+        update(state, Msg::Navigate(Route::History));
+    }),
     ("settings", |state| {
         update(state, Msg::Navigate(Route::Settings));
+    }),
+    ("gallery", |state| {
+        update(state, Msg::Navigate(Route::Gallery));
     }),
     ("filtered", |state| {
         state.shell.filter = rune::TextEdit::new("pay");
@@ -85,7 +91,12 @@ pub fn build(launch: Launch) -> App<AppState> {
         fonts: theme::FONTS,
         families: theme::FAMILIES,
         on_key: Some(shell::on_key),
-        poll: Some(|state, now, tx| sync_fonts(state, tx) | screens::on_tick(state, now, tx)),
+        poll: Some(|state, clock, tx| {
+            let fonts = sync_fonts(state, tx);
+            let overlays = ui::overlay::poll(state, clock, tx);
+            let screens = screens::on_tick(state, clock, tx);
+            fonts || overlays || screens
+        }),
         ..AppSpec::without_init(strings::APP_NAME, size::WINDOW_DEFAULT, shell::view)
     };
     // Read once, here: the keymap and the menu bar are fixed on the app
