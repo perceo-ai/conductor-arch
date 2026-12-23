@@ -283,7 +283,7 @@ pub(super) fn publish_branch(
             message,
         });
     }
-    Ok(super::target::head_commit(source, workspace)?)
+    super::target::head_commit(source, workspace)
 }
 
 /// Step 5: retire the source workspace.
