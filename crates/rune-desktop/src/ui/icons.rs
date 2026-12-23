@@ -149,14 +149,86 @@ outline!(
     r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#
 );
 outline!(
+    GIT_COMMIT,
+    "git-commit",
+    r#"<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>"#
+);
+outline!(
+    ELLIPSIS,
+    "ellipsis",
+    r#"<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>"#
+);
+outline!(
+    ARROW_DOWN,
+    "arrow-down",
+    r#"<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>"#
+);
+outline!(
+    GAUGE,
+    "gauge",
+    r#"<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>"#
+);
+outline!(
+    ARROW_RIGHT_CIRCLE,
+    "arrow-right-circle",
+    r#"<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="m12 8 4 4-4 4"/>"#
+);
+outline!(
+    CIRCLE_HELP,
+    "circle-help",
+    r#"<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>"#
+);
+outline!(
+    BOLT,
+    "bolt",
+    r#"<path d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z"/>"#
+);
+outline!(
+    BRAIN,
+    "brain",
+    r#"<path d="M12 18V5"/><path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/><path d="M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5"/><path d="M17.997 5.125a4 4 0 0 1 2.526 5.77"/><path d="M18 18a4 4 0 0 0 2-7.464"/><path d="M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517"/><path d="M6 18a4 4 0 0 1-2-7.464"/><path d="M6.003 5.125a4 4 0 0 0-2.526 5.77"/>"#
+);
+outline!(CHEVRON_DOWN, "chevron-down", r#"<path d="m6 9 6 6 6-6"/>"#);
+outline!(
+    CHEVRON_LEFT,
+    "chevron-left",
+    r#"<path d="m15 18-6-6 6-6"/>"#
+);
+outline!(
+    CHEVRON_RIGHT,
+    "chevron-right",
+    r#"<path d="m9 18 6-6-6-6"/>"#
+);
+outline!(CHEVRON_UP, "chevron-up", r#"<path d="m18 15-6-6-6 6"/>"#);
+outline!(
+    CLOUD,
+    "cloud",
+    r#"<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>"#
+);
+outline!(
+    EXTERNAL,
+    "external",
+    r#"<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#
+);
+outline!(
     FILE,
     "file",
     r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>"#
 );
 outline!(
-    GIT_COMMIT,
-    "git-commit",
-    r#"<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>"#
+    FILE_CODE,
+    "file-code",
+    r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 12.5 8 15l2 2.5"/><path d="m14 12.5 2 2.5-2 2.5"/>"#
+);
+outline!(
+    FILE_TEXT,
+    "file-text",
+    r#"<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>"#
+);
+outline!(
+    FOLDER,
+    "folder",
+    r#"<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>"#
 );
 outline!(
     GIT_COMPARE,
@@ -164,19 +236,132 @@ outline!(
     r#"<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/>"#
 );
 outline!(
-    BOLT,
-    "bolt",
-    r#"<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>"#
+    MONITOR,
+    "monitor",
+    r#"<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>"#
 );
-outline!(CHEVRON_DOWN, "chevron-down", r#"<path d="m6 9 6 6 6-6"/>"#);
-outline!(CHEVRON_UP, "chevron-up", r#"<path d="m18 15-6-6-6 6"/>"#);
+outline!(
+    PANEL_LEFT,
+    "panel-left",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>"#
+);
+outline!(
+    GRIP_VERTICAL,
+    "grip-vertical",
+    r#"<circle cx="9" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="18" r="1"/>"#
+);
+outline!(
+    PANEL_RIGHT,
+    "panel-right",
+    r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>"#
+);
+outline!(
+    PAPERCLIP,
+    "paperclip",
+    r#"<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>"#
+);
+outline!(
+    PENCIL,
+    "pencil",
+    r#"<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>"#
+);
 outline!(
     PLAY,
     "play",
     r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>"#
 );
 outline!(
+    REFRESH,
+    "refresh",
+    r#"<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>"#
+);
+outline!(
+    SEND,
+    "send",
+    r#"<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>"#
+);
+outline!(
     TERMINAL,
     "terminal",
     r#"<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>"#
 );
+outline!(
+    USERS,
+    "users",
+    r#"<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>"#
+);
+outline!(
+    WRENCH,
+    "wrench",
+    r#"<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"/>"#
+);
+outline!(
+    MESSAGE_CIRCLE,
+    "message-circle",
+    r#"<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>"#
+);
+outline!(CHECK, "check", r#"<path d="M20 6 9 17l-5-5"/>"#);
+
+/// Every icon, in name order: for the component gallery and for tests.
+pub static ALL: &[&Icon] = &[
+    &ALERT,
+    &ALERT_CIRCLE,
+    &ARROW_DOWN,
+    &ARROW_DOWN_CIRCLE,
+    &ARROW_LEFT,
+    &ARROW_RIGHT,
+    &ARROW_RIGHT_CIRCLE,
+    &ARROW_UP,
+    &ARROW_UP_CIRCLE,
+    &BOLT,
+    &BRAIN,
+    &CHECK,
+    &CHEVRON_DOWN,
+    &CHEVRON_LEFT,
+    &CHEVRON_RIGHT,
+    &CHEVRON_UP,
+    &CIRCLE_CHECK,
+    &CIRCLE_DASHED,
+    &CIRCLE_DOT,
+    &CIRCLE_HELP,
+    &CIRCLE_SLASH,
+    &CIRCLE_X,
+    &CLOUD,
+    &COPY,
+    &ELLIPSIS,
+    &EXTERNAL,
+    &EYE,
+    &FILE,
+    &FILE_CODE,
+    &FILE_TEXT,
+    &FOLDER,
+    &GAUGE,
+    &GIT_BRANCH,
+    &GIT_COMMIT,
+    &GIT_COMPARE,
+    &GIT_MERGE,
+    &GIT_PULL_REQUEST,
+    &GRIP_VERTICAL,
+    &HISTORY,
+    &LAYOUT_DASHBOARD,
+    &LOADER_CIRCLE,
+    &MESSAGE_CIRCLE,
+    &MONITOR,
+    &PANEL_LEFT,
+    &PANEL_RIGHT,
+    &PAPERCLIP,
+    &PENCIL,
+    &PLAY,
+    &PLUS,
+    &RADAR,
+    &REFRESH,
+    &SEARCH,
+    &SEND,
+    &SETTINGS,
+    &SQUARE,
+    &TERMINAL,
+    &TROPHY,
+    &USERS,
+    &WRENCH,
+    &X,
+];
