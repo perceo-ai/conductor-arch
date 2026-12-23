@@ -89,6 +89,13 @@ jobs:
               fi
               for path in "${changed[@]}"; do
                 case "$path" in
+                  # Docs that a Rust test reads: `tests/quality/parity_checklist.rs`
+                  # in the Rune desktop lane checks the checklist against
+                  # PARITY.md and against the tests it cites.
+                  docs/rune/WP-30-CHECKLIST.md|docs/rune/PARITY.md)
+                    docs_changed=true
+                    docs_only=false
+                    ;;
                   *.md|docs/*)
                     docs_changed=true
                     ;;
