@@ -158,10 +158,19 @@ impl Inventory {
 
     /// Work out [`load`](Self::load) from what has arrived and what failed.
     fn settle(&mut self) {
-        self.load = match self.failures.first() {
-            Some((_, reason)) => Load::Failed(reason.clone()),
-            None if List::ALL.iter().all(|list| self.has(*list)) => Load::Ready,
-            None => Load::Pending,
+        // A list that has neither arrived nor failed is still on its way.
+        // Until every one has answered, another's failure does not make
+        // "nothing here" a fact.
+        let failed = |list: List| self.failures.iter().any(|(failed, _)| *failed == list);
+        let waiting = List::ALL
+            .iter()
+            .any(|list| !self.has(*list) && !failed(*list));
+        self.load = if waiting {
+            Load::Pending
+        } else if let Some((_, reason)) = self.failures.first() {
+            Load::Failed(reason.clone())
+        } else {
+            Load::Ready
         };
     }
 

@@ -249,3 +249,17 @@ fn a_chat_list_being_read_is_waited_for_not_asked_for_again() {
         "the one that was out, and one after it for the rest"
     );
 }
+
+#[test]
+fn a_list_that_failed_does_not_make_the_ones_still_out_look_empty() {
+    let mut inventory = crate::state::Inventory::default();
+    inventory.fail(List::Archductors, "too slow".to_owned());
+    assert_eq!(
+        *inventory.load(),
+        Load::Pending,
+        "two lists have yet to answer"
+    );
+    inventory.set_workspaces(Vec::new());
+    inventory.set_repositories(Vec::new());
+    assert_eq!(*inventory.load(), Load::Failed("too slow".to_owned()));
+}

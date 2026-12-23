@@ -41,11 +41,17 @@ pub fn reload(app: &mut AppState) {
     }
 }
 
-/// Read one workspace's chats again.
+/// Read one workspace's chats again, because this window just changed them:
+/// opened a chat, closed one, brought one back. An answer already on its
+/// way was written before that, so it is not used.
 pub fn refresh(app: &mut AppState, workspace: WorkspaceId) {
-    if app.screens.workspace.chats.contains_key(&workspace) {
-        read(app, workspace);
+    let Some(chats) = app.screens.workspace.chats.get_mut(&workspace) else {
+        return;
+    };
+    if chats.reading {
+        chats.behind = true;
     }
+    read(app, workspace);
 }
 
 /// Take in a chat the daemon just opened, or reopened, ahead of the next
@@ -124,6 +130,12 @@ fn loaded(
     }
     chats.reading = false;
     let owed = std::mem::take(&mut chats.owed);
+    // The list changed here after this was asked. Taking it would drop the
+    // chat just opened, and with it the pane's place on that chat.
+    if std::mem::take(&mut chats.behind) {
+        read(app, workspace);
+        return;
+    }
     match threads {
         Err(error) => chats.load = Load::Failed(error.to_string()),
         Ok(threads) => {

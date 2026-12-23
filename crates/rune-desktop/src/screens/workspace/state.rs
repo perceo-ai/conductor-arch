@@ -51,6 +51,9 @@ pub struct Chats {
     pub reading: bool,
     /// A read was asked for while one was out, and runs when it lands.
     pub owed: bool,
+    /// The read that is out was sent before this window changed the list,
+    /// so its answer is thrown away and only the one after it is used.
+    pub behind: bool,
 }
 
 /// A menu in a pane's top bar.
