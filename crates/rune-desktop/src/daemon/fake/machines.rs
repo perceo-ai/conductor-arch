@@ -116,6 +116,9 @@ impl FakeDaemon {
 impl Directory for FakeDaemon {
     fn machines(&self) -> Result<Machines, DaemonError> {
         let inner = self.lock();
+        if let Some(failure) = &inner.machines_failure {
+            return Err(failure.clone());
+        }
         Ok(Machines {
             selected: inner.identity.clone(),
             saved: inner
