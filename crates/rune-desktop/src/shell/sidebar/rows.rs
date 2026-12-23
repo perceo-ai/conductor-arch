@@ -1,6 +1,7 @@
 //! The kinds of row the sidebar draws.
 
 use rune::{El, Icon, Tx, icon, row};
+use rune_kit::Spinner;
 use rune_kit::shell::{RowStatus, SidebarRow};
 
 use super::model::{ArchductorRow, Watch, WorkspaceRow};
@@ -84,8 +85,16 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
     } else {
         summary
     };
+    // An agent waiting for an answer is not at work: the row keeps its
+    // branch glyph and says so with the dot at its end.
+    let working = row.activity.is_some() && !row.awaiting_input;
+    let lead = if working {
+        spinner(ui)
+    } else {
+        ui::git_glyph(&ui.theme, row.git.kind)
+    };
     let built = SidebarRow::new(&row.title)
-        .avatar(ui::git_glyph(&ui.theme, row.git.kind))
+        .avatar(lead)
         .height(ui.theme.density.row)
         .selected(row.selected)
         .on_select(go(Route::Workspace {
@@ -97,9 +106,7 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
     };
     let built = if row.awaiting_input {
         built.status(RowStatus::Attention)
-    } else if row.activity.is_some() {
-        built.status(RowStatus::Busy)
-    } else if finished {
+    } else if finished && !working {
         built.status(RowStatus::Unread)
     } else {
         built
@@ -123,6 +130,18 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
     PeekCard::new(&format!("peek-{key}"), sidebar_peeks::WORKSPACE_DETAILS)
         .anchor(&key)
         .build(app, ui, built, |ui| peeks::workspace(app, ui, &row.name))
+}
+
+/// What leads a workspace's row while an agent or a script is at work in
+/// it, in place of the branch glyph: the kit's row spinner, in the colour
+/// for work under way. Decoration only; the row's description says what is
+/// at work.
+fn spinner(ui: &Ui) -> El {
+    Spinner::new()
+        .size(ui.kit.text_size(size::ICON_SM))
+        .color(ui.theme.workspace.working.into())
+        .build(&ui.kit)
+        .key("working")
 }
 
 /// What sits at the end of a workspace row, before its status dot: the pin,
