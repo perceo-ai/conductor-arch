@@ -13,7 +13,12 @@ const FAINT: f32 = 0.6;
 #[must_use]
 pub fn palette(theme: &Theme) -> AnsiPalette {
     let mut colors = [Color::from(theme.terminal.foreground); 16];
-    let named = theme.ansi.normal.in_order().into_iter().chain(theme.ansi.bright.in_order());
+    let named = theme
+        .ansi
+        .normal
+        .in_order()
+        .into_iter()
+        .chain(theme.ansi.bright.in_order());
     for (slot, color) in colors.iter_mut().zip(named) {
         *slot = color.into();
     }
