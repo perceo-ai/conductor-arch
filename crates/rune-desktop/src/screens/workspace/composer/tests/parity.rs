@@ -1,0 +1,283 @@
+//! The parity sweep (WP-30A): composer behavior in PARITY.md §1.4 that the
+//! package's own tests did not drive. Each test names the row it proves in
+//! `docs/rune/checklist/chat.md`.
+
+use archductor_core::archcar::protocol::{
+    ArchcarChatThread, ArchcarEvent, ArchcarInputDelivery, ArchcarRequest, ArchcarResponse,
+};
+use archductor_core::session_state::AgentSessionState;
+use archductor_core::skills::Skill;
+use rune::{Key, Mods};
+
+use super::desk::{Desk, SESSION, THREAD};
+use super::{control, draft, input, placeholder, sent, type_text};
+use crate::commands::{self, CommandId};
+use crate::domain::chat::Effort;
+use crate::domain::{ChatId, WorkspaceId};
+use crate::screens::workspace::composer::{keys, model};
+use crate::strings::composer as copy;
+use crate::testing::{Harness, fixtures};
+
+/// The id the fake daemon gives a chat made here.
+const MADE: i64 = 41;
+
+fn requests(harness: &Harness, wanted: impl Fn(&ArchcarRequest) -> bool) -> Vec<ArchcarRequest> {
+    let all = harness.daemon.requests();
+    all.into_iter().filter(|request| wanted(request)).collect()
+}
+
+/// Open the agent and model list and press the first row `wanted` picks.
+/// Returns the model of that row.
+fn pick_model(harness: &mut Harness, wanted: impl Fn(&model::ModelOption) -> bool) -> Option<String> {
+    let state = harness.state();
+    let target = model::target(state, THREAD).expect("the chat");
+    let options = model::model_options(state, &target);
+    let index = options.iter().position(wanted).expect("a row to pick");
+    let select = control(keys::MODEL);
+    harness.click(&format!("{select}-trigger"));
+    harness.click(&format!("{select}-option-{index}"));
+    options[index].model.clone()
+}
+
+fn thread(provider: &str) -> ArchcarChatThread {
+    ArchcarChatThread {
+        id: THREAD,
+        provider: provider.to_owned(),
+        title: "Retry queue".to_owned(),
+        status: "open".to_owned(),
+        model: None,
+        effort_mode: None,
+        fast_mode: false,
+        updated_at: "1766400000".to_owned(),
+        archived_at: None,
+    }
+}
+
+/// Controls: "Agent and model select". A model of the chat's own agent
+/// changes the live session.
+#[test]
+fn a_model_of_the_chats_own_agent_is_told_to_the_session() {
+    let desk = Desk::default();
+    desk.set_session(Some(AgentSessionState::WaitingForInput));
+    let mut harness = desk.open();
+    let current = model::target(harness.state(), THREAD).expect("the chat").model;
+    let picked = pick_model(&mut harness, |option| {
+        option.agent.as_str() == "claude" && option.model.is_some() && option.model != current
+    });
+    let told = requests(&harness, |request| matches!(request, ArchcarRequest::SetSessionModel { .. }));
+    let [ArchcarRequest::SetSessionModel { session_id, model }] = told.as_slice() else {
+        panic!("one change of model, not {told:?}");
+    };
+    assert_eq!((*session_id, model), (SESSION, &picked));
+    let made = requests(&harness, |request| matches!(request, ArchcarRequest::CreateChatThread { .. }));
+    assert!(made.is_empty(), "the chat keeps its agent: {made:?}");
+    assert_eq!(model::target(harness.state(), THREAD).expect("the chat").model, picked);
+}
+
+/// Controls: picking a model of another agent opens a chat of that agent
+/// and leaves this one alone.
+#[test]
+fn a_model_of_another_agent_opens_a_chat_of_its_own() {
+    let desk = Desk::default();
+    desk.set_session(Some(AgentSessionState::WaitingForInput));
+    let mut harness = desk.open();
+    // The daemon makes the chat and lists it from then on.
+    let made = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    harness.daemon.respond(move |request| match request {
+        ArchcarRequest::CreateChatThread { provider, .. } => {
+            made.store(true, std::sync::atomic::Ordering::SeqCst);
+            Some(ArchcarResponse::ChatThreadCreated {
+                thread: ArchcarChatThread { id: MADE, ..thread(provider) },
+            })
+        }
+        ArchcarRequest::ListChatThreads { workspace }
+            if workspace == fixtures::FIRST_WORKSPACE && made.load(std::sync::atomic::Ordering::SeqCst) =>
+        {
+            Some(ArchcarResponse::ChatThreads {
+                workspace: workspace.clone(),
+                threads: vec![thread("claude"), ArchcarChatThread { id: MADE, ..thread("codex") }],
+            })
+        }
+        _ => None,
+    });
+    let picked = pick_model(&mut harness, |option| option.agent.as_str() == "codex");
+    let made = requests(&harness, |request| matches!(request, ArchcarRequest::CreateChatThread { .. }));
+    let [ArchcarRequest::CreateChatThread { workspace, provider, .. }] = made.as_slice() else {
+        panic!("one new chat, not {made:?}");
+    };
+    assert_eq!((workspace.as_str(), provider.as_str()), (fixtures::FIRST_WORKSPACE, "codex"));
+    let told = requests(&harness, |request| matches!(request, ArchcarRequest::SetSessionModel { .. }));
+    assert!(told.is_empty(), "this chat's session is not touched: {told:?}");
+    let state = harness.state();
+    let remembered = &state.prefs.view(&state.daemon.identity()).last_chats;
+    assert_eq!(remembered.get(&WorkspaceId(1)), Some(&ChatId(MADE)), "the new chat is the one on show");
+    let owed = state.screens.workspace.composer.chat(MADE).map(|chat| chat.owed.model.clone());
+    assert_eq!(owed, Some(picked), "the picked model waits for the new chat's session");
+}
+
+/// Controls: "effort".
+#[test]
+fn effort_is_told_to_the_session() {
+    let desk = Desk::default();
+    desk.set_session(Some(AgentSessionState::WaitingForInput));
+    let mut harness = desk.open();
+    let current = model::target(harness.state(), THREAD).expect("the chat").effort;
+    let other = Effort::ALL.into_iter().find(|effort| *effort != current).expect("another effort");
+    let select = control(keys::EFFORT);
+    harness.click(&format!("{select}-trigger"));
+    harness.click(&format!("{select}-option-{}", other.wire()));
+    let told = requests(&harness, |request| matches!(request, ArchcarRequest::SetSessionEffort { .. }));
+    let [ArchcarRequest::SetSessionEffort { session_id, effort }] = told.as_slice() else {
+        panic!("one change of effort, not {told:?}");
+    };
+    assert_eq!((*session_id, effort.as_deref()), (SESSION, Some(other.wire())));
+    assert_eq!(model::target(harness.state(), THREAD).expect("the chat").effort, other);
+}
+
+/// Controls: "ask (Claude only)".
+#[test]
+fn ask_first_is_offered_only_to_an_agent_that_can_ask() {
+    let desk = Desk::default();
+    let harness = desk.open();
+    assert!(harness.has(&control(keys::ASK)), "{:?}", harness.keys());
+
+    let daemon = desk.daemon();
+    daemon.respond(|request| match request {
+        ArchcarRequest::ListChatThreads { workspace } if workspace == fixtures::FIRST_WORKSPACE => {
+            Some(ArchcarResponse::ChatThreads {
+                workspace: workspace.clone(),
+                threads: vec![thread("codex")],
+            })
+        }
+        _ => None,
+    });
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    let route = crate::state::Route::Workspace { name };
+    let harness = Harness::builder().daemon(daemon).route(route).start();
+    assert!(harness.has(&control(keys::PLAN)), "{:?}", harness.keys());
+    assert!(!harness.has(&control(keys::ASK)), "Codex cannot be told to ask first");
+}
+
+/// Sending: the queued list's "send now".
+#[test]
+fn send_now_puts_a_queued_message_into_the_running_turn() {
+    let desk = Desk::default();
+    desk.queue(&["First: fix the timer", "Second: add a test"]);
+    let waiting = desk.open();
+    let tree = waiting.tree();
+    let button = tree.find(&keys::queued_action(1, keys::SEND_NOW)).expect("send now");
+    assert_eq!(button.name.as_deref(), Some("Send now, queued message 1"));
+    assert!(button.has_state("disabled"), "no agent is running to take it: {:?}", button.states);
+
+    desk.set_session(Some(AgentSessionState::Running));
+    let mut harness = desk.open();
+    harness.click(&keys::queued_action(1, keys::SEND_NOW));
+    let requests = requests(&harness, |request| {
+        matches!(request, ArchcarRequest::SendInput { .. } | ArchcarRequest::RemoveQueuedChatInput { .. })
+    });
+    let [ArchcarRequest::SendInput { session_id, input, delivery, .. }, ArchcarRequest::RemoveQueuedChatInput { queue_id }] =
+        requests.as_slice()
+    else {
+        panic!("sent, then taken off the queue; not {requests:?}");
+    };
+    assert_eq!((*session_id, input.as_str(), *queue_id), (SESSION, "First: fix the timer", 1));
+    assert_eq!(*delivery, ArchcarInputDelivery::Immediate);
+    assert_eq!(desk.queued(), ["Second: add a test"]);
+    assert!(!harness.has(&keys::queued(1)), "{:?}", harness.keys());
+}
+
+/// Composer input: Shift+Return is a new line, never a send.
+#[test]
+fn shift_return_starts_a_new_line_and_does_not_send() {
+    let mut harness = Desk::default().open();
+    type_text(&mut harness, "First line");
+    harness.press(Key::Enter, Mods { shift: true, ..Mods::NONE });
+    harness.press(Key::Text("second line".to_owned()), Mods::NONE);
+    assert!(sent(&harness).is_empty(), "{:?}", sent(&harness));
+    assert_eq!(draft(&harness), "First line\nsecond line");
+}
+
+/// Mentions: "`/` skill menu filtered by provider".
+#[test]
+fn the_command_menu_offers_only_the_chats_agents_own_commands() {
+    let skill = |name: &str, agent: &str| Skill {
+        name: name.to_owned(),
+        description: format!("The {name} command"),
+        providers: vec![agent.to_owned()],
+        plugin: false,
+    };
+    let daemon = Desk::default().daemon();
+    daemon.respond(move |request| match request {
+        ArchcarRequest::ListSkills => Some(ArchcarResponse::Skills {
+            skills: vec![skill("review", "claude"), skill("refactor", "codex")],
+        }),
+        _ => None,
+    });
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    let route = crate::state::Route::Workspace { name };
+    let mut harness = Harness::builder().daemon(daemon).route(route).start();
+    type_text(&mut harness, "/re");
+    let tree = harness.tree();
+    let menu = tree.find(&keys::menu(THREAD)).expect("the menu");
+    assert_eq!(menu.name.as_deref(), Some(copy::COMMANDS_MENU));
+    let first = tree.find(&keys::menu_row(THREAD, 0)).expect("a row");
+    let name = first.name.as_deref().unwrap_or_default();
+    assert!(name.contains("review"), "{name}");
+    assert!(!harness.has(&keys::menu_row(THREAD, 1)), "Codex's command is not offered: {:?}", menu.names());
+}
+
+/// Sending: the error banner when the agent session fails.
+#[test]
+fn a_failed_agent_session_is_said_in_the_banner_and_can_be_dismissed() {
+    let mut harness = Desk::default().open();
+    harness.emit(ArchcarEvent::SessionError {
+        session_id: Some(SESSION),
+        thread_id: Some(THREAD),
+        message: "the agent exited with status 1".to_owned(),
+    });
+    let tree = harness.tree();
+    let banner = tree.find(&control(keys::BANNER)).expect("the banner");
+    assert_eq!(banner.role, "alert", "{banner:?}");
+    assert!(harness.has(&control(keys::RESTART)));
+    harness.assert_accessible();
+
+    harness.click(&control(keys::DISMISS));
+    assert!(!harness.has(&control(keys::BANNER)), "{:?}", harness.keys());
+}
+
+/// Composer input: "placeholder varies with plan state", when the daemon
+/// changes the mode itself.
+#[test]
+fn plan_mode_changed_elsewhere_shows_without_asking() {
+    let mut harness = Desk::default().open();
+    assert_eq!(placeholder(&harness), copy::PLACEHOLDER);
+    harness.emit(ArchcarEvent::ChatPlanUpdated {
+        thread_id: THREAD,
+        plan_mode: true,
+        plan_path: None,
+    });
+    assert_eq!(placeholder(&harness), copy::PLACEHOLDER_PLANNING);
+    let tree = harness.tree();
+    let plan = tree.find(&control(keys::PLAN)).expect("the plan toggle");
+    assert!(plan.has_state("checked"), "{:?}", plan.states);
+}
+
+/// Controls: the plan and focus shortcuts.
+#[test]
+fn the_plan_and_focus_commands_act_on_the_chat_in_front() {
+    let mut harness = Desk::default().open();
+    harness.change_with(|app, tx| {
+        assert!(commands::invoke(app, tx, CommandId::TogglePlanMode));
+    });
+    let asked = requests(&harness, |request| {
+        matches!(request, ArchcarRequest::SetChatPlanMode { thread_id: THREAD, plan_mode: true })
+    });
+    assert_eq!(asked.len(), 1, "{:?}", harness.daemon.requests());
+    assert_eq!(placeholder(&harness), copy::PLACEHOLDER_PLANNING);
+
+    assert_ne!(harness.focused(), Some(input()));
+    harness.change_with(|app, tx| {
+        assert!(commands::invoke(app, tx, CommandId::FocusComposer));
+    });
+    assert_eq!(harness.focused(), Some(input()));
+}

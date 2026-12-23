@@ -2,6 +2,7 @@
 //! keeps a workspace's chats the way the real one does.
 
 mod intro;
+mod parity;
 mod strip;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
