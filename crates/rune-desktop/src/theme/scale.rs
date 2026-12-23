@@ -69,8 +69,9 @@ pub mod size {
     pub const CHANGES_PANEL: f32 = 320.0;
     /// The band naming each file in a diff.
     pub const DIFF_FILE_HEADER: f32 = 34.0;
-    pub const WINDOW_DEFAULT: (f32, f32) = (1280.0, 820.0);
-    pub const WINDOW_MIN: (f32, f32) = (900.0, 560.0);
+    /// The window's size on first launch, and the smallest it can be made.
+    pub const WINDOW_DEFAULT: (f32, f32) = (1280.0, 800.0);
+    pub const WINDOW_MIN: (f32, f32) = (900.0, 600.0);
 }
 
 /// How much room rows and controls take. Compact is the default.
