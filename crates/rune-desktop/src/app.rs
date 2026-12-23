@@ -172,6 +172,7 @@ pub fn run() -> ExitCode {
     let log = launch.os.log.clone();
     if !rune::is_headless() {
         os::crash::install(log.clone());
+        os::trace::install(log.clone());
         os::alerts::register(&log);
         log.write(
             Category::App,
