@@ -42,6 +42,22 @@ impl Harness {
         self.settle();
     }
 
+    /// Press the primary button at a point and hold it, to start a drag.
+    /// Move with [`Harness::move_pointer`]; let go with
+    /// [`Harness::release_at`].
+    pub fn press_at(&mut self, x: f32, y: f32) {
+        self.runtime.pointer_move(x, y);
+        self.runtime.pointer_down(x, y);
+        self.settle();
+    }
+
+    /// Let go of the primary button at a point.
+    pub fn release_at(&mut self, x: f32, y: f32) {
+        self.runtime.pointer_move(x, y);
+        self.runtime.pointer_up(x, y);
+        self.settle();
+    }
+
     /// Right-click the element with this key.
     pub fn secondary_click(&mut self, key: &str) {
         self.settle();
