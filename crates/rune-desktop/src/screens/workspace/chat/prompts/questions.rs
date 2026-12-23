@@ -146,12 +146,12 @@ fn foot(
             .grow(1.0)
             .min_w(0.0)
     } else {
-            let hint = if question.multi_select {
-                copy::PICK_SEVERAL
-            } else {
-                copy::PICK_ONE
-            };
-            ui::label(hint, typography::SMALL, theme.text.faint).grow(1.0)
+        let hint = if question.multi_select {
+            copy::PICK_SEVERAL
+        } else {
+            copy::PICK_ONE
+        };
+        ui::label(hint, typography::SMALL, theme.text.faint).grow(1.0)
     };
     let mut go = Button::new(if last { copy::SUBMIT } else { copy::NEXT })
         .variant(ButtonVariant::Contrast)
