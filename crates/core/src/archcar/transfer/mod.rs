@@ -112,14 +112,23 @@ pub enum Event {
     Step(Step),
     /// One end would not say who it is, so the two were only compared as
     /// addresses.
-    IdentityUnverified { from: String, to: String },
+    IdentityUnverified {
+        from: String,
+        to: String,
+    },
     StoppingSession {
         session_id: i64,
         provider: String,
         machine: String,
     },
-    Committing { files: usize, machine: String },
-    Pushing { workspace: String, machine: String },
+    Committing {
+        files: usize,
+        machine: String,
+    },
+    Pushing {
+        workspace: String,
+        machine: String,
+    },
     /// An archived workspace on the target holds the branch: this workspace
     /// is coming back, and that one is being restored.
     Restoring {
@@ -147,16 +156,30 @@ pub enum Event {
         branch: String,
         copied_messages: usize,
     },
-    ConversationSeeded { workspace: String, machine: String },
-    NoChatMoved { workspace: String, machine: String },
-    AlreadyHandedOver { workspace: String, machine: String },
+    ConversationSeeded {
+        workspace: String,
+        machine: String,
+    },
+    NoChatMoved {
+        workspace: String,
+        machine: String,
+    },
+    AlreadyHandedOver {
+        workspace: String,
+        machine: String,
+    },
     StartingSession {
         provider: String,
         workspace: String,
         machine: String,
     },
-    HandedOver { machine: String },
-    Archived { workspace: String, machine: String },
+    HandedOver {
+        machine: String,
+    },
+    Archived {
+        workspace: String,
+        machine: String,
+    },
     Moved {
         workspace: String,
         from: String,
@@ -306,8 +329,7 @@ pub fn import(spec: Import<'_>, observe: Observer<'_>) -> Result<Imported> {
         clone_into,
     } = spec;
     let remote_workspace = source::find_workspace(source, workspace)?;
-    let repository_url =
-        source::repository_url(source, &remote_workspace.repository_name, false)?;
+    let repository_url = source::repository_url(source, &remote_workspace.repository_name, false)?;
 
     let thread_id = match chat {
         ChatChoice::None => None,
@@ -401,8 +423,7 @@ pub fn transfer(
     } = spec;
 
     let remote_workspace = source::find_workspace(source, workspace)?;
-    let repository_url =
-        source::repository_url(source, &remote_workspace.repository_name, true)?;
+    let repository_url = source::repository_url(source, &remote_workspace.repository_name, true)?;
     let chats = source::chats(source, &remote_workspace.name)?;
 
     // Which chat moves, decided before anything is stopped: a mistyped
@@ -410,13 +431,16 @@ pub fn transfer(
     // the most recently touched live chat, which is the one a person would
     // have been looking at.
     let moving = match thread_id {
-        Some(id) => Some(chats.iter().find(|chat| chat.thread_id == id).ok_or_else(
-            || TransferError::ChatNotFound {
-                thread_id: id,
-                workspace: workspace.to_owned(),
-                machine: source.label.clone(),
-            },
-        )?),
+        Some(id) => Some(
+            chats
+                .iter()
+                .find(|chat| chat.thread_id == id)
+                .ok_or_else(|| TransferError::ChatNotFound {
+                    thread_id: id,
+                    workspace: workspace.to_owned(),
+                    machine: source.label.clone(),
+                })?,
+        ),
         None => chats.iter().max_by(|a, b| a.updated_at.cmp(&b.updated_at)),
     };
 
@@ -604,9 +628,7 @@ fn identity(endpoint: &Endpoint<'_>) -> Option<String> {
 }
 
 /// A transcript as both ends compare it: role and text, in order.
-fn spoken(
-    transcript: &[ArchcarChatTranscriptMessage],
-) -> impl Iterator<Item = (&str, &str)> + '_ {
+fn spoken(transcript: &[ArchcarChatTranscriptMessage]) -> impl Iterator<Item = (&str, &str)> + '_ {
     transcript
         .iter()
         .map(|message| (message.role.as_str(), message.content.as_str()))

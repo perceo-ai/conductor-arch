@@ -261,10 +261,7 @@ impl ScriptedDaemon {
                         candidate.status = "archived".into();
                     }
                 }
-                (
-                    "archive",
-                    A::WorkspaceUpdated { name: workspace },
-                )
+                ("archive", A::WorkspaceUpdated { name: workspace })
             }
             _ => return None,
         };
@@ -293,4 +290,3 @@ impl ScriptedDaemon {
         }
     }
 }
-

@@ -173,10 +173,7 @@ impl Directory for LiveTransport {
         }
         // Proof the machine answers and accepts the token, before anything
         // is written. The reply holds that machine's token; it is dropped.
-        let draft = Self::new(
-            self.paths.clone(),
-            Target::Draft(Box::new(machine.clone())),
-        );
+        let draft = Self::new(self.paths.clone(), Target::Draft(Box::new(machine.clone())));
         Bounded::new(Arc::new(draft), self.verify_timeout).send(ArchcarRequest::GetRemoteAccess)?;
         let name = Some(machine.name.trim()).filter(|name| !name.is_empty());
         machines::save(&self.paths, name, &machine.address, machine.token.trim())

@@ -11,8 +11,7 @@ use crate::daemon::AddressError;
 use crate::daemon::transfer::Step;
 
 pub const TITLE: &str = "Machines";
-pub const DETAIL: &str =
-    "Work on this computer, or on another machine that runs Archductor.";
+pub const DETAIL: &str = "Work on this computer, or on another machine that runs Archductor.";
 pub const THIS_COMPUTER: &str = "This computer";
 /// This computer, in the middle of a sentence.
 pub const HERE: &str = "this computer";
@@ -23,8 +22,7 @@ pub const FORGET: &str = "Forget";
 pub const ADD: &str = "Add machine…";
 pub const LOADING: &str = "Reading your saved machines…";
 pub const NONE_TITLE: &str = "No other machines yet";
-pub const NONE_DETAIL: &str =
-    "Add one to open the workspaces that run on another computer.";
+pub const NONE_DETAIL: &str = "Add one to open the workspaces that run on another computer.";
 pub const PINNED_TITLE: &str = "This window is tied to one machine";
 pub const FORGET_CONFIRM: &str = "Forget";
 pub const FORGET_DETAIL: &str =
@@ -204,9 +202,7 @@ pub fn agents_running(workspace: &str, sessions: usize) -> String {
 
 #[must_use]
 pub fn no_repository(machine: &str) -> String {
-    format!(
-        "{machine} has no copy of this repository. Enter a folder there to clone it into."
-    )
+    format!("{machine} has no copy of this repository. Enter a folder there to clone it into.")
 }
 
 #[must_use]
@@ -241,7 +237,9 @@ pub fn stopped(error: &TransferError) -> String {
             format!("That chat is no longer open in {workspace}.")
         }
         E::LiveSessions {
-            workspace, sessions, ..
+            workspace,
+            sessions,
+            ..
         } => agents_running(workspace, sessions.len()),
         E::StopRefused {
             machine, message, ..
@@ -264,9 +262,11 @@ pub fn stopped(error: &TransferError) -> String {
             machine,
             message,
         } => format!("Couldn't push {workspace} from {machine}: {message}"),
-        E::MissingRepository { machine, .. } => {
-            no_repository(machine.as_deref().unwrap_or(super::connection::THIS_MACHINE))
-        }
+        E::MissingRepository { machine, .. } => no_repository(
+            machine
+                .as_deref()
+                .unwrap_or(super::connection::THIS_MACHINE),
+        ),
         E::CloneFailed { machine, message } => match machine {
             Some(machine) => format!("Couldn't clone the repository on {machine}: {message}"),
             None => format!("Couldn't clone the repository: {message}"),

@@ -20,13 +20,7 @@ fn stop_refuses_survivors_and_errors_before_publishing() {
         updated_at: "1".into(),
         live_session: Some(42),
     }];
-    for scenario in [
-        "survivors",
-        "kill error",
-        "ack",
-        "wrong session",
-        "clean",
-    ] {
+    for scenario in ["survivors", "kill error", "ack", "wrong session", "clean"] {
         let requests = RefCell::new(Vec::new());
         let wire = |request: ArchcarRequest| -> anyhow::Result<ArchcarResponse> {
             match request {
@@ -221,7 +215,13 @@ fn a_forced_move_stops_publishes_creates_resumes_and_only_then_retires() {
     assert_eq!(steps, Step::ALL);
 
     let source = source.borrow();
-    let order = |name| source.asked.iter().position(|asked| *asked == name).unwrap();
+    let order = |name| {
+        source
+            .asked
+            .iter()
+            .position(|asked| *asked == name)
+            .unwrap()
+    };
     assert!(order("kill") < order("push"), "stopped before publishing");
     assert_eq!(source.asked.last(), Some(&"archive"), "retired last");
     assert_eq!(source.workspaces[0].status, "archived");
@@ -245,7 +245,11 @@ fn an_unforced_move_of_a_busy_workspace_changes_nothing() {
     assert!(matches!(error, TransferError::LiveSessions { .. }));
     assert_eq!(progress, Progress::default());
     assert!(!source.borrow().asked.contains(&"push"));
-    assert!(target.borrow().asked.iter().all(|asked| *asked == "identity"));
+    assert!(target
+        .borrow()
+        .asked
+        .iter()
+        .all(|asked| *asked == "identity"));
 }
 
 #[test]
@@ -261,7 +265,9 @@ fn a_target_without_a_clone_is_a_typed_refusal_that_leaves_the_source_active() {
         panic!("expected MissingRepository, got {error:?}");
     };
     assert_eq!(repository_url, "git@github.com:perceo/app.git");
-    assert!(error.to_string().starts_with("dst: no repository here has remote"));
+    assert!(error
+        .to_string()
+        .starts_with("dst: no repository here has remote"));
     assert!(progress.finished(Step::Publish) && !progress.finished(Step::Create));
     assert_eq!(source.borrow().workspaces[0].status, "active");
 }
@@ -276,6 +282,8 @@ fn one_daemon_reached_two_ways_is_refused_before_anything_is_read() {
     let (mut progress, mut events) = (Progress::default(), Vec::new());
     let error = run(&source, &target, true, &mut progress, &mut events).unwrap_err();
     assert!(matches!(error, TransferError::SameDaemon { .. }));
-    assert!(error.to_string().contains("are the same daemon reached two ways"));
+    assert!(error
+        .to_string()
+        .contains("are the same daemon reached two ways"));
     assert_eq!(source.borrow().asked, ["identity"]);
 }

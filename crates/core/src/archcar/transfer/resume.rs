@@ -57,9 +57,7 @@ fn delivered(target: &Endpoint<'_>, thread_id: i64) -> Result<bool> {
         thread_id,
         include_provider_events: Some(false),
     })? {
-        ArchcarResponse::ChatSnapshot { snapshot } => {
-            Ok(snapshot.messages.iter().any(is_handover))
-        }
+        ArchcarResponse::ChatSnapshot { snapshot } => Ok(snapshot.messages.iter().any(is_handover)),
         ArchcarResponse::Error { message } => Err(target.refused(message)),
         other => Err(TransferError::unexpected(
             "reading the target's chat",

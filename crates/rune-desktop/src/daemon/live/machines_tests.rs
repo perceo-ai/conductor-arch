@@ -40,11 +40,7 @@ fn machine() -> String {
             })
             .unwrap();
             let mut stream = stream;
-            let _ = writeln!(
-                stream,
-                r#"{{"id":{},"payload":{reply}}}"#,
-                request["id"]
-            );
+            let _ = writeln!(stream, r#"{{"id":{},"payload":{reply}}}"#, request["id"]);
         }
     });
     address
@@ -78,14 +74,14 @@ fn a_machine_is_saved_only_once_it_answers_and_where_the_cli_reads_it() {
         "a machine that refused is not saved"
     );
 
-    let id = wire
-        .directory()
-        .add(&new_machine(&address, TOKEN))
-        .unwrap();
+    let id = wire.directory().add(&new_machine(&address, TOKEN)).unwrap();
     // The file `archductor remote list` reads.
     let file = remote::load_clients(&paths).unwrap();
     let saved = file.find(&id).expect("the machine is saved");
-    assert_eq!((saved.label.as_str(), saved.address.as_str()), ("Devbox", address.as_str()));
+    assert_eq!(
+        (saved.label.as_str(), saved.address.as_str()),
+        ("Devbox", address.as_str())
+    );
     assert_eq!(file.active_id, None, "adding does not select");
     let listed = wire.directory().machines().unwrap();
     assert_eq!(listed.selected, DaemonId::Local);
@@ -94,7 +90,10 @@ fn a_machine_is_saved_only_once_it_answers_and_where_the_cli_reads_it() {
     // Switching proves the machine answers, then writes the selection the
     // CLI follows.
     wire.select(&DaemonId::Saved(id.clone())).unwrap();
-    assert_eq!(remote::load_clients(&paths).unwrap().active_id, Some(id.clone()));
+    assert_eq!(
+        remote::load_clients(&paths).unwrap().active_id,
+        Some(id.clone())
+    );
 
     wire.directory().forget(&id).unwrap();
     let file = remote::load_clients(&paths).unwrap();

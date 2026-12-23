@@ -466,9 +466,7 @@ fn repository_name(target: &Endpoint<'_>, repository_url: &str) -> Result<Option
 pub fn repository_url_tail(url: &str) -> String {
     let trimmed = url.trim().trim_end_matches('/');
     let trimmed = trimmed.strip_suffix(".git").unwrap_or(trimmed);
-    let path = trimmed
-        .split_once("://")
-        .map_or(trimmed, |(_, rest)| rest);
+    let path = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
     // `git@host:owner/repo` and `host:22/owner/repo` both reduce to the tail.
     let path = path.split_once(':').map_or(path, |(_, rest)| rest);
     let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();

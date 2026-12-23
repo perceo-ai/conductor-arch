@@ -52,12 +52,23 @@ pub enum TransferError {
         message: String,
     },
     /// A reply of a type the request is never answered with.
-    Unexpected { doing: String, summary: String },
+    Unexpected {
+        doing: String,
+        summary: String,
+    },
     /// Both ends report the same identity.
-    SameDaemon { from: String, to: String },
+    SameDaemon {
+        from: String,
+        to: String,
+    },
     /// One end would not say who it is, and both have the same address.
-    SameAddress { machine: String },
-    WorkspaceNotFound { workspace: String, machine: String },
+    SameAddress {
+        machine: String,
+    },
+    WorkspaceNotFound {
+        workspace: String,
+        machine: String,
+    },
     /// The repository has no remote, so no other machine can match a clone.
     /// `moving` tells a move from a copy.
     NoRemoteUrl {
@@ -88,7 +99,10 @@ pub enum TransferError {
         machine: String,
         pids: Vec<u32>,
     },
-    StopUnconfirmed { session_id: i64, machine: String },
+    StopUnconfirmed {
+        session_id: i64,
+        machine: String,
+    },
     CommitFailed {
         workspace: String,
         machine: String,
@@ -152,7 +166,9 @@ pub enum TransferError {
         machine: String,
         message: String,
     },
-    TargetTooOld { machine: String },
+    TargetTooOld {
+        machine: String,
+    },
     /// The moved chat is a shell: there are no turns to resume.
     NothingToResume {
         workspace: String,
@@ -402,7 +418,10 @@ impl fmt::Display for TransferError {
                     pushed,
                     restored,
                 } = diverged.as_ref();
-                let (head, pushed) = (unknown_commit(head.as_ref()), pushed_commit(pushed.as_ref()));
+                let (head, pushed) = (
+                    unknown_commit(head.as_ref()),
+                    pushed_commit(pushed.as_ref()),
+                );
                 if *restored {
                     write!(
                         f,
