@@ -332,3 +332,28 @@ fn archived(harness: &Harness, name: &str) -> bool {
         )
     })
 }
+
+#[test]
+fn a_card_offers_everything_its_sidebar_row_does() {
+    let mut harness = dashboard(daemon_with_tasks(Vec::new()), true);
+    harness.click("dashboard-menu-payments-retry-trigger");
+    for item in [
+        "open",
+        "split-right",
+        "split-down",
+        "pin",
+        "rename",
+        "duplicate",
+        "archive",
+        "delete",
+        "more",
+    ] {
+        let key = format!("dashboard-menu-payments-retry-{item}");
+        assert!(harness.has(&key), "no {item} in {:?}", harness.keys());
+    }
+    harness.click("dashboard-menu-payments-retry-more");
+    let actions = Dialog::WorkspaceActions {
+        workspace: "payments-retry".to_owned(),
+    };
+    assert_eq!(dialogs::on_show(harness.state()), Some(actions));
+}
