@@ -6,10 +6,12 @@ pub mod nav;
 use rune::TextEdit;
 use rune_kit::shell::PaneState;
 
+use crate::commands::CommandId;
 use crate::daemon::Daemon;
 use crate::os::Os;
 use crate::screens::Screens;
 use crate::settings::{Appearance, DevicePrefs, Fonts, PrefsStore};
+use crate::shell::{palette, shortcuts};
 use crate::strings;
 use crate::theme::size;
 use crate::ui::overlay::Overlays;
@@ -45,6 +47,14 @@ pub struct ShellState {
     pub notice: Option<String>,
     /// What the sidebar keeps of its own (WP-06).
     pub sidebar_state: crate::shell::sidebar::State,
+    /// The command palette.
+    pub palette: palette::State,
+    /// The keyboard shortcut list.
+    pub shortcuts: shortcuts::State,
+    /// Whether shortcut hints are showing, which they do while Alt is held.
+    pub hints: bool,
+    /// A command waiting for the person to confirm it.
+    pub confirming: Option<CommandId>,
 }
 
 /// Everything the app knows. One instance, owned by the Rune runtime.
@@ -93,6 +103,10 @@ impl AppState {
                 filter: TextEdit::new(""),
                 notice: strings::prefs::load_problem(&loaded.report),
                 sidebar_state: crate::shell::sidebar::State::default(),
+                palette: palette::State::default(),
+                shortcuts: shortcuts::State::default(),
+                hints: false,
+                confirming: None,
             },
             overlays: Overlays::default(),
             prefs,
