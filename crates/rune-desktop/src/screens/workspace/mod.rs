@@ -15,6 +15,7 @@ mod drop_zones;
 mod model;
 mod open_in;
 mod pane;
+pub mod panels;
 pub mod panes;
 pub mod pull_request;
 mod state;
@@ -61,6 +62,7 @@ impl Screen for Registration {
     fn on_enter(app: &mut AppState) {
         update::enter(app);
         if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
+            panels::update(app, panels::Msg::Show(workspace.clone()));
             pull_request::update(app, pull_request::Msg::Show(workspace.clone()));
             terminal::update(app, terminal::Msg::Show { workspace });
         }
@@ -69,6 +71,7 @@ impl Screen for Registration {
 
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         update::on_daemon_event(app, event);
+        panels::on_daemon_event(app, event);
         pull_request::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
     }
@@ -92,6 +95,7 @@ impl Screen for Registration {
 
     fn on_resync(app: &mut AppState) {
         chats::reload(app);
+        panels::on_resync(app);
         pull_request::on_resync(app);
         terminal::on_resync(app);
         workbench::resync(app);
