@@ -282,6 +282,22 @@ impl Harness {
             .map(|element| element.rect)
     }
 
+    /// Where the element keyed `key` inside the element keyed `outer` is
+    /// drawn. For a key a kit component gives each of its parts, such as
+    /// the `icon` of every sidebar row.
+    #[must_use]
+    pub fn rect_in(&self, outer: &str, key: &str) -> Option<[f32; 4]> {
+        let [left, top, width, height] = self.rect(outer)?;
+        self.runtime
+            .elements()
+            .into_iter()
+            .filter(|element| element.key.as_deref() == Some(key) && !element.exiting)
+            .map(|element| element.rect)
+            .find(|[x, y, w, h]| {
+                *x >= left && *y >= top && x + w <= left + width && y + h <= top + height
+            })
+    }
+
     /// Turn the wheel `dy` over the element with this key once per frame,
     /// `frames` times, and return how long each frame took to build and lay
     /// out. For benchmarks: nothing settles between frames.

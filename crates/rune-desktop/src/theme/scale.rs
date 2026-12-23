@@ -54,6 +54,9 @@ pub mod size {
     pub const ICON: f32 = 14.0;
     /// A small status glyph.
     pub const ICON_SM: f32 = 12.0;
+    /// The glyph that leads a sidebar row. The kit's rows draw theirs this
+    /// size, so a row the app builds itself uses it to stand in line.
+    pub const ROW_ICON: f32 = 16.0;
     /// The glyph in an empty state.
     pub const ICON_LARGE: f32 = 28.0;
     /// Where the macOS window buttons sit, from the window's top left.
