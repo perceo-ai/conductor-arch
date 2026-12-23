@@ -46,9 +46,9 @@ pub enum Showing<'a> {
 #[must_use]
 pub fn build(app: &AppState) -> Showing<'_> {
     if app.screens.workspace.restore == Restore::Owed {
-        return match app.inventory.load() {
-            Load::Failed(reason) => Showing::Unreachable(reason),
-            Load::Pending | Load::Ready => Showing::Loading,
+        return match app.inventory.workspaces_unreadable() {
+            Some(reason) => Showing::Unreachable(reason),
+            None => Showing::Loading,
         };
     }
     let routed = app.nav.workspace().and_then(|name| app.inventory.workspace(name));

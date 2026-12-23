@@ -88,6 +88,19 @@ impl Daemon {
         job.map(|job| job()).is_some()
     }
 
+    /// Run the oldest call held back: the one a burst of requests sent
+    /// first. Returns whether there was one.
+    #[cfg(test)]
+    pub(crate) fn release_oldest(&self) -> bool {
+        let job = {
+            let mut parked = self.parked.lock().unwrap_or_else(PoisonError::into_inner);
+            parked
+                .as_mut()
+                .and_then(|parked| (!parked.is_empty()).then(|| parked.remove(0)))
+        };
+        job.map(|job| job()).is_some()
+    }
+
     fn current(&self) -> MutexGuard<'_, Current> {
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
     }

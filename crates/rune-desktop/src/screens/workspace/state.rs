@@ -42,9 +42,15 @@ pub struct ChatSummary {
 pub struct Chats {
     pub load: Load,
     pub threads: Vec<ChatSummary>,
-    /// Counts the reads asked for. Only the answer to the latest is kept, so
-    /// a slow old answer cannot replace a newer list.
+    /// Counts the reads sent. Only the answer to the latest is kept, so a
+    /// slow old answer cannot replace a newer list.
     pub asked: u64,
+    /// A read is out. Another asked for meanwhile waits for it instead of
+    /// replacing it: on a slow daemon with agents at work, a read restarted
+    /// by every event would never be answered.
+    pub reading: bool,
+    /// A read was asked for while one was out, and runs when it lands.
+    pub owed: bool,
 }
 
 /// A menu in a pane's top bar.

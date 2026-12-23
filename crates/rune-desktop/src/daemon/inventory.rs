@@ -11,45 +11,50 @@ use super::identity::DaemonId;
 use super::transport::Transport;
 use crate::expect_response;
 
-/// One consistent read of everything the shell shows.
-#[derive(Debug, Clone, Default)]
-pub struct Snapshot {
-    pub repositories: Vec<ArchcarRepositorySummary>,
-    pub workspaces: Vec<ArchcarWorkspaceSummary>,
-    pub archductors: Vec<Archductor>,
-    /// The daemon's own id for itself, stable for the life of its data.
-    /// `None` from a daemon too old to report one.
-    pub daemon_self_id: Option<String>,
-    /// The saved look (mode, accent, density). `None` when the daemon could
-    /// not provide it; the current look is kept.
-    pub view: Option<ViewSettings>,
-}
-
-/// Read the inventory. Blocking: call it through `Daemon::run`.
+/// Which workspaces exist. The one list a workspace pane cannot open
+/// without, so it is a request of its own and never waits behind another.
+/// Blocking: call it through `Daemon::run`.
 ///
 /// # Errors
-/// The first list that cannot be read. The saved look is optional and never
-/// fails the read.
-pub fn read(transport: &dyn Transport) -> Result<Snapshot, DaemonError> {
-    let (repositories, daemon_self_id) = expect_response!(
-        transport.send(ArchcarRequest::ListRepositories)?,
-        ArchcarResponse::Repositories { repositories, daemon_self_id } => (repositories, daemon_self_id)
-    )?;
-    let workspaces = expect_response!(
+/// When the daemon cannot be reached or refuses.
+pub fn workspaces(transport: &dyn Transport) -> Result<Vec<ArchcarWorkspaceSummary>, DaemonError> {
+    expect_response!(
         transport.send(ArchcarRequest::ListWorkspaces)?,
         ArchcarResponse::Workspaces { workspaces } => workspaces
-    )?;
-    let archductors = expect_response!(
+    )
+}
+
+/// The repositories, and with them the daemon's own id for itself: stable
+/// for the life of its data, `None` from a daemon too old to report one.
+///
+/// # Errors
+/// When the daemon cannot be reached or refuses.
+pub fn repositories(
+    transport: &dyn Transport,
+) -> Result<(Vec<ArchcarRepositorySummary>, Option<String>), DaemonError> {
+    expect_response!(
+        transport.send(ArchcarRequest::ListRepositories)?,
+        ArchcarResponse::Repositories { repositories, daemon_self_id } => (repositories, daemon_self_id)
+    )
+}
+
+/// The Archductors.
+///
+/// # Errors
+/// When the daemon cannot be reached or refuses.
+pub fn archductors(transport: &dyn Transport) -> Result<Vec<Archductor>, DaemonError> {
+    expect_response!(
         transport.send(ArchcarRequest::ListArchductors {})?,
         ArchcarResponse::Archductors { archductors } => archductors
-    )?;
-    Ok(Snapshot {
-        repositories,
-        workspaces,
-        archductors,
-        daemon_self_id,
-        view: read_view(transport),
-    })
+    )
+}
+
+/// The saved look (mode, accent, density). `None` when the daemon could not
+/// provide it; the current look is kept. Never an error: the look is
+/// optional.
+#[must_use]
+pub fn look(transport: &dyn Transport) -> Option<ViewSettings> {
+    read_view(transport)
 }
 
 /// The look as the person saved it on this computer. The look belongs to the

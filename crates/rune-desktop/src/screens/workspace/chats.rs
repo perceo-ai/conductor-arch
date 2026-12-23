@@ -73,6 +73,11 @@ fn read(app: &mut AppState, workspace: WorkspaceId) {
         return;
     };
     let chats = app.screens.workspace.chats.entry(workspace).or_default();
+    if chats.reading {
+        chats.owed = true;
+        return;
+    }
+    chats.reading = true;
     chats.asked += 1;
     let asked = chats.asked;
     let request = ArchcarRequest::ListChatThreads { workspace: name };
@@ -107,13 +112,19 @@ fn loaded(
     let Some(chats) = app.screens.workspace.chats.get_mut(&workspace) else {
         return;
     };
-    // A newer read is on its way; this answer is already out of date.
+    // The pane was closed and opened again, and that sent a read of its own;
+    // this answer is to the one before.
     if chats.asked != asked {
         return;
     }
+    // An answer from the machine the app has left: nothing happened, and
+    // the read sent on arriving is still out.
+    if matches!(threads, Err(DaemonError::Superseded)) {
+        return;
+    }
+    chats.reading = false;
+    let owed = std::mem::take(&mut chats.owed);
     match threads {
-        // An answer from the machine the app has left: nothing happened.
-        Err(DaemonError::Superseded) => {}
         Err(error) => chats.load = Load::Failed(error.to_string()),
         Ok(threads) => {
             // The one place the list is narrowed to what a chat pane
@@ -128,6 +139,9 @@ fn loaded(
             forget_closed_chat(app, workspace);
             chat_tabs::on_listed(app, workspace);
         }
+    }
+    if owed {
+        read(app, workspace);
     }
 }
 
