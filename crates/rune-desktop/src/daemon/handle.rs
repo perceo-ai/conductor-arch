@@ -88,6 +88,13 @@ impl Daemon {
         current.selection.adopt(daemon)
     }
 
+    /// Whether this daemon runs on another machine, so paths it names are
+    /// not paths on this computer.
+    #[must_use]
+    pub fn is_remote(&self) -> bool {
+        !self.identity().is_local()
+    }
+
     pub(super) fn transport(&self) -> Arc<dyn Transport> {
         Arc::clone(&self.transport)
     }
@@ -164,7 +171,7 @@ impl Daemon {
 
 /// Run `job` on a pool thread. If the OS will not give us one, run it here:
 /// a slow frame is better than a request that never answers.
-fn spawn_or_run(job: impl FnOnce() + Send + 'static) {
+pub(crate) fn spawn_or_run(job: impl FnOnce() + Send + 'static) {
     let slot = Arc::new(Mutex::new(Some(job)));
     let take = |slot: &Mutex<Option<_>>| slot.lock().unwrap_or_else(PoisonError::into_inner).take();
     let worker_slot = Arc::clone(&slot);
