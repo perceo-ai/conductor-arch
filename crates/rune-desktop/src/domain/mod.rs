@@ -10,6 +10,7 @@ pub mod fuzzy;
 pub mod git_state;
 pub mod ids;
 pub mod pull_request;
+pub mod models;
 pub mod stage;
 pub mod text;
 pub mod time;

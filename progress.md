@@ -17,6 +17,24 @@
   See `screens/workspace/pull_request/seams.rs`.
 - Nothing user-visible moved outside the Rune app: the Electron app in
   `desktop/` is unchanged, and no daemon or CLI behaviour changed.
+## Rune Settings Shell, WP-24 (2026-12-22)
+
+- WP-24 of the Rune rewrite: the settings screen in `crates/rune-desktop` has
+  its section list, a search that finds rows and jumps to them, and three
+  built sections. General: default agent and model, the two sound switches,
+  shortcut rows that record keys. Repository behavior: the seventeen rows
+  over the daemon's layered TOML, with where each value comes from, a clear
+  button per row, prompt packs, and Save. Advanced: update check and the
+  recovery check.
+- Settings TOML is edited with `toml_edit` (`settings::SettingsSource`), so a
+  save changes only the edited keys and keeps comments and unknown keys.
+- Shortcut rows are drawn from `commands::COMMANDS` and rebind through
+  `commands::keymap`. Stand-in until its package lands: the update check
+  asks the daemon for the latest version; installing is WP-29. Appearance,
+  Machines, Agents and Usage are empty hosts for WP-25, WP-26 and WP-27.
+- Nothing user-visible moved: the Electron app in `desktop/` is unchanged,
+  and no daemon or CLI behavior changed.
+
 ## Rune Workspace Panes, WP-07 (2026-12-22)
 
 - The Rune app's workspace screen now has panes: one or two workspaces, split
