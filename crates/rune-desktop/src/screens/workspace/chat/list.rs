@@ -4,15 +4,17 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::rc::Rc;
 
 use rune::{El, GrowthSpec, ScrollPos, ScrollSpec, Tx, col};
 use rune_kit::{Button, ButtonVariant};
 
 use super::state::Chat;
-use super::{estimate, frame, keys, loader, rows};
+use super::rows::{self, Ctx, transcript};
+use super::{estimate, frame, keys, loader};
 use crate::state::AppState;
 use crate::strings::chat as copy;
-use crate::theme::{Theme, size, space};
+use crate::theme::{size, space};
 use crate::ui::Ui;
 
 fn chat(app: &AppState, thread_id: i64) -> Option<&Chat> {
@@ -31,7 +33,7 @@ pub fn view(ui: &Ui, chat: &Chat) -> El {
     if chat.withheld > 0 {
         column = column.child(show_earlier(ui, chat));
     }
-    column = column.child(rows(&ui.theme, chat));
+    column = column.child(self::rows(ui, chat));
     if let Some(loader) = loader::view(&ui.theme, chat.generation(), chat.slow_start) {
         column = column.child(loader);
     }
@@ -65,13 +67,16 @@ fn show_earlier(ui: &Ui, chat: &Chat) -> El {
         .child(button)
 }
 
-fn rows(theme: &Theme, chat: &Chat) -> El {
-    // The row builder outlives this frame's `Ui`, so it keeps its own copy.
-    let theme = *theme;
+fn rows(ui: &Ui, chat: &Chat) -> El {
+    // The row builder outlives this frame's `Ui`, so it keeps its own
+    // theme and kit.
+    let theme = ui.theme;
+    let kit = Rc::new(theme.kit());
     let thread_id = chat.thread_id;
-    col()
+    let list = col()
         .key(keys::rows(thread_id))
         .w_full()
+        .selection_group(true)
         .growth(GrowthSpec::default())
         .virtual_rows(
             chat.len(),
@@ -90,7 +95,8 @@ fn rows(theme: &Theme, chat: &Chat) -> El {
                     return rune::el();
                 };
                 let previous = index.checked_sub(1).and_then(|above| chat.row(above));
-                rows::view(&theme, this, previous, chat.session.as_ref())
+                let ctx = Ctx { theme: &theme, kit: &kit, chat };
+                rows::view(ctx, this, previous)
             },
         )
         .virtual_rows_version(chat.keys_version)
@@ -102,5 +108,11 @@ fn rows(theme: &Theme, chat: &Chat) -> El {
         })
         .on_visible_rows(move |app: &mut AppState, visible: Range<usize>| {
             frame::visible_rows(app, thread_id, &visible)
-        })
+        });
+    match chat.cards.transcript() {
+        Some(texts) => list.virtual_document_copy(chat.keys_version, move |range| {
+            transcript::copied(&texts, range)
+        }),
+        None => list,
+    }
 }

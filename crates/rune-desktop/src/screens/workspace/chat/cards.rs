@@ -1,0 +1,241 @@
+//! What a reader has done to a chat's cards: which are open, how far back a
+//! subagent's rows are shown, and the pictures that have been fetched.
+//!
+//! It is kept per chat, by row id, so a card scrolled out of view and back
+//! is as it was left. Electron kept this in the mounted component and lost
+//! it.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::Arc;
+
+use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
+use base64::Engine;
+use rune::{Image, ImageCache};
+
+use super::rows::transcript::Transcript;
+use super::update::chats;
+use crate::daemon::DaemonError;
+use crate::domain::chat::Row;
+use crate::domain::chat::card::Card;
+use crate::domain::chat::tunables::{IMAGE_AUTO_LOAD_BYTES, NESTED_WINDOW};
+use crate::expect_response;
+use crate::state::AppState;
+
+/// One picture of one row: `(row id, index)`.
+pub type PictureId = (String, usize);
+
+/// Where a picture stands.
+#[derive(Debug, Clone)]
+pub enum Picture {
+    /// Asked of the daemon.
+    Fetching,
+    /// Its bytes are here; it may still be decoding.
+    Loaded { image: Image, enlarged: bool },
+    /// It could not be fetched or decoded, with the reason for people.
+    Failed(String),
+}
+
+/// A change to a chat's cards.
+#[derive(Debug, Clone)]
+pub enum Msg {
+    /// Open or close a card. The reader's choice is kept.
+    SetOpen { thread_id: i64, row: String, open: bool },
+    /// Show one more window of a subagent's older rows.
+    ShowEarlierActions { thread_id: i64, row: String },
+    /// Fetch a picture: one too large to load unasked, or one that failed.
+    LoadImage { thread_id: i64, picture: PictureId },
+    ImageLoaded {
+        thread_id: i64,
+        picture: PictureId,
+        result: Result<Vec<u8>, DaemonError>,
+    },
+    /// Draw a picture at full size, or back at thumbnail size.
+    ToggleImage { thread_id: i64, picture: PictureId },
+}
+
+/// Decodes pictures off the UI thread. It needs no waker: `frame` looks at
+/// pictures still decoding once per tick.
+struct Decoder(ImageCache);
+
+impl std::fmt::Debug for Decoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Decoder")
+    }
+}
+
+impl Default for Decoder {
+    fn default() -> Self {
+        Self(ImageCache::new(Arc::new(|| {})))
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Cards {
+    open: HashMap<String, bool>,
+    /// How many of a subagent's rows an open card shows, when more than one
+    /// window.
+    nested: HashMap<String, usize>,
+    pictures: HashMap<PictureId, Picture>,
+    /// The top-level rows on screen.
+    visible: Range<usize>,
+    /// Rows came on screen or changed since pictures were last looked for.
+    unseen: bool,
+    /// Each row's text, for a copy that spans too many rows to draw.
+    transcript: Option<Transcript>,
+    decoder: Decoder,
+}
+
+impl Cards {
+    /// Whether the card of `row` is open: the reader's choice, or else open
+    /// for a card that delegates and closed for any other.
+    #[must_use]
+    pub fn is_open(&self, row: &Row, card: &Card) -> bool {
+        self.open.get(&row.id).copied().unwrap_or(card.delegation)
+    }
+
+    /// How many of `row`'s nested rows to draw, counted from the newest.
+    #[must_use]
+    pub fn nested_shown(&self, row: &Row) -> usize {
+        let wanted = self.nested.get(&row.id).copied().unwrap_or(NESTED_WINDOW);
+        wanted.min(row.children.len())
+    }
+
+    #[must_use]
+    pub fn picture(&self, row: &str, index: usize) -> Option<&Picture> {
+        self.pictures.get(&(row.to_owned(), index))
+    }
+
+    /// The rows on screen changed. True when they are different rows.
+    pub fn set_visible(&mut self, rows: &Range<usize>) {
+        if self.visible != *rows {
+            self.visible = rows.clone();
+            self.unseen = true;
+        }
+    }
+
+    /// The chat's rows were read again; `transcript` is their text.
+    pub fn rows_changed(&mut self, transcript: Transcript) {
+        self.unseen = true;
+        self.transcript = Some(transcript);
+    }
+
+    /// Each row's text, in list order.
+    #[must_use]
+    pub fn transcript(&self) -> Option<Transcript> {
+        self.transcript.clone()
+    }
+
+    /// Whether any picture is still decoding, so the view must be looked at
+    /// again soon.
+    #[must_use]
+    pub fn decoding(&self) -> bool {
+        self.pictures.values().any(|picture| {
+            matches!(picture, Picture::Loaded { image, .. } if !image.is_ready() && image.error().is_none())
+        })
+    }
+
+    /// Pictures of the rows on screen that are small enough to load unasked
+    /// and have not been asked for. Marks them as being fetched.
+    fn take_unasked(&mut self, rows: &[Row]) -> Vec<PictureId> {
+        if !std::mem::take(&mut self.unseen) {
+            return Vec::new();
+        }
+        let mut wanted = Vec::new();
+        for row in rows.iter().skip(self.visible.start).take(self.visible.len()) {
+            self.collect(row, &mut wanted);
+        }
+        for picture in &wanted {
+            self.pictures.insert(picture.clone(), Picture::Fetching);
+        }
+        wanted
+    }
+
+    fn collect(&self, row: &Row, wanted: &mut Vec<PictureId>) {
+        for (index, image) in row.images.iter().enumerate() {
+            let id = (row.id.clone(), index);
+            if image.bytes <= IMAGE_AUTO_LOAD_BYTES && !self.pictures.contains_key(&id) {
+                wanted.push(id);
+            }
+        }
+        for child in &row.children {
+            self.collect(child, wanted);
+        }
+    }
+}
+
+/// Apply `msg`.
+pub fn update(app: &mut AppState, msg: Msg) {
+    match msg {
+        Msg::SetOpen { thread_id, row, open } => {
+            if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
+                chat.cards.open.insert(row, open);
+                chat.cards.unseen = true;
+            }
+        }
+        Msg::ShowEarlierActions { thread_id, row } => {
+            if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
+                let shown = chat.cards.nested.entry(row).or_insert(NESTED_WINDOW);
+                *shown += NESTED_WINDOW;
+            }
+        }
+        Msg::LoadImage { thread_id, picture } => fetch(app, thread_id, picture),
+        Msg::ImageLoaded { thread_id, picture, result } => {
+            let Some(chat) = chats(app).chats.get_mut(&thread_id) else {
+                return;
+            };
+            let loaded = match result {
+                Ok(bytes) => Picture::Loaded {
+                    image: chat.cards.decoder.0.load(bytes),
+                    enlarged: false,
+                },
+                Err(DaemonError::Superseded) => return,
+                Err(error) => Picture::Failed(error.to_string()),
+            };
+            chat.cards.pictures.insert(picture, loaded);
+        }
+        Msg::ToggleImage { thread_id, picture } => {
+            let cards = chats(app).chats.get_mut(&thread_id).map(|chat| &mut chat.cards);
+            if let Some(Picture::Loaded { enlarged, .. }) =
+                cards.and_then(|cards| cards.pictures.get_mut(&picture))
+            {
+                *enlarged = !*enlarged;
+            }
+        }
+    }
+}
+
+/// Once per frame: fetch the pictures of rows that came on screen. True
+/// while a picture is still decoding.
+pub fn on_tick(app: &mut AppState, thread_id: i64) -> bool {
+    let Some(chat) = chats(app).chats.get_mut(&thread_id) else {
+        return false;
+    };
+    let wanted = chat.cards.take_unasked(&chat.rows);
+    let decoding = chat.cards.decoding();
+    for picture in wanted {
+        fetch(app, thread_id, picture);
+    }
+    decoding
+}
+
+fn fetch(app: &mut AppState, thread_id: i64, picture: PictureId) {
+    if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
+        chat.cards.pictures.insert(picture.clone(), Picture::Fetching);
+    }
+    let (item_id, index) = picture.clone();
+    app.daemon.clone().run(
+        move |transport| {
+            let data = expect_response!(
+                transport.send(ArchcarRequest::GetChatImage { thread_id, item_id, index })?,
+                ArchcarResponse::ChatImage { data, .. } => data
+            )?;
+            // The bytes are the provider's; text that is not base64 is a
+            // reply this app cannot use.
+            base64::engine::general_purpose::STANDARD
+                .decode(data.trim())
+                .map_err(|_| DaemonError::UnexpectedResponse)
+        },
+        move |app, result| update(app, Msg::ImageLoaded { thread_id, picture, result }),
+    );
+}

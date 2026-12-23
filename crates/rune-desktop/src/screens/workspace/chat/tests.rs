@@ -1,6 +1,7 @@
 //! The chat timeline, driven through the harness against a fake daemon.
 
 mod bench;
+mod cards;
 mod scroll;
 
 use archductor_core::archcar::protocol::{
@@ -150,7 +151,7 @@ fn the_list_is_a_labelled_log_and_rows_say_who_spoke() {
         "{names:?}"
     );
     assert!(
-        names.iter().any(|name| name.starts_with("Agent, ran: rg -n")),
+        names.iter().any(|name| name.starts_with("Agent, read: ")),
         "{names:?}"
     );
     harness.assert_accessible();

@@ -7,15 +7,19 @@
 //! - `update`, `events`, `frame`: every change to the above, by cause: a
 //!   person, the daemon, the passing of a frame.
 //! - `view`, `list`, `rows`, `rail`, `loader`: drawing.
+//! - `cards`: what the reader has opened, and the pictures fetched.
+//! - `links`: where a link or a file name goes when pressed.
 //!
 //! State is keyed by chat, not by workspace. This module does not choose
 //! which chat a pane shows: a screen draws one with [`view`] and tells
 //! [`showing`] each frame which chats it drew.
 
+mod cards;
 mod estimate;
 mod events;
 mod frame;
 mod keys;
+mod links;
 mod list;
 mod loader;
 mod pull;

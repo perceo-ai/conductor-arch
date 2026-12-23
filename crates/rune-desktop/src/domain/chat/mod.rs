@@ -7,12 +7,14 @@
 //!
 //! - [`row`]: the row model. Start here if you draw rows.
 //! - [`timeline`]: turning one projection into the rows to show.
+//! - [`card`]: what an event row says, read out of its title and body.
 //! - [`generation`]: whether the agent is producing output.
 //! - [`rail`]: the index of the reader's own messages.
 //! - [`text`]: what part of a message body a person should see.
 //! - [`thread`]: a chat as a workspace lists it.
 //! - [`tunables`]: every number that tunes how a chat behaves.
 
+pub mod card;
 pub mod generation;
 pub mod rail;
 pub mod row;
