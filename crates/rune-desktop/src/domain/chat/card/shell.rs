@@ -124,7 +124,9 @@ fn is_read_only(words: &[String]) -> bool {
         "git" => GIT_READS.contains(&sub) && !has_flag("--output"),
         // A method or a field makes it a request that can change something.
         "gh" if sub == "api" => !args.iter().any(|arg| {
-            ["-X", "-f", "-F"].iter().any(|short| arg.starts_with(short))
+            ["-X", "-f", "-F"]
+                .iter()
+                .any(|short| arg.starts_with(short))
                 || ["--method", "--field", "--raw-field", "--input"]
                     .iter()
                     .any(|long| has_exact(arg, long))
@@ -149,7 +151,9 @@ fn harmless_redirect(text: &str) -> Option<usize> {
         let digits = descriptor.chars().take_while(char::is_ascii_digit).count();
         (digits > 0).then_some(1 + digits)?
     } else {
-        target.strip_prefix("/dev/null").map(|_| "/dev/null".len())?
+        target
+            .strip_prefix("/dev/null")
+            .map(|_| "/dev/null".len())?
     };
     let rest = target.get(length..)?;
     let ends = rest
@@ -199,7 +203,10 @@ fn simple_commands(line: &str) -> Option<Vec<Vec<String>>> {
         } else if character == '>' {
             skip = harmless_redirect(rest)?;
             // The descriptor in front (`2>`) is part of the redirection.
-            if word.as_ref().is_some_and(|w| w.chars().all(|c| c.is_ascii_digit())) {
+            if word
+                .as_ref()
+                .is_some_and(|w| w.chars().all(|c| c.is_ascii_digit()))
+            {
                 word = None;
             }
         } else if matches!(character, '|' | ';' | '&' | '\n') {
@@ -234,10 +241,7 @@ fn path_in(token: &str) -> Option<&str> {
     let run_end = token.find(|c| !path_character(c)).unwrap_or(token.len());
     let run = token.get(..run_end)?;
     if let Some(slash) = run.find('/') {
-        let folder_ok = run
-            .get(..slash)?
-            .chars()
-            .all(|c| !matches!(c, '@' | '+'));
+        let folder_ok = run.get(..slash)?.chars().all(|c| !matches!(c, '@' | '+'));
         if folder_ok && run.len() > slash + 1 {
             return Some(run);
         }

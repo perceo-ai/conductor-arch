@@ -79,7 +79,11 @@ fn tool_verb(head: &str) -> Option<Verb> {
         return None;
     }
     let lower = head.to_ascii_lowercase();
-    let lower = if lower == "patch" { "apply_patch" } else { lower.as_str() };
+    let lower = if lower == "patch" {
+        "apply_patch"
+    } else {
+        lower.as_str()
+    };
     TOOL_VERBS
         .iter()
         .find(|(name, _)| *name == lower)

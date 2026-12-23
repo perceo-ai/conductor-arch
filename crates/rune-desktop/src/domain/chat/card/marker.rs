@@ -46,7 +46,9 @@ pub fn find(text: &str) -> Vec<Marker> {
     while let Some(open) = text.get(from..).and_then(|rest| rest.find('{')) {
         let start = from + open;
         let inner_start = start + 1;
-        let Some(length) = text.get(inner_start..).and_then(|rest| rest.find(['}', '{', '\n']))
+        let Some(length) = text
+            .get(inner_start..)
+            .and_then(|rest| rest.find(['}', '{', '\n']))
         else {
             break;
         };
@@ -105,7 +107,9 @@ fn is_attachment(name: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
     let extension_ok = (1..=ATTACHMENT_EXTENSION_MAX).contains(&extension.len())
-        && extension.chars().all(|c| lower(c) || matches!(c, '+' | '-'));
+        && extension
+            .chars()
+            .all(|c| lower(c) || matches!(c, '+' | '-'));
     label_ok && stamp_ok && extension_ok
 }
 

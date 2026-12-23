@@ -104,7 +104,10 @@ impl Card {
             };
         }
         if let Some(todos) = todos(row) {
-            let done = todos.iter().filter(|item| item.state == todo::State::Done).count();
+            let done = todos
+                .iter()
+                .filter(|item| item.state == todo::State::Done)
+                .count();
             return Self {
                 verb: Verb::Todos,
                 target: String::new(),
@@ -172,7 +175,10 @@ pub fn body(row: &Row) -> Body {
 /// Cards whose body is what a terminal printed.
 #[must_use]
 pub const fn is_terminal(kind: RowKind) -> bool {
-    matches!(kind, RowKind::Command | RowKind::Process | RowKind::Background)
+    matches!(
+        kind,
+        RowKind::Command | RowKind::Process | RowKind::Background
+    )
 }
 
 fn todos(row: &Row) -> Option<Vec<Todo>> {
