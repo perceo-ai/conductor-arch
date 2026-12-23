@@ -135,7 +135,13 @@ fn tier(app: &AppState, ui: &Ui, section: &Section<'_>, run: usize) -> El {
         .items_center()
         .gap(space::MD)
         .px(space::MD)
-        .child(label(name, typography::OVERLINE, theme.text.label).role("heading"))
+        // The overline style draws capitals; the name a screen reader says
+        // stays as written.
+        .child(
+            label(name, typography::OVERLINE, theme.text.label)
+                .role("heading")
+                .label(name),
+        )
         .child(label(
             &copy::items(section.rows.len()),
             typography::CAPTION,

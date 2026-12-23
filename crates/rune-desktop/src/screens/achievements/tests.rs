@@ -167,7 +167,8 @@ fn the_tree_has_a_heading_per_category_and_says_each_tier_in_words() {
     let app = open(daemon(), true);
     let tree = app.dump_tree("achievements");
 
-    let headings: Vec<&str> = tree
+    let page = tree.find("achievements").unwrap();
+    let headings: Vec<&str> = page
         .walk()
         .filter(|node| node.role == "heading")
         .filter_map(|node| node.name.as_deref())

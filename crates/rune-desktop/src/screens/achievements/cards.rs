@@ -63,8 +63,12 @@ fn category(ui: &Ui, state: &State, group: &Group<'_>, index: usize) -> El {
     col()
         .w_full()
         .gap(space::MD)
+        // The overline style draws capitals; the name a screen reader says
+        // stays as written.
         .child(
-            label(group.category, typography::OVERLINE, ui.theme.text.label).role("heading"),
+            label(group.category, typography::OVERLINE, ui.theme.text.label)
+                .role("heading")
+                .label(group.category),
         )
         .child(
             row()

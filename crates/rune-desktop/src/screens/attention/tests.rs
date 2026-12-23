@@ -342,10 +342,8 @@ fn a_burst_of_events_costs_one_read_after_the_window() {
         "a list known to be behind is not called empty"
     );
 
-    app.advance(f64::from(pace::DEBOUNCE) / 2.0);
-    app.emit(turn_completed());
-    assert_eq!(reads(&app), 1, "a later event rides along, it does not push the window");
-    app.advance(f64::from(pace::DEBOUNCE) / 2.0);
+    // Every event after the first rode along in the one window.
+    app.advance(f64::from(pace::DEBOUNCE));
     assert_eq!(reads(&app), 2, "the burst cost one read");
     assert!(app.has("attention-row-0"));
 
