@@ -398,5 +398,5 @@ fn a_mention_nothing_matches_has_no_menu_and_a_click_picks_a_row() {
     harness.click(&keys::menu_row(THREAD, 0));
     assert_eq!(draft(&harness), "See @crates/payments/src/retry_queue.rs ");
     assert!(!harness.has(&keys::menu(THREAD)));
-    assert!(sent(&harness).is_empty());
+    assert!(sent(&harness).is_empty(), "a click picked the file; it did not send");
 }
