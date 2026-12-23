@@ -1,0 +1,78 @@
++ export PATH=/home/kitts/.cargo/bin:/home/kitts/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin
++ PATH=/home/kitts/.cargo/bin:/home/kitts/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin
++ R=/home/kitts/qa459-t_28fdae89
++ export CARGO_TARGET_DIR=/home/kitts/qa459-t_28fdae89/target
++ CARGO_TARGET_DIR=/home/kitts/qa459-t_28fdae89/target
++ cd /home/kitts/qa459-t_28fdae89/wt/crates/rune-desktop
+++ git rev-parse HEAD
++ echo '### sha: fc7c3023318e1a9d16fac24ab8df545d5d330491'
+### sha: fc7c3023318e1a9d16fac24ab8df545d5d330491
+++ grep -c 'fn next() -> Self' src/screens/workspace/panels/resource.rs
++ echo '### sentinel Ticket::next = 1'
+### sentinel Ticket::next = 1
+++ grep -c 'AtomicU64::new(1)' src/screens/workspace/panels/resource.rs
++ echo '### sentinel AtomicU64::new(1) = 1'
+### sentinel AtomicU64::new(1) = 1
++ cargo --version
+cargo 1.99.1 (5f94df478 2026-08-27)
++ rustc --version
+rustc 1.99.1 (58cf8f9c3 2026-10-13)
++ date -Is
+2026-12-23T19:38:59+00:00
++ echo '=== cargo fmt --all -- --check ==='
+=== cargo fmt --all -- --check ===
++ cargo fmt --all -- --check
++ echo '### fmt exit=0'
+### fmt exit=0
++ date -Is
+2026-12-23T19:39:00+00:00
++ echo '=== cargo clippy --all-targets -- -D warnings ==='
+=== cargo clippy --all-targets -- -D warnings ===
++ cargo clippy --all-targets -- -D warnings
++ echo '### clippy exit=0'
+### clippy exit=0
++ tail -20 /home/kitts/qa459-t_28fdae89/clippy.log
+    Checking toml_edit v0.25.22+spec-1.1.0
+    Checking rune-notify v0.0.1 (https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897)
+    Checking qrcode v0.14.1
+    Checking regex v1.13.2
+    Checking rusqlite v0.43.0
+    Checking rune-render-fx v0.0.1 (https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897)
+    Checking archductor-core v0.1.0 (/home/kitts/qa459-t_28fdae89/wt/crates/core)
+    Checking rune-runtime v0.0.1 (https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897)
+    Checking rune-cpu-boot v0.0.1 (https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897)
+    Checking rune-host v0.0.1 (https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897)
+    Checking rune-runtime-a11y v0.0.1 (https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897)
+    Checking rune-runtime-paint v0.0.1 (https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897)
+    Checking rune-devtools v0.0.1 (https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897)
+    Checking rune-shell v0.0.1 (https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897)
+    Checking rune v0.0.1 (https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897)
+    Checking rune-headless v0.0.1 (https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897)
+    Checking rune-kit-core v0.0.1 (https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897)
+    Checking rune-kit v0.0.1 (https://github.com/anomalyco/rune?rev=62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424#62e6d897)
+    Checking archductor-rune v0.1.0 (/home/kitts/qa459-t_28fdae89/wt/crates/rune-desktop)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 22s
++ date -Is
+2026-12-23T19:40:23+00:00
++ echo '=== cargo test --lib (full) ==='
+=== cargo test --lib (full) ===
++ env -u ARCHDUCTOR_ARCHCAR_LISTEN cargo test --lib
++ echo '### test exit=0'
+### test exit=0
++ grep -E '^test result|running [0-9]+ tests' /home/kitts/qa459-t_28fdae89/head-test.log
+running 1520 tests
+test result: ok. 1520 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 786.73s
++ grep -E 'a_comparison_closed_and_reopened|a_read_from_before_leaving|a_resource_made_afresh|a_late_briefing_for_a_chat_left|a_diff_read_before_leaving|one_read_answered_once|an_earlier_read_answered_last|an_earlier_answer_does_not_end|a_value_set_or_a_cancel' /home/kitts/qa459-t_28fdae89/head-test.log
+test screens::workspace::diff_viewer::tests::a_diff_read_before_leaving_does_not_replace_the_one_read_on_return ... ok
+test screens::workspace::panels::checkpoints::tests::a_comparison_closed_and_reopened_keeps_the_answer_read_on_reopening ... ok
+test screens::workspace::panels::resource::tests::a_resource_made_afresh_takes_no_answer_meant_for_the_one_it_replaced ... ok
+test screens::workspace::panels::resource::tests::a_value_set_or_a_cancel_overtakes_a_read_still_out ... ok
+test screens::workspace::panels::resource::tests::an_earlier_answer_does_not_end_the_later_read ... ok
+test screens::workspace::panels::resource::tests::an_earlier_read_answered_last_is_dropped ... ok
+test screens::workspace::panels::resource::tests::one_read_answered_once_is_taken ... ok
+test screens::workspace::panels::summary::tests::a_late_briefing_for_a_chat_left_behind_does_not_replace_the_current_ones ... ok
+test screens::workspace::panels::tests::split::a_read_from_before_leaving_does_not_replace_the_one_made_on_return ... ok
++ date -Is
+2026-12-23T20:00:13+00:00
++ echo '### PHASE1 DONE'
+### PHASE1 DONE
