@@ -13,6 +13,7 @@ use crate::domain::ChatId;
 use crate::screens::workspace::file_tab;
 use crate::strings::chat_tabs as copy;
 use crate::testing::{Harness, fixtures};
+use crate::theme::size;
 
 fn three() -> Vec<archductor_core::archcar::protocol::ArchcarChatThread> {
     vec![
@@ -41,6 +42,46 @@ fn one_chat_is_one_selected_tab_in_a_tab_list() {
         let theme = if dark { "dark" } else { "light" };
         assert!(harness.snapshot(&format!("chat-tabs-one-{theme}")).exists());
     }
+}
+
+/// Half a point: layout is in fractions, the eye is not.
+const NEAR: f32 = 0.5;
+
+#[test]
+fn a_tab_is_one_compact_shell_with_its_close_button_inside() {
+    let long = "Investigate why the retry queue stalls after every single deploy to production";
+    let (mut harness, _) = open(vec![thread(TALKED, "Retry queue"), thread(8, long)]);
+    let shell = |id: i64| harness.rect(&format!("chat-tab-slot-{id}")).unwrap();
+    for id in [TALKED, 8] {
+        let [x, y, width, height] = shell(id);
+        assert!((height - size::CHAT_TAB_BAR).abs() < NEAR, "{id}: {height}");
+        assert!(width <= size::CHAT_TAB_MAX + NEAR, "{id}: {width}");
+        let [close_x, close_y, close_width, close_height] =
+            harness.rect(&format!("chat-tab-close-{id}")).unwrap();
+        assert!((close_width - size::ICON_BUTTON).abs() < NEAR, "{id}: {close_width}");
+        assert!((close_height - size::ICON_BUTTON).abs() < NEAR, "{id}: {close_height}");
+        assert!(
+            close_x >= x && close_x + close_width <= x + width + NEAR,
+            "{id}: the button is inside the tab, side to side"
+        );
+        assert!(
+            close_y >= y && close_y + close_height <= y + height + NEAR,
+            "{id}: the button is inside the tab, top to bottom"
+        );
+        let [title_x, _, title_width, _] = harness.rect(&tab(id)).unwrap();
+        assert!(title_x >= x - NEAR, "{id}: the title starts inside the tab");
+        assert!(title_x + title_width <= close_x + NEAR, "{id}: the title ends before the button");
+    }
+    // A short title makes a narrow tab; a long one stops at the widest a
+    // tab goes and is cut short there.
+    let [short_x, _, short_width, _] = shell(TALKED);
+    let [long_x, _, long_width, _] = shell(8);
+    assert!(short_width < size::CHAT_TAB_MAX / 2.0, "{short_width}");
+    assert!((long_width - size::CHAT_TAB_MAX).abs() < NEAR, "{long_width}");
+    // Tabs sit edge to edge: nothing stands between one and the next.
+    assert!((short_x + short_width - long_x).abs() < NEAR);
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-tabs-compact-dark").exists());
 }
 
 #[test]
@@ -91,6 +132,8 @@ fn more_tabs_than_fit_scroll_and_keep_the_buttons_on_screen() {
     });
     assert_eq!(shown(&harness), Some(last));
     assert!(inside(&harness, &tab(last)), "{:?}", harness.rect(&tab(last)));
+    let close = format!("chat-tab-close-{last}");
+    assert!(inside(&harness, &close), "its close button comes with it: {:?}", harness.rect(&close));
     harness.assert_accessible();
     assert!(harness.snapshot("chat-tabs-overflow-dark").exists());
 }

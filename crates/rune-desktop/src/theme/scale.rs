@@ -119,10 +119,11 @@ pub mod size {
     /// The band naming each file in a diff.
     pub const DIFF_FILE_HEADER: f32 = 34.0;
     /// The strip of chat tabs across the top of the chat panel.
-    pub const CHAT_TAB_BAR: f32 = 34.0;
-    /// The narrowest and widest a chat tab is drawn.
-    pub const CHAT_TAB_MIN: f32 = 96.0;
-    pub const CHAT_TAB_MAX: f32 = 220.0;
+    pub const CHAT_TAB_BAR: f32 = 30.0;
+    /// The widest a chat tab is drawn; a longer title is cut short.
+    pub const CHAT_TAB_MAX: f32 = 238.0;
+    /// The rule under the chat tab on show.
+    pub const CHAT_TAB_RULE: f32 = 2.0;
     /// The bar across the top of a workspace pane.
     pub const PANE_BAR: f32 = 38.0;
     /// How many times wider than its neighbour the workspace pane with focus
