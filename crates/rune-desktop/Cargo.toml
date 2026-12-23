@@ -22,12 +22,17 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 archductor-core = { path = "../core" }
+# Pasted images and files travel to the daemon as base64 (WP-11 composer).
+base64 = "0.23"
 # Rune is pre-release: every Rune crate is pinned to the same `dev` rev.
 # Bump them together (docs/rune/ARCHITECTURE.md, "Bumping Rune").
 # `native-file-dialog`: the folder picker (`os::window::pick_folder`).
 rune = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424", features = ["native-file-dialog"] }
 # `markdown` draws the file tab's Preview.
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424", features = ["markdown"] }
+# System notifications and do-not-disturb (`os::alerts`). A crate of its own
+# that `rune` does not re-export; pinned with the rest.
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424" }
 # The pairing code (`screens::host_setup::pairing`). No default features: the
 # app paints the modules itself, so the image crates stay out.
 qrcode = { version = "0.14", default-features = false }

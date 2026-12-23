@@ -453,8 +453,69 @@ Row numbers here may collide with rows other packages add in parallel; renumber 
 
 | # | Problem | Where | Proposed fix | Status |
 | --- | --- | --- | --- | --- |
-| 62 | Watch updates are prose (`[Archductor watch] ...`) posted as a message from the reader, and what happened to each chat is an English phrase. | `digest_message` and `targets_changed_message` in `crates/core/src/archductors.rs` | A structured digest on the message, or at least a parser in core beside the writer, so the CLI and the app read it the same way. | Open (core). Rune: `domain::archductor_watch` is the only reader; an unknown shape is shown as its text. |
-| 63 | `ArchductorTarget` is a closed enum in core, so a daemon that adds a kind makes an older client fail to decode the whole list. | `crates/core/src/archductors.rs` | An `Unknown` variant, as section 6 asks for open sets. | Open (core). Rune uses core's type and inherits this. |
-| 64 | A watched chat's state is not in any list a client reads: only a chat the window has open is known. Electron's sidebar asked its own interaction store. | `Archductor.targets` | The daemon returns each target's state with the Archductor (it already computes `TargetChatState` for the watcher). | Open (daemon). Rune: a chat chip says a state only for a chat this window has open, in the workspace stages' words; otherwise none. |
-| 65 | Electron's chips had a fourth status vocabulary ("needs input", "working", "idle", "not open"), shown by a dot's colour alone. | `desktop/src/components/ArchductorChips.tsx` | The one classifier. | Rune: `domain::Stage` and its words, with the dot beside the word. |
-| 66 | An Archductor's chat has no model on `create_archductor`, so the first turn runs on the agent's default whatever the person usually picks. | `ArchcarRequest::CreateArchductor` | Accept a model, as `ensure_chat_thread_session` does. | Open (daemon). Rune: the dialog offers the agent only. |
+| 68 | Watch updates are prose (`[Archductor watch] ...`) posted as a message from the reader, and what happened to each chat is an English phrase. | `digest_message` and `targets_changed_message` in `crates/core/src/archductors.rs` | A structured digest on the message, or at least a parser in core beside the writer, so the CLI and the app read it the same way. | Open (core). Rune: `domain::archductor_watch` is the only reader; an unknown shape is shown as its text. |
+| 69 | `ArchductorTarget` is a closed enum in core, so a daemon that adds a kind makes an older client fail to decode the whole list. | `crates/core/src/archductors.rs` | An `Unknown` variant, as section 6 asks for open sets. | Open (core). Rune uses core's type and inherits this. |
+| 70 | A watched chat's state is not in any list a client reads: only a chat the window has open is known. Electron's sidebar asked its own interaction store. | `Archductor.targets` | The daemon returns each target's state with the Archductor (it already computes `TargetChatState` for the watcher). | Open (daemon). Rune: a chat chip says a state only for a chat this window has open, in the workspace stages' words; otherwise none. |
+| 71 | Electron's chips had a fourth status vocabulary ("needs input", "working", "idle", "not open"), shown by a dot's colour alone. | `desktop/src/components/ArchductorChips.tsx` | The one classifier. | Rune: `domain::Stage` and its words, with the dot beside the word. |
+| 72 | An Archductor's chat has no model on `create_archductor`, so the first turn runs on the agent's default whatever the person usually picks. | `ArchcarRequest::CreateArchductor` | Accept a model, as `ensure_chat_thread_session` does. | Open (daemon). Rune: the dialog offers the agent only; the model is picked in the composer under the page, which applies from the next turn. |
+| 73 | The composer finds a chat among the open panes' chats, so the Archductor's chat (in a hidden workspace no pane shows) needs a second lookup. | `composer::model::home`, `screens::archductor::chat` | One store of chat summaries keyed by chat id, whoever shows them. | Open (Rune). |
+
+## Composer (found while building WP-11)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 62 | How full a chat's context is rides on `ArchcarMessage`, which only `get_session_messages` returns: a client that draws from the snapshot and projection has to read every message again for one number. | `ArchcarMessage.context_usage`; `desktop/src/pages/chat/Composer.tsx` | Put the newest figure on `ArchcarChatSnapshot` (or the live session). | Open (daemon). Rune: `composer/sources.rs` reads it when a chat comes on screen and when a turn ends, not on every change. |
+| 63 | Model, effort and fast mode can only be set on a live session (`set_session_*`), so a choice made before the first message has nowhere to go. Electron kept it in the component and never sent it. | `protocol.rs`; `Composer.tsx:186-210` | Let the chat thread take them (`SetChatModel { thread_id }`), as it already takes plan and approval mode. | Open (daemon). Rune: `composer/controls.rs` keeps the choice as owed and sends it when a session starts. |
+| 64 | Whether an agent can be told to ask before each tool is not in the agent registry; Electron tested `provider === "claude"`. | `AgentProviderSummary`; `desktop/src/pages/chat/approvalMode.ts` | A capability on the registry row. | Open (core). Rune: one function, `composer::model::can_ask_first`. |
+| 65 | A pasted attachment's kind is a bare string (`"image"`, `"file"`), and both saves answer `chat_paste_saved`. | `SaveChatAttachment` in `protocol.rs` | An enum for the kind. | Open (core). Rune: `composer/paste.rs` has the enum and names each word once. |
+| 66 | A sent message keeps its files as `{name}` markers in the visible text, which the timeline turns back into chips by guessing the path from the name. | `visible_input`; `desktop/src/lib/fileChip.ts` | Send attachments as fields beside the text (see 59). | Open (daemon). Rune: the composer keeps typed chips until it sends and writes the two forms in `composer/document.rs`, the only place. |
+| 67 | The effort words (`low`, `medium`, `high`) are free strings on the wire and a list compiled into each client. | `SetSessionEffort`, `ArchcarChatThread.effort_mode` | An enum in the protocol, or per-model choices from the registry. | Open (core). Rune: `domain::chat::Effort`. |
+
+## Busy state, sound and notifications (WP-14)
+
+Not numbered, so parallel packages do not collide on the next number.
+
+- **Notification wording lived three times** (`desktop/src/lib/eventNotifications.ts`,
+  `crates/core/src/notifications.rs`, iOS). Rune does not add a fourth: it
+  calls core's `event_notification_in` with what it knows about the chat, so
+  a banner and a push read alike. Open: delete the TypeScript copy with the
+  Electron app (WP-30).
+- **"Thread 42" as a title.** Core still falls back to the chat's number when
+  it knows neither workspace nor title. Rune never lets it: with nothing
+  known it files the notification under the product's name. Open (core): the
+  same fallback for pushes.
+- **A chat's workspace cannot be asked for.** `turn_completed` and
+  `session_error` carry a chat id only, and no request maps a chat to its
+  workspace. Rune learns it from `session_started` and from open panes, then
+  reads that workspace's chat list for the title and model. Open (daemon):
+  put `workspace` and the chat title on the events that notify.
+- **An ask from an Archductor names its hidden workspace.**
+  `ProviderInteractionRecord.workspace` is the home workspace, and core lets
+  it win over the caller's context. Rune blanks it before building the
+  wording. Open (core): prefer the caller's context for Archductor chats.
+- **The notification id was built and dropped** by Electron's main process.
+  Rune posts with it, so a repeat replaces the banner, and carries the chat
+  id as user info (`os::alerts::CHAT_KEY`) for whoever adds click-through.
+- **No switch for system notifications in the app.** Unchanged and flagged:
+  the operating system's own setting is the only one. Rune notifications are
+  silent, because the app has its own sound for a finished chat; Electron's
+  played the system sound as well.
+- **Do-not-disturb was GNOME-only, by shelling out to `gsettings`.** Rune asks
+  `rune-notify`: Windows and Linux answer, macOS answers only once the person
+  has let the app read their focus status. Not knowing plays the sound.
+- **Chime volume `0.6` was written in two places.** One constant,
+  `os::alerts::CHIME_VOLUME`.
+- **Only chats the app has opened are kept current**, so a turn ending in a
+  workspace nobody opened would have been silent. `workspace::alerts` reads
+  such a chat once (one row) when the daemon says a turn ended in it. Open
+  (daemon): say on `turn_completed` whether subagents are still running, and
+  the read goes away.
+
+## Appearance settings (WP-25)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 62 | The accent is one choice kept in two keys: `accent_color` (a preset's name, or a hex color) and `colors.accent`. Which one wins was decided by scanning the file's text, and a custom accent only drew in Electron when both were written. | `[customization.view]`; `desktop/src/store/appearance.ts` (`hasSavedAccent`, `resolveAccentColor`) | One key holding `preset:<name>` or a color, read as an enum in core. | Rune: read once into one choice (`screens/settings/appearance/draft.rs`), written to both keys so Electron and the CLI agree. Core still open. |
+| 63 | Appearance defaults were written a second time in TypeScript, only so the form had something to show, with a comment that they "must not drift" from the stylesheet. Hover and border defaults were `rgba()` strings the form's own validation refused. | `DEFAULT_APPEARANCE` in `desktop/src/store/appearance.ts` | Show the token in force. | Rune: an empty field shows the theme's current value as its placeholder (`ColorKey::current`). |
+| 64 | A change on the Appearance page was only drawn after Save, and a font size outside 9 to 32 or a scrollback outside 100 to 100,000 was saved as typed and clamped silently when read. | `desktop/src/pages/settings/AppearanceSettings.tsx` | Preview; refuse with a message. | Rune: the app is drawn in the draft while Settings is open, Discard or leaving puts the saved look back, and an out-of-range number or a bad color is refused on its row. |
+| 65 | `colors = { .. }` written as an inline table switched the whole color form off. | `hasInlineColorsTable` in `desktop/src/store/appearance.ts` | A real TOML editor. | Rune: `settings::SettingsSource` edits it in place. |

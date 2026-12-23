@@ -10,9 +10,11 @@
 //! Other code opens workspaces through [`Msg`]: `Msg::OpenInSplit` for "open
 //! beside what is showing", and plain `update::Msg::Navigate` for "open here".
 
+pub mod alerts;
 pub mod changes;
 pub mod chat;
 mod chats;
+pub mod composer;
 pub mod diff_viewer;
 mod drop_zones;
 mod fetch;
@@ -50,6 +52,7 @@ use crate::ui::Ui;
 
 pub use fetch::Fetch;
 use review::is_showing;
+pub use chats::summary as chat_summary;
 pub use state::{ChatSummary, Chats, DropZone, PaneMenu, Restore, State};
 pub use update::{Msg, update};
 
@@ -88,6 +91,8 @@ impl Screen for Registration {
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         update::on_daemon_event(app, event);
         chat::on_daemon_event(app, event);
+        composer::on_daemon_event(app, event);
+        alerts::on_daemon_event(app, event);
         panels::on_daemon_event(app, event);
         pull_request::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
@@ -107,6 +112,7 @@ impl Screen for Registration {
     fn on_resync(app: &mut AppState) {
         chats::reload(app);
         chat::on_resync(app);
+        composer::on_resync(app);
         panels::on_resync(app);
         pull_request::on_resync(app);
         terminal::on_resync(app);
@@ -116,7 +122,10 @@ impl Screen for Registration {
     }
 
     fn can_run(app: &AppState, command: CommandId) -> bool {
-        if workbench::commands::can_run(app, command) || file_hooks::can_run(app, command) {
+        if workbench::commands::can_run(app, command)
+            || file_hooks::can_run(app, command)
+            || composer::can_run(app, command)
+        {
             return true;
         }
         let Some(workspace) = app.nav.workspace() else {
@@ -134,6 +143,7 @@ impl Screen for Registration {
     fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
         workbench::commands::run(app, command);
         file_hooks::run_command(app, command);
+        composer::run_command(app, command, tx);
         let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
             return;
         };
@@ -148,12 +158,12 @@ impl Screen for Registration {
 
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         // The Archductor page shows a chat too, through the same timeline.
-        let mut on_screen = chats::on_screen(app);
-        on_screen.extend(crate::screens::archductor::chat_on_screen(app));
-        chat::showing(app, &on_screen);
+        chat::showing(app, &chats::drawn(app));
+        composer::showing(app);
         let chat = chat::on_tick(app, now, tx);
+        let alerts = alerts::on_tick(app);
         let pull_request = pull_request::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);
-        chat || pull_request || terminal
+        chat || alerts || pull_request || terminal
     }
 }
