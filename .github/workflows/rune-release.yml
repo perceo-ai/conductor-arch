@@ -1,0 +1,257 @@
+name: Rune Desktop Release
+
+# Builds, signs and packages the Rune desktop app (crates/rune-desktop) for
+# macOS, Linux and Windows, and signs the feed installed copies update from.
+#
+# It is started by hand for now. The Electron app (desktop-release.yml) is
+# still what a `v*` tag publishes, and both apps name their Debian package
+# `archductor-desktop_<version>_amd64.deb`; the switch-over (docs/rune/PARITY.md,
+# WP-30) replaces that workflow's tag trigger with this one's, after which one
+# tag publishes the Rune app. Until then:
+#
+#   publish = false (the default): everything is built, signed, notarized and
+#     kept as workflow artifacts. Nothing is attached to any release.
+#   publish = true: the installers and the feed are attached to the release
+#     for v<version>, which must already exist. The upload refuses to replace
+#     a file that is already there.
+#
+# On a pull request that touches packaging, the package jobs run as a check
+# and the feed job does not: the release key is only ever used from a run
+# someone started on purpose.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v, for example 1.0.0"
+        required: true
+        type: string
+      publish:
+        description: "Attach the installers and the update feed to the release for v<version>"
+        required: false
+        default: false
+        type: boolean
+  pull_request:
+    paths:
+      - "scripts/rune-package.sh"
+      - "scripts/rune-feed.sh"
+      - "scripts/rune-tools.sh"
+      - "scripts/rune-macos-signing.sh"
+      - "crates/rune-desktop/packaging/**"
+      - ".github/actions/rune-packaging-setup/**"
+      - ".github/workflows/rune-release.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rune-release-${{ github.ref }}-${{ inputs.version || 'check' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.derive.outputs.version }}
+      tag: ${{ steps.derive.outputs.tag }}
+    steps:
+      - name: Derive version
+        id: derive
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          # A pull request packages a version nobody will install.
+          VERSION="${VERSION_INPUT:-0.0.0-check}"
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
+          if ! grep -Eq "$semver" <<< "$VERSION"; then
+            echo "version must be SemVer MAJOR.MINOR.PATCH, got: $VERSION" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Package (${{ matrix.os }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120 # notarization can add 5-30 min on the mac leg
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    env:
+      # Crate versions are not bumped per release. This is the version the app
+      # reports, compares against the feed, and answers `--version` with; the
+      # bundled command line tool reports the same.
+      ARCHDUCTOR_RELEASE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Packaging setup
+        id: setup
+        uses: ./.github/actions/rune-packaging-setup
+        with:
+          cache-key: release
+
+      - name: Build the background service and the command line tool
+        run: cargo build --release --locked --bin archcar --bin archductor
+
+      - name: Build the app
+        working-directory: crates/rune-desktop
+        run: cargo build --release --locked --bin archductor-rune
+
+      # After the builds, so the signing secrets are never in the environment
+      # of a build script.
+      - name: Signing setup (macOS)
+        id: signing
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_APPLE_ID: ${{ secrets.APPLE_ID }}
+          MACOS_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          MACOS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/rune-macos-signing.sh
+
+      - name: Package
+        env:
+          RUNE_TOOLS: ${{ steps.setup.outputs.tools }}
+          APPIMAGETOOL: ${{ steps.setup.outputs.appimagetool }}
+          APPLE_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+          APPLE_NOTARY_PROFILE: ${{ steps.signing.outputs.notary_profile }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          exe=""
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
+          scripts/rune-package.sh --version "$VERSION" \
+            --app "crates/rune-desktop/target/release/archductor-rune$exe" \
+            --sidecars target/release --out "$RUNNER_TEMP/rune-release"
+
+      - name: The packaged app says which version it is
+        if: runner.os != 'macOS'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The updater runs a downloaded copy with --version and installs it
+          # only when the answer is exactly this.
+          exe=""
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=".exe"; fi
+          answer="$("crates/rune-desktop/target/release/archductor-rune$exe" --version | tr -d '\r')"
+          test "$answer" = "archductor-desktop $VERSION (stable)"
+
+      - name: Gatekeeper accepts the app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          spctl --assess --type execute --verbose=2 "$RUNNER_TEMP/rune-release/Archductor.app"
+          xcrun stapler validate "$RUNNER_TEMP/rune-release/Archductor.app"
+
+      - name: Upload installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rune-desktop-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/rune-release/*.app.zip
+            ${{ runner.temp }}/rune-release/*.dmg
+            ${{ runner.temp }}/rune-release/*.AppImage
+            ${{ runner.temp }}/rune-release/*.deb
+            ${{ runner.temp }}/rune-release/*.zip
+            ${{ runner.temp }}/rune-release/*-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  # Signs one feed that lists every system's downloads, so every installed
+  # copy reads the same file. Runs only when someone started the workflow.
+  feed:
+    name: Sign the update feed
+    needs: [version, package]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # attach to the release when publish is set
+      actions: read # fetch the package jobs' artifacts
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Packaging setup
+        id: setup
+        uses: ./.github/actions/rune-packaging-setup
+        with:
+          cache-key: feed
+
+      - name: Fetch the installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/installers"
+          gh run download "$RUN_ID" --pattern 'rune-desktop-*' \
+            --dir "$RUNNER_TEMP/downloaded"
+          find "$RUNNER_TEMP/downloaded" -type f -exec mv {} "$RUNNER_TEMP/installers/" \;
+          ls -l "$RUNNER_TEMP/installers"
+
+      - name: Sign the feed
+        env:
+          # Read by the signing tool from the environment. Never echoed,
+          # never an argument, never written to a file.
+          RUNE_UPDATE_SIGNING_KEY: ${{ secrets.RUNE_UPDATE_SIGNING_KEY }}
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+          REPOSITORY: ${{ github.repository }}
+          RUNE_TOOLS: ${{ steps.setup.outputs.tools }}
+        run: |
+          set -euo pipefail
+          : "${RUNE_UPDATE_SIGNING_KEY:?the RUNE_UPDATE_SIGNING_KEY secret is not set}"
+          # The feed's number must rise with every feed published. The time
+          # it was signed does, whatever is released and in whatever order.
+          sequence="$(date -u +%s)"
+          scripts/rune-feed.sh --version "$VERSION" --sequence "$sequence" \
+            --url-base "https://github.com/$REPOSITORY/releases/download/$TAG" \
+            --key-env RUNE_UPDATE_SIGNING_KEY \
+            --out "$RUNNER_TEMP/installers/archductor-desktop-update.json" \
+            "$RUNNER_TEMP"/installers/*
+
+      - name: Upload the feed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rune-desktop-update-feed
+          path: ${{ runner.temp }}/installers/archductor-desktop-update.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Attach to the release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # The release is cut by whoever cuts releases; this only adds to it.
+          gh release view "$TAG" >/dev/null
+          # The feed goes last: an app that reads it must find every download
+          # it names already there.
+          feed="$RUNNER_TEMP/installers/archductor-desktop-update.json"
+          for file in "$RUNNER_TEMP"/installers/*; do
+            if [ "$file" != "$feed" ]; then
+              gh release upload "$TAG" "$file"
+            fi
+          done
+          gh release upload "$TAG" "$feed"

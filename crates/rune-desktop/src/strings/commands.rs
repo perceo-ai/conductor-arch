@@ -50,6 +50,8 @@ pub const SHOW_CHECKPOINTS: &str = "Show checkpoints";
 pub const SHOW_PROCESSES: &str = "Show processes";
 pub const SHOW_TIMELINE: &str = "Show timeline";
 pub const SHOW_CONTEXT: &str = "Show context";
+pub const SWITCH_THEME: &str = "Switch theme";
+pub const NEXT_ACCENT: &str = "Next accent color";
 pub const FOCUS_WORKSPACE: &str = "Focus workspace";
 
 pub const NEW_WORKSPACE: &str = "New workspace";

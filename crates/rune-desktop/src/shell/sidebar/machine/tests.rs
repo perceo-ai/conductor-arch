@@ -94,3 +94,13 @@ fn a_workspace_can_be_sent_to_another_machine() {
     let state = app.state();
     assert!(state.overlays.is_open(FLOW_DIALOG) || !state.overlays.toasts.is_empty());
 }
+
+#[test]
+fn resting_on_the_switcher_says_how_the_machine_is_reached() {
+    let mut app = Harness::new();
+    app.hover("machine-switcher-trigger");
+    app.advance(1.0);
+    assert!(app.has_text(copy::CONNECTION));
+    assert!(app.has_text(copy::ON_THIS_COMPUTER));
+    assert!(app.has_text(copy::THIS_COMPUTER));
+}

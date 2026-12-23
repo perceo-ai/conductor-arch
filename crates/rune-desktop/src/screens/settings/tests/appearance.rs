@@ -339,3 +339,51 @@ fn search_finds_a_color_row_and_save_runs_from_the_keyboard_command() {
     harness.change_with(|app, tx| Registration::run_command(app, CommandId::SaveFile, tx));
     assert!(files.read(None, "global").contains("density = \"cozy\""));
 }
+
+/// Run a command from the palette by typing its name.
+fn from_the_palette(harness: &mut Harness, typed: &str) {
+    let primary = rune::Mods {
+        cmd: true,
+        ..rune::Mods::NONE
+    };
+    harness.press(rune::Key::Command('k'), primary);
+    harness.press(rune::Key::Text(typed.to_owned()), rune::Mods::NONE);
+    harness.press(rune::Key::Enter, rune::Mods::NONE);
+}
+
+#[test]
+fn the_palette_switches_the_theme_and_the_accent_and_saves_each() {
+    let files = Files::default();
+    let mut harness = open(true, &files, FROM_ELECTRON);
+    harness.dispatch(Shell::Navigate(Route::Dashboard));
+    assert_eq!(harness.state().appearance.mode, ModePreference::Dark);
+
+    from_the_palette(&mut harness, "switch theme");
+    assert_eq!(harness.state().appearance.mode, ModePreference::Light);
+    let saved = files.read(None, "global");
+    assert!(saved.contains("theme = \"light\""), "{saved}");
+    assert!(saved.contains("# the slow one"), "the rest of the file is kept: {saved}");
+
+    // Sage is the third preset; Steel follows it.
+    from_the_palette(&mut harness, "next accent");
+    assert_eq!(
+        harness.state().appearance.accent,
+        AccentChoice::Preset(Accent::Steel)
+    );
+    assert!(files.read(None, "global").contains("accent_color = \"steel\""));
+}
+
+#[test]
+fn the_next_accent_after_a_color_of_ones_own_is_the_first_preset() {
+    let files = Files::default();
+    let custom = "[customization.view]\naccent_color = \"#7aa2f7\"\n\n\
+        [customization.view.colors]\naccent = \"#7aa2f7\"\n";
+    let mut harness = open(true, &files, custom);
+    harness.dispatch(Shell::Navigate(Route::Dashboard));
+    from_the_palette(&mut harness, "next accent");
+    assert_eq!(
+        harness.state().appearance.accent,
+        AccentChoice::Preset(Accent::Champagne)
+    );
+    assert!(!files.read(None, "global").contains("#7aa2f7"));
+}

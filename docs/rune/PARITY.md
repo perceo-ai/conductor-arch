@@ -2213,10 +2213,13 @@ are idle.
   Electron build. Reuse the secrets and the notarization proof.
 - On Linux the updater loads the host's `libssl` at run time.
 
+**Status (wave 3): built.** How it works, how to release and what is left
+is in `docs/rune/UPDATES.md`. The real app is proven on each system by
+`scripts/rune-update-proof.sh` (workflow `Rune Update Proof`), which
+replaced the spike's script and example app.
+
 **Spike result (wave 1): go on macOS, conditional on Linux, untested on
-Windows.** Re-run it with `scripts/rune-update-spike.sh`; the app it drives
-is `crates/rune-desktop/examples/update_spike.rs`, which is also the
-smallest working wiring of `UpdaterService` into a Rune app.
+Windows.**
 
 - macOS, proven: a real Rune window app at 0.0.1, signed with the
   Developer ID, checked an Ed25519-signed feed, downloaded and verified
