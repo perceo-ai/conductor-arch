@@ -10,7 +10,7 @@ use rune::{Cx, El, Icon, col, icon, row};
 use super::model::{PanelId, PanelKind, limits};
 use crate::domain::WorkspaceFacts;
 use crate::screens::workspace::model::{ChatLine, Pane};
-use crate::screens::workspace::{pull_request, terminal};
+use crate::screens::workspace::{pull_request, review, terminal};
 use crate::state::AppState;
 use crate::strings::workbench as copy;
 use crate::strings::workspace as pane_copy;
@@ -84,7 +84,8 @@ pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui,
         PanelId::Chat if super::super::file_tab::is_open(app, &pane.facts.name) => {
             super::super::file_tab::view(app, ui, &pane.facts.name).h_full()
         }
-        PanelId::Chat => chat(ui, pane),
+        // WP-15: an open diff takes the chat's place until it is closed.
+        PanelId::Chat => review::center(app, ui, &pane.facts.name).unwrap_or_else(|| chat(ui, pane)),
         // WP-16: the Files panel.
         PanelId::Files => super::super::files::view(app, ui, &pane.facts.name),
         // WP-17: the pull request strip, absent while there is nothing to
@@ -93,12 +94,13 @@ pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui,
             .w_full()
             .children(pull_request::strip::view(app, ui, &pane.facts.name)),
         PanelId::Checks => pull_request::checks_panel::view(app, ui, &pane.facts.name),
+        // WP-15: the changed files, by scope.
+        PanelId::Changes => review::changes(app, ui, &pane.facts.name),
         // STAND-IN(WP-13 summary,
         // WP-14 files, WP-15 changes, WP-16 checks, and the packages for
         // todos, checkpoints, processes, timeline and context): each takes
         // its arm when it lands.
         PanelId::Summary
-        | PanelId::Changes
         | PanelId::Todos
         | PanelId::Checkpoints
         | PanelId::Processes

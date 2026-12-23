@@ -221,6 +221,16 @@ impl Harness {
         self.settle();
     }
 
+    /// What the app last put on the clipboard, if it has since the last
+    /// call. Nothing reaches the real clipboard in a test.
+    pub fn take_copied(&mut self) -> Option<String> {
+        self.settle();
+        self.runtime
+            .take_copy_request()
+            .as_deref()
+            .map(str::to_owned)
+    }
+
     /// The middle of the element with this key, in points.
     fn middle_of(&self, key: &str) -> (f32, f32) {
         self.runtime.find(key).unwrap_or_else(|| {

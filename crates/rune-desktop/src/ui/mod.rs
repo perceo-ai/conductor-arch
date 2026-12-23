@@ -6,6 +6,7 @@
 
 mod async_action;
 pub mod dialog;
+pub mod diff;
 mod diff_stat;
 mod empty_state;
 mod file_icons;

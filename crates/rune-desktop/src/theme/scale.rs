@@ -65,6 +65,8 @@ pub mod size {
     pub const SIDEBAR_MAX: f32 = 420.0;
     /// The narrowest the main column may get.
     pub const CONTENT_MIN: f32 = 360.0;
+    /// The band naming each file in a diff.
+    pub const DIFF_FILE_HEADER: f32 = 34.0;
     /// The bar across the top of a workspace pane.
     pub const PANE_BAR: f32 = 38.0;
     /// How many times wider than its neighbour the workspace pane with focus
