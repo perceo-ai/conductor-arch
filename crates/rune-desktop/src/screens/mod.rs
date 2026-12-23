@@ -81,6 +81,7 @@ registry! {
     workspace,
     archductor,
     gallery,
+    dialogs,
     host_setup,
 }
 

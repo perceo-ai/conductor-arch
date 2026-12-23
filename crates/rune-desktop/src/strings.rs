@@ -17,6 +17,7 @@ pub mod commands;
 pub mod connection;
 pub mod dashboard;
 pub mod dialog;
+pub mod dialogs;
 pub mod gallery;
 pub mod history;
 pub mod host_setup;
