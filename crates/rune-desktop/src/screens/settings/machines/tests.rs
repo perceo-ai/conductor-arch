@@ -269,7 +269,7 @@ fn copying_a_workspace_here_leaves_the_original_running() {
     assert!(!read(&devbox_script).asked.contains(&"archive"));
     assert!(!harness.state().overlays.is_open(FLOW_DIALOG));
     assert!(harness.state().screens.settings.machines.flow.is_none());
-    assert!(says(&harness, &copy::copied(WORKSPACE, connection::THIS_MACHINE)));
+    assert!(says(&harness, &copy::copied(WORKSPACE, connection::THIS_COMPUTER)));
 }
 
 #[test]
