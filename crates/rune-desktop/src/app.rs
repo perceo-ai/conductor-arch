@@ -16,7 +16,7 @@ use crate::state::{AppState, Route};
 use crate::testing::fixtures;
 use crate::theme::{self, size};
 use crate::update::{Msg, flush_prefs, sync_fonts, update};
-use crate::{shell, strings, ui};
+use crate::{screens, shell, strings, ui};
 
 /// What the app runs against.
 pub struct Launch {
@@ -63,6 +63,9 @@ const SCENES: &[Scene] = &[
         let id = fixtures::FIRST_ARCHDUCTOR;
         update(state, Msg::Navigate(Route::Archductor { id }));
     }),
+    ("history", |state| {
+        update(state, Msg::Navigate(Route::History));
+    }),
     ("settings", |state| {
         update(state, Msg::Navigate(Route::Settings));
     }),
@@ -86,7 +89,8 @@ pub fn build(launch: Launch) -> App<AppState> {
         poll: Some(|state, clock, tx| {
             let fonts = sync_fonts(state, tx);
             let overlays = ui::overlay::poll(state, clock, tx);
-            fonts || overlays
+            let dashboard = screens::dashboard::poll(state, clock, tx);
+            fonts || overlays || dashboard
         }),
         ..AppSpec::without_init(strings::APP_NAME, size::WINDOW_DEFAULT, shell::view)
     };
