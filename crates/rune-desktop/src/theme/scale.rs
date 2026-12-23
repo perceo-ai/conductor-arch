@@ -113,6 +113,8 @@ pub mod size {
     /// The pairing code, and the window it is shown in.
     pub const PAIRING_CODE: f32 = 232.0;
     pub const PAIRING_WINDOW: (f32, f32) = (360.0, 480.0);
+    /// A card in a grid of cards that wraps.
+    pub const GRID_CARD: f32 = 264.0;
     /// The list of sections beside a settings page.
     pub const SETTINGS_RAIL: f32 = 216.0;
     /// The widest a column of settings rows grows; past it, lines of help
