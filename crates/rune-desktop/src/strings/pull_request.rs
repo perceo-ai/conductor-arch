@@ -203,14 +203,23 @@ pub mod checks {
 
         #[test]
         fn unknown_words_are_shown_as_a_sentence() {
-            assert_eq!(outcome(Outcome::Unknown, "action required"), "Action required");
+            assert_eq!(
+                outcome(Outcome::Unknown, "action required"),
+                "Action required"
+            );
             assert_eq!(outcome(Outcome::Unknown, ""), "No result");
             assert_eq!(
                 review(&ReviewDecision::Other("dismissed by bot".into()), true),
                 "Dismissed by bot"
             );
-            assert_eq!(review(&ReviewDecision::Undecided, true), "Waiting for review");
-            assert_eq!(review(&ReviewDecision::Undecided, false), "No pull request yet");
+            assert_eq!(
+                review(&ReviewDecision::Undecided, true),
+                "Waiting for review"
+            );
+            assert_eq!(
+                review(&ReviewDecision::Undecided, false),
+                "No pull request yet"
+            );
         }
     }
 }
@@ -275,7 +284,10 @@ mod tests {
             }),
             ..strip(Standing::Git(GitStateKind::ChecksFailed))
         };
-        assert_eq!(standing(&failing), "Checks failing · 19/20 passed, 1 failed");
+        assert_eq!(
+            standing(&failing),
+            "Checks failing · 19/20 passed, 1 failed"
+        );
         let skipped = Strip {
             counts: Some(PullRequestCheckCounts {
                 total: 2,
