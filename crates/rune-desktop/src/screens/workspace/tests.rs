@@ -1,5 +1,6 @@
 //! The workspace screen, driven through the harness against the fake daemon.
 
+mod chat_pane;
 mod drag;
 mod restore;
 pub(in crate::screens::workspace) mod review;

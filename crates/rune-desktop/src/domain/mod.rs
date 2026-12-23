@@ -6,6 +6,7 @@
 
 pub mod background_task;
 pub mod changes;
+pub mod chat;
 pub mod commits;
 pub mod context;
 pub mod drag;

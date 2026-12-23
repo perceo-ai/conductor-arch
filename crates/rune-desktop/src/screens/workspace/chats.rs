@@ -129,6 +129,18 @@ pub fn selected<'a>(app: &'a AppState, chats: &'a Chats, workspace: WorkspaceId)
         .or_else(|| chats.threads.first())
 }
 
+/// The chat each pane is showing, by id, in pane order.
+#[must_use]
+pub fn on_screen(app: &AppState) -> Vec<i64> {
+    let lists = &app.screens.workspace.chats;
+    layout(app)
+        .workspaces
+        .iter()
+        .filter_map(|workspace| selected(app, lists.get(workspace)?, *workspace))
+        .map(|chat| chat.id.0)
+        .collect()
+}
+
 /// Follow a chat's new title ahead of the next read.
 pub fn renamed(app: &mut AppState, chat: ChatId, title: &str) {
     for chats in app.screens.workspace.chats.values_mut() {

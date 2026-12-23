@@ -14,6 +14,7 @@
 pub mod achievements;
 pub mod attention;
 pub mod changes;
+pub mod chat;
 pub mod checkpoints;
 pub mod commands;
 pub mod connection;

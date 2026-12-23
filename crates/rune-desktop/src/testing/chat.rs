@@ -1,0 +1,266 @@
+//! A chat the fake daemon can serve: rows a test adds to as it goes, read
+//! back through the same four requests the real daemon answers.
+//!
+//! ```ignore
+//! let chat = FakeChat::conversation(fixtures::FIRST_WORKSPACE, 7, 3);
+//! let harness = Harness::builder().daemon(chat.daemon()).route(..).start();
+//! chat.agent("One more answer");
+//! harness.emit(chat.updated());
+//! ```
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use archductor_core::archcar::protocol::{
+    ArchcarChatLiveSession, ArchcarChatSnapshot, ArchcarChatThread, ArchcarEvent,
+    ArchcarProjectionItem, ArchcarRequest, ArchcarResponse,
+};
+use archductor_core::session_state::AgentSessionState;
+use archductor_core::workspace::ChatMessageRecord;
+
+use super::fixtures;
+use crate::daemon::fake::FakeDaemon;
+
+const WHEN: &str = "1766400000";
+
+/// A complete projection item of render class `class`.
+#[must_use]
+pub fn item(id: &str, class: &str, body: &str) -> ArchcarProjectionItem {
+    ArchcarProjectionItem {
+        id: id.to_owned(),
+        sequence: 0,
+        render_class: class.to_owned(),
+        role_label: String::new(),
+        title: String::new(),
+        body: body.to_owned(),
+        status: "complete".to_owned(),
+        stream_state: "complete".to_owned(),
+        timeline_seq: Some(1),
+        parent_id: None,
+        background_agent: false,
+        images: Vec::new(),
+    }
+}
+
+struct Inner {
+    workspace: String,
+    thread_id: i64,
+    items: Vec<ArchcarProjectionItem>,
+    messages: Vec<ChatMessageRecord>,
+    session: Option<ArchcarChatLiveSession>,
+}
+
+/// Cheap to clone; clones share one chat.
+#[derive(Clone)]
+pub struct FakeChat {
+    inner: Arc<Mutex<Inner>>,
+}
+
+impl FakeChat {
+    /// An empty chat `thread_id` in `workspace`.
+    #[must_use]
+    pub fn new(workspace: &str, thread_id: i64) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(Inner {
+                workspace: workspace.to_owned(),
+                thread_id,
+                items: Vec::new(),
+                messages: Vec::new(),
+                session: None,
+            })),
+        }
+    }
+
+    /// A chat of `turns` turns: a question, a thought, two tool calls and
+    /// an answer each.
+    #[must_use]
+    pub fn conversation(workspace: &str, thread_id: i64, turns: usize) -> Self {
+        let chat = Self::new(workspace, thread_id);
+        for turn in 1..=turns {
+            chat.user(&format!(
+                "Question {turn}: why does the retry queue stall after a deploy?"
+            ));
+            chat.push("reasoning_card", "", &format!(
+                "Turn {turn}. The queue drains on a timer, so a deploy that resets the timer would look like a stall."
+            ));
+            chat.push("command_card", "rg -n retry_queue crates/", "");
+            chat.push("file_card", "crates/payments/src/retry.rs", "");
+            chat.agent(&format!(
+                "Answer {turn}. The timer is rebuilt on every deploy and starts from zero, so anything queued in the last interval waits a full interval again. Persisting the next fire time fixes it; the change is twelve lines in retry.rs."
+            ));
+        }
+        chat
+    }
+
+    /// The fixture inventory with this chat served on top.
+    #[must_use]
+    pub fn daemon(&self) -> FakeDaemon {
+        let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+        self.serve(&daemon);
+        daemon
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[must_use]
+    pub fn thread_id(&self) -> i64 {
+        self.lock().thread_id
+    }
+
+    /// How many top-level rows the chat has.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.lock().items.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Add a row of render class `class`. Its id is `item-<n>`, counting
+    /// from one.
+    pub fn push(&self, class: &str, title: &str, body: &str) {
+        let mut inner = self.lock();
+        let id = format!("item-{}", inner.items.len() + 1);
+        let sequence = u64::try_from(inner.items.len() + 1).unwrap_or(u64::MAX);
+        inner.items.push(ArchcarProjectionItem {
+            title: title.to_owned(),
+            sequence,
+            ..item(&id, class, body)
+        });
+    }
+
+    /// The reader says `text`.
+    pub fn user(&self, text: &str) {
+        {
+            let mut inner = self.lock();
+            let id = i64::try_from(inner.messages.len() + 1).unwrap_or(i64::MAX);
+            let thread_id = inner.thread_id;
+            inner.messages.push(ChatMessageRecord {
+                id,
+                thread_id,
+                role: "user".to_owned(),
+                content: text.to_owned(),
+                source: "desktop".to_owned(),
+                timeline_seq: Some(id),
+                created_at: WHEN.to_owned(),
+                updated_at: WHEN.to_owned(),
+            });
+        }
+        self.push("user_chat", "", text);
+    }
+
+    /// The agent answers `text`.
+    pub fn agent(&self, text: &str) {
+        self.push("assistant_chat", "", text);
+    }
+
+    /// The agent's session, or `None` for no session.
+    pub fn set_session(&self, session: Option<(AgentSessionState, bool)>) {
+        let mut inner = self.lock();
+        let session_id = inner.thread_id + 1_000;
+        inner.session = session.map(|(runtime_state, ready)| ArchcarChatLiveSession {
+            session_id,
+            status: "running".to_owned(),
+            runtime_state,
+            ready,
+            capabilities: None,
+        });
+    }
+
+    /// The event the daemon sends when this chat's rows change.
+    #[must_use]
+    pub fn updated(&self) -> ArchcarEvent {
+        ArchcarEvent::SessionMessagesUpdated {
+            thread_id: self.thread_id(),
+        }
+    }
+
+    /// How many times `daemon` has been asked for this chat's rows.
+    #[must_use]
+    pub fn reads(&self, daemon: &FakeDaemon) -> usize {
+        let mine = self.thread_id();
+        daemon
+            .requests()
+            .iter()
+            .filter(|request| {
+                matches!(request, ArchcarRequest::GetChatProjection { thread_id, .. } if *thread_id == mine)
+            })
+            .count()
+    }
+
+    /// Answer this chat's requests on `daemon`.
+    pub fn serve(&self, daemon: &FakeDaemon) {
+        let chat = self.clone();
+        daemon.respond(move |request| chat.answer(request));
+    }
+
+    fn answer(&self, request: &ArchcarRequest) -> Option<ArchcarResponse> {
+        let inner = self.lock();
+        let mine = inner.thread_id;
+        match request {
+            ArchcarRequest::ListChatThreads { workspace } if *workspace == inner.workspace => {
+                Some(ArchcarResponse::ChatThreads {
+                    workspace: workspace.clone(),
+                    threads: vec![ArchcarChatThread {
+                        id: mine,
+                        provider: "claude".to_owned(),
+                        title: "Retry queue".to_owned(),
+                        status: "open".to_owned(),
+                        model: None,
+                        effort_mode: None,
+                        fast_mode: false,
+                        updated_at: WHEN.to_owned(),
+                        archived_at: None,
+                    }],
+                })
+            }
+            ArchcarRequest::GetChatSnapshot { thread_id, .. } if *thread_id == mine => {
+                Some(ArchcarResponse::ChatSnapshot {
+                    snapshot: ArchcarChatSnapshot {
+                        thread_id: mine,
+                        messages: inner.messages.clone(),
+                        events: Vec::new(),
+                        provider_events: Vec::new(),
+                        queued_inputs: Vec::new(),
+                        live_session: inner.session.clone(),
+                        approval_mode: None,
+                    },
+                })
+            }
+            ArchcarRequest::GetChatProjection { thread_id, limit } if *thread_id == mine => {
+                let total = inner.items.len();
+                let from = total.saturating_sub(limit.unwrap_or(total));
+                let items: Vec<_> = inner.items.iter().skip(from).cloned().collect();
+                let leading_user_turn = from > 0
+                    && items
+                        .first()
+                        .is_some_and(|first| first.render_class != "user_chat");
+                Some(ArchcarResponse::ChatProjection {
+                    thread_id: mine,
+                    items,
+                    total_top_level: total,
+                    active_subagent_count: 0,
+                    leading_user_turn,
+                })
+            }
+            ArchcarRequest::ListProviderInteractions {
+                thread_id: Some(thread_id),
+                ..
+            } if *thread_id == mine => Some(ArchcarResponse::ProviderInteractions {
+                interactions: Vec::new(),
+            }),
+            ArchcarRequest::GetChatPlan { thread_id } if *thread_id == mine => {
+                Some(ArchcarResponse::ChatPlan {
+                    thread_id: mine,
+                    plan_mode: false,
+                    plan_path: None,
+                    plan_markdown: None,
+                })
+            }
+            _ => None,
+        }
+    }
+}

@@ -1,0 +1,182 @@
+//! Turning one projection into the rows the timeline shows.
+//!
+//! The steps, in order:
+//! 1. decode every item into a [`Row`];
+//! 2. drop rows the timeline does not show ([`Row::is_shown`]);
+//! 3. put each row under the row that spawned it, so a subagent's work
+//!    reads as its own conversation and not as the main agent talking;
+//! 4. drop the answer a pending plan was lifted from, which the plan card
+//!    already shows.
+//!
+//! All of it is plain data in, plain data out, so it runs off the UI thread.
+
+use std::collections::{HashMap, HashSet};
+
+use archductor_core::archcar::protocol::ArchcarProjectionItem;
+
+use super::generation::SessionFacts;
+use super::row::{Row, RowKind, RowShape, RowStatus, StreamState};
+
+/// The rows to show, and what was counted on the way.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Timeline {
+    /// Top-level rows, oldest first, each with its nested rows.
+    pub rows: Vec<Row>,
+    /// How many top-level rows the daemon sent, shown or not. The daemon's
+    /// total minus this is how many older rows can still be asked for.
+    pub fetched_top_level: usize,
+}
+
+impl Timeline {
+    /// `plan`: the text of a plan waiting for approval, when there is one.
+    #[must_use]
+    pub fn build(items: Vec<ArchcarProjectionItem>, plan: Option<&str>) -> Self {
+        let all: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        let fetched_top_level = items
+            .iter()
+            .filter(|item| parent_in(&all, &item.id, item.parent_id.as_deref()).is_none())
+            .count();
+
+        let shown: Vec<(Option<String>, Row)> = items
+            .into_iter()
+            .map(|mut item| (item.parent_id.take(), Row::from_item(item)))
+            .filter(|(_, row)| row.is_shown())
+            .collect();
+        let ids: HashSet<String> = shown.iter().map(|(_, row)| row.id.clone()).collect();
+        let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+
+        let mut top = Vec::new();
+        let mut children: HashMap<String, Vec<Row>> = HashMap::new();
+        for (parent, row) in shown {
+            match parent_in(&ids, &row.id, parent.as_deref()) {
+                Some(parent) => children.entry(parent.to_owned()).or_default().push(row),
+                None => top.push(row),
+            }
+        }
+        for row in &mut top {
+            adopt(row, &mut children);
+        }
+        // Rows left over name each other as parents in a loop. Show them
+        // rather than lose them.
+        let mut stranded: Vec<Row> = children.into_values().flatten().collect();
+        stranded.sort_by(|a, b| a.id.cmp(&b.id));
+        top.extend(stranded);
+
+        if let Some(plan) = plan {
+            drop_plan_source(&mut top, plan);
+        }
+        Self {
+            rows: top,
+            fetched_top_level,
+        }
+    }
+}
+
+/// The parent to nest under: one that is in the list and is not the row.
+fn parent_in<'a>(ids: &HashSet<&str>, id: &str, parent: Option<&'a str>) -> Option<&'a str> {
+    parent.filter(|parent| *parent != id && ids.contains(parent))
+}
+
+fn adopt(row: &mut Row, children: &mut HashMap<String, Vec<Row>>) {
+    let Some(mut own) = children.remove(&row.id) else {
+        return;
+    };
+    for child in &mut own {
+        adopt(child, children);
+    }
+    row.children = own;
+    row.seal();
+}
+
+/// A plan is not sent in addition to the agent's answer: for some agents it
+/// *is* the answer, stored twice. Only the newest match goes; an agent that
+/// repeated itself said both things, and only the last became the plan.
+fn drop_plan_source(rows: &mut Vec<Row>, plan: &str) {
+    let plan = plan.trim();
+    if plan.is_empty() {
+        return;
+    }
+    let source = rows
+        .iter()
+        .rposition(|row| row.kind == RowKind::Assistant && row.body.trim() == plan);
+    if let Some(index) = source {
+        rows.remove(index);
+    }
+}
+
+/// The room above a row. Turns are grouped by spacing alone: prose stands
+/// apart, and a run of event rows closes up into one block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Spacing {
+    /// The first row: nothing above it.
+    None,
+    /// A message or a thought.
+    Prose,
+    /// The first event row of a run.
+    EventRun,
+    /// An event row right under another.
+    EventStack,
+    /// A thought right under an event row.
+    ThoughtAfterEvent,
+}
+
+/// The spacing above a row of shape `this` that follows `previous`.
+#[must_use]
+pub const fn spacing(previous: Option<RowShape>, this: RowShape) -> Spacing {
+    match (previous, this) {
+        (None, _) => Spacing::None,
+        (Some(RowShape::Event), RowShape::Event) => Spacing::EventStack,
+        (Some(_), RowShape::Event) => Spacing::EventRun,
+        (Some(RowShape::Event), RowShape::Reasoning) => Spacing::ThoughtAfterEvent,
+        (Some(_), _) => Spacing::Prose,
+    }
+}
+
+/// Whether a row should read as still running.
+///
+/// An interrupted turn leaves its tool rows marked running, so once the
+/// agent is idle they stop. A background task is the exception: it outlives
+/// the turn that started it and runs for as long as the session does.
+#[must_use]
+pub fn is_running(row: &Row, session: Option<&SessionFacts>) -> bool {
+    if row.status != RowStatus::Running {
+        return false;
+    }
+    let Some(session) = session else {
+        return false;
+    };
+    row.kind == RowKind::Background || row.background_agent || !session.ready
+}
+
+/// Indexes of the rows that end a finished turn: the last whole answer
+/// before the reader's next message. A chat can be forked at these.
+///
+/// A following message proves the turn before it ended; the newest turn
+/// counts only when `idle`. `leading_user_turn`: the first row is already
+/// inside a turn whose opening message is older than the rows held.
+#[must_use]
+pub fn turn_ends(rows: &[Row], idle: bool, leading_user_turn: bool) -> Vec<usize> {
+    let mut ends = Vec::new();
+    let mut in_turn = leading_user_turn;
+    let mut candidate = None;
+    for (index, row) in rows.iter().enumerate() {
+        if row.kind == RowKind::User {
+            ends.extend(candidate.take());
+            in_turn = true;
+        } else if in_turn
+            && row.kind == RowKind::Assistant
+            && row.stream == StreamState::Complete
+            && row.timeline_seq.is_some()
+        {
+            candidate = Some(index);
+        }
+    }
+    if idle {
+        ends.extend(candidate);
+    }
+    ends
+}
+
+#[cfg(test)]
+#[path = "timeline_tests.rs"]
+pub(crate) mod tests;
