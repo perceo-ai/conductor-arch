@@ -9,6 +9,7 @@ use std::rc::Rc;
 use rune::{El, GrowthSpec, ScrollPos, ScrollSpec, Tx, col};
 use rune_kit::{Button, ButtonVariant};
 
+use super::super::chat_tabs::fork;
 use super::state::Chat;
 use super::rows::{self, Ctx, transcript};
 use super::{estimate, frame, keys, loader};
@@ -96,7 +97,9 @@ fn rows(ui: &Ui, chat: &Chat) -> El {
                 };
                 let previous = index.checked_sub(1).and_then(|above| chat.row(above));
                 let ctx = Ctx { theme: &theme, kit: &kit, chat };
-                rows::view(ctx, this, previous)
+                let drawn = rows::view(ctx, this, previous);
+                // WP-12: the fork actions under the answer that ends a turn.
+                fork::attach(&theme, chat, index, drawn)
             },
         )
         .virtual_rows_version(chat.keys_version)

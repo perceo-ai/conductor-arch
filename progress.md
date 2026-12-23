@@ -29,6 +29,24 @@
   no per-file folding, no word-level marks); markdown images show their
   alt text and are never fetched; a copy across more than 200 rows takes
   whole rows. Message actions (fork, copy) are WP-13.
+## Rune Appearance Settings, WP-25 (2026-12-22)
+
+- WP-25 of the Rune rewrite: the Appearance section of Settings in
+  `crates/rune-desktop` (theme, accent, density, the sixteen colors, fonts
+  and sizes, terminal scrollback). It reads and saves `[customization.view]`
+  in the shared settings file through this computer's daemon, the same keys
+  the CLI and the Electron app use, and changes only the keys that were
+  edited.
+- New against Electron: the app is drawn in the changes while Settings is
+  open (Save keeps them, Discard or leaving puts the saved look back); a bad
+  color or an out-of-range number is refused on its row; colors written as
+  an inline table can be edited.
+- The accent is one choice (a preset or a custom color), written to both
+  `accent_color` and `colors.accent` so Electron and the CLI agree. See
+  `docs/rune/CLEANUP.md`, "Appearance settings (WP-25)".
+- Not here: a visual color picker (the kit's has no opacity and the app has
+  no shared popover yet), and separate dark and light values per color
+  (needs a settings format every surface can read).
 - Rune app only. The Electron app in `desktop/` and the CLI are unchanged.
 
 ## Rune Machines, WP-26 (2026-12-22)

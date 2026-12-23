@@ -1,0 +1,29 @@
+//! Telling the person a chat needs them: the finished edge, the "finished,
+//! not seen" mark, the sound, and system notifications.
+//!
+//! The rules are pure and live in `domain`: `domain::chat::busy` says when
+//! a chat is working and when it stops, `domain::alerts` says when the app
+//! may interrupt. `os::alerts` does the interrupting. This module joins
+//! them to what the app knows:
+//!
+//! - `update`: every daemon event and every frame, turned into readings of
+//!   each chat, and what a finished edge sets off.
+//! - `notify`: the four events that become system notifications.
+//! - `model`: what views ask: is this chat on screen, what does its tab or
+//!   its workspace's row say.
+//!
+//! It is not a screen and draws nothing. The workspace screen passes it
+//! events and frames because the chats it reads are that screen's
+//! (`chat::State`).
+
+mod model;
+mod notify;
+mod state;
+mod update;
+
+#[cfg(test)]
+mod tests;
+
+pub use model::{mark, on_screen, viewing, workspace_finished};
+pub use state::State;
+pub use update::{on_daemon_event, on_tick};

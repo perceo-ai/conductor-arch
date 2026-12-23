@@ -49,7 +49,7 @@ pub use stage::{stage_color, stage_dot};
 pub use status_pill::{StatusTone, status_pill, status_pill_with};
 pub use syntax::{syntax_theme, syntax_theme_in};
 pub use text::label;
-pub use time::timestamp;
+pub use time::{ago, timestamp};
 pub use toggle::{icon_toggle, switch, toggle_button};
 
 /// What a view needs to draw: built once per frame by the shell.

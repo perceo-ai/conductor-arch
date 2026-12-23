@@ -3,7 +3,7 @@
 use archductor_core::archcar::protocol::ArchcarProjectionItem;
 use archductor_core::session_state::AgentSessionState;
 
-use super::{Spacing, Timeline, is_running, spacing, turn_ends};
+use super::{Spacing, Timeline, ends_turn, is_running, spacing, turn_ends};
 use crate::domain::chat::{Row, RowShape, SessionFacts};
 
 pub(crate) use crate::testing::chat::item;
@@ -173,4 +173,31 @@ fn rows_before_the_first_message_end_a_turn_only_when_the_window_starts_mid_turn
         .collect();
     assert_eq!(turn_ends(&rows, true, false), Vec::<usize>::new());
     assert_eq!(turn_ends(&rows, true, true), [0]);
+}
+
+#[test]
+fn asking_one_row_agrees_with_listing_every_turn_end() {
+    let rows: Vec<Row> = [
+        ("a0", "assistant_chat"),
+        ("u1", "user_chat"),
+        ("a1", "assistant_chat"),
+        ("c1", "command_card"),
+        ("a2", "assistant_chat"),
+        ("u2", "user_chat"),
+        ("c2", "command_card"),
+        ("a3", "assistant_chat"),
+        ("c3", "command_card"),
+    ]
+    .into_iter()
+    .map(|(id, class)| Row::from_item(item(id, class, id)))
+    .collect();
+    for idle in [false, true] {
+        for leading in [false, true] {
+            let listed = turn_ends(&rows, idle, leading);
+            let asked: Vec<usize> = (0..rows.len() + 1)
+                .filter(|index| ends_turn(&rows, *index, idle, leading))
+                .collect();
+            assert_eq!(asked, listed, "idle {idle}, leading {leading}");
+        }
+    }
 }

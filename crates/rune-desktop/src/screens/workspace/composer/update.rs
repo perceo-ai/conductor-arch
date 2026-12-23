@@ -1,0 +1,329 @@
+//! Every change to the composer, by what a person did. `send` holds the
+//! path a message takes; `controls` how a chat is told to run; `paste`
+//! what happens to a paste.
+
+use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
+use archductor_core::session_kind::SessionKind;
+use rune::Tx;
+
+use super::controls;
+use super::mention::{self, Kind};
+use super::model;
+use super::send::{self, Delivery};
+use super::sources;
+use super::state::Problem;
+use crate::commands::CommandId;
+use crate::daemon::DaemonError;
+use crate::domain::chat::Effort;
+use crate::screens::workspace::chat::{self, Phase};
+use super::keys;
+use crate::screens::workspace::chats;
+use crate::state::AppState;
+use crate::strings::composer as copy;
+use crate::ui::overlay;
+use crate::ui::toast::Toast;
+
+/// What can be done to one queued message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueAction {
+    MoveUp,
+    MoveDown,
+    /// Send it into the running turn instead of waiting.
+    SendNow,
+    Remove,
+}
+
+/// Something a person did in the composer of chat `thread_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Msg {
+    /// The text or the caret changed.
+    Edited { thread_id: i64 },
+    Send { thread_id: i64, delivery: Delivery },
+    /// Stop the turn that is running.
+    Stop { thread_id: i64 },
+    MenuStep { thread_id: i64, step: isize },
+    /// Put the menu's `row`, or its highlighted one, in the text.
+    MenuPick { thread_id: i64, row: Option<usize> },
+    MenuDismiss { thread_id: i64 },
+    /// `agent` differs from the chat's own when a new chat is wanted.
+    SetModel {
+        thread_id: i64,
+        agent: SessionKind,
+        model: Option<String>,
+    },
+    SetEffort { thread_id: i64, effort: Effort },
+    ToggleFast { thread_id: i64 },
+    TogglePlan { thread_id: i64 },
+    ToggleAsk { thread_id: i64 },
+    Queue {
+        thread_id: i64,
+        queue_id: i64,
+        action: QueueAction,
+    },
+    RestartAgent { thread_id: i64 },
+    DismissProblem { thread_id: i64 },
+}
+
+/// Apply `msg`.
+pub fn update(app: &mut AppState, msg: Msg) {
+    match msg {
+        Msg::Edited { thread_id } => edited(app, thread_id),
+        Msg::Send { thread_id, delivery } => send::send(app, thread_id, delivery),
+        Msg::Stop { thread_id } => stop(app, thread_id),
+        Msg::MenuStep { thread_id, step } => {
+            let Some(menu) = menu(app, thread_id) else {
+                return;
+            };
+            let cursor = mention::step(menu.cursor, step, menu.choices.len());
+            app.screens.workspace.composer.chat_mut(thread_id).menu_cursor = cursor;
+        }
+        Msg::MenuPick { thread_id, row } => {
+            let Some(menu) = menu(app, thread_id) else {
+                return;
+            };
+            let Some(choice) = menu.choices.get(row.unwrap_or(menu.cursor)) else {
+                return;
+            };
+            let key = model::draft_key(app, thread_id);
+            let composer = &mut app.screens.workspace.composer;
+            composer
+                .draft_mut(key)
+                .insert_chip(Some(menu.range), choice.chip.clone());
+            composer.chat_mut(thread_id).menu_cursor = 0;
+        }
+        Msg::MenuDismiss { thread_id } => {
+            app.screens.workspace.composer.chat_mut(thread_id).menu_dismissed = true;
+        }
+        Msg::SetModel { thread_id, agent, model } => {
+            controls::set_model(app, thread_id, agent, model);
+        }
+        Msg::SetEffort { thread_id, effort } => controls::set_effort(app, thread_id, effort),
+        Msg::ToggleFast { thread_id } => controls::toggle_fast(app, thread_id),
+        Msg::TogglePlan { thread_id } => controls::toggle_plan(app, thread_id),
+        Msg::ToggleAsk { thread_id } => controls::toggle_ask(app, thread_id),
+        Msg::Queue { thread_id, queue_id, action } => queue(app, thread_id, queue_id, action),
+        Msg::RestartAgent { thread_id } => restart(app, thread_id),
+        Msg::DismissProblem { thread_id } => {
+            app.screens.workspace.composer.chat_mut(thread_id).problem = None;
+            if model::session_failure(app, thread_id).is_some() {
+                send::set_phase(app, thread_id, Phase::Ready);
+            }
+        }
+    }
+}
+
+fn menu(app: &AppState, thread_id: i64) -> Option<model::Menu> {
+    model::menu(app, &model::target(app, thread_id)?)
+}
+
+/// The text changed: a new mention starts with its menu open at the top,
+/// and reads what it is about to offer.
+fn edited(app: &mut AppState, thread_id: i64) {
+    let key = model::draft_key(app, thread_id);
+    let trigger = app.screens.workspace.composer.draft(&key).trigger();
+    let state = app.screens.workspace.composer.chat_mut(thread_id);
+    state.menu_cursor = 0;
+    let Some(trigger) = trigger else {
+        state.menu_dismissed = false;
+        return;
+    };
+    // A mention reads its list as it starts, so the list is as fresh as
+    // the mention, and again only if nothing has been read yet.
+    let starting = trigger.query.is_empty();
+    match trigger.kind {
+        Kind::Command => {
+            if starting || !app.screens.workspace.composer.skills.has_answered() {
+                sources::load_skills(app);
+            }
+        }
+        Kind::File => {
+            let Some(target) = model::target(app, thread_id) else {
+                return;
+            };
+            let files = &app.screens.workspace.composer.files;
+            let read = files.get(&target.workspace).is_some_and(|files| {
+                files.has_answered() || files.is_reading()
+            });
+            if starting || !read {
+                sources::load_files(app, &target.workspace);
+            }
+        }
+    }
+}
+
+/// Stop the turn, not the agent: the session stays for the next message.
+fn stop(app: &mut AppState, thread_id: i64) {
+    let Some(session) = model::target(app, thread_id).and_then(|target| target.session) else {
+        return;
+    };
+    let request = ArchcarRequest::InterruptTurn {
+        session_id: session.id,
+    };
+    app.daemon.request(request, move |app, response| {
+        report(app, copy::STOP_FAILED, response.err());
+        chat::update(app, chat::Msg::Refresh { thread_id });
+    });
+}
+
+/// Say that something a person asked for did not happen.
+pub(super) fn report(app: &mut AppState, what: &str, error: Option<DaemonError>) {
+    match error {
+        None | Some(DaemonError::Superseded) => {}
+        Some(error) => overlay::toast(app, Toast::error(what).detail(&error.to_string())),
+    }
+}
+
+fn queue(app: &mut AppState, thread_id: i64, queue_id: i64, action: QueueAction) {
+    let refresh = move |app: &mut AppState, error: Option<DaemonError>| {
+        report(app, copy::QUEUE_FAILED, error);
+        chat::update(app, chat::Msg::Refresh { thread_id });
+    };
+    let request = match action {
+        QueueAction::MoveUp => ArchcarRequest::MoveQueuedChatInput { queue_id, up: true },
+        QueueAction::MoveDown => ArchcarRequest::MoveQueuedChatInput { queue_id, up: false },
+        QueueAction::Remove => ArchcarRequest::RemoveQueuedChatInput { queue_id },
+        QueueAction::SendNow => {
+            send_queued_now(app, thread_id, queue_id);
+            return;
+        }
+    };
+    app.daemon.request(request, move |app, response| refresh(app, response.err()));
+}
+
+/// Send one queued message into the running turn, then take it off the
+/// queue. If it cannot be sent it stays queued.
+fn send_queued_now(app: &mut AppState, thread_id: i64, queue_id: i64) {
+    let Some(session) = model::target(app, thread_id).and_then(|target| target.session) else {
+        return;
+    };
+    let chats = &app.screens.workspace.chat;
+    let queued = chats.chat(thread_id).and_then(|chat| {
+        let mut queue = chat.queue.iter();
+        queue.find(|queued| queued.id == queue_id).cloned()
+    });
+    let Some(queued) = queued else {
+        return;
+    };
+    app.daemon.run(
+        move |transport| {
+            transport.send(ArchcarRequest::SendInput {
+                session_id: session.id,
+                input: queued.input,
+                visible_input: queued.visible_input,
+                kind: queued.kind,
+                delivery: archductor_core::archcar::protocol::ArchcarInputDelivery::Immediate,
+            })?;
+            transport.send(ArchcarRequest::RemoveQueuedChatInput { queue_id })
+        },
+        move |app, outcome| {
+            report(app, copy::QUEUE_FAILED, outcome.err());
+            chat::update(app, chat::Msg::Refresh { thread_id });
+        },
+    );
+}
+
+fn restart(app: &mut AppState, thread_id: i64) {
+    let Some(target) = model::target(app, thread_id) else {
+        return;
+    };
+    app.screens.workspace.composer.chat_mut(thread_id).problem = None;
+    send::set_phase(app, thread_id, Phase::Launching);
+    let request = ArchcarRequest::EnsureChatThreadSession {
+        workspace: target.workspace,
+        thread_id,
+        kind: target.agent,
+        harness: None,
+    };
+    app.daemon.request(request, move |app, response| match response {
+        Ok(_) | Err(DaemonError::Superseded) => {}
+        Err(error) => {
+            send::set_phase(app, thread_id, Phase::Ready);
+            let state = app.screens.workspace.composer.chat_mut(thread_id);
+            state.problem = Some(Problem::Change(error.to_string()));
+        }
+    });
+}
+
+/// Which composers are on screen, once a frame: a chat that just came on
+/// screen reads what its composer shows.
+pub fn showing(app: &mut AppState) {
+    let on_screen = chats::on_screen(app);
+    if app.screens.workspace.composer.on_screen == on_screen {
+        return;
+    }
+    let before = std::mem::replace(&mut app.screens.workspace.composer.on_screen, on_screen.clone());
+    for thread_id in on_screen {
+        if !before.contains(&thread_id) {
+            sources::load_context_used(app, thread_id);
+        }
+    }
+    let composer = &app.screens.workspace.composer;
+    if !composer.skills.has_answered() {
+        sources::load_skills(app);
+    }
+    if !app.screens.workspace.composer.agents.has_answered() {
+        sources::load_agents(app);
+    }
+    app.screens.workspace.composer.prune();
+}
+
+pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
+    match event {
+        ArchcarEvent::TurnCompleted { thread_id, .. } => {
+            if app.screens.workspace.composer.on_screen.contains(thread_id) {
+                sources::load_context_used(app, *thread_id);
+            }
+        }
+        ArchcarEvent::SessionStarted { thread_id, session_id, kind, .. } if !kind.is_shell() => {
+            controls::session_started(app, *thread_id, *session_id);
+        }
+        ArchcarEvent::SessionReady { thread_id, session_id } => {
+            controls::session_started(app, *thread_id, *session_id);
+        }
+        _ => {}
+    }
+}
+
+/// Events may have been missed: read again what is on show.
+pub fn on_resync(app: &mut AppState) {
+    sources::load_skills(app);
+    sources::load_agents(app);
+    for thread_id in app.screens.workspace.composer.on_screen.clone() {
+        sources::load_context_used(app, thread_id);
+    }
+}
+
+/// The chat of the pane with focus.
+fn focused_chat(app: &AppState) -> Option<i64> {
+    let workspace = app.nav.workspace()?;
+    let facts = app.inventory.workspace(workspace)?;
+    let lists = &app.screens.workspace.chats;
+    chats::selected(app, lists.get(&facts.id)?, facts.id).map(|chat| chat.id.0)
+}
+
+#[must_use]
+pub fn can_run(app: &AppState, command: CommandId) -> bool {
+    let Some(thread_id) = focused_chat(app) else {
+        return false;
+    };
+    match command {
+        CommandId::FocusComposer | CommandId::TogglePlanMode => true,
+        CommandId::SendImmediately => model::can_send(app, thread_id),
+        _ => false,
+    }
+}
+
+pub fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
+    let Some(thread_id) = focused_chat(app) else {
+        return;
+    };
+    match command {
+        CommandId::FocusComposer => tx.focus(keys::input(thread_id), true),
+        CommandId::TogglePlanMode => update(app, Msg::TogglePlan { thread_id }),
+        CommandId::SendImmediately => {
+            let delivery = Delivery::Now;
+            update(app, Msg::Send { thread_id, delivery });
+        }
+        _ => {}
+    }
+}

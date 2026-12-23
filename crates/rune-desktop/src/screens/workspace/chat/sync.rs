@@ -80,6 +80,13 @@ impl Sync {
     pub const fn in_flight(&self) -> bool {
         self.in_flight
     }
+
+    /// Nothing is being read and nothing is waiting to be: what the chat
+    /// holds is as current as the app knows how to make it.
+    #[must_use]
+    pub const fn settled(&self) -> bool {
+        !self.in_flight && self.want.is_none()
+    }
 }
 
 #[cfg(test)]

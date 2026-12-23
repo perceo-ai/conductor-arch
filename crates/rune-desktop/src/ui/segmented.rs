@@ -15,6 +15,7 @@ pub struct Segments {
     selected: Option<usize>,
     tabs: bool,
     icon_only: bool,
+    fit: bool,
 }
 
 impl Segments {
@@ -29,6 +30,7 @@ impl Segments {
             selected: None,
             tabs: false,
             icon_only: false,
+            fit: false,
         }
     }
 
@@ -62,6 +64,14 @@ impl Segments {
         self
     }
 
+    /// Make every segment as wide as the longest label needs, so a long
+    /// word is not cut short. A tab strip always does.
+    #[must_use]
+    pub const fn fit(mut self) -> Self {
+        self.fit = true;
+        self
+    }
+
     #[must_use]
     pub const fn selected(mut self, index: usize) -> Self {
         self.selected = Some(index);
@@ -92,6 +102,8 @@ impl Segments {
         });
         if self.tabs {
             control.as_tabs().fit().build(&ui.kit)
+        } else if self.fit {
+            control.fit().build(&ui.kit)
         } else {
             control.build(&ui.kit)
         }

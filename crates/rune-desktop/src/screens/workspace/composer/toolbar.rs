@@ -1,0 +1,185 @@
+//! The row under the input: how the chat runs on the left, where it stands
+//! and the main button on the right.
+
+use rune::{El, row};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant};
+
+use super::keys;
+use super::model::{self, Target};
+use super::send::Delivery;
+use super::update::{Msg, update};
+use crate::domain::chat::{Approval, Effort};
+use crate::domain::models;
+use crate::state::AppState;
+use crate::strings::composer as copy;
+use crate::theme::{space, typography};
+use crate::ui::{self, SelectLook, StatusTone, Ui, icons};
+
+pub fn view(app: &AppState, ui: &mut Ui, target: &Target) -> El {
+    let thread_id = target.thread_id;
+    let chat = app.screens.workspace.chat.chat(thread_id);
+    // The controls wrap onto a second line in a narrow pane, so the main
+    // button is never pushed out of it.
+    let bar = row()
+        .grow(1.0)
+        .shrink()
+        .min_w(0.0)
+        .flex_wrap()
+        .items_center()
+        .gap(space::SM)
+        .child(model_select(app, ui, target))
+        .child(effort_select(app, ui, target))
+        .child(toggle(ui, target, keys::FAST, copy::FAST, copy::FAST_HELP, target.fast, |thread_id| {
+            Msg::ToggleFast { thread_id }
+        }))
+        .child(toggle(
+            ui,
+            target,
+            keys::PLAN,
+            copy::PLAN,
+            copy::PLAN_HELP,
+            chat.is_some_and(|chat| chat.plan.planning),
+            |thread_id| Msg::TogglePlan { thread_id },
+        ));
+    let bar = if model::can_ask_first(target.agent) {
+        bar.child(toggle(
+            ui,
+            target,
+            keys::ASK,
+            copy::ASK,
+            copy::ASK_HELP,
+            chat.is_some_and(|chat| chat.approval == Approval::Ask),
+            |thread_id| Msg::ToggleAsk { thread_id },
+        ))
+    } else {
+        bar
+    };
+    let used = app.screens.workspace.composer.chat(thread_id);
+    let used = used.and_then(|state| state.context_used.value().copied().flatten());
+    let bar = match used {
+        Some(percent) => bar.child(
+            ui::label(&copy::context_used(percent), typography::CAPTION, ui.theme.text.label)
+                .label(copy::context_used_label(percent))
+                .help(copy::CONTEXT_HELP)
+                .key(keys::control(thread_id, keys::CONTEXT)),
+        ),
+        None => bar,
+    };
+    let bar = if chat.is_some_and(|chat| !chat.interactions.is_empty()) {
+        bar.child(
+            ui::status_pill(ui, StatusTone::Warning, copy::WAITING)
+                .key(keys::control(thread_id, keys::WAITING)),
+        )
+    } else {
+        bar
+    };
+    let bar = row().w_full().items_center().gap(space::SM).child(bar);
+    let bar = if model::can_stop(app, thread_id) {
+        bar.child(stop(ui, thread_id))
+    } else {
+        bar
+    };
+    bar.child(send(app, ui, thread_id))
+}
+
+/// A mode that is on or off. Its name says what it is; being pressed says
+/// that it is on.
+fn toggle(
+    ui: &Ui,
+    target: &Target,
+    control: &str,
+    label: &str,
+    help: &str,
+    on: bool,
+    msg: fn(i64) -> Msg,
+) -> El {
+    let thread_id = target.thread_id;
+    Button::new(label)
+        .variant(ButtonVariant::Ghost)
+        .pressed(on)
+        .help(help)
+        .on_press(move |app: &mut AppState| update(app, msg(thread_id)))
+        .build(&ui.kit)
+        .key(keys::control(thread_id, control))
+}
+
+fn model_select(app: &AppState, ui: &mut Ui, target: &Target) -> El {
+    let thread_id = target.thread_id;
+    let options = model::model_options(app, target);
+    let current = options
+        .iter()
+        .position(|option| option.agent == target.agent && option.model == target.model);
+    let labels: Vec<(String, String)> = options
+        .iter()
+        .enumerate()
+        .map(|(index, option)| {
+            let label = match &option.model_name {
+                Some(model) => copy::agent_model(&option.agent_name, model),
+                None => option.agent_name.clone(),
+            };
+            (index.to_string(), label)
+        })
+        .collect();
+    // A model this build has no name for is still the chat's model.
+    let unlisted = target.model.as_deref().map_or_else(
+        || target.agent.display_name().to_owned(),
+        |model| {
+            let name = models::label(target.agent.as_str(), model);
+            copy::agent_model(target.agent.display_name(), &name)
+        },
+    );
+    let target = target.clone();
+    ui::Select::new(&keys::control(thread_id, keys::MODEL), copy::AGENT_AND_MODEL)
+        .choices(labels.iter().map(|(id, label)| (id.as_str(), label.as_str())))
+        .current(current.map(|index| index.to_string()).as_deref())
+        .placeholder(&unlisted)
+        .look(SelectLook::Compact)
+        .build(app, ui, move |app, id| {
+            let options = model::model_options(app, &target);
+            let Some(option) = id.parse::<usize>().ok().and_then(|index| options.get(index)) else {
+                return;
+            };
+            let (agent, model) = (option.agent, option.model.clone());
+            update(app, Msg::SetModel { thread_id, agent, model });
+        })
+}
+
+fn effort_select(app: &AppState, ui: &mut Ui, target: &Target) -> El {
+    let thread_id = target.thread_id;
+    ui::Select::new(&keys::control(thread_id, keys::EFFORT), copy::EFFORT)
+        .choices(Effort::ALL.map(|effort| (effort.wire(), copy::effort(effort))))
+        .current(Some(target.effort.wire()))
+        .look(SelectLook::Compact)
+        .build(app, ui, move |app, id| {
+            if let Some(effort) = Effort::from_wire(id) {
+                update(app, Msg::SetEffort { thread_id, effort });
+            }
+        })
+}
+
+/// Stop the turn. On show only while one runs, beside Send, so a turn can
+/// be stopped with a message half typed.
+fn stop(ui: &Ui, thread_id: i64) -> El {
+    IconButton::new(&icons::SQUARE)
+        .variant(IconButtonVariant::Neutral)
+        .label(copy::STOP)
+        .help(copy::STOP)
+        .on_press(move |app: &mut AppState| update(app, Msg::Stop { thread_id }))
+        .build(&ui.kit)
+        .key(keys::control(thread_id, keys::STOP))
+}
+
+/// Send what is typed, the way Return does.
+fn send(app: &AppState, ui: &Ui, thread_id: i64) -> El {
+    IconButton::new(&icons::ARROW_UP)
+        .variant(IconButtonVariant::Contrast)
+        .label(copy::SEND)
+        .help(copy::SEND)
+        .disabled(!model::can_send(app, thread_id))
+        .on_press(move |app: &mut AppState| {
+            let delivery = Delivery::Queue;
+            update(app, Msg::Send { thread_id, delivery });
+        })
+        .build(&ui.kit)
+        .key(keys::control(thread_id, keys::SEND))
+}

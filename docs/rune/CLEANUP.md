@@ -449,17 +449,87 @@ Row numbers here may collide with rows other packages add in parallel; renumber 
 | 60 | Message roles, thread statuses and approval modes are bare strings (`"user"`, `"closed"`, `"default"`, `"bypassPermissions"`). | `ChatMessageRecord`, `ArchcarChatThread`, `ArchcarChatSnapshot` | Enums in the protocol. | Open (core). Rune: each is named once, in `chat/pull.rs` and `domain/chat/thread.rs`. |
 | 61 | Chat events carry ids only, so every token of a streaming answer costs a whole re-read of the chat. | `SessionMessagesUpdated` | Send the changed rows, or a cursor to read from. | Open (daemon). Rune: `chat/sync.rs` holds reads to one at a time, 250 ms apart. |
 
+## Composer (found while building WP-11)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 62 | How full a chat's context is rides on `ArchcarMessage`, which only `get_session_messages` returns: a client that draws from the snapshot and projection has to read every message again for one number. | `ArchcarMessage.context_usage`; `desktop/src/pages/chat/Composer.tsx` | Put the newest figure on `ArchcarChatSnapshot` (or the live session). | Open (daemon). Rune: `composer/sources.rs` reads it when a chat comes on screen and when a turn ends, not on every change. |
+| 63 | Model, effort and fast mode can only be set on a live session (`set_session_*`), so a choice made before the first message has nowhere to go. Electron kept it in the component and never sent it. | `protocol.rs`; `Composer.tsx:186-210` | Let the chat thread take them (`SetChatModel { thread_id }`), as it already takes plan and approval mode. | Open (daemon). Rune: `composer/controls.rs` keeps the choice as owed and sends it when a session starts. |
+| 64 | Whether an agent can be told to ask before each tool is not in the agent registry; Electron tested `provider === "claude"`. | `AgentProviderSummary`; `desktop/src/pages/chat/approvalMode.ts` | A capability on the registry row. | Open (core). Rune: one function, `composer::model::can_ask_first`. |
+| 65 | A pasted attachment's kind is a bare string (`"image"`, `"file"`), and both saves answer `chat_paste_saved`. | `SaveChatAttachment` in `protocol.rs` | An enum for the kind. | Open (core). Rune: `composer/paste.rs` has the enum and names each word once. |
+| 66 | A sent message keeps its files as `{name}` markers in the visible text, which the timeline turns back into chips by guessing the path from the name. | `visible_input`; `desktop/src/lib/fileChip.ts` | Send attachments as fields beside the text (see 59). | Open (daemon). Rune: the composer keeps typed chips until it sends and writes the two forms in `composer/document.rs`, the only place. |
+| 67 | The effort words (`low`, `medium`, `high`) are free strings on the wire and a list compiled into each client. | `SetSessionEffort`, `ArchcarChatThread.effort_mode` | An enum in the protocol, or per-model choices from the registry. | Open (core). Rune: `domain::chat::Effort`. |
+
+## Chat tabs (found while building WP-12)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 68 | Listing a workspace's chats returns terminals and closed chats too, so every client filters the list itself. Electron wrote the filter three times. | `list_chat_threads` | The daemon lists what a chat pane shows, or takes a filter. | Open (core). Rune: filtered once, in `screens/workspace/chats.rs`, by `ThreadFacts::is_chat`. |
+| 69 | Nothing is announced when a chat is opened, closed or reopened. A chat closed from the CLI stays on screen until the next read. | daemon events | `chat_thread_opened`, `chat_thread_closed`. | Open (core). Rune: the list is read again on session events, on every inventory read and when the window comes back. |
+| 70 | The placeholder title of a new chat is a string each client sends and then recognises by comparing text. | `create_chat_thread { title }` | The title is optional; an unnamed chat has none. | Open (core). Rune: one constant, `strings::chat_tabs::NEW_CHAT`, compared in `domain::chat::tab::own_title`. |
+| 71 | A message sent with attached context carries it as a text prefix the agent reads, and `{label}` markers in the visible text. | `domain/chat/context.rs` (was `lib/newChatContext.ts`) | A typed attachment list on the send request, so the CLI can attach the same things. | Open (core). Rune: built in one module, ready to move. |
+| 72 | Closing a chat leaves its agent session running with no way to see it short of reopening the chat. | `close_chat_thread` | Decide: stop the session, or keep it and say so. | Open (owner). Rune: asks first when the agent is working, and says it keeps going. |
+
+## Busy state, sound and notifications (WP-14)
+
+Not numbered, so parallel packages do not collide on the next number.
+
+- **Notification wording lived three times** (`desktop/src/lib/eventNotifications.ts`,
+  `crates/core/src/notifications.rs`, iOS). Rune does not add a fourth: it
+  calls core's `event_notification_in` with what it knows about the chat, so
+  a banner and a push read alike. Open: delete the TypeScript copy with the
+  Electron app (WP-30).
+- **"Thread 42" as a title.** Core still falls back to the chat's number when
+  it knows neither workspace nor title. Rune never lets it: with nothing
+  known it files the notification under the product's name. Open (core): the
+  same fallback for pushes.
+- **A chat's workspace cannot be asked for.** `turn_completed` and
+  `session_error` carry a chat id only, and no request maps a chat to its
+  workspace. Rune learns it from `session_started` and from open panes, then
+  reads that workspace's chat list for the title and model. Open (daemon):
+  put `workspace` and the chat title on the events that notify.
+- **An ask from an Archductor names its hidden workspace.**
+  `ProviderInteractionRecord.workspace` is the home workspace, and core lets
+  it win over the caller's context. Rune blanks it before building the
+  wording. Open (core): prefer the caller's context for Archductor chats.
+- **The notification id was built and dropped** by Electron's main process.
+  Rune posts with it, so a repeat replaces the banner, and carries the chat
+  id as user info (`os::alerts::CHAT_KEY`) for whoever adds click-through.
+- **No switch for system notifications in the app.** Unchanged and flagged:
+  the operating system's own setting is the only one. Rune notifications are
+  silent, because the app has its own sound for a finished chat; Electron's
+  played the system sound as well.
+- **Do-not-disturb was GNOME-only, by shelling out to `gsettings`.** Rune asks
+  `rune-notify`: Windows and Linux answer, macOS answers only once the person
+  has let the app read their focus status. Not knowing plays the sound.
+- **Chime volume `0.6` was written in two places.** One constant,
+  `os::alerts::CHIME_VOLUME`.
+- **Only chats the app has opened are kept current**, so a turn ending in a
+  workspace nobody opened would have been silent. `workspace::alerts` reads
+  such a chat once (one row) when the daemon says a turn ended in it. Open
+  (daemon): say on `turn_completed` whether subagents are still running, and
+  the read goes away.
+
+## Appearance settings (WP-25)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 62 | The accent is one choice kept in two keys: `accent_color` (a preset's name, or a hex color) and `colors.accent`. Which one wins was decided by scanning the file's text, and a custom accent only drew in Electron when both were written. | `[customization.view]`; `desktop/src/store/appearance.ts` (`hasSavedAccent`, `resolveAccentColor`) | One key holding `preset:<name>` or a color, read as an enum in core. | Rune: read once into one choice (`screens/settings/appearance/draft.rs`), written to both keys so Electron and the CLI agree. Core still open. |
+| 63 | Appearance defaults were written a second time in TypeScript, only so the form had something to show, with a comment that they "must not drift" from the stylesheet. Hover and border defaults were `rgba()` strings the form's own validation refused. | `DEFAULT_APPEARANCE` in `desktop/src/store/appearance.ts` | Show the token in force. | Rune: an empty field shows the theme's current value as its placeholder (`ColorKey::current`). |
+| 64 | A change on the Appearance page was only drawn after Save, and a font size outside 9 to 32 or a scrollback outside 100 to 100,000 was saved as typed and clamped silently when read. | `desktop/src/pages/settings/AppearanceSettings.tsx` | Preview; refuse with a message. | Rune: the app is drawn in the draft while Settings is open, Discard or leaving puts the saved look back, and an out-of-range number or a bad color is refused on its row. |
+| 65 | `colors = { .. }` written as an inline table switched the whole color form off. | `hasInlineColorsTable` in `desktop/src/store/appearance.ts` | A real TOML editor. | Rune: `settings::SettingsSource` edits it in place. |
+
 ## Chat rows and cards (found while building WP-10)
 
 | # | Problem | Where | Proposed fix | Status |
 | --- | --- | --- | --- | --- |
-| 62 | A card's verb, target and kind of body are recovered from its title: the first word is a tool name if it is capitalised or has an underscore, `TodoWrite` by name is a to-do list, a 200-line shell reader decides whether a command only reads. | `desktop/src/lib/chatFormat.ts`; §5 above | The projection sends `{ verb, target, body_kind }` (and `todos` as rows). | Open (daemon). Rune: one adapter, `domain/chat/card/`, a file per heuristic with tests; views take `Card` and `Body`. Deleting a heuristic is deleting a file. |
-| 63 | Two regexes found `{file.ext}` markers and disagreed about which names count; markers inside code were turned into chips too, because the replacement ran over rendered HTML. | `desktop/src/lib/markdown.ts:74-94`, `fileChip.ts` | Messages carry attachment references as fields. | Open (daemon). Rune: one scanner (`card/marker.rs`); markers in code stay as typed. |
-| 64 | ANSI output in cards used the library's fixed sixteen colours, so it did not match the terminal or the theme. | `desktop/src/lib/ansi.ts` | Use the theme's terminal palette. | Fixed in Rune: `ui::ansi::palette`. The terminal dock still builds the same palette itself (`terminal/console_view.rs`); it should call this one. |
-| 65 | Expander buttons were a bare `+`/`−` with a title of "Show details": a screen reader heard the same name for every card, and no expanded state. Status was a colour and a spinner. Image alt was "{media type} the agent read". Diff signs were CSS content, absent from copy and from the accessibility tree. | `TimelineItem.tsx`, `ChatImages.tsx`, `Diff.tsx` | Name the control by the card, state the standing in words. | Fixed in Rune: the expander is named by the card's title and carries expanded/collapsed; "Running"/"Failed" are text with a status role; images say which image of which card; `+`/`-` are text. |
-| 66 | A card's open state lived in the mounted component, so scrolling a card out of the virtual window closed it again. | `TimelineItem.tsx:113-120` | Keep it in the chat's state. | Fixed in Rune: `chat/cards.rs`, by row id. |
-| 67 | `error_card` drew a wrench: it had no icon of its own. | `TimelineItem.tsx:83-94` | Give it one. | Fixed in Rune (alert circle). |
-| 68 | Rune's accessibility audit reports the kit's own read-only markdown task box as "interactive check-box is not focusable". | rune-kit `markdown/render/blocks.rs` (`task_item_body`) at the pinned rev | Upstream: a read-only check box should not count as interactive, or should be focusable. | Open (Rune). The chat's markdown test runs the audit without the two task lines and asserts the boxes cannot be pressed. |
-| 69 | rune-kit `Markdown` makes each document its own selection group, so a drag cannot cross from one message into the next unless the caller clears the flag on the returned element. | rune-kit `markdown.rs` | Upstream: an option to join the enclosing group. | Worked around in `chat/rows/prose.rs` (`.selection_group(false)` on the document). Tables inside a message are still their own selection. |
-| 70 | The diff card is a fenced `diff` block, not the diff view WP-15 built: `ui::diff::DiffPaneView` owns its scrolling and needs a pane in app state per diff, which does not fit a row in a virtual list. | `chat/rows/body.rs` (`patch`) | Give `ui::diff` a flat, non-scrolling form for embedding, then call it from `patch`. | Open (Rune app). One function to change. |
+| 73 | A card's verb, target and kind of body are recovered from its title: the first word is a tool name if it is capitalised or has an underscore, `TodoWrite` by name is a to-do list, a 200-line shell reader decides whether a command only reads. | `desktop/src/lib/chatFormat.ts`; §5 above | The projection sends `{ verb, target, body_kind }` (and `todos` as rows). | Open (daemon). Rune: one adapter, `domain/chat/card/`, a file per heuristic with tests; views take `Card` and `Body`. Deleting a heuristic is deleting a file. |
+| 74 | Two regexes found `{file.ext}` markers and disagreed about which names count; markers inside code were turned into chips too, because the replacement ran over rendered HTML. | `desktop/src/lib/markdown.ts:74-94`, `fileChip.ts` | Messages carry attachment references as fields. | Open (daemon). Rune: one scanner (`card/marker.rs`); markers in code stay as typed. |
+| 75 | ANSI output in cards used the library's fixed sixteen colours, so it did not match the terminal or the theme. | `desktop/src/lib/ansi.ts` | Use the theme's terminal palette. | Fixed in Rune: `ui::ansi::palette`. The terminal dock still builds the same palette itself (`terminal/console_view.rs`); it should call this one. |
+| 76 | Expander buttons were a bare `+`/`−` with a title of "Show details": a screen reader heard the same name for every card, and no expanded state. Status was a colour and a spinner. Image alt was "{media type} the agent read". Diff signs were CSS content, absent from copy and from the accessibility tree. | `TimelineItem.tsx`, `ChatImages.tsx`, `Diff.tsx` | Name the control by the card, state the standing in words. | Fixed in Rune: the expander is named by the card's title and carries expanded/collapsed; "Running"/"Failed" are text with a status role; images say which image of which card; `+`/`-` are text. |
+| 77 | A card's open state lived in the mounted component, so scrolling a card out of the virtual window closed it again. | `TimelineItem.tsx:113-120` | Keep it in the chat's state. | Fixed in Rune: `chat/cards.rs`, by row id. |
+| 78 | `error_card` drew a wrench: it had no icon of its own. | `TimelineItem.tsx:83-94` | Give it one. | Fixed in Rune (alert circle). |
+| 79 | Rune's accessibility audit reports the kit's own read-only markdown task box as "interactive check-box is not focusable". | rune-kit `markdown/render/blocks.rs` (`task_item_body`) at the pinned rev | Upstream: a read-only check box should not count as interactive, or should be focusable. | Open (Rune). The chat's markdown test runs the audit without the two task lines and asserts the boxes cannot be pressed. |
+| 80 | rune-kit `Markdown` makes each document its own selection group, so a drag cannot cross from one message into the next unless the caller clears the flag on the returned element. | rune-kit `markdown.rs` | Upstream: an option to join the enclosing group. | Worked around in `chat/rows/prose.rs` (`.selection_group(false)` on the document). Tables inside a message are still their own selection. |
+| 81 | The diff card is a fenced `diff` block, not the diff view WP-15 built: `ui::diff::DiffPaneView` owns its scrolling and needs a pane in app state per diff, which does not fit a row in a virtual list. | `chat/rows/body.rs` (`patch`) | Give `ui::diff` a flat, non-scrolling form for embedding, then call it from `patch`. | Open (Rune app). One function to change. |
 

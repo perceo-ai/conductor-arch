@@ -122,6 +122,16 @@ writing the layout yourself. One rule ties it to the route:
   follows the focus without adding history, so Back never just hops panes.
 - Closing the last pane replaces the route with the dashboard.
 
+**Chats.** Which chat a pane is on is `prefs.view(&daemon_id).last_chats`,
+read with `chats::selected`. Everything that changes it goes through
+`screens::workspace::chat_tabs::Msg`: `New { workspace, agent }` opens a chat
+(pass `agent: Some(key)` to pick the agent, as the composer does when a person
+picks a model of another agent), `Select`, `Close`. What a person attached on
+a new chat's first screen leaves with the next message: the sender calls
+`chat_tabs::context::take(app, chat)`, puts `domain::chat::context::preamble`
+in front of what the agent gets and `markers` after what the reader sees, and
+calls `restore` if the send fails.
+
 Panes are restored once per machine, on the first *current* inventory read
 (`Screen::on_inventory`), never from cached lists: a workspace that no longer
 exists is dropped, and anything that tries to open a workspace before then is
@@ -228,6 +238,7 @@ one of these wired the way a screen wires it; copy from there.
 | App icon | `ui::icons::NAME` (Lucide outlines; add a glyph there, never inline SVG) |
 | File or folder icon | `ui::file_icon(path)`, `ui::folder_icon(path, open)` (Material icon theme, `assets/file-icons/`) |
 | Workspace git state | `ui::git_glyph` |
+| Is this chat on screen, being looked at, finished unseen | `screens::workspace::alerts::{on_screen, viewing, mark, workspace_finished}` |
 
 | Where a workspace stands | `domain::Stage::of(facts)`: the one classifier. `ui::stage_dot`, `ui::stage_color`; the words are `strings::workspaces::stage` |
 | Lines added and removed | `ui::diff_stat(ui, additions, deletions)` |
@@ -414,6 +425,7 @@ for `std::process`, `rune::open_path` or `tx.open_url` themselves.
 | Folder picker | `os::window::pick_folder(tx, title, start_in, \|app, choice\| ..)` |
 | Run `git` or `gh` | `os::run(app, \|host\| github::list_repositories(host), \|app, result\| ..)`. The work runs off the UI thread. |
 | Write to the log | `app.os.log.write(Category::Open, "..")`, in `<state>/logs/rune-desktop.log` |
+| Notify, or play the finished-chat sound | `app.os.alerts.notify(&app.os.log, notice)`, `.chime(..)`, `.disturb()`. Decide *whether* with `domain::alerts` first. Tests read `app.os.alerts.calls()`. |
 | Which platform | `app.os.platform`, never `cfg!` in a view |
 
 Rules:
@@ -450,7 +462,8 @@ Sentence case; Title Case only for product names; one word per thing
   is saved by this computer's daemon, in `[customization.view]`, and shared
   with every surface. Another machine never brings its own look: when one is
   selected, `daemon::inventory::read_view` still asks the local daemon
-  (`LOOK_OWNER`), and settings that write the look must do the same. `settings::Appearance` is the typed form: `ModePreference`,
+  (`LOOK_OWNER`), and settings that write the look do the same, through
+  `daemon::inventory::ask_look_owner`. `settings::Appearance` is the typed form: `ModePreference`,
   `AccentChoice`, `Density`, `ColorOverrides` keyed by `ColorKey`, `Fonts`.
   Read `app.appearance`; change it by saving settings through the daemon and
   sending `Msg::Refresh`, which reads it back (the daemon has no

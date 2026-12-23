@@ -42,12 +42,10 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     screens::settings::machines::overlays(app, &mut ui);
     crate::screens::dialogs::view(app, &mut ui);
     screens::host_setup::gate(app, &mut ui);
-    ui::overlay::host(app, &mut ui);
     hints::view(app, &mut ui);
     palette::view(app, &mut ui);
     shortcuts::view(app, &mut ui);
     confirm::view(app, &mut ui);
-    ui::overlay::host(app, &mut ui);
     commands::attach(rune_kit::root(frame, ui.overlays)).on_window_focus(
         |app: &mut AppState, focused: bool, _: &mut Tx| os::window::focus_changed(app, focused),
     )

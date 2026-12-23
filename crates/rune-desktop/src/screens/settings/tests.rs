@@ -3,6 +3,7 @@
 //! and the things a person does. Repository behavior is in
 //! `tests/repository.rs`.
 
+mod appearance;
 mod fake;
 mod repository;
 
@@ -68,6 +69,7 @@ fn the_section_list_is_navigation_with_one_current_item() {
 fn every_control_is_named_after_its_row() {
     for (section, target) in [
         (Section::General, None),
+        (Section::Appearance, None),
         (Section::Repository, Some(conductor(Layer::Shared))),
     ] {
         let mut harness = settings(true, &Files::default());

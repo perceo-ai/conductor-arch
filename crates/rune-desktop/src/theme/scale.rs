@@ -44,6 +44,12 @@ pub mod size {
     pub const CONTROL: f32 = 30.0;
     /// An icon-only button.
     pub const ICON_BUTTON: f32 = 24.0;
+    /// The tallest a composer's queue grows before it scrolls.
+    pub const COMPOSER_QUEUE_MAX: f32 = 200.0;
+    /// The tallest a mention menu grows before it scrolls.
+    pub const MENTION_MENU_MAX: f32 = 220.0;
+    /// How wide a mention menu is.
+    pub const MENTION_MENU: f32 = 420.0;
     /// A glyph inside a row or button.
     pub const ICON: f32 = 14.0;
     /// A small status glyph.
@@ -105,6 +111,11 @@ pub mod size {
     pub const LOADER_GRID: (usize, usize) = (4, 14);
     /// The band naming each file in a diff.
     pub const DIFF_FILE_HEADER: f32 = 34.0;
+    /// The strip of chat tabs across the top of the chat panel.
+    pub const CHAT_TAB_BAR: f32 = 34.0;
+    /// The narrowest and widest a chat tab is drawn.
+    pub const CHAT_TAB_MIN: f32 = 96.0;
+    pub const CHAT_TAB_MAX: f32 = 220.0;
     /// The bar across the top of a workspace pane.
     pub const PANE_BAR: f32 = 38.0;
     /// How many times wider than its neighbour the workspace pane with focus
@@ -174,6 +185,10 @@ pub mod size {
     pub const SETTINGS_PAGE: f32 = 760.0;
     /// The field, select or recorder at the end of a settings row.
     pub const SETTINGS_CONTROL: f32 = 260.0;
+    /// The same, for a value a few characters long: a number, a hex color.
+    pub const SETTINGS_CONTROL_SHORT: f32 = 120.0;
+    /// The square that shows one color beside its name or its value.
+    pub const COLOR_CHIP: f32 = 18.0;
 }
 
 /// How long things wait, in seconds. These are reading and resting times,

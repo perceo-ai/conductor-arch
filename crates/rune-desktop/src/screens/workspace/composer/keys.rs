@@ -1,0 +1,70 @@
+//! Element keys for a composer. Focus moves and the mention menu find
+//! their targets by these, so views and `update` take them from here.
+
+/// The whole composer of a chat.
+#[must_use]
+pub fn region(thread_id: i64) -> String {
+    format!("composer-{thread_id}")
+}
+
+/// The text input.
+#[must_use]
+pub fn input(thread_id: i64) -> String {
+    format!("composer-input-{thread_id}")
+}
+
+/// The box around the input and its toolbar, which the mention menu hangs
+/// from.
+#[must_use]
+pub fn frame(thread_id: i64) -> String {
+    format!("composer-box-{thread_id}")
+}
+
+/// The mention menu.
+#[must_use]
+pub fn menu(thread_id: i64) -> String {
+    format!("composer-menu-{thread_id}")
+}
+
+/// One row of the mention menu.
+#[must_use]
+pub fn menu_row(thread_id: i64, row: usize) -> String {
+    format!("composer-menu-{thread_id}-row-{row}")
+}
+
+/// One queued message.
+#[must_use]
+pub fn queued(queue_id: i64) -> String {
+    format!("composer-queued-{queue_id}")
+}
+
+/// A button on one queued message. `action` is a word from this module.
+#[must_use]
+pub fn queued_action(queue_id: i64, action: &str) -> String {
+    format!("composer-queued-{queue_id}-{action}")
+}
+
+pub const MOVE_UP: &str = "up";
+pub const MOVE_DOWN: &str = "down";
+pub const SEND_NOW: &str = "now";
+pub const REMOVE: &str = "remove";
+
+/// A control in the toolbar. `control` is a word from this module.
+#[must_use]
+pub fn control(thread_id: i64, control: &str) -> String {
+    format!("composer-{control}-{thread_id}")
+}
+
+pub const MODEL: &str = "model";
+pub const EFFORT: &str = "effort";
+pub const FAST: &str = "fast";
+pub const PLAN: &str = "plan";
+pub const ASK: &str = "ask";
+pub const SEND: &str = "send";
+pub const STOP: &str = "stop";
+pub const CONTEXT: &str = "context";
+pub const WAITING: &str = "waiting";
+pub const BANNER: &str = "banner";
+pub const RESTART: &str = "restart";
+pub const DISMISS: &str = "dismiss";
+pub const QUEUE: &str = "queue";
