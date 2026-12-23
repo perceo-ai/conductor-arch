@@ -69,6 +69,7 @@ pub mod prefs {
 }
 
 // Window chrome and operating-system copy (WP-28) lives in `strings/`.
+pub mod host_setup;
 pub mod os;
 pub mod window;
 
