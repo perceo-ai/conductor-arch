@@ -342,19 +342,19 @@ pub(super) fn rows_of(harness: &Harness, repository: &str) -> Vec<String> {
 }
 
 /// What the sidebar asked the daemon to change, leaving out the reads.
-///
-/// Every screen reads on its own when the app starts (the inventory, the
-/// background tasks, setup readiness), and each package that lands adds
-/// more. Reads are the requests named `List…` and `Get…`, so they are left
-/// out by that name instead of by a list that goes stale.
 pub(super) fn changes(harness: &Harness) -> Vec<ArchcarRequest> {
     harness
         .daemon
         .requests()
         .into_iter()
         .filter(|request| {
-            let name = format!("{request:?}");
-            !(name.starts_with("List") || name.starts_with("Get"))
+            !matches!(
+                request,
+                ArchcarRequest::ListRepositories
+                    | ArchcarRequest::ListWorkspaces
+                    | ArchcarRequest::ListArchductors {}
+                    | ArchcarRequest::GetSettingsSource { .. }
+            )
         })
         .collect()
 }
