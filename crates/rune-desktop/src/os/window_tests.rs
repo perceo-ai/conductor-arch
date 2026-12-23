@@ -11,7 +11,7 @@ use crate::settings::PrefsStore;
 use crate::state::Route;
 use crate::strings;
 use crate::testing::{Harness, fixtures};
-use crate::theme::size;
+use crate::theme::{radius, size};
 use crate::ui::overlay;
 use crate::ui::toast::Toast;
 use crate::update::{Msg, flush_prefs, save_prefs};
@@ -55,6 +55,44 @@ fn the_window_opens_at_the_size_the_old_app_did_and_holds_together_at_its_smalle
         );
     }
     app.assert_accessible();
+}
+
+#[test]
+fn the_main_pane_is_a_plain_rectangle_that_fills_what_the_sidebar_leaves() {
+    let (width, height) = size::WINDOW_DEFAULT;
+    let mut app = Harness::new();
+    // macOS draws no buttons of ours in the pane's top corner.
+    app.change(|state| state.os.platform = Platform::MacOs);
+    app.settle();
+    let sidebar = app.state().shell.sidebar.width();
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+
+    let [left, top, wide, tall] = app.rect("main-pane").expect("the main pane");
+    assert!(
+        near(left, sidebar) && near(top, 0.0),
+        "it starts at the sidebar and the top of the window: {left} {top}"
+    );
+    assert!(
+        near(left + wide, width) && near(top + tall, height),
+        "and runs to the window's far edges: {wide} {tall}"
+    );
+
+    // Its corners are square: the outermost pixel of one is the pane's own
+    // colour, as it is a corner's radius further in. A rounded card leaves
+    // the window's background showing there.
+    let corner = app.pixel(width - 1.0, 1.0);
+    let inside = app.pixel(width - radius::LG, radius::LG);
+    assert_eq!(corner, inside, "the top corner is not rounded off");
+
+    // Folding the sidebar gives the pane the whole window.
+    app.dispatch(Msg::ToggleSidebar);
+    app.advance(1.0);
+    let [left, top, wide, tall] = app.rect("main-pane").expect("the main pane");
+    assert!(
+        near(left, 0.0) && near(top, 0.0) && near(wide, width) && near(tall, height),
+        "edge to edge: {left} {top} {wide} {tall}"
+    );
+    assert!(app.snapshot("main-pane-flat").exists());
 }
 
 #[test]

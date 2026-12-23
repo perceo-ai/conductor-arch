@@ -60,9 +60,9 @@ pub mod size {
     /// The glyph in an empty state.
     pub const ICON_LARGE: f32 = 28.0;
     /// Where the macOS window buttons sit, from the window's top left.
-    pub const TRAFFIC_LIGHTS: (f32, f32) = (16.0, 25.0);
-    /// Gap between the window edge and the panels inside it.
-    pub const FRAME_INSET: f32 = 8.0;
+    /// Level with the middle of the toolbar, which starts at the window's
+    /// top edge.
+    pub const TRAFFIC_LIGHTS: (f32, f32) = (16.0, 17.0);
     /// The live-activity dot.
     pub const DOT: f32 = 6.0;
     /// A project avatar.
