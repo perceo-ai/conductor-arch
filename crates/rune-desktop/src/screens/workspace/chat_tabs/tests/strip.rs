@@ -1,0 +1,374 @@
+//! The strip: tabs, their marks, opening, closing, reopening and forking.
+
+use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
+use rune::{Key, Mods};
+
+use super::super::fork::action_key;
+use super::super::{Msg, closed_menu, strip, update};
+use super::{NEXT, TALKED, WORKSPACE, open, open_in, sent, set_working, shown, tab, thread};
+use crate::commands::CommandId;
+use crate::domain::ChatId;
+use crate::screens::workspace::file_tab;
+use crate::strings::chat_tabs as copy;
+use crate::testing::{Harness, fixtures};
+
+fn three() -> Vec<archductor_core::archcar::protocol::ArchcarChatThread> {
+    vec![
+        thread(TALKED, "Retry queue"),
+        thread(8, "Flaky sync test"),
+        thread(9, "New chat"),
+    ]
+}
+
+#[test]
+fn one_chat_is_one_selected_tab_in_a_tab_list() {
+    for dark in [true, false] {
+        let builder = Harness::builder();
+        let builder = if dark { builder } else { builder.light() };
+        let (mut harness, _) = open_in(builder, vec![thread(TALKED, "Retry queue")]);
+        let tree = harness.dump_tree("chat-tabs-one");
+        let list = tree.find("chat-tabs-1").expect("the tab list");
+        assert_eq!(list.role, "tab-list");
+        assert_eq!(list.name.as_deref(), Some(copy::TABS_LABEL));
+        let only = tree.find(&tab(TALKED)).expect("the chat's tab");
+        assert_eq!(only.role, "tab");
+        assert_eq!(only.name.as_deref(), Some("Retry queue"));
+        assert!(only.has_state("selected"), "{:?}", only.states);
+        assert_eq!(tree.find("chat-tab-close-7").unwrap().role, "button");
+        harness.assert_accessible();
+        let theme = if dark { "dark" } else { "light" };
+        assert!(harness.snapshot(&format!("chat-tabs-one-{theme}")).exists());
+    }
+}
+
+#[test]
+fn terminals_and_closed_chats_have_no_tab_and_an_unnamed_chat_has_one_name() {
+    let mut threads = three();
+    threads.push(archductor_core::archcar::protocol::ArchcarChatThread {
+        provider: "shell".to_owned(),
+        ..thread(10, "zsh")
+    });
+    threads.push(archductor_core::archcar::protocol::ArchcarChatThread {
+        status: "closed".to_owned(),
+        ..thread(11, "Old idea")
+    });
+    let (harness, _) = open(threads);
+    assert!(harness.has(&tab(8)) && !harness.has(&tab(10)) && !harness.has(&tab(11)));
+    let tree = harness.tree();
+    assert_eq!(tree.find(&tab(9)).unwrap().name.as_deref(), Some(copy::NEW_CHAT));
+}
+
+#[test]
+fn more_tabs_than_fit_scroll_and_keep_the_buttons_on_screen() {
+    let threads = (0..14)
+        .map(|n| thread(TALKED + n, &format!("Investigate the stalled queue, part {}", n + 1)))
+        .collect();
+    let (mut harness, _) = open_in(Harness::builder().size(900.0, 620.0), threads);
+    let last = TALKED + 13;
+    let inside = |harness: &Harness, key: &str| {
+        let [x, _, width, _] = harness.rect(key).unwrap();
+        let [strip_x, _, strip_width, _] = harness.rect("chat-tabs-scroll-1").unwrap();
+        x >= strip_x - 0.5 && x + width <= strip_x + strip_width + 0.5
+    };
+    assert!(!inside(&harness, &tab(last)), "the last tab starts out of view");
+    // The two buttons stay on screen however many tabs there are.
+    for key in ["chat-new-1", "closed-chats-1-button"] {
+        let [x, _, width, _] = harness.rect(key).unwrap();
+        let [strip_x, _, strip_width, _] = harness.rect("chat-strip-1").unwrap();
+        assert!(x >= strip_x && x + width <= strip_x + strip_width + 0.5, "{key}");
+    }
+    // Showing a chat brings its tab into view.
+    harness.change(|state| {
+        update(
+            state,
+            Msg::Select {
+                workspace: WORKSPACE,
+                chat: ChatId(last),
+            },
+        );
+    });
+    assert_eq!(shown(&harness), Some(last));
+    assert!(inside(&harness, &tab(last)), "{:?}", harness.rect(&tab(last)));
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-tabs-overflow-dark").exists());
+}
+
+#[test]
+fn a_tabs_mark_and_queue_are_drawn_and_said() {
+    let threads = vec![
+        thread(TALKED, "Retry queue"),
+        thread(8, "Flaky sync test"),
+        thread(9, "Rename the worker"),
+        thread(10, "Draft the changelog"),
+    ];
+    for dark in [true, false] {
+        let builder = Harness::builder();
+        let builder = if dark { builder } else { builder.light() };
+        let (mut harness, _) = open_in(builder, threads.clone());
+        // Chat 10 is read once, so the app knows its agent is at work.
+        set_working(&harness, 10, 2);
+        harness.click(&tab(10));
+        harness.click(&tab(TALKED));
+        harness.change(|state| {
+            let tabs = &mut state.screens.workspace.chat_tabs;
+            tabs.asked.insert(ChatId(8));
+        });
+        harness.emit(ArchcarEvent::TurnCompleted {
+            session_id: 1,
+            thread_id: 9,
+            status: None,
+            duration_ms: None,
+        });
+        let tree = harness.dump_tree("chat-tabs-states");
+        let name = |id: i64| tree.find(&tab(id)).unwrap().name.clone().unwrap();
+        assert_eq!(name(TALKED), "Retry queue");
+        assert_eq!(name(8), "Flaky sync test, needs your answer");
+        assert_eq!(name(9), "Rename the worker, finished");
+        assert_eq!(name(10), "Draft the changelog, working, 2 queued");
+        assert!(harness.has_text("2"), "the queue count is drawn");
+        assert!(harness.has("chat-tab-mark-8") && harness.has("chat-tab-mark-9"));
+        assert!(harness.has("chat-tab-queue-10"));
+        assert!(!harness.has("chat-tab-mark-7"), "the chat on show has no mark");
+        harness.assert_accessible();
+        let theme = if dark { "dark" } else { "light" };
+        assert!(harness.snapshot(&format!("chat-tabs-states-{theme}")).exists());
+
+        // Looking at a finished chat is what clears its mark.
+        harness.click(&tab(9));
+        harness.click(&tab(TALKED));
+        let tree = harness.tree();
+        assert_eq!(tree.find(&tab(9)).unwrap().name.as_deref(), Some("Rename the worker"));
+    }
+}
+
+#[test]
+fn a_turn_that_ends_in_the_chat_on_show_leaves_no_mark() {
+    let (mut harness, _) = open(three());
+    harness.emit(ArchcarEvent::TurnCompleted {
+        session_id: 1,
+        thread_id: TALKED,
+        status: None,
+        duration_ms: None,
+    });
+    assert!(harness.state().screens.workspace.chat_tabs.finished.is_empty());
+    // Away from the window, the same turn is news.
+    harness.set_window_focused(false);
+    harness.emit(ArchcarEvent::TurnCompleted {
+        session_id: 1,
+        thread_id: TALKED,
+        status: None,
+        duration_ms: None,
+    });
+    let finished = &harness.state().screens.workspace.chat_tabs.finished;
+    assert!(finished.contains(&ChatId(TALKED)));
+}
+
+#[test]
+fn the_new_chat_button_opens_a_chat_and_shows_it() {
+    let (mut harness, chats) = open(three());
+    harness.click("chat-new-1");
+    let asked = harness.daemon.requests().into_iter().find_map(|request| match request {
+        ArchcarRequest::CreateChatThread { title, provider, .. } => Some((title, provider)),
+        _ => None,
+    });
+    // The agent of the chat on show, and the one placeholder title.
+    assert_eq!(asked, Some((copy::NEW_CHAT.to_owned(), "claude".to_owned())));
+    assert_eq!(chats.open(), [TALKED, 8, 9, NEXT]);
+    assert_eq!(shown(&harness), Some(NEXT));
+    let tree = harness.tree();
+    assert!(tree.find(&tab(NEXT)).unwrap().has_state("selected"));
+    assert!(harness.has(&format!("chat-intro-{NEXT}")), "{:?}", harness.keys());
+}
+
+#[test]
+fn the_keyboard_moves_along_the_tabs_and_shows_each() {
+    let (mut harness, _) = open(three());
+    harness.focus(&tab(TALKED));
+    harness.press(Key::Right, Mods::default());
+    assert_eq!(shown(&harness), Some(8));
+    assert_eq!(harness.focused().as_deref(), Some(tab(8).as_str()));
+    harness.press(Key::Right, Mods::default());
+    harness.press(Key::Right, Mods::default());
+    assert_eq!(shown(&harness), Some(TALKED), "the last tab wraps to the first");
+    harness.press(Key::Left, Mods::default());
+    assert_eq!(shown(&harness), Some(9));
+}
+
+#[test]
+fn closing_the_chat_on_show_moves_to_its_neighbour() {
+    let (mut harness, chats) = open(three());
+    harness.click(&tab(8));
+    harness.click("chat-tab-close-8");
+    assert_eq!(chats.open(), [TALKED, 9]);
+    assert!(!harness.has(&tab(8)));
+    assert_eq!(shown(&harness), Some(9), "the chat after it");
+    harness.click("chat-tab-close-9");
+    assert_eq!(shown(&harness), Some(TALKED), "the chat before it, when it was last");
+}
+
+#[test]
+fn closing_a_chat_that_is_not_on_show_leaves_the_one_that_is() {
+    let (mut harness, _) = open(three());
+    harness.click("chat-tab-close-9");
+    assert_eq!(shown(&harness), Some(TALKED));
+    assert!(!harness.has(&tab(9)));
+}
+
+#[test]
+fn closing_the_last_chat_opens_a_new_one() {
+    let (mut harness, chats) = open(vec![thread(TALKED, "Retry queue")]);
+    harness.click("chat-tab-close-7");
+    assert_eq!(chats.open(), [NEXT]);
+    assert_eq!(shown(&harness), Some(NEXT));
+    let made = sent(&harness, |request| {
+        matches!(request, ArchcarRequest::CreateChatThread { .. })
+    });
+    assert_eq!(made, 1, "one new chat, not one per read of the list");
+}
+
+#[test]
+fn a_workspace_with_no_chat_is_given_one() {
+    let (harness, chats) = open(Vec::new());
+    assert_eq!(chats.open(), [NEXT]);
+    assert_eq!(shown(&harness), Some(NEXT));
+}
+
+#[test]
+fn a_closed_chat_comes_back_from_the_menu_and_is_shown() {
+    let (mut harness, chats) = open(three());
+    harness.click("chat-tab-close-8");
+    let menu = closed_menu::key(WORKSPACE);
+    harness.click(&format!("{menu}-trigger"));
+    let row = format!("{menu}-8");
+    let tree = harness.dump_tree("chat-tabs-closed-menu");
+    let item = tree.find(&row).expect("the closed chat's row");
+    let name = item.name.clone().unwrap();
+    assert!(name.starts_with("Flaky sync test · Claude"), "{name}");
+    assert!(name.contains("closed"), "{name}");
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-tabs-closed-menu-dark").exists());
+
+    harness.click(&row);
+    assert_eq!(chats.open(), [TALKED, 8, 9]);
+    assert_eq!(shown(&harness), Some(8));
+    assert!(!harness.state().overlays.is_open(&menu), "the menu closed");
+    // The list is read again, so the tab is back where the daemon keeps it.
+    let order: Vec<i64> = crate::screens::workspace::chat_tabs::model::open_chats(
+        harness.state(),
+        WORKSPACE,
+    )
+    .iter()
+    .map(|chat| chat.id.0)
+    .collect();
+    assert_eq!(order, [TALKED, 8, 9]);
+}
+
+#[test]
+fn the_closed_chats_menu_says_when_there_are_none() {
+    let (mut harness, _) = open(three());
+    harness.click(&format!("{}-trigger", closed_menu::key(WORKSPACE)));
+    assert!(harness.has_text(copy::NO_CLOSED_CHATS), "{:?}", harness.texts());
+    harness.assert_accessible();
+}
+
+#[test]
+fn forking_from_a_message_lands_in_the_new_chat() {
+    let (mut harness, chats) = open(three());
+    // Two finished turns: the answers are rows 5 and 10 of the fixture.
+    let first = action_key("chat", "item-5");
+    assert!(harness.has(&first), "{:?}", harness.keys());
+    assert!(harness.has(&action_key("workspace", "item-10")));
+    let tree = harness.tree();
+    let button = tree.find(&first).unwrap();
+    assert_eq!(button.role, "button");
+    assert_eq!(button.name.as_deref(), Some(copy::FORK_CHAT_HELP));
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-fork-dark").exists());
+
+    harness.click(&first);
+    let asked = harness.daemon.requests().into_iter().find_map(|request| match request {
+        ArchcarRequest::ForkChatThread {
+            thread_id,
+            through_timeline_seq,
+            new_workspace,
+            ..
+        } => Some((thread_id, through_timeline_seq, new_workspace.is_some())),
+        _ => None,
+    });
+    assert_eq!(asked, Some((TALKED, Some(1), false)));
+    assert_eq!(chats.open(), [TALKED, 8, 9, NEXT]);
+    assert_eq!(shown(&harness), Some(NEXT));
+    let toasts = harness.state().overlays.toasts.messages().join("|");
+    assert!(toasts.contains(copy::FORKED), "{toasts}");
+}
+
+#[test]
+fn the_open_file_has_the_first_tab_and_close_closes_what_is_in_front() {
+    let (mut harness, _) = open(three());
+    let workspace = fixtures::FIRST_WORKSPACE.to_owned();
+    let path = "crates/payments/src/retry.rs".to_owned();
+    harness.change(|state| file_tab::update(state, file_tab::Msg::Open { workspace, path }));
+    let file = strip::file_tab_key(WORKSPACE);
+    let tree = harness.tree();
+    let tab_node = tree.find(&file).expect("the file's tab");
+    assert_eq!(tab_node.name.as_deref(), Some("File retry.rs"));
+    assert!(tab_node.has_state("selected"));
+    assert!(!tree.find(&tab(TALKED)).unwrap().has_state("selected"));
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-tabs-file-dark").exists());
+
+    // Choosing a chat puts the file behind it, still in its tab.
+    harness.click(&tab(8));
+    assert!(harness.has(&file));
+    assert!(harness.tree().find(&tab(8)).unwrap().has_state("selected"));
+    harness.click(&file);
+    assert!(harness.tree().find(&file).unwrap().has_state("selected"));
+
+    // Close takes the file first, and only then a chat.
+    harness.change(|state| super::super::run_command(state, CommandId::CloseChat));
+    assert!(!harness.has(&file));
+    let closed = sent(&harness, |request| {
+        matches!(request, ArchcarRequest::CloseChatThread { .. })
+    });
+    assert_eq!(closed, 0);
+    harness.change(|state| super::super::run_command(state, CommandId::CloseChat));
+    assert!(!harness.has(&tab(8)), "then the chat on show");
+}
+
+#[test]
+fn a_chat_that_cannot_be_closed_says_so_and_stays() {
+    let (mut harness, _) = open(three());
+    harness.daemon.respond(|request| match request {
+        ArchcarRequest::CloseChatThread { .. } => {
+            Some(archductor_core::archcar::protocol::ArchcarResponse::Error {
+                message: "the chat is locked".to_owned(),
+            })
+        }
+        _ => None,
+    });
+    harness.change(|state| {
+        update(
+            state,
+            Msg::Close {
+                workspace: WORKSPACE,
+                chat: ChatId(8),
+            },
+        );
+    });
+    assert!(harness.has(&tab(8)));
+    let toasts = harness.state().overlays.toasts.messages().join("|");
+    assert!(toasts.contains(copy::CLOSE_FAILED), "{toasts}");
+}
+
+#[test]
+fn closing_a_chat_whose_agent_is_working_asks_first() {
+    let (mut harness, chats) = open(three());
+    set_working(&harness, 8, 0);
+    harness.click(&tab(8));
+    harness.click("chat-tab-close-8");
+    assert_eq!(chats.open(), [TALKED, 8, 9], "nothing closes until the answer");
+    assert!(harness.has_text(copy::CLOSE_WORKING_TITLE), "{:?}", harness.texts());
+    harness.assert_accessible();
+    harness.click_role("button", copy::CLOSE_CONFIRM);
+    assert_eq!(chats.open(), [TALKED, 9]);
+}

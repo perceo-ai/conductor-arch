@@ -19,6 +19,8 @@ pub struct ThreadFacts {
     pub agent: SessionKind,
     /// Closed chats keep their history and can be reopened.
     pub open: bool,
+    /// When the chat was closed, as the daemon sent it.
+    pub closed_at: Option<String>,
 }
 
 impl ThreadFacts {
@@ -37,6 +39,7 @@ impl From<ArchcarChatThread> for ThreadFacts {
             title: thread.title,
             agent: SessionKind::new(&thread.provider),
             open: thread.status != CLOSED,
+            closed_at: thread.archived_at,
         }
     }
 }

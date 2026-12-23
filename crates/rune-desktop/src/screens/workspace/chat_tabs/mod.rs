@@ -1,0 +1,39 @@
+//! The chat tabs of a workspace (PARITY.md WP-12): the strip across the top
+//! of the chat panel, the menu that brings closed chats back, the screen a
+//! new chat opens on, and forking a chat from a message.
+//!
+//! - `model`: what a tab shows, worked out from state.
+//! - `update`: opening, choosing and closing a chat.
+//! - `closed`, `closed_menu`: the closed chats of a workspace.
+//! - `context`, `intro`: what a new chat can start with, and picking it.
+//! - `fork`: copying a chat up to a message.
+//! - `strip`, `center`: drawing the strip and what it switches between.
+//! - `hooks`: what the workspace screen's own hooks mean here.
+//! - `seams`: where this package meets ones that have not landed.
+//!
+//! Which chat a pane shows is not kept here: that is `prefs.view(daemon)
+//! .last_chats`, read through `chats::selected`. This module only changes it.
+
+mod center;
+mod closed;
+mod closed_menu;
+pub mod context;
+pub mod fork;
+mod hooks;
+mod intro;
+mod model;
+pub mod seams;
+mod state;
+mod strip;
+mod update;
+
+#[cfg(test)]
+mod tests;
+
+pub use center::view;
+pub use hooks::{
+    can_run, file_opened, on_daemon_event, on_inventory, on_listed, on_resync, on_tick,
+    run_command,
+};
+pub use state::State;
+pub use update::{Msg, update};

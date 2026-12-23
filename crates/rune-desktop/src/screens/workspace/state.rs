@@ -6,7 +6,9 @@
 
 use std::collections::BTreeMap;
 
-use super::{changes, diff_viewer, file_tab, files, panels, terminal, workbench};
+use archductor_core::session_kind::SessionKind;
+
+use super::{changes, chat_tabs, diff_viewer, file_tab, files, panels, terminal, workbench};
 use super::update::Msg;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::state::{Load, Route};
@@ -26,6 +28,8 @@ pub enum Restore {
 pub struct ChatSummary {
     pub id: ChatId,
     pub title: String,
+    /// Which agent the chat runs. An open set: never match on its name.
+    pub agent: SessionKind,
 }
 
 /// The chats of one open workspace.
@@ -67,6 +71,8 @@ pub struct State {
     pub waiting: Vec<(Msg, Route)>,
     /// Chats of the workspaces in panes, by workspace.
     pub chats: BTreeMap<WorkspaceId, Chats>,
+    /// The chat tabs: closed chats, new-chat context, tab marks (WP-12).
+    pub chat_tabs: chat_tabs::State,
     /// The top-bar menu that is open, if one is.
     pub menu: Option<PaneMenu>,
     /// The drop zone a dragged workspace is over.

@@ -6,9 +6,11 @@
 
 use archductor_core::archcar::protocol::{ArchcarChatThread, ArchcarRequest, ArchcarResponse};
 
+use super::chat_tabs;
 use super::state::{ChatSummary, Chats};
 use super::update::layout;
 use crate::daemon::DaemonError;
+use crate::domain::chat::ThreadFacts;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::expect_response;
 use crate::state::{AppState, Load};
@@ -36,6 +38,31 @@ pub fn reload(app: &mut AppState) {
     chats.retain(|workspace, _| open.contains(workspace));
     for workspace in open {
         read(app, workspace);
+    }
+}
+
+/// Read one workspace's chats again.
+pub fn refresh(app: &mut AppState, workspace: WorkspaceId) {
+    if app.screens.workspace.chats.contains_key(&workspace) {
+        read(app, workspace);
+    }
+}
+
+/// Take in a chat the daemon just opened, or reopened, ahead of the next
+/// read.
+pub fn add(app: &mut AppState, workspace: WorkspaceId, chat: ChatSummary) {
+    let Some(chats) = app.screens.workspace.chats.get_mut(&workspace) else {
+        return;
+    };
+    if chats.threads.iter().all(|thread| thread.id != chat.id) {
+        chats.threads.push(chat);
+    }
+}
+
+/// Drop a chat the daemon just closed, ahead of the next read.
+pub fn remove(app: &mut AppState, workspace: WorkspaceId, chat: ChatId) {
+    if let Some(chats) = app.screens.workspace.chats.get_mut(&workspace) {
+        chats.threads.retain(|thread| thread.id != chat);
     }
 }
 
@@ -76,15 +103,21 @@ fn loaded(
         Err(DaemonError::Superseded) => {}
         Err(error) => chats.load = Load::Failed(error.to_string()),
         Ok(threads) => {
+            // The one place the list is narrowed to what a chat pane
+            // shows: open, and run by an agent rather than a terminal.
             chats.threads = threads
                 .into_iter()
+                .map(ThreadFacts::from)
+                .filter(ThreadFacts::is_chat)
                 .map(|thread| ChatSummary {
                     id: ChatId(thread.id),
                     title: thread.title,
+                    agent: thread.agent,
                 })
                 .collect();
             chats.load = Load::Ready;
             forget_closed_chat(app, workspace);
+            chat_tabs::on_listed(app, workspace);
         }
     }
 }
