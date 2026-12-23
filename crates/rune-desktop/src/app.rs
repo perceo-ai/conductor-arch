@@ -88,13 +88,14 @@ pub fn build(launch: Launch) -> App<AppState> {
         poll: Some(|state, now, tx| sync_fonts(state, tx) | screens::on_tick(state, now, tx)),
         ..AppSpec::without_init(strings::APP_NAME, size::WINDOW_DEFAULT, shell::view)
     };
-    // Read ahead of the state, which reads them again: the keymap and the
-    // menu bar are fixed on the app before any state exists.
-    let keys = launch.prefs.clone().load().prefs.keymap;
-    let app = commands::menu::items(&keys)
+    // Read once, here: the keymap and the menu bar are fixed on the app
+    // before any state exists, and the state is handed what was read.
+    let loaded = launch.prefs.load();
+    let keys = &loaded.prefs.keymap;
+    let app = commands::menu::items(keys)
         .into_iter()
         .fold(App::new(spec), App::menu_item)
-        .keymap(commands::keymap::build(&keys))
+        .keymap(commands::keymap::build(keys))
         .modifier_keys()
         .chrome(Chrome {
             full_size_content: true,
@@ -120,7 +121,7 @@ pub fn build(launch: Launch) -> App<AppState> {
     let ui = app.handle();
     app.init(move || {
         let daemon = Daemon::new(launch.transport, ui, launch.execution);
-        let mut state = AppState::new(daemon, launch.prefs, launch.os);
+        let mut state = AppState::with_prefs(daemon, loaded, launch.os);
         update(&mut state, Msg::Refresh);
         state
     })
