@@ -9,7 +9,7 @@
 //!
 //! Electron's `desktop.log` grew without bound and took any string as a
 //! category. This one has a closed set of categories and rotates: when the
-//! file would pass [`MAX_BYTES`] it becomes `desktop.log.1`, the previous
+//! file would pass [`MAX_BYTES`] it becomes `rune-desktop.log.1`, the previous
 //! `.1` becomes `.2`, and so on up to [`KEPT_FILES`] old files.
 //!
 //! Writing never fails the caller. A log that cannot be written is dropped.

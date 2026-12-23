@@ -57,6 +57,13 @@ pub use chats::summary as chat_summary;
 pub use state::{ChatSummary, Chats, DropZone, PaneMenu, Restore, State};
 pub use update::{Msg, update};
 
+/// The key of the pane showing this workspace: what "Focus workspace"
+/// puts the keyboard in.
+#[must_use]
+pub fn pane_key(workspace: crate::domain::WorkspaceId) -> String {
+    format!("pane-{}", workspace.0)
+}
+
 pub struct Registration;
 
 impl Screen for Registration {

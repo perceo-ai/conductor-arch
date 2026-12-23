@@ -101,19 +101,19 @@ Packages WP-04, WP-06, WP-20 to WP-22. 13 rows.
 
 | ID | Part 1 row | Package | Result | Proof | Notes |
 |---|---|---|---|---|---|
-| 1.2.19 | `gh` and `git` calls from the app | WP-20 | todo | | |
-| 1.3.01 | Pages | WP-07 | todo | | |
-| 1.3.02 | Sidebar | WP-06 | todo | | |
-| 1.3.03 | Workspace row | WP-06 | todo | | |
-| 1.3.04 | Peeks | WP-06 | todo | | |
-| 1.3.05 | Client switcher | WP-06 | todo | | |
-| 1.3.10 | Command palette | WP-04 | todo | | |
-| 1.3.11 | Shortcuts | WP-04 | todo | | |
-| 1.3.13 | Dialogs | WP-20 | todo | | |
-| 1.6.01 | Dashboard | WP-21 | todo | | |
-| 1.6.02 | History | WP-21 | todo | | |
-| 1.6.03 | Attention | WP-22 | todo | | |
-| 1.6.04 | Achievements | WP-22 | todo | | |
+| 1.2.19 | `gh` and `git` calls from the app | WP-20 | pass | `src/os/github.rs::repositories_are_read_from_pages_newest_first`<br>`src/os/github.rs::work_merges_issues_and_pull_requests_by_recency`<br>`src/os/github.rs::the_avatar_comes_from_the_remote`<br>`src/os/github.rs::a_missing_or_failing_tool_is_told_apart`<br>`src/os/tests.rs::github_lists_arrive_as_a_state_change`<br>`src/screens/dialogs/tests.rs::a_picked_repository_is_cloned_into_the_chosen_folder` | The tool is scripted in these tests; a real `gh` run belongs to the manual smoke matrix |
+| 1.3.01 | Pages | WP-07 | pass | `src/shell/tests.rs::the_back_and_forward_buttons_walk_the_pages_visited`<br>`src/state/nav.rs::going_somewhere_new_drops_forward_history`<br>`src/state/nav.rs::renames_and_deletions_are_followed_through_history`<br>`src/shell/sidebar/tests.rs::clicking_a_workspace_opens_its_screen`<br>`src/shell/sidebar/tests.rs::a_deleted_workspace_leaves_the_screen_and_the_history`<br>`src/shell/palette/tests.rs::lists_workspaces_and_archductors_but_never_archived_ones` |  |
+| 1.3.02 | Sidebar | WP-06 | pass | `src/shell/sidebar/tests.rs::lists_pages_archductors_and_workspaces_by_repository`<br>`src/shell/sidebar/tests.rs::typing_in_the_filter_narrows_both_lists`<br>`src/shell/sidebar/tests.rs::folding_a_section_hides_its_rows_and_is_remembered`<br>`src/shell/sidebar/tests.rs::a_daemon_event_refreshes_the_lists`<br>`src/shell/sidebar/view/tests.rs::arrow_keys_move_through_the_rows`<br>`src/shell/sidebar/view/tests.rs::the_grip_is_named_and_the_width_stays_within_the_one_pair_of_limits`<br>`src/shell/tests.rs::the_sidebar_comes_back_as_wide_and_as_folded_as_it_was_left` | The add-repository and new-workspace buttons open their dialogs once #406 lands; that door is row 1.3.13 |
+| 1.3.03 | Workspace row | WP-06 | pass | `src/shell/sidebar/tests.rs::rows_say_what_their_glyphs_show`<br>`src/shell/sidebar/model/tests.rs::pinned_workspaces_lead_their_repository`<br>`src/shell/sidebar/model/tests.rs::rows_carry_selection_and_watch_state`<br>`src/shell/sidebar/update/tests.rs::pinning_moves_a_row_to_the_top_and_survives_a_restart`<br>`src/domain/git_state.rs::without_a_pull_request_the_state_follows_local_work`<br>`src/domain/git_state.rs::local_work_outranks_checks_and_failure_outranks_behind`<br>`src/domain/git_state.rs::a_merged_pull_request_ends_the_story_and_drops_the_counts`<br>`src/domain/git_state.rs::passing_checks_on_a_current_branch_are_ready` |  |
+| 1.3.04 | Peeks | WP-06 | changed | `src/ui/peek.rs::opens_after_the_pointer_rests_and_not_before`<br>`src/ui/peek.rs::sweeping_across_rows_opens_nothing`<br>`src/ui/peek.rs::the_pointer_can_cross_into_the_card`<br>`src/ui/peek.rs::focus_opens_at_once_and_blur_or_escape_closes`<br>`src/shell/sidebar/view/tests.rs::pictures_of_an_open_peek_card`<br>`src/shell/sidebar/machine/tests.rs::resting_on_the_switcher_says_how_the_machine_is_reached` | Workspace, repository and machine peeks are tested. A Settings row has no peek: its description is always shown under its title |
+| 1.3.05 | Client switcher | WP-06 | changed | `src/shell/sidebar/machine/tests.rs::the_switcher_lists_machines_and_switches`<br>`src/shell/sidebar/machine/tests.rs::the_switcher_leads_to_adding_and_managing_machines`<br>`src/shell/sidebar/machine/tests.rs::a_list_that_cannot_be_read_says_so`<br>`src/shell/sidebar/machine/tests.rs::an_app_started_for_one_machine_offers_no_switch` | Called "machine", not "client". Machines found on Tailscale are offered in the Add machine dialog (row 1.2.11, slice D), not in the switcher's menu |
+| 1.3.10 | Command palette | WP-04 | changed | `src/shell/palette/tests.rs::either_shortcut_opens_it_and_the_same_shortcut_closes_it`<br>`src/shell/palette/tests.rs::typing_filters_and_enter_runs_the_command`<br>`src/shell/palette/tests.rs::arrows_move_the_highlight_and_typing_puts_it_back_on_the_best_match`<br>`src/shell/palette/tests.rs::lists_workspaces_and_archductors_but_never_archived_ones`<br>`src/shell/palette/tests.rs::offers_only_what_can_run_now`<br>`src/shell/palette/tests.rs::what_was_run_is_listed_first_next_time`<br>`src/shell/palette/tests.rs::is_a_dialog_with_a_combobox_that_announces_the_active_option`<br>`src/shell/palette/tests.rs::a_file_of_the_workspace_on_screen_is_found_and_opens_in_its_file_tab`<br>`src/shell/palette/tests.rs::files_are_not_offered_away_from_a_workspace`<br>`src/shell/palette/tests.rs::every_side_panel_can_be_shown_from_the_palette_on_a_workspace`<br>`src/shell/palette/tests.rs::new_archductor_is_a_command_that_opens_its_dialog` | Archived workspaces are left out, what was run last leads, and theme and accent are changed in Settings rather than from the palette |
+| 1.3.11 | Shortcuts | WP-04 | changed | `src/commands/parity.rs::every_electron_shortcut_row_is_a_command_with_the_same_keys_or_a_reason`<br>`src/commands/parity/workspace.rs::the_keys_of_every_screen_command_reach_the_workspace_screen`<br>`src/commands/parity/workspace.rs::next_panel_walks_every_panel_and_previous_walks_back`<br>`src/commands/parity/go.rs::the_numbered_shortcuts_follow_the_sidebar_with_pins_first`<br>`src/commands/parity/go.rs::next_and_previous_workspace_wrap_and_ignore_the_filter_and_the_archive`<br>`src/commands/parity/workspace.rs::copy_link_copies_the_pull_request_or_else_the_folder`<br>`src/commands/tests.rs::a_rebound_shortcut_takes_effect_and_survives_a_restart`<br>`src/commands/tests.rs::rebinding_refuses_taken_keys_and_keys_that_type`<br>`src/commands/tests.rs::a_shortcut_typed_in_a_text_field_fires_only_if_the_command_allows_it`<br>`src/shell/tests.rs::merging_asks_first_and_only_then_asks_the_daemon`<br>`src/shell/tests.rs::holding_alt_shows_hints_and_letting_go_hides_them`<br>`src/shell/tests.rs::the_shortcut_list_names_every_command_and_its_keys` | 54 of the 57 rows keep their keys; three are dropped, rebinding refuses taken keys, archive, merge and push ask first, and "Copy link" says what it copied. See Intentional differences |
+| 1.3.13 | Dialogs | WP-20 | pass | `src/commands/parity/workspace.rs::add_repository_and_new_workspace_open_their_dialogs`<br>`src/screens/dialogs/tests.rs::enter_adds_the_folder_and_reads_the_inventory_again`<br>`src/screens/dialogs/tests.rs::a_branch_workspace_sends_what_was_typed`<br>`src/screens/dialogs/tests.rs::rename_sends_the_new_name_and_closes`<br>`src/screens/dialogs/tests.rs::archive_and_delete_ask_first`<br>`src/screens/dialogs/tests.rs::a_background_task_sends_the_task_and_the_choices`<br>`src/screens/settings/machines/tests.rs::adding_a_machine_verifies_it_before_saving_then_switches_to_it`<br>`src/screens/host_setup/skills/tests.rs::changing_the_selection_replans_and_apply_sends_exactly_that_selection`<br>`src/screens/archductor/tests/dialogs.rs::creates_one_watching_a_workspace_and_a_chat`<br>`src/screens/archductor/tests/dialogs.rs::changes_what_it_watches`<br>`src/ui/overlay/tests.rs::a_destructive_confirmation_starts_on_cancel`<br>`src/shell/sidebar/handoff/tests.rs::duplicating_asks_for_a_name_and_starts_from_a_copy_name`<br>`src/shell/tests.rs::a_question_with_a_text_field_sends_nothing_when_escaped_or_cancelled` | Nothing in the app could open the repository, workspace and background-task dialogs until #406. The native folder picker needs a manual check |
+| 1.6.01 | Dashboard | WP-21 | changed | `src/screens/dashboard/tests.rs::the_board_puts_each_workspace_in_the_column_for_its_stage`<br>`src/screens/dashboard/tests.rs::badges_say_what_is_live_and_what_is_left`<br>`src/screens/dashboard/tests.rs::a_repository_tab_narrows_the_board_and_offers_a_new_workspace`<br>`src/screens/dashboard/tests.rs::a_card_opens_its_workspace_by_pointer_and_by_keyboard`<br>`src/screens/dashboard/tests.rs::workspace_actions_are_reachable_without_a_right_click`<br>`src/screens/dashboard/tests.rs::a_card_offers_everything_its_sidebar_row_does`<br>`src/screens/dashboard/tests.rs::an_empty_daemon_offers_the_way_to_start`<br>`src/screens/dashboard/tests.rs::columns_are_named_regions_and_cards_are_single_buttons`<br>`src/screens/dashboard/tasks/tests.rs::the_strip_lists_everything_under_way_and_the_last_three_finished`<br>`src/screens/dashboard/tasks/tests.rs::the_strip_follows_announcements_and_rereads_while_a_task_is_under_way`<br>`src/screens/dashboard/tasks/tests.rs::cancelling_a_task_asks_first_and_keeps_it_when_told_to` | The strip follows the daemon's announcements and re-reads while a task runs; cancel asks first; the card menu also has a button |
+| 1.6.02 | History | WP-21 | changed | `src/screens/history/tests.rs::the_filter_narrows_the_list`<br>`src/screens/history/tests.rs::rows_run_from_most_urgent_to_archived_and_newest_first_within_a_stage`<br>`src/screens/history/tests.rs::a_row_opens_its_workspace_by_pointer_and_by_keyboard`<br>`src/screens/history/tests.rs::restoring_is_one_press_and_the_row_leaves_the_archived_list`<br>`src/screens/history/tests.rs::a_refused_restore_says_why`<br>`src/screens/history/tests.rs::deleting_from_the_row_menu_asks_first` | Restore is a button on the row as well as a menu item |
+| 1.6.03 | Attention | WP-22 | pass | `src/screens/attention/tests.rs::tiers_are_headed_groups_named_in_words`<br>`src/screens/attention/tests.rs::a_row_opens_its_workspace_and_remembers_its_chat`<br>`src/screens/attention/tests.rs::a_row_with_nowhere_to_go_says_why_and_cannot_be_pressed`<br>`src/screens/attention/tests.rs::a_burst_of_events_costs_one_read_after_the_window`<br>`src/screens/attention/tests.rs::an_open_page_polls_and_a_closed_one_does_not`<br>`src/screens/attention/tests.rs::refresh_reads_now_and_answers_the_pending_window`<br>`src/screens/attention/tests.rs::a_failed_refresh_keeps_the_list_under_a_banner` | The "as of" line is drawn from the same clock tick; no test waits 30 s of real time for it |
+| 1.6.04 | Achievements | WP-22 | pass | `src/screens/achievements/tests.rs::the_tree_has_a_heading_per_category_and_says_each_tier_in_words`<br>`src/screens/achievements/tests.rs::what_counts_opens_and_says_so`<br>`src/screens/achievements/tests.rs::hiding_locked_cards_keeps_the_earned_ones`<br>`src/screens/achievements/tests.rs::names_not_met_yet_are_never_spelled_out`<br>`src/screens/achievements/tests.rs::reopening_inside_a_minute_reads_nothing_and_rescan_always_reads`<br>`src/screens/achievements/tests.rs::a_failed_rescan_keeps_the_summary_under_a_banner` |  |
 
 ## Slice D: settings and hosts
 
@@ -178,7 +178,27 @@ covers the appendix lists and [`CLEANUP.md`](CLEANUP.md).
 | B | WP-07, WP-08, WP-15 to WP-19; A4 | pass | Each cleanup item that changed behaviour is a `changed` row in [workspace-view.md](checklist/workspace-view.md), with the test that covers it |
 | C | WP-04, WP-06, WP-20 to WP-22; A2 | todo | |
 | D | WP-24 to WP-27; A5 | pass | 51 items checked against the code: 41 fixed, 10 left with a reason each (daemon changes, owner decisions). The table is in the [slice notes](parity-checklist/settings-hosts.md) |
-| E | WP-01 to WP-03, WP-05, WP-28 to WP-30; A1; `CLEANUP.md` | todo | |
+| E | WP-01 to WP-03, WP-05, WP-28 to WP-30; A1; `CLEANUP.md` | todo | Read item by item against the code for WP-01, WP-02, WP-03, WP-05, WP-28, A1 section 7 and the Rune-app items of `CLEANUP.md`. Most are fixed and have a test. What is left is in [Slice E cleanup leftovers](#slice-e-cleanup-leftovers). WP-29 waits for the updater to merge |
+
+### Slice E cleanup leftovers
+
+Items from the slice E lists that are not fully fixed in the app. Items that
+need a change in `crates/core` or the daemon are follow-ups in `CLEANUP.md`
+and are not repeated here.
+
+| List item | What is left | Where |
+|---|---|---|
+| WP-01 5, A1 7d, `CLEANUP.md` Window and OS 32: the login-shell `PATH` lookup written twice | Still twice in the binary: the app's own copy for editors and tools, and core's for the daemon | `src/os/system.rs` (`login_shell_path`), `crates/core/src/service.rs` |
+| WP-01 8, A1 7d: the pinned-machine refusal written once | The name is fixed: this computer is "This computer" everywhere. Still two wordings for why a pinned app cannot switch machines | `src/strings/connection.rs`, `src/strings/host_readiness.rs` |
+| WP-02 1: one menu, one select, one dialog | The pane menu uses Rune's menu with its own open state; the changes scope picker is a marked stand-in on Rune's select; four dialogs are built on Rune's dialog directly | `src/screens/workspace/pane.rs`, `src/screens/workspace/changes/scope_picker.rs`, `src/shell/confirm.rs`, `src/shell/shortcuts.rs`, `src/shell/palette/view.rs`, `src/screens/host_setup/readiness/gate.rs` |
+| WP-02 2: one avatar | No shared avatar: the picker draws its own two-letter tile, and the sidebar's monogram is computed but never drawn | `src/screens/dialogs/picker.rs`, `src/domain/text.rs` |
+| WP-02 6: a context menu closes when its anchor moves | It stays open while the page scrolls (tested), but nothing closes it when its anchor moves away | `src/ui/menu.rs` |
+| WP-28 7, A1 7c, `CLEANUP.md` Window and OS 36: errors that say what to do | An editor that is not installed says what to do. An editor that fails to start, and a file manager action that fails, still end with the system's raw reason and no next step | `src/strings/os.rs` (`editor_not_started`, `not_opened`) |
+| A1 7a: durations and limits in one module | All are named constants, none a bare number, but they sit in five modules | `src/daemon/limits.rs`, `src/os/system.rs`, `src/os/log.rs`, `src/os/github.rs`, `src/settings/store.rs` |
+| A1 7b: the pairing code's payload | Typed and versioned, but declared in the app, not shared from core | `src/screens/host_setup/pairing/code.rs` |
+| A1 7c: full stops | Sentence case is enforced by a test; full stops are not uniform across error sentences | `src/strings/connection.rs`, `src/strings/os.rs` |
+| A1 7e: a notification leads to its chat | The chat's id is attached to the notification, but nothing handles a click on it | `src/os/alerts.rs` |
+| A1 7e: links work from the keyboard | Not checked in this crate; links go through Rune's own handling | `src/screens/workspace/chat/rows/prose.rs` |
 
 ## Sweeps
 
@@ -186,9 +206,9 @@ These cut across every screen. The lead (slice E) owns them.
 
 | Sweep | Result | Proof | Notes |
 |---|---|---|---|
-| Keyboard only: every action reachable, focus always visible | todo | | |
-| Accessibility tree: a role and a label on every interactive element, on every screen | todo | | |
-| Screen readers: VoiceOver, NVDA and Orca on the main flows | todo | | |
+| Keyboard only: every action reachable, focus always visible | pass | `src/shell/sweep_tests.rs::the_dashboard_works_from_the_keyboard_alone`<br>`src/shell/sweep_tests.rs::attention_works_from_the_keyboard_alone`<br>`src/shell/sweep_tests.rs::history_works_from_the_keyboard_alone`<br>`src/shell/sweep_tests.rs::settings_works_from_the_keyboard_alone`<br>`src/shell/sweep_tests.rs::achievements_works_from_the_keyboard_alone`<br>`src/shell/sweep_tests.rs::a_workspace_works_from_the_keyboard_alone`<br>`src/shell/sweep_tests.rs::an_archductor_works_from_the_keyboard_alone`<br>`src/shell/sweep_tests.rs::the_arrow_keys_walk_the_whole_sidebar_and_press_no_button` | On each of the seven pages, Tab reaches every control or the arrow-key group that holds it, and after every press exactly one element on screen has the keyboard. Covers each page as it first opens; dialogs, menus and prompts are covered by their own slices' tests. Found and fixed on the way: arrowing down the sidebar opened each repository's menu |
+| Accessibility tree: a role and a label on every interactive element, on every screen | pass | `src/shell/sweep_tests.rs::the_dashboard_works_from_the_keyboard_alone`<br>`src/shell/sweep_tests.rs::attention_works_from_the_keyboard_alone`<br>`src/shell/sweep_tests.rs::history_works_from_the_keyboard_alone`<br>`src/shell/sweep_tests.rs::settings_works_from_the_keyboard_alone`<br>`src/shell/sweep_tests.rs::achievements_works_from_the_keyboard_alone`<br>`src/shell/sweep_tests.rs::a_workspace_works_from_the_keyboard_alone`<br>`src/shell/sweep_tests.rs::an_archductor_works_from_the_keyboard_alone` | The same walks fail on any control that has no role or no name. Each page as it first opens |
+| Screen readers: VoiceOver, NVDA and Orca on the main flows | todo | [M-A4](#m-a4-a-screen-reader-reads-the-chat) | Needs a person and the signed dev build |
 | Performance: a long chat, in the real binary | todo | `src/screens/workspace/chat/tests/bench.rs::ten_thousand_rows_scroll_without_laying_out_the_rows_off_screen` | Headless: the list is virtual and 10,000 rows cost no more per frame than 1,000. The real-window measurement waits for the dev build |
 | Performance: a large inventory, in the real binary | fail | `src/shell/inventory_bench_tests.rs::a_scroll_step_grows_no_faster_than_the_inventory`<br>[Large inventory](#large-inventory) | The sidebar, Dashboard and History draw every workspace; cost grows in step with the inventory. Needs an issue and a real-window measurement |
 | Manual smoke: macOS | todo | | |
@@ -198,7 +218,7 @@ These cut across every screen. The lead (slice E) owns them.
 | CLI parity: every user-visible flow with a CLI equivalent, outside settings and hosts | todo | [CLI parity findings](#cli-parity-findings) | Read through and three copies fixed; the open rows there need issues and an owner decision before this is done |
 | CLI parity: settings and hosts (slice D) | pass | `src/daemon/machines/tests.rs::the_cli_and_the_app_agree_on_the_selection_after_the_app_switches`<br>`src/screens/settings/repository/table.rs::every_value_a_row_writes_is_one_the_cli_and_the_daemon_read` | Flow by flow in the [slice notes](parity-checklist/settings-hosts.md) |
 | Docs: `docs/manual-testing-checklist.md`, `progress.md` and `CLAUDE.md` describe the Rune app | todo | | |
-| Old names gone: `lc-` prefixes, "GTK parity" comments, `CommandCenter`, `WorkspaceTabs` | todo | | |
+| Old names gone: `lc-` prefixes, "GTK parity" comments, `CommandCenter`, `WorkspaceTabs` | pass | `tests/quality/old_names.rs::no_name_from_the_old_apps_is_left` | One comment cited an Electron stylesheet name; reworded. The check reads every source file, comments included |
 | Side-by-side dev build: "Archductor Rune Dev" with its own bundle id and app-data folder, the same daemon, and no auto-update to or from the production channel; a CI workflow or script produces a signed macOS build | todo | | Starts only when every row above is done and every lane is green |
 | Owner dogfooding: the coordinator installs the dev build next to the Electron app; every gap the owner reports is fixed or has an issue | todo | | |
 | Switch-over: `desktop/` moved to `archive/desktop/`, out of active CI and release jobs; v1.0.0 release changes | todo | | A draft pull request only, until the owner gives an explicit go-ahead |
@@ -287,6 +307,54 @@ says who spoke; a card's expander says its title and state; an agent prompt
 is announced when it appears; find announces the match count. The tree-level
 facts are asserted by the slice A tests. Result: not run.
 
+### M-E1: The window appears ready and holds its smallest size
+
+Steps: start the signed build. Expect no blank or wrongly colored first
+frame: the window shows in the look this computer last used. Drag it as
+small as it goes; it stops at the minimum and nothing overlaps. macOS,
+Windows, Linux X11, Linux Wayland. The sizes and the first frame's look are
+asserted headless by row 1.2.01's tests. Result: not run.
+
+### M-E2: A hidden window keeps up
+
+Steps: start a long turn, minimize the window (and, on macOS, cover it
+fully with another app) for ten minutes, bring it back. Expect the chat to
+be current at once, with no burst of catching up and no stale "working"
+state. Row 1.2.03's test covers a window that is not in front; a system
+that slows a hidden window's timers can only be seen for real. macOS,
+Windows, Linux. Result: not run.
+
+### M-E3: Closing and quitting on each system
+
+Steps: close the last window. macOS: the app stays in the Dock and a click
+on its icon opens a window again. Windows and Linux: the app quits. Then
+quit with a turn running: the daemon and the turn carry on, and the app
+shows the turn when started again. Row 1.2.04's test covers what quitting
+saves. Result: not run.
+
+### M-E4: A cold start with no daemon running
+
+Steps: stop the Archductor service and any `archcar` process, start the
+signed build. Expect the app to start the daemon by itself and show the
+inventory with no error. Start the Electron app beside it: both show the
+same workspaces from the one daemon. Row 1.2.06's tests cover the start
+through core. Result: not run.
+
+### M-E5: Another machine over SSH, end to end
+
+Steps: add a machine by SSH in Settings, switch to it, open a workspace,
+send a message, switch back to this computer. Then try a host that refuses
+the key: the error says what to do. Rows 1.2.07 to 1.2.10 cover the
+decisions with a fake daemon; a real `ssh` is only run here. Result: not
+run.
+
+### M-E6: A large inventory in the real window
+
+Steps: the dev build against a daemon with 200 or more workspaces. Scroll
+the sidebar, the Dashboard and History end to end and read the frame times
+in the log. Headless numbers are in [Large inventory](#large-inventory).
+Result: not run.
+
 ## Intentional differences
 
 Everything marked `changed` above, in one list for the owner to agree to.
@@ -331,6 +399,16 @@ Everything marked `changed` above, in one list for the owner to agree to.
 | 1.6.05 | A watched chat's state has its own vocabulary shown by color alone; the create dialog picks agent and model | The workspace stages' words with a dot beside the word; the dialog offers the agent only, the model is picked in the composer | One vocabulary; one place to pick a model | |
 | 1.8.05 | No font is shipped; system font stacks | Mona Sans and Commit Mono are shipped and are the defaults; a chosen font still wins | Same look on every computer. Open: PARITY.md 3.5 decision 9 recommends system fonts | |
 | 1.8.01 | Theme and the rest of the look come from whichever daemon is connected | Always from this computer | PARITY.md 3.5: connecting to a server should not change how the app looks | |
+| 1.3.05 | The switcher's menu lists unsaved Tailscale machines to connect to | They are offered in the Add machine dialog, one step further | One place finds and adds a machine; the switcher only switches | |
+| 1.3.10 | The palette lists archived workspaces, has no recents, and offers "Switch theme" and "Cycle accent" | Archived workspaces are left out, what was run last leads, theme and accent are changed in Settings | Opening an archived workspace was undone by the next refresh (PARITY.md WP-04 cleanup); appearance has one home | |
+| 1.6.02 | Restore only through the row's right-click menu | A Restore button on the row as well | A right-click-only action cannot be found or reached by keyboard | |
+| 1.3.11 | `toggle-theme` (mod+alt+T), `show-uncommitted` (mod+alt+C) and a second, keyless `goto-settings` row | Dropped | The first changed a value nothing read, the second did what "Show changes" does, the third was a duplicate | |
+| 1.3.11 | Rebinding takes any text, ignores what it cannot read and lets a new chord take another command's keys | Rebinding refuses taken keys and keys that would type, and says why | A silent steal leaves a command with no keys and no notice | |
+| 1.3.11 | Archive, merge and push shortcuts act at once | Each asks first | Owner rule: destructive and outward-facing actions confirm | |
+| 1.3.11 | "Copy link" copies silently | A toast says whether the pull request link or the folder was copied | The command copies one of two things | |
+| 1.3.11 | "Filter workspaces" focuses the sidebar container | It puts the caret in the filter field | That is what the command is named for | |
+| 1.3.04 | A Settings row hides its description in a hover card behind a help icon | The description is always shown under the row's title | Hover-only help adds a tab stop per row and hides what the setting does | |
+| 1.6.01 | The task strip is polled every 5 s; cancel acts on one click; card actions only by right-click | The strip follows the daemon's announcements; cancel asks first; a "more" button opens the card menu | PARITY.md WP-21 cleanup: no unconfirmed cancel, no right-click-only actions | |
 | 1.2.12 | A separate light page, nothing focusable, no Escape | A themed window with a close button and Escape | It holds a secret and must be easy to close | |
 | 1.3.14 | A scrim that does not hold focus | A modal that keeps focus until the machine is ready | Keys must not reach the app behind it | |
 | 1.7.01 | Model only; a free-text chord per shortcut, a taken one stolen silently | Agent then model; keys are recorded, a taken chord is refused | No silent loss of a shortcut | |
@@ -347,6 +425,8 @@ Every `fail` row and every bug the sweep found that is not fixed yet.
 | ID | Issue | Summary |
 |---|---|---|
 | 1.4.15 | Not filed | Pressing a file chip inside the composer opens the file, but no test presses one: the harness cannot press a chip inside an input. Needs a harness addition or a manual check |
+| 1.4.02 | [#433](https://github.com/perceo-ai/conductor-arch/issues/433) | Switching workspace with a file's diff on show trips a debug assertion in Rune's paint cache; the test is ignored |
+| 1.5.03 | [#433](https://github.com/perceo-ai/conductor-arch/issues/433) | Pressing Add comment with a bad line number while the diff shows trips the same assertion; the test is ignored |
 | 1.4.09 | Not filed (CLEANUP.md #81) | The diff card in a chat is a fenced `diff` block: no per-file or per-hunk folding and no word-level marks, which Electron's card had |
 | 1.4.14 | Not filed (CLEANUP.md #78) | A find match inside a closed card or nested row outlines the top-level row but does not open it. Electron did the same |
 | 1.2.14 | Not filed (CLEANUP.md, busy state) | No switch for system notifications in the app. Same as Electron |

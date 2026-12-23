@@ -27,6 +27,11 @@ pub fn key(repository: &str) -> String {
     format!("repository-{repository}")
 }
 
+/// The key of the "New workspace" button on a repository's heading.
+pub fn new_workspace_key(repository: &str) -> String {
+    format!("{}-new-workspace", key(repository))
+}
+
 pub fn section(
     app: &AppState,
     ui: &mut Ui,

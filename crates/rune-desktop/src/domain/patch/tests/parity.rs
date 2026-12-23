@@ -68,3 +68,57 @@ fn only_a_changed_pair_of_lines_carries_word_changes() {
         "an unchanged line has none"
     );
 }
+
+/// Some tools strip trailing white space, which turns git's one-space empty
+/// context line into a bare empty line.
+const BARE_EMPTY_LINE: &str = "\
+diff --git a/src/limit.rs b/src/limit.rs
+--- a/src/limit.rs
++++ b/src/limit.rs
+@@ -3,5 +3,5 @@ pub fn limit() -> u32 {
+     let base = 4;
+
+-    base * 2
++    base * 3
+ }
+";
+
+/// Electron ended the hunk at a bare empty line and dropped the change
+/// after it. Here the line is an empty line of context and the hunk goes on.
+#[test]
+fn a_bare_empty_line_is_context_and_does_not_end_the_hunk() {
+    let patch = Patch::parse(BARE_EMPTY_LINE);
+    assert!(
+        patch.notes.is_empty(),
+        "no line was set aside: {:?}",
+        patch.notes
+    );
+    let [file] = patch.files.as_slice() else {
+        panic!("one file, got {}", patch.files.len());
+    };
+    let [hunk] = file.hunks.as_slice() else {
+        panic!("one hunk, got {}", file.hunks.len());
+    };
+    let kinds: Vec<LineKind> = hunk.lines.iter().map(|line| line.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            LineKind::Context,
+            LineKind::Context,
+            LineKind::Removed,
+            LineKind::Added,
+            LineKind::Context,
+        ]
+    );
+    let empty = &hunk.lines[1];
+    assert_eq!(
+        (empty.old, empty.new, empty.text.as_str()),
+        (Some(4), Some(4), "")
+    );
+    assert_eq!((file.additions(), file.deletions()), (1, 1));
+    assert_eq!(
+        hunk.lines[4].new,
+        Some(6),
+        "numbering carries on past the empty line"
+    );
+}

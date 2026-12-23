@@ -14,8 +14,7 @@ pub const TITLE: &str = "Machines";
 pub const DETAIL: &str = "Work on this computer, or on another machine that runs Archductor.";
 /// Under "This computer", where a saved machine shows its address.
 pub const LOCAL_DETAIL: &str = "Where this app is running";
-/// This computer, in the middle of a sentence: a fragment, so it starts
-/// small.
+/// This computer, in the middle of a sentence.
 #[must_use]
 pub const fn here() -> &'static str {
     "this computer"
@@ -40,9 +39,9 @@ pub const FORGET_ACTIVE_DETAIL: &str = "You're using it now, so Archductor goes 
 pub const ADD_TITLE: &str = "Add a machine";
 pub const ADD_DETAIL: &str = "Connect to another computer that runs Archductor.";
 pub const ADDRESS: &str = "Address";
-pub const ADDRESS_PLACEHOLDER: &str = "devbox:7420 or ssh://devbox";
+pub const ADDRESS_PLACEHOLDER: &str = "Such as devbox or ssh://devbox";
 pub const TOKEN: &str = "Access token";
-pub const TOKEN_PLACEHOLDER: &str = "From Settings on that machine";
+pub const TOKEN_PLACEHOLDER: &str = "From the settings on that machine";
 pub const NAME: &str = "Name (optional)";
 pub const NAME_PLACEHOLDER: &str = "Devbox";
 pub const ADD_CONFIRM: &str = "Add and switch";
@@ -60,7 +59,7 @@ pub const COPY_HERE: &str = "Copy to this computer";
 pub const MOVE_CONFIRM: &str = "Move";
 pub const STOP_AND_MOVE: &str = "Stop and move";
 pub const CLONE_AND_CONTINUE: &str = "Clone and continue";
-pub const CLONE_PLACEHOLDER: &str = "~/code";
+pub const CLONE_PLACEHOLDER: &str = "Such as ~/code";
 pub const TRY_AGAIN: &str = "Try again";
 pub const HIDE: &str = "Hide";
 pub const DONE: &str = "Done";

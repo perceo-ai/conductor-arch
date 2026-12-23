@@ -4,7 +4,7 @@
 //! [`view`] draws it.
 
 //! [`update`] is what its menus do, and [`handoff`] lists the doors into
-//! parts of the app that are not rebuilt yet.
+//! the dialogs, machines and panes that other modules own.
 
 mod ask;
 pub mod handoff;

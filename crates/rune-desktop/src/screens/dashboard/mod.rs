@@ -3,7 +3,6 @@
 
 mod card;
 mod model;
-mod seams;
 mod state;
 mod tasks;
 mod update;
