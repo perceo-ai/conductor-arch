@@ -65,7 +65,7 @@ pub(super) fn loaded(app: &mut AppState, result: Result<Vec<Record>, DaemonError
         // An answer from the machine the app has left.
         Err(DaemonError::Superseded) => return,
         Err(error) => {
-            not_loaded(app, error);
+            not_loaded(app, &error);
             return;
         }
     };
@@ -117,7 +117,7 @@ pub(super) fn loaded(app: &mut AppState, result: Result<Vec<Record>, DaemonError
 
 /// The saved presets could not be read. The built-ins still work, so this
 /// is worth a word only when waiting will not fix it.
-fn not_loaded(app: &mut AppState, error: DaemonError) {
+fn not_loaded(app: &mut AppState, error: &DaemonError) {
     let workbench = &mut app.screens.workspace.workbench;
     workbench.catalog = Catalog::Unread;
     if error.is_outage() {
@@ -129,7 +129,7 @@ fn not_loaded(app: &mut AppState, error: DaemonError) {
     }
     // A refusal, or an answer this build cannot read: said once, not on
     // every visit. The next visit still tries again.
-    if workbench.told.as_ref() == Some(&error) {
+    if workbench.told.as_ref() == Some(error) {
         return;
     }
     workbench.told = Some(error.clone());
