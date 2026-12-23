@@ -1,0 +1,490 @@
+//! Rows and cards: every kind and state drawn, named, opened and copied.
+
+use archductor_core::archcar::protocol::{
+    ArchcarProjectionImage, ArchcarProjectionItem, ArchcarRequest, ArchcarResponse,
+};
+use archductor_core::session_state::AgentSessionState;
+use base64::Engine;
+use rune::{Key, Mods, Tx};
+
+use super::{THREAD, keys, open_in};
+use crate::state::AppState;
+use crate::strings::chat as copy;
+use crate::strings::chat_cards as card_copy;
+use crate::testing::chat::{FakeChat, item};
+use crate::testing::{FakeDaemon, Harness, HarnessBuilder, fixtures};
+
+/// A window tall enough to show a whole fixture at once.
+const TALL: (f32, f32) = (1100.0, 1500.0);
+
+const MARKDOWN: &str = include_str!("markdown_fixture.md");
+
+const DIFF: &str = "\
+diff --git a/crates/payments/src/retry.rs b/crates/payments/src/retry.rs
+--- a/crates/payments/src/retry.rs
++++ b/crates/payments/src/retry.rs
+@@ -12,7 +12,8 @@ impl RetryQueue {
+     pub fn start(&mut self) {
+-        self.next_fire = Instant::now() + self.interval;
++        let saved = self.store.next_fire();
++        self.next_fire = saved.unwrap_or_else(|| Instant::now() + self.interval);
+         self.timer.arm(self.next_fire);
+     }
+";
+
+const OUTPUT: &str = "\
+\u{1b}[1m\u{1b}[32m   Compiling\u{1b}[0m payments v0.4.1
+\u{1b}[1m\u{1b}[32m    Finished\u{1b}[0m test profile in 4.31s
+running 3 tests
+test retry::keeps_next_fire ... \u{1b}[32mok\u{1b}[0m
+test retry::drains_on_timer ... \u{1b}[32mok\u{1b}[0m
+test retry::survives_deploy ... \u{1b}[31mFAILED\u{1b}[0m";
+
+const TODOS: &str = "[x] Find where the timer is rebuilt\n[~] Persist the next fire time\n[ ] Add a test for a deploy";
+
+const WATCH: &str = "[Archductor watch] 2 changes\n- payments-retry · chat \"Retry queue\" (#12) is waiting for input\n- docs-site · chat (#4) finished";
+
+fn chat() -> FakeChat {
+    FakeChat::new(fixtures::FIRST_WORKSPACE, THREAD)
+}
+
+fn builder(light: bool) -> HarnessBuilder {
+    let builder = Harness::builder().size(TALL.0, TALL.1);
+    if light { builder.light() } else { builder }
+}
+
+/// A card: `class`, `title`, `body`, and how it stands.
+fn card(chat: &FakeChat, class: &str, title: &str, body: &str, status: &str) -> String {
+    let id = format!("item-{}", chat.len() + 1);
+    chat.push_item(ArchcarProjectionItem {
+        title: title.to_owned(),
+        status: status.to_owned(),
+        ..item(&id, class, body)
+    });
+    id
+}
+
+/// A row under `parent`.
+fn nested(chat: &FakeChat, parent: &str, class: &str, title: &str, body: &str) -> String {
+    let id = format!("item-{}", chat.len() + 1);
+    chat.push_item(ArchcarProjectionItem {
+        title: title.to_owned(),
+        parent_id: Some(parent.to_owned()),
+        ..item(&id, class, body)
+    });
+    id
+}
+
+fn toggle(harness: &mut Harness, id: &str) {
+    harness.click(&keys::card_toggle(id));
+}
+
+fn messages() -> FakeChat {
+    let chat = chat();
+    chat.user("Why does the retry queue stall after a deploy? See {notes.md} and {deploy-log-1a2b3c4d.txt}.");
+    chat.push(
+        "reasoning_card",
+        "",
+        "**Looking at the timer**\nThe queue drains on a timer, so a deploy that resets the timer would look like a stall.",
+    );
+    chat.agent("The timer is rebuilt on every deploy.\nIt starts from **zero**, so anything queued waits a full interval. See `retry.rs` or [the runbook](https://example.com/runbook).");
+    chat.user(WATCH);
+    chat
+}
+
+/// One card of each kind, closed. Returns the chat and the ids in order.
+fn kinds() -> (FakeChat, Vec<String>) {
+    let chat = chat();
+    chat.user("Fix it.");
+    let ids = vec![
+        card(&chat, "command_card", "cargo test -p payments", OUTPUT, "complete"),
+        card(&chat, "command_card", "cat crates/payments/src/retry.rs", "", "complete"),
+        card(&chat, "command_card", "cargo build --release", "", "running"),
+        card(&chat, "command_card", "cargo clippy", "error: unused variable", "failed"),
+        card(&chat, "file_card", "crates/payments/src/retry.rs", "", "complete"),
+        card(&chat, "diff_card", "crates/payments/src/retry.rs", DIFF, "complete"),
+        card(&chat, "tool_card", "WebFetch https://example.com/runbook", "The runbook says to drain the queue before a deploy.", "complete"),
+        card(&chat, "tool_card", "TodoWrite", TODOS, "complete"),
+        card(&chat, "skill_card", "Used the release skill", "", "complete"),
+        card(&chat, "hook_feedback_card", "PostToolUse", "cargo fmt changed 1 file", "complete"),
+        card(&chat, "error_card", "The provider stopped answering", "429 Too Many Requests", "failed"),
+        card(&chat, "background_card", "npm run dev", "ready on :5173", "running"),
+    ];
+    chat.set_session(Some((AgentSessionState::Running, false)));
+    (chat, ids)
+}
+
+/// A card that hands work to a subagent which took `actions` actions.
+fn delegation(actions: usize) -> (FakeChat, String) {
+    let chat = chat();
+    chat.user("Audit the retry path.");
+    let parent = card(
+        &chat,
+        "tool_card",
+        "Agent Audit the retry path",
+        "[Subagent hand-back] The subagent finished. The report follows:\n\n## Findings\n- The timer is rebuilt on deploy.\n- Nothing persists `next_fire`.\n\nagentId: a1b2c3",
+        "complete",
+    );
+    nested(&chat, &parent, "subagent_card", "Asked subagent", "Audit the retry path and report.");
+    for action in 1..=actions {
+        nested(&chat, &parent, "command_card", &format!("rg -n step_{action} crates/"), "");
+    }
+    nested(&chat, &parent, "nested_transcript_card", "", "The timer is the cause. **Two** call sites rebuild it.");
+    (chat, parent)
+}
+
+/// A small picture as PNG bytes.
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut pixels = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let shade = u8::try_from((x * 255) / width.max(1)).unwrap_or(u8::MAX);
+            let lift = u8::try_from((y * 255) / height.max(1)).unwrap_or(u8::MAX);
+            pixels.extend_from_slice(&[shade, lift, 160, 255]);
+        }
+    }
+    let path = std::env::temp_dir().join(format!("archductor-wp10-{width}x{height}-{}.png", std::process::id()));
+    rune::render::write_png(&path, width, height, &pixels).expect("a png");
+    let bytes = std::fs::read(&path).expect("the png back");
+    let _ = std::fs::remove_file(&path);
+    bytes
+}
+
+/// Serve `bytes` for every picture of `daemon`'s chats, or a refusal for
+/// index 2.
+fn serve_pictures(daemon: &FakeDaemon, bytes: Vec<u8>) {
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+    daemon.respond(move |request| {
+        let ArchcarRequest::GetChatImage { thread_id, item_id, index } = request else {
+            return None;
+        };
+        Some(ArchcarResponse::ChatImage {
+            thread_id: *thread_id,
+            item_id: item_id.clone(),
+            index: *index,
+            media_type: "image/png".to_owned(),
+            data: if *index == 2 { "not base64!".to_owned() } else { data.clone() },
+        })
+    });
+}
+
+fn pictures() -> (FakeChat, String) {
+    let chat = chat();
+    chat.user("What does the dashboard look like?");
+    let id = format!("item-{}", chat.len() + 1);
+    let image = |bytes| ArchcarProjectionImage { media_type: "image/png".to_owned(), bytes };
+    chat.push_item(ArchcarProjectionItem {
+        title: "Read dashboard.png".to_owned(),
+        images: vec![image(48_000), image(5 * 1024 * 1024), image(900)],
+        ..item(&id, "file_card", "")
+    });
+    (chat, id)
+}
+
+fn start(daemon: &FakeDaemon, light: bool) -> Harness {
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    builder(light)
+        .daemon(daemon.clone())
+        .route(crate::state::Route::Workspace { name })
+        .start()
+}
+
+#[test]
+fn every_row_kind_and_state_renders_dark_and_light() {
+    for (mode, light) in [("dark", false), ("light", true)] {
+        let mut harness = open_in(&messages(), builder(light));
+        assert!(harness.snapshot(&format!("chat-rows-messages-{mode}")).exists());
+
+        let (chat, ids) = kinds();
+        let mut harness = open_in(&chat, builder(light));
+        assert!(harness.snapshot(&format!("chat-cards-closed-{mode}")).exists());
+        for id in &ids {
+            if harness.has(&keys::card_toggle(id)) {
+                toggle(&mut harness, id);
+            }
+        }
+        assert!(harness.snapshot(&format!("chat-cards-open-{mode}")).exists());
+
+        let (chat, parent) = delegation(3);
+        let mut harness = open_in(&chat, builder(light));
+        assert!(harness.snapshot(&format!("chat-delegation-open-{mode}")).exists());
+        toggle(&mut harness, &parent);
+        assert!(harness.snapshot(&format!("chat-delegation-closed-{mode}")).exists());
+
+        let (chat, id) = pictures();
+        let daemon = chat.daemon();
+        serve_pictures(&daemon, png(640, 360));
+        let mut harness = start(&daemon, light);
+        wait_for_pictures(&mut harness);
+        assert!(harness.snapshot(&format!("chat-pictures-{mode}")).exists());
+        harness.click(&keys::picture(&id, 0));
+        assert!(harness.snapshot(&format!("chat-pictures-enlarged-{mode}")).exists());
+
+        let chat = self::chat();
+        chat.user("Show me everything markdown can do.");
+        chat.agent(MARKDOWN);
+        let mut harness = open_in(&chat, builder(light));
+        assert!(harness.snapshot(&format!("chat-markdown-{mode}")).exists());
+    }
+}
+
+/// Pictures decode off the UI thread; give them real time to.
+fn wait_for_pictures(harness: &mut Harness) {
+    for _ in 0..200 {
+        harness.advance(0.06);
+        if !harness.has_text(card_copy::IMAGE_LOADING) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn the_markdown_fixture_draws_every_construct() {
+    let chat = chat();
+    chat.user("Show me everything markdown can do.");
+    chat.agent(MARKDOWN);
+    let harness = open_in(&chat, builder(false));
+    let tree = harness.dump_tree("chat-markdown");
+    let texts = harness.texts().join("\n");
+    for expected in [
+        "Heading one",
+        "Heading two",
+        "Heading three",
+        "bold",
+        "struck",
+        "First bullet",
+        "Second step",
+        "A task that is done",
+        "A quoted line",
+        "Column A",
+        "inline_code()",
+        "fn main()",
+        "line one",
+        "line two",
+        "<b>not bold</b>",
+        "A diagram of the queue",
+    ] {
+        assert!(texts.contains(expected), "missing {expected:?} in:\n{texts}");
+    }
+    let links: Vec<&str> = tree
+        .walk()
+        .filter(|node| node.role == "link")
+        .filter_map(|node| node.name.as_deref())
+        .collect();
+    assert!(links.contains(&"the runbook"), "{links:?}");
+    assert!(links.iter().any(|link| link.contains("example.com/auto")), "{links:?}");
+    // A task box cannot be ticked here, and says so.
+    let boxes: Vec<_> = tree.walk().filter(|node| node.role == "check-box").collect();
+    assert_eq!(boxes.len(), 2, "{boxes:?}");
+    assert!(boxes.iter().all(|node| !node.can("click")), "{boxes:?}");
+
+    // Rune's audit calls its own read-only task box an interactive
+    // check-box that cannot be focused (CLEANUP.md), so the audit runs on
+    // the fixture without the two task lines.
+    let rest: String = MARKDOWN
+        .lines()
+        .filter(|line| !line.starts_with("- ["))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let chat = self::chat();
+    chat.agent(&rest);
+    open_in(&chat, builder(false)).assert_accessible();
+}
+
+#[test]
+fn a_card_names_its_expander_says_its_status_and_keeps_the_readers_choice() {
+    let (chat, ids) = kinds();
+    let mut harness = open_in(&chat, builder(false));
+    let tree = harness.dump_tree("chat-cards");
+    let [tested, read, building, linted, ..] = ids.as_slice() else {
+        panic!("the fixture has fewer cards than this test reads");
+    };
+
+    let expander = tree.find(&keys::card_toggle(tested)).expect("the expander");
+    assert_eq!(expander.role, "button");
+    assert_eq!(expander.name.as_deref(), Some("Ran cargo test -p payments"));
+    assert!(expander.has_state("collapsed"), "{:?}", expander.states);
+    assert!(!harness.has(&keys::card_body(tested)));
+
+    // A card with nothing to open has no button at all.
+    assert!(tree.find(&keys::card_toggle(read)).is_none());
+    let rows: Vec<&str> = tree
+        .walk()
+        .filter(|node| node.role == "article")
+        .filter_map(|node| node.name.as_deref())
+        .collect();
+    assert!(rows.contains(&"Agent, read: retry.rs"), "{rows:?}");
+    assert!(rows.contains(&"Agent, to-dos"), "{rows:?}");
+
+    // Status is said in words, not only in colour.
+    let said = |row: &str| {
+        let row = tree.find(&keys::row(row)).expect("the row");
+        row.walk()
+            .filter(|node| node.role == "status")
+            .filter_map(|node| node.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(said(building), [copy::RUNNING]);
+    assert_eq!(said(linted), [copy::FAILED]);
+    assert!(said(tested).is_empty());
+
+    toggle(&mut harness, tested);
+    assert!(harness.has(&keys::card_body(tested)));
+    let tree = harness.tree();
+    let expander = tree.find(&keys::card_toggle(tested)).expect("the expander");
+    assert!(expander.has_state("expanded"), "{:?}", expander.states);
+    let texts = harness.texts().join("\n");
+    assert!(texts.contains("running 3 tests"), "{texts}");
+
+    // The choice outlives a fresh read of the chat.
+    chat.agent("Done.");
+    harness.emit(chat.updated());
+    harness.advance(0.3);
+    assert!(harness.has(&keys::card_body(tested)));
+    harness.assert_accessible();
+}
+
+#[test]
+fn a_to_do_card_reads_as_a_list_with_each_items_state() {
+    let (chat, ids) = kinds();
+    let mut harness = open_in(&chat, builder(false));
+    let todos = ids.get(7).expect("the to-do card");
+    toggle(&mut harness, todos);
+    let tree = harness.tree();
+    let card = tree.find(&keys::row(todos)).expect("the to-do card");
+    let items: Vec<&str> = card
+        .walk()
+        .filter(|node| node.role == "list-item")
+        .filter_map(|node| node.name.as_deref())
+        .collect();
+    assert_eq!(
+        items,
+        [
+            "Done: Find where the timer is rebuilt",
+            "In progress: Persist the next fire time",
+            "Not started: Add a test for a deploy",
+        ]
+    );
+    assert!(harness.has_text("1 of 3 done"));
+}
+
+#[test]
+fn a_subagents_rows_show_fifty_at_a_time() {
+    let (chat, parent) = delegation(70);
+    let mut harness = open_in(&chat, builder(false));
+    // Open without being asked, and named for the task.
+    let tree = harness.tree();
+    let expander = tree.find(&keys::card_toggle(&parent)).expect("the expander");
+    assert_eq!(expander.name.as_deref(), Some("Subagent Audit the retry path"));
+    assert!(expander.has_state("expanded"), "{:?}", expander.states);
+    assert!(harness.has_text("70 actions"), "{:?}", harness.texts());
+
+    let more = keys::earlier_actions(&parent);
+    assert!(harness.has_text(&card_copy::show_earlier_actions(22)), "{:?}", harness.texts());
+    assert!(!harness.has_text("rg -n step_1 crates/"));
+    // The card is taller than the window and the list opens at its end.
+    harness.wheel(&keys::scroll(THREAD), -100_000.0);
+    harness.click(&more);
+    assert!(!harness.has(&more), "all 72 rows are shown");
+    // The report has lost its frame and its plumbing.
+    assert!(harness.has_text("Findings"));
+    let texts = harness.texts().join("\n");
+    assert!(!texts.contains("agentId"), "{texts}");
+    assert!(!texts.contains("hand-back"), "{texts}");
+}
+
+#[test]
+fn a_file_name_in_a_message_is_a_link_that_opens_the_file() {
+    let chat = messages();
+    let daemon = chat.daemon();
+    daemon.respond(|request| {
+        let ArchcarRequest::ListWorkspaceFiles { workspace } = request else {
+            return None;
+        };
+        Some(ArchcarResponse::WorkspaceFiles {
+            workspace: workspace.clone(),
+            files: vec!["docs/notes.md".to_owned(), "src/main.rs".to_owned()],
+        })
+    });
+    let mut harness = start(&daemon, false);
+    let tree = harness.dump_tree("chat-messages");
+    let link = tree.find_role("link", "notes.md").expect("the file's link");
+    assert!(link.can("focus") || link.has_state("focusable"), "{link:?}");
+    // The reader's words are drawn without the braces.
+    assert!(!harness.texts().join("\n").contains("{notes.md}"));
+
+    harness.click_role("link", "notes.md");
+    harness.settle();
+    let open = |harness: &Harness| {
+        let tabs = &harness.state().screens.workspace.file_tab;
+        let tab = tabs.tab(fixtures::FIRST_WORKSPACE);
+        tab.open.as_ref().map(|file| file.path.clone())
+    };
+    assert_eq!(open(&harness).as_deref(), Some("docs/notes.md"));
+
+    // A saved attachment is opened where attachments are kept, unasked.
+    // (The file took the chat's place, so this is a fresh window.)
+    let mut harness = start(&daemon, false);
+    harness.click_role("link", "deploy-log-1a2b3c4d.txt");
+    harness.settle();
+    let expected = format!(".context/archductor/{THREAD}/deploy-log-1a2b3c4d.txt");
+    assert_eq!(open(&harness).as_deref(), Some(expected.as_str()));
+}
+
+#[test]
+fn pictures_load_by_size_have_real_descriptions_and_enlarge() {
+    let (chat, id) = pictures();
+    let daemon = chat.daemon();
+    serve_pictures(&daemon, png(640, 360));
+    let mut harness = start(&daemon, false);
+    wait_for_pictures(&mut harness);
+    let asked: Vec<usize> = daemon
+        .requests()
+        .iter()
+        .filter_map(|request| match request {
+            ArchcarRequest::GetChatImage { index, .. } => Some(*index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, [0, 2], "the large picture waits to be asked for");
+
+    let tree = harness.dump_tree("chat-pictures");
+    // The picture is a button named by what it shows, then what a press does.
+    let alt = "Image 1 of 3 from “Read dashboard.png”";
+    let key = keys::picture(&id, 0);
+    let picture = tree.find(&key).expect("the picture");
+    assert_eq!(picture.role, "button");
+    assert_eq!(picture.name, Some(card_copy::image_action(alt, card_copy::IMAGE_ENLARGE)));
+    assert!(picture.has_state("collapsed"), "{:?}", picture.states);
+    let thumb = picture.bounds;
+    assert!(harness.has_text(&card_copy::show_image(5 * 1024 * 1024)), "{:?}", harness.texts());
+    assert!(
+        harness.texts().iter().any(|text| text.starts_with("This image could not be shown.")),
+        "{:?}",
+        harness.texts()
+    );
+
+    harness.click(&key);
+    let tree = harness.tree();
+    let picture = tree.find(&key).expect("the picture, enlarged");
+    assert_eq!(picture.name, Some(card_copy::image_action(alt, card_copy::IMAGE_SHRINK)));
+    assert!(picture.bounds[2] > thumb[2], "{:?} -> {:?}", thumb, picture.bounds);
+    harness.assert_accessible();
+}
+
+#[test]
+fn copying_across_rows_copies_what_they_say() {
+    let chat = messages();
+    let mut harness = open_in(&chat, builder(false));
+    let rows = keys::rows(THREAD);
+    harness.change_with(move |_: &mut AppState, tx: &mut Tx| tx.select_all_text(rows));
+    harness.press(Key::Command('c'), Mods { cmd: true, ..Mods::NONE });
+    let copied = harness.take_copied().expect("something was copied");
+    let question = copied.find("Why does the retry queue stall").expect(&copied);
+    let thought = copied.find("The queue drains on a timer").expect(&copied);
+    let answer = copied.find("The timer is rebuilt on every deploy.").expect(&copied);
+    assert!(question < thought && thought < answer, "{copied}");
+    assert!(copied.contains("notes.md"), "{copied}");
+    assert!(!copied.contains("**"), "{copied}");
+}

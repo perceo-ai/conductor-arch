@@ -5,7 +5,9 @@ use std::collections::{HashMap, VecDeque};
 use archductor_core::archcar::protocol::QueuedArchcarInput;
 use archductor_core::provider_interactions::ProviderInteractionRecord;
 
+use super::cards::Cards;
 use super::pull::Pulled;
+use super::rows::transcript;
 use super::scroll::Scroll;
 use super::sync::Sync;
 use crate::domain::chat::rail::Mark;
@@ -87,6 +89,8 @@ pub struct Chat {
     pub busy_since: Option<f64>,
     /// The agent has been starting for long enough to say so.
     pub slow_start: bool,
+    /// What the reader has opened, and the pictures fetched.
+    pub cards: Cards,
     /// The ask on show: its answers so far, and whether one is being sent.
     pub prompt: super::prompts::State,
     pub find: super::find::State,
@@ -183,6 +187,13 @@ impl Chat {
             self.phase = Phase::Launching;
         }
         self.scroll.rows_changed();
+        self.note_rows();
+    }
+
+    /// The rows changed: tell what is kept beside them.
+    fn note_rows(&mut self) {
+        let rows = self.rows.iter().chain(self.pending.iter().map(|pending| &pending.row));
+        self.cards.rows_changed(transcript::build(rows));
     }
 
     /// Take in one read of the chat.
@@ -224,6 +235,7 @@ impl Chat {
         } else {
             self.scroll.release_hold();
         }
+        self.note_rows();
     }
 
     /// Drop each pending message the daemon now holds: a message of the
@@ -255,6 +267,7 @@ impl Chat {
         self.marks = Vec::new();
         self.keys_version += 1;
         self.load = Load::Pending;
+        self.note_rows();
     }
 }
 

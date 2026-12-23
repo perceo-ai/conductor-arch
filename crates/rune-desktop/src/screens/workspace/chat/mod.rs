@@ -7,6 +7,8 @@
 //! - `update`, `events`, `frame`: every change to the above, by cause: a
 //!   person, the daemon, the passing of a frame.
 //! - `view`, `list`, `rows`, `rail`, `loader`: drawing.
+//! - `cards`: what the reader has opened, and the pictures fetched.
+//! - `links`: where a link or a file name goes when pressed.
 //! - `prompts`: what the agent asks mid-turn (permissions, questions,
 //!   plans) and the answers (WP-13).
 //! - `find`: find in chat, over the whole stored history (WP-13).
@@ -15,12 +17,14 @@
 //! which chat a pane shows: a screen draws one with [`view`] and tells
 //! [`showing`] each frame which chats it drew.
 
+mod cards;
 mod commands;
 mod estimate;
 mod events;
 pub mod find;
 mod frame;
 mod keys;
+mod links;
 mod list;
 mod loader;
 pub mod prompts;

@@ -7,6 +7,7 @@
 //!
 //! - [`row`]: the row model. Start here if you draw rows.
 //! - [`timeline`]: turning one projection into the rows to show.
+//! - [`card`]: what an event row says, read out of its title and body.
 //! - [`generation`]: whether the agent is producing output.
 //! - [`busy`]: whether the chat as a whole is working, and when it stops.
 //! - [`rail`]: the index of the reader's own messages.
@@ -20,6 +21,7 @@
 
 pub mod ask;
 pub mod busy;
+pub mod card;
 pub mod context;
 pub mod effort;
 pub mod generation;

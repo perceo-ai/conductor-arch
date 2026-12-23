@@ -5,13 +5,14 @@ use std::ops::Range;
 
 use rune::{ScrollAnchor, ScrollPos, ScrollSource, Tx};
 
+use super::cards;
 use super::keys;
 use super::pull;
 use super::scroll::{Anchor, Cause, Move, Report};
 use super::state::Chat;
 use super::sync::Step;
 use super::update::{Msg, chats, update};
-use crate::domain::chat::tunables::SLOW_START;
+use crate::domain::chat::tunables::{IMAGE_POLL, SLOW_START};
 use crate::domain::chat::{Generation, rail};
 use crate::state::AppState;
 
@@ -20,9 +21,16 @@ use crate::state::AppState;
 pub fn on_tick(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let mut changed = super::find::on_tick(app, clock, tx);
     let mut due = Vec::new();
-    let state = chats(app);
-    let on_screen = state.on_screen.clone();
-    for chat in state.chats.values_mut() {
+    let on_screen = chats(app).on_screen.clone();
+    for thread_id in on_screen.iter().copied() {
+        // A picture that finished decoding has to be drawn, and one still
+        // decoding looked at again.
+        if cards::on_tick(app, thread_id) {
+            tx.wake_at(clock + IMAGE_POLL);
+            changed = true;
+        }
+    }
+    for chat in chats(app).chats.values_mut() {
         let shown = on_screen.contains(&chat.thread_id);
         changed |= super::prompts::on_tick(chat, shown, clock, tx);
         for step in chat.scroll.take_moves() {
@@ -130,6 +138,7 @@ pub fn visible_rows(app: &mut AppState, thread_id: i64, rows: &Range<usize>) -> 
     };
     let before = rail::active_mark(&chat.marks, chat.top_row);
     chat.top_row = rows.start;
+    chat.cards.set_visible(rows);
     before != rail::active_mark(&chat.marks, chat.top_row)
 }
 

@@ -1,5 +1,34 @@
 # Progress
 
+## Rune Chat Rows and Cards, WP-10 (2026-12-22)
+
+- WP-10 of the Rune rewrite, in `crates/rune-desktop` only. The chat
+  timeline's stand-in rows are replaced by the real ones: the reader's
+  bubble, the agent's markdown, thoughts, and one card per event with a
+  verb, a target and a status said in words.
+- A card with more to show opens to it: command output in the terminal's
+  colours, a result as plain text in its own scrolling box, a diff as a
+  fenced block whose `+` and `-` are text, a subagent's report as markdown,
+  a to-do list with each item's state. A card that hands work to a subagent
+  starts open and shows the subagent's rows 50 at a time.
+- What the reader opened, how far back a subagent's rows go and the
+  pictures fetched are kept per chat by row id, so a card scrolled away and
+  back is as it was left (Electron lost this).
+- Everything read out of a card's title or body is in one adapter,
+  `domain/chat/card/`, with tests: verb and target, read-only commands,
+  delegation, report framing, to-do lists, watch digests, file markers.
+  Views match on typed values and never on a title.
+- `{file.ext}` markers in a sent message are links drawn as the file name.
+  Pressing one opens the file tab: an attachment at its known place, any
+  other by the one file in the workspace with that name. Every other link
+  goes through the app's one link policy.
+- Images a row carries are fetched with `get_chat_image`: at most 2 MiB
+  without asking, larger ones behind "Show image (size)". Each has a
+  description and enlarges on a press.
+- Not done here: the diff card is not the full diff view (no line numbers,
+  no per-file folding, no word-level marks); markdown images show their
+  alt text and are never fetched; a copy across more than 200 rows takes
+  whole rows. Message actions (fork, copy) are WP-13.
 ## Rune Appearance Settings, WP-25 (2026-12-22)
 
 - WP-25 of the Rune rewrite: the Appearance section of Settings in

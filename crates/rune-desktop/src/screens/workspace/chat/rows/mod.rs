@@ -1,0 +1,139 @@
+//! How one row is drawn.
+//!
+//! - `prose`: markdown, for what people and agents write.
+//! - `card`: an event's one line, and what it opens to.
+//! - `body`: an open card's output, text, diff, report or to-do list.
+//! - `nested`: a subagent's rows inside the card that started it.
+//! - `pictures`: the images a row carries.
+//! - `watch`: an Archductor watch digest.
+//! - `transcript`: what copying across rows puts on the clipboard.
+//!
+//! What a card says is worked out in `domain::chat::card`; nothing here
+//! reads a title or a body for meaning.
+
+mod body;
+mod card;
+mod nested;
+mod pictures;
+mod prose;
+pub mod transcript;
+mod watch;
+
+use rune::{El, col, el};
+use rune_kit::Kit;
+
+use super::state::Chat;
+use crate::domain::chat::card::{self as facts, Card};
+use crate::domain::chat::timeline::{Spacing, spacing};
+use crate::domain::chat::tunables::ROW_LABEL_CHARS;
+use crate::domain::chat::{Row, RowKind, RowOrigin, RowShape, text};
+use crate::strings::chat as copy;
+use crate::strings::chat_cards as card_copy;
+use crate::theme::{Theme, radius, size, space, typography};
+use crate::ui;
+
+/// What every row view reads.
+#[derive(Clone, Copy)]
+pub struct Ctx<'a> {
+    pub theme: &'a Theme,
+    pub kit: &'a Kit,
+    pub chat: &'a Chat,
+}
+
+/// The row at its place in the list: the room above it, and a name a
+/// screen reader says before the row's own text.
+#[must_use]
+pub fn view(ctx: Ctx<'_>, this: &Row, previous: Option<&Row>) -> El {
+    let shape = this.kind.shape().unwrap_or(RowShape::Event);
+    let above = previous.and_then(|row| row.kind.shape());
+    let gap = match spacing(above, shape) {
+        Spacing::None => 0.0,
+        Spacing::Prose => space::XL,
+        Spacing::EventRun => space::LG,
+        Spacing::EventStack => space::HAIR,
+        Spacing::ThoughtAfterEvent => space::MD,
+    };
+    article(this).pt(gap).child(content(ctx, this))
+}
+
+/// The wrapper every row has, top-level or nested: its name.
+pub(super) fn article(this: &Row) -> El {
+    col().w_full().role("article").label(label(this))
+}
+
+fn label(this: &Row) -> String {
+    if this.kind.shape() == Some(RowShape::Event) && !says_prose(this) {
+        let card = Card::of(this);
+        return card_copy::event_label(card.verb, &card.target);
+    }
+    let preview = text::preview(&this.body, ROW_LABEL_CHARS);
+    let preview = if preview.is_empty() { &this.title } else { &preview };
+    copy::row_label(this.kind, preview)
+}
+
+/// What a subagent said: an event by class, prose by nature.
+fn says_prose(this: &Row) -> bool {
+    this.kind == RowKind::NestedTranscript && this.children.is_empty()
+}
+
+/// The row itself, with no room above it. A subagent's rows are drawn by
+/// this too.
+pub(super) fn content(ctx: Ctx<'_>, this: &Row) -> El {
+    match this.kind.shape() {
+        Some(RowShape::UserMessage) => user(ctx, this),
+        Some(RowShape::AssistantMessage) => {
+            prose::markdown(ctx, &this.id, &this.body, prose::Voice::Answer)
+                .max_w(size::CHAT_MEASURE)
+        }
+        Some(RowShape::Reasoning) => reasoning(ctx.theme, this),
+        Some(RowShape::Event) if says_prose(this) => {
+            prose::markdown(ctx, &this.id, &facts::subagent::report(&this.body), prose::Voice::Quiet)
+                .max_w(size::CHAT_MEASURE_QUIET)
+        }
+        Some(RowShape::Event) | None => card::view(ctx, this),
+    }
+}
+
+/// A thought: plain text beside a rule, never markdown and never closed.
+fn reasoning(theme: &Theme, this: &Row) -> El {
+    let thought = facts::thought(&this.body);
+    let thought = if thought.is_empty() { copy::EMPTY_MESSAGE } else { &thought };
+    col()
+        .w_full()
+        .max_w(size::CHAT_MEASURE_QUIET)
+        .pl(space::LG)
+        .border_sides([0.0, 0.0, 0.0, size::QUOTE_RULE], theme.border.strong.into())
+        .child(
+            ui::label(thought, typography::SMALL, theme.text.label)
+                .wrap()
+                .selectable(true),
+        )
+}
+
+fn user(ctx: Ctx<'_>, this: &Row) -> El {
+    if let Some(digest) = facts::watch::parse(&this.body) {
+        return watch::view(ctx.theme, &digest);
+    }
+    let theme = ctx.theme;
+    let said = if this.body.is_empty() {
+        ui::label(copy::EMPTY_MESSAGE, typography::BODY, theme.text.label)
+    } else {
+        prose::markdown(ctx, &this.id, &this.body, prose::Voice::Message)
+    };
+    let bubble = el()
+        .max_w(size::CHAT_BUBBLE)
+        .px(space::LG)
+        .py(space::MD)
+        .radius(radius::LG)
+        .fill(theme.surface.raised.into())
+        .border(size::BORDER, theme.border.hairline.into())
+        .child(said);
+    let mut message = col().w_full().items_end().gap(space::XS).child(bubble);
+    if let Some(strip) = pictures::strip(ctx, this, copy::speaker(this.kind.speaker())) {
+        message = message.child(strip);
+    }
+    if this.origin == RowOrigin::Local {
+        message = message.child(ui::label(copy::SENDING, typography::CAPTION, theme.text.faint));
+    }
+    message
+}

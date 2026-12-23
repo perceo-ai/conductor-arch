@@ -88,6 +88,17 @@ pub mod size {
     pub const CHAT_PLAN_BODY: f32 = 320.0;
     /// The line down the side of the agent's reasoning.
     pub const QUOTE_RULE: f32 = 2.0;
+    /// How far a card's body and its nested rows sit in from its header.
+    pub const CHAT_CARD_INDENT: f32 = 18.0;
+    /// The tallest a card's text body grows before it scrolls.
+    pub const CHAT_CARD_BODY_MAX: f32 = 320.0;
+    /// The dot in front of a card with nothing to open.
+    pub const CHAT_CARD_DOT: f32 = 4.0;
+    /// The largest a picture in a card is drawn until it is enlarged,
+    /// `(width, height)`.
+    pub const CHAT_IMAGE_THUMB: (f32, f32) = (420.0, 260.0);
+    /// The widest a file chip grows before its name is cut short.
+    pub const CHAT_CHIP_MAX: f32 = 200.0;
     /// The column the chat's message rail sits in.
     pub const RAIL: f32 = 18.0;
     /// Centre-to-centre distance between two rail ticks: a tick plus enough
