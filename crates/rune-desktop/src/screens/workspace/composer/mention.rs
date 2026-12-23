@@ -141,7 +141,7 @@ pub fn step(cursor: usize, step: isize, rows: usize) -> usize {
 mod tests {
     use archductor_core::skills::Skill;
 
-    use super::{Kind, commands, files, step, trigger};
+    use super::{Kind, PATHS_SEARCHED, commands, files, step, trigger};
 
     fn skill(name: &str, description: &str, providers: &[&str]) -> Skill {
         Skill {
@@ -184,6 +184,19 @@ mod tests {
         assert_eq!(offered[0].title, "main.rs");
         assert_eq!(files(&paths, "").first().map(|row| row.detail.as_str()), Some("README.md"));
         assert_eq!(files(&paths, "zzz"), Vec::new());
+    }
+
+    /// Mentions, "the first 1,000 paths": a path past the limit is not
+    /// looked at, however well it matches.
+    #[test]
+    fn only_the_first_thousand_paths_are_searched() {
+        let mut paths: Vec<String> = (0..PATHS_SEARCHED).map(|n| format!("src/file_{n}.rs")).collect();
+        paths.push("docs/zebra.md".to_owned());
+        assert_eq!(files(&paths, "zebra"), Vec::new());
+        paths.swap(PATHS_SEARCHED - 1, PATHS_SEARCHED);
+        let offered = files(&paths, "zebra");
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].detail, "docs/zebra.md");
     }
 
     #[test]

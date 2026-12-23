@@ -3,6 +3,7 @@
 mod bench;
 mod cards;
 mod scroll;
+mod sweep;
 
 use archductor_core::archcar::protocol::{
     ArchcarChatThread, ArchcarEvent, ArchcarRequest, ArchcarResponse,
