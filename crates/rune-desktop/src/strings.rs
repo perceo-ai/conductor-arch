@@ -23,6 +23,7 @@ pub mod os;
 pub mod palette;
 pub mod placeholder;
 pub mod prefs;
+pub mod pull_request;
 pub mod shell;
 pub mod shortcuts;
 pub mod sidebar;
