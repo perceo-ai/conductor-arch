@@ -360,9 +360,7 @@ fn the_same_number_on_a_different_download_is_refused() {
         "{:?}",
         looked.error
     );
-    // How the app words this is not pinned here yet: the engine refuses it
-    // after the feed has been read, where the app's watchers do not see it,
-    // so today it is told as a failed check. See the note in PR #418.
+    assert_eq!(looked.verdict, FailureKind::Older);
 }
 
 #[test]
