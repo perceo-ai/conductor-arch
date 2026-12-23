@@ -17,13 +17,10 @@
 //! - [`context`]: background attached to a new chat's first message.
 //! - [`tunables`]: every number that tunes how a chat behaves.
 
-<<<<<<< HEAD
-pub mod card;
-=======
 pub mod busy;
+pub mod card;
 pub mod context;
 pub mod effort;
->>>>>>> origin/main
 pub mod generation;
 pub mod rail;
 pub mod row;
