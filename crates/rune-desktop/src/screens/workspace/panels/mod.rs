@@ -3,9 +3,9 @@
 //! state, update and view. They share [`Resource`] for what they read from
 //! the daemon and `chrome` for how reading, failing and feedback are drawn.
 //!
-//! The workbench (WP-08) places each panel in its layout and draws it
-//! through [`body`]. A panel reads when it comes on screen ([`on_tick`])
-//! and re-reads only while it stays there.
+//! The workbench places each panel in its layout and draws it. This module
+//! reads a panel when the workbench brings it on show, and again on the
+//! daemon's news while it stays there.
 
 pub mod checkpoints;
 mod chrome;
@@ -22,12 +22,10 @@ pub mod todos;
 use std::collections::BTreeMap;
 
 use archductor_core::archcar::protocol::ArchcarEvent;
-use rune::El;
 
 use super::workbench::{self, model::PanelId};
 use crate::state::AppState;
 use crate::strings::panels as copy;
-use crate::ui::Ui;
 
 pub use resource::{Read, Resource, read};
 
@@ -65,26 +63,29 @@ impl Panel {
         }
     }
 
-    /// The panel the workbench places under `id`, if it is one of these.
+    /// The workbench's name for this panel.
     #[must_use]
-    pub const fn from_id(id: PanelId) -> Option<Self> {
-        match id {
-            PanelId::Summary => Some(Self::Summary),
-            PanelId::Todos => Some(Self::Todos),
-            PanelId::Checkpoints => Some(Self::Checkpoints),
-            PanelId::Processes => Some(Self::Processes),
-            PanelId::Timeline => Some(Self::Timeline),
-            PanelId::Context => Some(Self::Context),
-            _ => None,
+    pub const fn id(self) -> PanelId {
+        match self {
+            Self::Summary => PanelId::Summary,
+            Self::Todos => PanelId::Todos,
+            Self::Checkpoints => PanelId::Checkpoints,
+            Self::Processes => PanelId::Processes,
+            Self::Timeline => PanelId::Timeline,
+            Self::Context => PanelId::Context,
         }
+    }
+
+    fn of(id: PanelId) -> Option<Self> {
+        Self::ALL.into_iter().find(|panel| panel.id() == id)
     }
 }
 
 /// One workspace's panels.
 #[derive(Default)]
 pub struct Panels {
-    /// The panels on screen as of the last frame, which are the ones that
-    /// have been read and are kept up to date.
+    /// The panels the workbench had on show when this was last checked.
+    /// One that joins them is read; the rest keep what they have.
     pub shown: Vec<Panel>,
     pub summary: summary::State,
     pub todos: todos::State,
@@ -130,41 +131,58 @@ pub enum Msg {
 
 pub fn update(app: &mut AppState, msg: Msg) {
     match msg {
-        // Nothing counts as read: the next frame reads what is on screen.
         Msg::Show(workspace) => {
-            let state = &mut app.screens.workspace.panels;
-            state.open.entry(workspace).or_default().shown.clear();
+            app.screens.workspace.panels.open.entry(workspace).or_default();
+            sync(app);
         }
     }
 }
 
-/// The panels the workbench is drawing now: the showing tab of every group
-/// that is not folded away.
-fn on_screen(app: &AppState) -> Vec<Panel> {
+/// The panels the workbench is drawing for `workspace`: the tab showing in
+/// each group that is not folded away. Empty for a workspace that is not
+/// the one on screen.
+fn showing(app: &AppState, workspace: &str) -> Vec<Panel> {
+    if app.nav.workspace() != Some(workspace) {
+        return Vec::new();
+    }
     workbench::active(app)
         .layout
         .leaves()
         .into_iter()
         .filter(|leaf| !leaf.collapsed)
-        .filter_map(|leaf| leaf.active_panel().and_then(Panel::from_id))
+        .filter_map(|leaf| leaf.active_panel().and_then(Panel::of))
         .collect()
 }
 
-/// Read every panel that came on screen since the last frame. Returns
-/// whether anything was asked for.
-pub fn on_tick(app: &mut AppState) -> bool {
+/// Read each panel that has come on show since the last look: a tab was
+/// chosen, a group unfolded, the layout changed. `true` when one did.
+pub fn sync(app: &mut AppState) -> bool {
     let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
         return false;
     };
-    let now = on_screen(app);
+    let showing = showing(app, &workspace);
+    let chat = seams::current_chat(app, &workspace);
     let Some(panels) = app.screens.workspace.panels.of_mut(&workspace) else {
         return false;
     };
-    if panels.shown == now {
+    // The Summary's "Current chat" is about the chat on show in the pane.
+    // Another chat chosen there means another context to read.
+    let chat_moved = showing.contains(&Panel::Summary)
+        && panels.shown.contains(&Panel::Summary)
+        && panels.summary.chat_id != chat;
+    if chat_moved {
+        load(app, &workspace, Panel::Summary);
+        return true;
+    }
+    if panels.shown == showing {
         return false;
     }
-    let before = std::mem::replace(&mut panels.shown, now.clone());
-    let arrived: Vec<Panel> = now.into_iter().filter(|panel| !before.contains(panel)).collect();
+    let arrived: Vec<Panel> = showing
+        .iter()
+        .copied()
+        .filter(|panel| !panels.shown.contains(panel))
+        .collect();
+    panels.shown = showing;
     for panel in &arrived {
         load(app, &workspace, *panel);
     }
@@ -181,17 +199,6 @@ fn load(app: &mut AppState, workspace: &str, panel: Panel) {
         Panel::Processes => processes::update(app, workspace, processes::Msg::Load),
         Panel::Timeline => timeline::update(app, workspace, timeline::Msg::Load),
         Panel::Context => context::update(app, workspace, context::Msg::Load),
-    }
-}
-
-/// The panels showing for `workspace`: none unless that workspace is the
-/// one on screen. Panels re-read only for what a person is looking at;
-/// anything else is read when it is next shown.
-fn showing(app: &AppState, workspace: &str) -> Vec<Panel> {
-    if app.nav.workspace() == Some(workspace) {
-        app.screens.workspace.panels.of(workspace).shown.clone()
-    } else {
-        Vec::new()
     }
 }
 
@@ -225,23 +232,11 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
     }
 }
 
-/// Events were missed, so the panel on screen is read again.
+/// Events were missed, so the panels on screen are read again.
 pub fn on_resync(app: &mut AppState) {
     if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
         for panel in showing(app, &workspace) {
             load(app, &workspace, panel);
         }
-    }
-}
-
-/// Draw `panel` for `workspace`, in the place the workbench gives it.
-pub fn body(app: &AppState, ui: &mut Ui, workspace: &str, panel: Panel) -> El {
-    match panel {
-        Panel::Summary => summary::view(app, ui, workspace),
-        Panel::Todos => todos::view(app, ui, workspace),
-        Panel::Checkpoints => checkpoints::view(app, ui, workspace),
-        Panel::Processes => processes::view(app, ui, workspace),
-        Panel::Timeline => timeline::view(app, ui, workspace),
-        Panel::Context => context::view(app, ui, workspace),
     }
 }

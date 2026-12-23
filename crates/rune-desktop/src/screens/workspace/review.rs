@@ -1,9 +1,9 @@
 //! Where the Changes panel and the diff viewer sit inside a pane.
 //!
-//! Changes is a workbench panel (`workbench::registry`). The diff viewer has
-//! no panel of its own in the layout, so a diff, once opened, takes the
-//! chat's place until it is closed: an interim choice, for the owner and the
-//! workbench to settle.
+//! Changes is a workbench panel (`workbench::registry`). A file chosen
+//! there opens in the file tab, on its diff in the list's scope. A commit
+//! has no tab: once opened it takes the chat panel's place until closed,
+//! as in the Electron app.
 
 use rune::El;
 
@@ -11,13 +11,17 @@ use super::{changes, diff_viewer};
 use crate::state::AppState;
 use crate::ui::Ui;
 
-/// The diff viewer, when this workspace has a file or commit open.
+/// The diff viewer standing alone, when this workspace has a commit open.
+/// A file's diff is the Diff view of its file tab.
 pub fn center(app: &AppState, ui: &mut Ui, workspace: &str) -> Option<El> {
+    commit_open(app, workspace).then(|| diff_viewer::view(app, ui, workspace))
+}
+
+/// Whether a commit is open over `workspace`'s chat panel.
+#[must_use]
+pub fn commit_open(app: &AppState, workspace: &str) -> bool {
     let viewer = app.screens.workspace.diff_viewer.viewer(workspace);
-    viewer
-        .target
-        .is_some()
-        .then(|| diff_viewer::view(app, ui, workspace))
+    matches!(viewer.target, Some(diff_viewer::Target::Commit { .. }))
 }
 
 /// The Changes panel, as the body of its workbench panel.

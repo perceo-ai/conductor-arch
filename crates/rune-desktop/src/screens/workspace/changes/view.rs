@@ -3,7 +3,7 @@ use rune::{El, ScrollSpec, Tx, col, row};
 use rune_kit::shell::SidebarRow;
 use rune_kit::{Button, ButtonVariant};
 
-use super::super::{Fetch, diff_viewer};
+use super::super::{Fetch, diff_viewer, file_tab};
 use super::{Msg, Panel, scope_picker, update};
 use crate::domain::changes::{ChangedFile, LineCounts};
 use crate::state::AppState;
@@ -122,7 +122,7 @@ fn file_row(
     selected: bool,
 ) -> El {
     let summary = copy::file_summary(file);
-    let open = diff_viewer::Msg::OpenFile {
+    let open = file_tab::Msg::OpenIn {
         workspace: workspace.to_owned(),
         path: file.path.clone(),
         scope: scope.clone(),
@@ -132,7 +132,7 @@ fn file_row(
         .height(ui.theme.density.row)
         .selected(selected)
         .trailing(counts(ui, file))
-        .on_select(move |app: &mut AppState, _: &mut Tx| diff_viewer::update(app, open.clone()))
+        .on_select(move |app: &mut AppState, _: &mut Tx| file_tab::update(app, open.clone()))
         .build(&ui.kit)
         .description(summary.clone())
         .help(summary)

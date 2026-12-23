@@ -32,6 +32,17 @@ pub fn file_opened(app: &mut AppState, workspace: &str) {
     }
 }
 
+/// Whether something stands in front of the chat in `workspace`'s pane: an
+/// open commit, or the open file while its tab is the one in front. A chat
+/// that finishes behind one has finished unseen.
+#[must_use]
+pub fn chat_covered(app: &AppState, workspace: WorkspaceId) -> bool {
+    let Some(name) = model::name_of(app, workspace) else {
+        return false;
+    };
+    super::super::review::commit_open(app, &name) || model::file_showing(app, workspace, &name)
+}
+
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
     match event {
         ArchcarEvent::ProviderInteractionRequested { interaction } => {

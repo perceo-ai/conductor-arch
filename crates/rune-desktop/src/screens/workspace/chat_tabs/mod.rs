@@ -32,7 +32,7 @@ mod tests;
 
 pub use center::view;
 pub use hooks::{
-    can_run, file_opened, on_daemon_event, on_inventory, on_listed, on_resync, on_tick,
+    can_run, chat_covered, file_opened, on_daemon_event, on_inventory, on_listed, on_resync, on_tick,
     run_command,
 };
 pub use state::State;

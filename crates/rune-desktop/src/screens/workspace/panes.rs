@@ -12,7 +12,7 @@
 use crate::domain::WorkspaceId;
 use crate::settings::{PaneLayout, SplitDirection};
 
-pub const MAX_PANES: usize = 2;
+pub const MAX_PANES: usize = PaneLayout::MAX;
 
 /// Which pane shows `workspace`.
 #[must_use]
