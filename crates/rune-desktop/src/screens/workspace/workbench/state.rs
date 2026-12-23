@@ -68,9 +68,9 @@ pub struct State {
     pub saving: Saving,
     /// The last thing a layout command did, for the status line.
     pub status: Option<String>,
-    /// The panel last brought to the front, by a tab or a command. "Next
-    /// panel" steps on from it.
-    pub last_shown: Option<PanelId>,
+    /// The panel last brought on show by its tab, a shortcut or a step to
+    /// the next one: where "next panel" steps from.
+    pub current: Option<PanelId>,
 }
 
 impl Default for State {
@@ -83,7 +83,7 @@ impl Default for State {
             drag: None,
             saving: Saving::default(),
             status: None,
-            last_shown: None,
+            current: None,
         }
     }
 }

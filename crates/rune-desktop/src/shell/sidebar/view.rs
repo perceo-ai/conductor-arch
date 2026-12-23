@@ -155,6 +155,8 @@ fn add(ui: &Ui, label: &str, key: &'static str, opens: Handoff) -> El {
         .on_press(handoff::ask(opens))
         .build(&ui.kit)
         .key(key)
+        // Reached with the arrow keys like a row, but not pressed by them.
+        .no_focus_follows()
 }
 
 /// A titled, countable, foldable group of rows.

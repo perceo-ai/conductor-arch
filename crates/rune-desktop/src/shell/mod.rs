@@ -5,10 +5,14 @@
 mod caption;
 mod confirm;
 mod hints;
+#[cfg(test)]
+mod inventory_bench_tests;
 mod keys;
 pub mod palette;
 pub mod shortcuts;
 pub mod sidebar;
+#[cfg(test)]
+mod sweep_tests;
 #[cfg(test)]
 mod tests;
 mod view;

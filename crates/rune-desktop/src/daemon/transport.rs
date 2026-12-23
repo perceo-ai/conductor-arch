@@ -44,7 +44,7 @@ pub trait Transport: Send + Sync + 'static {
     /// CLI can change the selection under a running app.
     fn identity(&self) -> DaemonId;
 
-    /// What to call that daemon in the UI: "This machine" or its saved name.
+    /// What to call that daemon in the UI: "This computer" or its saved name.
     fn label(&self) -> String;
 
     /// The machines saved on this computer, without their tokens: what the

@@ -1,5 +1,7 @@
 //! Permissions, questions and plans, driven through the harness.
 
+mod parity;
+
 use archductor_core::archcar::harness_contract::{
     InteractionAnswer, ProviderInteractionKind, ProviderInteractionResolution,
 };
@@ -373,4 +375,26 @@ fn asks_queue_behind_the_one_on_show() {
     key(&mut harness, "1");
     assert_eq!(chat.answers().len(), 1);
     assert_eq!(chat.answers()[0].0, "ask-1");
+}
+
+/// Interactions, plan approval (WP-30A sweep): the answer a plan was lifted
+/// from is not shown twice. It is out of the list while the card is up and
+/// back in it once the plan is answered.
+#[test]
+fn the_answer_a_plan_came_from_is_hidden_while_its_card_is_up() {
+    let record = plan("ask-3");
+    let chat = chat();
+    chat.agent(&record.detail);
+    let source = keys::row(&format!("item-{}", chat.len()));
+    let _ = chat.ask(record.clone());
+    let mut harness = open(&chat);
+    assert!(harness.has(&keys::plan(THREAD)), "{:?}", harness.keys());
+    assert!(!harness.has(&source), "the plan is on show once, in its card");
+
+    harness.click(&format!("chat-plan-{THREAD}-approve"));
+    resolved(&chat, &mut harness, &record);
+    harness.emit(chat.updated());
+    harness.advance(0.5);
+    assert!(!harness.has(&keys::plan(THREAD)));
+    assert!(harness.has(&source), "{:?}", harness.keys());
 }

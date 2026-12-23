@@ -2,6 +2,8 @@
 //! exactly as `git diff` and `git show` wrote them; `truncated.diff` is one
 //! cut short the way the daemon cuts it.
 
+mod parity;
+
 use rune_kit::diff::{FileStatus, LineKind, LineRef, Side};
 
 use super::{CommitHeader, Patch, Truncation, signed_text};

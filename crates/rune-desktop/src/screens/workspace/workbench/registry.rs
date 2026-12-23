@@ -1,20 +1,18 @@
 //! The panel registry: what each of the twelve panels is called, its icon,
 //! its tab badge, and what draws its body.
 //!
-//! This is where a panel's own work package plugs in: replace that panel's
-//! arm in [`body`] with a call to its view. Until then the arm draws a
-//! placeholder that says which panel will be there.
+//! This is where a panel's own work package plugs in: its arm in [`body`]
+//! calls its view.
 
-use rune::{Cx, El, Icon, col, icon, row};
+use rune::{Cx, El, Icon, col};
 
-use super::model::{PanelId, PanelKind, limits};
+use super::model::PanelId;
 use crate::domain::WorkspaceFacts;
 use crate::screens::workspace::model::Pane;
-use crate::screens::workspace::{chat_tabs, pull_request, review, terminal};
+use crate::screens::workspace::{chat_tabs, panels, pull_request, review, terminal};
 use crate::state::AppState;
 use crate::strings::workbench as copy;
-use crate::theme::{size, space, typography};
-use crate::ui::{self, Ui, icons, label};
+use crate::ui::{Ui, icons};
 
 #[must_use]
 pub const fn title(panel: PanelId) -> &'static str {
@@ -51,12 +49,15 @@ pub const fn glyph(panel: PanelId) -> &'static Icon {
 }
 
 /// The count beside a panel's tab title, when there is something to count.
+/// `listed_changes` is how many files the Changes panel is listing, while
+/// it shows: its tab follows the scope it is on, so the tab and the list
+/// agree. Otherwise the tab counts every change the daemon knows of.
 #[must_use]
-pub fn badge(panel: PanelId, workspace: &WorkspaceFacts) -> Option<String> {
+pub fn badge(panel: PanelId, workspace: &WorkspaceFacts, listed_changes: Option<usize>) -> Option<String> {
     let count = |n: usize| (n > 0).then(|| n.to_string());
     match panel {
         PanelId::Summary => count(workspace.blocked_tasks).or_else(|| count(workspace.open_tasks)),
-        PanelId::Changes => count(workspace.changed_files),
+        PanelId::Changes => count(listed_changes.unwrap_or(workspace.changed_files)),
         PanelId::Checks => {
             let activity = workspace.activity?;
             if activity.run_script {
@@ -69,8 +70,7 @@ pub fn badge(panel: PanelId, workspace: &WorkspaceFacts) -> Option<String> {
     }
 }
 
-/// Draw a panel's body in `pane`. One arm per panel: a panel's package
-/// replaces its placeholder arm with its own view.
+/// Draw a panel's body in `pane`. One arm per panel.
 pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui, pane: &Pane<'_>) -> El {
     match panel {
         // The dock brings its own height for standing alone under a page;
@@ -90,35 +90,12 @@ pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui,
         PanelId::Checks => pull_request::checks_panel::view(app, ui, &pane.facts.name),
         // WP-15: the changed files, by scope.
         PanelId::Changes => review::changes(app, ui, &pane.facts.name),
-        // STAND-IN(WP-13 summary,
-        // WP-14 files, WP-15 changes, WP-16 checks, and the packages for
-        // todos, checkpoints, processes, timeline and context): each takes
-        // its arm when it lands.
-        PanelId::Summary
-        | PanelId::Todos
-        | PanelId::Checkpoints
-        | PanelId::Processes
-        | PanelId::Timeline
-        | PanelId::Context => placeholder(panel, ui),
-    }
-}
-
-/// What stands where a panel will be.
-fn placeholder(panel: PanelId, ui: &Ui) -> El {
-    let name = title(panel);
-    match panel.kind() {
-        // A strip is one row tall: no room for an empty state.
-        PanelKind::Strip => row()
-            .w_full()
-            .h(limits::STRIP_HEIGHT)
-            .items_center()
-            .gap(space::MD)
-            .px(space::LG)
-            .child(icon(glyph(panel), size::ICON).color(ui.theme.text.faint.into()))
-            .child(label(name, typography::SMALL_STRONG, ui.theme.text.label))
-            .child(label(&copy::panel_pending(name), typography::SMALL, ui.theme.text.faint).truncate()),
-        PanelKind::Tab | PanelKind::Dock => {
-            ui::empty_state(ui, glyph(panel), name, &copy::panel_pending(name))
-        }
+        // WP-19: the six smaller panels.
+        PanelId::Summary => panels::summary::view(app, ui, &pane.facts.name),
+        PanelId::Todos => panels::todos::view(app, ui, &pane.facts.name),
+        PanelId::Checkpoints => panels::checkpoints::view(app, ui, &pane.facts.name),
+        PanelId::Processes => panels::processes::view(app, ui, &pane.facts.name),
+        PanelId::Timeline => panels::timeline::view(app, ui, &pane.facts.name),
+        PanelId::Context => panels::context::view(app, ui, &pane.facts.name),
     }
 }

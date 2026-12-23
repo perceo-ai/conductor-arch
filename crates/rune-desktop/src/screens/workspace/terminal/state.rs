@@ -10,7 +10,7 @@ use super::input::InputQueue;
 use super::limits::MAX_TERMINALS;
 use super::screen::Screen;
 use super::scripts::{Pending, RunScript, ScriptKind};
-use super::seams::{ChatTarget, Notice};
+use super::seams::Notice;
 
 /// Names one terminal tab for as long as the tab exists. Never shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -153,8 +153,6 @@ pub struct Dock {
     pub closing: Option<TerminalId>,
     /// The size of the terminal area as last measured.
     pub size: Option<GridSize>,
-    /// The chat a prompt would be added to. See `seams`.
-    pub chat: Option<ChatTarget>,
 }
 
 impl Dock {

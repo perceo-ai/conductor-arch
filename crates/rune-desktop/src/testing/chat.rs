@@ -115,6 +115,8 @@ struct Inner {
     answers: Vec<(String, ProviderInteractionResolution)>,
     /// When set, answers are refused with this reason.
     refusal: Option<String>,
+    /// How many subagents the daemon says are still at work.
+    subagents: usize,
 }
 
 /// Cheap to clone; clones share one chat.
@@ -137,6 +139,7 @@ impl FakeChat {
                 asks: Vec::new(),
                 answers: Vec::new(),
                 refusal: None,
+                subagents: 0,
             })),
         }
     }
@@ -249,6 +252,11 @@ impl FakeChat {
         });
     }
 
+    /// How many subagents the daemon reports as still at work in the chat.
+    pub fn set_active_subagents(&self, count: usize) {
+        self.lock().subagents = count;
+    }
+
     /// The agent asks something. Returns the event the daemon sends.
     #[must_use]
     pub fn ask(&self, record: ProviderInteractionRecord) -> ArchcarEvent {
@@ -346,7 +354,7 @@ impl FakeChat {
                     thread_id: mine,
                     items,
                     total_top_level: total - nested,
-                    active_subagent_count: 0,
+                    active_subagent_count: inner.subagents,
                     leading_user_turn,
                 })
             }

@@ -2,6 +2,7 @@
 //! a machine's agents.
 
 pub const TITLE: &str = "Skills";
+pub const DETAIL: &str = "The skills and MCP servers this machine's agents have, and keeping them the same across agents.";
 pub const USE_HINT: &str = "Type / in a chat to use one.";
 pub const EMPTY_TITLE: &str = "No skills yet";
 pub const EMPTY_DETAIL: &str = "Skills installed for any agent on this machine show up here.";

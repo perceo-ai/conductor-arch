@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use archductor_core::archcar::transfer::scripted::{ScriptedDaemon, repository};
-use rune::TextEdit;
+use rune::{Key, Mods, TextEdit};
 
 use super::state::{Flow, Stage};
 use super::{ADD_DIALOG, FLOW_DIALOG};
@@ -171,6 +171,50 @@ fn switching_selects_the_machine_and_forgetting_it_comes_back_here() {
 }
 
 #[test]
+fn renaming_changes_what_a_machine_is_called_and_nothing_else() {
+    let home = three_machines();
+    home.set_identity(devbox_id());
+    let mut harness = settings(&home, true);
+    assert_eq!(harness.state().daemon.label(), "Devbox");
+
+    harness.click("machine-rename-devbox");
+    assert!(says(&harness, &copy::rename_title("Devbox")));
+    harness.snapshot("machines-rename-dark");
+    harness.assert_accessible();
+    harness.click("prompt-cancel");
+    assert!(says(&harness, "Devbox"), "cancelling keeps the name");
+
+    // The name starts selected, so typing replaces it.
+    harness.click("machine-rename-devbox");
+    harness.press(Key::Text("Build box".to_owned()), Mods::default());
+    harness.click("prompt-confirm");
+    assert!(says(&harness, "Build box"), "{:?}", harness.texts());
+    assert!(says(&harness, &copy::renamed("Build box")));
+    // Still the machine in use, at the same address, under its new name.
+    assert_eq!(home.identity(), devbox_id());
+    assert_eq!(harness.state().daemon.identity(), devbox_id());
+    assert_eq!(harness.state().daemon.label(), "Build box");
+    assert!(harness.has("machine-in-use-devbox"));
+    assert!(says(&harness, "devbox:7420"));
+    assert!(harness.has("machine-studio"));
+}
+
+#[test]
+fn this_computer_has_no_name_to_change_and_a_pinned_window_renames_nothing() {
+    let home = three_machines();
+    let harness = settings(&home, true);
+    assert!(harness.has("machine-local"));
+    assert!(!harness.has("machine-rename-local"));
+    assert!(harness.has("machine-rename-studio"));
+
+    home.set_identity(DaemonId::EnvPinned("devbox:7420".to_owned()));
+    let harness = settings(&home, true);
+    let tree = harness.tree();
+    let rename = tree.find("machine-rename-studio").expect("the rename button");
+    assert!(rename.has_state("disabled"), "renaming is off under a pin");
+}
+
+#[test]
 fn adding_a_machine_verifies_it_before_saving_then_switches_to_it() {
     for (dark, mode) in [(true, "dark"), (false, "light")] {
         add_a_machine(dark, mode);
@@ -254,6 +298,87 @@ fn the_add_dialog_renders_light_and_hides_the_token_for_ssh() {
 }
 
 #[test]
+fn a_list_that_cannot_be_read_says_why_and_reading_again_recovers() {
+    let home = three_machines();
+    let failure = DaemonError::Storage("clients.json is damaged".to_owned());
+    home.fail_machines(Some(failure.clone()));
+    let mut harness = settings(&home, true);
+    assert!(harness.has("machines-failed"), "{:?}", harness.keys());
+    assert!(says(&harness, &failure.to_string()));
+    assert!(!harness.has("machine-local"), "no list is made up");
+    harness.snapshot("machines-failed-dark");
+    harness.assert_accessible();
+
+    home.fail_machines(None);
+    harness.click("machines-retry");
+    assert!(!harness.has("machines-failed"));
+    assert!(harness.has("machine-devbox"));
+    assert!(harness.has("machine-in-use-local"));
+}
+
+#[test]
+fn a_switch_that_fails_changes_nothing_and_says_why() {
+    let home = three_machines();
+    let mut harness = settings(&home, true);
+    home.refuse_switch(Some(DaemonError::NotAuthorized));
+    harness.click("machine-switch-devbox");
+    assert_eq!(home.identity(), DaemonId::Local);
+    assert_eq!(harness.state().daemon.identity(), DaemonId::Local);
+    assert!(harness.has("machine-in-use-local"));
+    assert!(harness.has("machine-switch-devbox"));
+    let reason = connection::switch_failed(&DaemonError::NotAuthorized.to_string());
+    assert!(says(&harness, &reason), "{:?}", harness.texts());
+
+    home.refuse_switch(None);
+    harness.click("machine-switch-devbox");
+    assert_eq!(home.identity(), devbox_id());
+}
+
+#[test]
+fn forgetting_asks_first_and_cancelling_keeps_the_machine() {
+    let home = three_machines();
+    let mut harness = settings(&home, true);
+    harness.click("machine-forget-studio");
+    assert!(says(&harness, &copy::forget_title("Studio")));
+    assert!(says(&harness, copy::FORGET_DETAIL));
+    harness.click("prompt-cancel");
+    assert!(harness.has("machine-studio"));
+
+    harness.click("machine-forget-studio");
+    harness.click("prompt-confirm");
+    assert!(!harness.has("machine-studio"));
+    assert!(harness.has("machine-devbox"));
+    // It was not the one in use: nothing else moves.
+    assert_eq!(home.identity(), DaemonId::Local);
+    assert!(harness.has("machine-in-use-local"));
+}
+
+#[test]
+fn with_nothing_found_nearby_the_dialog_is_the_form_and_cancel_saves_nothing() {
+    let home = FakeDaemon::new();
+    let mut harness = settings(&home, true);
+    harness.click("machines-add");
+    assert!(!harness.has("add-machine-looking"), "the search has ended");
+    assert!(!harness.has("add-machine-nearby"), "no empty list is drawn");
+    let tree = harness.tree();
+    let confirm = tree.find("add-machine-confirm").expect("the add button");
+    assert!(confirm.has_state("disabled"), "nothing to add without an address");
+
+    harness.type_into("add-machine-address", "devbox:7420");
+    harness.type_into("add-machine-token", "secret");
+    harness.click("add-machine-cancel");
+    assert!(!harness.state().overlays.is_open(ADD_DIALOG));
+    assert_eq!(home.identity(), DaemonId::Local);
+    assert!(harness.has("machines-none"));
+
+    // Opened again it starts empty: the token typed before is not kept.
+    harness.click("machines-add");
+    let form = &harness.state().screens.settings.machines.form;
+    assert_eq!(form.address.text, "");
+    assert_eq!(form.token.text, "");
+}
+
+#[test]
 fn copying_a_workspace_here_leaves_the_original_running() {
     let (home, home_script, _devbox, devbox_script) = pair(empty(), with_workspace());
     home.set_identity(devbox_id());
@@ -269,7 +394,7 @@ fn copying_a_workspace_here_leaves_the_original_running() {
     assert!(!read(&devbox_script).asked.contains(&"archive"));
     assert!(!harness.state().overlays.is_open(FLOW_DIALOG));
     assert!(harness.state().screens.settings.machines.flow.is_none());
-    assert!(says(&harness, &copy::copied(WORKSPACE, connection::THIS_MACHINE)));
+    assert!(says(&harness, &copy::copied(WORKSPACE, connection::THIS_COMPUTER)));
 }
 
 #[test]
