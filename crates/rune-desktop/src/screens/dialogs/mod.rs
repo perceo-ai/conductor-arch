@@ -108,6 +108,7 @@ impl State {
     fn serial(&self) -> Serial {
         Serial(self.serial)
     }
+
 }
 
 /// Open `dialog`, replacing any other. `opener` is the key of the element
@@ -137,6 +138,27 @@ pub fn open(app: &mut AppState, dialog: Dialog, opener: Option<&str>) {
     state.form = Some(form);
     overlay::update(app, Overlay::OpenDialog(key.to_owned()));
     on_open(app);
+}
+
+/// Which dialog is on show, and what about. For tests of the buttons and
+/// commands that open one. Escape closes the overlay and leaves the form
+/// behind until the next opening, so the overlay is what says it is open.
+#[cfg(test)]
+#[must_use]
+pub fn on_show(app: &AppState) -> Option<Dialog> {
+    let dialog = match app.screens.dialogs.form.as_ref()? {
+        Form::AddRepository(_) => Dialog::AddRepository,
+        Form::NewWorkspace(form) => Dialog::NewWorkspace {
+            repository: form.repository.clone(),
+        },
+        Form::WorkspaceActions(form) => Dialog::WorkspaceActions {
+            workspace: form.workspace.clone(),
+        },
+        Form::BackgroundTask(form) => Dialog::BackgroundTask {
+            repository: form.repository.clone(),
+        },
+    };
+    app.overlays.is_open(dialog.key()).then_some(dialog)
 }
 
 /// Close whichever of these dialogs is open and forget its form.

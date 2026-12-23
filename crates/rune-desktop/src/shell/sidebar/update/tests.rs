@@ -8,9 +8,11 @@ use archductor_core::archcar::protocol::ArchcarRequest;
 
 use crate::daemon::DaemonId;
 use crate::domain::WorkspaceId;
+use crate::screens::dialogs::{self, Dialog};
 use crate::settings::PrefsStore;
-use crate::shell::sidebar::handoff::{Handoff, Requested, SplitSide};
+use crate::settings::SplitDirection;
 use crate::shell::sidebar::tests::{agreeable, changes, rows_of};
+use crate::state::Route;
 use crate::strings::sidebar_menus as copy;
 use crate::testing::{FakeDaemon, Harness};
 use crate::update::flush_prefs;
@@ -235,31 +237,60 @@ fn an_archductor_row_can_pause_its_watch() {
 }
 
 #[test]
-fn controls_for_parts_not_rebuilt_yet_ask_through_the_seam() {
+fn the_plus_buttons_open_the_repository_and_workspace_dialogs() {
     let mut app = Harness::new();
-    let asked = |app: &Harness| app.state().shell.sidebar_state.requested.clone();
-    app.click("add-repository");
-    assert_eq!(asked(&app), Requested(Some(Handoff::AddRepository)));
-    app.click("repository-conductor-new-workspace");
-    assert_eq!(
-        asked(&app),
-        Requested(Some(Handoff::NewWorkspace {
-            repository: "conductor".into()
-        }))
-    );
+    app.click("sidebar-add-repository");
+    assert!(app.state().overlays.is_open(Dialog::AddRepository.key()));
+    assert!(app.has("add-repository-path"));
+    app.press(Key::Escape, Mods::default());
+    assert!(!app.state().overlays.is_open(Dialog::AddRepository.key()));
+
+    app.click("repository-storefront-new-workspace");
+    let showing = |app: &Harness| dialogs::on_show(app.state());
+    let new_workspace = |repository: &str| Dialog::NewWorkspace {
+        repository: repository.into(),
+    };
+    assert_eq!(showing(&app), Some(new_workspace("storefront")));
+    assert!(app.state().overlays.is_open(new_workspace("").key()));
+    app.press(Key::Escape, Mods::default());
+    assert_eq!(showing(&app), None);
+
+    // The repository's own menu offers the same dialog.
+    app.click("repository-conductor-menu-trigger");
+    app.click("repository-conductor-menu-new-workspace");
+    assert_eq!(showing(&app), Some(new_workspace("conductor")));
+}
+
+#[test]
+fn a_workspace_opens_beside_the_one_showing() {
+    let mut app = Harness::builder()
+        .route(Route::Workspace {
+            name: "payments-retry".into(),
+        })
+        .start();
+    let panes = |app: &Harness| app.state().prefs.view(&DaemonId::Local).panes.clone();
+    assert_eq!(panes(&app).workspaces, [WorkspaceId(1)]);
+
     choose(&mut app, "workspace-daemon-logs", "split-right");
-    assert_eq!(
-        asked(&app),
-        Requested(Some(Handoff::OpenInSplit {
-            workspace: "daemon-logs".into(),
-            side: SplitSide::Right,
-        }))
-    );
-    assert!(
-        app.state()
-            .overlays
-            .toasts
-            .messages()
-            .contains(&copy::NOT_REBUILT)
-    );
+    let layout = panes(&app);
+    assert_eq!(layout.workspaces, [WorkspaceId(1), WorkspaceId(3)]);
+    assert_eq!(layout.direction, SplitDirection::Right);
+    // The new pane has the focus, so the route follows it.
+    assert_eq!(app.state().nav.workspace(), Some("daemon-logs"));
+
+    // There is no room for a third pane, so the next one takes the pane
+    // without focus and the two stay as they were arranged.
+    choose(&mut app, "workspace-fix-flaky-sync", "split-down");
+    let layout = panes(&app);
+    assert_eq!(layout.workspaces, [WorkspaceId(4), WorkspaceId(3)]);
+    assert_eq!(layout.direction, SplitDirection::Right);
+
+    // From one pane, "split down" stacks the two.
+    let mut app = Harness::builder()
+        .route(Route::Workspace {
+            name: "payments-retry".into(),
+        })
+        .start();
+    choose(&mut app, "workspace-daemon-logs", "split-down");
+    assert_eq!(panes(&app).direction, SplitDirection::Down);
 }

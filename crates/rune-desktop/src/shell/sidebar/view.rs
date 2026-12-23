@@ -59,7 +59,7 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
                 .action(add(
                     ui,
                     copy::ADD_REPOSITORY,
-                    "add-repository",
+                    handoff::ADD_REPOSITORY_KEY,
                     Handoff::AddRepository,
                 ))
                 .build(&ui.kit)
