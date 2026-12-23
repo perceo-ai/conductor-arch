@@ -88,7 +88,7 @@ fn open_workspace_folder_asks_the_file_manager_and_not_for_another_machine() {
         .start();
     assert!(!available(remote.state(), Id::OpenWorkspaceFolder));
     remote.press(Key::Command('o'), MOD);
-    assert!(remote.state().os.host.calls().is_empty());
+    assert_eq!(remote.state().os.host.calls(), []);
 }
 
 #[test]
