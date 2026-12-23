@@ -6,6 +6,10 @@ use crate::shell::sidebar::model::{SidebarInput, SidebarModel};
 use crate::state::AppState;
 use crate::strings::palette as copy;
 
+/// How many of a workspace's files are searched. A list this long is
+/// already past what a person reads; the Files panel shows the rest.
+const FILE_LIMIT: usize = 500;
+
 /// What a matched hint costs against a matched title, so a workspace found
 /// by its repository's name ranks below anything found by its own.
 const HINT_PENALTY: u32 = 100_000;
@@ -16,6 +20,11 @@ pub enum Target {
     Command(CommandId),
     Workspace(String),
     Archductor(i64),
+    /// A file of the workspace on screen, by its path in the workspace.
+    File {
+        workspace: String,
+        path: String,
+    },
 }
 
 /// One result.
@@ -56,7 +65,10 @@ impl Model {
             entries.sort_by_key(|entry| recency(entry).unwrap_or(usize::MAX));
             entries
         } else {
+            // Files are found only by searching: listed unasked, they would
+            // bury the commands.
             let mut ranked: Vec<(u32, Entry)> = everything(app)
+                .chain(files(app))
                 .filter_map(|entry| Some((rank(query, &entry)?, entry)))
                 .collect();
             ranked.sort_by_key(|(rank, _)| *rank);
@@ -113,4 +125,26 @@ fn everything(app: &AppState) -> impl Iterator<Item = Entry> {
         recent: false,
     });
     commands.into_iter().chain(workspaces).chain(archductors)
+}
+
+/// The files of the workspace on screen, once its list has been read.
+fn files(app: &AppState) -> Vec<Entry> {
+    let Some(workspace) = app.nav.workspace() else {
+        return Vec::new();
+    };
+    let listing = app.screens.workspace.files.listing(workspace);
+    listing
+        .paths(FILE_LIMIT)
+        .into_iter()
+        .map(|path| Entry {
+            target: Target::File {
+                workspace: workspace.to_owned(),
+                path: path.clone(),
+            },
+            title: path,
+            hint: copy::FILE.to_owned(),
+            keys: None,
+            recent: false,
+        })
+        .collect()
 }

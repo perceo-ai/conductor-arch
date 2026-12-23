@@ -11,7 +11,7 @@ use rune::{El, Tx};
 use super::{COMMANDS, CommandId, actions};
 use crate::domain::workspace::PullRequestState;
 use crate::domain::{Lifecycle, WorkspaceFacts};
-use crate::screens;
+use crate::screens::{self, archductor};
 use crate::shell::sidebar::model::{SidebarInput, SidebarModel};
 use crate::shell::{palette, shortcuts};
 use crate::state::{AppState, Route};
@@ -117,7 +117,8 @@ pub fn available(app: &AppState, id: CommandId) -> bool {
         | Id::GoToAchievements
         | Id::GoToSettings
         | Id::ToggleSidebar
-        | Id::FilterSidebar => true,
+        | Id::FilterSidebar
+        | Id::NewArchductor => true,
         Id::NavigateBack => app.nav.can_go_back(),
         Id::NavigateForward => app.nav.can_go_forward(),
         Id::NextWorkspace | Id::PreviousWorkspace => !workspace_order(app).is_empty(),
@@ -154,6 +155,10 @@ fn perform(app: &mut AppState, tx: &mut Tx, id: CommandId) {
         Id::NextWorkspace => step_workspace(app, 1),
         Id::PreviousWorkspace => step_workspace(app, -1),
         Id::ToggleSidebar => update(app, Msg::ToggleSidebar),
+        Id::NewArchductor => {
+            // No opener: the palette or the menu bar asked, and both are gone.
+            archductor::update(app, archductor::Msg::OpenCreate { opener: None });
+        }
         Id::FilterSidebar => {
             if !app.shell.sidebar.is_open() {
                 update(app, Msg::ToggleSidebar);

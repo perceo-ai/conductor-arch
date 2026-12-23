@@ -18,7 +18,7 @@ const fn menu(command: &Command) -> Option<&'static str> {
     match command.group {
         Group::General => match command.id {
             CommandId::GoToSettings => None,
-            CommandId::AddRepository => Some(copy::MENU_FILE),
+            CommandId::AddRepository | CommandId::NewArchductor => Some(copy::MENU_FILE),
             _ => Some(copy::GROUP_VIEW),
         },
         Group::Go => Some(copy::GROUP_GO),

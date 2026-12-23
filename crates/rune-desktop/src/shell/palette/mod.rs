@@ -1,5 +1,6 @@
 //! The command palette: one search field over every command that can run
-//! now, every workspace in the sidebar and every Archductor.
+//! now, every workspace in the sidebar, every Archductor, and the files of
+//! the workspace on screen.
 //!
 //! The state is the query and a cursor; the list is worked out from the
 //! inventory each frame, so it is never stale.
@@ -12,6 +13,7 @@ mod view;
 use rune::{TextEdit, Tx};
 
 use crate::commands;
+use crate::screens::workspace::{file_tab, files};
 use crate::state::{AppState, Route};
 use crate::update::{Msg, update};
 
@@ -78,6 +80,11 @@ pub fn toggle(app: &mut AppState, tx: &mut Tx) {
     palette.cursor_query.clear();
     palette.open = true;
     tx.focus(INPUT, false);
+    // The files of the workspace on screen can be searched too. This reads
+    // their list the first time, and again after they changed out of sight.
+    if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
+        files::update(app, files::Msg::Show(workspace));
+    }
 }
 
 pub fn close(app: &mut AppState) {
@@ -124,5 +131,8 @@ pub fn run(app: &mut AppState, tx: &mut Tx, index: usize) {
         }
         Target::Workspace(name) => update(app, Msg::Navigate(Route::Workspace { name })),
         Target::Archductor(id) => update(app, Msg::Navigate(Route::Archductor { id })),
+        Target::File { workspace, path } => {
+            file_tab::update(app, file_tab::Msg::Open { workspace, path });
+        }
     }
 }

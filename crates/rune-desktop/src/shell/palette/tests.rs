@@ -1,12 +1,14 @@
 //! The palette, driven through the harness the way a person drives it.
 
+use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use rune::{Key, Mods};
 
 use super::{INPUT, LIST, Model, Target, option_key};
 use crate::commands::CommandId;
 use crate::state::Route;
 use crate::strings::{commands, palette as copy};
-use crate::testing::{Harness, fixtures};
+use crate::testing::{FakeDaemon, Harness, fixtures};
+use crate::update::Msg;
 
 const PRIMARY: Mods = Mods {
     cmd: true,
@@ -200,4 +202,128 @@ fn is_a_dialog_with_a_combobox_that_announces_the_active_option() {
         "the window behind a modal is out of reach"
     );
     harness.assert_accessible();
+}
+
+const RETRY: &str = "src/payments/retry.rs";
+
+/// A window on the first workspace, whose daemon lists three files.
+fn on_a_workspace_with_files() -> Harness {
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    daemon.respond(|request| match request {
+        ArchcarRequest::ListWorkspaceFiles { workspace } => Some(ArchcarResponse::WorkspaceFiles {
+            workspace: workspace.clone(),
+            files: vec![
+                "README.md".to_owned(),
+                RETRY.to_owned(),
+                "src/lib.rs".to_owned(),
+            ],
+        }),
+        _ => None,
+    });
+    Harness::builder()
+        .daemon(daemon)
+        .route(Route::Workspace {
+            name: fixtures::FIRST_WORKSPACE.to_owned(),
+        })
+        .start()
+}
+
+#[test]
+fn a_file_of_the_workspace_on_screen_is_found_and_opens_in_its_file_tab() {
+    let mut harness = on_a_workspace_with_files();
+    harness.press(Key::Command('p'), PRIMARY);
+    assert!(
+        !titles(&harness).iter().any(|title| title == RETRY),
+        "files are listed only once something is typed"
+    );
+    type_text(&mut harness, "retry.rs");
+    let model = Model::build(harness.state());
+    let first = model.entries.first().unwrap();
+    assert_eq!(
+        first.target,
+        Target::File {
+            workspace: fixtures::FIRST_WORKSPACE.to_owned(),
+            path: RETRY.to_owned(),
+        }
+    );
+    assert_eq!(first.hint, copy::FILE);
+    harness.assert_accessible();
+
+    harness.press(Key::Enter, Mods::NONE);
+    assert!(!harness.state().shell.palette.open);
+    let tab = harness
+        .state()
+        .screens
+        .workspace
+        .file_tab
+        .tab(fixtures::FIRST_WORKSPACE);
+    assert_eq!(
+        tab.open.as_ref().map(|file| file.path.as_str()),
+        Some(RETRY)
+    );
+}
+
+#[test]
+fn files_are_not_offered_away_from_a_workspace() {
+    let mut harness = on_a_workspace_with_files();
+    harness.dispatch(Msg::Navigate(Route::Dashboard));
+    assert_eq!(*harness.state().nav.current(), Route::Dashboard);
+    harness.press(Key::Command('k'), PRIMARY);
+    type_text(&mut harness, "retry.rs");
+    let model = Model::build(harness.state());
+    assert!(
+        !model
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.target, Target::File { .. })),
+        "{:?}",
+        titles(&harness)
+    );
+}
+
+#[test]
+fn new_archductor_is_a_command_that_opens_its_dialog() {
+    let mut harness = open();
+    type_text(&mut harness, "new archductor");
+    let model = Model::build(harness.state());
+    let first = model.entries.first().unwrap();
+    assert_eq!(first.target, Target::Command(CommandId::NewArchductor));
+    harness.press(Key::Enter, Mods::NONE);
+    assert!(!harness.state().shell.palette.open);
+    assert!(
+        harness.has("archductor-create-dialog"),
+        "have {:?}",
+        harness.keys()
+    );
+}
+
+#[test]
+fn every_side_panel_can_be_shown_from_the_palette_on_a_workspace() {
+    let mut harness = on_a_workspace_with_files();
+    for (typed, command) in [
+        ("show todos", CommandId::ShowTodos),
+        ("show checkpoints", CommandId::ShowCheckpoints),
+        ("show processes", CommandId::ShowProcesses),
+        ("show timeline", CommandId::ShowTimeline),
+        ("show context", CommandId::ShowContext),
+    ] {
+        harness.press(Key::Command('k'), PRIMARY);
+        type_text(&mut harness, typed);
+        let model = Model::build(harness.state());
+        let first = model.entries.first().unwrap();
+        assert_eq!(first.target, Target::Command(command), "{typed}");
+        harness.press(Key::Enter, Mods::NONE);
+        assert!(!harness.state().shell.palette.open);
+    }
+    assert!(
+        harness.has("panel-context"),
+        "the last one asked for is showing"
+    );
+
+    // Away from a workspace there is no panel to show.
+    harness.dispatch(Msg::Navigate(Route::Dashboard));
+    assert!(!crate::commands::available(
+        harness.state(),
+        CommandId::ShowTodos
+    ));
 }
