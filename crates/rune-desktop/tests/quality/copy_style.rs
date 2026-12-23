@@ -21,7 +21,18 @@ const PROPER_NOUNS: &[&str] = &[
     "Tailscale",
 ];
 
+/// An example of something a person types, shown as a placeholder or used
+/// as a file's name: a path, a branch, a slug. It is one word with `/`, `-`
+/// or `.` inside it, and is written the way it would be typed.
+fn is_a_typed_example(copy: &str) -> bool {
+    let inside = copy.trim_matches(['/', '-', '.']);
+    !copy.contains(char::is_whitespace) && inside.contains(['/', '-', '.'])
+}
+
 fn breaks_sentence_case(copy: &str) -> Option<String> {
+    if is_a_typed_example(copy) {
+        return None;
+    }
     let mut starts_sentence = true;
     for word in copy.split_whitespace() {
         let letters = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'');
@@ -70,4 +81,16 @@ fn the_check_knows_sentence_case_from_title_case() {
     assert!(breaks_sentence_case("Saved. Try again").is_none());
     assert!(breaks_sentence_case("New Workspace").is_some());
     assert!(breaks_sentence_case("add repository").is_some());
+}
+
+#[test]
+fn an_example_of_what_to_type_is_written_as_typed() {
+    assert!(breaks_sentence_case("/home/you/code").is_none());
+    assert!(breaks_sentence_case("you/auth-refactor").is_none());
+    assert!(breaks_sentence_case("pasted-image.png").is_none());
+    // One plain word, a sentence, and a word that only ends in a mark are
+    // still copy.
+    assert!(breaks_sentence_case("repository").is_some());
+    assert!(breaks_sentence_case("add a-b now").is_some());
+    assert!(breaks_sentence_case("saving...").is_some());
 }
