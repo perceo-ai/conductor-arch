@@ -1,7 +1,8 @@
 //! Something a panel reads from the daemon: the value, whether a read is
 //! under way, and why the last one failed. Every panel here reads through
 //! [`read`], so a failure is always shown and never turns into an empty
-//! list.
+//! list. Reads of one resource can overlap; only the latest one's answer is
+//! taken, so a slow earlier answer never replaces a newer one.
 
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 
@@ -13,7 +14,14 @@ pub struct Resource<T> {
     value: Option<T>,
     loading: bool,
     error: Option<String>,
+    /// The latest read's [`Ticket`].
+    latest: Ticket,
 }
+
+/// Which read of a [`Resource`] an answer is for: [`Resource::begin`] hands
+/// one out and [`Resource::settle`] takes it back.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Ticket(u64);
 
 impl<T> Default for Resource<T> {
     fn default() -> Self {
@@ -21,6 +29,7 @@ impl<T> Default for Resource<T> {
             value: None,
             loading: false,
             error: None,
+            latest: Ticket::default(),
         }
     }
 }
@@ -63,14 +72,40 @@ impl<T> Resource<T> {
         }
     }
 
-    /// A read is going out. What is on screen stays until it answers.
-    pub const fn begin(&mut self) {
+    /// A read is going out. What is on screen stays until it answers. Any
+    /// read still out is overtaken: its answer will be dropped.
+    pub const fn begin(&mut self) -> Ticket {
         self.loading = true;
+        self.overtake()
     }
 
-    /// Take the answer to a read. A failed re-read keeps the value and
-    /// records why; an answer from a machine the app has left is nothing.
-    pub fn settle(&mut self, result: Result<T, DaemonError>) {
+    /// No read is wanted any more: the answer to one still out is dropped.
+    pub const fn cancel(&mut self) {
+        self.loading = false;
+        self.overtake();
+    }
+
+    /// Take a value known to be current, such as what a change the person
+    /// made answered. A read that went out before it is overtaken.
+    pub fn set(&mut self, value: T) {
+        self.cancel();
+        self.value = Some(value);
+        self.error = None;
+    }
+
+    const fn overtake(&mut self) -> Ticket {
+        self.latest = Ticket(self.latest.0.wrapping_add(1));
+        self.latest
+    }
+
+    /// Take the answer to the read `ticket` was handed out for, if it is
+    /// the latest; an earlier read's answer, landing late, is dropped. A
+    /// failed re-read keeps the value and records why; an answer from a
+    /// machine the app has left is nothing.
+    pub fn settle(&mut self, ticket: Ticket, result: Result<T, DaemonError>) {
+        if ticket != self.latest {
+            return;
+        }
         self.loading = false;
         match result {
             Ok(value) => {
@@ -96,11 +131,11 @@ pub fn read<T: 'static>(
     let Some(panels) = app.screens.workspace.panels.of_mut(workspace) else {
         return;
     };
-    slot(panels).begin();
+    let ticket = slot(panels).begin();
     let workspace = workspace.to_owned();
     app.daemon.request(request, move |app, response| {
         if let Some(panels) = app.screens.workspace.panels.of_mut(&workspace) {
-            slot(panels).settle(response.and_then(extract));
+            slot(panels).settle(ticket, response.and_then(extract));
         }
     });
 }
@@ -118,9 +153,9 @@ mod tests {
     fn a_failed_first_read_says_why() {
         let mut resource: Resource<u8> = Resource::default();
         assert!(matches!(resource.read(), Read::Loading));
-        resource.begin();
+        let ticket = resource.begin();
         assert!(resource.is_loading());
-        resource.settle(Err(offline()));
+        resource.settle(ticket, Err(offline()));
         assert!(!resource.is_loading());
         assert!(matches!(resource.read(), Read::Failed(reason) if !reason.is_empty()));
     }
@@ -128,8 +163,10 @@ mod tests {
     #[test]
     fn a_failed_reread_keeps_the_value_and_says_it_is_stale() {
         let mut resource = Resource::default();
-        resource.settle(Ok(1));
-        resource.settle(Err(offline()));
+        let ticket = resource.begin();
+        resource.settle(ticket, Ok(1));
+        let ticket = resource.begin();
+        resource.settle(ticket, Err(offline()));
         assert!(matches!(
             resource.read(),
             Read::Ready {
@@ -137,7 +174,8 @@ mod tests {
                 stale: Some(_)
             }
         ));
-        resource.settle(Ok(2));
+        let ticket = resource.begin();
+        resource.settle(ticket, Ok(2));
         assert!(matches!(
             resource.read(),
             Read::Ready {
@@ -150,9 +188,9 @@ mod tests {
     #[test]
     fn an_answer_from_a_machine_the_app_left_changes_nothing() {
         let mut resource = Resource::default();
-        resource.settle(Ok(1));
-        resource.begin();
-        resource.settle(Err(DaemonError::Superseded));
+        resource.set(1);
+        let ticket = resource.begin();
+        resource.settle(ticket, Err(DaemonError::Superseded));
         assert!(matches!(
             resource.read(),
             Read::Ready {
@@ -160,5 +198,52 @@ mod tests {
                 stale: None
             }
         ));
+    }
+
+    #[test]
+    fn one_read_answered_once_is_taken() {
+        let mut resource = Resource::default();
+        let ticket = resource.begin();
+        resource.settle(ticket, Ok(1));
+        assert!(!resource.is_loading());
+        assert_eq!(resource.value(), Some(&1));
+    }
+
+    #[test]
+    fn an_earlier_read_answered_last_is_dropped() {
+        let mut resource = Resource::default();
+        let earlier = resource.begin();
+        let later = resource.begin();
+        resource.settle(later, Ok(2));
+        resource.settle(earlier, Ok(1));
+        assert_eq!(resource.value(), Some(&2), "the later read's answer stays");
+        resource.settle(earlier, Err(offline()));
+        assert!(matches!(resource.read(), Read::Ready { value: 2, stale: None }));
+    }
+
+    #[test]
+    fn an_earlier_answer_does_not_end_the_later_read() {
+        let mut resource: Resource<u8> = Resource::default();
+        let earlier = resource.begin();
+        let later = resource.begin();
+        resource.settle(earlier, Ok(1));
+        assert!(resource.is_loading(), "the later read is still out");
+        assert_eq!(resource.value(), None);
+        resource.settle(later, Ok(2));
+        assert!(!resource.is_loading());
+    }
+
+    #[test]
+    fn a_value_set_or_a_cancel_overtakes_a_read_still_out() {
+        let mut resource = Resource::default();
+        let read = resource.begin();
+        resource.set(true);
+        resource.settle(read, Ok(false));
+        assert_eq!(resource.value(), Some(&true));
+        let read = resource.begin();
+        resource.cancel();
+        assert!(!resource.is_loading());
+        resource.settle(read, Ok(false));
+        assert_eq!(resource.value(), Some(&true));
     }
 }

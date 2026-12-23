@@ -99,7 +99,7 @@ pub fn update(app: &mut AppState, workspace: &str, msg: Msg) {
         }
         Msg::SpotlightChanged(result) => {
             if let (Ok(active), Some(state)) = (&result, state_mut(app, workspace)) {
-                state.spotlight.settle(Ok(*active));
+                state.spotlight.set(*active);
             }
             let done = result.map(|active| {
                 if active {
