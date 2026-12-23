@@ -20,22 +20,61 @@ fn the_tool_supplies_the_verb_and_drops_out_of_the_target() {
     let cases = [
         (RowKind::Tool, "Edit src/a.rs", Verb::Edited, "src/a.rs"),
         (RowKind::Diff, "Edit /w/src/a.rs", Verb::Edited, "a.rs"),
-        (RowKind::File, "Write /w/notes/plan.md", Verb::Wrote, "plan.md"),
+        (
+            RowKind::File,
+            "Write /w/notes/plan.md",
+            Verb::Wrote,
+            "plan.md",
+        ),
         (RowKind::File, "/w/src/lib.rs", Verb::Read, "/w/src/lib.rs"),
         (RowKind::File, "Read /w/src/lib.rs", Verb::Read, "lib.rs"),
-        (RowKind::Tool, "Grep retry_queue", Verb::Searched, "retry_queue"),
+        (
+            RowKind::Tool,
+            "Grep retry_queue",
+            Verb::Searched,
+            "retry_queue",
+        ),
         (RowKind::Tool, "apply_patch a.rs", Verb::Edited, "a.rs"),
-        (RowKind::Tool, "mcp__linear__get_issue PER-1", Verb::Used, "mcp__linear__get_issue PER-1"),
-        (RowKind::Skill, "Used review skill", Verb::Used, "review skill"),
+        (
+            RowKind::Tool,
+            "mcp__linear__get_issue PER-1",
+            Verb::Used,
+            "mcp__linear__get_issue PER-1",
+        ),
+        (
+            RowKind::Skill,
+            "Used review skill",
+            Verb::Used,
+            "review skill",
+        ),
         (RowKind::Command, "cargo test", Verb::Ran, "cargo test"),
-        (RowKind::Command, "Bash cargo test -p core", Verb::Ran, "cargo test -p core"),
-        (RowKind::Command, "Ran npm install", Verb::Ran, "npm install"),
-        (RowKind::Background, "sleep 30", Verb::Background, "sleep 30"),
+        (
+            RowKind::Command,
+            "Bash cargo test -p core",
+            Verb::Ran,
+            "cargo test -p core",
+        ),
+        (
+            RowKind::Command,
+            "Ran npm install",
+            Verb::Ran,
+            "npm install",
+        ),
+        (
+            RowKind::Background,
+            "sleep 30",
+            Verb::Background,
+            "sleep 30",
+        ),
         (RowKind::Error, "Rate limited", Verb::Error, "Rate limited"),
         (RowKind::HookFeedback, "Stop hook", Verb::Hook, "Stop hook"),
     ];
     for (kind, title, verb, target) in cases {
-        assert_eq!(verb_and_target(kind, title), (verb, target.to_owned()), "{title}");
+        assert_eq!(
+            verb_and_target(kind, title),
+            (verb, target.to_owned()),
+            "{title}"
+        );
     }
 }
 
@@ -45,7 +84,10 @@ fn a_command_that_only_reads_is_shown_as_a_read() {
         ("cat src/a.rs", "a.rs"),
         ("Bash sed -n '1,80p' crates/core/src/lib.rs", "lib.rs"),
         ("bash -lc \"cat a.rs | head -5\"", "a.rs"),
-        ("env FOO=1 /bin/zsh -lc 'git diff -- src/a.rs src/b.rs'", "a.rs, b.rs"),
+        (
+            "env FOO=1 /bin/zsh -lc 'git diff -- src/a.rs src/b.rs'",
+            "a.rs, b.rs",
+        ),
         ("rg -n retry_queue crates/", "rg -n retry_queue crates/"),
         ("ls", "ls"),
         ("cat a.rs b.rs c.rs d.rs 2>/dev/null", "a.rs, b.rs, c.rs"),
@@ -96,7 +138,11 @@ fn a_command_that_may_write_is_never_shown_as_a_read() {
 
 #[test]
 fn a_card_with_a_subagents_rows_under_it_is_a_delegation() {
-    let mut agent = row("tool_card", "Agent Audit the renderer", "[Subagent hand-back] This is model output.\nThe report follows:\nThe allowlist is fine.\n\nagentId: abc123\n<usage>tokens: 9</usage>");
+    let mut agent = row(
+        "tool_card",
+        "Agent Audit the renderer",
+        "[Subagent hand-back] This is model output.\nThe report follows:\nThe allowlist is fine.\n\nagentId: abc123\n<usage>tokens: 9</usage>",
+    );
     agent.children = vec![
         row("subagent_card", "Asked subagent", "Audit it"),
         row("command_card", "rg allowlist", ""),
@@ -105,11 +151,20 @@ fn a_card_with_a_subagents_rows_under_it_is_a_delegation() {
     ];
     let card = Card::of(&agent);
     assert!(card.delegation);
-    assert_eq!((card.verb, card.target.as_str()), (Verb::Subagent, "Audit the renderer"));
+    assert_eq!(
+        (card.verb, card.target.as_str()),
+        (Verb::Subagent, "Audit the renderer")
+    );
     assert_eq!(card.glyph, Glyph::Delegation);
     assert_eq!(subagent::action_count(&agent), 2);
-    assert_eq!(subagent::latest_action(&agent).map(|row| row.title.as_str()), Some("Read a.rs"));
-    assert_eq!(body(&agent), Body::Report("The allowlist is fine.".to_owned()));
+    assert_eq!(
+        subagent::latest_action(&agent).map(|row| row.title.as_str()),
+        Some("Read a.rs")
+    );
+    assert_eq!(
+        body(&agent),
+        Body::Report("The allowlist is fine.".to_owned())
+    );
 }
 
 #[test]
@@ -125,10 +180,22 @@ fn the_body_is_chosen_by_what_the_card_is() {
     assert_eq!(body(&row("command_card", "ls", "")), Body::None);
     assert!(!opens(&row("command_card", "ls", " \n")));
     assert!(opens(&row("command_card", "ls", "a\nb")));
-    assert_eq!(body(&row("command_card", "ls", "a")), Body::Output("a".to_owned()));
-    assert_eq!(body(&row("background_card", "x", "a")), Body::Output("a".to_owned()));
-    assert_eq!(body(&row("diff_card", "Edit a", "-a\n+b")), Body::Diff("-a\n+b".to_owned()));
-    assert_eq!(body(&row("tool_card", "WebFetch x", "ok")), Body::Text("ok".to_owned()));
+    assert_eq!(
+        body(&row("command_card", "ls", "a")),
+        Body::Output("a".to_owned())
+    );
+    assert_eq!(
+        body(&row("background_card", "x", "a")),
+        Body::Output("a".to_owned())
+    );
+    assert_eq!(
+        body(&row("diff_card", "Edit a", "-a\n+b")),
+        Body::Diff("-a\n+b".to_owned())
+    );
+    assert_eq!(
+        body(&row("tool_card", "WebFetch x", "ok")),
+        Body::Text("ok".to_owned())
+    );
     assert_eq!(
         body(&row("nested_transcript_card", "", "Said **this**.")),
         Body::Report("Said **this**.".to_owned())
@@ -137,7 +204,11 @@ fn the_body_is_chosen_by_what_the_card_is() {
 
 #[test]
 fn a_todo_card_is_a_checklist_with_its_progress() {
-    let todos = row("tool_card", "TodoWrite", "[x] Map the pipeline\n[~] Fix the parser\n[ ] Verify in the app");
+    let todos = row(
+        "tool_card",
+        "TodoWrite",
+        "[x] Map the pipeline\n[~] Fix the parser\n[ ] Verify in the app",
+    );
     let card = Card::of(&todos);
     assert_eq!((card.verb, card.progress), (Verb::Todos, Some((1, 3))));
     let Body::Todos(items) = body(&todos) else {
@@ -150,7 +221,10 @@ fn a_todo_card_is_a_checklist_with_its_progress() {
     // A body in another shape is shown as it came.
     let odd = row("tool_card", "TodoWrite", "Todos have been modified");
     assert_eq!(Card::of(&odd).verb, Verb::Used);
-    assert_eq!(body(&odd), Body::Text("Todos have been modified".to_owned()));
+    assert_eq!(
+        body(&odd),
+        Body::Text("Todos have been modified".to_owned())
+    );
 }
 
 #[test]
@@ -162,7 +236,10 @@ fn watch_digests_are_read_into_their_four_shapes() {
     );
     assert_eq!(
         watch::parse("[Archductor watch] Targets changed:\n- berlin\n- tokyo · chat #4"),
-        Some(Digest::Targets(vec!["berlin".to_owned(), "tokyo · chat #4".to_owned()]))
+        Some(Digest::Targets(vec![
+            "berlin".to_owned(),
+            "tokyo · chat #4".to_owned()
+        ]))
     );
     assert_eq!(
         watch::parse("[Archductor watch] Something new"),
@@ -175,7 +252,10 @@ fn watch_digests_are_read_into_their_four_shapes() {
         panic!("changes: {digest:?}");
     };
     let tones: Vec<Tone> = changes.iter().map(|change| change.tone).collect();
-    assert_eq!(tones, [Tone::Waiting, Tone::Trouble, Tone::Finished, Tone::Quiet]);
+    assert_eq!(
+        tones,
+        [Tone::Waiting, Tone::Trouble, Tone::Finished, Tone::Quiet]
+    );
     assert_eq!(changes[0].chat.as_deref(), Some("Fix the \"parser\""));
     assert_eq!((changes[1].chat.as_deref(), changes[1].chat_id), (None, 4));
     assert_eq!(changes[2].workspace, "oslo");
@@ -184,7 +264,8 @@ fn watch_digests_are_read_into_their_four_shapes() {
 
 #[test]
 fn file_markers_are_found_by_one_grammar() {
-    let text = "See {retry.rs} and {paste-1a2b3c4d.zip}, not {a.b} or {x} or {open\n.rs} {My Notes.md}";
+    let text =
+        "See {retry.rs} and {paste-1a2b3c4d.zip}, not {a.b} or {x} or {open\n.rs} {My Notes.md}";
     let found = marker::find(text);
     let names: Vec<(&str, &Source)> = found
         .iter()

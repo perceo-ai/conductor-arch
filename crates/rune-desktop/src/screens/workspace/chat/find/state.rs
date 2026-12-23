@@ -9,6 +9,9 @@ use crate::domain::chat::search::{Index, Match};
 use crate::domain::chat::tunables::FIND_RESCAN;
 use crate::state::Deadline;
 
+// Four independent yes/no facts about the find bar; none of them is a mode
+// of another, so an enum would not say it better.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Default)]
 pub struct State {
     pub open: bool,
