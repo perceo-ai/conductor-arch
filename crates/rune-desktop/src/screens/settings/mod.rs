@@ -1,15 +1,17 @@
 //! The settings screen: a list of sections, a search over every row, and
 //! the section that is open.
 //!
-//! General, Repository behavior and Advanced are built here, and Machines in
-//! `machines`. Appearance, Agents and Usage belong to later packages: each is one arm in
-//! `view::section`, and until its package lands it shows `hosted::view`.
+//! General, Repository behavior and Advanced are built here, Appearance in
+//! `appearance` and Machines in `machines`. Agents and Usage belong to
+//! later packages: each is one arm in `view::section`, and until its
+//! package lands it shows `hosted::view`.
 //!
 //! A row is drawn by [`row::SettingRow`], so every section's rows look and
 //! read the same; `search::index` lists them, so a new row is found by
 //! search once it is added there.
 
 mod advanced;
+mod appearance;
 mod general;
 mod hosted;
 pub mod machines;
@@ -110,6 +112,7 @@ pub struct State {
     pub general: general::State,
     pub repository: repository::State,
     pub advanced: advanced::State,
+    pub appearance: appearance::State,
     pub machines: machines::State,
 }
 
@@ -122,6 +125,7 @@ impl Default for State {
             general: general::State::default(),
             repository: repository::State::default(),
             advanced: advanced::State::default(),
+            appearance: appearance::State::default(),
             machines: machines::State::default(),
         }
     }
@@ -137,6 +141,7 @@ pub enum Msg {
     General(general::Msg),
     Repository(repository::Msg),
     Advanced(advanced::Msg),
+    Appearance(appearance::Msg),
 }
 
 pub fn update(app: &mut AppState, msg: Msg) {
@@ -156,6 +161,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::General(msg) => general::update(app, msg),
         Msg::Repository(msg) => repository::update(app, msg),
         Msg::Advanced(msg) => advanced::update(app, msg),
+        Msg::Appearance(msg) => appearance::update(app, msg),
     }
 }
 
@@ -194,21 +200,34 @@ impl Screen for Registration {
     fn on_enter(app: &mut AppState) {
         general::load(app);
         repository::enter(app);
+        appearance::enter(app);
         machines::update(app, machines::Msg::Load);
     }
 
-    /// Save, while Repository behavior has changes to save.
+    /// Save, while the section on show has changes to save.
     fn can_run(app: &AppState, command: CommandId) -> bool {
         let state = &app.screens.settings;
         command == CommandId::SaveFile
-            && state.section == Section::Repository
-            && state.repository.changed() > 0
+            && match state.section {
+                Section::Repository => state.repository.changed() > 0,
+                Section::Appearance => state.appearance.changed() > 0,
+                _ => false,
+            }
     }
 
     fn run_command(app: &mut AppState, command: CommandId, _: &mut Tx) {
-        if command == CommandId::SaveFile {
-            update(app, Msg::Repository(repository::Msg::Save));
+        if command != CommandId::SaveFile {
+            return;
         }
+        match app.screens.settings.section {
+            Section::Appearance => update(app, Msg::Appearance(appearance::Msg::Save)),
+            _ => update(app, Msg::Repository(repository::Msg::Save)),
+        }
+    }
+
+    /// The Appearance section previews its changes in the whole app.
+    fn on_tick(app: &mut AppState, _: f64, _: &mut Tx) -> bool {
+        appearance::tick(app)
     }
 
     fn on_resync(app: &mut AppState) {
