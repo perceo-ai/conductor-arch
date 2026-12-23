@@ -155,7 +155,7 @@ Packages WP-01 to WP-03, WP-05, WP-28, WP-29. 24 rows.
 | 1.2.17 | Link policy | WP-28 | changed | `src/os/links.rs::the_policy_table`<br>`src/os/tests.rs::other_links_are_refused_with_a_notice`<br>`src/screens/workspace/chat/tests/cards.rs::a_file_name_in_a_message_is_a_link_that_opens_the_file` | A refused link says so in a notice instead of being swallowed silently |
 | 1.2.20 | App updater | WP-29 | pass | `src/os/updater/tests.rs::a_ready_update_is_offered_once_nothing_is_running`<br>`src/os/updater/tests.rs::the_prompt_waits_while_an_agent_is_working`<br>`src/os/updater/tests.rs::restart_to_update_installs_and_closing_is_not_now_for_that_version`<br>`src/os/updater/tests.rs::restart_is_refused_when_an_agent_started_after_the_prompt`<br>`src/os/updater/tests.rs::a_refused_update_says_so_once_and_offers_nothing`<br>`src/os/updater/tests.rs::the_settings_row_checks_and_installs`<br>`src/os/updater/verdict.rs::a_refused_signature_is_not_trusted_whatever_else_happened`<br>`src/os/updater/platform.rs::the_first_look_and_the_interval_are_the_named_ones` | The real install and relaunch, and the refusals of a wrong key, a changed download and an older feed, are run on Linux, Windows and macOS by `scripts/rune-update-proof.sh` (workflow Rune Update Proof); see `docs/rune/UPDATES.md` |
 | 1.2.21 | Logging | WP-01 | changed | `src/os/log.rs::entries_are_appended_and_the_directory_is_created`<br>`src/os/log.rs::a_full_file_rotates_and_old_files_are_capped`<br>`src/os/tests.rs::caption_buttons_act_on_the_window` | `logs/rune-desktop.log` with a fixed set of categories, rotated at 1 MiB with 3 files kept (CLEANUP.md §1). Window, open and error entries only: requests and events are not logged one by one |
-| 1.2.22 | Packaging | WP-29 | todo | | |
+| 1.2.22 | Packaging | WP-29 | changed | `src/daemon/sidecar.rs::the_packaged_daemon_is_found_from_the_executable` | Manual check [M-E7](#m-e7-the-packages-install-and-update). The packages are built and checked by workflows, not by a cargo test: the Package jobs of Rune Desktop Release and the Rune Update Proof. Linux and Windows passed in CI on #391; macOS has not run on a hosted runner yet |
 | 1.3.12 | Context menus | WP-02 | pass | `src/ui/overlay/tests.rs::a_context_menu_opens_on_right_click_and_from_the_keyboard`<br>`src/screens/workspace/workbench/tests.rs::a_panel_is_hidden_from_its_tab_and_restored_from_the_layout_menu` | The shared menu and its keyboard path. Each menu's items belong to the row of the screen that owns it |
 | 1.3.15 | Toasts | WP-02 | pass | `src/ui/overlay/tests.rs::an_error_toast_is_an_alert_and_goes_away_on_its_own`<br>`src/ui/overlay/tests.rs::an_info_toast_waits_its_turn_and_leaves_before_an_error_does`<br>`src/ui/overlay/tests.rs::a_sticky_toast_stays_until_it_is_closed`<br>`src/ui/overlay/tests.rs::a_toast_waits_while_the_pointer_is_on_it_and_its_button_closes_it` | Rune adds success and warning levels |
 | 1.8.01 | Themes | WP-05 | changed | `src/settings/appearance/live_tests.rs::system_mode_follows_the_computer_while_the_app_runs`<br>`src/settings/appearance/live_tests.rs::a_change_saved_in_the_daemon_is_drawn_on_the_next_frame`<br>`src/settings/appearance/live_tests.rs::the_first_frame_uses_the_look_this_device_remembers`<br>`src/daemon/inventory/tests.rs::another_machine_does_not_bring_its_own_look` | The look always comes from this computer, never from the machine connected to (PARITY.md 3.5) |
@@ -219,7 +219,7 @@ These cut across every screen. The lead (slice E) owns them.
 | CLI parity: settings and hosts (slice D) | pass | `src/daemon/machines/tests.rs::the_cli_and_the_app_agree_on_the_selection_after_the_app_switches`<br>`src/screens/settings/repository/table.rs::every_value_a_row_writes_is_one_the_cli_and_the_daemon_read` | Flow by flow in the [slice notes](parity-checklist/settings-hosts.md) |
 | Docs: `docs/manual-testing-checklist.md`, `progress.md` and `CLAUDE.md` describe the Rune app | todo | | |
 | Old names gone: `lc-` prefixes, "GTK parity" comments, `CommandCenter`, `WorkspaceTabs` | pass | `tests/quality/old_names.rs::no_name_from_the_old_apps_is_left` | One comment cited an Electron stylesheet name; reworded. The check reads every source file, comments included |
-| Side-by-side dev build: "Archductor Rune Dev" with its own bundle id and app-data folder, the same daemon, and no auto-update to or from the production channel; a CI workflow or script produces a signed macOS build | todo | | Starts only when every row above is done and every lane is green |
+| Side-by-side dev build: "Archductor Rune Dev" with its own bundle id and app-data folder, the same daemon, and no auto-update to or from the production channel; a CI workflow or script produces a signed macOS build | todo | Workflow Rune Dev Build (`.github/workflows/rune-dev-build.yml`); `src/os/flavor.rs::the_dev_build_shares_nothing_but_the_service`; `src/os/updater/identity.rs::a_build_that_must_not_update_never_looks` | Ready to run; starts only when every row above is done and every lane is green. If no macOS runner takes it, the owner has approved one local build with `scripts/rune-package.sh` |
 | Owner dogfooding: the coordinator installs the dev build next to the Electron app; every gap the owner reports is fixed or has an issue | todo | | |
 | Switch-over: `desktop/` moved to `archive/desktop/`, out of active CI and release jobs; v1.0.0 release changes | todo | | A draft pull request only, until the owner gives an explicit go-ahead |
 
@@ -355,6 +355,16 @@ the sidebar, the Dashboard and History end to end and read the frame times
 in the log. Headless numbers are in [Large inventory](#large-inventory).
 Result: not run.
 
+### M-E7: The packages install and update
+
+Steps: run the Rune Desktop Release workflow (packages every system and
+checks the app answers with its version; on macOS, that Gatekeeper accepts
+it) and the Rune Update Proof workflow (installs an old build, serves it a
+signed feed, and checks it becomes the new build). Then install each
+package by hand on its system and start the app once. Result: Linux and
+Windows package and update-proof jobs passed in CI on #391. macOS: not run;
+GitHub has not given those jobs a runner. Installing by hand: not run.
+
 ## Intentional differences
 
 Everything marked `changed` above, in one list for the owner to agree to.
@@ -399,6 +409,7 @@ Everything marked `changed` above, in one list for the owner to agree to.
 | 1.6.05 | A watched chat's state has its own vocabulary shown by color alone; the create dialog picks agent and model | The workspace stages' words with a dot beside the word; the dialog offers the agent only, the model is picked in the composer | One vocabulary; one place to pick a model | |
 | 1.8.05 | No font is shipped; system font stacks | Mona Sans and Commit Mono are shipped and are the defaults; a chosen font still wins | Same look on every computer. Open: PARITY.md 3.5 decision 9 recommends system fonts | |
 | 1.8.01 | Theme and the rest of the look come from whichever daemon is connected | Always from this computer | PARITY.md 3.5: connecting to a server should not change how the app looks | |
+| 1.2.22 | Linux: AppImage, deb and rpm. Windows: an NSIS installer | Linux: AppImage and deb, no rpm. Windows: Rune's own setup program and a zip | Rune's bundler makes no rpm (Fedora and openSUSE take the AppImage), and its setup program is what the Rune updater installs with | |
 | 1.3.05 | The switcher's menu lists unsaved Tailscale machines to connect to | They are offered in the Add machine dialog, one step further | One place finds and adds a machine; the switcher only switches | |
 | 1.3.10 | The palette lists archived workspaces, has no recents, and offers "Switch theme" and "Cycle accent" | Archived workspaces are left out, what was run last leads, theme and accent are changed in Settings | Opening an archived workspace was undone by the next refresh (PARITY.md WP-04 cleanup); appearance has one home | |
 | 1.6.02 | Restore only through the row's right-click menu | A Restore button on the row as well | A right-click-only action cannot be found or reached by keyboard | |
@@ -424,6 +435,7 @@ Every `fail` row and every bug the sweep found that is not fixed yet.
 
 | ID | Issue | Summary |
 |---|---|---|
+| 1.2.22 | Not filed (`UPDATES.md`, known limits) | The deb declares no dependencies; Electron's depended on `git`, `gh` and `openssh-client`. Rune's bundler has no setting for them; the app's setup screen checks for the three tools. Also: Windows files are not Authenticode signed (the same as Electron today), and a Linux update needs the system's libssl |
 | 1.4.15 | Not filed | Pressing a file chip inside the composer opens the file, but no test presses one: the harness cannot press a chip inside an input. Needs a harness addition or a manual check |
 | 1.4.02 | [#433](https://github.com/perceo-ai/conductor-arch/issues/433) | Switching workspace with a file's diff on show trips a debug assertion in Rune's paint cache; the test is ignored |
 | 1.5.03 | [#433](https://github.com/perceo-ai/conductor-arch/issues/433) | Pressing Add comment with a bad line number while the diff shows trips the same assertion; the test is ignored |

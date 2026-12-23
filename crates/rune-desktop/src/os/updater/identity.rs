@@ -8,15 +8,16 @@ use std::time::Duration;
 
 use archductor_core::update_check;
 
-use crate::strings;
+use crate::os::flavor::Flavor;
 
 /// The name the feed, the installed files and the Linux package use. Not
 /// `archductor`: that is the command line tool, and both land in `/usr/bin`.
 pub const APP_SLUG: &str = "archductor-desktop";
 
 /// The bundle identifier on macOS and the application id on Windows and
-/// Linux. The Electron app's, so an install is recognised as the same app.
-pub const BUNDLE_ID: &str = "ai.perceo.archductor";
+/// Linux. The released app's is the Electron app's, so an install is
+/// recognised as the same app; the dev build has its own.
+pub const BUNDLE_ID: &str = Flavor::CURRENT.id;
 
 /// The installed program's file name on Windows, where the installer and
 /// the Start menu need it. Packaging gives it the same name everywhere.
@@ -105,10 +106,12 @@ pub fn accepts_unasked() -> bool {
 }
 
 /// Whether this build looks for updates at all: releases do, and so does a
-/// build made for the update test. Anything built from source does not.
+/// build made for the update test. Anything built from source does not, and
+/// neither does the dev build, whatever it was built with: it is not in the
+/// feed, and the released app must never be installed over it.
 #[must_use]
 pub fn updates_itself() -> bool {
-    update_check::is_release_build() || is_test_build()
+    Flavor::CURRENT.updates && (update_check::is_release_build() || is_test_build())
 }
 
 /// This build's version, the one the release workflow stamped.
@@ -155,7 +158,7 @@ pub fn version_banner() -> String {
 /// The name people know the app by.
 #[must_use]
 pub const fn app_name() -> &'static str {
-    strings::APP_NAME
+    Flavor::CURRENT.name
 }
 
 fn parse_key(hex: &str) -> Option<[u8; 32]> {
@@ -173,15 +176,30 @@ fn parse_key(hex: &str) -> Option<[u8; 32]> {
 
 #[cfg(test)]
 mod tests {
+    use super::{BUNDLE_ID, updates_itself};
     use super::{
         CHECK_EVERY, FEED_ASSET, FIRST_CHECK, FIRST_FRAME_TIMEOUT, KEEP_RUNNING, RELEASE_KEY,
         feed_url, parse_key, version_banner,
     };
+    use crate::os::flavor::Flavor;
 
     /// The public half of the release key, as the release workflow and the
     /// brief name it.
     const RELEASE_KEY_HEX: &str =
         "4ff2823c8b68db6238bfea744f4077966d9a997cd256ac7513727b07b207ee4b";
+
+    #[test]
+    fn the_updater_knows_the_app_by_this_builds_identifier() {
+        assert_eq!(BUNDLE_ID, Flavor::CURRENT.id);
+    }
+
+    #[test]
+    fn a_build_that_must_not_update_never_looks() {
+        if !Flavor::CURRENT.updates {
+            assert!(!updates_itself());
+        }
+        assert!(!Flavor::DEV.updates);
+    }
 
     #[test]
     fn the_compiled_key_is_the_release_key() {

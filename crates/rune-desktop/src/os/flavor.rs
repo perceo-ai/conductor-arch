@@ -24,6 +24,10 @@ pub struct Flavor {
     /// A folder of its own inside Archductor's state and log directories,
     /// or none to write straight into them.
     folder: Option<&'static str>,
+    /// Whether this build looks for newer versions and installs them. The
+    /// dev build never does: it is not in the release feed, and must not
+    /// replace itself with the released app.
+    pub updates: bool,
 }
 
 impl Flavor {
@@ -33,6 +37,7 @@ impl Flavor {
         name: strings::APP_NAME,
         id: "ai.perceo.archductor",
         folder: None,
+        updates: true,
     };
 
     /// The build that runs beside the released app.
@@ -40,6 +45,7 @@ impl Flavor {
         name: "Archductor Rune Dev",
         id: "ai.perceo.archductor.rune-dev",
         folder: Some("rune-dev"),
+        updates: false,
     };
 
     /// The build this is.
@@ -89,6 +95,8 @@ mod tests {
         let (release, dev) = (Flavor::RELEASE, Flavor::DEV);
         assert_ne!(dev.name, release.name);
         assert_ne!(dev.id, release.id);
+        assert!(release.updates);
+        assert!(!dev.updates);
 
         let state = dev.state_dir(&paths);
         let logs = dev.logs_dir(&paths);
