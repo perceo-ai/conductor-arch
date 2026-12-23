@@ -2,9 +2,8 @@
 //!
 //! Ported from the *computed* values of `desktop/src/styles` (the Electron
 //! stylesheet resolves through several override passes, so the source files
-//! alone give the wrong answer). The Electron names for the same value
-//! (`--lc-surface`, `--ui-panel`, `--el-1`, `--surface-panel`) collapse into
-//! one token here.
+//! alone give the wrong answer). Where Electron had several names for the
+//! same value, there is one token here.
 //!
 //! The types are here; the values are in [`dark`] and [`light`].
 

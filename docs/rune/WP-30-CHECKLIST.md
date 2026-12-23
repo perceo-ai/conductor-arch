@@ -178,7 +178,27 @@ covers the appendix lists and [`CLEANUP.md`](CLEANUP.md).
 | B | WP-07, WP-08, WP-15 to WP-19; A4 | todo | |
 | C | WP-04, WP-06, WP-20 to WP-22; A2 | todo | |
 | D | WP-24 to WP-27; A5 | todo | |
-| E | WP-01 to WP-03, WP-05, WP-28 to WP-30; A1; `CLEANUP.md` | todo | |
+| E | WP-01 to WP-03, WP-05, WP-28 to WP-30; A1; `CLEANUP.md` | todo | Read item by item against the code for WP-01, WP-02, WP-03, WP-05, WP-28, A1 section 7 and the Rune-app items of `CLEANUP.md`. Most are fixed and have a test. What is left is in [Slice E cleanup leftovers](#slice-e-cleanup-leftovers). WP-29 waits for the updater to merge |
+
+### Slice E cleanup leftovers
+
+Items from the slice E lists that are not fully fixed in the app. Items that
+need a change in `crates/core` or the daemon are follow-ups in `CLEANUP.md`
+and are not repeated here.
+
+| List item | What is left | Where |
+|---|---|---|
+| WP-01 5, A1 7d, `CLEANUP.md` Window and OS 32: the login-shell `PATH` lookup written twice | Still twice in the binary: the app's own copy for editors and tools, and core's for the daemon | `src/os/system.rs` (`login_shell_path`), `crates/core/src/service.rs` |
+| WP-01 8, A1 7c: one name for this computer | "This machine" in the sidebar and connection errors, "This computer" in Settings; one Settings row shows both. Two wordings for the pinned-machine refusal | `src/strings/connection.rs`, `src/strings/machines.rs`, `src/strings/host_readiness.rs`, `src/strings/os.rs` |
+| WP-02 1: one menu, one select, one dialog | The pane menu uses Rune's menu with its own open state; the changes scope picker is a marked stand-in on Rune's select; four dialogs are built on Rune's dialog directly | `src/screens/workspace/pane.rs`, `src/screens/workspace/changes/scope_picker.rs`, `src/shell/confirm.rs`, `src/shell/shortcuts.rs`, `src/shell/palette/view.rs`, `src/screens/host_setup/readiness/gate.rs` |
+| WP-02 2: one avatar | No shared avatar: the picker draws its own two-letter tile, and the sidebar's monogram is computed but never drawn | `src/screens/dialogs/picker.rs`, `src/domain/text.rs` |
+| WP-02 6: a context menu closes when its anchor moves | It stays open while the page scrolls (tested), but nothing closes it when its anchor moves away | `src/ui/menu.rs` |
+| WP-28 7, A1 7c, `CLEANUP.md` Window and OS 36: errors that say what to do | An editor that is not installed says what to do. An editor that fails to start, and a file manager action that fails, still end with the system's raw reason and no next step | `src/strings/os.rs` (`editor_not_started`, `not_opened`) |
+| A1 7a: durations and limits in one module | All are named constants, none a bare number, but they sit in five modules | `src/daemon/limits.rs`, `src/os/system.rs`, `src/os/log.rs`, `src/os/github.rs`, `src/settings/store.rs` |
+| A1 7b: the pairing code's payload | Typed and versioned, but declared in the app, not shared from core | `src/screens/host_setup/pairing/code.rs` |
+| A1 7c: full stops | Sentence case is enforced by a test; full stops are not uniform across error sentences | `src/strings/connection.rs`, `src/strings/os.rs` |
+| A1 7e: a notification leads to its chat | The chat's id is attached to the notification, but nothing handles a click on it | `src/os/alerts.rs` |
+| A1 7e: links work from the keyboard | Not checked in this crate; links go through Rune's own handling | `src/screens/workspace/chat/rows/prose.rs` |
 
 ## Sweeps
 
@@ -198,7 +218,7 @@ These cut across every screen. The lead (slice E) owns them.
 | CLI parity: every user-visible flow with a CLI equivalent, outside settings and hosts | todo | [CLI parity findings](#cli-parity-findings) | Read through and three copies fixed; the open rows there need issues and an owner decision before this is done |
 | CLI parity: settings and hosts (slice D) | todo | | |
 | Docs: `docs/manual-testing-checklist.md`, `progress.md` and `CLAUDE.md` describe the Rune app | todo | | |
-| Old names gone: `lc-` prefixes, "GTK parity" comments, `CommandCenter`, `WorkspaceTabs` | todo | | |
+| Old names gone: `lc-` prefixes, "GTK parity" comments, `CommandCenter`, `WorkspaceTabs` | pass | `tests/quality/old_names.rs::no_name_from_the_old_apps_is_left` | One comment cited an Electron stylesheet name; reworded. The check reads every source file, comments included |
 | Side-by-side dev build: "Archductor Rune Dev" with its own bundle id and app-data folder, the same daemon, and no auto-update to or from the production channel; a CI workflow or script produces a signed macOS build | todo | | Starts only when every row above is done and every lane is green |
 | Owner dogfooding: the coordinator installs the dev build next to the Electron app; every gap the owner reports is fixed or has an issue | todo | | |
 | Switch-over: `desktop/` moved to `archive/desktop/`, out of active CI and release jobs; v1.0.0 release changes | todo | | A draft pull request only, until the owner gives an explicit go-ahead |
@@ -286,6 +306,54 @@ Steps: VoiceOver, NVDA, Orca. The log is announced with its label; each row
 says who spoke; a card's expander says its title and state; an agent prompt
 is announced when it appears; find announces the match count. The tree-level
 facts are asserted by the slice A tests. Result: not run.
+
+### M-E1: The window appears ready and holds its smallest size
+
+Steps: start the signed build. Expect no blank or wrongly colored first
+frame: the window shows in the look this computer last used. Drag it as
+small as it goes; it stops at the minimum and nothing overlaps. macOS,
+Windows, Linux X11, Linux Wayland. The sizes and the first frame's look are
+asserted headless by row 1.2.01's tests. Result: not run.
+
+### M-E2: A hidden window keeps up
+
+Steps: start a long turn, minimize the window (and, on macOS, cover it
+fully with another app) for ten minutes, bring it back. Expect the chat to
+be current at once, with no burst of catching up and no stale "working"
+state. Row 1.2.03's test covers a window that is not in front; a system
+that slows a hidden window's timers can only be seen for real. macOS,
+Windows, Linux. Result: not run.
+
+### M-E3: Closing and quitting on each system
+
+Steps: close the last window. macOS: the app stays in the Dock and a click
+on its icon opens a window again. Windows and Linux: the app quits. Then
+quit with a turn running: the daemon and the turn carry on, and the app
+shows the turn when started again. Row 1.2.04's test covers what quitting
+saves. Result: not run.
+
+### M-E4: A cold start with no daemon running
+
+Steps: stop the Archductor service and any `archcar` process, start the
+signed build. Expect the app to start the daemon by itself and show the
+inventory with no error. Start the Electron app beside it: both show the
+same workspaces from the one daemon. Row 1.2.06's tests cover the start
+through core. Result: not run.
+
+### M-E5: Another machine over SSH, end to end
+
+Steps: add a machine by SSH in Settings, switch to it, open a workspace,
+send a message, switch back to this computer. Then try a host that refuses
+the key: the error says what to do. Rows 1.2.07 to 1.2.10 cover the
+decisions with a fake daemon; a real `ssh` is only run here. Result: not
+run.
+
+### M-E6: A large inventory in the real window
+
+Steps: the dev build against a daemon with 200 or more workspaces. Scroll
+the sidebar, the Dashboard and History end to end and read the frame times
+in the log. Headless numbers are in [Large inventory](#large-inventory).
+Result: not run.
 
 ## Intentional differences
 
