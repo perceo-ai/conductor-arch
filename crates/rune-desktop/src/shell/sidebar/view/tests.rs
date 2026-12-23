@@ -1,0 +1,238 @@
+//! How the sidebar looks and what it exposes: the pictures in the pull
+//! request, and the tree a screen reader walks.
+
+use rune::{Key, Mods};
+
+use crate::daemon::fake::FakeInventory;
+use crate::state::Route;
+use crate::strings::sidebar_peeks as peek_copy;
+use crate::strings::{shell as shell_copy, sidebar as copy};
+use crate::testing::{FakeDaemon, Harness, fixtures};
+use crate::theme::size;
+use crate::update::Msg;
+
+/// Run `scene` in the dark and in the light, and keep a picture of each as
+/// `sidebar-<name>-dark` and `sidebar-<name>-light`.
+fn pictures(name: &str, daemon: impl Fn() -> FakeDaemon, scene: impl Fn(&mut Harness)) {
+    for (mode, light) in [("dark", false), ("light", true)] {
+        let builder = Harness::builder().daemon(daemon());
+        let mut harness = if light { builder.light() } else { builder }.start();
+        scene(&mut harness);
+        assert!(harness.snapshot(&format!("sidebar-{name}-{mode}")).exists());
+        harness.assert_accessible();
+    }
+}
+
+fn fixture() -> FakeDaemon {
+    FakeDaemon::with_inventory(fixtures::inventory())
+}
+
+/// One workspace in each state its glyph can show, some with marks.
+fn every_status() -> FakeDaemon {
+    let plain = |id, name: &str| fixtures::workspace(id, name, "conductor");
+    let with_pr = |id, name: &str, state: &str, checks: &str| {
+        fixtures::with_pull_request(plain(id, name), 100 + id, state, checks)
+    };
+    let mut no_pull_request = plain(2, "no-pull-request");
+    no_pull_request.changed_files = 3;
+    no_pull_request.diff_additions = 128;
+    no_pull_request.diff_deletions = 17;
+    let mut unpushed = plain(3, "unpushed");
+    unpushed.branch_ahead = Some(2);
+    let mut uncommitted = with_pr(4, "uncommitted", "open", "passing");
+    uncommitted.changed_files = 1;
+    uncommitted.diff_additions = 9;
+    let mut behind = with_pr(8, "behind-base", "open", "passing");
+    behind.branch_behind = Some(4);
+    let mut waiting = with_pr(12, "needs-an-answer", "open", "pending");
+    waiting.awaiting_input = true;
+    waiting.active_sessions = 1;
+    let mut busy = plain(13, "agents-at-work");
+    busy.active_sessions = 2;
+    busy.run_running = true;
+    FakeDaemon::with_inventory(FakeInventory {
+        repositories: vec![fixtures::repository(1, "conductor")],
+        workspaces: vec![
+            plain(1, "no-changes"),
+            no_pull_request,
+            unpushed,
+            uncommitted,
+            with_pr(5, "checks-running", "open", "pending"),
+            with_pr(6, "checks-failing", "open", "failing"),
+            with_pr(7, "checks-unknown", "open", "none"),
+            behind,
+            with_pr(9, "checks-passed", "open", "passing"),
+            with_pr(10, "merged", "merged", "passing"),
+            with_pr(11, "closed", "closed", "passing"),
+            waiting,
+            busy,
+        ],
+        archductors: Vec::new(),
+    })
+}
+
+#[test]
+fn pictures_of_the_populated_sidebar() {
+    pictures("populated", fixture, |_| {});
+}
+
+#[test]
+fn pictures_of_the_empty_sidebar() {
+    pictures("empty", FakeDaemon::new, |harness| {
+        assert!(harness.has_text(copy::NO_REPOSITORIES));
+        assert!(harness.has_text(copy::NO_ARCHDUCTORS));
+    });
+}
+
+#[test]
+fn pictures_of_the_filtered_sidebar() {
+    pictures("filtered", fixture, |harness| {
+        harness.type_into("sidebar-filter", "pay");
+    });
+}
+
+#[test]
+fn pictures_of_the_collapsed_sidebar() {
+    pictures("collapsed", fixture, |harness| {
+        harness.dispatch(Msg::ToggleSidebar);
+        assert!(!harness.state().shell.sidebar.is_open());
+        let tree = harness.tree();
+        assert!(
+            tree.find_role("button", shell_copy::SHOW_SIDEBAR).is_some(),
+            "the button that brings it back says so: {:?}",
+            tree.names()
+        );
+    });
+    pictures("groups-folded", fixture, |harness| {
+        harness.dispatch(Msg::ToggleSection("archductors".into()));
+        harness.dispatch(Msg::ToggleSection("repository-conductor".into()));
+    });
+}
+
+#[test]
+fn pictures_of_a_row_in_each_status() {
+    pictures("statuses", every_status, |harness| {
+        harness.dispatch(Msg::TogglePin("checks-failing".into()));
+        let tree = harness.tree();
+        for (row, says) in [
+            ("no-changes", "No changes"),
+            ("no-pull-request", "No pull request yet"),
+            ("unpushed", "Unpushed commits"),
+            ("uncommitted", "Uncommitted changes"),
+            ("checks-running", "Checks running"),
+            ("checks-failing", "Checks failing"),
+            ("checks-unknown", "Checks inconclusive"),
+            ("behind-base", "Behind base"),
+            ("checks-passed", "Checks passed"),
+            ("merged", "Pull request #110 merged"),
+            ("closed", "Pull request #111 closed"),
+        ] {
+            let node = tree.find(&format!("workspace-{row}")).unwrap();
+            let description = node.description.as_deref().unwrap_or_default();
+            assert!(
+                description.starts_with(says),
+                "{row} should say {says:?}, says {description:?}"
+            );
+        }
+        let waiting = tree.find("workspace-needs-an-answer").unwrap();
+        assert!(
+            waiting
+                .description
+                .as_deref()
+                .unwrap()
+                .contains(copy::AWAITING_INPUT)
+        );
+    });
+}
+
+#[test]
+fn pictures_of_an_open_peek_card() {
+    pictures("peek", fixture, |harness| {
+        harness.hover("workspace-daemon-logs");
+        harness.advance(1.0);
+        assert!(harness.has_text(peek_copy::PULL_REQUEST));
+        assert!(harness.has_text("work/daemon-logs"));
+    });
+    pictures("peek-repository", fixture, |harness| {
+        harness.hover("repository-storefront-heading");
+        harness.advance(1.0);
+        assert!(harness.has_text(peek_copy::DEFAULT_BRANCH));
+    });
+}
+
+#[test]
+fn pictures_of_an_open_context_menu() {
+    pictures("context-menu", fixture, |harness| {
+        harness.secondary_click("workspace-daemon-logs");
+        assert!(harness.has("context-menu-archive"));
+    });
+}
+
+#[test]
+fn the_list_is_a_list_with_its_selection_and_page_exposed() {
+    let mut harness = Harness::builder()
+        .route(Route::Workspace {
+            name: "daemon-logs".into(),
+        })
+        .start();
+    let tree = harness.dump_tree("sidebar-wp-06");
+    let list = tree
+        .walk()
+        .find(|node| node.role == "list")
+        .expect("the sidebar's rows are a list");
+    assert!(list.find("workspace-daemon-logs").is_some());
+    let row = tree.find("workspace-daemon-logs").unwrap();
+    assert_eq!(row.role, "list-item");
+    assert!(row.has_state("selected"));
+    assert!(!tree.find("page-dashboard").unwrap().has_state("selected"));
+
+    harness.dispatch(Msg::Navigate(Route::History));
+    let tree = harness.tree();
+    assert!(tree.find("page-history").unwrap().has_state("selected"));
+    assert!(
+        !tree
+            .find("workspace-daemon-logs")
+            .unwrap()
+            .has_state("selected")
+    );
+}
+
+#[test]
+fn arrow_keys_move_through_the_rows() {
+    let mut harness = Harness::new();
+    harness.click("workspace-payments-retry");
+    assert_eq!(
+        harness.focused().as_deref(),
+        Some("workspace-payments-retry")
+    );
+    harness.press(Key::Down, Mods::NONE);
+    assert_eq!(
+        harness.focused().as_deref(),
+        Some("workspace-sidebar-polish")
+    );
+    harness.press(Key::Up, Mods::NONE);
+    assert_eq!(
+        harness.focused().as_deref(),
+        Some("workspace-payments-retry")
+    );
+}
+
+#[test]
+fn the_grip_is_named_and_the_width_stays_within_the_one_pair_of_limits() {
+    let mut harness = Harness::new();
+    let tree = harness.tree();
+    let grip = tree.find("sidebar-grip").expect("the grip");
+    assert_eq!(grip.name.as_deref(), Some(copy::RESIZE), "{grip:?}");
+    harness.change(|state| state.shell.sidebar.set_width(9999.0));
+    let widest = harness.state().shell.sidebar.width();
+    assert!(
+        (widest - size::SIDEBAR_MAX).abs() < f32::EPSILON,
+        "the width stops at the limit: {widest}"
+    );
+    harness.change(|state| state.shell.sidebar.set_width(0.0));
+    let narrowest = harness.state().shell.sidebar.width();
+    assert!(
+        (narrowest - size::SIDEBAR_MIN).abs() < f32::EPSILON,
+        "and at the other: {narrowest}"
+    );
+}

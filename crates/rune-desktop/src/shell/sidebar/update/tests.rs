@@ -1,0 +1,267 @@
+//! What the menus on sidebar rows do.
+
+use std::path::PathBuf;
+
+use rune::{Key, Mods};
+
+use archductor_core::archcar::protocol::ArchcarRequest;
+
+use crate::daemon::DaemonId;
+use crate::domain::WorkspaceId;
+use crate::settings::PrefsStore;
+use crate::shell::sidebar::handoff::{Handoff, Requested, SplitSide};
+use crate::shell::sidebar::tests::{agreeable, changes, rows_of};
+use crate::strings::sidebar_menus as copy;
+use crate::testing::{FakeDaemon, Harness};
+use crate::update::flush_prefs;
+
+fn scratch(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!(
+        "archductor-rune-sidebar-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder.join("prefs.json")
+}
+
+fn app_on(path: &std::path::Path, daemon: &FakeDaemon) -> Harness {
+    Harness::builder()
+        .daemon(daemon.clone())
+        .prefs(PrefsStore::file_without_timer(path.to_owned()))
+        .start()
+}
+
+/// Choose `item` from the menu on the row keyed `row`.
+fn choose(harness: &mut Harness, row: &str, item: &str) {
+    harness.secondary_click(row);
+    harness.click(&format!("context-menu-{item}"));
+}
+
+fn rename_in_the_daemon(daemon: &FakeDaemon, from: &str, to: &str) {
+    daemon.update_inventory(|inventory| {
+        for workspace in &mut inventory.workspaces {
+            if workspace.name == from {
+                to.clone_into(&mut workspace.name);
+            }
+        }
+    });
+}
+
+#[test]
+fn pinning_moves_a_row_to_the_top_and_survives_a_restart() {
+    let path = scratch("pin");
+    let daemon = agreeable();
+    let mut app = app_on(&path, &daemon);
+    assert_eq!(rows_of(&app, "conductor")[0], "workspace-payments-retry");
+    choose(&mut app, "workspace-daemon-logs", "pin");
+    assert_eq!(rows_of(&app, "conductor")[0], "workspace-daemon-logs");
+    let row = app.tree().find("workspace-daemon-logs").cloned().unwrap();
+    assert!(
+        row.description.as_deref().unwrap().contains("Pinned"),
+        "the pin is said in words too: {row:?}"
+    );
+    app.change(flush_prefs);
+    drop(app);
+
+    let mut again = app_on(&path, &daemon);
+    assert_eq!(rows_of(&again, "conductor")[0], "workspace-daemon-logs");
+    // The same item now takes the pin off.
+    again.secondary_click("workspace-daemon-logs");
+    let item = again.tree().find("context-menu-pin").cloned().unwrap();
+    assert_eq!(item.name.as_deref(), Some(copy::UNPIN));
+    again.click("context-menu-pin");
+    assert_eq!(rows_of(&again, "conductor")[0], "workspace-payments-retry");
+}
+
+#[test]
+fn renaming_updates_the_row_and_keeps_its_pin() {
+    let daemon = agreeable();
+    let mut app = Harness::builder().daemon(daemon.clone()).start();
+    choose(&mut app, "workspace-daemon-logs", "pin");
+    choose(&mut app, "workspace-daemon-logs", "rename");
+    assert!(app.has("prompt-input"), "renaming asks for the new name");
+    assert!(
+        changes(&app).is_empty(),
+        "nothing is sent before the answer"
+    );
+    // The current name starts selected, so typing replaces it.
+    app.press(Key::Text("daemon-journal".into()), Mods::default());
+    rename_in_the_daemon(&daemon, "daemon-logs", "daemon-journal");
+    app.click("prompt-confirm");
+
+    assert_eq!(
+        changes(&app),
+        [ArchcarRequest::RenameWorkspace {
+            workspace: "daemon-logs".into(),
+            new_name: "daemon-journal".into(),
+        }]
+    );
+    assert!(!app.has("workspace-daemon-logs"));
+    assert_eq!(rows_of(&app, "conductor")[0], "workspace-daemon-journal");
+    assert!(
+        app.state()
+            .prefs
+            .view(&DaemonId::Local)
+            .pinned_workspaces
+            .contains(&WorkspaceId(3))
+    );
+}
+
+#[test]
+fn archiving_asks_first() {
+    let daemon = agreeable();
+    let mut app = Harness::builder().daemon(daemon.clone()).start();
+    choose(&mut app, "workspace-daemon-logs", "archive");
+    assert!(app.has("prompt-confirm"));
+    assert!(app.has_text(&copy::archive_title("daemon-logs")));
+    assert!(
+        changes(&app).is_empty(),
+        "nothing is sent before the answer"
+    );
+    app.click("prompt-cancel");
+    assert!(changes(&app).is_empty(), "and nothing after a no");
+    assert!(app.has("workspace-daemon-logs"));
+
+    choose(&mut app, "workspace-daemon-logs", "archive");
+    daemon.update_inventory(|inventory| {
+        for workspace in &mut inventory.workspaces {
+            if workspace.name == "daemon-logs" {
+                workspace.status = "archived".into();
+            }
+        }
+    });
+    app.click("prompt-confirm");
+    assert_eq!(
+        changes(&app),
+        [ArchcarRequest::ArchiveWorkspace {
+            workspace: "daemon-logs".into(),
+            remove_worktree: false,
+        }]
+    );
+    assert!(!app.has("workspace-daemon-logs"));
+    let archived = copy::archived("daemon-logs");
+    assert!(
+        app.state()
+            .overlays
+            .toasts
+            .messages()
+            .contains(&archived.as_str())
+    );
+}
+
+#[test]
+fn deleting_says_what_is_lost_and_asks_first() {
+    let mut app = Harness::builder().daemon(agreeable()).start();
+    choose(&mut app, "workspace-daemon-logs", "delete");
+    assert!(app.has_text(&copy::delete_detail("work/daemon-logs")));
+    assert!(
+        changes(&app).is_empty(),
+        "nothing is sent before the answer"
+    );
+    app.click("prompt-confirm");
+    assert_eq!(
+        changes(&app),
+        [ArchcarRequest::DeleteWorkspace {
+            workspace: "daemon-logs".into(),
+            remove_worktree: true,
+            delete_branch: true,
+        }]
+    );
+}
+
+#[test]
+fn a_refusal_is_said_and_changes_nothing() {
+    // The plain fake has no answer for a rename: it refuses.
+    let mut app = Harness::new();
+    choose(&mut app, "workspace-daemon-logs", "rename");
+    // The current name starts selected, so typing replaces it.
+    app.press(Key::Text("daemon-journal".into()), Mods::default());
+    app.click("prompt-confirm");
+    assert!(
+        app.state()
+            .overlays
+            .toasts
+            .messages()
+            .contains(&copy::RENAME_FAILED)
+    );
+    assert!(app.has("workspace-daemon-logs"));
+}
+
+#[test]
+fn a_repository_heading_has_a_menu_a_keyboard_can_reach() {
+    let mut app = Harness::builder().daemon(agreeable()).start();
+    app.click("repository-conductor-menu-trigger");
+    let item = app
+        .tree()
+        .find("repository-conductor-menu-fold")
+        .cloned()
+        .unwrap();
+    assert_eq!(item.name.as_deref(), Some(copy::COLLAPSE));
+    app.click("repository-conductor-menu-fold");
+    assert!(!app.has("workspace-daemon-logs"), "the group folded");
+
+    app.click("repository-conductor-menu-trigger");
+    app.click("repository-conductor-menu-remove");
+    assert!(app.has_text(&copy::remove_repository_title("conductor")));
+    assert!(
+        changes(&app).is_empty(),
+        "nothing is sent before the answer"
+    );
+    app.click("prompt-confirm");
+    assert_eq!(
+        changes(&app),
+        [ArchcarRequest::RemoveRepository {
+            repository: "conductor".into(),
+        }]
+    );
+}
+
+#[test]
+fn an_archductor_row_can_pause_its_watch() {
+    let mut app = Harness::builder().daemon(agreeable()).start();
+    choose(&mut app, "archductor-1", "watch");
+    assert_eq!(
+        changes(&app),
+        [ArchcarRequest::SetArchductorWatchPaused {
+            id: 1,
+            paused: true,
+        }]
+    );
+    // Night shift is paused already, so its item resumes.
+    app.secondary_click("archductor-2");
+    let item = app.tree().find("context-menu-watch").cloned().unwrap();
+    assert_eq!(item.name.as_deref(), Some(copy::RESUME_WATCH));
+}
+
+#[test]
+fn controls_for_parts_not_rebuilt_yet_ask_through_the_seam() {
+    let mut app = Harness::new();
+    let asked = |app: &Harness| app.state().shell.sidebar_state.requested.clone();
+    app.click("add-repository");
+    assert_eq!(asked(&app), Requested(Some(Handoff::AddRepository)));
+    app.click("repository-conductor-new-workspace");
+    assert_eq!(
+        asked(&app),
+        Requested(Some(Handoff::NewWorkspace {
+            repository: "conductor".into()
+        }))
+    );
+    app.click("new-archductor");
+    assert_eq!(asked(&app), Requested(Some(Handoff::NewArchductor)));
+    choose(&mut app, "workspace-daemon-logs", "split-right");
+    assert_eq!(
+        asked(&app),
+        Requested(Some(Handoff::OpenInSplit {
+            workspace: "daemon-logs".into(),
+            side: SplitSide::Right,
+        }))
+    );
+    assert!(
+        app.state()
+            .overlays
+            .toasts
+            .messages()
+            .contains(&copy::NOT_REBUILT)
+    );
+}

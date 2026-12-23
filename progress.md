@@ -14,6 +14,18 @@
 - The Terminal panel is the WP-18 dock; every other panel is a placeholder
   until its package lands (`workbench::registry`). The pane top bar is a
   stand-in for WP-07.
+## Rune Sidebar, WP-06 (2026-12-22)
+
+- WP-06 of the Rune rewrite: the sidebar in `crates/rune-desktop` now has the
+  machine switcher, the marks on workspace and Archductor rows, context menus
+  on workspace, repository and Archductor rows (rename, duplicate, archive,
+  delete, remove repository, pause watch, open in an editor), confirmations
+  before anything is lost, and peek cards on workspace and repository rows.
+- Controls whose target is another work package (new workspace, add
+  repository, splits, transfer, add machine, Archductor dialogs) are drawn and
+  go through one named seam, `src/shell/sidebar/handoff.rs`, which says the
+  part is not rebuilt yet.
+- Rune app only. The Electron app in `desktop/` and the CLI are unchanged.
 ## Rune Host Setup, WP-27 (2026-12-22)
 
 - WP-27 of the Rune rewrite: `crates/rune-desktop/src/screens/host_setup/` has
