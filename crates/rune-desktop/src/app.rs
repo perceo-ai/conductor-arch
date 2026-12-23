@@ -113,7 +113,8 @@ pub fn build(launch: Launch) -> App<AppState> {
             let fonts = sync_fonts(state, tx);
             let overlays = ui::overlay::poll(state, clock, tx);
             let screens = screens::on_tick(state, clock, tx);
-            fonts || overlays || screens
+            let updates = os::updater::poll(state, tx);
+            fonts || overlays || screens || updates
         }),
         ..AppSpec::without_init(strings::APP_NAME, size::WINDOW_DEFAULT, shell::view)
     };
@@ -149,8 +150,10 @@ pub fn build(launch: Launch) -> App<AppState> {
     };
     let ui = app.handle();
     app.init(move || {
-        let daemon = Daemon::new(launch.transport, ui, launch.execution);
+        let daemon = Daemon::new(launch.transport, ui.clone(), launch.execution);
         let mut state = AppState::with_prefs(daemon, loaded, launch.os);
+        let log = state.os.log.clone();
+        state.os.updater.attach(&ui, &log);
         update(&mut state, Msg::Refresh);
         state
     })
@@ -171,7 +174,7 @@ pub fn run() -> ExitCode {
         os::alerts::register(&log);
         log.write(
             Category::App,
-            concat!("started ", env!("CARGO_PKG_VERSION")),
+            &format!("started {}", os::updater::identity::current_version()),
         );
     }
     let app = build(launch);

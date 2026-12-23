@@ -13,6 +13,7 @@
 //! - [`alerts`]: system notifications, the finished-chat sound, and
 //!   do-not-disturb.
 //! - [`crash`]: what happens when the app panics.
+//! - [`updater`]: the app updating itself.
 //!
 //! Electron had all of this in one 1,032-line `main.ts` around module-level
 //! variables. Here the only state is [`Os`], one field of `AppState`.
@@ -27,6 +28,7 @@ pub mod log;
 pub mod open;
 pub mod platform;
 mod system;
+pub mod updater;
 pub mod window;
 
 use archductor_core::paths::AppPaths;
@@ -37,6 +39,7 @@ pub use alerts::Alerts;
 pub use host::Host;
 pub use log::{Category, Log};
 pub use platform::{Platform, WindowControls};
+pub use updater::Updater;
 
 /// The app's hold on the operating system. Lives at `app.os`.
 pub struct Os {
@@ -50,29 +53,42 @@ pub struct Os {
     /// Whether the window has keyboard focus. Starts `true`: a window opens
     /// focused, and the first event comes only when that changes.
     pub window_focused: bool,
+    /// The app updating itself: live, scripted, or off.
+    pub updater: Updater,
 }
 
 impl Os {
     /// The real computer, logging to Archductor's log directory.
     #[must_use]
     pub fn system(paths: &AppPaths) -> Self {
-        Self::new(Host::system(), Log::for_paths(paths), Alerts::System)
+        Self::new(
+            Host::system(),
+            Log::for_paths(paths),
+            Alerts::System,
+            Updater::system(),
+        )
     }
 
     /// Nothing real: a scripted host and a log kept in memory. For tests and
     /// headless renders, which must not start programs or write files.
     #[must_use]
     pub fn scripted() -> Self {
-        Self::new(Host::scripted(), Log::memory(), Alerts::scripted())
+        Self::new(
+            Host::scripted(),
+            Log::memory(),
+            Alerts::scripted(),
+            Updater::scripted(),
+        )
     }
 
-    fn new(host: Host, log: Log, alerts: Alerts) -> Self {
+    fn new(host: Host, log: Log, alerts: Alerts, updater: Updater) -> Self {
         Self {
             host,
             log,
             alerts,
             platform: Platform::CURRENT,
             window_focused: true,
+            updater,
         }
     }
 }

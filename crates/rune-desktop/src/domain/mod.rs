@@ -23,6 +23,7 @@ pub mod pull_request;
 pub mod stage;
 pub mod text;
 pub mod time;
+pub mod updates;
 pub mod work_items;
 pub mod workspace;
 pub mod workspace_file;
