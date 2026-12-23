@@ -55,6 +55,7 @@ pub mod time;
 pub mod timeline;
 pub mod toast;
 pub mod todos;
+pub mod updates;
 pub mod window;
 pub mod workbench;
 pub mod workspace;
