@@ -15,6 +15,9 @@ mod chats;
 pub mod diff_viewer;
 mod drop_zones;
 mod fetch;
+mod file_hooks;
+pub mod file_tab;
+pub mod files;
 mod model;
 mod open_in;
 mod pane;
@@ -28,6 +31,10 @@ mod update;
 mod view;
 pub mod workbench;
 
+// Named `tests.rs` so the quality checks read it as test code.
+#[cfg(test)]
+#[path = "file_host/tests.rs"]
+mod file_tests;
 #[cfg(test)]
 mod tests;
 
@@ -74,6 +81,7 @@ impl Screen for Registration {
             terminal::update(app, terminal::Msg::Show { workspace });
         }
         workbench::update(app, workbench::Msg::Enter);
+        file_hooks::on_enter(app);
     }
 
     fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
@@ -81,6 +89,7 @@ impl Screen for Registration {
         panels::on_daemon_event(app, event);
         pull_request::on_daemon_event(app, event);
         terminal::on_daemon_event(app, event);
+        file_hooks::on_daemon_event(app, event);
         review::on_daemon_event(app, event);
     }
 
@@ -107,10 +116,14 @@ impl Screen for Registration {
         pull_request::on_resync(app);
         terminal::on_resync(app);
         workbench::resync(app);
+        file_hooks::on_resync(app);
         review::resync(app);
     }
 
     fn can_run(app: &AppState, command: CommandId) -> bool {
+        if file_hooks::can_run(app, command) {
+            return true;
+        }
         let Some(workspace) = app.nav.workspace() else {
             return false;
         };
@@ -124,6 +137,7 @@ impl Screen for Registration {
     }
 
     fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
+        file_hooks::run_command(app, command);
         let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
             return;
         };

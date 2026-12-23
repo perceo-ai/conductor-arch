@@ -23,6 +23,7 @@ pub mod dialog;
 pub mod dialogs;
 pub mod diff;
 pub mod diff_viewer;
+pub mod files;
 pub mod gallery;
 pub mod history;
 pub mod host_setup;

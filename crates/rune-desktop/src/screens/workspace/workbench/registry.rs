@@ -80,8 +80,14 @@ pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui,
         PanelId::Terminal => terminal::view(app, ui, &pane.facts.name).h_full(),
         // STAND-IN(WP-09 chat): the chat the pane's workspace was left on,
         // by name.
+        // WP-16: an open file takes the chat's place, as a file tab does.
+        PanelId::Chat if super::super::file_tab::is_open(app, &pane.facts.name) => {
+            super::super::file_tab::view(app, ui, &pane.facts.name).h_full()
+        }
         // WP-15: an open diff takes the chat's place until it is closed.
         PanelId::Chat => review::center(app, ui, &pane.facts.name).unwrap_or_else(|| chat(ui, pane)),
+        // WP-16: the Files panel.
+        PanelId::Files => super::super::files::view(app, ui, &pane.facts.name),
         // WP-17: the pull request strip, absent while there is nothing to
         // say, and the checks.
         PanelId::Pr => col()
@@ -95,7 +101,6 @@ pub fn body(panel: PanelId, app: &AppState, _cx: &mut Cx<AppState>, ui: &mut Ui,
         // todos, checkpoints, processes, timeline and context): each takes
         // its arm when it lands.
         PanelId::Summary
-        | PanelId::Files
         | PanelId::Todos
         | PanelId::Checkpoints
         | PanelId::Processes

@@ -416,6 +416,17 @@ Row numbers here may collide with rows other packages add in parallel; renumber 
 | 54 | The workspace summary does not carry the workspace's default agent, so a dialog cannot show the current choice before changing it. | `ArchcarWorkspaceSummary` | Add `default_agent_provider`. | Open. Rune's picker starts with nothing chosen. |
 | 55 | Archive and delete ran on one click from the workspace dialog, while the sidebar menu asked first. "Delete (remove worktree)" exposed the daemon's flag as a label. | `WorkspaceActionsDialog.tsx` | Ask every time; say what is lost. | Rune: `workspace_actions::Action::confirmation`. Deleting a branch asks too. |
 
+## Files (found in WP-16)
+
+| # | Problem | Where | Proposed fix | Status |
+| --- | --- | --- | --- | --- |
+| 37 | Why a file cannot be edited (binary, too large, not UTF-8, not a file, outside the workspace) arrives as an English sentence, so a client must match prose to say it its own way. | `WorkspaceManager::read_file` in `crates/core/src/workspace.rs` | An error code per reason, with the size as a field (section 6). | Open. Rune: `domain::workspace_file::FileRefusal::from_error` is the one place that reads the sentences; unknown ones are shown as sent. |
+| 38 | The file list is cut at a number the client has to know: the reply carries neither the cap nor whether it was reached. Electron repeated the cap as a literal to guess. | `WorkspaceManager::list_files(name, cap)` and its daemon caller; `ArchcarResponse::WorkspaceFiles` | Add `truncated` (or the total) to the reply. | Open. Rune holds no cap and shows no notice (the notice was a net-new request, not parity). |
+| 39 | Writing a file has no check that it is still what was read: an agent's edit made between read and save is overwritten silently. | `ArchcarRequest::WriteWorkspaceFile` | Send the hash (or mtime) that was read; refuse on mismatch. | Open. Rune reads again and compares just before it writes (`file_tab::update::save`), which narrows the gap but cannot close it. |
+| 40 | A review comment's state is a free string (`"open"`, `"resolved"`). | `ReviewComment::status` | An enum on the wire. | Open. Rune: `domain::workspace_file::CommentState`, unknown values drawn without a state pill. |
+| 41 | Which language a path is, and what it is called, was decided by three hand-kept tables in Electron (highlight languages, preview types, icon theme), with approximations such as TOML drawn as INI. | `desktop/src/lib/highlight.ts`, `desktop/src/pages/chat/FileViews.tsx` | One table. | Rune: `domain::language` over the kit's grammar lookup. Move the display names to core if the CLI ever names languages. |
+| 42 | The file tab's Diff view asks for the whole diff text of one path and draws it as plain coloured text. | `file_tab::seams` | WP-15's diff viewer. | Stand-in until WP-15 (#344) lands. |
+
 ## Diffs and changes (found while porting WP-15)
 
 | # | Problem | Where | Proposed fix | Status |
