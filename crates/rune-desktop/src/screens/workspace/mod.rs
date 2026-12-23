@@ -133,6 +133,9 @@ impl Screen for Registration {
         {
             return true;
         }
+        if chat::can_run(app, chats::focused(app), command) {
+            return true;
+        }
         let Some(workspace) = app.nav.workspace() else {
             return false;
         };
@@ -149,6 +152,7 @@ impl Screen for Registration {
         workbench::commands::run(app, command);
         file_hooks::run_command(app, command);
         chat_tabs::run_command(app, command);
+        chat::run_command(app, chats::focused(app), command, tx);
         composer::run_command(app, command, tx);
         let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
             return;

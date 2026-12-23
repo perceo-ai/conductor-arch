@@ -7,17 +7,23 @@
 //! - `update`, `events`, `frame`: every change to the above, by cause: a
 //!   person, the daemon, the passing of a frame.
 //! - `view`, `list`, `rows`, `rail`, `loader`: drawing.
+//! - `prompts`: what the agent asks mid-turn (permissions, questions,
+//!   plans) and the answers (WP-13).
+//! - `find`: find in chat, over the whole stored history (WP-13).
 //!
 //! State is keyed by chat, not by workspace. This module does not choose
 //! which chat a pane shows: a screen draws one with [`view`] and tells
 //! [`showing`] each frame which chats it drew.
 
+mod commands;
 mod estimate;
 mod events;
+pub mod find;
 mod frame;
 mod keys;
 mod list;
 mod loader;
+pub mod prompts;
 mod pull;
 mod rail;
 mod rows;
@@ -30,6 +36,7 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+pub use commands::{can_run, run_command};
 pub use state::{Chat, Load, Phase, State};
 pub use events::{on_daemon_event, on_resync};
 pub use frame::on_tick;

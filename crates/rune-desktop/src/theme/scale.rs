@@ -82,6 +82,10 @@ pub mod size {
     /// A one-line event row in the chat, and the estimate for a row that
     /// has not been measured.
     pub const CHAT_EVENT_ROW: f32 = 26.0;
+    /// The tallest a permission prompt's detail grows before it scrolls.
+    pub const CHAT_PROMPT_DETAIL: f32 = 160.0;
+    /// The tallest a proposed plan grows in the chat before it scrolls.
+    pub const CHAT_PLAN_BODY: f32 = 320.0;
     /// The line down the side of the agent's reasoning.
     pub const QUOTE_RULE: f32 = 2.0;
     /// The column the chat's message rail sits in.

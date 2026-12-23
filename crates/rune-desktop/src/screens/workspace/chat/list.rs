@@ -10,7 +10,7 @@ use rune_kit::{Button, ButtonVariant};
 
 use super::super::chat_tabs::fork;
 use super::state::Chat;
-use super::{estimate, frame, keys, loader, rows};
+use super::{estimate, find, frame, keys, loader, prompts, rows};
 use crate::state::AppState;
 use crate::strings::chat as copy;
 use crate::theme::{Theme, size, space};
@@ -20,9 +20,11 @@ fn chat(app: &AppState, thread_id: i64) -> Option<&Chat> {
     app.screens.workspace.chat.chat(thread_id)
 }
 
-/// The viewport: "Show earlier messages", the rows, then the loader.
+/// The viewport: "Show earlier messages", the rows, a plan waiting for
+/// approval, then the loader. `approve_keys` is the shortcut that approves
+/// a plan.
 #[must_use]
-pub fn view(ui: &Ui, chat: &Chat) -> El {
+pub fn view(ui: &Ui, chat: &Chat, approve_keys: Option<&str>) -> El {
     let thread_id = chat.thread_id;
     let mut column = col()
         .w_full()
@@ -33,6 +35,7 @@ pub fn view(ui: &Ui, chat: &Chat) -> El {
         column = column.child(show_earlier(ui, chat));
     }
     column = column.child(rows(&ui.theme, chat));
+    column = column.children(prompts::plan_card(ui, chat, approve_keys));
     if let Some(loader) = loader::view(&ui.theme, chat.generation(), chat.slow_start) {
         column = column.child(loader);
     }
@@ -92,6 +95,14 @@ fn rows(theme: &Theme, chat: &Chat) -> El {
                 };
                 let previous = index.checked_sub(1).and_then(|above| chat.row(above));
                 let drawn = rows::view(&theme, this, previous, chat.session.as_ref());
+                // WP-13: the match find in chat is on, or the one it left.
+                let drawn = if chat.find.is_current(&this.id) {
+                    find::mark(&theme, drawn)
+                } else if chat.find.is_landing(&this.id) {
+                    find::landing(drawn)
+                } else {
+                    drawn
+                };
                 // WP-12: the fork actions under the answer that ends a turn.
                 fork::attach(&theme, chat, index, drawn)
             },
