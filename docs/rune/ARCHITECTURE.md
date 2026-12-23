@@ -346,7 +346,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
   the in-flight flag by hand.
 - **Waiting on the clock** (a debounce, a poll, a cache going stale):
   update functions have no clock. Keep the wait in a `state::Deadline`, ask
-  for it with `.set(seconds)`, and step it in `Screen::poll`, the frame
+  for it with `.set(seconds)`, and step it in `Screen::on_tick`, the frame
   hook every screen gets. Name the seconds; no bare numbers.
 
 ### Which machine

@@ -49,7 +49,7 @@ impl Screen for Registration {
         update::on_resync(app);
     }
 
-    fn poll(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+    fn on_tick(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         update::poll(app, clock, tx)
     }
 }

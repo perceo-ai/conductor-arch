@@ -111,7 +111,7 @@ impl<T> Resource<T> {
 /// A wait on the app clock.
 ///
 /// Update functions have no clock, so they ask for a wait in seconds; the
-/// screen's frame hook ([`Screen::poll`](crate::screens::Screen::poll)) dates
+/// screen's frame hook ([`Screen::on_tick`](crate::screens::Screen::on_tick)) dates
 /// it and reports when it is over.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum Deadline {

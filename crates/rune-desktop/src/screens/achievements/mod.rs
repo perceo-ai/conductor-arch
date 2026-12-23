@@ -40,7 +40,7 @@ impl Screen for Registration {
         update(app, Msg::Enter);
     }
 
-    fn poll(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+    fn on_tick(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         update::poll(app, clock, tx)
     }
 }
