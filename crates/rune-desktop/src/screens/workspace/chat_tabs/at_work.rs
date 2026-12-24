@@ -106,10 +106,12 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         }
         // A turn ended, though a queued message may have opened the next.
         ArchcarEvent::TurnCompleted { thread_id, .. } => read_chat(app, *thread_id, false),
-        // Nothing else says a parked session took a message and went to
-        // work. While it works, the stream of these needs no read: the
-        // turn's end is announced.
-        ArchcarEvent::SessionMessagesUpdated { thread_id } => read_chat(app, *thread_id, true),
+        // A parked session may have taken a message and gone to work: a
+        // message sent to it is announced as one, and a queued one handed
+        // to it only as a change to the queue. While it works, neither needs
+        // a read: the turn's end is announced.
+        ArchcarEvent::SessionMessagesUpdated { thread_id }
+        | ArchcarEvent::ChatQueueUpdated { thread_id } => read_chat(app, *thread_id, true),
         ArchcarEvent::WorkspaceRenamed { old_name, new_name } => {
             for session in state(app).sessions.values_mut() {
                 if session.workspace == *old_name {
@@ -120,6 +122,22 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         _ => return,
     }
     sync(app);
+}
+
+/// Events may have been missed: a session may have ended its turn, or
+/// exited, unannounced. Every session here is read again.
+pub fn on_resync(app: &mut AppState) {
+    let sessions: Vec<i64> = state(app).sessions.keys().copied().collect();
+    for session_id in sessions {
+        read_status(app, session_id);
+    }
+}
+
+/// Test-only: how many agents in `workspace` are at work, as known here.
+#[cfg(test)]
+#[must_use]
+pub fn at_work_in(app: &AppState, workspace: &str) -> usize {
+    agents_at_work(&app.screens.workspace.chat_tabs.at_work, workspace)
 }
 
 /// Read the status of the sessions of `chat`; with `parked_only`, of those

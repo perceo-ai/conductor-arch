@@ -1,6 +1,7 @@
 //! The chat tabs, driven through the harness against a fake daemon that
 //! keeps a workspace's chats the way the real one does.
 
+mod at_work;
 mod background;
 mod closed;
 mod covered;
