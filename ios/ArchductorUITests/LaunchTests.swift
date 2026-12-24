@@ -16,32 +16,34 @@ final class LaunchTests: XCTestCase {
         return app
     }
 
-    func testLaunchesToWorkspacesTabWithNoDaemonPaired() {
+    func testLaunchesToTheSidebarWithNoMachineAdded() {
         let app = launchApp()
 
-        XCTAssertTrue(app.tabBars.buttons["Workspaces"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.tabBars.buttons["Chats"].exists)
-        XCTAssertTrue(app.tabBars.buttons["Attention"].exists)
-        XCTAssertTrue(app.tabBars.buttons["More"].exists)
-        // A fresh install has nothing paired, and that empty state is the first
+        XCTAssertTrue(app.buttons["Attention"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Settings"].exists)
+        XCTAssertTrue(app.buttons["machine-switcher"].exists)
+        // A fresh install has no machine, and that empty state is the first
         // screen a new user sees.
-        XCTAssertTrue(app.staticTexts["No daemon paired"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["No machine yet"].waitForExistence(timeout: 10))
+        // The sidebar's toggle hides it and brings it back.
+        app.buttons["Hide sidebar"].tap()
+        XCTAssertTrue(app.buttons["Show sidebar"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Attention"].exists)
+        app.buttons["Show sidebar"].tap()
+        XCTAssertTrue(app.buttons["Attention"].waitForExistence(timeout: 5))
     }
 
     func testPairingSheetRequiresAcknowledgementForARemoteAddress() {
         let app = launchApp()
 
-        app.tabBars.buttons["More"].tap()
-        app.buttons["Pair a daemon…"].tap()
+        app.startAddingMachine()
 
         let address = app.textFields["Address (host or host:port)"]
         XCTAssertTrue(address.waitForExistence(timeout: 10))
-        address.tap()
-        address.typeText("10.0.0.4:7420")
+        app.enter("10.0.0.4:7420", into: address)
 
-        let token = app.secureTextFields["Token"]
-        token.tap()
-        token.typeText("some-token")
+        let token = app.textFields["Token"]
+        app.enter("some-token", into: token)
 
         app.buttons["dismiss-keyboard"].tap()
 
@@ -66,15 +68,12 @@ final class LaunchTests: XCTestCase {
     func testLoopbackAddressNeedsNoAcknowledgement() {
         let app = launchApp()
 
-        app.tabBars.buttons["More"].tap()
-        app.buttons["Pair a daemon…"].tap()
+        app.startAddingMachine()
 
         let address = app.textFields["Address (host or host:port)"]
         XCTAssertTrue(address.waitForExistence(timeout: 10))
-        address.tap()
-        address.typeText("127.0.0.1:7420")
-        app.secureTextFields["Token"].tap()
-        app.secureTextFields["Token"].typeText("t")
+        app.enter("127.0.0.1:7420", into: address)
+        app.enter("t", into: app.textFields["Token"])
         app.buttons["dismiss-keyboard"].tap()
 
         // Loopback never leaves the device, so the warning would be noise.

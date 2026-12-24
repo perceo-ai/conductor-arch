@@ -36,6 +36,31 @@ public enum ArchcarResponse: Sendable {
     case pullRequestReadiness(workspace: String, text: String)
     case pullRequestDraft(title: String, body: String)
     case pullRequestCreated(workspace: String, output: String)
+    /// A prompt the daemon wrote, and what the chat shows in its place.
+    case workspaceGitActionPrompt(prompt: String, visibleInput: String)
+    case summaries(workspace: String, summaries: [SavedSummary])
+    case summarySaved(SavedSummary)
+    case summaryDraft(workspace: String, bodyMarkdown: String)
+    case summaryRefreshed(workspace: String, result: SummaryRefreshResult)
+    case tasks(workspace: String, tasks: [TrackedTask])
+    case sessionOverlaps(workspace: String, overlaps: [SessionOverlap])
+    case contextBriefing(ContextBriefing)
+    case workspaceScriptPrompt(workspace: String, kind: String, prompt: String)
+    case workspaceRunScripts(workspace: String, scripts: [RunScript])
+    case workspaceProcessStarted(workspace: String, process: WorkspaceProcess)
+    case workspaceProcessStopped(workspace: String, process: WorkspaceProcess)
+    case runLog(workspace: String, log: String)
+    /// The settings in force, every layer folded together.
+    case settings(scope: String, toml: String)
+    /// One layer of the settings, as its file reads.
+    case settingsSource(scope: String, layer: String, toml: String)
+    case settingsSaved(scope: String, layer: String)
+    case setupReadiness(SetupReport)
+    case mcpRegistration([McpClientRegistration])
+    case skills([InstalledSkill])
+    case providerUsage([ProviderUsageReport])
+    case workspaceLifecycleRecovery(recovered: Int, reconciledProcesses: Int)
+    case updateStatus(UpdateStatus)
     case workspaceCreated(name: String)
     case workspaceUpdated(name: String)
     case workspaceRemoved(name: String)
@@ -68,6 +93,12 @@ extension ArchcarResponse: Decodable {
         case providers, content, screen, path, queue, archductors, archductor
         case chatThreads = "chat_threads"
         case daemonSelfID = "daemon_self_id"
+        case prompt
+        case visibleInput = "visible_input"
+        case summaries, result, tasks, overlaps, briefing, scripts, process, log
+        case scope, toml, layer, report, clients, skills, recovered, status
+        case bodyMarkdown = "body_markdown"
+        case reconciledProcesses = "reconciled_processes"
     }
 
     public init(from decoder: Decoder) throws {
@@ -160,6 +191,10 @@ extension ArchcarResponse: Decodable {
             self = .pullRequestDraft(
                 title: try container.decode(String.self, forKey: .title),
                 body: try container.decode(String.self, forKey: .body))
+        case "workspace_git_action_prompt":
+            self = .workspaceGitActionPrompt(
+                prompt: try container.decode(String.self, forKey: .prompt),
+                visibleInput: try container.decode(String.self, forKey: .visibleInput))
         case "pull_request_created":
             self = .pullRequestCreated(
                 workspace: try container.decode(String.self, forKey: .workspace),
@@ -207,6 +242,80 @@ extension ArchcarResponse: Decodable {
             self = .archductors(try container.decode([Archductor].self, forKey: .archductors))
         case "archductor":
             self = .archductor(try container.decode(Archductor.self, forKey: .archductor))
+        case "summaries":
+            self = .summaries(
+                workspace: try container.decode(String.self, forKey: .workspace),
+                summaries: try container.decode([SavedSummary].self, forKey: .summaries))
+        case "summary_saved":
+            self = .summarySaved(try container.decode(SavedSummary.self, forKey: .summary))
+        case "summary_draft":
+            self = .summaryDraft(
+                workspace: try container.decode(String.self, forKey: .workspace),
+                bodyMarkdown: try container.decode(String.self, forKey: .bodyMarkdown))
+        case "summary_refreshed":
+            self = .summaryRefreshed(
+                workspace: try container.decode(String.self, forKey: .workspace),
+                result: try container.decode(SummaryRefreshResult.self, forKey: .result))
+        case "tasks":
+            self = .tasks(
+                workspace: try container.decode(String.self, forKey: .workspace),
+                tasks: try container.decode([TrackedTask].self, forKey: .tasks))
+        case "session_overlaps":
+            self = .sessionOverlaps(
+                workspace: try container.decode(String.self, forKey: .workspace),
+                overlaps: try container.decode([SessionOverlap].self, forKey: .overlaps))
+        case "context_briefing":
+            self = .contextBriefing(try container.decode(ContextBriefing.self, forKey: .briefing))
+        case "workspace_script_prompt":
+            self = .workspaceScriptPrompt(
+                workspace: try container.decode(String.self, forKey: .workspace),
+                kind: try container.decode(String.self, forKey: .kind),
+                prompt: try container.decode(String.self, forKey: .prompt))
+        case "workspace_run_scripts":
+            self = .workspaceRunScripts(
+                workspace: try container.decode(String.self, forKey: .workspace),
+                scripts: try container.decode([RunScript].self, forKey: .scripts))
+        case "workspace_process_started":
+            self = .workspaceProcessStarted(
+                workspace: try container.decode(String.self, forKey: .workspace),
+                process: try container.decode(WorkspaceProcess.self, forKey: .process))
+        case "workspace_process_stopped":
+            self = .workspaceProcessStopped(
+                workspace: try container.decode(String.self, forKey: .workspace),
+                process: try container.decode(WorkspaceProcess.self, forKey: .process))
+        case "run_log":
+            self = .runLog(
+                workspace: try container.decode(String.self, forKey: .workspace),
+                log: try container.decode(String.self, forKey: .log))
+        case "settings":
+            self = .settings(
+                scope: try container.decode(String.self, forKey: .scope),
+                toml: try container.decode(String.self, forKey: .toml))
+        case "settings_source":
+            self = .settingsSource(
+                scope: try container.decode(String.self, forKey: .scope),
+                layer: try container.decode(String.self, forKey: .layer),
+                toml: try container.decode(String.self, forKey: .toml))
+        case "settings_saved":
+            self = .settingsSaved(
+                scope: try container.decode(String.self, forKey: .scope),
+                layer: try container.decode(String.self, forKey: .layer))
+        case "setup_readiness":
+            self = .setupReadiness(try container.decode(SetupReport.self, forKey: .report))
+        case "mcp_registration":
+            self = .mcpRegistration(
+                try container.decode([McpClientRegistration].self, forKey: .clients))
+        case "skills":
+            self = .skills(try container.decode([InstalledSkill].self, forKey: .skills))
+        case "provider_usage":
+            self = .providerUsage(
+                try container.decode([ProviderUsageReport].self, forKey: .providers))
+        case "workspace_lifecycle_recovery":
+            self = .workspaceLifecycleRecovery(
+                recovered: try container.decode(Int.self, forKey: .recovered),
+                reconciledProcesses: try container.decode(Int.self, forKey: .reconciledProcesses))
+        case "update_status":
+            self = .updateStatus(try container.decode(UpdateStatus.self, forKey: .status))
         case "error":
             self = .error(try container.decode(String.self, forKey: .message))
         default:

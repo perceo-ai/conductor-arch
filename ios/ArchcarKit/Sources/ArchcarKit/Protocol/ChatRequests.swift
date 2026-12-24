@@ -212,3 +212,33 @@ public struct ResolveProviderInteractionRequest: ArchcarRequestBody {
         case interactionID = "interaction_id"
     }
 }
+
+/// The four prompts the daemon writes for work on a branch.
+public enum WorkspaceGitAction: String, Codable, Sendable {
+    case createPullRequest = "create_pr"
+    case pushBranch = "push_branch"
+    case mergePullRequest = "merge_pr"
+    /// Read the pull request and say what it needs: the daemon's review prompt.
+    case openPullRequest = "open_pr"
+}
+
+/// Asks the daemon to write the prompt for a git action, from the prompts in
+/// its settings. Naming the chat it is headed for saves the prompt there as
+/// an attachment, so a person can see what the agent was asked.
+public struct GetWorkspaceGitActionPromptRequest: ArchcarRequestBody {
+    public static let typeName = "get_workspace_git_action_prompt"
+    public let workspace: String
+    public let action: WorkspaceGitAction
+    public let threadID: Int64?
+
+    public init(workspace: String, action: WorkspaceGitAction, threadID: Int64?) {
+        self.workspace = workspace
+        self.action = action
+        self.threadID = threadID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case workspace, action
+        case threadID = "thread_id"
+    }
+}

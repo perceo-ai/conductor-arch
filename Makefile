@@ -114,10 +114,11 @@ ios-test:
 	cargo build -p archcar
 	cd ios/ArchcarKit && swift test
 
-# Regenerates ios Theme.swift from the desktop's computed CSS tokens. Needs a
-# built desktop bundle (make desktop-build).
+# Rewrites ios Theme.swift from the Rune desktop app's theme tokens. The same
+# test, run without the variable, fails in the Rune lane when the file is stale.
 ios-theme:
-	cd ios/tools && pnpm install && node generate-theme.mjs
+	cd $(RUNE_DIR) && ARCHDUCTOR_UPDATE_IOS_THEME=1 RUNE_CPU_FIRST=only \
+		cargo test --locked --lib theme::ios_export
 
 # Builds and installs on a plugged-in iPhone. DEVICE is the UDID from
 # `xcrun devicectl list devices`; TEAM is your Apple developer team id

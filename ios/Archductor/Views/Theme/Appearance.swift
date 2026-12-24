@@ -20,13 +20,12 @@ enum Appearance {
     }
 
     private static func apply(palette: Palette, for traits: UITraitCollection) {
-        let background = uiColor(palette, "--el-0") ?? .black
-        let surface = uiColor(palette, "--el-1") ?? background
-        let text = uiColor(palette, "--fg-body") ?? .label
-        let strong = uiColor(palette, "--fg-heading") ?? text
-        let muted = uiColor(palette, "--fg-label") ?? .secondaryLabel
-        let accent = uiColor(palette, "--lc-accent") ?? .systemOrange
-        let border = uiColor(palette, "--edge-hairline") ?? .separator
+        let background = uiColor(palette.surfaceWindow)
+        let surface = uiColor(palette.surfacePanel)
+        let strong = uiColor(palette.textHeading)
+        let muted = uiColor(palette.textLabel)
+        let accent = uiColor(palette.accentFill)
+        let border = uiColor(palette.borderHairline)
 
         let navigation = UINavigationBarAppearance()
         navigation.configureWithOpaqueBackground()
@@ -91,11 +90,9 @@ enum Appearance {
         UIRefreshControl.appearance(for: traits).tintColor = muted
     }
 
-    private static func uiColor(_ palette: Palette, _ token: String) -> UIColor? {
-        palette.color(token).map { components in
-            UIColor(
-                red: components.red, green: components.green,
-                blue: components.blue, alpha: components.alpha)
-        }
+    private static func uiColor(_ components: ColorComponents) -> UIColor {
+        UIColor(
+            red: components.red, green: components.green,
+            blue: components.blue, alpha: components.alpha)
     }
 }

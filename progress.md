@@ -1,5 +1,156 @@
 # Progress
 
+## iOS Summary, Setup And Run, Settings Sections, Icons, Tab Marks (2026-12-24)
+
+- Last step of the iOS redesign, all on the one pull request.
+- Icons: the phone draws the desktop's own Lucide glyphs. The Rune exporter
+  that writes the phone's theme also writes one template image per glyph
+  into the app's asset catalog (`make ios-theme`), and fails when they are
+  stale. A glyph the desktop does not have falls back to an SF Symbol.
+- Chat tabs carry the desktop's marks: a spinner while the agent works, a
+  warning dot when it is waiting on you, a quiet dot when it finished out
+  of sight. Same rule as the desktop's `chat/tab.rs`.
+- Summary is the first side panel: the workspace's handoff note with who
+  wrote it, Refresh summary, Edit summary (Save, Draft for me, Cancel),
+  then Current chat, Open work and the agent sessions working on the same
+  files. Wording is the desktop's.
+- Setup and Run are side panels beside Terminal, as in the desktop's dock:
+  one button at a time (Run, Stop run, or Add prompt to chat when the
+  script does not exist yet), the run script's output while it is live.
+- Settings has the desktop's sections: General (the phone's appearance),
+  Machines, Agents (Readiness, Archductor tools for agents, Skills), Usage,
+  Repository behavior, Advanced (Updates, Finish interrupted work).
+- Not done: Repository behavior shows each layer as the settings file it
+  is saved in, not the desktop's fields. The desktop's General section is
+  that computer's own and has nothing to show on a phone. Updates shows the
+  version and the automatic-update switch but cannot install one. Open
+  work is read-only. Checked on the simulator against a scratch daemon;
+  starting and stopping a real run script, marks during a real agent turn,
+  iPad, light mode and a real phone are not checked. CLI and desktop are
+  unchanged.
+
+## iOS Dashboard, History And Search (2026-12-23)
+
+- Sixth step of the iOS redesign. The sidebar has the desktop's pages in its
+  order: Dashboard, Attention, History, Search.
+- Dashboard: every workspace in a column for what it is waiting on (Needs
+  you, Ready, Running, Review, Archived), by the desktop's stage rule. A
+  card shows the git state glyph, the title, the line diff or the state in
+  words, and the desktop's badges. The columns scroll sideways.
+- History: every workspace, archived ones included, most urgent stage
+  first and then newest; All / Active / Archived; Restore on an archived
+  row. This is the first place the phone shows archived workspaces.
+- Search, in the sidebar after History: one field over pages, workspaces
+  and Archductors, matched on the phone, each row with the desktop's hint
+  ("Go", the repository, "Archductor"). The desktop's palette also runs
+  commands and finds files; the phone's does not yet.
+- Not done: the Dashboard's repository tabs, background tasks strip and
+  "New workspace" button; a card's or row's "more" menu; the desktop's
+  "Just now" and dated ages (the phone keeps its own relative times). CLI
+  and desktop are unchanged.
+
+## iOS Composer (2026-12-23)
+
+- Fifth step of the iOS redesign. The chat's composer is the desktop's: one
+  bordered box with the message on top and, under it, the agent and model,
+  the reasoning effort and Plan on the left, and one button on the right.
+  The button is Stop while a turn runs and nothing is typed, otherwise
+  Send; sending during a turn queues behind it, as on the desktop (the
+  phone used to offer only Stop for the whole turn).
+- Placeholders are the desktop's: "Ask for a change" (without the desktop's
+  "@ a file or / a command", which the phone cannot do yet) and "Describe
+  what to plan".
+- The "…" chat options menu is gone; its three controls are in the
+  composer. An Archductor's own menu keeps its place in the bar.
+- While typing on an iPhone, the pane bar and the chat tabs step aside so
+  the conversation keeps some height above the keyboard.
+- Not done: Fast and Ask toggles, context use, the "Waiting for you" pill,
+  @ mentions and / commands, the queue's "Send now". CLI and desktop are
+  unchanged.
+
+## iOS Pull Request Strip (2026-12-23)
+
+- Fourth step of the iOS redesign. The side panel opens with the desktop's
+  pull request strip: the git state glyph, the pull request's number as a
+  link, where it stands in the desktop's words, and the one button the
+  desktop offers for that state (Create pull request, Push, Fix checks,
+  Update branch, Review, Merge).
+- As on the desktop, the button asks the agent in chat with the prompt the
+  daemon writes (`get_workspace_git_action_prompt`, from the prompts in
+  Settings), then shows the chat. It goes to the chat on show, or the
+  workspace's first agent chat when a terminal is on show.
+- Side panel tabs are in the desktop's order: Files, Changes, Checks, then
+  the phone's Todos and Terminal.
+- Not done: with no agent chat in the workspace the button opens the New
+  chat form instead of starting a "Git control" chat itself; no check
+  tally on the strip; no "Conflicts with another workspace" state; Summary
+  and the Setup / Run dock are still missing; the Checks panel still has
+  its own buttons that run git directly. Asking a real agent from the
+  strip was not exercised. CLI and desktop are unchanged.
+
+## iOS Workspace Pane (2026-12-23)
+
+- Third step of the iOS redesign. An open workspace is now the desktop's
+  pane: a pane bar (title, branch, the side panel toggle), then the
+  workspace's chats as tabs with "New chat" at the end, then the chat on
+  show. Opening a workspace lands in its newest chat instead of a list of
+  chats to pick from.
+- The side panel toggle ("Expand side panel" / "Collapse side panel") swaps
+  the chat for Changes, Checks, Todos, Files and Terminal; a phone has no
+  room for both. A draft in the composer and the place in a panel survive
+  the swap.
+- Plan mode, model and effort moved from the navigation bar to a menu at
+  the end of the tab strip. Transfer to another machine is in the pane bar.
+- Fixed on the way: the review panels' live updates never started when a
+  workspace opened (the watcher began before its store existed).
+- Not done: tabs carry no working / needs-answer / finished marks and
+  cannot be closed from the phone; the side panel is still the old five
+  panels, not the desktop's PR strip, Summary / Files / Changes / Checks and
+  terminal dock; the composer is still the old one. CLI and desktop are
+  unchanged.
+
+## iOS Sidebar Shell (2026-12-23)
+
+- Second step of the iOS redesign. The tab bar is gone: the phone now opens
+  to the desktop's layout, a sidebar on the left and the open page on the
+  right. An iPhone is landscape-only; an iPad turns any way.
+- The sidebar is the desktop's: the machine in use (a menu of saved machines
+  and "Add machine…"), Attention, Filter, Archductors, then Workspaces by
+  repository with fold, counts, "New workspace" and "Add repository", and
+  Settings at the bottom. A workspace row shows the desktop's git state
+  glyph and colour (same eleven states, same order of precedence, read from
+  the same wire fields), its title, its +/− line counts, and whether an
+  agent is working or waiting on you. The sidebar hides to a narrow strip.
+- "Daemons" is now "Machines" under Settings, the desktop's word.
+- The pairing form's Token field is a plain field. As a secure field iOS
+  offered to save the daemon token to the iCloud keychain on current iOS,
+  despite the opt-out; the UI test that guards this now proves it.
+- Not done: the page on the right is still the old workspace and chat
+  screens inside the new shell (pane bar, chat tabs and panels are next).
+  Dashboard and History have no sidebar row until their pages exist. The
+  list of every chat across workspaces is removed; chats are reached
+  through their workspace, as on the desktop. Icons are SF Symbols standing
+  in for the desktop's Lucide set. CLI and desktop are unchanged.
+
+## iOS Theme From The Rune Tokens (2026-12-23)
+
+- First step of redesigning the iOS app to work like the Rune desktop app.
+  `ios/ArchcarKit/.../Theme/Theme.swift` is now written from the Rune theme
+  tokens (`crates/rune-desktop/src/theme`): colours by role for dark and
+  light, the spacing, radius and size scales, the three densities and the
+  type scale. It used to be read out of the Electron CSS bundle with a
+  headless browser, which is archived.
+- `make ios-theme` rewrites the file. The test that writes it
+  (`theme::ios_export`) fails in the Rune lane when the file is stale, so a
+  token changed for the desktop cannot leave the phone behind.
+- On the phone: workspace status dots follow the theme and the mode (they
+  were fixed hex values), secondary text is the desktop's lifted grey, and
+  text is the desktop's type scale at a UI font size of 15, following
+  Dynamic Type.
+- Not done: the phone always draws the Champagne accent; it does not read
+  the accent or colours saved in the desktop's Appearance settings. The
+  layout is still the tab-based one; the sidebar shell is next.
+
 ## Rune Saved Layouts Managed Without Choosing Them (2026-12-23)
 
 - Owner: "no way to manage saved layouts". The Rune layout menu already had

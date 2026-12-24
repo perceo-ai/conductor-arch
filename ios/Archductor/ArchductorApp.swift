@@ -9,13 +9,13 @@ struct ArchductorApp: App {
     init() {
         // Before any bar exists. The UIKit appearance proxies are read when a
         // bar is created, so applying them from a view's `onAppear` leaves the
-        // first tab bar on its system colours.
+        // first bar on its system colours.
         Appearance.apply()
     }
 
     var body: some Scene {
         WindowGroup {
-            RootTabView()
+            RootShellView()
                 .environment(model)
                 .task {
                     RemoteNotificationDelegate.onDeviceToken = { token in

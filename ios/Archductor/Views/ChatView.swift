@@ -11,6 +11,7 @@ struct ChatView: View {
     let chrome: ChatChrome?
     @State private var draft = ""
     @State private var showQueue = false
+    @Environment(ShellState.self) private var shell
     @FocusState private var composerFocused: Bool
     /// Whether the end of the transcript is on screen. Only read when the
     /// composer takes focus: opening the keyboard should keep the newest
@@ -42,67 +43,17 @@ struct ChatView: View {
         .toolbarBackground(palette.content, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) { titleView }
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    if let menu = chrome?.menu {
-                        Section { menu }
-                    }
-                    Toggle("Plan mode", isOn: Binding(
-                        get: { store.planMode },
-                        set: { enabled in Task { await store.setPlanMode(enabled) } }))
-
-                    if let thread = store.selectedThread {
-                        // Model and effort switch on the live session, so they
-                        // need one to exist; before that the menu says so
-                        // rather than offering a control that cannot work.
-                        let models = AgentModels.models(for: thread.provider)
-                        if !models.isEmpty {
-                            Menu("Model") {
-                                ForEach(models, id: \.self) { model in
-                                    Button {
-                                        Task { await store.setModel(model) }
-                                    } label: {
-                                        if model == thread.model {
-                                            Label(AgentModels.label(model), systemImage: "checkmark")
-                                        } else {
-                                            Text(AgentModels.label(model))
-                                        }
-                                    }
-                                }
-                            }
-                            .disabled(!store.hasLiveSession)
-
-                            Menu("Effort") {
-                                ForEach(AgentModels.efforts, id: \.self) { effort in
-                                    Button {
-                                        Task { await store.setEffort(effort) }
-                                    } label: {
-                                        if effort == thread.effortMode {
-                                            Label(effort.capitalized, systemImage: "checkmark")
-                                        } else {
-                                            Text(effort.capitalized)
-                                        }
-                                    }
-                                }
-                            }
-                            .disabled(!store.hasLiveSession)
-                        }
-
-                        Section {
-                            Text(thread.model.map(AgentModels.label) ?? thread.provider)
-                            if !store.hasLiveSession {
-                                Text("Send a turn to start the session")
-                            }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
+            if let menu = chrome?.menu {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu { menu } label: { AppIcon.more.image }
+                        .tint(palette.textStrong)
+                        .accessibilityLabel("More")
                 }
-                .tint(palette.textStrong)
-                .accessibilityLabel("Chat options")
             }
         }
         .task { await store.observe() }
+        .onChange(of: composerFocused) { _, focused in shell.typing = focused }
+        .onDisappear { shell.typing = false }
     }
 
     private var titleView: some View {
@@ -152,7 +103,7 @@ struct ChatView: View {
                 if store.items.isEmpty {
                     EmptyStateView(
                         title: "No messages yet", systemImage: "bubble.left",
-                        detail: "Send a turn to start this chat.", fill: \.content)
+                        detail: "Send a message to start the chat.", fill: \.content)
                 }
             }
             // Following the tail is the whole point of watching from a phone.
@@ -237,7 +188,7 @@ struct ChatView: View {
                     Spacer(minLength: 6)
                     Image(systemName: "chevron.right")
                         .font(Typeface.micro.weight(.semibold))
-                        .foregroundStyle(palette.textFaint)
+                        .foregroundStyle(palette.textQuiet)
                 }
                 .padding(Metrics.rowInset)
                 .background(palette.tint(.warning).fill)
@@ -292,47 +243,129 @@ struct ChatView: View {
         !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !store.isSending
     }
 
+    /// The desktop's composer: one bordered box, the message above, and under
+    /// it the agent's controls on the left and the one button on the right.
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: ShellMetrics.tight) {
             if let error = store.composerError {
                 Text(error)
                     .font(Typeface.secondary)
                     .foregroundStyle(palette.danger)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, ShellMetrics.tight)
             }
-            HStack(alignment: .bottom, spacing: 4) {
+            VStack(alignment: .leading, spacing: 0) {
                 TextField(
-                    "Message", text: $draft,
-                    prompt: Text("Message").foregroundStyle(palette.textMuted), axis: .vertical)
+                    placeholder, text: $draft,
+                    prompt: Text(placeholder).foregroundStyle(palette.textMuted), axis: .vertical)
                     .lineLimit(1...6)
                     .textFieldStyle(.plain)
                     .font(Typeface.body)
                     .foregroundStyle(palette.textStrong)
                     .tint(palette.accent)
                     .focused($composerFocused)
-                    .padding(.leading, 18)
-                    .padding(.vertical, 13)
+                    .padding(.horizontal, ShellMetrics.gap)
+                    .padding(.top, ShellMetrics.gap)
+                    .padding(.bottom, ShellMetrics.tight)
                     .accessibilityIdentifier("chat-composer")
-                composerButton
+                HStack(spacing: ShellMetrics.hair) {
+                    if let thread = store.selectedThread {
+                        agentControls(thread)
+                    }
+                    Spacer(minLength: ShellMetrics.tight)
+                    composerButton
+                }
+                .padding(.horizontal, ShellMetrics.tight)
+                .padding(.bottom, ShellMetrics.tight)
             }
-            .frame(minHeight: Metrics.composerHeight)
-            .panel(fill: \.popover, radius: Metrics.composerRadius, border: \.borderStrong)
-            .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
+            .panel(fill: \.popover, radius: Metrics.radiusLarge, border: \.borderHeavy)
+        }
+    }
+
+    private var placeholder: String {
+        store.planMode ? "Describe what to plan" : "Ask for a change"
+    }
+
+    /// Agent and model, reasoning effort, and Plan: the desktop's composer
+    /// toolbar, as far as the phone can drive it.
+    @ViewBuilder
+    private func agentControls(_ thread: ChatThread) -> some View {
+        let models = AgentModels.models(for: thread.provider)
+        let agent = thread.model.map(AgentModels.label) ?? thread.provider.capitalized
+        if models.isEmpty {
+            ComposerChip(text: agent, opens: false, selected: false)
+                .accessibilityLabel("Agent: \(agent)")
+        } else {
+            Menu {
+                ForEach(models, id: \.self) { model in
+                    Button {
+                        Task { await store.setModel(model) }
+                    } label: {
+                        if model == thread.model {
+                            Label(AgentModels.label(model), systemImage: AppIcon.menuCheck)
+                        } else {
+                            Text(AgentModels.label(model))
+                        }
+                    }
+                    .disabled(!store.hasLiveSession)
+                }
+                needsSessionNote
+            } label: {
+                ComposerChip(text: agent, opens: true, selected: false)
+            }
+            .accessibilityLabel("Agent and model: \(agent)")
+
+            let effort = thread.effortMode?.capitalized
+            Menu {
+                ForEach(AgentModels.efforts, id: \.self) { effort in
+                    Button {
+                        Task { await store.setEffort(effort) }
+                    } label: {
+                        if effort == thread.effortMode {
+                            Label(effort.capitalized, systemImage: AppIcon.menuCheck)
+                        } else {
+                            Text(effort.capitalized)
+                        }
+                    }
+                    .disabled(!store.hasLiveSession)
+                }
+                needsSessionNote
+            } label: {
+                ComposerChip(text: effort ?? "Effort", opens: true, selected: false)
+            }
+            .accessibilityLabel("Reasoning effort: \(effort ?? "not set")")
+        }
+
+        Button {
+            let enabled = !store.planMode
+            Task { await store.setPlanMode(enabled) }
+        } label: {
+            ComposerChip(text: "Plan", opens: false, selected: store.planMode)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(store.planMode ? .isSelected : [])
+    }
+
+    /// Model and effort switch on the live session, so they need one to
+    /// exist; before that the menu says so rather than only greying out.
+    @ViewBuilder
+    private var needsSessionNote: some View {
+        if !store.hasLiveSession {
+            Section { Text("Send a message to start the agent") }
         }
     }
 
     @ViewBuilder
     private var composerButton: some View {
-        if store.isTurnRunning {
-            // A running turn gets a stop, not a second send: queueing
-            // behind your own unread reply is rarely what you meant.
+        // As on the desktop: Stop while a turn runs and there is nothing to
+        // send; with something typed, Send, which queues behind the turn.
+        if store.isTurnRunning && !canSend {
             Button {
                 Task { await store.interrupt() }
             } label: {
-                roundGlyph("stop.fill", size: 13, ink: palette.content, fill: palette.textStrong)
+                roundGlyph(AppIcon.stop.rawValue, ink: palette.content, fill: palette.textStrong)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Interrupt this turn")
+            .accessibilityLabel("Stop")
             .accessibilityIdentifier("chat-interrupt")
         } else {
             Button {
@@ -341,10 +374,10 @@ struct ChatView: View {
                 Task { await store.send(text) }
             } label: {
                 roundGlyph(
-                    "arrow.up", size: 16,
+                    AppIcon.send.rawValue,
                     ink: canSend ? palette.accentOn : palette.textMuted,
                     fill: canSend ? palette.accent : palette.selected)
-                    .animation(.easeOut(duration: 0.15), value: canSend)
+                    .animation(.easeOut(duration: Theme.Motion.fast), value: canSend)
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
@@ -353,15 +386,38 @@ struct ChatView: View {
         }
     }
 
-    /// A round button whose touch target is the full height of the composer.
-    private func roundGlyph(_ name: String, size: CGFloat, ink: Color, fill: Color) -> some View {
-        Image(systemName: name)
-            .font(.system(size: size, weight: .bold))
+    /// A round button a control-row tall, so it lines up with the chips.
+    private func roundGlyph(_ name: String, ink: Color, fill: Color) -> some View {
+        Glyph(name)
             .foregroundStyle(ink)
-            .frame(width: Metrics.composerButton, height: Metrics.composerButton)
+            .frame(width: ShellMetrics.sectionHeader, height: ShellMetrics.sectionHeader)
             .background(fill, in: Circle())
-            .frame(width: Metrics.composerHeight, height: Metrics.composerHeight)
             .contentShape(Rectangle())
+    }
+}
+
+/// One control in the composer's toolbar: what is chosen, and a chevron when
+/// tapping it opens a list.
+private struct ComposerChip: View {
+    @Environment(\.palette) private var palette
+    let text: String
+    let opens: Bool
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: ShellMetrics.tight) {
+            Text(text).font(selected ? Typeface.secondaryStrong : Typeface.secondary).lineLimit(1)
+            if opens {
+                AppIcon.expanded.small
+            }
+        }
+        .foregroundStyle(selected ? palette.textStrong : palette.textMuted)
+        .padding(.horizontal, ShellMetrics.gap)
+        .frame(height: ShellMetrics.sectionHeader)
+        .background(
+            selected ? palette.selected : .clear,
+            in: RoundedRectangle(cornerRadius: ShellMetrics.rowRadius, style: .continuous))
+        .contentShape(Rectangle())
     }
 }
 
@@ -455,9 +511,8 @@ struct ActivityRow: View {
         let split = ChatFormat.verbChip(renderClass: item.renderClass, title: item.title)
         let failed = item.renderClass == "error_card"
         return HStack(spacing: 8) {
-            Image(systemName: item.symbolName)
-                .font(Typeface.micro)
-                .foregroundStyle(failed ? palette.danger : palette.textFaint)
+            Glyph(item.symbolName, size: ShellMetrics.iconSmall)
+                .foregroundStyle(failed ? palette.danger : palette.textQuiet)
                 .frame(width: 18)
             Text(isReasoning ? "Thought" : split.verb)
                 .font(Typeface.secondary.weight(.medium))
@@ -474,7 +529,7 @@ struct ActivityRow: View {
             }
             Image(systemName: "chevron.right")
                 .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(palette.textFaint)
+                .foregroundStyle(palette.textQuiet)
                 .rotationEffect(.degrees(expanded ? 90 : 0))
             Spacer(minLength: 0)
         }

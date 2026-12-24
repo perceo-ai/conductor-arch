@@ -63,9 +63,8 @@ struct FilesPanel: View {
 
     private func entryRow(_ name: String, systemImage: String, isDirectory: Bool) -> some View {
         HStack(spacing: Self.iconSpacing) {
-            Image(systemName: systemImage)
-                .font(Typeface.secondary)
-                .foregroundStyle(isDirectory ? palette.textMuted : palette.textFaint)
+            Glyph(systemImage)
+                .foregroundStyle(isDirectory ? palette.textMuted : palette.textQuiet)
                 .frame(width: Self.iconWidth)
             Text(name)
                 .font(Typeface.mono)
@@ -76,7 +75,7 @@ struct FilesPanel: View {
             if isDirectory {
                 Image(systemName: "chevron.right")
                     .font(Typeface.micro.weight(.semibold))
-                    .foregroundStyle(palette.textFaint)
+                    .foregroundStyle(palette.textQuiet)
             }
         }
         .padding(.horizontal, Metrics.rowInset)
@@ -236,6 +235,8 @@ struct TerminalPanel: View {
 
                 Button("Run", action: run)
                     .buttonStyle(AccentButtonStyle())
+                    // The side panel has a tab of the same name.
+                    .accessibilityIdentifier("terminal-run")
                     .disabled(command.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(.horizontal, Metrics.pageInset)

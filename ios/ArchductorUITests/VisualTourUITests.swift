@@ -44,20 +44,19 @@ final class VisualTourUITests: XCTestCase {
         app.launchArguments = ["--uitest-reset", "-archductor.appearance", appearance]
         app.launch()
 
-        capture(app, "01-unpaired-workspaces")
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 20))
+        capture(app, "01-no-machine")
 
-        app.tabBars.buttons["More"].tap()
-        capture(app, "02-more-unpaired")
+        app.buttons["Settings"].firstMatch.tap()
+        capture(app, "02-settings-no-machine")
 
-        app.buttons["Pair a daemon…"].tap()
+        app.buttons["Add machine…"].firstMatch.tap()
         let addressField = app.textFields["Address (host or host:port)"]
         XCTAssertTrue(addressField.waitForExistence(timeout: 10))
         capture(app, "03-pair")
-        addressField.tap()
-        addressField.typeText(address)
-        let tokenField = app.secureTextFields["Token"]
-        tokenField.tap()
-        tokenField.typeText(token)
+        app.enter(address, into: addressField)
+        let tokenField = app.textFields["Token"]
+        app.enter(token, into: tokenField)
         app.buttons["dismiss-keyboard"].tap()
         let acknowledgement = app.switches["cleartext-acknowledgement"]
         if acknowledgement.waitForExistence(timeout: 2) {
@@ -65,63 +64,96 @@ final class VisualTourUITests: XCTestCase {
         }
         app.buttons["Save"].tap()
 
-        let workspacesTab = app.tabBars.buttons["Workspaces"]
-        XCTAssertTrue(workspacesTab.waitForExistence(timeout: 10))
-        for _ in 0..<5 where !workspacesTab.isSelected {
-            workspacesTab.tap()
-            _ = workspacesTab.waitForExistence(timeout: 1)
-        }
-        XCTAssertTrue(app.staticTexts[workspace].waitForExistence(timeout: 20))
-        capture(app, "04-workspaces")
+        XCTAssertTrue(app.workspaceRow(workspace).waitForExistence(timeout: 20))
+        capture(app, "04-settings-with-machine")
 
-        app.tabBars.buttons["Chats"].tap()
-        _ = app.navigationBars["Chats"].waitForExistence(timeout: 5)
-        capture(app, "05-chats")
-
-        app.tabBars.buttons["Attention"].tap()
+        app.buttons["Attention"].firstMatch.tap()
         Thread.sleep(forTimeInterval: 1.5)
         capture(app, "05-attention")
 
-        app.tabBars.buttons["More"].tap()
-        capture(app, "06-more-paired")
+        app.buttons["Dashboard"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Needs you"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["dashboard-\(workspace)"].exists, "the workspace has no card")
+        capture(app, "05-dashboard")
 
-        app.tabBars.buttons["Workspaces"].tap()
-        let row = app.buttons
-            .containing(NSPredicate(format: "label CONTAINS %@", workspace))
-            .firstMatch
+        app.buttons["History"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["history-\(workspace)"].waitForExistence(timeout: 10))
+        capture(app, "05-history")
+
+        // Search finds a workspace by part of its name and opens it.
+        app.buttons["Search"].firstMatch.tap()
+        let search = app.textFields["search-field"]
+        app.enter(String(workspace.prefix(4)), into: search)
+        capture(app, "05-search")
+        // The first result, not the first match on screen: the page behind
+        // the sheet lists the same workspace.
+        let found = app.buttons.matching(identifier: "search-result").firstMatch
+        XCTAssertTrue(found.waitForExistence(timeout: 5), "search did not find the workspace")
+        found.tap()
+        XCTAssertTrue(
+            app.buttons["Expand side panel"].waitForExistence(timeout: 10),
+            "search did not open the workspace")
+        app.buttons["Attention"].firstMatch.tap()
+
+        app.buttons["Hide sidebar"].tap()
+        capture(app, "06-sidebar-hidden")
+        app.buttons["Show sidebar"].tap()
+
+        let row = app.workspaceRow(workspace)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
 
-        for panel in ["Chat", "Changes", "Checks", "Todos", "Files"] {
-            let button = app.buttons[panel]
-            guard button.waitForExistence(timeout: 5) else { continue }
-            button.tap()
+        // The pane as it opens: the pane bar, the chats as tabs, the newest
+        // chat beneath them.
+        Thread.sleep(forTimeInterval: 3)
+        capture(app, "07-workspace")
+
+        // Each panel, and something only it shows once it has loaded.
+        let panels = [
+            ("Summary", "Open work"), ("Files", nil), ("Changes", nil), ("Checks", nil), ("Todos", nil),
+            ("Setup", "Setup script"), ("Run", "Run script"),
+        ]
+        for (panel, heading) in panels {
+            app.openSidePanel(panel)
+            if let heading {
+                XCTAssertTrue(
+                    app.staticTexts[heading].waitForExistence(timeout: 10), "\(panel) did not show \(heading)")
+            }
             // The panels fetch; a screenshot of a spinner says nothing.
             Thread.sleep(forTimeInterval: 2.5)
-            capture(app, "07-panel-\(panel.lowercased())")
+            capture(app, "08-panel-\(panel.lowercased())")
         }
 
-        // Back to Chat and into the first transcript, which is the screen the
-        // app is mostly looked at through.
-        app.buttons["Chat"].tap()
-        // The first scroll view is the panel strip; the threads are in the next.
-        let thread = app.scrollViews.element(boundBy: 1).buttons.firstMatch
-        if thread.waitForExistence(timeout: 5) {
-            thread.tap()
-            Thread.sleep(forTimeInterval: 3)
-            capture(app, "08-transcript")
+        // Back to the chat, which is the screen the app is mostly looked at
+        // through.
+        app.showChats()
+        // Typed but never sent, so the tour still changes nothing.
+        let composer = app.descendants(matching: .any)["chat-composer"].firstMatch
+        if composer.waitForExistence(timeout: 5) {
+            app.enter("Add a test for refunds with a discount code", into: composer)
+            XCTAssertTrue(
+                app.buttons["chat-send"].isEnabled,
+                "the chat stopped responding while the keyboard was up")
+            Thread.sleep(forTimeInterval: 1.5)
+            capture(app, "09-composer-keyboard")
+        }
 
-            // Typed but never sent, so the tour still changes nothing.
-            let composer = app.descendants(matching: .any)["chat-composer"].firstMatch
-            if composer.waitForExistence(timeout: 5) {
-                composer.tap()
-                composer.typeText("Add a test for refunds with a discount code")
-                XCTAssertTrue(
-                    app.buttons["chat-send"].isEnabled,
-                    "the chat stopped responding while the keyboard was up")
-                Thread.sleep(forTimeInterval: 1.5)
-                capture(app, "09-composer-keyboard")
-            }
+        // The Settings sections that are read from the machine.
+        app.buttons["Settings"].firstMatch.tap()
+        let sections = [
+            ("General", "Appearance"), ("Agents", "Readiness"),
+            ("Usage", "How much of each agent's plan this machine has used."),
+            ("Repository behavior", "Shared"), ("Advanced", "Finish interrupted work"),
+        ]
+        for (section, landmark) in sections {
+            let tab = app.buttons[section].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 10), "Settings has no \(section) section")
+            tab.tap()
+            let shown = app.staticTexts[landmark].firstMatch.waitForExistence(timeout: 10)
+                || app.buttons[landmark].firstMatch.exists
+            XCTAssertTrue(shown, "\(section) did not show \(landmark)")
+            Thread.sleep(forTimeInterval: 2.5)
+            capture(app, "10-settings-\(section.lowercased().replacingOccurrences(of: " ", with: "-"))")
         }
     }
 }

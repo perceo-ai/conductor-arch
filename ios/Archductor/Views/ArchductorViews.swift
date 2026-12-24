@@ -183,7 +183,7 @@ struct ArchductorTargetChip: View {
         switch tone {
         case .warn: palette.warning
         case .ok: palette.success
-        case .muted: palette.textFaint
+        case .muted: palette.textQuiet
         }
     }
 }
@@ -202,7 +202,7 @@ struct ArchductorWatchingStrip: View {
                 Text("WATCHING")
                     .font(Typeface.micro.weight(.semibold))
                     .tracking(0.6)
-                    .foregroundStyle(palette.textFaint)
+                    .foregroundStyle(palette.textQuiet)
                 if archductor.watchPaused {
                     TintChip(text: "Updates paused", systemImage: "pause.fill", kind: .warning)
                 }
@@ -222,7 +222,7 @@ struct ArchductorWatchingStrip: View {
                             .padding(.vertical, 5)
                             .overlay(
                                 Capsule().strokeBorder(
-                                    palette.borderStrong,
+                                    palette.borderHeavy,
                                     style: StrokeStyle(lineWidth: Metrics.hairline, dash: [3, 3])))
                             .contentShape(Capsule())
                     }

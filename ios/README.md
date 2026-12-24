@@ -9,15 +9,15 @@ A native SwiftUI client for the archcar daemon. Design:
   state logic. Builds for macOS as well as iOS, so `swift test` runs on the
   host without a simulator.
 - `Archductor/` — the SwiftUI app target. Views and platform integration only.
-- `tools/` — the theme generator that reads computed values out of the desktop
-  CSS bundle.
 
 ## Theme
 
-Every colour and corner radius comes from the desktop. After the desktop palette
-changes, run `make desktop-build ios-theme` to regenerate `Theme.swift`; views
-name roles from `Views/Theme/DesignSystem.swift` (`content`, `textMuted`,
-`accent`) and never carry a hex value.
+Every colour, spacing step, radius and text style comes from the desktop app's
+theme tokens (`crates/rune-desktop/src/theme`). `make ios-theme` rewrites
+`Theme.swift` from them, and the desktop's own tests fail when the file is
+stale. Views name roles from `Views/Theme/DesignSystem.swift` (`content`,
+`textMuted`, `accent`) and never carry a colour value. The phone draws the
+desktop's type scale at its "UI font size" setting of 15.
 
 ## Protocol notes
 
@@ -51,7 +51,7 @@ anything about a colour. It reads only: it opens panels that already exist and
 never creates, archives, or sends anything.
 Set `TEST_RUNNER_ARCHDUCTOR_UITEST_APPEARANCE=light` for the light theme; it
 defaults to dark, as the app does. Point it at a scratch daemon if the images
-will be shared: the More tab lists the machines on the daemon's tailnet.
+will be shared: Settings lists the machines on the daemon's tailnet.
 
 ```sh
 TEST_RUNNER_ARCHDUCTOR_UITEST_ADDRESS=127.0.0.1:7420 \

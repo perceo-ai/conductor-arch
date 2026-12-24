@@ -7,38 +7,25 @@ import SwiftUI
 /// the three shared tiers and never sorts.
 struct AttentionView: View {
     @Environment(AppModel.self) private var model
+    @Environment(ShellState.self) private var shell
     @Environment(\.palette) private var palette
     @State private var queue: AttentionQueue?
     /// Set when the last fetch failed. A failed fetch is not an empty queue.
     @State private var loadError: String?
-    @State private var path = NavigationPath()
-
-    private struct Route: Hashable {
-        let workspace: WorkspaceSummary
-        let threadID: Int64?
-    }
-
     var body: some View {
-        NavigationStack(path: $path) {
+        NavigationStack {
             Group {
                 if model.session == nil {
                     EmptyStateView(
                         title: "Not connected", systemImage: "wifi.slash",
-                        detail: "Pair a daemon from the More tab.")
+                        detail: "Add a machine from Settings.")
                 } else {
                     content
                 }
             }
             .archductorScreen()
             .navigationTitle("Attention")
-            .navigationBarTitleDisplayMode(.large)
-            .navigationDestination(for: Route.self) { route in
-                if let threadID = route.threadID {
-                    WorkspaceChatEntry(workspace: route.workspace, threadID: threadID)
-                } else {
-                    WorkspaceDetailView(workspace: route.workspace)
-                }
-            }
+            .navigationBarTitleDisplayMode(.inline)
         }
         // Keyed on the session itself: it is set only after the connection is
         // up, so a task keyed on the daemon id alone can run before it exists
@@ -50,7 +37,6 @@ struct AttentionView: View {
         .task(id: model.session.map(ObjectIdentifier.init)) {
             queue = nil
             loadError = nil
-            path = NavigationPath()
             await observeConnections()
         }
     }
@@ -102,7 +88,7 @@ struct AttentionView: View {
                     if let date = queue.generatedDate {
                         Text("As of \(Self.asOf(date))")
                             .font(Typeface.micro)
-                            .foregroundStyle(palette.textFaint)
+                            .foregroundStyle(palette.textQuiet)
                             .frame(maxWidth: .infinity)
                     }
                 }
@@ -146,7 +132,7 @@ struct AttentionView: View {
         let target = workspace(for: item)
         Button {
             guard let target else { return }
-            path.append(Route(workspace: target, threadID: item.threadID))
+            shell.open(workspace: target, threadID: item.threadID)
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: Self.iconSpacing) {
                 Image(systemName: Self.icon(item.kind))

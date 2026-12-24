@@ -6,25 +6,30 @@ struct DaemonsView: View {
     @Environment(\.palette) private var palette
     @AppStorage(AppearancePreference.storageKey) private var appearance = AppearancePreference.dark
     @State private var pairing = false
+    @State private var section = SettingsSection.machines
+    @State private var machine: MachineSettingsStore?
     @State private var suggestions: [TailscalePeer] = []
     @State private var discoveryNote: String?
     @State private var pairingSuggestion: TailscalePeer?
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-                    daemons
-                    tailnetSection
-                    appearanceSection
-                    securityNote
+            VStack(spacing: 0) {
+                // The page's own header, like Dashboard and History: the
+                // system's bar sat on top of the sections in landscape.
+                PageHeader(title: "Settings", detail: "This phone, and the machine in use")
+                PanelTabStrip(items: SettingsSection.allCases, title: \.rawValue, selection: $section)
+                Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                        sectionBody
+                    }
+                    .padding(.horizontal, Metrics.pageInset)
+                    .padding(.vertical, ShellMetrics.gap)
                 }
-                .padding(.horizontal, Metrics.pageInset)
-                .padding(.vertical, 8)
             }
             .archductorScreen()
-            .navigationTitle("More")
-            .navigationBarTitleDisplayMode(.large)
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $pairing) { PairDaemonView() }
             .sheet(item: $pairingSuggestion) { PairDaemonView(suggestion: $0) }
             // Re-asked whenever the active daemon or the saved list changes:
@@ -35,12 +40,43 @@ struct DaemonsView: View {
                 await discover()
             }
             .refreshable { await discover() }
+            // A store per machine: what one reports says nothing of the next.
+            .task(id: model.session.map(ObjectIdentifier.init)) {
+                machine = model.session.map(MachineSettingsStore.init(session:))
+            }
+        }
+    }
+
+    /// General is the phone's own, as the desktop's is the computer's own;
+    /// the rest are read from the machine in use.
+    @ViewBuilder
+    private var sectionBody: some View {
+        switch section {
+        case .general:
+            appearanceSection
+        case .machines:
+            daemons
+            tailnetSection
+            securityNote
+        case .agents, .usage, .repository, .advanced:
+            if let machine {
+                switch section {
+                case .agents: AgentsSettings(store: machine)
+                case .usage: UsageSettings(store: machine)
+                case .repository:
+                    RepositorySettings(store: machine, repositories: model.workspaces?.repositories ?? [])
+                default: AdvancedSettings(store: machine)
+                }
+            } else {
+                PanelNote("Connect to a machine to see its settings.")
+                    .padding(.horizontal, Metrics.rowInset)
+            }
         }
     }
 
     private var daemons: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionHeading(text: "Daemons")
+            SectionHeading(text: "Machines")
             VStack(spacing: 0) {
                 ForEach(model.saved) { daemon in
                     Button {
@@ -62,7 +98,7 @@ struct DaemonsView: View {
                 Button {
                     pairing = true
                 } label: {
-                    ActionRowLabel(title: "Pair a daemon…", systemImage: "qrcode.viewfinder")
+                    ActionRowLabel(title: "Add machine…", systemImage: "qrcode.viewfinder")
                 }
                 .buttonStyle(RowButtonStyle())
             }
@@ -126,7 +162,7 @@ struct DaemonsView: View {
                 Image(systemName: "checkmark")
                     .font(Typeface.secondary.weight(.semibold))
                     .foregroundStyle(palette.accent)
-                    .accessibilityLabel("Active")
+                    .accessibilityLabel("In use")
             }
         }
     }

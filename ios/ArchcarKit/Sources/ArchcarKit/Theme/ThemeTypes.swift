@@ -1,0 +1,53 @@
+import Foundation
+
+/// A straight-alpha sRGB colour, each part 0 to 1.
+public struct ColorComponents: Sendable, Equatable {
+    public let red: Double
+    public let green: Double
+    public let blue: Double
+    public let alpha: Double
+
+    public init(red: Double, green: Double, blue: Double, alpha: Double) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+        self.alpha = alpha
+    }
+}
+
+/// One named text style from the desktop's type scale, written at its
+/// default font size.
+public struct TextStyleToken: Sendable, Equatable {
+    public enum Family: Sendable, Equatable {
+        /// Interface text.
+        case sans
+        /// Branches, paths, code and diffs.
+        case mono
+        /// Terminal output.
+        case terminal
+    }
+
+    public let family: Family
+    /// Font size in points.
+    public let size: Double
+    /// The CSS-style numeric weight, 400 to 700.
+    public let weight: Int
+    /// Line height as a multiple of the size.
+    public let lineHeight: Double
+    /// Extra letter spacing in points.
+    public let tracking: Double
+    /// Whether the text is set in capitals.
+    public let uppercase: Bool
+}
+
+/// The measurements that change with the desktop's density setting.
+public struct DensityToken: Sendable, Equatable {
+    /// The height of a sidebar or list row.
+    public let row: Double
+    /// The height of a sidebar navigation button.
+    public let navRow: Double
+    /// The height of a section header.
+    public let sectionHeader: Double
+    /// Padding inside cards and detail rows.
+    public let cardPadding: Double
+}

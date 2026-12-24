@@ -18,8 +18,14 @@ targets:
       properties:
         CFBundleDisplayName: Archductor
         UILaunchScreen: {}
+        # The app is the desktop's layout, a sidebar beside a pane, which
+        # needs a phone's long side. An iPad has the room either way up.
         UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         # Reaching a daemon on the same LAN needs this, or iOS drops the

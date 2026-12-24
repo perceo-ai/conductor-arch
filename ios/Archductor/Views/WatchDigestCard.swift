@@ -57,7 +57,7 @@ struct WatchDigestCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(targets.enumerated()), id: \.offset) { _, target in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        dot(palette.textFaint)
+                        dot(palette.textQuiet)
                         Text(target)
                             .font(Typeface.secondary)
                             .foregroundStyle(palette.text)
@@ -102,7 +102,7 @@ struct WatchDigestCard: View {
         case .warn: palette.warning
         case .bad: palette.danger
         case .done: palette.success
-        case .muted: palette.textFaint
+        case .muted: palette.textQuiet
         }
     }
 }

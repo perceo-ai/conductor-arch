@@ -1,7 +1,6 @@
 import Foundation
 
-/// The workspace status indicator, ported field-for-field from the desktop's
-/// `desktop/src/lib/workspaceStatus.ts`.
+/// The workspace status indicator, with the desktop's vocabulary and order.
 ///
 /// The vocabulary is deliberately identical across surfaces: a workspace that
 /// reads "running" on the desktop must not read "blocked" on a phone. Note that
@@ -29,15 +28,16 @@ public enum WorkspaceStatusKind: String, Sendable, CaseIterable {
         return .idle
     }
 
-    /// The same hex values the desktop uses, so the dots match across surfaces.
-    public var colorHex: String {
+    /// The desktop's colour for this state, from the theme's workspace roles,
+    /// so the marks match across surfaces and follow the mode.
+    public func color(in palette: Palette) -> ColorComponents {
         switch self {
-        case .blocked: "#d97706"   // orange — a task is blocked and needs a human
-        case .running: "#3fb27f"   // green — active session / run
-        case .review: "#5b8def"    // blue — open PR
-        case .changes: "#c39b50"   // amber — uncommitted changes
-        case .idle: "#6a6a6a"      // grey — nothing in flight
-        case .archived: "#4a4a4a"  // dim — archived
+        case .blocked: palette.workspaceBlocked
+        case .running: palette.workspaceRunning
+        case .review: palette.workspaceReview
+        case .changes: palette.workspaceChanges
+        case .idle: palette.workspaceIdle
+        case .archived: palette.workspaceArchived
         }
     }
 
@@ -50,12 +50,6 @@ public enum WorkspaceStatusKind: String, Sendable, CaseIterable {
         case .idle: "Idle"
         case .archived: "Archived"
         }
-    }
-
-    public var color: ColorComponents {
-        // Every case is a literal hex above, so this cannot fail; the fallback
-        // keeps the property non-optional for call sites.
-        ColorComponents(css: colorHex) ?? ColorComponents(red: 0.5, green: 0.5, blue: 0.5, alpha: 1)
     }
 }
 
