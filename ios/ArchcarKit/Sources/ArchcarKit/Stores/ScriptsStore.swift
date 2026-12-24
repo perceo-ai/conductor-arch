@@ -36,9 +36,19 @@ public final class ScriptsStore {
     public private(set) var prompts: [WorkspaceScriptKind: String] = [:]
     public private(set) var promptErrors: [WorkspaceScriptKind: String] = [:]
     public private(set) var log = ""
-    /// Why the settings or the script list could not be read. Without it a
-    /// failed first read would look like one still loading.
-    public private(set) var loadError: String?
+    /// Why each panel's last read failed: the settings for Setup, the
+    /// script list for Run. Kept whether or not an earlier read succeeded,
+    /// so a later failure is not hidden behind the value read before.
+    private var readErrors: [WorkspaceScriptKind: String] = [:]
+
+    /// Why the last read behind `kind`'s panel failed; nil when it worked.
+    public func readError(for kind: WorkspaceScriptKind) -> String? { readErrors[kind] }
+
+    /// Every read that failed last time, or nil.
+    public var loadError: String? {
+        let failures = WorkspaceScriptKind.allCases.compactMap { readErrors[$0] }
+        return failures.isEmpty ? nil : failures.joined(separator: "\n")
+    }
     /// "Starting…" or "Stopping…" while a request is out, for the script named.
     public private(set) var busy: (kind: WorkspaceScriptKind, label: String)?
     public var notice: String?
@@ -79,24 +89,24 @@ public final class ScriptsStore {
 
     /// Reads both again; also the panel's Try again.
     public func load() async {
-        var failures: [String] = []
         do {
             guard case .settings(_, let toml) = try await session.request(
                 GetSettingsRequest(repository: repository))
             else { throw DaemonSessionError.daemon(UserFacingMessage.unexpectedResponse) }
             setupConfigured = TomlPeek.isSet(toml, table: "scripts", key: "setup")
+            readErrors[.setup] = nil
         } catch {
-            failures.append("The settings could not be read: \(UserFacingMessage.describing(error))")
+            readErrors[.setup] = "The settings could not be read: \(UserFacingMessage.describing(error))"
         }
         do {
             guard case .workspaceRunScripts(_, let scripts) = try await session.request(
                 GetWorkspaceRunScriptsRequest(workspace: workspace))
             else { throw DaemonSessionError.daemon(UserFacingMessage.unexpectedResponse) }
             runScripts = scripts
+            readErrors[.run] = nil
         } catch {
-            failures.append("The run scripts could not be read: \(UserFacingMessage.describing(error))")
+            readErrors[.run] = "The run scripts could not be read: \(UserFacingMessage.describing(error))"
         }
-        loadError = failures.isEmpty ? nil : failures.joined(separator: "\n")
         for kind in WorkspaceScriptKind.allCases where isConfigured(kind) == false {
             await loadPrompt(kind)
         }

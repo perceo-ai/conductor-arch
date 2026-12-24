@@ -79,14 +79,15 @@ struct ScriptPanel: View {
 
     @ViewBuilder
     private var content: some View {
+        // Whether or not an earlier read worked: what is shown below may be
+        // that earlier answer, and the person should know it is not current.
+        if let error = store.readError(for: kind) {
+            PanelNote(error)
+            Button("Try again") { Task { await store.load() } }
+                .buttonStyle(QuietButtonStyle())
+        }
         if store.isConfigured(kind) == nil {
-            if let error = store.loadError {
-                PanelNote(error)
-                Button("Try again") { Task { await store.load() } }
-                    .buttonStyle(QuietButtonStyle())
-            } else {
-                PanelNote("Loading…")
-            }
+            if store.readError(for: kind) == nil { PanelNote("Loading…") }
         } else if store.isConfigured(kind) == false {
             // Scripts that exist but cannot run here say why, rather than
             // offering a Run the daemon would refuse.

@@ -136,3 +136,48 @@ private final class Switch: @unchecked Sendable {
     await session.disconnect()
     await daemon.stop()
 }
+
+/// Greptile 5046395024 on #513: a read that fails after an earlier one
+/// succeeded still says so, for the panel whose read it was, while the
+/// value read before stays on show.
+@MainActor
+@Test func aScriptsReadFailingAfterASuccessStillSaysWhy() async throws {
+    let daemon = try await MockDaemon()
+    let failing = Switch(false)
+    await daemon.respond { line in
+        guard let id = replyID(line), let type = payload(line)?["type"] as? String else { return nil }
+        switch type {
+        case "get_workspace_run_scripts" where failing.isOn:
+            return #"{"id":"\#(id)","payload":{"type":"error","message":"daemon busy"}}"#
+        case "get_settings":
+            return #"{"id":"\#(id)","payload":{"type":"settings","scope":"r","toml":"[scripts]\nsetup = \"make\""}}"#
+        case "get_workspace_run_scripts":
+            return #"{"id":"\#(id)","payload":{"type":"workspace_run_scripts","workspace":"w","scripts":[{"id":"dev","command":"npm start","runnable_here":true}]}}"#
+        case "get_run_log":
+            return #"{"id":"\#(id)","payload":{"type":"run_log","workspace":"w","log":""}}"#
+        default:
+            return nil
+        }
+    }
+    let session = DaemonSession(address: await daemon.address, token: "t")
+    try await session.connect()
+    let store = ScriptsStore(session: session, workspace: "w", repository: "r")
+
+    await store.load()
+    #expect(store.readError(for: .run) == nil)
+    #expect(store.isConfigured(.run) == true)
+
+    failing.isOn = true
+    await store.load()
+    // The earlier answer is kept, and the failure is the Run panel's to show.
+    #expect(store.isConfigured(.run) == true)
+    #expect(store.readError(for: .run)?.contains("daemon busy") == true)
+    #expect(store.readError(for: .setup) == nil)
+
+    failing.isOn = false
+    await store.load()
+    #expect(store.readError(for: .run) == nil)
+
+    await session.disconnect()
+    await daemon.stop()
+}
