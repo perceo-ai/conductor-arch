@@ -1,5 +1,6 @@
 //! The dock, driven through the harness against the fake daemon.
 
+mod bench;
 mod parity;
 
 use std::sync::{Arc, Mutex};

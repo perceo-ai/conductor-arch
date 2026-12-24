@@ -276,10 +276,25 @@ fn headings_stand_in_levels_a_section_over_a_repository_over_its_rows() {
         "{above} above a section"
     );
     assert!(above > below, "{above} above a section, {below} under it");
-    let between = top("repository-storefront-heading") - bottom("repository-conductor");
+    // From the last row of one repository to the heading of the next.
+    let [_, group_top, _, group_height] = harness.rect("repository-conductor").unwrap();
+    let last_row = harness
+        .keys()
+        .iter()
+        .filter(|key| key.starts_with("workspace-"))
+        .filter_map(|key| harness.rect(key))
+        .map(|[_, top, _, height]| top + height)
+        .filter(|bottom| *bottom > group_top && *bottom <= group_top + group_height + 0.01)
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!(last_row.is_finite(), "the repository has rows");
+    let between = top("repository-storefront-heading") - last_row;
+    // A repository stands apart from the rows of the one before it, by
+    // more than it stands from its own heading's rows, and by less than a
+    // section does.
+    let apart = room::REPOSITORY_ABOVE + room::REPOSITORY_AFTER;
     assert!(
-        (between - room::REPOSITORY_ABOVE).abs() < 0.01 && between < above,
-        "{between} above a repository, {above} above a section"
+        (between - apart).abs() < 0.01 && between < above,
+        "{between} between repositories, {above} above a section"
     );
 }
 
