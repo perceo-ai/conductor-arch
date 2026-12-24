@@ -48,9 +48,11 @@ enum AppIcon: String {
     /// system symbols only.
     static let menuCheck = "checkmark"
 
-    var image: Glyph { Glyph(rawValue) }
+    // On the main actor, as every view is: Xcode 16 refuses to make one
+    // anywhere else.
+    @MainActor var image: Glyph { Glyph(rawValue) }
     /// For a chevron or a mark beside small text.
-    var small: Glyph { Glyph(rawValue, size: ShellMetrics.iconSmall) }
+    @MainActor var small: Glyph { Glyph(rawValue, size: ShellMetrics.iconSmall) }
 }
 
 /// One glyph, by the desktop's id or by a system symbol's name.
