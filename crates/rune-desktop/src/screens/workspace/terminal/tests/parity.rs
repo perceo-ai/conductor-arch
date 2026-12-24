@@ -262,7 +262,7 @@ fn the_run_console_shows_the_log_with_its_colours_read_and_setup_shows_its_promp
 #[test]
 fn a_console_with_no_log_shows_the_prompt_or_says_why_there_is_none() {
     // A log of blank lines is no output.
-    let shell = Shell::new();
+    let shell = Shell::new().without_scripts();
     shell.daemon.respond(|request| match request {
         ArchcarRequest::GetRunLog { workspace } => Some(ArchcarResponse::RunLog {
             workspace: workspace.clone(),
@@ -275,6 +275,7 @@ fn a_console_with_no_log_shows_the_prompt_or_says_why_there_is_none() {
     assert!(!harness.has("console-output"));
     assert!(harness.has_text(copy::RUN_HINT));
     assert!(harness.has_text(PROMPT));
+    assert!(harness.has("console-add-prompt"));
 
     // While the prompt is on its way.
     harness.change(|app| {
@@ -285,7 +286,7 @@ fn a_console_with_no_log_shows_the_prompt_or_says_why_there_is_none() {
     assert!(!harness.has("console-add-prompt"));
 
     // No prompt to offer.
-    let shell = Shell::new();
+    let shell = Shell::new().without_scripts();
     shell.daemon.respond(|request| match request {
         ArchcarRequest::GetWorkspaceScriptPrompt { workspace, kind } => {
             Some(ArchcarResponse::WorkspaceScriptPrompt {
@@ -419,10 +420,118 @@ fn a_start_or_stop_the_daemon_refuses_says_why_and_offers_the_button_again() {
     assert!(harness.has("console-stop"));
 }
 
+/// The one control a console's header holds: its key and its label.
+fn console_control(harness: &Harness) -> Vec<(String, String)> {
+    ["console-start", "console-stop", "console-waiting", "console-add-prompt"]
+        .into_iter()
+        .filter_map(|key| {
+            let control = harness.tree().find(key).cloned()?;
+            Some((key.to_owned(), control.name.unwrap_or_default()))
+        })
+        .collect()
+}
+
+fn one(key: &str, label: &str) -> Vec<(String, String)> {
+    vec![(key.to_owned(), label.to_owned())]
+}
+
+/// Electron drew both buttons on both tabs. Here each tab has one: "Run"
+/// when the repository's settings give the script, and otherwise the prompt
+/// an agent can write it from.
+#[test]
+fn each_console_has_one_button_run_with_a_script_and_add_prompt_without() {
+    let shell = Shell::new();
+    let mut harness = shell.open();
+    assert_eq!(console_control(&harness), one("console-start", copy::RUN));
+    let start = harness.tree().find("console-start").cloned().unwrap();
+    assert_eq!(start.description.as_deref(), Some(copy::RUN_SETUP));
+    harness.snapshot("console-setup-with-script");
+    harness.click("dock-tab-run");
+    assert_eq!(console_control(&harness), one("console-start", copy::RUN));
+    let start = harness.tree().find("console-start").cloned().unwrap();
+    assert_eq!(start.description.as_deref(), Some(copy::START_RUN));
+    harness.snapshot("console-run-with-script");
+    harness.assert_accessible();
+
+    let shell = Shell::new().without_scripts();
+    let mut harness = shell.open();
+    let add_prompt = one("console-add-prompt", copy::ADD_PROMPT_TO_CHAT);
+    assert_eq!(console_control(&harness), add_prompt);
+    harness.snapshot("console-setup-without-script");
+    harness.click("dock-tab-run");
+    assert_eq!(console_control(&harness), add_prompt);
+    harness.snapshot("console-run-without-script");
+    harness.assert_accessible();
+    harness.click("console-add-prompt");
+    assert_eq!(starts_and_stops(&shell), 0, "there is nothing to start");
+}
+
+/// One tab can have its script while the other does not.
+#[test]
+fn the_setup_and_run_buttons_are_chosen_apart() {
+    let shell = Shell::new();
+    shell.daemon.respond(|request| match request {
+        ArchcarRequest::GetSettings {
+            repository: Some(repository),
+        } => Some(ArchcarResponse::Settings {
+            scope: repository.clone(),
+            toml: "[scripts]\nsetup = \"  \"\n".to_owned(),
+        }),
+        _ => None,
+    });
+    let mut harness = shell.open();
+    assert_eq!(
+        console_control(&harness),
+        one("console-add-prompt", copy::ADD_PROMPT_TO_CHAT),
+        "a blank setup script is no script"
+    );
+    harness.click("dock-tab-run");
+    assert_eq!(console_control(&harness), one("console-start", copy::RUN));
+}
+
+/// The settings are edited elsewhere, so each time a console comes on show
+/// the scripts are asked for again.
+#[test]
+fn the_button_follows_the_settings_when_they_change() {
+    let shell = Shell::new().without_scripts();
+    let mut harness = shell.open();
+    harness.click("dock-tab-run");
+    let add_prompt = one("console-add-prompt", copy::ADD_PROMPT_TO_CHAT);
+    assert_eq!(console_control(&harness), add_prompt);
+
+    // Both scripts are written into the settings.
+    shell.daemon.respond(|request| super::answer(request, SCREEN));
+    harness.click("dock-tab-setup");
+    assert_eq!(console_control(&harness), one("console-start", copy::RUN));
+    harness.click("dock-tab-run");
+    assert_eq!(console_control(&harness), one("console-start", copy::RUN));
+
+    // And taken out again. Coming back to the workspace asks too.
+    let shell = shell.without_scripts();
+    harness.change(|app| {
+        let workspace = WORKSPACE.to_owned();
+        update(app, Msg::Show { workspace });
+    });
+    assert_eq!(console_control(&harness), add_prompt);
+    harness.click("dock-tab-setup");
+    assert_eq!(console_control(&harness), add_prompt);
+
+    // An answer that cannot be read keeps the button it had.
+    shell.daemon.respond(|request| match request {
+        ArchcarRequest::GetSettings { .. } => Some(ArchcarResponse::Error {
+            message: "settings unreadable".to_owned(),
+        }),
+        _ => None,
+    });
+    harness.click("dock-tab-run");
+    harness.click("dock-tab-setup");
+    assert_eq!(console_control(&harness), add_prompt);
+}
+
 /// Electron queued the prompt into the chat the workspace had selected.
 #[test]
 fn the_prompt_goes_to_the_chat_the_workspace_is_showing() {
-    let shell = Shell::new();
+    let shell = Shell::new().without_scripts();
     shell.daemon.respond(|request| match request {
         ArchcarRequest::ListChatThreads { workspace } if workspace == WORKSPACE => {
             Some(ArchcarResponse::ChatThreads {

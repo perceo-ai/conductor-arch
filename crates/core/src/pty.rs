@@ -16,7 +16,6 @@ pub struct PtySession {
     writer: Box<dyn Write + Send>,
     output: Arc<Mutex<Vec<u8>>>,
     screen: Arc<Mutex<Parser>>,
-    read_cursor: usize,
     exited: bool,
 }
 
@@ -125,7 +124,6 @@ impl PtySession {
             writer,
             output,
             screen,
-            read_cursor: 0,
             exited: false,
         })
     }
@@ -185,11 +183,12 @@ impl PtySession {
     }
 
     pub fn read_available(&mut self) -> String {
-        let Ok(output) = self.output.lock() else {
-            return String::new();
+        // Taken, not copied: output already read is not kept, so a session
+        // that prints for hours holds only what nobody has read yet.
+        let next = match self.output.lock() {
+            Ok(mut output) => std::mem::take(&mut *output),
+            Err(_) => return String::new(),
         };
-        let next = output.get(self.read_cursor..).unwrap_or_default().to_vec();
-        self.read_cursor = output.len();
         if !next.is_empty() {
             trace!(bytes = next.len(), "drained pty output");
         }

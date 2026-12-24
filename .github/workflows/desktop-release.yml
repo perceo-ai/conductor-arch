@@ -8,10 +8,9 @@ name: Desktop Release
 # Runs alongside the GTK publish workflow during the transition; retire that one
 # once the Electron app reaches parity.
 
+# The Rune app (rune-release.yml) owns `v*` tags since v1.0.0. This builds
+# the archived Electron app (archive/desktop) only when started by hand.
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       version:
@@ -104,11 +103,11 @@ jobs:
           ./target/release/archductor archcar workspaces
 
       - name: Desktop install
-        working-directory: desktop
+        working-directory: archive/desktop
         run: pnpm install --frozen-lockfile
 
       - name: Desktop typecheck + unit tests + build
-        working-directory: desktop
+        working-directory: archive/desktop
         run: |
           pnpm typecheck
           pnpm test
@@ -193,23 +192,23 @@ jobs:
           version: 11
 
       - name: Set package version
-        working-directory: desktop
+        working-directory: archive/desktop
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: npm version "$VERSION" --no-git-tag-version --allow-same-version
 
       - name: Install desktop deps
-        working-directory: desktop
+        working-directory: archive/desktop
         run: pnpm install --frozen-lockfile
 
       # Kept separate from packaging so the signing secrets are never in the
       # environment of the Vite build and the npm dependency tree it executes.
       - name: Build desktop bundle
-        working-directory: desktop
+        working-directory: archive/desktop
         run: pnpm build
 
       - name: Package installers
-        working-directory: desktop
+        working-directory: archive/desktop
         # No GH_TOKEN here so electron-builder never auto-publishes; the upload
         # step below attaches artifacts explicitly.
         #
@@ -242,7 +241,7 @@ jobs:
 
       - name: Generate Linux package checksums
         if: runner.os == 'Linux'
-        working-directory: desktop/release
+        working-directory: archive/desktop/release
         run: |
           sha256sum ./*.deb ./*.rpm > SHA256SUMS
           cp SHA256SUMS SHA256SUMS-desktop-linux.txt
@@ -252,16 +251,16 @@ jobs:
         with:
           name: desktop-${{ matrix.os }}
           path: |
-            desktop/release/*.AppImage
-            desktop/release/*.deb
-            desktop/release/*.rpm
-            desktop/release/*.dmg
-            desktop/release/*.zip
-            desktop/release/*.exe
-            desktop/release/latest*.yml
-            desktop/release/*.blockmap
-            desktop/release/SHA256SUMS
-            desktop/release/SHA256SUMS-desktop-linux.txt
+            archive/desktop/release/*.AppImage
+            archive/desktop/release/*.deb
+            archive/desktop/release/*.rpm
+            archive/desktop/release/*.dmg
+            archive/desktop/release/*.zip
+            archive/desktop/release/*.exe
+            archive/desktop/release/latest*.yml
+            archive/desktop/release/*.blockmap
+            archive/desktop/release/SHA256SUMS
+            archive/desktop/release/SHA256SUMS-desktop-linux.txt
           if-no-files-found: warn
 
       - name: Attach to release
@@ -279,9 +278,9 @@ jobs:
           # no new version even though the installers are right there. The mac
           # zip is what Squirrel.Mac actually installs from (dmg = first
           # install only), so latest-mac.yml points at it.
-          files=(desktop/release/*.AppImage desktop/release/*.deb desktop/release/*.rpm desktop/release/*.dmg desktop/release/*.zip desktop/release/*.exe desktop/release/latest*.yml desktop/release/*.blockmap)
-          if [ -f desktop/release/SHA256SUMS-desktop-linux.txt ]; then
-            files+=(desktop/release/SHA256SUMS-desktop-linux.txt)
+          files=(archive/desktop/release/*.AppImage archive/desktop/release/*.deb archive/desktop/release/*.rpm archive/desktop/release/*.dmg archive/desktop/release/*.zip archive/desktop/release/*.exe archive/desktop/release/latest*.yml archive/desktop/release/*.blockmap)
+          if [ -f archive/desktop/release/SHA256SUMS-desktop-linux.txt ]; then
+            files+=(archive/desktop/release/SHA256SUMS-desktop-linux.txt)
           fi
           if [ ${#files[@]} -eq 0 ]; then
             echo "no installers produced on $MATRIX_OS" >&2

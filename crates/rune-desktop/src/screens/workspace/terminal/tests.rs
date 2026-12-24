@@ -22,6 +22,8 @@ use crate::testing::{FakeDaemon, Harness, HarnessBuilder, fixtures};
 
 pub const WORKSPACE: &str = "daemon-logs";
 pub const PROMPT: &str = "Write a setup script for this repository.";
+/// Repository settings that give a setup script.
+pub const SETTINGS: &str = "[scripts]\nsetup = \"make setup\"\n";
 pub const RUN_LOG: &str = "\u{1b}[32mready\u{1b}[0m on http://localhost:3000\nGET / 200 in 12ms\n";
 pub const SCREEN: &str = "$ cargo test\n   Compiling archductor v0.18.4\ntest result: ok. 42 passed\n$ ";
 
@@ -49,6 +51,26 @@ impl Shell {
                     workspace.run_running = running;
                 }
             }
+        });
+        self
+    }
+
+    /// A repository whose settings give neither a setup nor a run script.
+    pub fn without_scripts(self) -> Self {
+        self.daemon.respond(|request| match request {
+            ArchcarRequest::GetSettings {
+                repository: Some(repository),
+            } => Some(ArchcarResponse::Settings {
+                scope: repository.clone(),
+                toml: String::new(),
+            }),
+            ArchcarRequest::GetWorkspaceRunScripts { workspace } => {
+                Some(ArchcarResponse::WorkspaceRunScripts {
+                    workspace: workspace.clone(),
+                    scripts: Vec::new(),
+                })
+            }
+            _ => None,
         });
         self
     }
@@ -97,6 +119,12 @@ pub fn answer(request: &ArchcarRequest, screen: &str) -> Option<ArchcarResponse>
                 prompt: PROMPT.to_owned(),
             }
         }
+        ArchcarRequest::GetSettings {
+            repository: Some(repository),
+        } => ArchcarResponse::Settings {
+            scope: repository.clone(),
+            toml: SETTINGS.to_owned(),
+        },
         ArchcarRequest::GetWorkspaceRunScripts { workspace } => {
             ArchcarResponse::WorkspaceRunScripts {
                 workspace: workspace.clone(),
@@ -529,7 +557,7 @@ fn setup_runs_from_its_console_and_never_offers_a_stop() {
 
 #[test]
 fn a_prompt_with_no_chat_to_go_to_says_so() {
-    let shell = Shell::new();
+    let shell = Shell::new().without_scripts();
     let mut harness = shell.open();
     assert!(harness.has_text(PROMPT));
     // The chats have not been listed: there is nowhere to send it.

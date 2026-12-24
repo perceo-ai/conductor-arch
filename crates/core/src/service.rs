@@ -165,15 +165,21 @@ pub struct ServiceStatus {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstallService {
-    /// Address for the token-guarded TCP listener. `None` installs the daemon
-    /// with only its local endpoint.
+    /// Address for the token-guarded TCP listener. `None` keeps the address
+    /// the installed service already listens on, and installs a first-time
+    /// service with only its local endpoint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listen: Option<String>,
     /// Path to the archcar binary. Defaults to the one beside this executable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archcar_path: Option<String>,
+    /// Install with no TCP listener even if the installed service has one.
+    /// Leaving `listen` out used to mean this, which is how a reinstall for
+    /// an unrelated reason silently cut off every phone and remote client.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_listen: bool,
 }
 
 pub fn unit_path(paths: &AppPaths, manager: ServiceManager) -> Option<PathBuf> {
@@ -278,14 +284,20 @@ pub fn install(
     let unit_path = unit_path(paths, manager).context("could not resolve the service unit path")?;
     let binary = resolve_archcar_binary(input.archcar_path.as_deref())?;
     ensure_durable_binary(&binary)?;
-    let listen_addr = match input.listen.as_deref() {
-        Some(value) => Some(remote::parse_listen_addr(value)?),
+    // What is installed now, read before it is overwritten: a reinstall
+    // changes what it was asked to change and keeps the rest.
+    let installed = std::fs::read_to_string(&unit_path)
+        .map(|contents| InstalledUnit::read(&contents))
+        .unwrap_or_default();
+    let listen_addr = match requested_listen(input, &installed)? {
+        Some(value) => Some(remote::parse_listen_addr(&value)?),
         None => None,
     };
     let listen = listen_addr.map(|addr| addr.to_string());
     let path_env = service_path_env();
     let mut extra_env = service_extra_env();
     extra_env.extend(pinned_xdg_env());
+    let extra_env = installed.carry_env_into(extra_env);
 
     if let Some(parent) = unit_path.parent() {
         std::fs::create_dir_all(parent)
@@ -293,14 +305,21 @@ pub fn install(
     }
     std::fs::create_dir_all(&paths.logs_dir)?;
     let contents = match manager {
-        ServiceManager::Launchd => launchd_plist(
+        ServiceManager::Launchd => launchd_plist_with_limits(
             &binary,
             listen.as_deref(),
             &paths.logs_dir,
             &path_env,
             &extra_env,
+            installed.launchd_file_limits(),
         ),
-        ServiceManager::Systemd => systemd_unit(&binary, listen.as_deref(), &path_env, &extra_env),
+        ServiceManager::Systemd => systemd_unit_with_limit(
+            &binary,
+            listen.as_deref(),
+            &path_env,
+            &extra_env,
+            &installed.systemd_file_limit(),
+        ),
         ServiceManager::ScheduledTask => {
             windows_launcher_script(&binary, listen.as_deref(), &path_env, &extra_env)
         }
@@ -1130,6 +1149,183 @@ fn finish(mut command: Command, label: &str) -> Result<String> {
     Ok(stdout)
 }
 
+// --- What a reinstall keeps ----------------------------------------------
+
+/// The settings of an installed unit that a reinstall must carry over.
+///
+/// Install renders the unit from scratch, from this process's environment.
+/// That is right for a first install and wrong for every later one: the
+/// process reinstalling is rarely the one that installed. A reinstall run to
+/// pick up one new key dropped the listen address a phone connects through,
+/// the push-notification settings, and a raised file limit, because none of
+/// them were in the environment of the shell that ran it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct InstalledUnit {
+    /// Every environment variable the unit sets, in the unit's order.
+    env: Vec<(String, String)>,
+    /// launchd's `SoftResourceLimits` / `HardResourceLimits` `NumberOfFiles`.
+    soft_files: Option<u64>,
+    hard_files: Option<u64>,
+    /// systemd's `LimitNOFILE=`, as written.
+    systemd_files: Option<String>,
+}
+
+impl InstalledUnit {
+    /// Read whichever of the three unit formats `contents` is. Only one of
+    /// them ever matches, so there is no need to be told which.
+    fn read(contents: &str) -> Self {
+        let mut unit = Self::default();
+        if let Some(dict) = plist_dict(contents, "EnvironmentVariables") {
+            unit.env = plist_entries(dict);
+        }
+        let files = |limits: &str| {
+            plist_dict(contents, limits)
+                .map(plist_entries)
+                .unwrap_or_default()
+                .into_iter()
+                .find(|(key, _)| key == "NumberOfFiles")
+                .and_then(|(_, value)| value.trim().parse::<u64>().ok())
+        };
+        unit.soft_files = files("SoftResourceLimits");
+        unit.hard_files = files("HardResourceLimits");
+        for line in contents.lines().map(str::trim) {
+            if let Some(assignment) = line.strip_prefix("Environment=") {
+                unit.env.extend(systemd_env_assignment(assignment));
+            } else if let Some(limit) = line.strip_prefix("LimitNOFILE=") {
+                unit.systemd_files = Some(limit.trim().to_owned());
+            } else if let Some(assignment) = line
+                .strip_prefix("set \"")
+                .and_then(|rest| rest.strip_suffix('"'))
+            {
+                if let Some((key, value)) = assignment.split_once('=') {
+                    unit.env.push((key.to_owned(), value.to_owned()));
+                }
+            }
+        }
+        unit
+    }
+
+    fn listen(&self) -> Option<&str> {
+        self.env
+            .iter()
+            .find(|(key, value)| key == remote::LISTEN_ENV && !value.is_empty())
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// `fresh` (what this install worked out for itself) plus every variable
+    /// the installed unit sets that `fresh` does not. A fresh value wins: it
+    /// is what the person running the install has now. `PATH` and the listen
+    /// address are not carried here because install decides each on its own.
+    fn carry_env_into(&self, mut fresh: Vec<(String, String)>) -> Vec<(String, String)> {
+        for (key, value) in &self.env {
+            let decided_elsewhere = key == "PATH" || key == remote::LISTEN_ENV;
+            if decided_elsewhere || value.is_empty() || fresh.iter().any(|(k, _)| k == key) {
+                continue;
+            }
+            fresh.push((key.clone(), value.clone()));
+        }
+        fresh
+    }
+
+    /// The installed limits where they are higher than the ones install
+    /// writes, never lower.
+    fn launchd_file_limits(&self) -> (u64, u64) {
+        let keep = |installed: Option<u64>| {
+            installed
+                .unwrap_or(SERVICE_NUMBER_OF_FILES)
+                .max(SERVICE_NUMBER_OF_FILES)
+        };
+        let soft = keep(self.soft_files);
+        // A hard limit under the soft one is a plist launchd rejects.
+        (soft, keep(self.hard_files).max(soft))
+    }
+
+    /// The installed `LimitNOFILE` when it grants at least what install
+    /// writes: `infinity`, a number, or `soft:hard`.
+    fn systemd_file_limit(&self) -> String {
+        let enough = |value: &str| {
+            value == "infinity"
+                || value
+                    .parse::<u64>()
+                    .is_ok_and(|limit| limit >= SERVICE_NUMBER_OF_FILES)
+        };
+        self.systemd_files
+            .as_deref()
+            .filter(|limit| match limit.split_once(':') {
+                Some((soft, hard)) => enough(soft) && enough(hard),
+                None => enough(limit),
+            })
+            .map(str::to_owned)
+            .unwrap_or_else(|| SERVICE_NUMBER_OF_FILES.to_string())
+    }
+}
+
+/// The listen address this install ends up with: the one asked for, else the
+/// one already installed, else none. `no_listen` is the only way to drop one.
+fn requested_listen(input: &InstallService, installed: &InstalledUnit) -> Result<Option<String>> {
+    anyhow::ensure!(
+        !(input.no_listen && input.listen.is_some()),
+        "asked for a listen address and for no listener at once; pass one or the other"
+    );
+    if input.no_listen {
+        return Ok(None);
+    }
+    Ok(input
+        .listen
+        .clone()
+        .or_else(|| installed.listen().map(str::to_owned)))
+}
+
+/// The inside of the `<dict>` that follows `<key>{key}</key>` in a plist.
+fn plist_dict<'a>(plist: &'a str, key: &str) -> Option<&'a str> {
+    let (_, rest) = plist.split_once(&format!("<key>{key}</key>"))?;
+    let (dict, _) = rest
+        .trim_start()
+        .strip_prefix("<dict>")?
+        .split_once("</dict>")?;
+    Some(dict)
+}
+
+/// The `<key>` / `<string>` or `<integer>` pairs of a flat plist dict. Reads
+/// by tag, not by line, so it takes the file as install wrote it and as
+/// `plutil` or an editor reformatted it.
+fn plist_entries(dict: &str) -> Vec<(String, String)> {
+    let mut entries = Vec::new();
+    let mut rest = dict;
+    while let Some((key, after_key)) = rest
+        .split_once("<key>")
+        .and_then(|(_, after)| after.split_once("</key>"))
+    {
+        let value = ["string", "integer"].into_iter().find_map(|tag| {
+            after_key
+                .trim_start()
+                .strip_prefix(&format!("<{tag}>"))?
+                .split_once(&format!("</{tag}>"))
+        });
+        match value {
+            Some((value, after_value)) => {
+                entries.push((unescape_xml(key), unescape_xml(value)));
+                rest = after_value;
+            }
+            None => rest = after_key,
+        }
+    }
+    entries
+}
+
+/// One `Environment=` assignment: `KEY=value`, `KEY="value"` or
+/// `"KEY=value"`.
+fn systemd_env_assignment(assignment: &str) -> Option<(String, String)> {
+    let assignment = assignment.trim();
+    if assignment.starts_with('"') {
+        let whole = unquote_systemd_env_value(assignment);
+        let (key, value) = whole.split_once('=')?;
+        return Some((key.to_owned(), value.to_owned()));
+    }
+    let (key, value) = assignment.split_once('=')?;
+    Some((key.to_owned(), unquote_systemd_env_value(value.trim())))
+}
+
 // --- Unit rendering ------------------------------------------------------
 
 /// The open-file limit the installed service starts with (both the launchd
@@ -1168,8 +1364,9 @@ fn launchd_priority_warning(plist: &str) -> Option<String> {
     (!asks).then(|| {
         "this service was installed without an interactive process type, so macOS runs the \
          daemon and the agents it starts at utility priority and it answers slowly while the \
-         machine is busy. Reinstall with `archductor service install` (add `--listen` if you \
-         use one) to fix it; that restarts the daemon, so let running agents finish first."
+         machine is busy. Reinstall with `archductor service install` to fix it; that keeps \
+         the listen address and environment already installed and restarts the daemon, so \
+         let running agents finish first."
             .to_owned()
     })
 }
@@ -1180,6 +1377,26 @@ pub fn launchd_plist(
     logs_dir: &Path,
     path_env: &str,
     extra_env: &[(String, String)],
+) -> String {
+    launchd_plist_with_limits(
+        binary,
+        listen,
+        logs_dir,
+        path_env,
+        extra_env,
+        (SERVICE_NUMBER_OF_FILES, SERVICE_NUMBER_OF_FILES),
+    )
+}
+
+/// [`launchd_plist`] with the soft and hard open-file limits to write, which
+/// a reinstall takes from the installed plist when that one's are higher.
+fn launchd_plist_with_limits(
+    binary: &Path,
+    listen: Option<&str>,
+    logs_dir: &Path,
+    path_env: &str,
+    extra_env: &[(String, String)],
+    (soft_files, hard_files): (u64, u64),
 ) -> String {
     let mut environment = plist_env_entry("PATH", path_env);
     if let Some(addr) = listen {
@@ -1213,12 +1430,12 @@ pub fn launchd_plist(
   <key>SoftResourceLimits</key>
   <dict>
     <key>NumberOfFiles</key>
-    <integer>{nofile}</integer>
+    <integer>{soft_files}</integer>
   </dict>
   <key>HardResourceLimits</key>
   <dict>
     <key>NumberOfFiles</key>
-    <integer>{nofile}</integer>
+    <integer>{hard_files}</integer>
   </dict>
   <key>StandardOutPath</key>
   <string>{logs}/archcar.service.log</string>
@@ -1230,7 +1447,6 @@ pub fn launchd_plist(
         label = SERVICE_LABEL,
         binary = binary.display(),
         logs = logs_dir.display(),
-        nofile = SERVICE_NUMBER_OF_FILES,
         process_type = LAUNCHD_PROCESS_TYPE,
     )
 }
@@ -1376,6 +1592,24 @@ pub fn systemd_unit(
     path_env: &str,
     extra_env: &[(String, String)],
 ) -> String {
+    systemd_unit_with_limit(
+        binary,
+        listen,
+        path_env,
+        extra_env,
+        &SERVICE_NUMBER_OF_FILES.to_string(),
+    )
+}
+
+/// [`systemd_unit`] with the `LimitNOFILE` to write, which a reinstall takes
+/// from the installed unit when that one grants more.
+fn systemd_unit_with_limit(
+    binary: &Path,
+    listen: Option<&str>,
+    path_env: &str,
+    extra_env: &[(String, String)],
+    nofile: &str,
+) -> String {
     let mut environment = String::new();
     if !path_env.is_empty() {
         environment.push_str(&format!("Environment=PATH={path_env}\n"));
@@ -1416,7 +1650,6 @@ pub fn systemd_unit(
          [Install]\n\
          WantedBy=default.target\n",
         binary = binary.display(),
-        nofile = SERVICE_NUMBER_OF_FILES,
     )
 }
 
@@ -1449,6 +1682,8 @@ fn unescape_xml(value: &str) -> String {
     value
         .replace("&lt;", "<")
         .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
         .replace("&amp;", "&")
 }
 
@@ -2146,6 +2381,399 @@ mod tests {
             env_from_unit(&plist, remote::LISTEN_ENV).as_deref(),
             Some("0.0.0.0:7420")
         );
+    }
+
+    /// An installed plist as `plutil` leaves it: tabs, keys sorted, no
+    /// `ProcessType`. The shape of the one whose reinstall lost its listen
+    /// address, push settings and file limit; every value is a placeholder.
+    const OLDER_PLIST: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+\t<key>EnvironmentVariables</key>
+\t<dict>
+\t\t<key>ARCHDUCTOR_APNS_ENV</key>
+\t\t<string>development</string>
+\t\t<key>ARCHDUCTOR_APNS_KEY_ID</key>
+\t\t<string>KEYID00000</string>
+\t\t<key>ARCHDUCTOR_APNS_KEY_PATH</key>
+\t\t<string>/Users/u/keys/AuthKey &amp; co.p8</string>
+\t\t<key>ARCHDUCTOR_APNS_TEAM_ID</key>
+\t\t<string>TEAMID0000</string>
+\t\t<key>ARCHDUCTOR_APNS_TOPIC</key>
+\t\t<string>com.example.app</string>
+\t\t<key>ARCHDUCTOR_ARCHCAR_LISTEN</key>
+\t\t<string>0.0.0.0:7420</string>
+\t\t<key>PATH</key>
+\t\t<string>/old/bin:/usr/bin:/bin</string>
+\t</dict>
+\t<key>HardResourceLimits</key>
+\t<dict>
+\t\t<key>NumberOfFiles</key>
+\t\t<integer>65536</integer>
+\t</dict>
+\t<key>KeepAlive</key>
+\t<true/>
+\t<key>Label</key>
+\t<string>ai.perceo.archductor.archcar</string>
+\t<key>ProgramArguments</key>
+\t<array>
+\t\t<string>/Applications/archductor-desktop.app/Contents/Resources/bin/archcar</string>
+\t</array>
+\t<key>RunAtLoad</key>
+\t<true/>
+\t<key>SoftResourceLimits</key>
+\t<dict>
+\t\t<key>NumberOfFiles</key>
+\t\t<integer>65536</integer>
+\t</dict>
+\t<key>StandardErrorPath</key>
+\t<string>/Users/u/.local/state/archductor/logs/archcar.service.log</string>
+\t<key>StandardOutPath</key>
+\t<string>/Users/u/.local/state/archductor/logs/archcar.service.log</string>
+\t<key>ThrottleInterval</key>
+\t<integer>2</integer>
+</dict>
+</plist>
+";
+
+    const OLDER_PLIST_APNS: [(&str, &str); 5] = [
+        ("ARCHDUCTOR_APNS_ENV", "development"),
+        ("ARCHDUCTOR_APNS_KEY_ID", "KEYID00000"),
+        ("ARCHDUCTOR_APNS_KEY_PATH", "/Users/u/keys/AuthKey & co.p8"),
+        ("ARCHDUCTOR_APNS_TEAM_ID", "TEAMID0000"),
+        ("ARCHDUCTOR_APNS_TOPIC", "com.example.app"),
+    ];
+
+    /// What `install` writes for launchd over `installed`, from a process
+    /// whose own environment holds none of the installed settings.
+    fn reinstalled_plist(installed: &str, input: &InstallService) -> String {
+        let installed = InstalledUnit::read(installed);
+        let listen = requested_listen(input, &installed).unwrap();
+        let fresh = vec![(
+            "XDG_STATE_HOME".to_owned(),
+            "/Users/u/.local/state".to_owned(),
+        )];
+        launchd_plist_with_limits(
+            Path::new("/opt/archductor/archcar"),
+            listen.as_deref(),
+            Path::new("/Users/u/.local/state/archductor/logs"),
+            "/new/bin:/usr/bin",
+            &installed.carry_env_into(fresh),
+            installed.launchd_file_limits(),
+        )
+    }
+
+    #[test]
+    fn a_launchd_reinstall_keeps_the_listen_address_environment_and_file_limits() {
+        let plist = reinstalled_plist(OLDER_PLIST, &InstallService::default());
+
+        assert_eq!(
+            env_from_unit(&plist, remote::LISTEN_ENV).as_deref(),
+            Some("0.0.0.0:7420"),
+            "{plist}"
+        );
+        for (key, value) in OLDER_PLIST_APNS {
+            assert_eq!(
+                env_from_unit(&plist, key).as_deref(),
+                Some(value),
+                "{key}: {plist}"
+            );
+        }
+        let rewritten = InstalledUnit::read(&plist);
+        assert_eq!(
+            (rewritten.soft_files, rewritten.hard_files),
+            (Some(65_536), Some(65_536)),
+            "{plist}"
+        );
+        // What the reinstall was for still changes.
+        assert_eq!(launchd_priority_warning(&plist), None);
+        assert!(
+            plist.contains("<string>/opt/archductor/archcar</string>"),
+            "{plist}"
+        );
+        assert_eq!(
+            env_from_unit(&plist, "PATH").as_deref(),
+            Some("/new/bin:/usr/bin")
+        );
+        assert_eq!(
+            env_from_unit(&plist, "XDG_STATE_HOME").as_deref(),
+            Some("/Users/u/.local/state")
+        );
+        // Nothing is written twice, and a second reinstall changes nothing.
+        for key in ["PATH", remote::LISTEN_ENV, "ARCHDUCTOR_APNS_TOPIC"] {
+            assert_eq!(
+                plist.matches(&format!("<key>{key}</key>")).count(),
+                1,
+                "{key}"
+            );
+        }
+        assert_eq!(reinstalled_plist(&plist, &InstallService::default()), plist);
+    }
+
+    #[test]
+    fn a_reinstall_changes_the_listen_address_only_when_told_to() {
+        let installed = InstalledUnit::read(OLDER_PLIST);
+        let asked = |listen: Option<&str>, no_listen: bool| {
+            requested_listen(
+                &InstallService {
+                    listen: listen.map(str::to_owned),
+                    archcar_path: None,
+                    no_listen,
+                },
+                &installed,
+            )
+        };
+
+        assert_eq!(asked(None, false).unwrap().as_deref(), Some("0.0.0.0:7420"));
+        assert_eq!(asked(Some("9000"), false).unwrap().as_deref(), Some("9000"));
+        assert_eq!(asked(None, true).unwrap(), None);
+        assert!(asked(Some("9000"), true).is_err());
+        // Nothing installed, nothing to keep.
+        assert_eq!(
+            requested_listen(&InstallService::default(), &InstalledUnit::default()).unwrap(),
+            None
+        );
+
+        let dropped = reinstalled_plist(
+            OLDER_PLIST,
+            &InstallService {
+                no_listen: true,
+                ..InstallService::default()
+            },
+        );
+        assert_eq!(
+            env_from_unit(&dropped, remote::LISTEN_ENV),
+            None,
+            "{dropped}"
+        );
+        // Dropping the listener is not dropping everything else.
+        assert_eq!(
+            env_from_unit(&dropped, "ARCHDUCTOR_APNS_TOPIC").as_deref(),
+            Some("com.example.app")
+        );
+    }
+
+    #[test]
+    fn what_this_install_resolved_wins_over_what_was_installed() {
+        let installed = InstalledUnit::read(OLDER_PLIST);
+        let fresh = vec![
+            ("ARCHDUCTOR_APNS_ENV".to_owned(), "production".to_owned()),
+            (
+                "XDG_DATA_HOME".to_owned(),
+                "/Users/u/.local/share".to_owned(),
+            ),
+        ];
+
+        let merged = installed.carry_env_into(fresh);
+
+        let value = |key: &str| {
+            let found: Vec<_> = merged.iter().filter(|(k, _)| k == key).collect();
+            assert!(found.len() <= 1, "{key} written twice: {merged:?}");
+            found.first().map(|(_, value)| value.as_str())
+        };
+        assert_eq!(value("ARCHDUCTOR_APNS_ENV"), Some("production"));
+        assert_eq!(value("ARCHDUCTOR_APNS_TEAM_ID"), Some("TEAMID0000"));
+        assert_eq!(value("XDG_DATA_HOME"), Some("/Users/u/.local/share"));
+        // Install works these two out itself and writes them separately.
+        assert_eq!(value("PATH"), None);
+        assert_eq!(value(remote::LISTEN_ENV), None);
+    }
+
+    #[test]
+    fn a_reinstall_never_lowers_a_file_limit_and_never_keeps_one_below_its_own() {
+        let limits = |soft: Option<u64>, hard: Option<u64>| {
+            InstalledUnit {
+                soft_files: soft,
+                hard_files: hard,
+                ..InstalledUnit::default()
+            }
+            .launchd_file_limits()
+        };
+        let ours = SERVICE_NUMBER_OF_FILES;
+
+        assert_eq!(limits(None, None), (ours, ours));
+        assert_eq!(limits(Some(65_536), Some(65_536)), (65_536, 65_536));
+        assert_eq!(limits(Some(256), Some(1_024)), (ours, ours));
+        assert_eq!(limits(Some(20_000), Some(65_536)), (20_000, 65_536));
+        // A hard limit under the soft one is not a plist launchd loads.
+        assert_eq!(limits(Some(65_536), None), (65_536, 65_536));
+    }
+
+    #[test]
+    fn a_first_install_writes_what_it_always_did() {
+        let nothing_installed = InstalledUnit::read("");
+        assert_eq!(nothing_installed, InstalledUnit::default());
+
+        let fresh = vec![(
+            "XDG_STATE_HOME".to_owned(),
+            "/home/u/.local/state".to_owned(),
+        )];
+        let env = nothing_installed.carry_env_into(fresh.clone());
+        assert_eq!(env, fresh);
+        assert_eq!(
+            launchd_plist_with_limits(
+                Path::new("/opt/archductor/archcar"),
+                Some("7420"),
+                Path::new("/home/u/logs"),
+                "/usr/bin",
+                &env,
+                nothing_installed.launchd_file_limits(),
+            ),
+            launchd_plist(
+                Path::new("/opt/archductor/archcar"),
+                Some("7420"),
+                Path::new("/home/u/logs"),
+                "/usr/bin",
+                &fresh,
+            )
+        );
+        assert_eq!(
+            systemd_unit_with_limit(
+                Path::new("/usr/bin/archcar"),
+                None,
+                "/usr/bin",
+                &env,
+                &nothing_installed.systemd_file_limit(),
+            ),
+            systemd_unit(Path::new("/usr/bin/archcar"), None, "/usr/bin", &fresh)
+        );
+    }
+
+    #[test]
+    fn a_systemd_reinstall_keeps_the_listen_address_environment_and_file_limit() {
+        let installed_unit = systemd_unit(
+            Path::new("/usr/bin/archcar"),
+            Some("0.0.0.0:7420"),
+            "/old/bin:/usr/bin",
+            &[
+                (
+                    "ARCHDUCTOR_APNS_TOPIC".to_owned(),
+                    "com.example.app".to_owned(),
+                ),
+                (
+                    "ARCHDUCTOR_APNS_KEY_PATH".to_owned(),
+                    "/home/u/my keys/Auth\"Key\".p8".to_owned(),
+                ),
+            ],
+        )
+        .replace("LimitNOFILE=10240", "LimitNOFILE=65536")
+        // A line someone added by hand, in systemd's other quoting.
+        .replace(
+            "Restart=always",
+            "Environment=\"HTTPS_PROXY=http://proxy.example:3128\"\nRestart=always",
+        );
+        assert!(
+            installed_unit.contains("LimitNOFILE=65536"),
+            "{installed_unit}"
+        );
+
+        let installed = InstalledUnit::read(&installed_unit);
+        let listen = requested_listen(&InstallService::default(), &installed).unwrap();
+        let unit = systemd_unit_with_limit(
+            Path::new("/opt/archcar"),
+            listen.as_deref(),
+            "/new/bin:/usr/bin",
+            &installed.carry_env_into(Vec::new()),
+            &installed.systemd_file_limit(),
+        );
+
+        assert_eq!(
+            env_from_unit(&unit, remote::LISTEN_ENV).as_deref(),
+            Some("0.0.0.0:7420"),
+            "{unit}"
+        );
+        assert_eq!(
+            env_from_unit(&unit, "ARCHDUCTOR_APNS_TOPIC").as_deref(),
+            Some("com.example.app")
+        );
+        assert_eq!(
+            env_from_unit(&unit, "ARCHDUCTOR_APNS_KEY_PATH").as_deref(),
+            Some("/home/u/my keys/Auth\"Key\".p8")
+        );
+        assert_eq!(
+            env_from_unit(&unit, "HTTPS_PROXY").as_deref(),
+            Some("http://proxy.example:3128")
+        );
+        assert_eq!(
+            env_from_unit(&unit, "PATH").as_deref(),
+            Some("/new/bin:/usr/bin")
+        );
+        assert_eq!(unit.matches("Environment=PATH=").count(), 1, "{unit}");
+        assert!(unit.contains("\nLimitNOFILE=65536\n"), "{unit}");
+        assert!(unit.contains("ExecStart=/opt/archcar\n"), "{unit}");
+    }
+
+    #[test]
+    fn a_systemd_file_limit_is_kept_only_when_it_grants_at_least_ours() {
+        let limit = |installed: Option<&str>| {
+            InstalledUnit {
+                systemd_files: installed.map(str::to_owned),
+                ..InstalledUnit::default()
+            }
+            .systemd_file_limit()
+        };
+        let ours = SERVICE_NUMBER_OF_FILES.to_string();
+
+        assert_eq!(limit(None), ours);
+        assert_eq!(limit(Some("65536")), "65536");
+        assert_eq!(limit(Some("infinity")), "infinity");
+        assert_eq!(limit(Some("20000:infinity")), "20000:infinity");
+        assert_eq!(limit(Some("1024")), ours);
+        assert_eq!(limit(Some("1024:524288")), ours);
+        assert_eq!(limit(Some("lots")), ours);
+    }
+
+    #[test]
+    fn a_windows_reinstall_keeps_the_environment_the_launcher_set() {
+        let installed_script = windows_launcher_script(
+            Path::new(r"C:\bin\archcar.exe"),
+            Some("0.0.0.0:7420"),
+            r"C:\old;C:\Windows",
+            &[(
+                "ARCHDUCTOR_APNS_TOPIC".to_owned(),
+                "com.example.app".to_owned(),
+            )],
+        );
+
+        let installed = InstalledUnit::read(&installed_script);
+        let listen = requested_listen(&InstallService::default(), &installed).unwrap();
+        let script = windows_launcher_script(
+            Path::new(r"C:\bin\archcar.exe"),
+            listen.as_deref(),
+            r"C:\new;C:\Windows",
+            &installed.carry_env_into(Vec::new()),
+        );
+
+        assert_eq!(
+            env_from_unit(&script, remote::LISTEN_ENV).as_deref(),
+            Some("0.0.0.0:7420"),
+            "{script}"
+        );
+        assert_eq!(
+            env_from_unit(&script, "ARCHDUCTOR_APNS_TOPIC").as_deref(),
+            Some("com.example.app")
+        );
+        assert_eq!(
+            env_from_unit(&script, "PATH").as_deref(),
+            Some(r"C:\new;C:\Windows")
+        );
+        assert_eq!(script.matches("set \"PATH=").count(), 1, "{script}");
+    }
+
+    #[test]
+    fn an_install_request_from_an_older_client_still_reads() {
+        let older: InstallService = serde_json::from_str(r#"{"listen":"7420"}"#).unwrap();
+        assert_eq!(older.listen.as_deref(), Some("7420"));
+        assert!(!older.no_listen);
+        // And a request that does not ask to drop the listener looks the
+        // same on the wire as it always did.
+        assert_eq!(
+            serde_json::to_string(&older).unwrap(),
+            r#"{"listen":"7420"}"#
+        );
+        let drop: InstallService = serde_json::from_str(r#"{"no_listen":true}"#).unwrap();
+        assert!(drop.no_listen && drop.listen.is_none());
     }
 
     #[test]

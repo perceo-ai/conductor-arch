@@ -146,6 +146,9 @@ pub struct Dock {
     pub setup: Console,
     pub run: Console,
     pub scripts: Vec<RunScript>,
+    /// Whether the repository's settings give a setup script, as the daemon
+    /// last said.
+    pub setup_configured: bool,
     pub log: RunLog,
     pub pending: Option<Pending>,
     pub notice: Option<Notice>,
@@ -168,6 +171,16 @@ impl Dock {
         match kind {
             ScriptKind::Setup => &mut self.setup,
             ScriptKind::Run => &mut self.run,
+        }
+    }
+
+    /// Whether the repository's settings give this script. A console with
+    /// one runs it; a console without one offers the prompt to write it.
+    #[must_use]
+    pub const fn has_script(&self, kind: ScriptKind) -> bool {
+        match kind {
+            ScriptKind::Setup => self.setup_configured,
+            ScriptKind::Run => !self.scripts.is_empty(),
         }
     }
 
