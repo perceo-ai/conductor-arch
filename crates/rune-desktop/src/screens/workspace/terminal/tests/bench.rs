@@ -34,7 +34,9 @@ fn screen(top: usize, typed: Option<&str>) -> String {
         let _ = writeln!(text, "{}", output(line));
     }
     match typed {
-        Some(typed) => text.push_str(&format!("$ {typed}")),
+        Some(typed) => {
+            let _ = write!(text, "$ {typed}");
+        }
         None => text.push_str(&output(top + ROWS - 1)),
     }
     text
