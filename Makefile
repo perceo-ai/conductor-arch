@@ -87,25 +87,25 @@ rune-snap:
 # ---- Electron desktop UI (replaces the GTK app) ----
 
 desktop-install:
-	cd desktop && pnpm install
+	cd archive/desktop && pnpm install
 
 # Dev mode needs a concrete archcar binary. Restart the branch-scoped sidecar
 # before rebuilding so Electron cannot reconnect to a stale daemon.
 desktop-dev:
 	$(DEV_ENV) scripts/stop-dev-archcar.sh
 	$(DEV_ENV) cargo build --bin archcar
-	$(DEV_ENV) bash -lc 'cd desktop && pnpm dev'
+	$(DEV_ENV) bash -lc 'cd archive/desktop && pnpm dev'
 
 desktop-build:
-	cd desktop && pnpm build
+	cd archive/desktop && pnpm build
 
 # Package needs the release sidecars (archcar, archductor) staged into
 # target/release before electron-builder bundles them via extraResources.
 desktop-package: build-release
-	cd desktop && pnpm run dist
+	cd archive/desktop && pnpm run dist
 
 desktop-package-linux: build-release
-	cd desktop && pnpm run dist:linux
+	cd archive/desktop && pnpm run dist:linux
 
 # ArchcarKit carries the iOS app's protocol/transport/state logic and builds for
 # macOS too, so its tests run on the host. The live-daemon suite in it needs the

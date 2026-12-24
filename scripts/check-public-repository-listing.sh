@@ -13,7 +13,7 @@ Options:
   --metadata-only        Check templates, docs, and package metadata only.
   --require-artifacts    Also require release .deb/.rpm artifacts and checksums.
   --cli-dist DIR         Directory containing CLI release artifacts. Default: dist.
-  --desktop-dist DIR     Directory containing Electron desktop artifacts. Default: desktop/release.
+  --desktop-dist DIR     Directory containing Electron desktop artifacts. Default: archive/desktop/release.
   -h, --help             Show this help.
 USAGE
 }
@@ -23,7 +23,7 @@ version=""
 metadata_only=0
 require_artifacts=0
 cli_dist="dist"
-desktop_dist="desktop/release"
+desktop_dist="archive/desktop/release"
 
 fail() {
     echo "error: $*" >&2

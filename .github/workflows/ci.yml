@@ -964,7 +964,7 @@ jobs:
           version: 11
 
       - name: Desktop install
-        working-directory: desktop
+        working-directory: archive/desktop
         run: pnpm install --frozen-lockfile
 
       # The same three commands the release workflow runs, on the same OS it
@@ -972,7 +972,7 @@ jobs:
       # desktop test that passed on a contributor's Mac and failed on Linux
       # first surfaced as a failed release.
       - name: Desktop typecheck + unit tests + build
-        working-directory: desktop
+        working-directory: archive/desktop
         run: |
           pnpm typecheck
           pnpm test
