@@ -44,20 +44,19 @@ final class VisualTourUITests: XCTestCase {
         app.launchArguments = ["--uitest-reset", "-archductor.appearance", appearance]
         app.launch()
 
-        capture(app, "01-unpaired-workspaces")
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 20))
+        capture(app, "01-no-machine")
 
-        app.tabBars.buttons["More"].tap()
-        capture(app, "02-more-unpaired")
+        app.buttons["Settings"].firstMatch.tap()
+        capture(app, "02-settings-no-machine")
 
-        app.buttons["Pair a daemon…"].tap()
+        app.buttons["Add machine…"].firstMatch.tap()
         let addressField = app.textFields["Address (host or host:port)"]
         XCTAssertTrue(addressField.waitForExistence(timeout: 10))
         capture(app, "03-pair")
-        addressField.tap()
-        addressField.typeText(address)
-        let tokenField = app.secureTextFields["Token"]
-        tokenField.tap()
-        tokenField.typeText(token)
+        app.enter(address, into: addressField)
+        let tokenField = app.textFields["Token"]
+        app.enter(token, into: tokenField)
         app.buttons["dismiss-keyboard"].tap()
         let acknowledgement = app.switches["cleartext-acknowledgement"]
         if acknowledgement.waitForExistence(timeout: 2) {
@@ -65,30 +64,18 @@ final class VisualTourUITests: XCTestCase {
         }
         app.buttons["Save"].tap()
 
-        let workspacesTab = app.tabBars.buttons["Workspaces"]
-        XCTAssertTrue(workspacesTab.waitForExistence(timeout: 10))
-        for _ in 0..<5 where !workspacesTab.isSelected {
-            workspacesTab.tap()
-            _ = workspacesTab.waitForExistence(timeout: 1)
-        }
-        XCTAssertTrue(app.staticTexts[workspace].waitForExistence(timeout: 20))
-        capture(app, "04-workspaces")
+        XCTAssertTrue(app.workspaceRow(workspace).waitForExistence(timeout: 20))
+        capture(app, "04-settings-with-machine")
 
-        app.tabBars.buttons["Chats"].tap()
-        _ = app.navigationBars["Chats"].waitForExistence(timeout: 5)
-        capture(app, "05-chats")
-
-        app.tabBars.buttons["Attention"].tap()
+        app.buttons["Attention"].firstMatch.tap()
         Thread.sleep(forTimeInterval: 1.5)
         capture(app, "05-attention")
 
-        app.tabBars.buttons["More"].tap()
-        capture(app, "06-more-paired")
+        app.buttons["Hide sidebar"].tap()
+        capture(app, "06-sidebar-hidden")
+        app.buttons["Show sidebar"].tap()
 
-        app.tabBars.buttons["Workspaces"].tap()
-        let row = app.buttons
-            .containing(NSPredicate(format: "label CONTAINS %@", workspace))
-            .firstMatch
+        let row = app.workspaceRow(workspace)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
 
@@ -114,8 +101,7 @@ final class VisualTourUITests: XCTestCase {
             // Typed but never sent, so the tour still changes nothing.
             let composer = app.descendants(matching: .any)["chat-composer"].firstMatch
             if composer.waitForExistence(timeout: 5) {
-                composer.tap()
-                composer.typeText("Add a test for refunds with a discount code")
+                app.enter("Add a test for refunds with a discount code", into: composer)
                 XCTAssertTrue(
                     app.buttons["chat-send"].isEnabled,
                     "the chat stopped responding while the keyboard was up")

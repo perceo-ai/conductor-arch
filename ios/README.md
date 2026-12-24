@@ -51,7 +51,7 @@ anything about a colour. It reads only: it opens panels that already exist and
 never creates, archives, or sends anything.
 Set `TEST_RUNNER_ARCHDUCTOR_UITEST_APPEARANCE=light` for the light theme; it
 defaults to dark, as the app does. Point it at a scratch daemon if the images
-will be shared: the More tab lists the machines on the daemon's tailnet.
+will be shared: Settings lists the machines on the daemon's tailnet.
 
 ```sh
 TEST_RUNNER_ARCHDUCTOR_UITEST_ADDRESS=127.0.0.1:7420 \

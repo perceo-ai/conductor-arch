@@ -45,6 +45,9 @@ public struct WorkspaceSummary: Decodable, Sendable, Identifiable, Hashable {
     public let diffDeletions: Int
     public let pullRequestNumber: Int64?
     public let pullRequestState: String?
+    /// GitHub's check rollup at the last pull request sync: "passing",
+    /// "failing" or "pending". Absent when there is none.
+    public let pullRequestChecks: String?
     public let pullRequestURL: String?
     public let branchAhead: Int?
     public let branchBehind: Int?
@@ -67,6 +70,7 @@ public struct WorkspaceSummary: Decodable, Sendable, Identifiable, Hashable {
         case diffDeletions = "diff_deletions"
         case pullRequestNumber = "pull_request_number"
         case pullRequestState = "pull_request_state"
+        case pullRequestChecks = "pull_request_checks"
         case pullRequestURL = "pull_request_url"
         case branchAhead = "branch_ahead"
         case branchBehind = "branch_behind"
@@ -94,6 +98,7 @@ public struct WorkspaceSummary: Decodable, Sendable, Identifiable, Hashable {
         diffDeletions = try container.decode(Int.self, forKey: .diffDeletions)
         pullRequestNumber = try container.decodeIfPresent(Int64.self, forKey: .pullRequestNumber)
         pullRequestState = try container.decodeIfPresent(String.self, forKey: .pullRequestState)
+        pullRequestChecks = try container.decodeIfPresent(String.self, forKey: .pullRequestChecks)
         pullRequestURL = try container.decodeIfPresent(String.self, forKey: .pullRequestURL)
         branchAhead = try container.decodeIfPresent(Int.self, forKey: .branchAhead)
         branchBehind = try container.decodeIfPresent(Int.self, forKey: .branchBehind)

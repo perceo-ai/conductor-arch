@@ -23,8 +23,8 @@ struct DaemonsView: View {
                 .padding(.vertical, 8)
             }
             .archductorScreen()
-            .navigationTitle("More")
-            .navigationBarTitleDisplayMode(.large)
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $pairing) { PairDaemonView() }
             .sheet(item: $pairingSuggestion) { PairDaemonView(suggestion: $0) }
             // Re-asked whenever the active daemon or the saved list changes:
@@ -40,7 +40,7 @@ struct DaemonsView: View {
 
     private var daemons: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionHeading(text: "Daemons")
+            SectionHeading(text: "Machines")
             VStack(spacing: 0) {
                 ForEach(model.saved) { daemon in
                     Button {
@@ -62,7 +62,7 @@ struct DaemonsView: View {
                 Button {
                     pairing = true
                 } label: {
-                    ActionRowLabel(title: "Pair a daemon…", systemImage: "qrcode.viewfinder")
+                    ActionRowLabel(title: "Add machine…", systemImage: "qrcode.viewfinder")
                 }
                 .buttonStyle(RowButtonStyle())
             }
@@ -126,7 +126,7 @@ struct DaemonsView: View {
                 Image(systemName: "checkmark")
                     .font(Typeface.secondary.weight(.semibold))
                     .foregroundStyle(palette.accent)
-                    .accessibilityLabel("Active")
+                    .accessibilityLabel("In use")
             }
         }
     }

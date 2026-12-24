@@ -26,23 +26,20 @@ final class LiveDaemonUITests: XCTestCase {
         return LiveConfig(address: address, token: token, workspace: workspace)
     }
 
-    /// Pairs the app with the daemon and leaves it on the Workspaces tab.
+    /// Pairs the app with the daemon and leaves the sidebar listing its workspaces.
     @discardableResult
     private func pair(_ app: XCUIApplication, with config: LiveConfig) -> XCUIApplication {
         app.launchArguments = ["--uitest-reset"]
         app.launch()
 
-        app.tabBars.buttons["More"].tap()
-        app.buttons["Pair a daemon…"].tap()
+        app.startAddingMachine()
 
         let addressField = app.textFields["Address (host or host:port)"]
         XCTAssertTrue(addressField.waitForExistence(timeout: 10))
-        addressField.tap()
-        addressField.typeText(config.address)
+        app.enter(config.address, into: addressField)
 
-        let tokenField = app.secureTextFields["Token"]
-        tokenField.tap()
-        tokenField.typeText(config.token)
+        let tokenField = app.textFields["Token"]
+        app.enter(config.token, into: tokenField)
         app.buttons["dismiss-keyboard"].tap()
 
         let acknowledgement = app.switches["cleartext-acknowledgement"]
@@ -51,12 +48,6 @@ final class LiveDaemonUITests: XCTestCase {
         }
         app.buttons["Save"].tap()
 
-        let workspacesTab = app.tabBars.buttons["Workspaces"]
-        XCTAssertTrue(workspacesTab.waitForExistence(timeout: 10))
-        for _ in 0..<5 where !workspacesTab.isSelected {
-            workspacesTab.tap()
-            _ = workspacesTab.waitForExistence(timeout: 1)
-        }
         return app
     }
 
@@ -66,22 +57,14 @@ final class LiveDaemonUITests: XCTestCase {
         let config = try liveConfig()
         let app = pair(XCUIApplication(), with: config)
 
-        XCTAssertTrue(app.staticTexts[config.workspace].waitForExistence(timeout: 20))
-        // The row is a navigation link whose accessibility children are
-        // combined, so the label text itself is not the tappable element.
-        let workspaceRow = app.buttons
-            .containing(NSPredicate(format: "label CONTAINS %@", config.workspace))
-            .firstMatch
-        XCTAssertTrue(workspaceRow.waitForExistence(timeout: 5))
-        workspaceRow.tap()
+        app.openWorkspace(config.workspace)
 
         XCTAssertTrue(app.buttons["New chat"].waitForExistence(timeout: 10))
         app.buttons["New chat"].tap()
 
         let titleField = app.textFields["Title"]
         XCTAssertTrue(titleField.waitForExistence(timeout: 5))
-        titleField.tap()
-        titleField.typeText("Phone chat")
+        app.enter("Phone chat", into: titleField)
         app.buttons["Create"].tap()
 
         // The thread must come back from the daemon and land in the list.
@@ -117,9 +100,7 @@ final class LiveDaemonUITests: XCTestCase {
         }
         let app = pair(XCUIApplication(), with: config)
 
-        XCTAssertTrue(app.staticTexts[config.workspace].waitForExistence(timeout: 20))
-        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", config.workspace))
-            .firstMatch.tap()
+        app.openWorkspace(config.workspace)
 
         XCTAssertTrue(app.staticTexts[chatTitle].waitForExistence(timeout: 15))
         app.buttons.containing(NSPredicate(format: "label CONTAINS %@", chatTitle))
@@ -151,9 +132,7 @@ final class LiveDaemonUITests: XCTestCase {
         }
         let app = pair(XCUIApplication(), with: config)
 
-        XCTAssertTrue(app.staticTexts[config.workspace].waitForExistence(timeout: 20))
-        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", config.workspace))
-            .firstMatch.tap()
+        app.openWorkspace(config.workspace)
 
         XCTAssertTrue(app.staticTexts[chatTitle].waitForExistence(timeout: 15))
         app.buttons.containing(NSPredicate(format: "label CONTAINS %@", chatTitle))
@@ -161,8 +140,7 @@ final class LiveDaemonUITests: XCTestCase {
 
         let composer = app.textFields["chat-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
-        composer.tap()
-        composer.typeText(prompt)
+        app.enter(prompt, into: composer)
         app.buttons["chat-send"].tap()
 
         // The turn has to reach the daemon, start a provider session, run, and
@@ -188,12 +166,10 @@ final class LiveDaemonUITests: XCTestCase {
         let config = try liveConfig()
         let app = pair(XCUIApplication(), with: config)
 
-        // The list is grouped by repository now, so the repository name is a
-        // section header the phone can see.
-        XCTAssertTrue(app.staticTexts["demo"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts[config.workspace].waitForExistence(timeout: 10))
-        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", config.workspace))
-            .firstMatch.tap()
+        // The sidebar groups workspaces by repository, and each repository's
+        // heading carries the way to a new workspace in it.
+        XCTAssertTrue(app.buttons["New workspace"].firstMatch.waitForExistence(timeout: 20))
+        app.openWorkspace(config.workspace)
 
         app.buttons["Changes"].tap()
         XCTAssertTrue(app.staticTexts["main.rs"].waitForExistence(timeout: 15))
@@ -214,8 +190,7 @@ final class LiveDaemonUITests: XCTestCase {
         app.buttons["Checks"].tap()
         XCTAssertTrue(app.staticTexts["Changed files"].waitForExistence(timeout: 15))
 
-        // Back to the list, and make a workspace from a task description.
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        // The sidebar is still there: make a workspace from a task description.
         XCTAssertTrue(app.buttons["New workspace"].waitForExistence(timeout: 10))
         app.buttons["New workspace"].firstMatch.tap()
 
@@ -223,8 +198,7 @@ final class LiveDaemonUITests: XCTestCase {
             ? app.textViews["workspace-prompt"]
             : app.textFields["workspace-prompt"]
         XCTAssertTrue(promptField.waitForExistence(timeout: 10))
-        promptField.tap()
-        promptField.typeText("tidy up the readme")
+        app.enter("tidy up the readme", into: promptField)
         app.buttons["Create"].tap()
 
         // The daemon names it, so the assertion is that the list grew rather
@@ -246,9 +220,7 @@ final class LiveDaemonUITests: XCTestCase {
         let config = try liveConfig()
         let app = pair(XCUIApplication(), with: config)
 
-        XCTAssertTrue(app.staticTexts[config.workspace].waitForExistence(timeout: 20))
-        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", config.workspace))
-            .firstMatch.tap()
+        app.openWorkspace(config.workspace)
 
         app.buttons["Files"].tap()
         XCTAssertTrue(app.staticTexts["main.rs"].waitForExistence(timeout: 20))
@@ -265,8 +237,7 @@ final class LiveDaemonUITests: XCTestCase {
 
         let input = app.textFields["terminal-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 20))
-        input.tap()
-        input.typeText("echo phone-terminal-works")
+        app.enter("echo phone-terminal-works", into: input)
         app.buttons["Run"].tap()
 
         // A real shell, spawned by the daemon, echoing into a screen the phone
@@ -293,17 +264,14 @@ final class LiveDaemonUITests: XCTestCase {
         app.launchArguments = ["--uitest-reset"]
         app.launch()
 
-        app.tabBars.buttons["More"].tap()
-        app.buttons["Pair a daemon…"].tap()
+        app.startAddingMachine()
 
         let addressField = app.textFields["Address (host or host:port)"]
         XCTAssertTrue(addressField.waitForExistence(timeout: 10))
-        addressField.tap()
-        addressField.typeText(address)
+        app.enter(address, into: addressField)
 
-        let tokenField = app.secureTextFields["Token"]
-        tokenField.tap()
-        tokenField.typeText(token)
+        let tokenField = app.textFields["Token"]
+        app.enter(token, into: tokenField)
         app.buttons["dismiss-keyboard"].tap()
 
         let acknowledgement = app.switches["cleartext-acknowledgement"]
@@ -317,26 +285,16 @@ final class LiveDaemonUITests: XCTestCase {
         // stores it as device-only on purpose, and a synced copy would undo
         // that for every device on the account.
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let savePasswordPrompt = springboard.alerts.staticTexts["Save Password?"]
+        let savePasswordPrompt = springboard.staticTexts["Save Password?"]
         XCTAssertFalse(
             savePasswordPrompt.waitForExistence(timeout: 5),
             "iOS offered to save the daemon token as a password")
 
-        // Back on the workspaces tab, the seeded workspace must appear — which
+        // In the sidebar, the seeded workspace must appear — which
         // means the token was accepted, the inventory decoded, and the row
         // rendered from real daemon state.
         //
-        // The tab tap needs confirming: right after the sheet dismisses the tab
-        // bar can swallow a tap mid-animation, which reads as a pairing failure
-        // when nothing is actually wrong.
-        let workspacesTab = app.tabBars.buttons["Workspaces"]
-        XCTAssertTrue(workspacesTab.waitForExistence(timeout: 10))
-        for _ in 0..<5 where !workspacesTab.isSelected {
-            workspacesTab.tap()
-            _ = workspacesTab.waitForExistence(timeout: 1)
-        }
-        XCTAssertTrue(workspacesTab.isSelected, "could not switch to the Workspaces tab")
-        let row = app.staticTexts[workspace]
+        let row = app.workspaceRow(workspace)
         if !row.waitForExistence(timeout: 20) {
             let failure = XCTAttachment(screenshot: app.screenshot())
             failure.name = "pairing-failure"
@@ -345,6 +303,13 @@ final class LiveDaemonUITests: XCTestCase {
             XCTFail("workspace \(workspace) never appeared")
             return
         }
+
+        // The prompt is not always drawn where the query above looks. It
+        // covers the sidebar when it is up, so a sidebar row that can be
+        // tapped is the proof that it is not.
+        XCTAssertTrue(
+            app.buttons["Attention"].firstMatch.isHittable,
+            "something is drawn over the sidebar after pairing")
 
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "workspaces-live"

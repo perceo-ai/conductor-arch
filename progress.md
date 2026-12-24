@@ -1,5 +1,28 @@
 # Progress
 
+## iOS Sidebar Shell (2026-12-23)
+
+- Second step of the iOS redesign. The tab bar is gone: the phone now opens
+  to the desktop's layout, a sidebar on the left and the open page on the
+  right. An iPhone is landscape-only; an iPad turns any way.
+- The sidebar is the desktop's: the machine in use (a menu of saved machines
+  and "Add machine…"), Attention, Filter, Archductors, then Workspaces by
+  repository with fold, counts, "New workspace" and "Add repository", and
+  Settings at the bottom. A workspace row shows the desktop's git state
+  glyph and colour (same eleven states, same order of precedence, read from
+  the same wire fields), its title, its +/− line counts, and whether an
+  agent is working or waiting on you. The sidebar hides to a narrow strip.
+- "Daemons" is now "Machines" under Settings, the desktop's word.
+- The pairing form's Token field is a plain field. As a secure field iOS
+  offered to save the daemon token to the iCloud keychain on current iOS,
+  despite the opt-out; the UI test that guards this now proves it.
+- Not done: the page on the right is still the old workspace and chat
+  screens inside the new shell (pane bar, chat tabs and panels are next).
+  Dashboard and History have no sidebar row until their pages exist. The
+  list of every chat across workspaces is removed; chats are reached
+  through their workspace, as on the desktop. Icons are SF Symbols standing
+  in for the desktop's Lucide set. CLI and desktop are unchanged.
+
 ## iOS Theme From The Rune Tokens (2026-12-23)
 
 - First step of redesigning the iOS app to work like the Rune desktop app.

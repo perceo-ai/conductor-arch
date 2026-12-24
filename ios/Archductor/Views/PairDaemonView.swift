@@ -52,13 +52,17 @@ struct PairDaemonView: View {
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
                         .focused($focusedField, equals: .address)
-                    SecureField("Token", text: $token)
+                    // A plain field, not a secure one. iOS offers to save any
+                    // secure field's text as a password, whatever content type
+                    // it is given, and that would put a daemon token in the
+                    // iCloud-synced keychain: the opposite of the device-only
+                    // storage the app uses for it. The desktop shows the
+                    // pairing code in the clear as well.
+                    TextField("Token", text: $token)
                         .focused($focusedField, equals: .token)
-                        // Opt out of password AutoFill. iOS otherwise offers to
-                        // save this into the (iCloud-synced) keychain, which
-                        // would push a daemon token onto every device on the
-                        // account -- the opposite of the device-only storage
-                        // the app deliberately uses for it.
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(Typeface.code)
                         .textContentType(.oneTimeCode)
                 }
 

@@ -1,0 +1,54 @@
+import ArchcarKit
+import SwiftUI
+
+/// What the pane beside the sidebar is showing.
+///
+/// Workspaces and Archductors are held by id, so a rename (an agent renames a
+/// workspace on its first message) keeps the pane where it is.
+enum ShellRoute: Hashable {
+    case attention
+    case settings
+    case workspace(id: Int64)
+    /// One chat of a workspace: where a tapped notification or an Attention
+    /// row lands.
+    case chat(workspaceID: Int64, threadID: Int64)
+    case archductor(id: Int64)
+}
+
+/// The shell's own state: where the pane is, and how the sidebar is drawn.
+@MainActor
+@Observable
+final class ShellState {
+    var route: ShellRoute = .attention
+    var sidebarShown = true
+    /// The sidebar's Filter box.
+    var filter = ""
+    /// Repositories whose workspaces are folded away, by repository id.
+    var foldedRepositories: Set<Int64> = []
+    var archductorsFolded = false
+
+    func open(workspace: WorkspaceSummary, threadID: Int64? = nil) {
+        if let threadID {
+            route = .chat(workspaceID: workspace.id, threadID: threadID)
+        } else {
+            route = .workspace(id: workspace.id)
+        }
+    }
+
+    /// Whether the row for this workspace is the one on show.
+    func shows(workspaceID: Int64) -> Bool {
+        switch route {
+        case .workspace(let id): id == workspaceID
+        case .chat(let id, _): id == workspaceID
+        case .attention, .settings, .archductor: false
+        }
+    }
+
+    func toggleFold(repositoryID: Int64) {
+        if foldedRepositories.contains(repositoryID) {
+            foldedRepositories.remove(repositoryID)
+        } else {
+            foldedRepositories.insert(repositoryID)
+        }
+    }
+}
