@@ -51,6 +51,15 @@ impl Presets {
         defaults.push((repository.to_owned(), preset.to_owned()));
     }
 
+    /// The default the daemon holds for `repository`.
+    pub fn default_of(&self, repository: &str) -> Option<String> {
+        let defaults = self.defaults.lock().unwrap_or_else(PoisonError::into_inner);
+        defaults
+            .iter()
+            .find(|(have, _)| have == repository)
+            .map(|(_, preset)| preset.clone())
+    }
+
     pub fn refuse_saves(&self, refuse: bool) {
         *self.refuse.lock().unwrap_or_else(PoisonError::into_inner) = refuse;
     }

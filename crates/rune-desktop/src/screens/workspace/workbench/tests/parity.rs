@@ -544,6 +544,142 @@ fn a_repository_default_the_daemon_refuses_changes_nothing_and_says_so() {
 
 // The layout menu and its dialogs.
 
+/// What is open above the page, bottom to top.
+fn open_overlays(harness: &Harness) -> Vec<String> {
+    let keys = harness.state().overlays.stack.keys();
+    keys.into_iter().map(str::to_owned).collect()
+}
+
+/// Open the layout menu and then the menu of one of its presets.
+fn open_preset_menu(harness: &mut Harness, preset: &str) {
+    harness.click("layout-menu-trigger");
+    harness.secondary_click(&format!("layout-menu-preset-{preset}"));
+}
+
+#[test]
+fn a_saved_layout_is_renamed_and_deleted_from_its_own_menu_without_being_chosen() {
+    let (mut harness, presets) = open_with_mine();
+    open_preset_menu(&mut harness, MINE);
+    assert_eq!(
+        open_overlays(&harness),
+        [CONTEXT_MENU_KEY],
+        "it takes the place of the layout menu"
+    );
+    let offered = [
+        "context-menu-rename",
+        "context-menu-delete",
+        "context-menu-set-default",
+    ];
+    assert_eq!(menu_order(&harness, &offered), offered);
+    assert!(harness.snapshot("workbench-preset-menu").exists());
+
+    harness.click("context-menu-rename");
+    assert_eq!(prompt_title(&harness), Some(copy::rename_title("Mine")));
+    harness.press(Key::Text("Pairing".to_owned()), Mods::default());
+    press(&mut harness, Key::Enter);
+    assert_eq!(status(&harness), Some(copy::renamed("Pairing")));
+    let saved = presets.saved();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved.first().map(|record| record.name.as_str()), Some("Pairing"));
+    assert_eq!(active_id(&harness), presets::CODE, "Code is still on show");
+    assert_eq!(remembered(&harness), None, "and nothing was chosen");
+
+    open_preset_menu(&mut harness, MINE);
+    harness.click("context-menu-delete");
+    assert!(says(&harness, &copy::delete_message("Pairing")));
+    assert_eq!(harness.focused().as_deref(), Some("prompt-cancel"));
+    harness.click("prompt-confirm");
+    assert_eq!(status(&harness), Some(copy::deleted("Pairing")));
+    assert!(presets.saved().is_empty(), "deleted on the daemon too");
+    assert_eq!(active_id(&harness), presets::CODE);
+}
+
+#[test]
+fn deleting_a_layout_that_is_not_on_show_leaves_revert_where_it_was() {
+    let (mut harness, _) = open_with_mine();
+    send(&mut harness, Msg::Select(id(MINE)));
+    send(&mut harness, Msg::SaveCopy("Other".to_owned()));
+    let other = active(harness.state()).id.clone();
+    send(&mut harness, Msg::Select(id(MINE)));
+    send(&mut harness, Msg::Edit(true));
+    let began = layout(&harness);
+    send(&mut harness, Msg::Hide(PanelId::Summary));
+    send(&mut harness, Msg::DeleteOf(other));
+    send(&mut harness, Msg::Revert);
+    assert_eq!(layout(&harness), began);
+}
+
+#[test]
+fn a_built_in_layout_can_only_be_made_the_default_from_its_own_menu() {
+    let (mut harness, presets) = open();
+    open_preset_menu(&mut harness, presets::WIDE);
+    for key in ["context-menu-rename", "context-menu-delete"] {
+        assert!(!harness.has(key), "{key} is not offered for a built-in");
+    }
+    harness.click("context-menu-set-default");
+    let done = copy::default_set(copy::PRESET_WIDE, "conductor");
+    assert_eq!(status(&harness), Some(done));
+    assert_eq!(presets.default_of("conductor").as_deref(), Some(presets::WIDE));
+
+    // It is the default now, so there is nothing left to ask for.
+    open_preset_menu(&mut harness, presets::WIDE);
+    assert!(has_state(&harness, "context-menu-set-default", "disabled"));
+    press(&mut harness, Key::Escape);
+
+    // An item that names no preset has no menu of its own.
+    harness.click("layout-menu-trigger");
+    harness.secondary_click("layout-menu-edit");
+    assert_eq!(open_overlays(&harness), ["layout-menu"]);
+}
+
+#[test]
+fn a_presets_menu_opens_from_the_keyboard_and_gives_focus_back_to_the_layout_button() {
+    let (mut harness, _) = open_with_mine();
+    harness.click("layout-menu-trigger");
+    // Edit layout, the four built-ins, then Mine.
+    for _ in 0..5 {
+        press(&mut harness, Key::Down);
+    }
+    assert_eq!(harness.focused().as_deref(), Some("layout-menu-preset-custom-mine"));
+    press(&mut harness, Key::ContextMenu);
+    assert_eq!(open_overlays(&harness), [CONTEXT_MENU_KEY]);
+    assert!(harness.has("context-menu-rename"));
+    press(&mut harness, Key::Escape);
+    assert_eq!(open_overlays(&harness), Vec::<String>::new());
+    assert_eq!(harness.focused().as_deref(), Some("layout-menu-button"));
+}
+
+#[test]
+fn the_palette_saves_renames_deletes_and_sets_the_default_for_the_layout_on_show() {
+    let (mut harness, presets) = open_with_mine();
+    let can = |harness: &Harness, command| commands::available(harness.state(), command);
+    assert!(can(&harness, CommandId::SaveLayoutAsNew));
+    for command in [CommandId::RenameLayout, CommandId::DeleteLayout] {
+        assert!(!can(&harness, command), "{command:?} is not for a built-in");
+    }
+    run(&mut harness, CommandId::SaveLayoutAsNew);
+    assert_eq!(prompt_title(&harness).as_deref(), Some(copy::SAVE_TITLE));
+    press(&mut harness, Key::Escape);
+
+    send(&mut harness, Msg::Select(id(MINE)));
+    run(&mut harness, CommandId::RenameLayout);
+    assert_eq!(prompt_title(&harness), Some(copy::rename_title("Mine")));
+    press(&mut harness, Key::Escape);
+
+    run(&mut harness, CommandId::SetDefaultLayout);
+    assert_eq!(presets.default_of("conductor").as_deref(), Some(MINE));
+    assert!(
+        !can(&harness, CommandId::SetDefaultLayout),
+        "it is the default already"
+    );
+
+    run(&mut harness, CommandId::DeleteLayout);
+    assert!(says(&harness, &copy::delete_message("Mine")));
+    harness.click("prompt-confirm");
+    assert!(presets.saved().is_empty());
+    assert_eq!(active_id(&harness), presets::CODE);
+}
+
 #[test]
 fn the_layout_menu_lists_its_actions_in_order_for_a_built_in_and_for_a_saved_preset() {
     let (mut harness, _) = open_with_mine();

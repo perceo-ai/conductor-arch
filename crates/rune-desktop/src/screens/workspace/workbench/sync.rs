@@ -231,12 +231,14 @@ pub fn delete(app: &mut AppState, preset: Preset) {
     );
 }
 
-/// Make the preset on show the default for the repository on show.
-pub fn set_repository_default(app: &mut AppState) {
+/// Make a preset the default for the repository on show.
+pub fn set_repository_default(app: &mut AppState, id: &LayoutPresetId) {
     let Some(repository) = state::workspace(app).map(|facts| facts.repository.clone()) else {
         return;
     };
-    let preset = state::active(app).clone();
+    let Some(preset) = app.screens.workspace.workbench.preset(id).cloned() else {
+        return;
+    };
     let (asked, id) = (repository.clone(), preset.id.0.clone());
     app.daemon.clone().run(
         move |transport| layouts::set_repository_default(transport, &asked, &id),
