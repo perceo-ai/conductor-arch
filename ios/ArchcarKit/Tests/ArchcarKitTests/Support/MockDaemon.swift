@@ -28,6 +28,8 @@ actor MockDaemon {
     private var handshakeDaemonSelfID: String?
     /// Requests of this type are parked unanswered until `release()`.
     private var heldType: String?
+    /// Requests this says yes to are parked too; see `hold(where:)`.
+    private var heldMatching: (@Sendable (String) -> Bool)?
     private var held: [(connection: NWConnection, line: String)] = []
     /// How many requests are parked by `hold(_:)`.
     var heldCount: Int { held.count }
@@ -64,10 +66,15 @@ actor MockDaemon {
     /// act while a store is suspended on that fetch.
     func hold(_ type: String) { heldType = type }
 
+    /// Parks every request line `matches` says yes to, so a test can hold one
+    /// chat's reply while another chat's go through.
+    func hold(where matches: @escaping @Sendable (String) -> Bool) { heldMatching = matches }
+
     /// Stops holding, and answers every parked request with the current
     /// matcher.
     func release() {
         heldType = nil
+        heldMatching = nil
         let parked = held
         held.removeAll()
         for (connection, line) in parked {
@@ -161,7 +168,7 @@ actor MockDaemon {
                 subscribeCount += 1
                 subscribers.append(connection)
             }
-            if let heldType, Self.requestType(text) == heldType {
+            if (heldType != nil && Self.requestType(text) == heldType) || heldMatching?(text) == true {
                 held.append((connection, text))
                 continue
             }
