@@ -45,8 +45,11 @@ struct SearchSheet: View {
             .frame(height: ShellMetrics.row + ShellMetrics.gap)
             Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
 
-            let entries = entries
-            if entries.isEmpty {
+            // Read once for the list. Not named `entries`: the field's submit
+            // closure above reads the property, and a local of that name
+            // declared after it is an error on older compilers.
+            let found = entries
+            if found.isEmpty {
                 Text(QuickSearch.empty)
                     .font(Typeface.secondary)
                     .foregroundStyle(palette.textMuted)
@@ -54,7 +57,7 @@ struct SearchSheet: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(entries) { entry in
+                        ForEach(found) { entry in
                             Button {
                                 go(entry)
                             } label: {
