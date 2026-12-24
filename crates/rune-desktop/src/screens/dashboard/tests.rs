@@ -9,6 +9,7 @@ use super::model::{Badge, board};
 use crate::daemon::fake::{FakeDaemon, FakeInventory};
 use crate::domain::{Stage, WorkspaceFacts};
 use crate::screens::dialogs::{self, Dialog};
+use crate::state::Inventory;
 use crate::strings::{dashboard as copy, workspaces};
 use crate::testing::{Harness, fixtures};
 use crate::ui::overlay::CONTEXT_MENU_KEY;
@@ -94,12 +95,12 @@ pub(super) fn list_requests(harness: &Harness) -> usize {
         .count()
 }
 
+/// The fixture's workspaces, with every agent session mid-turn.
 fn facts() -> Vec<WorkspaceFacts> {
-    fixtures::inventory()
-        .workspaces
-        .iter()
-        .map(WorkspaceFacts::from_summary)
-        .collect()
+    let mut inventory = Inventory::default();
+    inventory.set_workspaces(fixtures::inventory().workspaces);
+    inventory.set_agents_at_work(|_| usize::MAX);
+    inventory.workspaces().to_vec()
 }
 
 #[test]
@@ -190,7 +191,19 @@ fn an_empty_daemon_offers_the_way_to_start() {
 
 #[test]
 fn columns_are_named_regions_and_cards_are_single_buttons() {
-    let harness = dashboard(daemon_with_tasks(tasks()), true);
+    let mut harness = dashboard(daemon_with_tasks(tasks()), true);
+    // Its two agent sessions are alive. Until the daemon says they are
+    // mid-turn, that is all they are, and the card is not among the running.
+    let parked = harness.dump_tree("dashboard-parked");
+    let card = parked
+        .find("dashboard-card-payments-retry")
+        .expect("the card");
+    let summary = card.description.as_deref().unwrap_or_default();
+    assert!(!summary.starts_with("Running"), "{summary}");
+    assert!(!summary.contains("active agent session"), "{summary}");
+    for event in fixtures::agents_at_work(fixtures::FIRST_WORKSPACE, 2) {
+        harness.emit(event);
+    }
     let tree = harness.dump_tree("dashboard");
     for (key, name, count) in [
         ("dashboard-column-needs-you", "Needs you, 1 workspace", "1"),

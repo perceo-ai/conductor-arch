@@ -62,7 +62,7 @@ pub fn workspace_summary(
 ) -> String {
     let pinned = pinned.then(|| PINNED.to_owned());
     let waiting = awaiting_input.then(|| AWAITING_INPUT.to_owned());
-    let running = running.map(activity);
+    let running = running.filter(|running| running.at_work()).map(activity);
     let parts: Vec<String> = std::iter::once(git_state(git))
         .chain(waiting)
         .chain(running)
@@ -94,11 +94,12 @@ pub fn watching(targets: usize) -> String {
     format!("Watching {targets}")
 }
 
-/// The tooltip on a workspace row's activity dot.
+/// What is at work in a workspace, for its row's description. Only asked
+/// for a workspace with something at work.
 #[must_use]
 pub fn activity(activity: Activity) -> String {
-    let agents = (activity.agent_sessions > 0)
-        .then(|| super::count(activity.agent_sessions, "agent session", "agent sessions"));
+    let agents = (activity.agents_at_work > 0)
+        .then(|| super::count(activity.agents_at_work, "agent session", "agent sessions"));
     let run = activity.run_script.then(|| "run script".to_owned());
     let parts: Vec<String> = agents.into_iter().chain(run).collect();
     format!("{} running", parts.join(" and "))
@@ -149,13 +150,16 @@ mod tests {
 
     #[test]
     fn activity_names_what_is_running() {
+        // Three are alive; the parked one is not running anything.
         let both = Activity {
-            agent_sessions: 2,
+            agent_sessions: 3,
+            agents_at_work: 2,
             run_script: true,
         };
         assert_eq!(activity(both), "2 agent sessions and run script running");
         let one = Activity {
             agent_sessions: 1,
+            agents_at_work: 1,
             run_script: false,
         };
         assert_eq!(activity(one), "1 agent session running");

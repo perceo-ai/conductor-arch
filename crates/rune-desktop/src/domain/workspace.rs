@@ -86,10 +86,18 @@ pub struct PullRequest {
     pub counts: Option<PullRequestCheckCounts>,
 }
 
-/// What is live in a workspace, for the row's activity dot.
+/// What is live in a workspace.
+///
+/// Alive is not at work. The daemon counts an agent session for as long as
+/// its process lives, and it lives on, parked, after its turn has ended.
+/// `agent_sessions` is that count; `agents_at_work` is how many of them
+/// are starting or producing output, which the session events say and the
+/// workspace list does not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Activity {
     pub agent_sessions: usize,
+    /// Never more than `agent_sessions`.
+    pub agents_at_work: usize,
     pub run_script: bool,
 }
 
@@ -98,6 +106,13 @@ impl Activity {
     #[must_use]
     pub const fn count(self) -> usize {
         self.agent_sessions + self.run_script as usize
+    }
+
+    /// Whether something here is working now: an agent mid-turn, or the
+    /// run script. A parked agent is alive and not at work.
+    #[must_use]
+    pub const fn at_work(self) -> bool {
+        self.agents_at_work > 0 || self.run_script
     }
 }
 
@@ -133,6 +148,8 @@ impl WorkspaceFacts {
     pub fn from_summary(summary: &ArchcarWorkspaceSummary) -> Self {
         let activity = Activity {
             agent_sessions: summary.active_sessions,
+            // Not in the list: see `Inventory::set_agents_at_work`.
+            agents_at_work: 0,
             run_script: summary.run_running,
         };
         Self {
@@ -159,6 +176,13 @@ impl WorkspaceFacts {
             blocked_tasks: summary.blocked_tasks,
             open_todos: summary.open_todos,
         }
+    }
+
+    /// Whether something in the workspace is working now. See
+    /// [`Activity::at_work`].
+    #[must_use]
+    pub fn at_work(&self) -> bool {
+        self.activity.is_some_and(Activity::at_work)
     }
 
     /// Whether the branch differs from its base at all.

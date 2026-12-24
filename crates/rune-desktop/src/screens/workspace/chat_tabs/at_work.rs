@@ -50,14 +50,21 @@ const fn state(app: &mut AppState) -> &mut State {
     &mut app.screens.workspace.chat_tabs.at_work
 }
 
-/// Whether an agent in `workspace` is producing output, or about to. A
-/// parked agent, however alive, is not.
-#[must_use]
-pub fn agent_at_work(app: &AppState, workspace: &str) -> bool {
-    let sessions = &app.screens.workspace.chat_tabs.at_work.sessions;
+/// How many agents in `workspace` are producing output, or about to. A
+/// parked agent, however alive, is not one of them.
+fn agents_at_work(state: &State, workspace: &str) -> usize {
+    let sessions = state.sessions.values();
     sessions
-        .values()
-        .any(|session| session.workspace == workspace && session.at_work())
+        .filter(|session| session.workspace == workspace && session.at_work())
+        .count()
+}
+
+/// Tell the inventory what is known here. After the workspaces are read,
+/// and whenever a session here changes.
+pub fn sync(app: &mut AppState) {
+    let state = &app.screens.workspace.chat_tabs.at_work;
+    app.inventory
+        .set_agents_at_work(|workspace| agents_at_work(state, workspace));
 }
 
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
@@ -103,8 +110,16 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         // work. While it works, the stream of these needs no read: the
         // turn's end is announced.
         ArchcarEvent::SessionMessagesUpdated { thread_id } => read_chat(app, *thread_id, true),
-        _ => {}
+        ArchcarEvent::WorkspaceRenamed { old_name, new_name } => {
+            for session in state(app).sessions.values_mut() {
+                if session.workspace == *old_name {
+                    new_name.clone_into(&mut session.workspace);
+                }
+            }
+        }
+        _ => return,
     }
+    sync(app);
 }
 
 /// Read the status of the sessions of `chat`; with `parked_only`, of those
@@ -130,41 +145,51 @@ fn read_status(app: &mut AppState, session_id: i64) {
     }
     let request = ArchcarRequest::GetSessionStatus { session_id };
     app.daemon.request(request, move |app, response| {
-        let status = response.and_then(|response| {
-            expect_response!(response, ArchcarResponse::SessionStatus {
-                status,
-                runtime_state,
-                ready,
-                ..
-            } => (status, runtime_state, ready))
-        });
-        let sessions = &mut state(app).sessions;
-        // Exited while this read was in flight.
-        let Some(session) = sessions.get_mut(&session_id) else {
-            return;
-        };
-        let again = match status {
-            Err(DaemonError::Superseded) => false,
-            Ok((status, runtime, ready)) => {
-                // An exit this client never saw.
-                if status != RUNNING {
-                    sessions.remove(&session_id);
-                    return;
-                }
-                session.facts.runtime = runtime;
-                session.facts.ready = ready;
-                session.status.finish(Ok(()))
-            }
-            // The daemon no longer knows the session. A daemon that did
-            // not answer says nothing about it.
-            Err(DaemonError::Refused(_)) => {
-                sessions.remove(&session_id);
-                return;
-            }
-            Err(error) => session.status.finish(Err(error)),
-        };
+        let again = took(app, session_id, response);
+        sync(app);
         if again {
             read_status(app, session_id);
         }
     });
+}
+
+/// Take the answer to a status read. Returns whether another is owed.
+fn took(
+    app: &mut AppState,
+    session_id: i64,
+    response: Result<ArchcarResponse, DaemonError>,
+) -> bool {
+    let status = response.and_then(|response| {
+        expect_response!(response, ArchcarResponse::SessionStatus {
+            status,
+            runtime_state,
+            ready,
+            ..
+        } => (status, runtime_state, ready))
+    });
+    let sessions = &mut state(app).sessions;
+    // Exited while this read was in flight.
+    let Some(session) = sessions.get_mut(&session_id) else {
+        return false;
+    };
+    match status {
+        Err(DaemonError::Superseded) => false,
+        // An exit this client never saw.
+        Ok((status, _, _)) if status != RUNNING => {
+            sessions.remove(&session_id);
+            false
+        }
+        Ok((_, runtime, ready)) => {
+            session.facts.runtime = runtime;
+            session.facts.ready = ready;
+            session.status.finish(Ok(()))
+        }
+        // The daemon no longer knows the session. A daemon that did not
+        // answer says nothing about it.
+        Err(DaemonError::Refused(_)) => {
+            sessions.remove(&session_id);
+            false
+        }
+        Err(error) => session.status.finish(Err(error)),
+    }
 }

@@ -5,8 +5,8 @@ use rune_kit::shell::{RowStatus, SidebarRow};
 
 use super::model::{ArchductorRow, Watch, WorkspaceRow};
 use super::{ask, menus, peeks};
-use crate::domain::WorkspaceDrag;
-use crate::screens::workspace::{alerts, chat_tabs};
+use crate::domain::{Activity, WorkspaceDrag};
+use crate::screens::workspace::alerts;
 use crate::state::{AppState, Route};
 use crate::strings::{self, sidebar as copy};
 use crate::strings::{sidebar_menus, sidebar_peeks};
@@ -88,11 +88,7 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
     // branch glyph and says so with the dot at its end. Nor is one that is
     // alive and parked after its turn: the daemon counts it among the
     // workspace's sessions for as long as its process lives.
-    let at_work = row.activity.is_some_and(|activity| {
-        activity.run_script
-            || (activity.agent_sessions > 0 && chat_tabs::agent_at_work(app, &row.name))
-    });
-    let working = at_work && !row.awaiting_input;
+    let working = row.activity.is_some_and(Activity::at_work) && !row.awaiting_input;
     let lead = if working {
         spinner(ui)
     } else {

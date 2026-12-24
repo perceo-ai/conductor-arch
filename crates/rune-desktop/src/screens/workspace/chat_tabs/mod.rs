@@ -33,7 +33,7 @@ mod update;
 #[cfg(test)]
 mod tests;
 
-pub use at_work::agent_at_work;
+pub use at_work::sync as sync_agents_at_work;
 pub use center::view;
 pub use hooks::{
     can_run, chat_covered, file_opened, on_daemon_event, on_inventory, on_listed, on_resync, on_tick,
