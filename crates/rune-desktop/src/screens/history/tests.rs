@@ -29,6 +29,8 @@ fn fixture_daemon() -> FakeDaemon {
 fn inventory(workspaces: Vec<ArchcarWorkspaceSummary>) -> Inventory {
     let mut inventory = Inventory::default();
     inventory.set_workspaces(workspaces);
+    // Every agent session mid-turn.
+    inventory.set_agents_at_work(|_| usize::MAX);
     inventory
 }
 

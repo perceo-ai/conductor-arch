@@ -289,6 +289,7 @@ fn apply_workspaces(
         return;
     };
     state.inventory.set_workspaces(workspaces);
+    screens::workspace::chat_tabs::sync_agents_at_work(state);
     // Something changed while this read was in flight, so it may predate a
     // rename or a new workspace. It is good enough to draw, but not to
     // decide that a route is gone: the queued read does that.
