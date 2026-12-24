@@ -50,6 +50,18 @@ pub fn card_toggle(id: &str) -> String {
     format!("{}-toggle", row(id))
 }
 
+/// The icon a card leads with: what kind of thing was done.
+#[must_use]
+pub fn card_glyph(id: &str) -> String {
+    format!("{}-glyph", row(id))
+}
+
+/// The spinner that stands where a card's icon does while it runs.
+#[must_use]
+pub fn card_working(id: &str) -> String {
+    format!("{}-working", row(id))
+}
+
 /// What an open card shows.
 #[must_use]
 pub fn card_body(id: &str) -> String {
