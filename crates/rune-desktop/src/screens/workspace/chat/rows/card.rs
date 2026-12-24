@@ -1,7 +1,10 @@
 //! An event: one line saying what was done to what, and how it went. A
 //! card with more to show opens to it.
+//!
+//! A card that is still running says so in one place: its icon is the
+//! working spinner until it finishes. There is no second mark beside it.
 
-use rune::{Cycle, El, col, el, icon, row};
+use rune::{El, col, el, icon, row};
 
 use super::super::cards::Msg;
 use super::super::keys;
@@ -12,7 +15,7 @@ use crate::domain::chat::{Row, RowStatus};
 use crate::state::AppState;
 use crate::strings::chat as copy;
 use crate::strings::chat_cards as card_copy;
-use crate::theme::{Motion, Rgba, Theme, radius, size, space, typography};
+use crate::theme::{Rgba, Theme, radius, size, space, typography};
 use crate::ui::{self, icons};
 
 /// How a card stands, in the one vocabulary every surface uses.
@@ -31,15 +34,6 @@ impl Standing {
             Self::Failed
         } else {
             Self::Settled
-        }
-    }
-
-    /// The word for it. A settled card needs none.
-    const fn word(self) -> Option<&'static str> {
-        match self {
-            Self::Running => Some(copy::RUNNING),
-            Self::Failed => Some(copy::FAILED),
-            Self::Settled => None,
         }
     }
 
@@ -98,8 +92,8 @@ fn header(
         .items_center()
         .gap(space::MD)
         .child(name(ctx, this, card, standing, title, opens.then_some(open)));
-    if let Some(word) = standing.word() {
-        line = line.child(status(theme, standing, word));
+    if standing == Standing::Failed {
+        line = line.child(status(theme, standing));
     }
     if card.delegation {
         let count = card_copy::action_count(subagent::action_count(this));
@@ -145,11 +139,7 @@ fn name(
         .items_center()
         .gap(space::SM)
         .child(lead.a11y_hidden())
-        .child(
-            icon(glyph(card.glyph), size::ICON_SM)
-                .color(theme.text.label.into())
-                .a11y_hidden(),
-        )
+        .child(mark(ctx, this, card, standing))
         .child(ui::label(
             card_copy::verb(card.verb),
             typography::SMALL_STRONG,
@@ -197,31 +187,33 @@ fn name(
         })
 }
 
-/// The standing in words, with a dot that breathes while the card runs.
-/// The word is what says it; the dot and the colour only repeat it.
-fn status(theme: &Theme, standing: Standing, word: &str) -> El {
-    let color = standing.color(theme);
-    let mut line = row().items_center().gap(space::XS).role("status").label(word);
+/// What the card leads with: the icon for its kind, or, while it runs, the
+/// working spinner in the icon's place and at its size. Every kind of card
+/// is drawn through here, so every kind that can run spins the same way.
+/// The spinner is the one thing that shows a card running, and it says so
+/// to a screen reader.
+fn mark(ctx: Ctx<'_>, this: &Row, card: &Card, standing: Standing) -> El {
     if standing == Standing::Running {
-        let dot = el()
-            .w(size::CHAT_CARD_DOT)
-            .h(size::CHAT_CARD_DOT)
-            .radius(radius::PILL)
-            .fill(color.into());
-        let dot = if theme.motion.loops {
-            dot.cycle(Cycle {
-                period: theme.motion.cycle,
-                phase: 0.0,
-                stops: crate::theme::motion::loader::WAVE,
-                still: Motion::STILL_OPACITY,
-                fps: Cycle::DISPLAY_RATE,
-            })
-        } else {
-            dot.opacity(Motion::STILL_OPACITY)
-        };
-        line = line.child(dot.a11y_hidden());
+        return ui::working_spinner_in(ctx.theme, ctx.kit)
+            .role("status")
+            .label(copy::RUNNING)
+            .key(keys::card_working(&this.id));
     }
-    line.child(ui::label(word, typography::CAPTION, color).a11y_hidden())
+    icon(glyph(card.glyph), size::ICON_SM)
+        .color(ctx.theme.text.label.into())
+        .a11y_hidden()
+        .key(keys::card_glyph(&this.id))
+}
+
+/// A failure, written out beside the card. The word is what says it; the
+/// colour only repeats it.
+fn status(theme: &Theme, standing: Standing) -> El {
+    let word = copy::FAILED;
+    row()
+        .items_center()
+        .role("status")
+        .label(word)
+        .child(ui::label(word, typography::CAPTION, standing.color(theme)).a11y_hidden())
 }
 
 const fn glyph(glyph: Glyph) -> &'static rune::Icon {
