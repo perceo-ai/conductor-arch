@@ -244,9 +244,22 @@ pub fn set_repository_default(app: &mut AppState, id: &LayoutPresetId) {
         move |transport| layouts::set_repository_default(transport, &asked, &id),
         move |app, result| match result {
             Ok(()) => {
+                let shown = state::active(app).id.clone();
                 let workbench = &mut app.screens.workspace.workbench;
                 workbench.defaults.insert(repository.clone(), Some(preset.id));
                 workbench.status = Some(copy::default_set(&preset.name, &repository));
+                // A workspace with no choice of its own follows the default,
+                // so the layout on show may just have changed. Revert then
+                // goes back to that layout, not to the one left behind.
+                let now = state::active(app);
+                if now.id != shown {
+                    let layout = now.layout.clone();
+                    let workbench = &mut app.screens.workspace.workbench;
+                    workbench.drag = None;
+                    if let Some(edit) = &mut workbench.edit {
+                        edit.snapshot = layout;
+                    }
+                }
             }
             Err(DaemonError::Superseded) => {}
             Err(error) => {

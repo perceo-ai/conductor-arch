@@ -610,6 +610,25 @@ fn deleting_a_layout_that_is_not_on_show_leaves_revert_where_it_was() {
 }
 
 #[test]
+fn a_default_that_changes_the_layout_on_show_moves_what_revert_goes_back_to() {
+    let presets = Presets::default();
+    let mut unlike_code = presets::code_layout();
+    assert!(unlike_code.remove_panel(PanelId::Summary));
+    presets.put(&custom(MINE, "Mine", unlike_code));
+    let mut harness = open_with(&presets, true);
+    assert_eq!(remembered(&harness), None, "no choice of its own");
+    send(&mut harness, Msg::Edit(true));
+    send(&mut harness, Msg::SetRepositoryDefaultOf(id(MINE)));
+    assert_eq!(active_id(&harness), MINE, "it follows the default");
+    let mine = layout(&harness);
+    send(&mut harness, Msg::Revert);
+    assert_eq!(layout(&harness), mine, "Mine is not overwritten with Code");
+    let saved = presets.saved();
+    let kept = saved.first().map(|record| wire::from_record(record).0.layout);
+    assert_eq!(kept, Some(mine));
+}
+
+#[test]
 fn a_built_in_layout_can_only_be_made_the_default_from_its_own_menu() {
     let (mut harness, presets) = open();
     open_preset_menu(&mut harness, presets::WIDE);
