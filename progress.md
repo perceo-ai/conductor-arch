@@ -1,5 +1,21 @@
 # Progress
 
+## iOS Dashboard And History (2026-12-23)
+
+- Sixth step of the iOS redesign. The sidebar has the desktop's pages in its
+  order: Dashboard, Attention, History.
+- Dashboard: every workspace in a column for what it is waiting on (Needs
+  you, Ready, Running, Review, Archived), by the desktop's stage rule. A
+  card shows the git state glyph, the title, the line diff or the state in
+  words, and the desktop's badges. The columns scroll sideways.
+- History: every workspace, archived ones included, most urgent stage
+  first and then newest; All / Active / Archived; Restore on an archived
+  row. This is the first place the phone shows archived workspaces.
+- Not done: the Dashboard's repository tabs, background tasks strip and
+  "New workspace" button; a card's or row's "more" menu; the desktop's
+  "Just now" and dated ages (the phone keeps its own relative times). CLI
+  and desktop are unchanged.
+
 ## iOS Composer (2026-12-23)
 
 - Fifth step of the iOS redesign. The chat's composer is the desktop's: one

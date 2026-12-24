@@ -110,8 +110,12 @@ private struct ShellPane: View {
     @ViewBuilder
     private func routed(_ store: WorkspacesStore) -> some View {
         switch shell.route {
+        case .dashboard:
+            DashboardPage(store: store)
         case .attention, .settings:
             AttentionView()
+        case .history:
+            HistoryPage(store: store)
         case .workspace(let id):
             if let workspace = store.workspaces.first(where: { $0.id == id }) {
                 WorkspacePane(workspace: workspace)

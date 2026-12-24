@@ -9,7 +9,9 @@ import SwiftUI
 enum AppIcon: String {
     case sidebar = "sidebar.left"
     case machine = "desktopcomputer"
+    case dashboard = "square.grid.2x2"
     case attention = "exclamationmark.circle"
+    case history = "clock.arrow.circlepath"
     case settings = "gearshape"
     case filter = "magnifyingglass"
     case add = "plus"

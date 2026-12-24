@@ -6,7 +6,9 @@ import SwiftUI
 /// Workspaces and Archductors are held by id, so a rename (an agent renames a
 /// workspace on its first message) keeps the pane where it is.
 enum ShellRoute: Hashable {
+    case dashboard
     case attention
+    case history
     case settings
     case workspace(id: Int64)
     /// One chat of a workspace: where a tapped notification or an Attention
@@ -43,7 +45,7 @@ final class ShellState {
         switch route {
         case .workspace(let id): id == workspaceID
         case .chat(let id, _): id == workspaceID
-        case .attention, .settings, .archductor: false
+        case .dashboard, .attention, .history, .settings, .archductor: false
         }
     }
 

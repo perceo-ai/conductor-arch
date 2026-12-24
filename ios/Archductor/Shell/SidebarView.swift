@@ -24,12 +24,19 @@ struct SidebarView: View {
                 MachineSwitcher(pairing: $pairing)
                 SidebarToggle()
             }
-            SidebarNavRow(title: "Attention", icon: .attention, selected: shell.route == .attention) {
-                shell.route = .attention
-            }
-
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: ShellMetrics.hair) {
+                    // The desktop's pages, in its order. They scroll with the
+                    // list: fixed, they would take a third of the height.
+                    SidebarNavRow(title: "Dashboard", icon: .dashboard, selected: shell.route == .dashboard) {
+                        shell.route = .dashboard
+                    }
+                    SidebarNavRow(title: "Attention", icon: .attention, selected: shell.route == .attention) {
+                        shell.route = .attention
+                    }
+                    SidebarNavRow(title: "History", icon: .history, selected: shell.route == .history) {
+                        shell.route = .history
+                    }
                     SidebarFilterField(text: $shell.filter)
                     if let store = model.workspaces {
                         if store.isStale {

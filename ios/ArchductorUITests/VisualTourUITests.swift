@@ -71,6 +71,15 @@ final class VisualTourUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         capture(app, "05-attention")
 
+        app.buttons["Dashboard"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Needs you"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["dashboard-\(workspace)"].exists, "the workspace has no card")
+        capture(app, "05-dashboard")
+
+        app.buttons["History"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["history-\(workspace)"].waitForExistence(timeout: 10))
+        capture(app, "05-history")
+
         app.buttons["Hide sidebar"].tap()
         capture(app, "06-sidebar-hidden")
         app.buttons["Show sidebar"].tap()
