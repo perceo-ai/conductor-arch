@@ -44,7 +44,13 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str, dock: &Dock, kind: ScriptK
 
 fn header(ui: &Ui, workspace: &str, dock: &Dock, kind: ScriptKind, live: bool) -> El {
     let theme = &ui.theme;
-    let actions = Actions::of(kind, live, dock.pending, dock.console(kind).prompt.text());
+    let actions = Actions::of(
+        kind,
+        live,
+        dock.pending,
+        dock.has_script(kind),
+        dock.console(kind).prompt.text(),
+    );
     let mut header = row()
         .w_full()
         .center()
@@ -60,22 +66,8 @@ fn header(ui: &Ui, workspace: &str, dock: &Dock, kind: ScriptKind, live: bool) -
         );
     }
     header = header.child(spacer());
-    if actions.add_prompt_to_chat {
-        let owner = workspace.to_owned();
-        header = header.child(
-            Button::new(copy::ADD_PROMPT_TO_CHAT)
-                .variant(ButtonVariant::Ghost)
-                .on_press(act(move || {
-                    Msg::Console(ConsoleMsg::AddPromptToChat {
-                        workspace: owner.clone(),
-                        kind,
-                    })
-                }))
-                .build(&ui.kit)
-                .key("console-add-prompt"),
-        );
-    }
-    // One of these at a time: a request in flight, a stop, or a start.
+    // One of these at a time: a request in flight, a stop, a start, or,
+    // with no script to start, its prompt for a chat.
     let waiting = match dock.pending {
         Some(Pending::Starting(starting)) if starting == kind => Some(copy::STARTING),
         Some(Pending::Stopping) if kind == ScriptKind::Run => Some(copy::STOPPING),
@@ -104,7 +96,7 @@ fn header(ui: &Ui, workspace: &str, dock: &Dock, kind: ScriptKind, live: bool) -
     } else if actions.start {
         let owner = workspace.to_owned();
         header.child(
-            Button::new(copy::start(kind))
+            Button::new(copy::RUN)
                 .on_press(act(move || {
                     Msg::Console(ConsoleMsg::Start {
                         workspace: owner.clone(),
@@ -112,7 +104,23 @@ fn header(ui: &Ui, workspace: &str, dock: &Dock, kind: ScriptKind, live: bool) -
                     })
                 }))
                 .build(&ui.kit)
-                .key("console-start"),
+                .key("console-start")
+                // "Run" alone, on a tab also called Run, says too little
+                // to someone who cannot see where it sits.
+                .description(copy::start(kind)),
+        )
+    } else if actions.add_prompt_to_chat {
+        let owner = workspace.to_owned();
+        header.child(
+            Button::new(copy::ADD_PROMPT_TO_CHAT)
+                .on_press(act(move || {
+                    Msg::Console(ConsoleMsg::AddPromptToChat {
+                        workspace: owner.clone(),
+                        kind,
+                    })
+                }))
+                .build(&ui.kit)
+                .key("console-add-prompt"),
         )
     } else {
         header
