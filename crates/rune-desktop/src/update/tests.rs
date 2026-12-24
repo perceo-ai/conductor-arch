@@ -282,12 +282,26 @@ fn a_slower_list_answering_does_not_hide_that_the_workspaces_failed() {
 /// Whether the screens read again what they show, after the first `skip`
 /// requests: what only a resync asks for, not a read of the lists.
 fn screens_read_again(app: &Harness, skip: usize) -> bool {
+    let (closed, files) = resync_reads(app, skip);
+    closed && files
+}
+
+/// Which of the reads only a resync asks for were sent after the first
+/// `skip` requests: the closed chats, and the workspace's files. Each on
+/// its own, so a test can tell that neither was sent from that not both
+/// were.
+fn resync_reads(app: &Harness, skip: usize) -> (bool, bool) {
     let sent: Vec<_> = app.daemon.requests().into_iter().skip(skip).collect();
     let closed =
         |request: &ArchcarRequest| matches!(request, ArchcarRequest::ListClosedChatThreads { .. });
     let files =
         |request: &ArchcarRequest| matches!(request, ArchcarRequest::ListWorkspaceFiles { .. });
-    sent.iter().any(closed) && sent.iter().any(files)
+    (sent.iter().any(closed), sent.iter().any(files))
+}
+
+/// Every request sent after the first `skip`, for a failure to show.
+fn sent_after(app: &Harness, skip: usize) -> Vec<ArchcarRequest> {
+    app.daemon.requests().into_iter().skip(skip).collect()
 }
 
 #[test]
@@ -296,10 +310,16 @@ fn the_stream_coming_back_after_the_workspaces_failed_reads_what_is_open_again()
     // Back with no gap: the lists are read, and nothing more.
     let before = app.daemon.requests().len();
     app.dispatch(Msg::Connected);
+    let (closed, files) = resync_reads(&app, before);
     assert!(
-        !screens_read_again(&app, before),
-        "{:?}",
-        reads(&app, before)
+        !closed,
+        "the closed chats are not read again: {:?}",
+        sent_after(&app, before)
+    );
+    assert!(
+        !files,
+        "the workspace's files are not read again: {:?}",
+        sent_after(&app, before)
     );
 
     app.change(|state| {
@@ -315,10 +335,6 @@ fn the_stream_coming_back_after_the_workspaces_failed_reads_what_is_open_again()
     assert!(
         screens_read_again(&app, before),
         "the open pane is read again: {:?}",
-        app.daemon
-            .requests()
-            .into_iter()
-            .skip(before)
-            .collect::<Vec<_>>()
+        sent_after(&app, before)
     );
 }
