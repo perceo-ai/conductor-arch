@@ -158,6 +158,38 @@ fn ask_first_is_offered_only_to_an_agent_that_can_ask() {
     assert!(!harness.has(&control(keys::ASK)), "Codex cannot be told to ask first");
 }
 
+/// Controls: a chat on a model newer than this build shows that model by
+/// a name made from its id, never the raw id.
+#[test]
+fn a_model_this_build_has_no_name_for_is_shown_by_a_readable_name() {
+    let daemon = Desk::default().daemon();
+    daemon.respond(|request| match request {
+        ArchcarRequest::ListChatThreads { workspace } if workspace == fixtures::FIRST_WORKSPACE => {
+            Some(ArchcarResponse::ChatThreads {
+                workspace: workspace.clone(),
+                threads: vec![ArchcarChatThread {
+                    model: Some("claude-fable-5-2".to_owned()),
+                    ..thread("claude")
+                }],
+            })
+        }
+        _ => None,
+    });
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    let route = crate::state::Route::Workspace { name };
+    let mut harness = Harness::builder().daemon(daemon).route(route).start();
+    let texts = harness.texts();
+    assert!(
+        texts.iter().any(|text| text.contains("Claude Fable 5.2")),
+        "the model's name: {texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|text| text.contains("claude-fable-5-2")),
+        "no raw id: {texts:?}"
+    );
+    assert!(harness.snapshot("composer-unlisted-model-dark").exists());
+}
+
 /// Sending: the queued list's "send now".
 #[test]
 fn send_now_puts_a_queued_message_into_the_running_turn() {

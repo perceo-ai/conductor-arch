@@ -67,10 +67,17 @@ fn chats(app: &AppState, ui: &mut Ui) -> Vec<El> {
     let mut rows = vec![agent_row.build(ui, agent)];
     if let Some(choice) = chosen {
         let offered = models::models(&choice.agent);
+        // A default this build has no name for is still the default: it
+        // shows by the name made from its id, not as nothing chosen.
+        let unlisted = if choice.model.trim().is_empty() {
+            copy::MODEL_PLACEHOLDER.to_owned()
+        } else {
+            models::label(&choice.agent, &choice.model)
+        };
         let model = Select::new("default-model", copy::MODEL)
             .choices(offered.iter().map(|model| (model.id.as_str(), model.label.as_str())))
             .current(Some(choice.model.as_str()))
-            .placeholder(copy::MODEL_PLACEHOLDER)
+            .placeholder(&unlisted)
             .build(app, ui, |app, id| {
                 update(app, Settings::General(Msg::PickModel(id.to_owned())));
             });
