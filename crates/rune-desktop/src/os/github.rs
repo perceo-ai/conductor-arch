@@ -231,6 +231,25 @@ pub fn owner_avatar(host: &Host, root: &Path, remote: &str) -> Option<String> {
     Some(sized_avatar(&format!("https://github.com/{owner}.png")))
 }
 
+/// The most an avatar may weigh. GitHub's are a few kilobytes at this size.
+const AVATAR_LIMIT: u64 = 512 * 1024;
+
+/// Where the avatar of the account that owns a repository is, from the
+/// repository's remote as the daemon reports it. `None` when the remote is
+/// not on GitHub.
+#[must_use]
+pub fn avatar_url(remote_url: &str) -> Option<String> {
+    github_owner(remote_url.trim())
+        .map(|owner| sized_avatar(&format!("https://github.com/{owner}.png")))
+}
+
+/// The picture at an address [`avatar_url`] gave, as the bytes of an image
+/// file. `None` when it could not be fetched; the caller draws a letter.
+#[must_use]
+pub fn fetch_avatar(host: &Host, url: &str) -> Option<Vec<u8>> {
+    host.download(url, AVATAR_LIMIT).ok()
+}
+
 /// The account in a GitHub remote: `git@github.com:owner/name.git`,
 /// `https://github.com/owner/name`, `ssh://git@github.com/owner/name`.
 fn github_owner(remote_url: &str) -> Option<&str> {
@@ -359,6 +378,26 @@ mod tests {
         );
         assert_eq!(github_owner("https://gitlab.com/ada/tokyo"), None);
         assert_eq!(github_owner("https://github.com/ada"), None);
+    }
+
+    #[test]
+    fn the_avatar_address_comes_from_the_remote_the_daemon_reports() {
+        let host = Host::scripted();
+        assert_eq!(
+            super::avatar_url("git@github.com:ada/engine.git\n").as_deref(),
+            Some("https://github.com/ada.png?size=64")
+        );
+        assert_eq!(super::avatar_url("https://gitlab.com/ada/engine"), None);
+
+        host.serve("https://github.com/ada.png?size=64", &[7; 16]);
+        assert_eq!(
+            super::fetch_avatar(&host, "https://github.com/ada.png?size=64"),
+            Some(vec![7; 16])
+        );
+        assert_eq!(
+            super::fetch_avatar(&host, "https://github.com/bob.png?size=64"),
+            None
+        );
     }
 
     #[test]

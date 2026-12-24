@@ -312,6 +312,7 @@ fn apply_repositories(
         return;
     };
     state.inventory.set_repositories(repositories);
+    crate::shell::sidebar::load_avatars(state);
     let identified = instance.is_some();
     let news = identified && instance != state.sync.instance;
     state.sync.instance = instance;

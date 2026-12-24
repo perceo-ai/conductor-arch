@@ -32,6 +32,7 @@ pub struct Heading {
     /// The key in `collapsed_sections` a click toggles, and whether it is
     /// folded now.
     folds: Option<(String, bool)>,
+    lead: Option<El>,
     action: Option<El>,
 }
 
@@ -42,6 +43,7 @@ impl Heading {
             title: title.to_owned(),
             level,
             folds: None,
+            lead: None,
             action: None,
         }
     }
@@ -50,6 +52,13 @@ impl Heading {
     #[must_use]
     pub fn folds(mut self, key: &str, folded: bool) -> Self {
         self.folds = Some((key.to_owned(), folded));
+        self
+    }
+
+    /// What leads the title: a repository's picture.
+    #[must_use]
+    pub fn lead(mut self, lead: El) -> Self {
+        self.lead = Some(lead);
         self
     }
 
@@ -90,6 +99,15 @@ impl Heading {
                 };
                 title.child(icon(glyph, size::ICON_SM).color(theme.text.faint.into()))
             }
+            None => title,
+        };
+        let title = match self.lead {
+            Some(lead) => row()
+                .gap(space::SM)
+                .items_center()
+                .shrink()
+                .child(lead)
+                .child(title),
             None => title,
         };
         let heading = row()
