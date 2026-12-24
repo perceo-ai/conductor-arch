@@ -130,8 +130,7 @@ fn marks(ui: &Ui, facts: &WorkspaceFacts) -> Option<El> {
         .awaiting_input
         .then(|| ui::status_pill(ui, StatusTone::Warning, copy::NEEDS_INPUT));
     let active = facts
-        .activity
-        .is_some()
+        .at_work()
         .then(|| ui::status_pill(ui, StatusTone::Active, copy::ACTIVE));
     let pills: Vec<El> = waiting.into_iter().chain(active).collect();
     (!pills.is_empty()).then(|| row().items_center().gap(space::SM).children(pills))

@@ -56,7 +56,7 @@ impl Stage {
             Self::NeedsYou
         } else if in_review {
             Self::Review
-        } else if facts.activity.is_some() {
+        } else if facts.at_work() {
             Self::Running
         } else {
             Self::Ready
@@ -122,10 +122,17 @@ mod tests {
 
     const AGENT: Option<Activity> = Some(Activity {
         agent_sessions: 1,
+        agents_at_work: 1,
+        run_script: false,
+    });
+    const PARKED_AGENT: Option<Activity> = Some(Activity {
+        agent_sessions: 1,
+        agents_at_work: 0,
         run_script: false,
     });
     const RUN_SCRIPT: Option<Activity> = Some(Activity {
         agent_sessions: 0,
+        agents_at_work: 0,
         run_script: true,
     });
 
@@ -152,6 +159,14 @@ mod tests {
                     ..facts()
                 },
                 Some(Stage::Running),
+            ),
+            (
+                "an agent alive and parked after its turn",
+                WorkspaceFacts {
+                    activity: PARKED_AGENT,
+                    ..facts()
+                },
+                Some(Stage::Ready),
             ),
             (
                 "the run script alone",

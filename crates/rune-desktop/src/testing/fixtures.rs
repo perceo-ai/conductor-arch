@@ -2,9 +2,13 @@
 //! distinguishes, and two Archductors. Tests that need something else start
 //! from these builders and change a field.
 
-use archductor_core::archcar::protocol::{ArchcarRepositorySummary, ArchcarWorkspaceSummary};
+use archductor_core::archcar::protocol::{
+    ArchcarEvent, ArchcarRepositorySummary, ArchcarWorkspaceSummary,
+};
 use archductor_core::archductors::{Archductor, ArchductorTarget};
 use archductor_core::github_pr::PullRequestCheckCounts;
+use archductor_core::session_kind::SessionKind;
+use archductor_core::session_state::AgentSessionState;
 
 use crate::daemon::fake::FakeInventory;
 
@@ -175,4 +179,25 @@ pub fn archductor(id: i64, name: &str, targets: Vec<ArchductorTarget>) -> Archdu
         created_at: WHEN.to_owned(),
         updated_at: WHEN.to_owned(),
     }
+}
+
+/// What the daemon tells a client that connects while `count` agents of
+/// `workspace` are mid-turn. The workspace list only counts the sessions
+/// that are alive; this is what says they are at work.
+#[must_use]
+pub fn agents_at_work(workspace: &str, count: i64) -> Vec<ArchcarEvent> {
+    // Ids no other fixture uses.
+    const FIRST: i64 = 9_000;
+    (FIRST..FIRST + count)
+        .map(|id| ArchcarEvent::SessionStarted {
+            session_id: id,
+            thread_id: id,
+            workspace: workspace.to_owned(),
+            kind: SessionKind::new("claude"),
+            pid: 1,
+            replayed: true,
+            ready: false,
+            runtime_state: Some(AgentSessionState::Running),
+        })
+        .collect()
 }

@@ -136,6 +136,20 @@ impl Inventory {
         self.arrived(List::Workspaces);
     }
 
+    /// Say how many agents are at work in each workspace: `at_work` is asked
+    /// by name. The workspace list counts the sessions that are alive, not
+    /// the ones mid-turn, so this is told apart from it, after each read
+    /// of the list and whenever a session starts or ends a turn. Never
+    /// more than the list counts alive: a session it no longer counts is
+    /// gone, whatever was last heard of it.
+    pub fn set_agents_at_work(&mut self, at_work: impl Fn(&str) -> usize) {
+        for facts in &mut self.facts {
+            if let Some(activity) = &mut facts.activity {
+                activity.agents_at_work = at_work(&facts.name).min(activity.agent_sessions);
+            }
+        }
+    }
+
     pub fn set_archductors(&mut self, archductors: Vec<Archductor>) {
         self.archductors = archductors;
         self.arrived(List::Archductors);

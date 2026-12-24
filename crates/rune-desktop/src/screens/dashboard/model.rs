@@ -27,8 +27,9 @@ impl Badge {
     #[must_use]
     pub fn of(facts: &WorkspaceFacts) -> Vec<Self> {
         let activity = facts.activity;
+        // Agents mid-turn. One alive and parked is not active.
         let agents = activity
-            .map(|activity| activity.agent_sessions)
+            .map(|activity| activity.agents_at_work)
             .filter(|sessions| *sessions > 0)
             .map(Self::Agents);
         let run = activity
