@@ -1,5 +1,26 @@
 # Progress
 
+## iOS Workspace Pane (2026-12-23)
+
+- Third step of the iOS redesign. An open workspace is now the desktop's
+  pane: a pane bar (title, branch, the side panel toggle), then the
+  workspace's chats as tabs with "New chat" at the end, then the chat on
+  show. Opening a workspace lands in its newest chat instead of a list of
+  chats to pick from.
+- The side panel toggle ("Expand side panel" / "Collapse side panel") swaps
+  the chat for Changes, Checks, Todos, Files and Terminal; a phone has no
+  room for both. A draft in the composer and the place in a panel survive
+  the swap.
+- Plan mode, model and effort moved from the navigation bar to a menu at
+  the end of the tab strip. Transfer to another machine is in the pane bar.
+- Fixed on the way: the review panels' live updates never started when a
+  workspace opened (the watcher began before its store existed).
+- Not done: tabs carry no working / needs-answer / finished marks and
+  cannot be closed from the phone; the side panel is still the old five
+  panels, not the desktop's PR strip, Summary / Files / Changes / Checks and
+  terminal dock; the composer is still the old one. CLI and desktop are
+  unchanged.
+
 ## iOS Sidebar Shell (2026-12-23)
 
 - Second step of the iOS redesign. The tab bar is gone: the phone now opens

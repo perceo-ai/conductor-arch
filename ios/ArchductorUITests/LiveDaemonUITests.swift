@@ -59,20 +59,21 @@ final class LiveDaemonUITests: XCTestCase {
 
         app.openWorkspace(config.workspace)
 
-        XCTAssertTrue(app.buttons["New chat"].waitForExistence(timeout: 10))
-        app.buttons["New chat"].tap()
+        // Two of them while the workspace has no chat: the tab strip's, and
+        // the empty pane's.
+        XCTAssertTrue(app.buttons["New chat"].firstMatch.waitForExistence(timeout: 10))
+        app.buttons["New chat"].firstMatch.tap()
 
         let titleField = app.textFields["Title"]
         XCTAssertTrue(titleField.waitForExistence(timeout: 5))
         app.enter("Phone chat", into: titleField)
         app.buttons["Create"].tap()
 
-        // The thread must come back from the daemon and land in the list.
-        XCTAssertTrue(
-            app.staticTexts["Phone chat"].waitForExistence(timeout: 15),
-            "created chat never appeared")
-        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Phone chat"))
-            .firstMatch.tap()
+        // The thread must come back from the daemon as a tab, already the one
+        // on show.
+        let tab = app.buttons["Phone chat"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 15), "created chat never appeared")
+        XCTAssertTrue(tab.isSelected, "the new chat is not the one on show")
 
         // An empty conversation still has a composer: that is the difference
         // between a chat you can drive and a transcript you can only read.
@@ -102,9 +103,7 @@ final class LiveDaemonUITests: XCTestCase {
 
         app.openWorkspace(config.workspace)
 
-        XCTAssertTrue(app.staticTexts[chatTitle].waitForExistence(timeout: 15))
-        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", chatTitle))
-            .firstMatch.tap()
+        app.openChat(titled: chatTitle)
 
         // The user turn and the agent's reply are bubbles; a command is a
         // collapsed card, so its body stays hidden until it is opened.
@@ -134,9 +133,7 @@ final class LiveDaemonUITests: XCTestCase {
 
         app.openWorkspace(config.workspace)
 
-        XCTAssertTrue(app.staticTexts[chatTitle].waitForExistence(timeout: 15))
-        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", chatTitle))
-            .firstMatch.tap()
+        app.openChat(titled: chatTitle)
 
         let composer = app.textFields["chat-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
@@ -171,7 +168,7 @@ final class LiveDaemonUITests: XCTestCase {
         XCTAssertTrue(app.buttons["New workspace"].firstMatch.waitForExistence(timeout: 20))
         app.openWorkspace(config.workspace)
 
-        app.buttons["Changes"].tap()
+        app.openSidePanel("Changes")
         XCTAssertTrue(app.staticTexts["main.rs"].waitForExistence(timeout: 15))
         app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "main.rs"))
             .firstMatch.tap()
@@ -222,7 +219,7 @@ final class LiveDaemonUITests: XCTestCase {
 
         app.openWorkspace(config.workspace)
 
-        app.buttons["Files"].tap()
+        app.openSidePanel("Files")
         XCTAssertTrue(app.staticTexts["main.rs"].waitForExistence(timeout: 20))
         app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "main.rs"))
             .firstMatch.tap()

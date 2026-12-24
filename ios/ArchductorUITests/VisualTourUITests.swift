@@ -79,35 +79,30 @@ final class VisualTourUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
 
-        for panel in ["Chat", "Changes", "Checks", "Todos", "Files"] {
-            let button = app.buttons[panel]
-            guard button.waitForExistence(timeout: 5) else { continue }
-            button.tap()
+        // The pane as it opens: the pane bar, the chats as tabs, the newest
+        // chat beneath them.
+        Thread.sleep(forTimeInterval: 3)
+        capture(app, "07-workspace")
+
+        for panel in ["Changes", "Checks", "Todos", "Files"] {
+            app.openSidePanel(panel)
             // The panels fetch; a screenshot of a spinner says nothing.
             Thread.sleep(forTimeInterval: 2.5)
-            capture(app, "07-panel-\(panel.lowercased())")
+            capture(app, "08-panel-\(panel.lowercased())")
         }
 
-        // Back to Chat and into the first transcript, which is the screen the
-        // app is mostly looked at through.
-        app.buttons["Chat"].tap()
-        // The first scroll view is the panel strip; the threads are in the next.
-        let thread = app.scrollViews.element(boundBy: 1).buttons.firstMatch
-        if thread.waitForExistence(timeout: 5) {
-            thread.tap()
-            Thread.sleep(forTimeInterval: 3)
-            capture(app, "08-transcript")
-
-            // Typed but never sent, so the tour still changes nothing.
-            let composer = app.descendants(matching: .any)["chat-composer"].firstMatch
-            if composer.waitForExistence(timeout: 5) {
-                app.enter("Add a test for refunds with a discount code", into: composer)
-                XCTAssertTrue(
-                    app.buttons["chat-send"].isEnabled,
-                    "the chat stopped responding while the keyboard was up")
-                Thread.sleep(forTimeInterval: 1.5)
-                capture(app, "09-composer-keyboard")
-            }
+        // Back to the chat, which is the screen the app is mostly looked at
+        // through.
+        app.showChats()
+        // Typed but never sent, so the tour still changes nothing.
+        let composer = app.descendants(matching: .any)["chat-composer"].firstMatch
+        if composer.waitForExistence(timeout: 5) {
+            app.enter("Add a test for refunds with a discount code", into: composer)
+            XCTAssertTrue(
+                app.buttons["chat-send"].isEnabled,
+                "the chat stopped responding while the keyboard was up")
+            Thread.sleep(forTimeInterval: 1.5)
+            capture(app, "09-composer-keyboard")
         }
     }
 }

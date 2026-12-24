@@ -20,6 +20,13 @@ enum ShellMetrics {
     static let rowRadius = CGFloat(Theme.Radius.sm)
     static let border = CGFloat(Theme.Size.border)
 
+    static var paneBar: CGFloat { scaled(Theme.Size.paneBar) }
+    /// The chat tab strip is a row tall, not the desktop's thinner bar: a
+    /// tab is a thing a finger has to hit.
+    static var tabBar: CGFloat { row }
+    static var tabMax: CGFloat { scaled(Theme.Size.chatTabMax) }
+    static let tabRule = CGFloat(Theme.Size.chatTabRule)
+
     /// The sidebar's width: the desktop's narrowest on a phone, where the
     /// pane needs the room, and its default where there is room for both.
     static func sidebarWidth(compact: Bool) -> CGFloat {

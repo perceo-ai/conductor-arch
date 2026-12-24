@@ -114,7 +114,7 @@ private struct ShellPane: View {
             AttentionView()
         case .workspace(let id):
             if let workspace = store.workspaces.first(where: { $0.id == id }) {
-                NavigationStack { WorkspaceDetailView(workspace: workspace) }
+                WorkspacePane(workspace: workspace)
                     // Rebuilt on a rename: the stores inside ask the daemon
                     // for the workspace by name.
                     .id("\(workspace.id)|\(workspace.name)")
@@ -123,7 +123,7 @@ private struct ShellPane: View {
             }
         case .chat(let workspaceID, let threadID):
             if let workspace = store.workspaces.first(where: { $0.id == workspaceID }) {
-                NavigationStack { WorkspaceChatEntry(workspace: workspace, threadID: threadID) }
+                WorkspacePane(workspace: workspace, opening: threadID)
                     .id("\(workspace.id)|\(workspace.name)|\(threadID)")
             } else {
                 missingWorkspace

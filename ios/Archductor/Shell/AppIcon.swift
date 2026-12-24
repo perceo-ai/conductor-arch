@@ -20,6 +20,10 @@ enum AppIcon: String {
     case folded = "chevron.right"
     case inUse = "checkmark"
     case clear = "xmark.circle.fill"
+    case branch = "arrow.triangle.branch"
+    case sidePanel = "sidebar.right"
+    case transfer = "arrow.right.circle"
+    case chats = "bubble.left.and.bubble.right"
 
     var image: Image { Image(systemName: rawValue) }
 }

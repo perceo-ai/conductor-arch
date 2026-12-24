@@ -43,63 +43,7 @@ struct ChatView: View {
         .toolbar {
             ToolbarItem(placement: .principal) { titleView }
             ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    if let menu = chrome?.menu {
-                        Section { menu }
-                    }
-                    Toggle("Plan mode", isOn: Binding(
-                        get: { store.planMode },
-                        set: { enabled in Task { await store.setPlanMode(enabled) } }))
-
-                    if let thread = store.selectedThread {
-                        // Model and effort switch on the live session, so they
-                        // need one to exist; before that the menu says so
-                        // rather than offering a control that cannot work.
-                        let models = AgentModels.models(for: thread.provider)
-                        if !models.isEmpty {
-                            Menu("Model") {
-                                ForEach(models, id: \.self) { model in
-                                    Button {
-                                        Task { await store.setModel(model) }
-                                    } label: {
-                                        if model == thread.model {
-                                            Label(AgentModels.label(model), systemImage: "checkmark")
-                                        } else {
-                                            Text(AgentModels.label(model))
-                                        }
-                                    }
-                                }
-                            }
-                            .disabled(!store.hasLiveSession)
-
-                            Menu("Effort") {
-                                ForEach(AgentModels.efforts, id: \.self) { effort in
-                                    Button {
-                                        Task { await store.setEffort(effort) }
-                                    } label: {
-                                        if effort == thread.effortMode {
-                                            Label(effort.capitalized, systemImage: "checkmark")
-                                        } else {
-                                            Text(effort.capitalized)
-                                        }
-                                    }
-                                }
-                            }
-                            .disabled(!store.hasLiveSession)
-                        }
-
-                        Section {
-                            Text(thread.model.map(AgentModels.label) ?? thread.provider)
-                            if !store.hasLiveSession {
-                                Text("Send a turn to start the session")
-                            }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                }
-                .tint(palette.textStrong)
-                .accessibilityLabel("Chat options")
+                ChatOptionsMenu(store: store, extra: chrome?.menu)
             }
         }
         .task { await store.observe() }
@@ -152,7 +96,7 @@ struct ChatView: View {
                 if store.items.isEmpty {
                     EmptyStateView(
                         title: "No messages yet", systemImage: "bubble.left",
-                        detail: "Send a turn to start this chat.", fill: \.content)
+                        detail: "Send a message to start the chat.", fill: \.content)
                 }
             }
             // Following the tail is the whole point of watching from a phone.
@@ -400,6 +344,77 @@ struct TimelineRow: View {
                     palette.selected,
                     in: RoundedRectangle(cornerRadius: Metrics.radiusLarge, style: .continuous))
         }
+    }
+}
+
+/// Plan mode, model and effort for the chat on show.
+///
+/// Its own view so it can sit in a navigation bar or in the workspace pane's
+/// tab strip, which has no bar.
+struct ChatOptionsMenu: View {
+    @Environment(\.palette) private var palette
+    let store: ChatStore
+    /// Items a caller puts at the top.
+    var extra: AnyView?
+
+    var body: some View {
+        Menu {
+            if let menu = extra {
+                Section { menu }
+            }
+            Toggle("Plan mode", isOn: Binding(
+                get: { store.planMode },
+                set: { enabled in Task { await store.setPlanMode(enabled) } }))
+
+            if let thread = store.selectedThread {
+                // Model and effort switch on the live session, so they
+                // need one to exist; before that the menu says so
+                // rather than offering a control that cannot work.
+                let models = AgentModels.models(for: thread.provider)
+                if !models.isEmpty {
+                    Menu("Model") {
+                        ForEach(models, id: \.self) { model in
+                            Button {
+                                Task { await store.setModel(model) }
+                            } label: {
+                                if model == thread.model {
+                                    Label(AgentModels.label(model), systemImage: "checkmark")
+                                } else {
+                                    Text(AgentModels.label(model))
+                                }
+                            }
+                        }
+                    }
+                    .disabled(!store.hasLiveSession)
+
+                    Menu("Effort") {
+                        ForEach(AgentModels.efforts, id: \.self) { effort in
+                            Button {
+                                Task { await store.setEffort(effort) }
+                            } label: {
+                                if effort == thread.effortMode {
+                                    Label(effort.capitalized, systemImage: "checkmark")
+                                } else {
+                                    Text(effort.capitalized)
+                                }
+                            }
+                        }
+                    }
+                    .disabled(!store.hasLiveSession)
+                }
+
+                Section {
+                    Text(thread.model.map(AgentModels.label) ?? thread.provider)
+                    if !store.hasLiveSession {
+                        Text("Send a turn to start the session")
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .tint(palette.textStrong)
+        .accessibilityLabel("Chat options")
     }
 }
 
