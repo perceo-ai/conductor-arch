@@ -11,7 +11,7 @@ use crate::settings::PrefsStore;
 use crate::state::Route;
 use crate::strings;
 use crate::testing::{Harness, fixtures};
-use crate::theme::size;
+use crate::theme::{radius, size};
 use crate::ui::overlay;
 use crate::ui::toast::Toast;
 use crate::update::{Msg, flush_prefs, save_prefs};
@@ -58,18 +58,56 @@ fn the_window_opens_at_the_size_the_old_app_did_and_holds_together_at_its_smalle
 }
 
 #[test]
-fn the_toolbar_drags_the_window_and_its_buttons_do_not() {
+fn the_main_pane_is_a_plain_rectangle_that_fills_what_the_sidebar_leaves() {
+    let (width, height) = size::WINDOW_DEFAULT;
+    let mut app = Harness::new();
+    // macOS draws no buttons of ours in the pane's top corner.
+    app.change(|state| state.os.platform = Platform::MacOs);
+    app.settle();
+    let sidebar = app.state().shell.sidebar.width();
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+
+    let [left, top, wide, tall] = app.rect("main-pane").expect("the main pane");
+    assert!(
+        near(left, sidebar) && near(top, 0.0),
+        "it starts at the sidebar and the top of the window: {left} {top}"
+    );
+    assert!(
+        near(left + wide, width) && near(top + tall, height),
+        "and runs to the window's far edges: {wide} {tall}"
+    );
+
+    // Its corners are square: the outermost pixel of one is the pane's own
+    // colour, as it is a corner's radius further in. A rounded card leaves
+    // the window's background showing there.
+    let corner = app.pixel(width - 1.0, 1.0);
+    let inside = app.pixel(width - radius::LG, radius::LG);
+    assert_eq!(corner, inside, "the top corner is not rounded off");
+
+    // Folding the sidebar gives the pane the whole window.
+    app.dispatch(Msg::ToggleSidebar);
+    app.advance(1.0);
+    let [left, top, wide, tall] = app.rect("main-pane").expect("the main pane");
+    assert!(
+        near(left, 0.0) && near(top, 0.0) && near(wide, width) && near(tall, height),
+        "edge to edge: {left} {top} {wide} {tall}"
+    );
+    assert!(app.snapshot("main-pane-flat").exists());
+}
+
+#[test]
+fn the_title_bar_row_drags_the_window_and_its_buttons_do_not() {
     let mut app = Harness::new();
     app.dispatch(Msg::Navigate(Route::History));
-    let [left, top, width, height] = app.rect("nav-forward").expect("the forward button");
+    let [left, top, _, height] = app.rect("nav-back").expect("the back button");
     let band = top + height / 2.0;
 
-    // Bare toolbar, just past the buttons.
-    let bare = left + width + size::ICON_LARGE;
+    // The bare row, just before the buttons.
+    let bare = left - size::ICON_LARGE;
     assert_eq!(
         press_in_frame(&mut app, bare, band),
         Some(TitlebarAction::Drag),
-        "the bare toolbar moves the window"
+        "the bare row moves the window"
     );
     assert_eq!(
         app.state().nav.current(),
@@ -77,7 +115,7 @@ fn the_toolbar_drags_the_window_and_its_buttons_do_not() {
         "and does nothing else"
     );
 
-    // A button in the same band is a button.
+    // A button in the same row is a button.
     let (x, y) = app.center("nav-back");
     assert_eq!(
         press_in_frame(&mut app, x, y),
@@ -85,6 +123,49 @@ fn the_toolbar_drags_the_window_and_its_buttons_do_not() {
         "a button is not a handle"
     );
     assert_ne!(app.state().nav.current(), &Route::History, "Back went back");
+
+    // With the sidebar folded the toolbar is the handle, as before.
+    app.dispatch(Msg::ToggleSidebar);
+    app.advance(1.0);
+    let [left, top, width, height] = app.rect("nav-forward").expect("the forward button");
+    assert_eq!(
+        press_in_frame(
+            &mut app,
+            left + width + size::ICON_LARGE,
+            top + height / 2.0
+        ),
+        Some(TitlebarAction::Drag),
+        "the bare toolbar moves the window"
+    );
+}
+
+#[test]
+fn the_workspace_bar_at_the_top_of_the_window_drags_it() {
+    let mut app = Harness::builder()
+        .route(Route::Workspace {
+            name: fixtures::FIRST_WORKSPACE.to_owned(),
+        })
+        .start();
+    app.change(|state| state.os.platform = Platform::MacOs);
+    app.settle();
+    let id = app
+        .state()
+        .inventory
+        .workspace(fixtures::FIRST_WORKSPACE)
+        .expect("the workspace")
+        .id;
+    let [left, top, width, height] = app
+        .rect(&format!("pane-branch-{}", id.0))
+        .expect("the branch in the pane's bar");
+    assert_eq!(
+        press_in_frame(
+            &mut app,
+            left + width + size::ICON_LARGE,
+            top + height / 2.0
+        ),
+        Some(TitlebarAction::Drag),
+        "the bare bar moves the window"
+    );
 }
 
 #[test]

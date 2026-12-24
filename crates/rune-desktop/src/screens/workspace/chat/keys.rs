@@ -38,6 +38,12 @@ pub fn prose(id: &str) -> String {
     format!("{}-text", row(id))
 }
 
+/// The bubble around a sent message, by row id.
+#[must_use]
+pub fn bubble(id: &str) -> String {
+    format!("{}-bubble", row(id))
+}
+
 /// The button that opens and closes a card.
 #[must_use]
 pub fn card_toggle(id: &str) -> String {

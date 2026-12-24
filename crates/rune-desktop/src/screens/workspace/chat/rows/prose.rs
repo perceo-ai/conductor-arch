@@ -51,6 +51,9 @@ pub fn markdown(ctx: Ctx<'_>, id: &str, source: &str, voice: Voice) -> El {
         .html_as_text(true)
         .selectable(true)
         .scroll_wide(true)
+        // A word longer than the line (a link, a path, a hash) breaks
+        // inside itself instead of running past the edge of its row.
+        .wrap_anywhere(true)
         .tasks_read_only()
         .missing_image(MissingImage::AltText)
         .link_help(links::help)

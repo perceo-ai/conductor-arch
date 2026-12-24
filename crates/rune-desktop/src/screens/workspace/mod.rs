@@ -56,7 +56,7 @@ pub use open_in::has_menu as has_open_menu;
 use review::is_showing;
 pub use chats::summary as chat_summary;
 pub use state::{ChatSummary, Chats, DropZone, PaneMenu, Restore, State};
-pub use update::{Msg, update};
+pub use update::{Msg, reopened_unasked, update};
 
 /// The key of the pane showing this workspace: what "Focus workspace"
 /// puts the keyboard in.
@@ -187,6 +187,8 @@ impl Screen for Registration {
         let pull_request = pull_request::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);
         let panels = panels::sync(app);
+        // Draws nothing itself: a retried read lands as a change of its own.
+        workbench::on_tick(app, now, tx);
         chat || alerts || pull_request || terminal || panels
     }
 }

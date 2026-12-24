@@ -70,12 +70,15 @@ pub mod size {
     pub const ICON: f32 = 14.0;
     /// A small status glyph.
     pub const ICON_SM: f32 = 12.0;
+    /// The glyph that leads a sidebar row. The kit's rows draw theirs this
+    /// size, so a row the app builds itself uses it to stand in line.
+    pub const ROW_ICON: f32 = 16.0;
     /// The glyph in an empty state.
     pub const ICON_LARGE: f32 = 28.0;
     /// Where the macOS window buttons sit, from the window's top left.
-    pub const TRAFFIC_LIGHTS: (f32, f32) = (16.0, 25.0);
-    /// Gap between the window edge and the panels inside it.
-    pub const FRAME_INSET: f32 = 8.0;
+    /// Level with the middle of the toolbar, which starts at the window's
+    /// top edge.
+    pub const TRAFFIC_LIGHTS: (f32, f32) = (16.0, 17.0);
     /// The live-activity dot.
     pub const DOT: f32 = 6.0;
     /// A project avatar.
@@ -132,10 +135,11 @@ pub mod size {
     /// The band naming each file in a diff.
     pub const DIFF_FILE_HEADER: f32 = 34.0;
     /// The strip of chat tabs across the top of the chat panel.
-    pub const CHAT_TAB_BAR: f32 = 34.0;
-    /// The narrowest and widest a chat tab is drawn.
-    pub const CHAT_TAB_MIN: f32 = 96.0;
-    pub const CHAT_TAB_MAX: f32 = 220.0;
+    pub const CHAT_TAB_BAR: f32 = 30.0;
+    /// The widest a chat tab is drawn; a longer title is cut short.
+    pub const CHAT_TAB_MAX: f32 = 238.0;
+    /// The rule under the chat tab on show.
+    pub const CHAT_TAB_RULE: f32 = 2.0;
     /// The bar across the top of a workspace pane.
     pub const PANE_BAR: f32 = 38.0;
     /// How many times wider than its neighbour the workspace pane with focus

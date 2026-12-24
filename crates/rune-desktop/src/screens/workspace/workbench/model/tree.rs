@@ -51,10 +51,13 @@ impl Leaf {
         self.panels.get(self.active.min(last)).copied()
     }
 
-    /// Whether the leaf draws one tab per panel.
+    /// Whether the leaf draws one tab per panel. A group of one has no tab
+    /// bar, whatever its display says: a lone tab chooses between nothing,
+    /// and over the chat it was a second "Chat" header above the chat's own
+    /// tabs. Electron hid it the same way (`.workbench-tablist-single`).
     #[must_use]
     pub fn shows_tabs(&self) -> bool {
-        self.display == Display::Tabs || self.panels.len() > 1
+        self.panels.len() > 1
     }
 }
 

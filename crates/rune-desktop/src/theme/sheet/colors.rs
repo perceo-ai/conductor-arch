@@ -150,6 +150,7 @@ pub(super) fn workspace_states(theme: &Theme) -> El {
         legend(&[
             ("workspace.blocked", workspace.blocked),
             ("workspace.running", workspace.running),
+            ("workspace.working", workspace.working),
             ("workspace.review", workspace.review),
             ("workspace.changes", workspace.changes),
             ("workspace.idle", workspace.idle),

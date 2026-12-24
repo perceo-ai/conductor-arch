@@ -1,6 +1,7 @@
 //! The chat timeline, driven through the harness against a fake daemon.
 
 mod bench;
+mod bubble;
 mod cards;
 mod parity;
 mod scroll;

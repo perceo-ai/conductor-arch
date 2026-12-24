@@ -1042,8 +1042,10 @@ fn a_group_of_two_always_has_tabs_and_the_last_panel_cannot_be_hidden() {
 
     // With one panel left there is nothing to hide it with.
     send(&mut harness, Msg::Select(id("custom-chat")));
-    harness.secondary_click("tab-chat");
-    assert!(!harness.state().overlays.is_open(CONTEXT_MENU_KEY));
+    assert!(
+        !harness.has("tab-chat"),
+        "alone, chat has no tab to open a menu from"
+    );
     send(&mut harness, Msg::Hide(PanelId::Chat));
     assert_eq!(layout(&harness).visible(), [PanelId::Chat]);
     send(&mut harness, Msg::Edit(true));

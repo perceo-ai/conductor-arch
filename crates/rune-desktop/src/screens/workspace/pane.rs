@@ -1,4 +1,5 @@
-//! One pane: a bar naming the workspace, and the workbench under it.
+//! One pane: a bar naming the workspace and its branch, and the workbench
+//! under it.
 
 use rune::{Cx, El, Key, KeyEvent, Tx, col, icon, row};
 use rune_kit::{Menu, MenuItem};
@@ -109,6 +110,15 @@ fn bar(app: &AppState, ui: &mut Ui, pane: &Pane<'_>, title: &str, direction: Spl
         .child(name)
         .child(branch)
         .child(row().grow(1.0));
+    // With the sidebar docked this bar is the top of the window: it moves
+    // the window, as Electron's workspace top bar did. Its buttons stay
+    // buttons. Only the pane with focus: a press on the other pane's bar
+    // gives that pane the focus, and a handle would take the press.
+    let bar = if pane.focused {
+        bar.window_drag()
+    } else {
+        bar
+    };
     // Only the pane with focus has a workbench to lay out.
     let layout_menu = pane
         .focused
