@@ -44,8 +44,16 @@ pub fn working_spinner(ui: &Ui) -> El {
 /// and not the whole `Ui`.
 #[must_use]
 pub fn working_spinner_in(theme: &Theme, kit: &Kit) -> El {
+    working_spinner_sized(theme, kit, kit.text_size(size::ICON_SM))
+}
+
+/// [`working_spinner_in`], at an explicit size instead of the icon size the
+/// UI font is scaled to. Lets a caller share one size between the spinner
+/// and whatever it replaces.
+#[must_use]
+pub fn working_spinner_sized(theme: &Theme, kit: &Kit, size: f32) -> El {
     Spinner::new()
-        .size(kit.text_size(size::ICON_SM))
+        .size(size)
         .color(theme.workspace.working.into())
         .build(kit)
 }

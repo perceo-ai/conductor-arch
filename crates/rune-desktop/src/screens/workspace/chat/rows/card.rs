@@ -188,18 +188,21 @@ fn name(
 }
 
 /// What the card leads with: the icon for its kind, or, while it runs, the
-/// working spinner in the icon's place and at its size. Every kind of card
-/// is drawn through here, so every kind that can run spins the same way.
-/// The spinner is the one thing that shows a card running, and it says so
-/// to a screen reader.
+/// working spinner in the icon's place. Both are drawn at one size, the
+/// icon size scaled with the UI font, so the words beside the mark stay put
+/// when the call finishes, at any font size. Every kind of card is drawn
+/// through here, so every kind that can run spins the same way. The
+/// spinner is the one thing that shows a card running, and it says so to a
+/// screen reader.
 fn mark(ctx: Ctx<'_>, this: &Row, card: &Card, standing: Standing) -> El {
+    let mark_size = ctx.kit.text_size(size::ICON_SM);
     if standing == Standing::Running {
-        return ui::working_spinner_in(ctx.theme, ctx.kit)
+        return ui::working_spinner_sized(ctx.theme, ctx.kit, mark_size)
             .role("status")
             .label(copy::RUNNING)
             .key(keys::card_working(&this.id));
     }
-    icon(glyph(card.glyph), size::ICON_SM)
+    icon(glyph(card.glyph), mark_size)
         .color(ctx.theme.text.label.into())
         .a11y_hidden()
         .key(keys::card_glyph(&this.id))
