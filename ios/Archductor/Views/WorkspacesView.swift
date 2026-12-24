@@ -181,7 +181,7 @@ struct WorkspaceRow: View {
                     Spacer(minLength: 6)
                     Text(RelativeTime.format(epochSecondsString: workspace.updatedAt))
                         .font(Typeface.micro)
-                        .foregroundStyle(palette.textFaint)
+                        .foregroundStyle(palette.textQuiet)
                 }
                 HStack(spacing: 10) {
                     Text(workspace.branch)

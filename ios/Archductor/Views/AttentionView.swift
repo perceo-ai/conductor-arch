@@ -102,7 +102,7 @@ struct AttentionView: View {
                     if let date = queue.generatedDate {
                         Text("As of \(Self.asOf(date))")
                             .font(Typeface.micro)
-                            .foregroundStyle(palette.textFaint)
+                            .foregroundStyle(palette.textQuiet)
                             .frame(maxWidth: .infinity)
                     }
                 }

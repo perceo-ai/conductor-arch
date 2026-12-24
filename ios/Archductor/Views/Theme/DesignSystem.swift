@@ -1,112 +1,131 @@
 import ArchcarKit
 import SwiftUI
 
-/// The desktop's design tokens, named.
+/// The desktop's theme roles under the names the phone's views use.
 ///
-/// `Palette` is a string-keyed bag because it is generated from CSS. Views
-/// should not carry `"--lc-surface-raised"` around, and a typo in one should
-/// not silently render clear, so every token the phone uses is resolved here
-/// once with a deliberate fallback.
+/// `Palette` is generated from the desktop's theme tokens (`make ios-theme`),
+/// so a surface here is the same colour as the same surface there. Views name
+/// a role and never carry a colour value.
 extension Palette {
-    private func color(_ name: String, fallback: Color) -> Color {
-        color(name).map(Color.init(components:)) ?? fallback
-    }
-
     // Surfaces, back to front. In dark each step is lighter than the last; in
     // light the page is grey and what sits on it is white. Views name the role,
     // so neither theme needs a special case.
 
     /// The window behind everything: list screens, forms, settings.
-    var bg: Color { color("--el-0", fallback: .black) }
+    var bg: Color { Color(components: surfaceWindow) }
+    /// Sidebar, docked panels, tab bars.
+    var chrome: Color { Color(components: surfacePanel) }
     /// The desktop's main content surface: a conversation, or a group of rows.
-    var content: Color { color("--el-2", fallback: .black) }
+    var content: Color { Color(components: surfaceContent) }
     /// A control resting on content.
-    var raised: Color { color("--el-3", fallback: .gray) }
+    var raised: Color { Color(components: surfaceRaised) }
     /// Floating above content, like the composer.
-    var popover: Color { color("--el-4", fallback: .gray) }
+    var popover: Color { Color(components: surfaceOverlay) }
 
     /// For a view that paints its own surface when the one behind should show.
     var clear: Color { .clear }
 
     /// Pressed or selected. Translucent, so it works on every surface.
-    var selected: Color { color("--overlay-selected", fallback: .gray.opacity(0.2)) }
+    var selected: Color { Color(components: overlaySelected) }
+    /// The dimmer behind something modal.
+    var scrim: Color { Color(components: overlayScrim) }
 
-    var textStrong: Color { color("--fg-heading", fallback: .primary) }
-    var text: Color { color("--fg-body", fallback: .primary) }
-    var textMuted: Color { color("--fg-label", fallback: .secondary) }
+    var textStrong: Color { Color(components: textHeading) }
+    var text: Color { Color(components: textBody) }
+    var textMuted: Color { Color(components: textLabel) }
     /// Below reading contrast on purpose: chevrons, timestamps, disabled glyphs.
-    var textFaint: Color { color("--fg-faint", fallback: .secondary) }
+    var textQuiet: Color { Color(components: textFaint) }
 
-    var accent: Color { color("--lc-accent", fallback: .orange) }
-    var accentOn: Color { color("--lc-accent-fg", fallback: .white) }
+    var accent: Color { Color(components: accentFill) }
+    var accentOn: Color { Color(components: accentOnFill) }
 
-    var border: Color { color("--edge-hairline", fallback: .gray.opacity(0.2)) }
-    var borderStrong: Color { color("--edge-hairline-strong", fallback: .gray.opacity(0.3)) }
+    var border: Color { Color(components: borderHairline) }
+    var borderHeavy: Color { Color(components: borderStrong) }
 
-    var success: Color { color("--status-success", fallback: .green) }
-    var warning: Color { color("--status-warning", fallback: .yellow) }
-    var danger: Color { color("--status-error", fallback: .red) }
+    var success: Color { Color(components: statusSuccess) }
+    var warning: Color { Color(components: statusWarning) }
+    var danger: Color { Color(components: statusError) }
 
     /// The four tint pairs the desktop uses for chips and inline status.
     func tint(_ kind: TintKind) -> (fill: Color, ink: Color) {
-        switch kind {
-        case .positive: (color("--tint-pos", fallback: .green.opacity(0.14)), color("--tint-pos-fg", fallback: .green))
-        case .negative: (color("--tint-neg", fallback: .red.opacity(0.14)), color("--tint-neg-fg", fallback: .red))
-        case .warning: (color("--tint-warn", fallback: .yellow.opacity(0.14)), color("--tint-warn-fg", fallback: .yellow))
-        case .info: (color("--tint-info", fallback: .white.opacity(0.07)), color("--tint-info-fg", fallback: .secondary))
+        let pair: (ColorComponents, ColorComponents) = switch kind {
+        case .positive: (tintPositiveBackground, tintPositiveForeground)
+        case .negative: (tintNegativeBackground, tintNegativeForeground)
+        case .warning: (tintWarningBackground, tintWarningForeground)
+        case .info: (tintInfoBackground, tintInfoForeground)
         }
+        return (Color(components: pair.0), Color(components: pair.1))
     }
 
-    var codeSurface: Color { color("--code-surface", fallback: .black) }
-    var codeText: Color { color("--code-fg", fallback: .primary) }
-    var diffAdd: Color { color("--diff-add-accent", fallback: .green) }
-    var diffDelete: Color { color("--diff-del-accent", fallback: .red) }
-    var diffAddBackground: Color { color("--diff-add-bg", fallback: .green.opacity(0.1)) }
-    var diffDeleteBackground: Color { color("--diff-del-bg", fallback: .red.opacity(0.1)) }
+    var codeSurface: Color { Color(components: surfaceCode) }
+    var codeText: Color { Color(components: codeForeground) }
+    var diffAdd: Color { Color(components: diffAddedAccent) }
+    var diffDelete: Color { Color(components: diffRemovedAccent) }
+    var diffAddBackground: Color { Color(components: diffAddedBackground) }
+    var diffDeleteBackground: Color { Color(components: diffRemovedBackground) }
 }
 
 enum TintKind { case positive, negative, warning, info }
 
-/// Radii off the desktop's `--r-*` scale, plus the phone's own insets.
+/// Radii and insets off the desktop's scales.
 enum Metrics {
-    static let radiusSmall = token("--r-sm", fallback: 6)
-    static let radiusMedium = token("--r-md", fallback: 8)
-    static let radiusLarge = token("--r-lg", fallback: 12)
+    static let radiusSmall = CGFloat(Theme.Radius.sm)
+    static let radiusMedium = CGFloat(Theme.Radius.md)
+    static let radiusLarge = CGFloat(Theme.Radius.lg)
 
-    static let pageInset: CGFloat = 16
-    static let rowInset: CGFloat = 14
-    static let rowPadding: CGFloat = 12
-    static let sectionSpacing: CGFloat = 26
-    static let hairline: CGFloat = 1
+    static let pageInset = CGFloat(Theme.Space.xl)
+    static let rowInset = CGFloat(Theme.Space.lg)
+    static let rowPadding = CGFloat(Theme.Space.lg)
+    static let sectionSpacing = CGFloat(Theme.Space.page)
+    static let hairline = CGFloat(Theme.Size.border)
 
     /// The composer at rest is a pill. Its radius is half this height rather
-    /// than `--r-pill`, so it keeps the same corner as it grows line by line.
+    /// than the pill radius, so it keeps the same corner as it grows line by
+    /// line.
     static let composerHeight: CGFloat = 48
     static let composerRadius = composerHeight / 2
     static let composerButton: CGFloat = 34
-
-    private static func token(_ name: String, fallback: CGFloat) -> CGFloat {
-        guard let raw = Theme.dark.raw(name), raw.hasSuffix("px"),
-              let value = Double(raw.dropLast(2)) else { return fallback }
-        return CGFloat(value)
-    }
 }
 
-/// The type scale, built on the system text styles so it follows Dynamic Type.
+/// The desktop's type scale, drawn at the phone's font size.
 ///
-/// The desktop's 13px base is uncomfortable at arm's length, so the steps are a
-/// phone's; what carries over is the restraint: weight only for names and
-/// titles, monospace only for things that are code.
+/// The desktop writes every style at a 13 point base and scales them all by
+/// its "UI font size" setting. The phone is that setting at 15: a 13 point
+/// body is uncomfortable at arm's length. Code keeps the desktop's default.
+/// Sizes then follow Dynamic Type.
 enum Typeface {
-    static let title = Font.headline
-    static let body = Font.callout
-    static let bodyStrong = Font.callout.weight(.medium)
-    static let secondary = Font.footnote
-    static let secondaryStrong = Font.footnote.weight(.semibold)
-    static let micro = Font.caption
-    static let mono = Font.system(.footnote, design: .monospaced)
-    static let monoSmall = Font.system(.caption, design: .monospaced)
-    static let code = Font.system(.footnote, design: .monospaced)
+    /// The desktop's "UI font size" setting, as the phone sets it.
+    private static let uiSize = 15.0
+
+    static var display: Font { font(Theme.TypeScale.display) }
+    static var title: Font { font(Theme.TypeScale.heading) }
+    static var body: Font { font(Theme.TypeScale.body) }
+    static var bodyStrong: Font { font(Theme.TypeScale.bodyStrong) }
+    static var secondary: Font { font(Theme.TypeScale.small) }
+    static var secondaryStrong: Font { font(Theme.TypeScale.smallStrong) }
+    static var micro: Font { font(Theme.TypeScale.caption) }
+    static var mono: Font { font(Theme.TypeScale.code) }
+    static var monoSmall: Font { font(Theme.TypeScale.codeSmall) }
+    static var code: Font { font(Theme.TypeScale.code) }
+
+    /// A style at the phone's size, in points, before Dynamic Type.
+    static func size(_ style: TextStyleToken) -> CGFloat {
+        let factor = style.family == .sans ? uiSize / Theme.TypeScale.baseSize : 1
+        return CGFloat(style.size * factor)
+    }
+
+    static func font(_ style: TextStyleToken) -> Font {
+        let weight: Font.Weight = switch style.weight {
+        case ..<450: .regular
+        case ..<550: .medium
+        case ..<650: .semibold
+        default: .bold
+        }
+        return Font.system(
+            size: UIFontMetrics.default.scaledValue(for: size(style)),
+            weight: weight,
+            design: style.family == .sans ? .default : .monospaced)
+    }
 }
 
 // MARK: - Surfaces
@@ -379,12 +398,13 @@ struct SegmentedControl<Value: Hashable>: View {
 
 /// The status dot from the workspace rows, at the desktop's 8px.
 struct StatusDot: View {
+    @Environment(\.palette) private var palette
     let status: WorkspaceStatusKind
     var size: CGFloat = 8
 
     var body: some View {
         Circle()
-            .fill(status.swiftUIColor)
+            .fill(Color(components: status.color(in: palette)))
             .frame(width: size, height: size)
             .accessibilityLabel(status.label)
     }
@@ -405,7 +425,7 @@ struct SectionHeading: View {
             if let trailing {
                 Text(trailing)
                     .font(Typeface.micro)
-                    .foregroundStyle(palette.textFaint)
+                    .foregroundStyle(palette.textQuiet)
             }
         }
         .padding(.horizontal, Metrics.rowInset)
@@ -451,7 +471,7 @@ struct EmptyStateView: View {
         VStack(spacing: 10) {
             Image(systemName: systemImage)
                 .font(.system(size: 30, weight: .light))
-                .foregroundStyle(palette.textFaint)
+                .foregroundStyle(palette.textQuiet)
                 .padding(.bottom, 4)
             Text(title)
                 .font(Typeface.title)

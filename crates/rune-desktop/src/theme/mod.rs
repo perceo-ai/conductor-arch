@@ -240,4 +240,6 @@ impl Default for Theme {
 }
 
 #[cfg(test)]
+mod ios_export;
+#[cfg(test)]
 mod tests;

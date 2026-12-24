@@ -203,7 +203,7 @@ struct ChatsTabRow: View {
                 Spacer(minLength: 6)
                 Text(RelativeTime.format(epochSecondsString: row.thread.updatedAt))
                     .font(Typeface.micro)
-                    .foregroundStyle(palette.textFaint)
+                    .foregroundStyle(palette.textQuiet)
             }
             HStack(spacing: 8) {
                 Text("\(row.workspace.name) · \(row.thread.provider.capitalized)")
@@ -241,7 +241,7 @@ struct ArchductorRow: View {
                 Spacer(minLength: 6)
                 Text(RelativeTime.format(epochSecondsString: archductor.updatedAt))
                     .font(Typeface.micro)
-                    .foregroundStyle(palette.textFaint)
+                    .foregroundStyle(palette.textQuiet)
             }
             HStack(spacing: 8) {
                 Text("\(ArchductorAgents.label(archductor.provider)) · \(archductor.watchSummary)")

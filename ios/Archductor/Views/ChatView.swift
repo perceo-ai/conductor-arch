@@ -237,7 +237,7 @@ struct ChatView: View {
                     Spacer(minLength: 6)
                     Image(systemName: "chevron.right")
                         .font(Typeface.micro.weight(.semibold))
-                        .foregroundStyle(palette.textFaint)
+                        .foregroundStyle(palette.textQuiet)
                 }
                 .padding(Metrics.rowInset)
                 .background(palette.tint(.warning).fill)
@@ -316,7 +316,7 @@ struct ChatView: View {
                 composerButton
             }
             .frame(minHeight: Metrics.composerHeight)
-            .panel(fill: \.popover, radius: Metrics.composerRadius, border: \.borderStrong)
+            .panel(fill: \.popover, radius: Metrics.composerRadius, border: \.borderHeavy)
             .shadow(color: .black.opacity(0.10), radius: 12, y: 4)
         }
     }
@@ -457,7 +457,7 @@ struct ActivityRow: View {
         return HStack(spacing: 8) {
             Image(systemName: item.symbolName)
                 .font(Typeface.micro)
-                .foregroundStyle(failed ? palette.danger : palette.textFaint)
+                .foregroundStyle(failed ? palette.danger : palette.textQuiet)
                 .frame(width: 18)
             Text(isReasoning ? "Thought" : split.verb)
                 .font(Typeface.secondary.weight(.medium))
@@ -474,7 +474,7 @@ struct ActivityRow: View {
             }
             Image(systemName: "chevron.right")
                 .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(palette.textFaint)
+                .foregroundStyle(palette.textQuiet)
                 .rotationEffect(.degrees(expanded ? 90 : 0))
             Spacer(minLength: 0)
         }

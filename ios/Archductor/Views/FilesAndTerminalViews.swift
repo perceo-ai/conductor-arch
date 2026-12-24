@@ -65,7 +65,7 @@ struct FilesPanel: View {
         HStack(spacing: Self.iconSpacing) {
             Image(systemName: systemImage)
                 .font(Typeface.secondary)
-                .foregroundStyle(isDirectory ? palette.textMuted : palette.textFaint)
+                .foregroundStyle(isDirectory ? palette.textMuted : palette.textQuiet)
                 .frame(width: Self.iconWidth)
             Text(name)
                 .font(Typeface.mono)
@@ -76,7 +76,7 @@ struct FilesPanel: View {
             if isDirectory {
                 Image(systemName: "chevron.right")
                     .font(Typeface.micro.weight(.semibold))
-                    .foregroundStyle(palette.textFaint)
+                    .foregroundStyle(palette.textQuiet)
             }
         }
         .padding(.horizontal, Metrics.rowInset)

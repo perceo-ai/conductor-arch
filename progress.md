@@ -1,5 +1,24 @@
 # Progress
 
+## iOS Theme From The Rune Tokens (2026-12-23)
+
+- First step of redesigning the iOS app to work like the Rune desktop app.
+  `ios/ArchcarKit/.../Theme/Theme.swift` is now written from the Rune theme
+  tokens (`crates/rune-desktop/src/theme`): colours by role for dark and
+  light, the spacing, radius and size scales, the three densities and the
+  type scale. It used to be read out of the Electron CSS bundle with a
+  headless browser, which is archived.
+- `make ios-theme` rewrites the file. The test that writes it
+  (`theme::ios_export`) fails in the Rune lane when the file is stale, so a
+  token changed for the desktop cannot leave the phone behind.
+- On the phone: workspace status dots follow the theme and the mode (they
+  were fixed hex values), secondary text is the desktop's lifted grey, and
+  text is the desktop's type scale at a UI font size of 15, following
+  Dynamic Type.
+- Not done: the phone always draws the Champagne accent; it does not read
+  the accent or colours saved in the desktop's Appearance settings. The
+  layout is still the tab-based one; the sidebar shell is next.
+
 ## Rune Saved Layouts Managed Without Choosing Them (2026-12-23)
 
 - Owner: "no way to manage saved layouts". The Rune layout menu already had

@@ -43,7 +43,7 @@ struct MarkdownText: View {
                 .foregroundStyle(palette.textMuted)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(palette.borderStrong).frame(width: 3)
+                    Capsule().fill(palette.borderHeavy).frame(width: 3)
                 }
         case .code(let language, let text):
             CodeBlock(language: language, text: text)

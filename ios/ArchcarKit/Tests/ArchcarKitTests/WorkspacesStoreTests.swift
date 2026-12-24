@@ -47,14 +47,15 @@ private func summary(
     #expect(WorkspaceStatusKind.kind(for: try summary()) == .idle)
 }
 
-@Test func statusColoursMatchTheDesktopTable() {
-    // Same hex values as desktop/src/lib/workspaceStatus.ts STATUS_COLOR.
-    #expect(WorkspaceStatusKind.blocked.colorHex == "#d97706")
-    #expect(WorkspaceStatusKind.running.colorHex == "#3fb27f")
-    #expect(WorkspaceStatusKind.review.colorHex == "#5b8def")
-    #expect(WorkspaceStatusKind.changes.colorHex == "#c39b50")
-    #expect(WorkspaceStatusKind.idle.colorHex == "#6a6a6a")
-    #expect(WorkspaceStatusKind.archived.colorHex == "#4a4a4a")
+@Test func statusColoursAreTheThemesWorkspaceRoles() {
+    for palette in [Theme.dark, Theme.light] {
+        #expect(WorkspaceStatusKind.blocked.color(in: palette) == palette.workspaceBlocked)
+        #expect(WorkspaceStatusKind.running.color(in: palette) == palette.workspaceRunning)
+        #expect(WorkspaceStatusKind.review.color(in: palette) == palette.workspaceReview)
+        #expect(WorkspaceStatusKind.changes.color(in: palette) == palette.workspaceChanges)
+        #expect(WorkspaceStatusKind.idle.color(in: palette) == palette.workspaceIdle)
+        #expect(WorkspaceStatusKind.archived.color(in: palette) == palette.workspaceArchived)
+    }
     #expect(WorkspaceStatusKind.review.label == "In review")
 }
 

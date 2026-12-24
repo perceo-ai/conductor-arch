@@ -251,7 +251,7 @@ struct ChatThreadRow: View {
                 Spacer(minLength: 6)
                 Text(RelativeTime.format(epochSecondsString: thread.updatedAt))
                     .font(Typeface.micro)
-                    .foregroundStyle(palette.textFaint)
+                    .foregroundStyle(palette.textQuiet)
             }
             // A model's label already names its provider.
             Text(thread.model.map(AgentModels.label) ?? thread.provider.capitalized)

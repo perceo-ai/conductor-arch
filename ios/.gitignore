@@ -7,4 +7,3 @@ DerivedData/
 # build artifacts into `git status`, which is what the workspace's own change
 # list, the review panels, and the phone all read.
 build/
-tools/node_modules/
