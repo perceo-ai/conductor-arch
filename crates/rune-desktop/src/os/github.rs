@@ -251,12 +251,27 @@ pub fn fetch_avatar(host: &Host, url: &str) -> Option<Vec<u8>> {
 }
 
 /// The account in a GitHub remote: `git@github.com:owner/name.git`,
-/// `https://github.com/owner/name`, `ssh://git@github.com/owner/name`.
+/// `https://github.com/owner/name`, `ssh://git@github.com/owner/name`,
+/// `ssh://git@github.com:22/owner/name`.
 fn github_owner(remote_url: &str) -> Option<&str> {
     const HOST: &str = "github.com";
     let at = remote_url.to_ascii_lowercase().find(HOST)?;
     let after = remote_url.get(at + HOST.len()..)?;
-    let path = after.strip_prefix([':', '/'])?.trim_start_matches('/');
+    let path = match after.strip_prefix(':') {
+        // In a URL (`ssh://`), digits and a slash after the colon are a
+        // port. The scp-like `host:owner/name` has no port, so there the
+        // digits are the owner.
+        Some(rest) if remote_url.contains("://") => {
+            let port = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+            match port.strip_prefix('/') {
+                Some(path) if port.len() < rest.len() => path,
+                _ => rest,
+            }
+        }
+        Some(rest) => rest,
+        None => after.strip_prefix('/')?,
+    }
+    .trim_start_matches('/');
     let (owner, name) = path.split_once('/')?;
     (!owner.is_empty() && !name.is_empty()).then_some(owner)
 }
@@ -378,6 +393,20 @@ mod tests {
         );
         assert_eq!(github_owner("https://gitlab.com/ada/tokyo"), None);
         assert_eq!(github_owner("https://github.com/ada"), None);
+        // A port in an `ssh://` address is not the account.
+        assert_eq!(
+            github_owner("ssh://git@github.com:22/perceo-ai/conductor-arch.git"),
+            Some("perceo-ai")
+        );
+        assert_eq!(
+            github_owner("https://github.com:443/ada/tokyo"),
+            Some("ada")
+        );
+        // scp-like remotes have no port: digits after the colon are an owner.
+        assert_eq!(
+            github_owner("git@github.com:1234/some-repo.git"),
+            Some("1234")
+        );
     }
 
     #[test]

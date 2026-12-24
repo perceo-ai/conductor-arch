@@ -336,6 +336,20 @@
   team's bundle. The spike's script and example app are gone; the real app
   and `scripts/rune-update-proof.sh` replaced them (see the WP-29 entry).
 
+## Achievements Survive Deletes (2026-12-23)
+
+- Every achievement metric was a live count over rows a workspace delete
+  removes, so deleting a workspace lowered the owner's achievements. Deletes
+  now add what the doomed rows contributed to `achievement_retired_totals`
+  (counts add up, best-session metrics keep the highest) and
+  `achievement_retired_values` (models and providers seen), in the same
+  transaction; a metric reads live rows plus that tally. Covered: workspace
+  delete, repository removal, checkpoint delete, summary delete and task
+  delete (its summaries). `workspaces_active` stays a live count on purpose.
+- The tables start empty. Rows deleted before this shipped are not recovered.
+- A workspace delete now runs each metric query twice (before and after), about
+  the cost of opening the achievements page twice.
+
 ## Attention And Achievements Load Time (2026-12-22)
 
 - `list_attention` re-read and re-parsed every listed session's full

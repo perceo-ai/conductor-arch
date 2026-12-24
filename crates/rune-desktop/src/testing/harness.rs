@@ -515,6 +515,13 @@ impl Harness {
     #[must_use]
     pub fn blank(&mut self, rects: &[[f32; 4]]) -> Vec<bool> {
         self.settle();
+        self.blank_now(rects)
+    }
+
+    /// [`Self::blank`] of the frame as it stands, with nothing settled
+    /// first: for what a person sees in the one frame after an input.
+    #[must_use]
+    pub fn blank_now(&mut self, rects: &[[f32; 4]]) -> Vec<bool> {
         let (pixels, (width, height)) = snapshot::paint(&mut self.runtime);
         let scale = self.runtime.env().scale;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

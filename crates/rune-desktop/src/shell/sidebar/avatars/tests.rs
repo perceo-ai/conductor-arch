@@ -1,11 +1,15 @@
 //! Repository pictures, through the harness: a scripted host serves them.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use archductor_core::archcar::protocol::ArchcarEvent;
 
 use crate::os::host::HostCall;
 use crate::testing::{Harness, fixtures};
 
 const ADDRESS: &str = "https://github.com/perceo-ai.png?size=64";
+/// Counts the pictures [`png`] has drawn, so each gets a file of its own.
+static MADE: AtomicUsize = AtomicUsize::new(0);
 
 /// A small picture as PNG bytes.
 fn png() -> Vec<u8> {
@@ -13,7 +17,12 @@ fn png() -> Vec<u8> {
     let pixels: Vec<u8> = (0..width * height)
         .flat_map(|_| [200, 120, 40, 255])
         .collect();
-    let path = std::env::temp_dir().join(format!("archductor-avatar-{}.png", std::process::id()));
+    // A file for each call: tests drawing pictures run side by side.
+    let path = std::env::temp_dir().join(format!(
+        "archductor-avatar-{}-{}.png",
+        std::process::id(),
+        MADE.fetch_add(1, Ordering::Relaxed)
+    ));
     rune::render::write_png(&path, width, height, &pixels).expect("a png");
     let bytes = std::fs::read(&path).expect("the png back");
     let _ = std::fs::remove_file(&path);
@@ -154,4 +163,95 @@ fn a_repository_off_github_is_never_fetched() {
             .rect_in("repository-conductor-heading", "avatar-monogram")
             .is_some()
     );
+}
+
+/// Give `name` a remote and read the inventory again.
+fn give_a_remote_to(harness: &mut Harness, name: &str, remote: &str) {
+    let (name, remote) = (name.to_owned(), remote.to_owned());
+    harness.daemon.update_inventory(move |inventory| {
+        let repository = inventory
+            .repositories
+            .iter_mut()
+            .find(|repository| repository.name == name)
+            .expect("the repository");
+        repository.remote_url = Some(remote);
+    });
+    harness.emit(repositories_changed());
+}
+
+#[test]
+fn an_owners_picture_is_downloaded_once_across_inventory_reads() {
+    let mut harness = Harness::new();
+    harness.state().os.host.serve(ADDRESS, &png());
+    give_a_remote(&mut harness, "git@github.com:perceo-ai/conductor.git");
+    wait_for_pictures(&mut harness);
+    assert_eq!(downloads(&harness), [ADDRESS]);
+
+    // A later read brings a second repository of the same owner.
+    give_a_remote_to(
+        &mut harness,
+        "storefront",
+        "git@github.com:perceo-ai/storefront.git",
+    );
+    wait_for_pictures(&mut harness);
+
+    assert_eq!(
+        downloads(&harness),
+        [ADDRESS],
+        "the owner's picture was downloaded again"
+    );
+    let heading = "repository-storefront-heading";
+    assert!(harness.rect_in(heading, "avatar-picture").is_some());
+    assert!(harness.rect_in(heading, "avatar-monogram").is_none());
+}
+
+#[test]
+fn a_repository_that_shows_up_later_uses_the_picture_already_here() {
+    let mut harness = Harness::new();
+    harness.state().os.host.serve(ADDRESS, &png());
+    give_a_remote(&mut harness, "git@github.com:perceo-ai/conductor.git");
+    wait_for_pictures(&mut harness);
+    // Nothing usable can be fetched from now on: asked again, the address
+    // gives what is not a picture, and the heading would keep its letter.
+    harness.state().os.host.serve(ADDRESS, b"not a picture");
+
+    give_a_remote_to(
+        &mut harness,
+        "storefront",
+        "https://github.com/perceo-ai/storefront",
+    );
+    wait_for_pictures(&mut harness);
+
+    assert_eq!(downloads(&harness).len(), 1, "nothing more was asked for");
+    let heading = "repository-storefront-heading";
+    assert!(
+        harness.rect_in(heading, "avatar-picture").is_some(),
+        "the picture already here is not shown"
+    );
+    assert!(harness.rect_in(heading, "avatar-monogram").is_none());
+}
+
+#[test]
+fn repositories_of_one_owner_found_in_one_read_share_one_download() {
+    let mut harness = Harness::new();
+    harness.state().os.host.serve(ADDRESS, &png());
+    harness.daemon.update_inventory(|inventory| {
+        for repository in &mut inventory.repositories {
+            repository.remote_url =
+                Some(format!("git@github.com:perceo-ai/{}.git", repository.name));
+        }
+    });
+    harness.emit(repositories_changed());
+    wait_for_pictures(&mut harness);
+
+    assert_eq!(downloads(&harness), [ADDRESS]);
+    for heading in [
+        "repository-conductor-heading",
+        "repository-storefront-heading",
+    ] {
+        assert!(
+            harness.rect_in(heading, "avatar-picture").is_some(),
+            "{heading} has no picture"
+        );
+    }
 }
