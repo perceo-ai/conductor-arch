@@ -10,7 +10,7 @@ use rune_kit::AnsiLog;
 use super::input::InputQueue;
 use super::limits::MAX_TERMINALS;
 use super::screen::Screen;
-use super::scripts::{Pending, RunScript, ScriptKind};
+use super::scripts::{Pending, RunScript, Runnable, ScriptKind};
 use super::seams::Notice;
 
 /// Names one terminal tab for as long as the tab exists. Never shown.
@@ -181,11 +181,16 @@ impl Dock {
 
     /// Whether the repository's settings give this script. A console with
     /// one runs it; a console without one offers the prompt to write it.
+    /// A run script only counts when it can run from this machine: a
+    /// repository whose run scripts are all cloud-only has none here.
     #[must_use]
-    pub const fn has_script(&self, kind: ScriptKind) -> bool {
+    pub fn has_script(&self, kind: ScriptKind) -> bool {
         match kind {
             ScriptKind::Setup => self.setup_configured,
-            ScriptKind::Run => !self.scripts.is_empty(),
+            ScriptKind::Run => self
+                .scripts
+                .iter()
+                .any(|script| !matches!(script.runnable, Runnable::NotHere(_))),
         }
     }
 
@@ -352,6 +357,38 @@ impl State {
 mod tests {
     use super::{Attached, Dock, Phase, Tab};
     use crate::screens::workspace::terminal::limits::MAX_TERMINALS;
+    use crate::screens::workspace::terminal::scripts::{
+        Availability, RunScript, Runnable, ScriptKind,
+    };
+
+    fn script(id: &str, runnable: Runnable) -> RunScript {
+        RunScript {
+            id: id.to_owned(),
+            availability: Availability::CloudOnly,
+            runnable,
+        }
+    }
+
+    #[test]
+    fn has_script_run_needs_a_script_that_can_run_here() {
+        let mut dock = Dock::default();
+        assert!(!dock.has_script(ScriptKind::Run), "no scripts at all");
+
+        dock.scripts = vec![script("cloud", Runnable::NotHere(None))];
+        assert!(
+            !dock.has_script(ScriptKind::Run),
+            "a cloud-only script is not one this machine can run"
+        );
+
+        dock.scripts.push(script("local", Runnable::Here));
+        assert!(dock.has_script(ScriptKind::Run), "one of them runs here");
+
+        dock.scripts = vec![
+            script("cloud", Runnable::NotHere(Some("cloud only".to_owned()))),
+            script("main", Runnable::Default),
+        ];
+        assert!(dock.has_script(ScriptKind::Run), "the default runs here");
+    }
 
     #[test]
     fn terminals_take_the_lowest_free_number_and_stay_in_order() {
