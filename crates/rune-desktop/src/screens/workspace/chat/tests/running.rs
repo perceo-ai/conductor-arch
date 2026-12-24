@@ -2,14 +2,15 @@
 //! §1.4 "Row types"). An interrupted turn leaves its cards marked running,
 //! so the mark follows the agent, not the row.
 
-use archductor_core::archcar::protocol::ArchcarProjectionItem;
+use archductor_core::archcar::protocol::{ArchcarProjectionItem, ArchcarRequest, ArchcarResponse};
 use archductor_core::session_state::AgentSessionState;
 
 use super::{THREAD, keys, open};
 use crate::strings::chat as copy;
+use crate::state::Route;
 use crate::testing::chat::{FakeChat, item};
 use crate::testing::{Harness, fixtures};
-use crate::theme::size;
+use crate::theme::{size, typography};
 
 /// A card the daemon still marks as running.
 fn running(chat: &FakeChat, class: &str, title: &str) -> String {
@@ -108,4 +109,70 @@ fn a_running_tool_call_spins_its_own_icon_and_shows_nothing_else() {
         assert_eq!(harness.has(&keys::card_working(id)), background, "{class}");
         assert_eq!(harness.has(&keys::card_glyph(id)), !background, "{class}");
     }
+}
+
+
+/// A UI font size away from the default, so text, and what is sized with it,
+/// is scaled.
+const LARGE_TEXT: f32 = 24.0;
+
+/// Where the card's verb starts: the first words after its mark.
+fn words_x(harness: &Harness, id: &str) -> f32 {
+    let tree = harness.tree();
+    let row = tree.find(&keys::row(id)).expect("the row");
+    row.walk()
+        .find(|node| node.role == "label" && node.name.as_deref() == Some("Ran"))
+        .unwrap_or_else(|| panic!("{id} has no verb"))
+        .bounds[0]
+}
+
+#[test]
+fn a_running_tool_calls_mark_is_its_icons_size_at_any_text_size() {
+    let chat = FakeChat::new(fixtures::FIRST_WORKSPACE, THREAD);
+    chat.user("Build it.");
+    let done = format!("item-{}", chat.len() + 1);
+    chat.push_item(ArchcarProjectionItem {
+        title: "cargo fmt".to_owned(),
+        status: "complete".to_owned(),
+        ..item(&done, "command_card", "")
+    });
+    let build = running(&chat, "command_card", "cargo build");
+    chat.set_session(Some((AgentSessionState::Running, false)));
+    // `FakeChat::daemon` makes a new daemon on each call, so this one is
+    // handed to the harness itself rather than through `open`.
+    let daemon = chat.daemon();
+    daemon.respond(|request| match request {
+        ArchcarRequest::GetSettingsSource { .. } => Some(ArchcarResponse::SettingsSource {
+            scope: "app-shared".to_owned(),
+            layer: "global".to_owned(),
+            toml: format!("[customization.view]\nui_font_size = {LARGE_TEXT}\n"),
+        }),
+        _ => None,
+    });
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    let mut harness = Harness::builder()
+        .daemon(daemon)
+        .route(Route::Workspace { name })
+        .start();
+    assert!((typography::active().ui_size - LARGE_TEXT).abs() < f32::EPSILON);
+
+    // Both marks are the icon size scaled with the text, not the icon size.
+    let scaled = size::ICON_SM * LARGE_TEXT / typography::BASE_SIZE;
+    let [_, _, icon_width, icon_height] = harness.rect(&keys::card_glyph(&done)).unwrap();
+    let [_, _, width, height] = harness.rect(&keys::card_working(&build)).unwrap();
+    assert!((width - icon_width).abs() < 0.5, "{width} {icon_width}");
+    assert!((height - icon_height).abs() < 0.5, "{height} {icon_height}");
+    assert!((width - scaled).abs() < 0.5, "{width} {scaled}");
+    let running_x = words_x(&harness, &build);
+    assert!((running_x - words_x(&harness, &done)).abs() < 0.5);
+
+    // The call finishes: its icon takes the spinner's place and its words
+    // stay where they were.
+    chat.set_session(Some((AgentSessionState::WaitingForInput, true)));
+    harness.emit(chat.updated());
+    harness.advance(0.5);
+    let [_, _, width, height] = harness.rect(&keys::card_glyph(&build)).unwrap();
+    assert!((width - scaled).abs() < 0.5 && (height - scaled).abs() < 0.5, "{width} {height}");
+    let finished_x = words_x(&harness, &build);
+    assert!((finished_x - running_x).abs() < 0.5, "{running_x} -> {finished_x}");
 }

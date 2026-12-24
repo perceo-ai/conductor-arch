@@ -123,6 +123,12 @@ pub const COMMANDS: &[Command] = &[
     row!(ToggleRightPanel, View, TOGGLE_RIGHT_PANEL, "mod+alt+b"),
     row!(ToggleTerminal, View, TOGGLE_TERMINAL, "mod+j"),
     row!(EditLayout, View, EDIT_LAYOUT, "mod+shift+l"),
+    // The layout menu's own items, for the layout on show. Deleting asks
+    // first in its own dialog, as it does from the menu.
+    row!(SaveLayoutAsNew, View, SAVE_LAYOUT_AS_NEW, ""),
+    row!(RenameLayout, View, RENAME_LAYOUT, ""),
+    row!(DeleteLayout, View, DELETE_LAYOUT, ""),
+    row!(SetDefaultLayout, View, SET_DEFAULT_LAYOUT, ""),
     row!(NextPanel, View, NEXT_PANEL, "mod+shift+], mod+alt+right"),
     row!(
         PreviousPanel,
