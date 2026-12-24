@@ -91,7 +91,8 @@ pub(super) fn show(app: &mut AppState, workspace: WorkspaceId, chat: ChatId) {
     chats::select(app, workspace, chat);
     let tabs = &mut app.screens.workspace.chat_tabs;
     tabs.file_behind.insert(workspace);
-    tabs.reveal = Some(model::tab_key(chat));
+    // The whole shell, so the tab's close button comes into view with it.
+    tabs.reveal = Some(model::shell_key(chat));
 }
 
 /// Add a chat the daemon just made to its workspace's list, and show it.

@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use crate::domain::{Activity, GitState, Lifecycle, WorkspaceFacts, WorkspaceId, fuzzy, text};
-use crate::state::inventory::{Inventory, Load};
+use crate::domain::{Activity, GitState, Lifecycle, WorkspaceFacts, WorkspaceId, text};
+use crate::state::inventory::{Inventory, List, Load};
 use crate::state::nav::Route;
 
 /// What an Archductor's watch badge says.
@@ -61,8 +61,6 @@ pub enum Empty {
     Loading,
     /// The daemon has none.
     None,
-    /// There are some, but the filter hides them all.
-    Filtered,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,23 +79,29 @@ pub struct SidebarModel {
 pub struct SidebarInput<'a> {
     pub inventory: &'a Inventory,
     pub route: &'a Route,
-    pub filter: &'a str,
     pub pinned: &'a BTreeSet<WorkspaceId>,
 }
 
 impl SidebarModel {
     #[must_use]
     pub fn build(input: SidebarInput<'_>) -> Self {
-        let filter = input.filter.trim();
-        let archductors = archductor_rows(input, filter);
-        let groups = repository_groups(input, filter);
-        let loading = *input.inventory.load() == Load::Pending;
+        let archductors = archductor_rows(input);
+        let groups = repository_groups(input);
+        // Each section waits for its own lists, not for the others: one
+        // that has answered with nothing has nothing, whatever is still
+        // out. A list that failed before it ever arrived is not loading
+        // either, once every other list has answered.
+        let pending = *input.inventory.load() == Load::Pending;
+        let loading =
+            |lists: &[List]| pending && lists.iter().any(|list| !input.inventory.has(*list));
+        let archductors_loading = loading(&[List::Archductors]);
+        // The groups are the listed repositories and those only the
+        // workspaces name.
+        let workspaces_loading = loading(&[List::Repositories, List::Workspaces]);
         let archductors_empty = archductors
             .is_empty()
-            .then(|| empty_reason(loading, input.inventory.archductors().is_empty()));
-        let workspaces_empty = groups
-            .is_empty()
-            .then(|| empty_reason(loading, input.inventory.repositories().is_empty()));
+            .then(|| empty_reason(archductors_loading));
+        let workspaces_empty = groups.is_empty().then(|| empty_reason(workspaces_loading));
         Self {
             archductors,
             archductors_empty,
@@ -115,22 +119,15 @@ impl SidebarModel {
     }
 }
 
-const fn empty_reason(loading: bool, source_is_empty: bool) -> Empty {
-    if loading {
-        Empty::Loading
-    } else if source_is_empty {
-        Empty::None
-    } else {
-        Empty::Filtered
-    }
+const fn empty_reason(loading: bool) -> Empty {
+    if loading { Empty::Loading } else { Empty::None }
 }
 
-fn archductor_rows(input: SidebarInput<'_>, filter: &str) -> Vec<ArchductorRow> {
+fn archductor_rows(input: SidebarInput<'_>) -> Vec<ArchductorRow> {
     input
         .inventory
         .archductors()
         .iter()
-        .filter(|archductor| fuzzy::matches(filter, &archductor.name))
         .map(|archductor| ArchductorRow {
             id: archductor.id,
             name: archductor.name.clone(),
@@ -147,13 +144,12 @@ fn archductor_rows(input: SidebarInput<'_>, filter: &str) -> Vec<ArchductorRow> 
         .collect()
 }
 
-fn repository_groups(input: SidebarInput<'_>, filter: &str) -> Vec<RepositoryGroup> {
+fn repository_groups(input: SidebarInput<'_>) -> Vec<RepositoryGroup> {
     let listed = input.inventory.repositories();
     let group = |name: &str, listed: bool| {
-        let rows = workspace_rows(input, name, filter);
-        // While filtering, a repository with no matching workspace is noise;
-        // one the daemon does not list is only there for its rows.
-        ((filter.is_empty() && listed) || !rows.is_empty()).then(|| RepositoryGroup {
+        let rows = workspace_rows(input, name);
+        // A repository the daemon does not list is only there for its rows.
+        (listed || !rows.is_empty()).then(|| RepositoryGroup {
             name: name.to_owned(),
             monogram: text::monogram(name),
             listed,
@@ -185,11 +181,9 @@ fn unlisted_repositories(input: SidebarInput<'_>) -> impl Iterator<Item = &str> 
         })
 }
 
-fn workspace_rows(input: SidebarInput<'_>, repository: &str, filter: &str) -> Vec<WorkspaceRow> {
+fn workspace_rows(input: SidebarInput<'_>, repository: &str) -> Vec<WorkspaceRow> {
     let listed = |facts: &&WorkspaceFacts| {
-        facts.repository == repository
-            && Lifecycle::in_sidebar(facts.lifecycle)
-            && (fuzzy::matches(filter, &facts.name) || fuzzy::matches(filter, &facts.branch))
+        facts.repository == repository && Lifecycle::in_sidebar(facts.lifecycle)
     };
     let mut rows: Vec<WorkspaceRow> = input
         .inventory

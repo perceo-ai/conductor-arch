@@ -85,9 +85,11 @@ fn pictures_of_the_empty_sidebar() {
 }
 
 #[test]
-fn pictures_of_the_filtered_sidebar() {
-    pictures("filtered", fixture, |harness| {
-        harness.type_into("sidebar-filter", "pay");
+fn pictures_of_the_search_opened_from_the_sidebar() {
+    pictures("search", fixture, |harness| {
+        harness.click("sidebar-search");
+        harness.press(Key::Text("pay".into()), Mods::NONE);
+        assert!(harness.state().shell.palette.open);
     });
 }
 
@@ -235,4 +237,59 @@ fn the_grip_is_named_and_the_width_stays_within_the_one_pair_of_limits() {
         (narrowest - size::SIDEBAR_MIN).abs() < f32::EPSILON,
         "and at the other: {narrowest}"
     );
+}
+
+/// How far a colour is from grey: the spread of its channels.
+fn chroma(color: crate::theme::Rgba) -> u8 {
+    let channels = [color.r, color.g, color.b];
+    channels.iter().max().unwrap() - channels.iter().min().unwrap()
+}
+
+#[test]
+fn a_working_row_leads_with_the_spinner_in_the_working_colour() {
+    let mut harness = Harness::builder().daemon(every_status()).start();
+    let row = "workspace-agents-at-work";
+    let slot = harness.rect_in(row, "avatar").expect("the lead slot");
+    let spinner = harness
+        .rect_in(row, "working")
+        .expect("the spinner, in a working row");
+    assert!(
+        spinner[0] >= slot[0] && spinner[0] + spinner[2] <= slot[0] + slot[2],
+        "the spinner at {spinner:?} is in the lead slot at {slot:?}"
+    );
+    assert!(
+        harness.rect_in(row, "status").is_none(),
+        "nothing is left at the end of a working row"
+    );
+    // The spinner's middle dot holds steady, so its colour can be read.
+    // Read around it: the dot is a point or two across.
+    let centre = (spinner[0] + spinner[2] / 2.0, spinner[1] + spinner[3] / 2.0);
+    let steps = [-1.0, -0.5, 0.0, 0.5, 1.0];
+    let middle = steps
+        .iter()
+        .flat_map(|dx| steps.iter().map(move |dy| (dx, dy)))
+        .map(|(dx, dy)| harness.pixel(centre.0 + dx, centre.1 + dy))
+        .max_by_key(|color| chroma(*color))
+        .expect("a pixel");
+    let theme = harness.state().appearance.theme(crate::theme::System {
+        dark: true,
+        reduced_motion: false,
+    });
+    assert_eq!(theme.workspace.working, theme.status.warning);
+    assert!(
+        chroma(middle) > chroma(theme.workspace.working) / 4,
+        "the spinner is drawn {middle:?}, grey beside {:?}",
+        theme.workspace.working
+    );
+
+    // A row with nothing at work keeps its branch glyph and has no spinner.
+    for idle in ["workspace-no-changes", "workspace-checks-failing"] {
+        assert!(harness.rect_in(idle, "working").is_none(), "{idle}");
+        assert!(harness.rect_in(idle, "avatar").is_some(), "{idle}");
+    }
+    // An agent waiting for an answer is not at work: glyph, and the dot.
+    let waiting = "workspace-needs-an-answer";
+    assert!(harness.rect_in(waiting, "working").is_none());
+    assert!(harness.rect_in(waiting, "status").is_some());
+    harness.snapshot("sidebar-working-row");
 }

@@ -35,7 +35,7 @@ pub const SWITCH_TO_WORKSPACE_8: &str = "Switch to workspace 8";
 pub const SWITCH_TO_WORKSPACE_9: &str = "Switch to workspace 9";
 
 pub const TOGGLE_SIDEBAR: &str = "Toggle sidebar";
-pub const FILTER_SIDEBAR: &str = "Filter workspaces";
+pub const SEARCH_WORKSPACES: &str = "Search workspaces";
 pub const TOGGLE_RIGHT_PANEL: &str = "Toggle right panel";
 pub const TOGGLE_TERMINAL: &str = "Toggle terminal";
 pub const EDIT_LAYOUT: &str = "Edit layout";

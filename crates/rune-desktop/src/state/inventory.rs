@@ -18,9 +18,28 @@ pub enum Load {
     Failed(String),
 }
 
+/// One of the inventory's lists. Each is a request of its own, so each
+/// arrives, and can fail, on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum List {
+    Workspaces,
+    Repositories,
+    Archductors,
+}
+
+impl List {
+    pub const ALL: [Self; 3] = [Self::Workspaces, Self::Repositories, Self::Archductors];
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Inventory {
+    /// The three lists taken as one: pending until every one has arrived,
+    /// failed while the last read of any of them failed.
     load: Load,
+    /// The lists that have arrived at least once.
+    listed: Vec<List>,
+    /// Why the last read of a list failed, for each that did.
+    failures: Vec<(List, String)>,
     repositories: Vec<ArchcarRepositorySummary>,
     workspaces: Vec<ArchcarWorkspaceSummary>,
     facts: Vec<WorkspaceFacts>,
@@ -28,9 +47,29 @@ pub struct Inventory {
 }
 
 impl Inventory {
+    /// The inventory as a whole. A screen that needs one list asks
+    /// [`has`](Self::has) for it and does not wait for the others.
     #[must_use]
     pub const fn load(&self) -> &Load {
         &self.load
+    }
+
+    /// Whether `list` has arrived at least once. Until then its being empty
+    /// says nothing.
+    #[must_use]
+    pub fn has(&self, list: List) -> bool {
+        self.listed.contains(&list)
+    }
+
+    /// Why workspaces cannot be shown: the list has never arrived and its
+    /// last read failed.
+    #[must_use]
+    pub fn workspaces_unreadable(&self) -> Option<&str> {
+        if self.has(List::Workspaces) {
+            return None;
+        }
+        let mut failures = self.failures.iter();
+        failures.find_map(|(list, reason)| (*list == List::Workspaces).then_some(reason.as_str()))
     }
 
     /// Repositories in the daemon's order, which is the sidebar's order.
@@ -85,7 +124,7 @@ impl Inventory {
 
     pub fn set_repositories(&mut self, repositories: Vec<ArchcarRepositorySummary>) {
         self.repositories = repositories;
-        self.load = Load::Ready;
+        self.arrived(List::Repositories);
     }
 
     pub fn set_workspaces(&mut self, workspaces: Vec<ArchcarWorkspaceSummary>) {
@@ -94,16 +133,45 @@ impl Inventory {
             .map(WorkspaceFacts::from_summary)
             .collect();
         self.workspaces = workspaces;
-        self.load = Load::Ready;
+        self.arrived(List::Workspaces);
     }
 
     pub fn set_archductors(&mut self, archductors: Vec<Archductor>) {
         self.archductors = archductors;
+        self.arrived(List::Archductors);
     }
 
-    /// Record a failed read. Earlier data stays on screen.
-    pub fn fail(&mut self, reason: String) {
-        self.load = Load::Failed(reason);
+    /// Record a failed read of `list`. Earlier data stays on screen.
+    pub fn fail(&mut self, list: List, reason: String) {
+        self.failures.retain(|(failed, _)| *failed != list);
+        self.failures.push((list, reason));
+        self.settle();
+    }
+
+    fn arrived(&mut self, list: List) {
+        if !self.has(list) {
+            self.listed.push(list);
+        }
+        self.failures.retain(|(failed, _)| *failed != list);
+        self.settle();
+    }
+
+    /// Work out [`load`](Self::load) from what has arrived and what failed.
+    fn settle(&mut self) {
+        // A list that has neither arrived nor failed is still on its way.
+        // Until every one has answered, another's failure does not make
+        // "nothing here" a fact.
+        let failed = |list: List| self.failures.iter().any(|(failed, _)| *failed == list);
+        let waiting = List::ALL
+            .iter()
+            .any(|list| !self.has(*list) && !failed(*list));
+        self.load = if waiting {
+            Load::Pending
+        } else if let Some((_, reason)) = self.failures.first() {
+            Load::Failed(reason.clone())
+        } else {
+            Load::Ready
+        };
     }
 
     /// Follow a rename the daemon announced, ahead of the next full read.

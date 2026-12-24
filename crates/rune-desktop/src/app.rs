@@ -88,8 +88,8 @@ const SCENES: &[Scene] = &[
     ("host-setup", |state| {
         update(state, Msg::Navigate(Route::HostSetup));
     }),
-    ("filtered", |state| {
-        state.shell.filter = rune::TextEdit::new("pay");
+    ("search", |state| {
+        state.shell.palette.open = true;
     }),
 ];
 
@@ -172,6 +172,7 @@ pub fn run() -> ExitCode {
     let log = launch.os.log.clone();
     if !rune::is_headless() {
         os::crash::install(log.clone());
+        os::trace::install(log.clone());
         os::alerts::register(&log);
         log.write(
             Category::App,

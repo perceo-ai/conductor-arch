@@ -132,6 +132,10 @@ fn offers_only_what_can_run_now() {
             .any(|entry| entry.target == Target::Command(id))
     };
     assert!(!has(&harness, CommandId::OpenPalette));
+    assert!(
+        !has(&harness, CommandId::FilterSidebar),
+        "the search does not offer to open itself"
+    );
     assert!(!has(&harness, CommandId::MergePullRequest), "no workspace");
     assert!(
         !has(&harness, CommandId::NavigateBack),

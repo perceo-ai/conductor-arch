@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::{Empty, SidebarInput, SidebarModel, Watch};
-use crate::state::inventory::Inventory;
+use crate::state::inventory::{Inventory, List};
 use crate::state::nav::Route;
 use crate::testing::fixtures;
 use crate::testing::fixtures::workspace;
@@ -17,7 +17,7 @@ fn loaded() -> Inventory {
     inventory
 }
 
-fn build(inventory: &Inventory, route: &Route, filter: &str, pinned: &[&str]) -> SidebarModel {
+fn build(inventory: &Inventory, route: &Route, pinned: &[&str]) -> SidebarModel {
     let pinned: BTreeSet<_> = pinned
         .iter()
         .filter_map(|name| inventory.workspace(name))
@@ -26,14 +26,13 @@ fn build(inventory: &Inventory, route: &Route, filter: &str, pinned: &[&str]) ->
     SidebarModel::build(SidebarInput {
         inventory,
         route,
-        filter,
         pinned: &pinned,
     })
 }
 
 #[test]
 fn nothing_loaded_yet_is_loading_not_empty() {
-    let model = build(&Inventory::default(), &Route::Dashboard, "", &[]);
+    let model = build(&Inventory::default(), &Route::Dashboard, &[]);
     assert_eq!(model.workspaces_empty, Some(Empty::Loading));
     assert_eq!(model.archductors_empty, Some(Empty::Loading));
 }
@@ -41,7 +40,7 @@ fn nothing_loaded_yet_is_loading_not_empty() {
 #[test]
 fn groups_follow_the_daemon_order_and_skip_archived() {
     let inventory = loaded();
-    let model = build(&inventory, &Route::Dashboard, "", &[]);
+    let model = build(&inventory, &Route::Dashboard, &[]);
     let names: Vec<&str> = model
         .groups
         .iter()
@@ -67,7 +66,7 @@ fn groups_follow_the_daemon_order_and_skip_archived() {
 #[test]
 fn pinned_workspaces_lead_their_repository() {
     let inventory = loaded();
-    let model = build(&inventory, &Route::Dashboard, "", &["fix-flaky-sync"]);
+    let model = build(&inventory, &Route::Dashboard, &["fix-flaky-sync"]);
     let first = model
         .groups
         .first()
@@ -78,25 +77,10 @@ fn pinned_workspaces_lead_their_repository() {
 }
 
 #[test]
-fn the_filter_matches_names_and_branches_and_drops_empty_groups() {
-    let inventory = loaded();
-    let model = build(&inventory, &Route::Dashboard, "  copy ", &[]);
-    assert_eq!(model.groups.len(), 1);
-    assert_eq!(
-        model.workspace_order().collect::<Vec<_>>(),
-        ["checkout-copy"]
-    );
-    assert_eq!(model.archductors_empty, Some(Empty::Filtered));
-
-    let none = build(&inventory, &Route::Dashboard, "zzzz", &[]);
-    assert_eq!(none.workspaces_empty, Some(Empty::Filtered));
-}
-
-#[test]
 fn rows_carry_selection_and_watch_state() {
     let inventory = loaded();
     let route = Route::Archductor { id: 2 };
-    let model = build(&inventory, &route, "", &[]);
+    let model = build(&inventory, &route, &[]);
     let [watching, paused] = model.archductors.as_slice() else {
         panic!("two Archductors expected: {:?}", model.archductors);
     };
@@ -115,7 +99,8 @@ fn an_empty_daemon_has_no_repositories_rather_than_no_matches() {
     let mut inventory = Inventory::default();
     inventory.set_repositories(Vec::new());
     inventory.set_workspaces(Vec::new());
-    let model = build(&inventory, &Route::Dashboard, "", &[]);
+    inventory.set_archductors(Vec::new());
+    let model = build(&inventory, &Route::Dashboard, &[]);
     assert_eq!(model.workspaces_empty, Some(Empty::None));
     assert_eq!(model.archductors_empty, Some(Empty::None));
 }
@@ -127,7 +112,7 @@ fn a_workspace_whose_repository_is_not_listed_still_has_a_row() {
     let mut inventory = Inventory::default();
     inventory.set_repositories(fixture.repositories);
     inventory.set_workspaces(fixture.workspaces);
-    let model = build(&inventory, &Route::Dashboard, "", &[]);
+    let model = build(&inventory, &Route::Dashboard, &[]);
     let last = model.groups.last().unwrap();
     assert_eq!(last.name, "forgotten");
     assert!(
@@ -141,7 +126,7 @@ fn a_workspace_whose_repository_is_not_listed_still_has_a_row() {
 #[test]
 fn rows_know_their_workspace_by_id() {
     let inventory = loaded();
-    let model = build(&inventory, &Route::Dashboard, "", &[]);
+    let model = build(&inventory, &Route::Dashboard, &[]);
     let row = model
         .groups
         .first()
@@ -149,4 +134,46 @@ fn rows_know_their_workspace_by_id() {
         .unwrap();
     assert_eq!(row.id, crate::domain::WorkspaceId(1));
     assert_eq!(row.branch, "work/payments-retry");
+}
+
+#[test]
+fn repositories_that_answered_empty_are_none_while_the_archductors_are_still_out() {
+    let mut inventory = Inventory::default();
+    inventory.set_repositories(Vec::new());
+    inventory.set_workspaces(Vec::new());
+    let model = build(&inventory, &Route::Dashboard, &[]);
+    assert_eq!(
+        model.workspaces_empty,
+        Some(Empty::None),
+        "both lists the groups come from have answered"
+    );
+    assert_eq!(model.archductors_empty, Some(Empty::Loading));
+}
+
+#[test]
+fn archductors_that_answered_empty_are_none_while_the_repositories_are_still_out() {
+    let mut inventory = Inventory::default();
+    inventory.set_archductors(Vec::new());
+    let model = build(&inventory, &Route::Dashboard, &[]);
+    assert_eq!(model.archductors_empty, Some(Empty::None));
+    assert_eq!(model.workspaces_empty, Some(Empty::Loading));
+
+    // The repositories alone do not settle the groups: a workspace can name
+    // one they do not list.
+    inventory.set_repositories(Vec::new());
+    let model = build(&inventory, &Route::Dashboard, &[]);
+    assert_eq!(model.workspaces_empty, Some(Empty::Loading));
+}
+
+#[test]
+fn a_failed_list_does_not_make_the_one_still_out_look_empty() {
+    let mut inventory = Inventory::default();
+    inventory.fail(List::Archductors, "too slow".to_owned());
+    inventory.set_repositories(Vec::new());
+    let model = build(&inventory, &Route::Dashboard, &[]);
+    assert_eq!(
+        model.workspaces_empty,
+        Some(Empty::Loading),
+        "the workspaces have yet to answer"
+    );
 }

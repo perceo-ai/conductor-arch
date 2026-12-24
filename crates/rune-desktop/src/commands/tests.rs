@@ -110,14 +110,13 @@ fn a_shortcut_typed_in_a_text_field_fires_only_if_the_command_allows_it() {
     assert!(CommandId::ToggleSidebar.spec().while_typing);
     let mut harness = Harness::new();
     harness.dispatch(Msg::Navigate(Route::Settings));
-    harness.type_into("sidebar-filter", "pay");
+    harness.type_into("settings-search", "pay");
     harness.press(Key::Command('['), PRIMARY);
     assert_eq!(
         *harness.state().nav.current(),
         Route::Settings,
         "Back must not fire from a text field"
     );
-    assert_eq!(harness.state().shell.filter.text, "pay");
     harness.press(Key::Command('b'), PRIMARY);
     assert!(
         !harness.state().shell.sidebar.is_open(),

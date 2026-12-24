@@ -3,17 +3,17 @@
 use std::collections::BTreeSet;
 
 use rune::{El, Tx};
-use rune_kit::TextInput;
-use rune_kit::shell::{Sidebar, SidebarHeader, SidebarSection};
+use rune_kit::shell::{Sidebar, SidebarHeader, SidebarRow, SidebarSection};
 
 use super::handoff::{self, Handoff};
 use super::model::{Empty, SidebarInput, SidebarModel};
 use super::{machine, repository, rows};
+use crate::commands::{self, CommandId};
 use crate::state::{AppState, Connection, Route};
 use crate::strings::{self, sidebar as copy};
 use crate::theme::typography;
 use crate::ui::{self, Ui, icons};
-use crate::update::{Msg, send, update};
+use crate::update::{Msg, update};
 
 /// The key of the Archductors section, as saved in `collapsed_sections`.
 const ARCHDUCTORS_KEY: &str = "archductors";
@@ -23,7 +23,6 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
     let model = SidebarModel::build(SidebarInput {
         inventory: &app.inventory,
         route: app.nav.current(),
-        filter: &app.shell.filter.text,
         pinned: &remembered.pinned_workspaces,
     });
     let collapsed = &remembered.collapsed_sections;
@@ -52,7 +51,7 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
             copy::HISTORY,
             &icons::HISTORY,
         ))
-        .header(filter(app, ui))
+        .header(search(app, ui))
         .section(archductors(&model, collapsed, ui))
         .child(
             SidebarHeader::new(copy::WORKSPACES)
@@ -99,26 +98,22 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
         .build(&ui.kit)
 }
 
-fn filter(app: &AppState, ui: &Ui) -> El {
-    let input = TextInput::new(&app.shell.filter)
-        .label(copy::FILTER_LABEL)
-        .placeholder(copy::FILTER_PLACEHOLDER)
-        .leading_icon(&icons::SEARCH)
-        .width(None)
-        .on_edit(|state: &mut AppState| &mut state.shell.filter);
-    // Our own clear button rather than the kit's: the kit's cannot take
-    // keyboard focus, and it shows while there is nothing to clear.
-    let input = if app.shell.filter.text.is_empty() {
-        input
-    } else {
-        input.trailing(
-            ui::icon_button(&icons::X, copy::CLEAR_FILTER)
-                .on_press(send(Msg::ClearFilter))
-                .build(&ui.kit)
-                .key("sidebar-filter-clear"),
-        )
+/// The row that opens the search: a field in the middle of the window over
+/// every workspace, Archductor and command. Laid out as the page rows above
+/// it are, with the shortcut that does the same at its end.
+fn search(app: &AppState, ui: &Ui) -> El {
+    let row = SidebarRow::new(copy::SEARCH)
+        .icon(&icons::SEARCH)
+        .height(ui.theme.density.nav_row)
+        .on_select(|app: &mut AppState, tx: &mut Tx| {
+            commands::invoke(app, tx, CommandId::FilterSidebar);
+        });
+    let row = match commands::keymap::label(&app.prefs.keymap, CommandId::FilterSidebar) {
+        Some(keys) => row.detail(keys),
+        None => row,
     };
-    input.build(&ui.kit).key("sidebar-filter")
+    // A button, not a place: pressing it opens something over the page.
+    row.build(&ui.kit).role("button").key("sidebar-search")
 }
 
 fn archductors(model: &SidebarModel, collapsed: &BTreeSet<String>, ui: &Ui) -> SidebarSection {
@@ -182,7 +177,6 @@ const fn archductors_note(reason: Empty) -> &'static str {
     match reason {
         Empty::Loading => copy::LOADING,
         Empty::None => copy::NO_ARCHDUCTORS,
-        Empty::Filtered => copy::NO_MATCHES,
     }
 }
 
@@ -190,7 +184,6 @@ const fn workspaces_note(reason: Empty) -> &'static str {
     match reason {
         Empty::Loading => copy::LOADING,
         Empty::None => copy::NO_REPOSITORIES,
-        Empty::Filtered => copy::NO_MATCHES,
     }
 }
 

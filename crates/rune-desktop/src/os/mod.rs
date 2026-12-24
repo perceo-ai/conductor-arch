@@ -13,6 +13,7 @@
 //! - [`alerts`]: system notifications, the finished-chat sound, and
 //!   do-not-disturb.
 //! - [`crash`]: what happens when the app panics.
+//! - [`trace`]: warnings and errors from `tracing`, written to the log.
 //! - [`updater`]: the app updating itself.
 //!
 //! Electron had all of this in one 1,032-line `main.ts` around module-level
@@ -29,6 +30,7 @@ pub mod log;
 pub mod open;
 pub mod platform;
 mod system;
+pub mod trace;
 pub mod updater;
 pub mod window;
 

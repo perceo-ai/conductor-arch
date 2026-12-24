@@ -1,4 +1,4 @@
-//! The sidebar: pages, the filter, Archductors, and workspaces by repository.
+//! The sidebar: pages, the search row, Archductors, and workspaces by repository.
 //!
 //! [`model`] decides what is listed (pure, tested without a window);
 //! [`view`] draws it.

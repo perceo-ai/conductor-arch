@@ -7,14 +7,21 @@ use rune_kit::{Button, ButtonVariant};
 use super::state::Asking;
 use super::update::{Msg, open_in_browser, update};
 use super::model;
+use crate::domain::Tone;
 use crate::domain::pull_request::{Action, Standing, Strip};
 use crate::state::AppState;
 use crate::strings::pull_request as copy;
-use crate::theme::{size, space, typography};
+use crate::theme::{Rgba, Theme, size, space, typography};
 use crate::ui::{self, Ui, icons};
 
 /// The strip for `workspace`. Nothing for a workspace the daemon no longer
 /// lists.
+///
+/// It is Electron's `.ws-pr-bar`: no box of its own, as tall as the band
+/// the layout gives it with its row centred, so nothing is left over between
+/// it and the tabs below. The glyph, then the number, then where things
+/// stand in small type coloured by how they stand, then the one action as a
+/// small quiet button.
 #[must_use]
 pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> Option<El> {
     let strip = model::strip(app, workspace)?;
@@ -22,15 +29,21 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> Option<El> {
     let theme = &ui.theme;
     let standing = copy::standing(&strip);
 
+    let tally = tally(ui, &strip);
+    let title = ui::label(&copy::title(&strip), typography::CAPTION, ink(theme, strip.standing.tone())).truncate();
+    // Beside a tally the words keep their width and the tally is cut short
+    // instead: where things stand matters more than the count behind it.
+    let title = if tally.is_some() { title.shrink_by(0.0) } else { title };
     let words = row()
         .items_center()
-        .gap(space::MD)
+        .gap(space::SM)
         .grow(1.0)
         .shrink()
+        .min_w(0.0)
         .child(glyph(ui, &strip))
         .children(number(app, ui, workspace, &strip))
-        .child(ui::label(&copy::title(&strip), typography::BODY, theme.text.heading).truncate())
-        .children(tally(ui, &strip))
+        .child(title.key("pull-request-title"))
+        .children(tally)
         // One sentence for a screen reader, said again when it changes.
         .role("status")
         .label(standing)
@@ -40,18 +53,29 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> Option<El> {
     Some(
         row()
             .w_full()
+            .grow(1.0)
+            .min_h(0.0)
             .items_center()
-            .gap(space::LG)
-            .px(space::LG)
-            .py(space::SM)
-            .fill(theme.surface.panel.into())
-            .border(size::BORDER, theme.border.hairline.into())
+            .gap(space::SM)
+            .px(space::RAIL)
             .child(words)
             .child(button(ui, workspace, &strip, asking))
             .role("group")
             .label(copy::STRIP)
             .key("pull-request-strip"),
     )
+}
+
+/// The colour of the words saying where things stand: green once it is
+/// ready or merged, the warning and error colours while something is
+/// pending or failing, and quiet otherwise.
+const fn ink(theme: &Theme, tone: Tone) -> Rgba {
+    match tone {
+        Tone::Ready | Tone::Merged => theme.status.success,
+        Tone::Failed => theme.status.error,
+        Tone::Pending => theme.status.warning,
+        Tone::Muted => theme.text.label,
+    }
 }
 
 /// The state glyph. It always carries the state in words: colour and shape
@@ -65,16 +89,17 @@ fn glyph(ui: &Ui, strip: &Strip) -> El {
     drawn.label(copy::title(strip)).key("pull-request-glyph")
 }
 
-/// `#42`, a link to the pull request when the daemon knows its address.
+/// `#42` in a small bordered chip, a link to the pull request when the
+/// daemon knows its address.
 fn number(app: &AppState, ui: &Ui, workspace: &str, strip: &Strip) -> Option<El> {
     let text = copy::number(strip.pull_request?);
     if model::pull_request_url(app, workspace).is_none() {
-        return Some(ui::label(&text, typography::BODY, ui.theme.text.label));
+        return Some(ui::label(&text, typography::CAPTION_STRONG, ui.theme.text.label));
     }
     let name = workspace.to_owned();
     Some(
         Button::new(text)
-            .variant(ButtonVariant::Ghost)
+            .variant(ButtonVariant::Outline)
             .help(copy::OPEN_IN_BROWSER)
             .on_press(move |app: &mut AppState, tx: &mut Tx| open_in_browser(app, tx, &name))
             .build(&ui.kit)
@@ -85,11 +110,17 @@ fn number(app: &AppState, ui: &Ui, workspace: &str, strip: &Strip) -> Option<El>
 fn tally(ui: &Ui, strip: &Strip) -> Option<El> {
     let tally = strip.counts.map(copy::tally).filter(|tally| !tally.is_empty())?;
     Some(
-        ui::label(&tally, typography::SMALL, ui.theme.text.label)
+        ui::label(&tally, typography::CAPTION, ui.theme.text.label)
             .truncate()
+            .min_w(0.0)
             .key("pull-request-tally"),
     )
 }
+
+/// Every action is the same quiet raised button, as in Electron: the words
+/// beside it carry the colour, and a loud button in a narrow side column
+/// outweighed everything else there.
+const QUIET: ButtonVariant = ButtonVariant::Neutral;
 
 /// The action button. It is always there, so the strip does not jump: with
 /// nothing to do it is disabled and says why, and while a request is on its
@@ -101,33 +132,20 @@ fn button(ui: &Ui, workspace: &str, strip: &Strip, asking: Option<Asking>) -> El
             .aria_disabled(true)
             .help(copy::ALREADY_ASKING),
         (Some(Asking::Review), Some(action)) => Button::new(copy::action(action))
-            .variant(look(action))
+            .variant(QUIET)
             .aria_disabled(true)
             .help(copy::ALREADY_ASKING),
         (_, None) => Button::new(copy::action(Action::CreatePullRequest))
-            .variant(ButtonVariant::Neutral)
+            .variant(QUIET)
             .aria_disabled(true)
             .help(copy::NOTHING_TO_DO),
         (None, Some(action)) => {
             let name = workspace.to_owned();
             Button::new(copy::action(action))
-                .variant(look(action))
+                .variant(QUIET)
                 .help(copy::action_help(action))
                 .on_press(move |app: &mut AppState| update(app, Msg::Act(name.clone())))
         }
     };
     built.build(&ui.kit).key("pull-request-action")
-}
-
-/// The next step forward is the loud button; looking something over is not.
-const fn look(action: Action) -> ButtonVariant {
-    match action {
-        Action::Review => ButtonVariant::Neutral,
-        Action::CreatePullRequest
-        | Action::Push
-        | Action::ResolveConflicts
-        | Action::FixChecks
-        | Action::UpdateBranch
-        | Action::Merge => ButtonVariant::Contrast,
-    }
 }

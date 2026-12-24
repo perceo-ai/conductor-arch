@@ -243,6 +243,20 @@ pub fn on_inventory(app: &mut AppState) {
     chats::reload(app);
 }
 
+/// Whether the workspace on show is there only because the app reopened it
+/// from what it remembered, and the person has gone nowhere since.
+#[must_use]
+pub fn reopened_unasked(app: &AppState) -> bool {
+    let Some(reopened) = app.screens.workspace.reopened else {
+        return false;
+    };
+    // By id: a rename moves the route's name and leaves the workspace.
+    let on_show = app.nav.workspace().and_then(|name| app.inventory.workspace(name));
+    !app.nav.can_go_back()
+        && !app.nav.can_go_forward()
+        && on_show.is_some_and(|facts| facts.id == reopened)
+}
+
 /// Put back what was on screen when the app last showed this machine.
 ///
 /// The remembered panes were just checked against the daemon, so only
@@ -261,9 +275,13 @@ fn restore(app: &mut AppState) {
     if app.nav.workspace().is_some() {
         enter(app);
     } else if app.nav.is_untouched()
-        && let Some(name) = panes::focused(layout(app)).and_then(|id| name_of(app, id))
+        && let Some(id) = panes::focused(layout(app))
+        && let Some(name) = name_of(app, id)
     {
         let name = name.to_owned();
+        // Worth remembering only until the daemon has said which daemon
+        // it is; after that the panes were checked against the right one.
+        app.screens.workspace.reopened = app.sync.instance.is_none().then_some(id);
         app.nav.replace(Route::Workspace { name });
         // Arriving, as far as the rest of the screen is concerned.
         screens::on_enter(app);

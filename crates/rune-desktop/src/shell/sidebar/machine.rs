@@ -1,8 +1,7 @@
 //! The machine switcher at the top of the sidebar: which machine the app is
 //! showing, and a menu to show another.
 
-use rune::{El, icon, row};
-use rune_kit::{Button, ButtonVariant};
+use rune::{El, Icon, icon, row};
 
 use super::handoff::{self, Handoff};
 use super::peeks;
@@ -11,7 +10,7 @@ use crate::screens::settings::machines;
 use crate::state::{AppState, Route};
 use crate::strings::connection::THIS_COMPUTER;
 use crate::strings::sidebar_peeks as copy;
-use crate::theme::{size, space, typography};
+use crate::theme::{radius, size, space, typography};
 use crate::ui::menu::{Entry, Item, Menu};
 use crate::ui::{PeekCard, Ui, icons, label};
 use crate::update as shell;
@@ -31,34 +30,57 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
     // Started for one machine only: there is nothing to choose, so this is
     // a plain line that says which machine and why it cannot change.
     if !app.daemon.identity().can_switch() {
-        let theme = &ui.theme;
-        return row()
-            .w_full()
-            .items_center()
-            .gap(space::SM)
-            .px(space::MD)
-            .py(space::XS)
+        return line(ui, glyph, &name)
             .role("status")
             .label(copy::machine_button(&name))
             .description(copy::MACHINE_PINNED)
             .help(copy::MACHINE_PINNED)
-            .child(icon(glyph, size::ICON).color(theme.text.label.into()))
-            .child(label(&name, typography::SMALL_STRONG, theme.text.body).truncate())
             .key("machine-pinned");
     }
-    let faint = ui.theme.text.faint;
-    let trigger = Button::new(name.clone())
-        .variant(ButtonVariant::Ghost)
-        .icon(glyph)
-        .trailing(icon(&icons::CHEVRON_DOWN, size::ICON_SM).color(faint.into()))
+    let chevron = icon(&icons::CHEVRON_DOWN, size::ICON_SM)
+        .color(ui.theme.text.faint.into())
+        .a11y_hidden();
+    let trigger = ui
+        .kit
+        .interactive(line(ui, glyph, &name).child(chevron))
+        .role("button")
+        .label(copy::machine_button(&name))
         .help(copy::machine_button(&name))
-        .build(&ui.kit)
-        .label(copy::machine_button(&name));
+        .focusable(true)
+        .focus_ring(size::FOCUS_RING, size::BORDER, ui.theme.accent.fill.into());
     let menu = Menu::new(KEY, copy::MACHINES)
         .entries(entries(app))
         .build(app, ui, trigger);
     PeekCard::new(PEEK_KEY, copy::MACHINE_DETAILS)
         .build(app, ui, menu, |ui| peeks::machine(app, ui))
+}
+
+/// The machine on show: its glyph, then its name. Laid out as the page rows
+/// under it are (Dashboard, Attention, History), so the glyphs make one
+/// column and the names start on one line.
+fn line(ui: &Ui, glyph: &'static Icon, name: &str) -> El {
+    let theme = &ui.theme;
+    row()
+        .w_full()
+        .h(theme.density.nav_row)
+        .px(space::MD)
+        .gap(space::SM)
+        .items_center()
+        .radius(radius::SM)
+        .child(
+            icon(glyph, ui.kit.text_size(size::ROW_ICON))
+                .color(theme.text.label.into())
+                .a11y_hidden()
+                .key("machine-glyph"),
+        )
+        .child(
+            label(name, typography::BODY_STRONG, theme.text.body)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .a11y_hidden()
+                .key("machine-name"),
+        )
 }
 
 /// The machines the switcher offers, the current one checked.

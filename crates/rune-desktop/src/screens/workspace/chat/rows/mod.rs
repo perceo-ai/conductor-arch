@@ -19,9 +19,10 @@ mod prose;
 pub mod transcript;
 mod watch;
 
-use rune::{El, col, el};
+use rune::{El, col, row};
 use rune_kit::Kit;
 
+use super::keys;
 use super::state::Chat;
 use crate::domain::chat::card::{self as facts, Card};
 use crate::domain::chat::timeline::{Spacing, spacing};
@@ -120,15 +121,26 @@ fn user(ctx: Ctx<'_>, this: &Row) -> El {
     } else {
         prose::markdown(ctx, &this.id, &this.body, prose::Voice::Message)
     };
-    let bubble = el()
+    // The bubble is as wide as what it says, up to its measure, and never
+    // wider than the chat. It sits in a row so that its width is settled
+    // before its height is: text that wraps is then measured at the width
+    // it is drawn at, and the bubble is as tall as every line of it.
+    let bubble = col()
+        .shrink()
+        .min_w(0.0)
         .max_w(size::CHAT_BUBBLE)
         .px(space::LG)
         .py(space::MD)
         .radius(radius::LG)
         .fill(theme.surface.raised.into())
         .border(size::BORDER, theme.border.hairline.into())
-        .child(said);
-    let mut message = col().w_full().items_end().gap(space::XS).child(bubble);
+        .child(said)
+        .key(keys::bubble(&this.id));
+    let mut message = col()
+        .w_full()
+        .items_end()
+        .gap(space::XS)
+        .child(row().w_full().justify_end().child(bubble));
     if let Some(strip) = pictures::strip(ctx, this, copy::speaker(this.kind.speaker())) {
         message = message.child(strip);
     }
