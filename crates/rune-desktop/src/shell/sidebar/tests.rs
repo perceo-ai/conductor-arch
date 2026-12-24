@@ -7,6 +7,7 @@ use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarRe
 
 use crate::daemon::DaemonId;
 use crate::domain::WorkspaceId;
+use crate::screens::dialogs::Dialog;
 use crate::state::{Connection, Load, Route};
 use crate::strings::sidebar as copy;
 use crate::testing::{FakeDaemon, Harness, fixtures};
@@ -193,6 +194,85 @@ fn folding_a_section_hides_its_rows_and_is_remembered() {
     );
     harness.dispatch(Msg::ToggleSection("repository-conductor".into()));
     assert!(harness.has("workspace-daemon-logs"));
+}
+
+#[test]
+fn clicking_the_archductors_heading_folds_and_unfolds_its_rows() {
+    let mut harness = Harness::new();
+    harness.click("archductors-heading");
+    assert!(!harness.has("archductor-1"), "the click folded the section");
+    assert!(!harness.has("archductor-2"));
+    assert!(folded(&harness, "archductors"));
+    harness.click("archductors-heading");
+    assert!(harness.has("archductor-1"), "a second click unfolded it");
+    assert!(harness.has("archductor-2"));
+    assert!(!folded(&harness, "archductors"));
+}
+
+#[test]
+fn clicking_a_repository_heading_folds_and_unfolds_its_workspaces() {
+    let mut harness = Harness::new();
+    harness.click("repository-conductor-heading");
+    assert!(
+        !harness.has("workspace-daemon-logs"),
+        "the click folded the repository"
+    );
+    assert!(harness.has("workspace-checkout-copy"), "only that one");
+    assert!(folded(&harness, "repository-conductor"));
+    harness.click("repository-conductor-heading");
+    assert!(
+        harness.has("workspace-daemon-logs"),
+        "a second click unfolded it"
+    );
+    assert!(!folded(&harness, "repository-conductor"));
+}
+
+#[test]
+fn the_archductors_heading_button_does_not_fold_the_section() {
+    let mut harness = Harness::new();
+    harness.click("new-archductor");
+    assert!(
+        harness.state().overlays.is_open("archductor-create"),
+        "the button did its own job"
+    );
+    assert!(!folded(&harness, "archductors"));
+    harness.press(rune::Key::Escape, rune::Mods::NONE);
+    assert!(harness.has("archductor-1"));
+    assert!(harness.has("archductor-2"));
+}
+
+#[test]
+fn a_repository_headings_buttons_do_not_fold_it() {
+    let mut harness = Harness::new();
+    harness.click("repository-conductor-new-workspace");
+    let new_workspace = Dialog::NewWorkspace {
+        repository: String::new(),
+    };
+    assert!(
+        harness.state().overlays.is_open(new_workspace.key()),
+        "the button did its own job"
+    );
+    assert!(!folded(&harness, "repository-conductor"));
+    harness.press(rune::Key::Escape, rune::Mods::NONE);
+    assert!(harness.has("workspace-daemon-logs"));
+
+    harness.click("repository-conductor-menu-trigger");
+    assert!(
+        harness.has("repository-conductor-menu-fold"),
+        "the menu opened"
+    );
+    assert!(!folded(&harness, "repository-conductor"));
+    harness.press(rune::Key::Escape, rune::Mods::NONE);
+    assert!(harness.has("workspace-daemon-logs"));
+}
+
+fn folded(harness: &Harness, section: &str) -> bool {
+    harness
+        .state()
+        .prefs
+        .view(&DaemonId::Local)
+        .collapsed_sections
+        .contains(section)
 }
 
 #[test]
