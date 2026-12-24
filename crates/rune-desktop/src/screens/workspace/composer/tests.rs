@@ -266,9 +266,8 @@ fn stop_interrupts_the_turn_and_leaves_the_session() {
     let desk = Desk::default();
     desk.set_session(Some(AgentSessionState::Running));
     let mut harness = desk.open();
-    type_text(&mut harness, "half a thought");
     let tree = harness.tree();
-    let stop = tree.find(&control(keys::STOP)).expect("stop, with text typed");
+    let stop = tree.find(&control(keys::STOP)).expect("stop, with nothing typed");
     assert_eq!(stop.name.as_deref(), Some(copy::STOP));
     harness.click(&control(keys::STOP));
     let requests = sent(&harness);
@@ -280,6 +279,44 @@ fn stop_interrupts_the_turn_and_leaves_the_session() {
         matches!(request, ArchcarRequest::KillSession { .. })
     });
     assert!(!killed);
+}
+
+#[test]
+fn one_button_is_stop_only_while_a_turn_runs_and_nothing_is_typed() {
+    let desk = Desk::default();
+    let mut harness = desk.open();
+    let shows = |harness: &Harness| {
+        (harness.has(&control(keys::SEND)), harness.has(&control(keys::STOP)))
+    };
+    assert_eq!(shows(&harness), (true, false), "idle and empty: Send");
+    let place = harness.rect(&control(keys::SEND)).unwrap();
+    type_text(&mut harness, "a thought");
+    assert_eq!(shows(&harness), (true, false), "idle with text: Send");
+
+    let desk = Desk::default();
+    desk.set_session(Some(AgentSessionState::Running));
+    let mut harness = desk.open();
+    assert_eq!(shows(&harness), (false, true), "running and empty: Stop");
+    // Stop stands exactly where Send stood.
+    assert_eq!(harness.rect(&control(keys::STOP)).unwrap(), place);
+    harness.assert_accessible();
+    assert!(harness.snapshot("composer-stop-dark").exists());
+
+    type_text(&mut harness, "one more thing");
+    assert_eq!(shows(&harness), (true, false), "running with text: Send");
+    assert_eq!(harness.rect(&control(keys::SEND)).unwrap(), place);
+    // It queues what is typed and leaves the turn alone, and with the
+    // input empty again the button is Stop.
+    harness.click(&control(keys::SEND));
+    let requests = sent(&harness);
+    assert!(
+        matches!(
+            requests.as_slice(),
+            [ArchcarRequest::QueueChatInput { input, .. }] if input == "one more thing"
+        ),
+        "{requests:?}"
+    );
+    assert_eq!(shows(&harness), (false, true), "sent: Stop again");
 }
 
 #[test]
