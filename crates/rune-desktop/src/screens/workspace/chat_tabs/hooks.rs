@@ -5,7 +5,7 @@ use rune::Tx;
 
 use super::super::update::layout;
 use super::update::{Msg, ensure_one, update};
-use super::{background, closed, context, fork, model};
+use super::{at_work, background, closed, context, fork, model};
 use crate::commands::CommandId;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::state::AppState;
@@ -47,6 +47,7 @@ pub fn chat_covered(app: &AppState, workspace: WorkspaceId) -> bool {
 
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
     background::on_daemon_event(app, event);
+    at_work::on_daemon_event(app, event);
     match event {
         ArchcarEvent::ProviderInteractionRequested { interaction } => {
             let asked = &mut app.screens.workspace.chat_tabs.asked;

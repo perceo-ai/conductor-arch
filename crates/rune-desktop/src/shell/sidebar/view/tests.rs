@@ -1,6 +1,9 @@
 //! How the sidebar looks and what it exposes: the pictures in the pull
 //! request, and the tree a screen reader walks.
 
+use archductor_core::archcar::protocol::ArchcarEvent;
+use archductor_core::session_kind::SessionKind;
+use archductor_core::session_state::AgentSessionState;
 use rune::{Key, Mods};
 
 use crate::daemon::fake::FakeInventory;
@@ -374,4 +377,69 @@ fn a_working_row_leads_with_the_spinner_in_the_working_colour() {
     assert!(harness.rect_in(waiting, "working").is_none());
     assert!(harness.rect_in(waiting, "status").is_some());
     harness.snapshot("sidebar-working-row");
+}
+
+/// An agent session of the first workspace, as the daemon announces one.
+fn session(ready: bool, runtime: AgentSessionState) -> ArchcarEvent {
+    ArchcarEvent::SessionStarted {
+        session_id: 7,
+        thread_id: 70,
+        workspace: fixtures::FIRST_WORKSPACE.to_owned(),
+        kind: SessionKind::new("claude"),
+        pid: 1,
+        replayed: true,
+        ready,
+        runtime_state: Some(runtime),
+    }
+}
+
+#[test]
+fn a_row_spins_for_an_agent_at_work_not_for_one_alive_and_parked() {
+    let mut harness = Harness::new();
+    let row = format!("workspace-{}", fixtures::FIRST_WORKSPACE);
+    // The daemon counts a session for as long as its process lives.
+    harness.daemon.update_inventory(|inventory| {
+        let workspace = inventory
+            .workspaces
+            .iter_mut()
+            .find(|workspace| workspace.name == fixtures::FIRST_WORKSPACE)
+            .expect("the first workspace");
+        workspace.active_sessions = 1;
+        workspace.run_running = false;
+        workspace.awaiting_input = false;
+    });
+    // Parked after its turn, as a client that connects is told.
+    harness.emit(session(true, AgentSessionState::WaitingForInput));
+    harness.emit(ArchcarEvent::SessionReady {
+        session_id: 7,
+        thread_id: 70,
+    });
+    assert!(
+        harness.rect_in(&row, "working").is_none(),
+        "a parked agent is not at work"
+    );
+    assert!(harness.rect_in(&row, "avatar").is_some());
+
+    // The same session mid-turn.
+    harness.emit(session(false, AgentSessionState::Running));
+    assert!(
+        harness.rect_in(&row, "working").is_some(),
+        "an agent mid-turn is at work"
+    );
+
+    // Its turn ends and it parks again.
+    harness.emit(ArchcarEvent::SessionReady {
+        session_id: 7,
+        thread_id: 70,
+    });
+    assert!(harness.rect_in(&row, "working").is_none());
+
+    // At work again, then gone.
+    harness.emit(session(false, AgentSessionState::Streaming));
+    assert!(harness.rect_in(&row, "working").is_some());
+    harness.emit(ArchcarEvent::SessionExited {
+        session_id: 7,
+        exit_code: Some(0),
+    });
+    assert!(harness.rect_in(&row, "working").is_none());
 }

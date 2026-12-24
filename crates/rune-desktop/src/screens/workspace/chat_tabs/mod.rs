@@ -15,6 +15,7 @@
 //! Which chat a pane shows is not kept here: that is `prefs.view(daemon)
 //! .last_chats`, read through `chats::selected`. This module only changes it.
 
+mod at_work;
 mod background;
 mod center;
 mod closed;
@@ -32,6 +33,7 @@ mod update;
 #[cfg(test)]
 mod tests;
 
+pub use at_work::agent_at_work;
 pub use center::view;
 pub use hooks::{
     can_run, chat_covered, file_opened, on_daemon_event, on_inventory, on_listed, on_resync, on_tick,
