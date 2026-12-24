@@ -31,7 +31,7 @@ make_sandbox() {
     (cd "$repo_root" && tar -cf - \
         model-corpus.json \
         scripts/generate-model-corpus.mjs \
-        desktop/src/lib/models.ts \
+        archive/desktop/src/lib/models.ts \
         ios/ArchcarKit/Sources/ArchcarKit/Stores/AgentModels.swift \
         crates/core/src/model_registry.rs \
         crates/core/src/notifications.rs \
@@ -46,11 +46,11 @@ node "$script" --check >"$work_dir/check.log" 2>&1 ||
 #    Text outside the markers is hand-maintained and deliberately left alone.
 drift_dir="$work_dir/drift"
 make_sandbox "$drift_dir"
-perl -0pi -e 's/"gpt-6\.1-sol"/"gpt-hand-edited"/' "$drift_dir/desktop/src/lib/models.ts"
+perl -0pi -e 's/"gpt-6\.1-sol"/"gpt-hand-edited"/' "$drift_dir/archive/desktop/src/lib/models.ts"
 if node "$script" --check --repo "$drift_dir" >"$work_dir/drift.log" 2>&1; then
     fail "--check passed with a drifted desktop mirror"
 fi
-grep -q "desktop/src/lib/models.ts" "$work_dir/drift.log" ||
+grep -q "archive/desktop/src/lib/models.ts" "$work_dir/drift.log" ||
     fail "drift report does not name the file that drifted: $(cat "$work_dir/drift.log")"
 
 # 3. Regenerating repairs that drift.
@@ -116,7 +116,7 @@ const fs = require("fs");
 const corpus = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
 process.stdout.write(corpus.providers.codex.models[0].id);
 ' "$corpus")"
-grep -q "\"$first_codex\"" "$repo_root/desktop/src/lib/models.ts" ||
+grep -q "\"$first_codex\"" "$repo_root/archive/desktop/src/lib/models.ts" ||
     fail "desktop mirror is missing the corpus's first codex model ($first_codex)"
 grep -q "\"$first_codex\"" "$repo_root/ios/ArchcarKit/Sources/ArchcarKit/Stores/AgentModels.swift" ||
     fail "iOS mirror is missing the corpus's first codex model ($first_codex)"

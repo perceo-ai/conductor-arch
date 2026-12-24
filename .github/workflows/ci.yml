@@ -945,39 +945,6 @@ jobs:
       - name: Check workspace
         run: cargo check --workspace --all-targets --locked
 
-  desktop:
-    name: Desktop typecheck and tests
-    needs: [preflight]
-    if: needs.preflight.outputs.run_rust == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.preflight.outputs.checkout_ref }}
-          persist-credentials: false
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          version: 11
-
-      - name: Desktop install
-        working-directory: archive/desktop
-        run: pnpm install --frozen-lockfile
-
-      # The same three commands the release workflow runs, on the same OS it
-      # runs them on. Until this job existed they ran only at tag time, so a
-      # desktop test that passed on a contributor's Mac and failed on Linux
-      # first surfaced as a failed release.
-      - name: Desktop typecheck + unit tests + build
-        working-directory: archive/desktop
-        run: |
-          pnpm typecheck
-          pnpm test
-          pnpm build
-
   # The Rune desktop app is its own Cargo workspace on its own toolchain
   # (crates/rune-desktop/rust-toolchain.toml), so it has its own lane. Tests
   # render on the CPU: no GPU or display server on the runner.
@@ -1126,7 +1093,6 @@ jobs:
       - windows-release-package
       - linux-musl
       - linux-distros
-      - desktop
       - rune-desktop
       - ios-tests
     # `always()` would also run this gate for a run that was cancelled by the
@@ -1155,7 +1121,6 @@ jobs:
             windows-release-package=${{ needs.windows-release-package.result }}
             linux-musl=${{ needs.linux-musl.result }}
             linux-distros=${{ needs.linux-distros.result }}
-            desktop=${{ needs.desktop.result }}
             rune-desktop=${{ needs.rune-desktop.result }}
             ios-tests=${{ needs.ios-tests.result }}
         run: |

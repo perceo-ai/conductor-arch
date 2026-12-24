@@ -31,7 +31,14 @@ pub fn can_run(app: &AppState, command: CommandId) -> bool {
         CommandId::EditLayout
         | CommandId::NextPanel
         | CommandId::PreviousPanel
-        | CommandId::ToggleTerminal => true,
+        | CommandId::ToggleTerminal
+        | CommandId::SaveLayoutAsNew => true,
+        // A built-in is not the person's to rename or delete.
+        CommandId::RenameLayout | CommandId::DeleteLayout => !state::active(app).builtin,
+        CommandId::SetDefaultLayout => {
+            state::workspace(app).is_some()
+                && state::repository_default(app) != Some(&state::active(app).id)
+        }
         CommandId::ToggleRightPanel => state::active(app).layout.side_leaf().is_some(),
         other => revealed(other).is_some(),
     }
@@ -43,6 +50,10 @@ pub fn run(app: &mut AppState, command: CommandId, tx: &mut Tx) {
         CommandId::NextPanel => Msg::Cycle { forward: true },
         CommandId::PreviousPanel => Msg::Cycle { forward: false },
         CommandId::ToggleRightPanel => Msg::ToggleSide,
+        CommandId::SaveLayoutAsNew => Msg::AskSaveCopy,
+        CommandId::RenameLayout => Msg::AskRename,
+        CommandId::DeleteLayout => Msg::AskDelete,
+        CommandId::SetDefaultLayout => Msg::SetRepositoryDefault,
         CommandId::ToggleTerminal => return toggle_terminal(app),
         other => match revealed(other) {
             Some(panel) => {

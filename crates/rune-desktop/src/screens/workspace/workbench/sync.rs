@@ -231,20 +231,35 @@ pub fn delete(app: &mut AppState, preset: Preset) {
     );
 }
 
-/// Make the preset on show the default for the repository on show.
-pub fn set_repository_default(app: &mut AppState) {
+/// Make a preset the default for the repository on show.
+pub fn set_repository_default(app: &mut AppState, id: &LayoutPresetId) {
     let Some(repository) = state::workspace(app).map(|facts| facts.repository.clone()) else {
         return;
     };
-    let preset = state::active(app).clone();
+    let Some(preset) = app.screens.workspace.workbench.preset(id).cloned() else {
+        return;
+    };
     let (asked, id) = (repository.clone(), preset.id.0.clone());
     app.daemon.clone().run(
         move |transport| layouts::set_repository_default(transport, &asked, &id),
         move |app, result| match result {
             Ok(()) => {
+                let shown = state::active(app).id.clone();
                 let workbench = &mut app.screens.workspace.workbench;
                 workbench.defaults.insert(repository.clone(), Some(preset.id));
                 workbench.status = Some(copy::default_set(&preset.name, &repository));
+                // A workspace with no choice of its own follows the default,
+                // so the layout on show may just have changed. Revert then
+                // goes back to that layout, not to the one left behind.
+                let now = state::active(app);
+                if now.id != shown {
+                    let layout = now.layout.clone();
+                    let workbench = &mut app.screens.workspace.workbench;
+                    workbench.drag = None;
+                    if let Some(edit) = &mut workbench.edit {
+                        edit.snapshot = layout;
+                    }
+                }
             }
             Err(DaemonError::Superseded) => {}
             Err(error) => {
