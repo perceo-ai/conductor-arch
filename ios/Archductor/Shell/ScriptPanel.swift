@@ -80,8 +80,19 @@ struct ScriptPanel: View {
     @ViewBuilder
     private var content: some View {
         if store.isConfigured(kind) == nil {
-            PanelNote("Loading…")
+            if let error = store.loadError {
+                PanelNote(error)
+                Button("Try again") { Task { await store.load() } }
+                    .buttonStyle(QuietButtonStyle())
+            } else {
+                PanelNote("Loading…")
+            }
         } else if store.isConfigured(kind) == false {
+            // Scripts that exist but cannot run here say why, rather than
+            // offering a Run the daemon would refuse.
+            if kind == .run {
+                ForEach(store.unavailableRunScripts, id: \.self) { PanelNote($0) }
+            }
             PanelNote(
                 kind == .setup
                     ? "No setup script yet. An agent can write one from this prompt:"
