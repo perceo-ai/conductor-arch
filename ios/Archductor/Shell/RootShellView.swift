@@ -119,16 +119,17 @@ private struct ShellPane: View {
         case .workspace(let id):
             if let workspace = store.workspaces.first(where: { $0.id == id }) {
                 WorkspacePane(workspace: workspace)
-                    // Rebuilt on a rename: the stores inside ask the daemon
-                    // for the workspace by name.
-                    .id("\(workspace.id)|\(workspace.name)")
+                    // Keyed by id alone. A rename (the daemon names a fresh
+                    // workspace after its first message) must not rebuild the
+                    // pane under someone typing; the pane renames its stores.
+                    .id(workspace.id)
             } else {
                 missingWorkspace
             }
         case .chat(let workspaceID, let threadID):
             if let workspace = store.workspaces.first(where: { $0.id == workspaceID }) {
                 WorkspacePane(workspace: workspace, opening: threadID)
-                    .id("\(workspace.id)|\(workspace.name)|\(threadID)")
+                    .id("\(workspace.id)|\(threadID)")
             } else {
                 missingWorkspace
             }

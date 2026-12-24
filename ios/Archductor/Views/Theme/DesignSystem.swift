@@ -103,8 +103,7 @@ enum Typeface {
 
     /// A style at the phone's size, in points, before Dynamic Type.
     static func size(_ style: TextStyleToken) -> CGFloat {
-        let factor = style.family == .sans ? uiSize / Theme.TypeScale.baseSize : 1
-        return CGFloat(style.size * factor)
+        CGFloat(style.points(uiSize: uiSize))
     }
 
     static func font(_ style: TextStyleToken) -> Font {
@@ -114,8 +113,12 @@ enum Typeface {
         case ..<650: .semibold
         default: .bold
         }
+        // Scaled here, once: `Font.system(size:)` is a fixed size, so the
+        // Dynamic Type step is `UIFontMetrics`'s, applied by
+        // `scaledPoints`, which ArchcarKit's tests pin.
+        let points = style.scaledPoints(uiSize: uiSize) { Double(UIFontMetrics.default.scaledValue(for: CGFloat($0))) }
         return Font.system(
-            size: UIFontMetrics.default.scaledValue(for: size(style)),
+            size: CGFloat(points),
             weight: weight,
             design: style.family == .sans ? .default : .monospaced)
     }

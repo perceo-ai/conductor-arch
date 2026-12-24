@@ -19,7 +19,16 @@ public final class ChatStore {
         case status
     }
 
+    /// Whether the chat list has been read: what tells a workspace with no
+    /// chats from one whose chats could not be read.
+    public enum ThreadListState: Sendable, Equatable {
+        case loading
+        case loaded
+        case failed(String)
+    }
+
     public private(set) var threads: [ChatThread] = []
+    public private(set) var threadList: ThreadListState = .loading
     public private(set) var selectedThreadID: Int64?
     public private(set) var items: [ProjectionItem] = []
     public private(set) var queued: [QueuedChatInput] = []
@@ -55,7 +64,13 @@ public final class ChatStore {
     @ObservationIgnored private var threadSessions: [Int64: Int64] = [:]
 
     private let session: DaemonSession
-    public let workspace: String
+    /// The workspace's name, which is how the daemon is asked about it.
+    /// Follows a rename; see `rename(to:)`.
+    public private(set) var workspace: String
+
+    /// The daemon renamed the workspace, say after its first message. The
+    /// store carries on under the new name, so nothing on screen is lost.
+    public func rename(to name: String) { workspace = name }
     /// The live session behind the selected thread, learned from
     /// `ensure_chat_thread_session`, a session event, or what the session
     /// already knew when the chat was opened.
@@ -82,6 +97,15 @@ public final class ChatStore {
     public func refreshThreads() async {
         await clearStale(afterRefetchSucceeded: await fetchThreads(), clearing: .threads)
         await seedTabMarks()
+    }
+
+    /// Reads the chats and, if none is on show yet, opens `opening` or else
+    /// the newest. What a pane does first, and what its Try again does after
+    /// that first read failed.
+    public func loadThreads(opening: Int64? = nil) async {
+        await refreshThreads()
+        guard selectedThreadID == nil, let first = opening ?? threads.first?.id else { return }
+        await select(threadID: first)
     }
 
     // --- Tab marks ---------------------------------------------------------
@@ -184,8 +208,14 @@ public final class ChatStore {
     }
 
     private func fetchThreads() async -> Bool {
-        guard case .chatThreads(_, let threads)? = await request(
-            ListChatThreadsRequest(workspace: workspace)) else { return false }
+        let response = await request(ListChatThreadsRequest(workspace: workspace))
+        guard case .chatThreads(_, let threads)? = response else {
+            threadList = .failed(
+                response.map { _ in UserFacingMessage.unexpectedResponse }
+                    ?? composerError ?? "The chats could not be read.")
+            return false
+        }
+        threadList = .loaded
         // Open chats first, newest first: an archived chat is history, and on a
         // phone the list is short enough that burying it is the whole design.
         self.threads = threads

@@ -29,6 +29,10 @@ public final class WorkspacesStore {
     /// A create/archive/restore is in flight; the UI disables its controls so
     /// a slow worktree operation cannot be fired twice.
     public private(set) var isMutating = false
+    /// Why the last Restore was refused, until whoever shows it clears it.
+    /// Not `lastError`, which the next request to succeed clears, often
+    /// before anyone has read it.
+    public var restoreError: String?
     /// How many inventory snapshots this store has asked the daemon for. The
     /// number is the whole point of the coalescing below, so it is observable
     /// rather than inferred from a log.
@@ -159,9 +163,12 @@ public final class WorkspacesStore {
 
     @discardableResult
     public func restore(_ workspace: WorkspaceSummary) async -> Bool {
-        await mutate(
+        restoreError = nil
+        let restored = await mutate(
             RestoreWorkspaceRequest(workspace: workspace.name),
             failure: "Could not restore \(workspace.name).")
+        if !restored { restoreError = lastError ?? "Could not restore \(workspace.name)." }
+        return restored
     }
 
     @discardableResult

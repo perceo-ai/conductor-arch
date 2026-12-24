@@ -26,10 +26,13 @@ struct WorkspacePane: View {
     @State private var creating = false
     /// Where a confirmed transfer is going, and whether to stop live agents.
     @State private var transferTarget: SavedDaemon?
-    @State private var transferring: SavedDaemon?
-    @State private var transferError: String?
-    /// Set when the source refused because an agent is still running.
-    @State private var liveSessionTarget: SavedDaemon?
+
+    /// Drafts and a transfer under way, which outlive this view: it is
+    /// rebuilt whenever another of the workspace's chats is opened, or the
+    /// workspace is left and opened again.
+    private var paneState: WorkspacePaneState {
+        model.paneStates.state(daemon: model.activeDaemon?.id ?? "", workspace: workspace.id)
+    }
 
     /// In the desktop's order: Summary, Files, Changes, Checks, then the
     /// phone's Todos, then the desktop dock's Setup, Run and Terminal.
@@ -71,30 +74,34 @@ struct WorkspacePane: View {
         }
         .alert(
             "An agent is still running",
-            isPresented: Binding(get: { liveSessionTarget != nil }, set: { if !$0 { liveSessionTarget = nil } }),
-            presenting: liveSessionTarget
+            isPresented: Binding(
+                get: { paneState.liveSessionTarget != nil },
+                set: { if !$0 { paneState.liveSessionTarget = nil } }),
+            presenting: paneState.liveSessionTarget
         ) { daemon in
             Button("Stop it and transfer", role: .destructive) { startTransfer(to: daemon, force: true) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text(transferError ?? "")
+            Text(paneState.transferError ?? "")
         }
         .alert(
             "Transfer stopped",
             isPresented: Binding(
-                get: { transferError != nil && liveSessionTarget == nil },
-                set: { if !$0 { transferError = nil } })
+                get: { paneState.transferError != nil && paneState.liveSessionTarget == nil },
+                set: { if !$0 { paneState.transferError = nil } })
         ) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(transferError ?? "")
+            Text(paneState.transferError ?? "")
         }
         // While it moves, nothing here may touch the source: a turn sent now
         // would restart its agent after the transcript and branch were taken,
-        // and the final archive would strand that work.
-        .disabled(transferring != nil)
+        // and the final archive would strand that work. The lock is the
+        // workspace's, not this view's, so opening the workspace again while
+        // it moves finds it still locked.
+        .disabled(paneState.isTransferring)
         .overlay {
-            if let transferring {
+            if let transferring = paneState.transferringTo {
                 ZStack {
                     Color.black.opacity(0.25).ignoresSafeArea()
                     ProgressView("Moving to \(transferring.label)…")
@@ -117,11 +124,18 @@ struct WorkspacePane: View {
             summary = SummaryStore(session: session, workspace: workspace.name)
             scripts = ScriptsStore(
                 session: session, workspace: workspace.name, repository: workspace.repositoryName)
-            await store.refreshThreads()
-            if let first = opening ?? store.threads.first?.id {
-                await store.select(threadID: first)
-            }
+            await store.loadThreads(opening: opening)
             await review.refreshAll()
+        }
+        // Renamed by the daemon, often after a chat's first message: the
+        // stores carry on under the new name, and nothing on screen is lost.
+        .onChange(of: workspace.name) { _, name in
+            store?.rename(to: name)
+            review?.rename(to: name)
+            files?.rename(to: name)
+            terminal?.rename(to: name)
+            summary?.rename(to: name)
+            scripts?.rename(to: name)
         }
         // Keyed on the store, which the task above makes: started alongside
         // it, this one would find nothing to watch and never run again.
@@ -134,18 +148,22 @@ struct WorkspacePane: View {
     }
 
     private func startTransfer(to daemon: SavedDaemon, force: Bool) {
-        transferring = daemon
-        transferError = nil
+        // Held by the workspace's state rather than this view, which may be
+        // gone before the transfer ends.
+        let state = paneState
+        guard state.beginTransfer(to: daemon) else { return }
+        let name = workspace.name
+        let workspaceID = workspace.id
         Task {
-            defer { transferring = nil }
+            defer { state.endTransfer() }
             do {
-                try await model.transfer(workspace: workspace.name, to: daemon, force: force)
-                shell.route = .attention
+                try await model.transfer(workspace: name, to: daemon, force: force)
+                if shell.shows(workspaceID: workspaceID) { shell.route = .attention }
             } catch WorkspaceTransfer.Failure.liveSession(let message) {
-                transferError = message
-                liveSessionTarget = daemon
+                state.transferError = message
+                state.liveSessionTarget = daemon
             } catch {
-                transferError = UserFacingMessage.describing(error)
+                state.transferError = UserFacingMessage.describing(error)
             }
         }
     }
@@ -189,7 +207,7 @@ struct WorkspacePane: View {
                         .frame(width: ShellMetrics.sectionHeader, height: ShellMetrics.paneBar)
                         .contentShape(Rectangle())
                 }
-                .disabled(transferring != nil)
+                .disabled(paneState.isTransferring)
                 .accessibilityLabel("Transfer workspace")
             }
             SidebarIconButton(
@@ -215,13 +233,23 @@ struct WorkspacePane: View {
                         ChatTabStrip(store: store, creating: $creating)
                         Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
                     }
-                    if store.threads.isEmpty {
+                    if !store.threads.isEmpty {
+                        ChatView(store: store, drafts: paneState.drafts)
+                    } else if case .failed(let reason) = store.threadList {
+                        // Not "No chats yet": there may be chats, unread.
+                        EmptyStateView(
+                            title: "Chats did not load", systemImage: "exclamationmark.bubble",
+                            detail: reason,
+                            action: (label: "Try again", run: {
+                                Task { await store.loadThreads(opening: opening) }
+                            }))
+                    } else if store.threadList == .loading {
+                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
                         EmptyStateView(
                             title: "No chats yet", systemImage: AppIcon.chats.rawValue,
                             detail: "Start one to give an agent something to do.",
                             action: (label: "New chat", run: { creating = true }))
-                    } else {
-                        ChatView(store: store)
                     }
                 }
                 // The pane bar and the tabs are the chrome here.
@@ -451,21 +479,23 @@ private struct ChatTab: View {
     let mark: ChatTabMark
     let action: () -> Void
 
-    /// The desktop's dots: a question in the warning colour, unseen work
-    /// faint. Working is said, not drawn.
-    private var dot: Color? {
-        switch mark {
-        case .needsInput: palette.warning
-        case .finished: palette.textQuiet
-        case .none, .working: nil
-        }
-    }
-
     var body: some View {
         Button(action: action) {
             HStack(spacing: ShellMetrics.tight) {
-                if let dot {
-                    Circle().fill(dot).frame(width: ShellMetrics.dot, height: ShellMetrics.dot)
+                // The desktop's marks: a spinner while the agent works, a
+                // question's dot in the warning colour, unseen work faint.
+                switch mark.indicator {
+                case .spinner:
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(palette.textMuted)
+                        .accessibilityHidden(true)
+                case .dot(let tone):
+                    Circle()
+                        .fill(tone == .warning ? palette.warning : palette.textQuiet)
+                        .frame(width: ShellMetrics.dot, height: ShellMetrics.dot)
+                case .none:
+                    EmptyView()
                 }
                 Text(title)
                     .font(selected ? Typeface.secondaryStrong : Typeface.secondary)

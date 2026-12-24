@@ -44,7 +44,13 @@ public final class ScriptsStore {
     public var notice: String?
 
     private let session: DaemonSession
-    public let workspace: String
+    /// The workspace's name, which is how the daemon is asked about it.
+    /// Follows a rename; see `rename(to:)`.
+    public private(set) var workspace: String
+
+    /// The daemon renamed the workspace, say after its first message. The
+    /// store carries on under the new name, so nothing on screen is lost.
+    public func rename(to name: String) { workspace = name }
     public let repository: String
 
     public init(session: DaemonSession, workspace: String, repository: String) {

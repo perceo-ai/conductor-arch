@@ -258,6 +258,17 @@ struct HistoryPage: View {
             }
         }
         .background(palette.bg)
+        // A refused Restore says why; the row alone would just stay archived.
+        .alert(
+            "Restore failed",
+            isPresented: Binding(
+                get: { store.restoreError != nil },
+                set: { if !$0 { store.restoreError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(store.restoreError ?? "")
+        }
     }
 }
 
