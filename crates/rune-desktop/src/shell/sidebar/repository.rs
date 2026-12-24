@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use rune::{El, row};
+use rune::{El, SurfaceFit, el, row};
 
 use super::handoff::{self, Handoff};
 use super::heading::{self, Heading, Level};
@@ -17,7 +17,7 @@ use super::{menus, peeks, rows};
 use crate::state::AppState;
 use crate::strings::sidebar as copy;
 use crate::strings::{sidebar_menus, sidebar_peeks};
-use crate::theme::space;
+use crate::theme::{radius, size, space, typography};
 use crate::ui::menu::{Menu, context};
 use crate::ui::{self, PeekCard, Ui, icons};
 
@@ -53,7 +53,9 @@ pub fn section(
 }
 
 fn heading(app: &AppState, ui: &mut Ui, group: &RepositoryGroup, key: &str, folded: bool) -> El {
-    let header = Heading::new(&group.name, Level::Repository).folds(key, folded);
+    let header = Heading::new(&group.name, Level::Repository)
+        .folds(key, folded)
+        .lead(avatar(app, ui, group));
     // A workspace whose repository the daemon no longer lists is still
     // shown, but there is nothing to do to the repository itself.
     if !group.listed {
@@ -72,6 +74,34 @@ fn heading(app: &AppState, ui: &mut Ui, group: &RepositoryGroup, key: &str, fold
     PeekCard::new(&format!("peek-{key}"), sidebar_peeks::REPOSITORY_DETAILS)
         .anchor(&heading_key)
         .build(app, ui, built, |ui| peeks::repository(app, ui, &group.name))
+}
+
+/// What leads a repository's heading: the picture of the account that owns
+/// it, or the repository's first letter on a tile until there is one.
+/// Decoration only: the heading is named by the repository.
+fn avatar(app: &AppState, ui: &Ui, group: &RepositoryGroup) -> El {
+    let theme = &ui.theme;
+    let side = ui.kit.text_size(size::AVATAR);
+    match app.shell.avatars.ready(&group.name) {
+        Some(picture) => el()
+            .size(side, side)
+            .radius(radius::XS)
+            .pixels_fit(picture.pixels(), SurfaceFit::Fit)
+            .a11y_hidden()
+            .key("avatar-picture"),
+        None => row()
+            .size(side, side)
+            .center()
+            .radius(radius::XS)
+            .fill(theme.surface.raised.into())
+            .child(ui::label(
+                &group.monogram,
+                typography::MICRO,
+                theme.text.label,
+            ))
+            .a11y_hidden()
+            .key("avatar-monogram"),
+    }
 }
 
 /// The buttons at the end of a repository's heading.

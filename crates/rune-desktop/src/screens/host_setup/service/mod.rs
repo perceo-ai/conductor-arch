@@ -153,6 +153,9 @@ pub fn install(app: &mut AppState) {
         // The machine finds its own binary: a path from this computer would
         // be wrong on any other.
         archcar_path: None,
+        // The field is the whole choice here, and blank says "no listener".
+        // Without this the daemon would keep the address already installed.
+        no_listen: choice == ListenChoice::Off,
     };
     app.daemon
         .request(ArchcarRequest::InstallService { input }, |app, outcome| {

@@ -239,6 +239,13 @@ fn installing_sends_the_typed_address_and_shows_the_running_service() {
         })
         .collect();
     assert_eq!(listens, [Some(LISTEN.to_owned())]);
+    assert!(
+        harness.daemon.requests().iter().all(|request| !matches!(
+            request,
+            ArchcarRequest::InstallService { input } if input.no_listen
+        )),
+        "a typed address never also asks for no listener"
+    );
     let state = &harness.state().screens.host_setup.service;
     assert_eq!(state.install, AsyncAction::Done(copy::INSTALLED.to_owned()));
     assert_eq!(pill(&harness).as_deref(), Some(shared::RUNNING));
@@ -265,7 +272,7 @@ fn a_blank_address_installs_with_no_listener_and_a_bad_one_sends_nothing() {
     harness.click("service-install-button");
     assert!(harness.daemon.requests().iter().any(|request| matches!(
         request,
-        ArchcarRequest::InstallService { input } if input.listen.is_none()
+        ArchcarRequest::InstallService { input } if input.listen.is_none() && input.no_listen
     )));
 }
 

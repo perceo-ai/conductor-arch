@@ -7,6 +7,7 @@
 //! the dialogs, machines and panes that other modules own.
 
 mod ask;
+mod avatars;
 pub mod handoff;
 mod heading;
 mod machine;
@@ -19,6 +20,7 @@ mod state;
 pub mod update;
 mod view;
 
+pub use avatars::{Avatars, load as load_avatars, poll as poll_avatars};
 pub use state::State;
 pub use update::load_machines;
 pub use view::view;

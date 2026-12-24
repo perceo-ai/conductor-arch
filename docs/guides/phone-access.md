@@ -110,7 +110,7 @@ HTTP/2 support. Keep the `.p8` key out of this repository.
 
 ```sh
 archductor service uninstall            # remove the service entirely
-archductor service install              # keep the service, drop the listener
+archductor service install --no-listen  # keep the service, drop the listener
 ```
 
 Either clears the saved address, so the next daemon binds no TCP port. The

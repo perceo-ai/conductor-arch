@@ -14,6 +14,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use super::system::SystemHost;
 
+/// The program downloads are made with. It ships with macOS, Windows and
+/// nearly every Linux, and core already uses it for the same reason.
+pub(super) const DOWNLOADER: &str = "curl";
+
 /// A program to run: what, with which arguments, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invocation {
@@ -73,6 +77,8 @@ pub enum HostCall {
     Run(Invocation),
     /// Start a program and leave it running.
     Launch(Invocation),
+    /// Fetch what is at an address.
+    Download(String),
     OpenPath(PathBuf),
     RevealPath(PathBuf),
 }
@@ -99,6 +105,8 @@ pub struct Script {
     paths: BTreeSet<PathBuf>,
     /// What is in the files a test wrote.
     contents: BTreeMap<PathBuf, Vec<u8>>,
+    /// What `download` fetches, by address.
+    served: BTreeMap<String, Vec<u8>>,
 }
 
 /// See the module documentation. Cheap to clone; clones share one host.
@@ -170,6 +178,40 @@ impl Host {
             script.paths.insert(path.to_path_buf());
             script.contents.insert(path.to_path_buf(), bytes.to_vec());
         });
+    }
+
+    /// Script what is at `url`, so `download` fetches it.
+    pub fn serve(&self, url: &str, bytes: &[u8]) {
+        self.script(|script| script.served.insert(url.to_owned(), bytes.to_vec()));
+    }
+
+    /// Fetch what is at `url`, an `https` address, when it is at most
+    /// `limit` bytes.
+    ///
+    /// # Errors
+    /// [`RunError`] when `curl` is missing, the address does not answer in
+    /// time or with success, or what it sends is over the limit.
+    pub fn download(&self, url: &str, limit: u64) -> Result<Vec<u8>, RunError> {
+        let bytes = match self {
+            Self::System(system) => system.download(url, limit)?,
+            Self::Scripted(_) => self
+                .script(|script| {
+                    script.calls.push(HostCall::Download(url.to_owned()));
+                    script.served.get(url).cloned()
+                })
+                .flatten()
+                .ok_or_else(|| RunError::Failed {
+                    program: DOWNLOADER.to_owned(),
+                    detail: format!("nothing is served at {url}"),
+                })?,
+        };
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
+            return Err(RunError::Failed {
+                program: DOWNLOADER.to_owned(),
+                detail: format!("{url} sent more than {limit} bytes"),
+            });
+        }
+        Ok(bytes)
     }
 
     /// Read a whole file of at most `limit` bytes.
@@ -308,6 +350,22 @@ mod tests {
             "calls are recorded in order"
         );
         assert_eq!(host.calls().len(), 3);
+    }
+
+    #[test]
+    fn a_scripted_host_downloads_only_what_it_serves_and_within_the_limit() {
+        let host = Host::scripted();
+        host.serve("https://example.test/a.png", &[1, 2, 3]);
+        assert_eq!(
+            host.download("https://example.test/a.png", 3),
+            Ok(vec![1, 2, 3])
+        );
+        assert!(host.download("https://example.test/a.png", 2).is_err());
+        assert!(host.download("https://example.test/b.png", 3).is_err());
+        assert_eq!(
+            host.calls().first(),
+            Some(&HostCall::Download("https://example.test/a.png".to_owned()))
+        );
     }
 
     #[test]

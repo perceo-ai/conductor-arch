@@ -73,8 +73,14 @@ archductor service uninstall
   Without that, macOS runs the daemon and every agent it starts at utility
   priority, and requests take seconds whenever the machine is busy. A service
   installed by an older version keeps the old setting: `archductor service
-  status` warns about it, and `archductor service install` (with your
-  `--listen` address, if you use one) rewrites it. That restarts the daemon.
+  status` warns about it, and `archductor service install` rewrites it. That
+  restarts the daemon.
+- **Reinstalling**: `archductor service install` over an installed service
+  keeps that service's listen address, any environment variables its unit
+  sets (push-notification settings, or ones you added by hand), and an
+  open-file limit higher than the default. It re-derives `PATH` and the
+  binary path, and a variable set in the shell you run it from wins over the
+  installed one. `--listen` changes the address; `--no-listen` removes it.
 - **Windows**: logon tasks have the same scope. Running while logged off means
   storing the account password in Task Scheduler, which Archductor will not do
   on your behalf.

@@ -119,7 +119,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"
-          git add model-corpus.json desktop/src/lib/models.ts \
+          git add model-corpus.json archive/desktop/src/lib/models.ts \
             ios/ArchcarKit/Sources/ArchcarKit/Stores/AgentModels.swift \
             crates/core/src/model_registry.rs crates/core/src/notifications.rs \
             crates/core/tests/fixtures/model_labels.json

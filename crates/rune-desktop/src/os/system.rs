@@ -7,15 +7,20 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use super::host::{Invocation, RunError};
+use super::host::{DOWNLOADER, Invocation, RunError};
 use super::platform::Platform;
 
 /// How long the login shell gets to print its `PATH`.
 const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long a program whose output we read may run.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a download may take, in seconds, as `curl` is told.
+const DOWNLOAD_SECONDS: &str = "20";
+/// Tells the files of downloads under way apart.
+static DOWNLOADS: AtomicU64 = AtomicU64::new(0);
 /// How often a running program is checked on.
 const POLL: Duration = Duration::from_millis(20);
 
@@ -118,6 +123,49 @@ impl SystemHost {
                 detail: output.stderr.trim().to_owned(),
             })
         }
+    }
+
+    /// Fetch what is at `url` over `https`, giving up on anything larger
+    /// than `limit` bytes. It is written to a file of its own and read
+    /// back, because what a program prints is kept as text.
+    pub(super) fn download(&self, url: &str, limit: u64) -> Result<Vec<u8>, RunError> {
+        let file = std::env::temp_dir().join(format!(
+            "archductor-download-{}-{}",
+            std::process::id(),
+            DOWNLOADS.fetch_add(1, Ordering::Relaxed)
+        ));
+        let target = file.to_string_lossy().into_owned();
+        let limit = limit.to_string();
+        let fetched = self
+            .run(&Invocation::new(
+                DOWNLOADER,
+                &[
+                    "--fail",
+                    "--silent",
+                    "--show-error",
+                    "--location",
+                    "--proto",
+                    "=https",
+                    "--proto-redir",
+                    "=https",
+                    "--max-time",
+                    DOWNLOAD_SECONDS,
+                    "--max-filesize",
+                    &limit,
+                    "--output",
+                    &target,
+                    "--",
+                    url,
+                ],
+            ))
+            .and_then(|_| {
+                std::fs::read(&file).map_err(|error| RunError::Failed {
+                    program: DOWNLOADER.to_owned(),
+                    detail: error.to_string(),
+                })
+            });
+        let _ = std::fs::remove_file(&file);
+        fetched
     }
 
     pub(super) fn launch(&self, invocation: &Invocation) -> Result<(), RunError> {

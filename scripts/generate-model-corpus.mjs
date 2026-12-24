@@ -198,8 +198,8 @@ function labelFixture(existingText) {
 }
 
 const regions = [
-  { file: "desktop/src/lib/models.ts", id: "models", render: desktopModels },
-  { file: "desktop/src/lib/models.ts", id: "labels", render: desktopLabels },
+  { file: "archive/desktop/src/lib/models.ts", id: "models", render: desktopModels },
+  { file: "archive/desktop/src/lib/models.ts", id: "labels", render: desktopLabels },
   {
     file: "ios/ArchcarKit/Sources/ArchcarKit/Stores/AgentModels.swift",
     id: "models",
