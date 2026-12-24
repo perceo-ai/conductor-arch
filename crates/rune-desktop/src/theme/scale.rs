@@ -20,6 +20,22 @@ pub mod space {
     pub const XXL: f32 = 32.0;
 }
 
+/// The room around the headings in the sidebar's list. A section stands
+/// clear of what is above it and close to its own rows; a repository, one
+/// level down, stands a little clear of the repository before it.
+pub mod sidebar {
+    use super::space;
+
+    /// Above a section heading ("Archductors", "Workspaces").
+    pub const SECTION_ABOVE: f32 = space::LG;
+    /// Between a section heading and its first row.
+    pub const SECTION_BELOW: f32 = space::HAIR;
+    /// Above a repository's heading.
+    pub const REPOSITORY_ABOVE: f32 = space::XS;
+    /// Between a repository's heading and its rows, and between the rows.
+    pub const REPOSITORY_BELOW: f32 = space::HAIR;
+}
+
 /// Corner radii, assigned by element size so curvature looks constant.
 pub mod radius {
     /// Chips, inline code, tiny badges.

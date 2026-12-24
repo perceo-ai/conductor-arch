@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 
 use rune::{El, Tx};
-use rune_kit::shell::{Sidebar, SidebarHeader, SidebarRow, SidebarSection};
+use rune_kit::shell::{Sidebar, SidebarRow};
 
 use super::handoff::{self, Handoff};
+use super::heading::{self, Heading, Level};
 use super::model::{Empty, SidebarInput, SidebarModel};
 use super::{machine, repository, rows};
 use crate::commands::{self, CommandId};
@@ -13,7 +14,6 @@ use crate::state::{AppState, Connection, Route};
 use crate::strings::{self, sidebar as copy};
 use crate::theme::typography;
 use crate::ui::{self, Ui, icons};
-use crate::update::{Msg, update};
 
 /// The key of the Archductors section, as saved in `collapsed_sections`.
 const ARCHDUCTORS_KEY: &str = "archductors";
@@ -52,18 +52,18 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
             &icons::HISTORY,
         ))
         .header(search(app, ui))
-        .section(archductors(&model, collapsed, ui))
-        .child(
-            SidebarHeader::new(copy::WORKSPACES)
+        .child(archductors(&model, collapsed, ui))
+        .child(heading::alone(
+            Heading::new(copy::WORKSPACES, Level::Section)
                 .action(add(
                     ui,
                     copy::ADD_REPOSITORY,
                     handoff::ADD_REPOSITORY_KEY,
                     Handoff::AddRepository,
                 ))
-                .build(&ui.kit)
+                .build(ui)
                 .key("workspaces-heading"),
-        );
+        ));
     let sidebar = match model.workspaces_empty {
         Some(reason) => sidebar.child(rows::note(ui, workspaces_note(reason), "workspaces-empty")),
         None => sidebar,
@@ -116,8 +116,10 @@ fn search(app: &AppState, ui: &Ui) -> El {
     row.build(&ui.kit).role("button").key("sidebar-search")
 }
 
-fn archductors(model: &SidebarModel, collapsed: &BTreeSet<String>, ui: &Ui) -> SidebarSection {
+fn archductors(model: &SidebarModel, collapsed: &BTreeSet<String>, ui: &Ui) -> El {
+    let folded = collapsed.contains(ARCHDUCTORS_KEY);
     let rows: Vec<El> = match model.archductors_empty {
+        _ if folded => Vec::new(),
         Some(reason) => vec![rows::note(
             ui,
             archductors_note(reason),
@@ -129,19 +131,17 @@ fn archductors(model: &SidebarModel, collapsed: &BTreeSet<String>, ui: &Ui) -> S
             .map(|row| rows::archductor(ui, row))
             .collect(),
     };
-    section(
-        ARCHDUCTORS_KEY.to_owned(),
-        copy::ARCHDUCTORS,
-        model.archductors.len(),
-        collapsed,
-        rows,
-    )
-    .action(add(
-        ui,
-        copy::NEW_ARCHDUCTOR,
-        "new-archductor",
-        Handoff::NewArchductor,
-    ))
+    let heading = Heading::new(copy::ARCHDUCTORS, Level::Section)
+        .folds(ARCHDUCTORS_KEY, folded)
+        .action(add(
+            ui,
+            copy::NEW_ARCHDUCTOR,
+            "new-archductor",
+            Handoff::NewArchductor,
+        ))
+        .build(ui)
+        .key("archductors-heading");
+    heading::group(ui, copy::ARCHDUCTORS, Level::Section, heading, rows).key(ARCHDUCTORS_KEY)
 }
 
 /// The small "+" at the end of a heading.
@@ -152,25 +152,6 @@ fn add(ui: &Ui, label: &str, key: &'static str, opens: Handoff) -> El {
         .key(key)
         // Reached with the arrow keys like a row, but not pressed by them.
         .no_focus_follows()
-}
-
-/// A titled, countable, foldable group of rows.
-fn section(
-    key: String,
-    title: &str,
-    count: usize,
-    collapsed: &BTreeSet<String>,
-    rows: Vec<El>,
-) -> SidebarSection {
-    let toggled = key.clone();
-    SidebarSection::new(title)
-        .collapsed(collapsed.contains(&key))
-        .key(key)
-        .count(count)
-        .on_toggle(move |state: &mut AppState, _: &mut Tx| {
-            update(state, Msg::ToggleSection(toggled.clone()));
-        })
-        .rows(rows)
 }
 
 const fn archductors_note(reason: Empty) -> &'static str {
