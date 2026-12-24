@@ -569,3 +569,123 @@ fn a_prompt_with_no_chat_to_go_to_says_so() {
         0
     );
 }
+
+/// A screen of numbered output whose first line is number `top`.
+fn output_from(top: usize) -> String {
+    (top..top + 24)
+        .map(|line| format!("{line:>6}  Compiling archductor-core v0.18.4"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The left part of the terminal area's middle lines: where output is.
+fn middle_of_the_terminal(harness: &Harness) -> [f32; 4] {
+    let [x, y, _, height] = harness.rect("terminal-area").unwrap();
+    [x + 20.0, y + height / 4.0, 160.0, height / 2.0]
+}
+
+/// How many of the first terminal's rows draw nothing.
+fn quiet_rows(harness: &Harness) -> usize {
+    dock(harness)
+        .terminals
+        .first()
+        .unwrap()
+        .drawn
+        .iter()
+        .filter(|row| row.reading_line_text().is_some())
+        .count()
+}
+
+/// A terminal with about two thousand rows of scrollback.
+fn long_terminal(shell: &Shell) -> Harness {
+    let mut harness = shell.open();
+    widen_dock(&mut harness);
+    open_terminal(&mut harness, 70);
+    for step in 1..=100 {
+        shell.show(&output_from(step * 20));
+        harness.emit(ArchcarEvent::SessionScreenUpdated { session_id: 70 });
+    }
+    harness
+}
+
+#[test]
+fn rows_far_from_the_screen_draw_nothing_and_still_read() {
+    let shell = Shell::new();
+    let mut harness = long_terminal(&shell);
+    let rows = dock(&harness).terminals.first().unwrap().drawn.len();
+    assert!(rows > 2_000, "{rows} rows of scrollback");
+    assert!(
+        quiet_rows(&harness) > rows / 2,
+        "most rows are far from the end, where the dock is"
+    );
+    let middle = middle_of_the_terminal(&harness);
+    assert_eq!(harness.blank(&[middle]), [false]);
+
+    // A screen reader is given each row's reading line where it has one,
+    // so a row that draws nothing still reads.
+    let terminal = dock(&harness).terminals.first().unwrap();
+    let early = terminal.drawn.get(100).unwrap();
+    assert_eq!(early.text(), "");
+    assert_eq!(
+        early.reading_line_text(),
+        Some("   120  Compiling archductor-core v0.18.4")
+    );
+    assert_eq!(
+        terminal.drawn.last().unwrap().text(),
+        "  2023  Compiling archductor-core v0.18.4"
+    );
+}
+
+#[test]
+fn scrolling_never_shows_a_frame_with_rows_missing() {
+    let shell = Shell::new();
+    let mut harness = long_terminal(&shell);
+    let middle = middle_of_the_terminal(&harness);
+    harness.keep_scroll();
+    // A wheel notch a frame, then a hard fling: ninety rows a frame.
+    for (step, frames) in [(-120.0, 40), (-1_500.0, 12), (1_500.0, 12)] {
+        for frame in 0..frames {
+            let _ = harness.timed_wheel("terminal-area", step, 1);
+            assert_eq!(
+                harness.blank_now(&[middle]),
+                [false],
+                "frame {frame} of scrolling {step} points a frame"
+            );
+        }
+    }
+    let terminal = dock(&harness).terminals.first().unwrap();
+    assert!(
+        terminal.near.end < terminal.drawn.len(),
+        "the dock is scrolled well away from the end: {:?}",
+        terminal.near
+    );
+}
+
+#[test]
+fn a_terminal_scrolled_away_comes_back_on_screen_with_its_end_drawn() {
+    let shell = Shell::new();
+    let mut harness = long_terminal(&shell);
+    let middle = middle_of_the_terminal(&harness);
+    harness.wheel("terminal-area", -20_000.0);
+    let id = dock(&harness).terminals.first().unwrap().id;
+
+    // Another tab and back: the terminal's area is new, and opens at its
+    // end before it has said where it is scrolled to.
+    for tab in [Tab::Setup, Tab::Terminal(id)] {
+        harness.runtime().update(|app: &mut crate::state::AppState, _: &mut rune::Tx| {
+            super::update(
+                app,
+                super::Msg::Select {
+                    workspace: WORKSPACE.to_owned(),
+                    tab,
+                },
+            );
+        });
+        harness.runtime().frame(0.0);
+    }
+    assert_eq!(
+        harness.blank_now(&[middle]),
+        [false],
+        "the first frame back shows the end of the terminal"
+    );
+}

@@ -122,7 +122,12 @@ pub(super) fn screen_read(app: &mut AppState, session: i64, result: &Result<Stri
             if let Ok(snapshot) = result
                 && let Some(applied) = terminal.screen.apply(snapshot)
             {
-                surface::redraw(&mut terminal.drawn, &terminal.screen, applied);
+                surface::redraw(
+                    &mut terminal.drawn,
+                    &terminal.screen,
+                    applied,
+                    &terminal.near,
+                );
             }
         }
     });
