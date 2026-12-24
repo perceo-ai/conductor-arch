@@ -72,7 +72,7 @@ fn measure(mut update: impl FnMut() -> (Duration, Duration)) -> (Duration, Durat
 #[test]
 fn a_full_scrollback_does_not_slow_a_new_line_down() {
     let mut report =
-        String::from("scrollback | new line: frames, paint | echoed key: frames, paint | wheel notch\n");
+        String::from("scrollback | new line: frames, paint | echoed key: frames, paint | wheel notch | new line while scrolled up: frames, paint\n");
     let mut new_lines = Vec::new();
     for scrollback in [0_usize, 5_000, 20_000] {
         let shell = Shell::new();
@@ -103,9 +103,17 @@ fn a_full_scrollback_does_not_slow_a_new_line_down() {
         });
         harness.keep_scroll();
         let wheel = median(harness.timed_wheel("terminal-area", -120.0, SAMPLES));
+        // Output goes on arriving while a person reads further up.
+        let away = measure(|| {
+            top += 1;
+            show(&shell, &mut harness, &screen(top, None))
+        });
 
         new_lines.push(new_line.0);
-        let _ = writeln!(report, "{scrollback} | {new_line:?} | {echo:?} | {wheel:?}");
+        let _ = writeln!(
+            report,
+            "{scrollback} | {new_line:?} | {echo:?} | {wheel:?} | {away:?}"
+        );
         harness.write_report("terminal-bench", &report);
     }
     if let (Some(empty), Some(full)) = (new_lines.first(), new_lines.last()) {

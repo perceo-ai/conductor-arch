@@ -28,3 +28,17 @@ pub const CELL_ADVANCE: f32 = 0.6;
 
 /// How strongly faint (SGR 2) output is drawn.
 pub const FAINT_OPACITY: f32 = 0.6;
+
+/// How many rows above and below what a terminal shows are drawn as well,
+/// so that scrolling reaches rows that are already there. Rows farther off
+/// draw nothing until the terminal is scrolled toward them.
+pub const NEAR_MARGIN: usize = 128;
+
+/// The rows that count as near the screen move in steps this size: one
+/// change of state a step, not one a row.
+pub const NEAR_STEP: usize = 64;
+
+/// How many rows at the end of a terminal are always drawn, wherever it is
+/// scrolled to: a terminal comes back on screen at its end, and has to
+/// have something there in that frame. More rows than a dock shows.
+pub const NEAR_END: usize = 256;
