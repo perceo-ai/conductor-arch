@@ -16,38 +16,9 @@ struct SummaryPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 summary
-                PanelSection(title: "Current chat") {
-                    if threadID == nil {
-                        PanelNote("Open a chat to see what it is keeping track of.")
-                    } else if let kept = store.currentChat {
-                        MarkdownText(source: kept)
-                    } else if let error = store.briefingError {
-                        PanelNote(error)
-                    } else {
-                        PanelNote("Nothing is kept for this chat yet. It appears after the next turn.")
-                    }
-                }
-                PanelSection(title: "Open work") {
-                    if store.openTasks.isEmpty {
-                        PanelNote("No work is being tracked on this branch.")
-                    } else {
-                        ForEach(store.openTasks) { task in taskRow(task) }
-                    }
-                }
-                if !store.overlaps.isEmpty {
-                    PanelSection(title: "Agent sessions working on the same files") {
-                        ForEach(store.overlaps, id: \.self) { overlap in
-                            VStack(alignment: .leading, spacing: ShellMetrics.hair) {
-                                Text("\(overlap.sessionTitle) and \(overlap.otherSessionTitle)")
-                                    .font(Typeface.body)
-                                    .foregroundStyle(palette.text)
-                                Text(overlap.paths.joined(separator: "\n"))
-                                    .font(Typeface.monoSmall)
-                                    .foregroundStyle(palette.textMuted)
-                            }
-                        }
-                    }
-                }
+                SummaryCurrentChat(store: store, threadID: threadID)
+                SummaryOpenWork(tasks: store.openTasks)
+                SummaryOverlaps(overlaps: store.overlaps)
             }
             .padding(Metrics.pageInset)
         }
@@ -129,8 +100,47 @@ struct SummaryPanel: View {
             .disabled(store.busy != nil)
         }
     }
+}
 
-    private func taskRow(_ task: TrackedTask) -> some View {
+/// What the briefing keeps for the chat on show.
+private struct SummaryCurrentChat: View {
+    let store: SummaryStore
+    let threadID: Int64?
+
+    var body: some View {
+        PanelSection(title: "Current chat") {
+            if threadID == nil {
+                PanelNote("Open a chat to see what it is keeping track of.")
+            } else if let kept = store.currentChat {
+                MarkdownText(source: kept)
+            } else if let error = store.briefingError {
+                PanelNote(error)
+            } else {
+                PanelNote("Nothing is kept for this chat yet. It appears after the next turn.")
+            }
+        }
+    }
+}
+
+private struct SummaryOpenWork: View {
+    let tasks: [TrackedTask]
+
+    var body: some View {
+        PanelSection(title: "Open work") {
+            if tasks.isEmpty {
+                PanelNote("No work is being tracked on this branch.")
+            } else {
+                ForEach(tasks) { task in SummaryTaskRow(task: task) }
+            }
+        }
+    }
+}
+
+private struct SummaryTaskRow: View {
+    @Environment(\.palette) private var palette
+    let task: TrackedTask
+
+    var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: ShellMetrics.gap) {
             VStack(alignment: .leading, spacing: ShellMetrics.hair) {
                 Text(task.title)
@@ -146,6 +156,34 @@ struct SummaryPanel: View {
             Text(task.statusLabel)
                 .font(Typeface.micro)
                 .foregroundStyle(task.status == "blocked" ? palette.warning : palette.textMuted)
+        }
+        }
+}
+
+private struct SummaryOverlaps: View {
+    let overlaps: [SessionOverlap]
+
+    var body: some View {
+        if !overlaps.isEmpty {
+            PanelSection(title: "Agent sessions working on the same files") {
+                ForEach(overlaps, id: \.self) { overlap in SummaryOverlapRow(overlap: overlap) }
+            }
+        }
+    }
+}
+
+private struct SummaryOverlapRow: View {
+    @Environment(\.palette) private var palette
+    let overlap: SessionOverlap
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ShellMetrics.hair) {
+            Text("\(overlap.sessionTitle) and \(overlap.otherSessionTitle)")
+                .font(Typeface.body)
+                .foregroundStyle(palette.text)
+            Text(overlap.paths.joined(separator: "\n"))
+                .font(Typeface.monoSmall)
+                .foregroundStyle(palette.textMuted)
         }
     }
 }

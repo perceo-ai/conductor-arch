@@ -60,13 +60,8 @@ struct DaemonsView: View {
             securityNote
         case .agents, .usage, .repository, .advanced:
             if let machine {
-                switch section {
-                case .agents: AgentsSettings(store: machine)
-                case .usage: UsageSettings(store: machine)
-                case .repository:
-                    RepositorySettings(store: machine, repositories: model.workspaces?.repositories ?? [])
-                default: AdvancedSettings(store: machine)
-                }
+                MachineSection(
+                    section: section, store: machine, repositories: model.workspaces?.repositories ?? [])
             } else {
                 PanelNote("Connect to a machine to see its settings.")
                     .padding(.horizontal, Metrics.rowInset)
@@ -217,5 +212,21 @@ struct DaemonsView: View {
         .background(
             palette.tint(.warning).fill,
             in: RoundedRectangle(cornerRadius: Metrics.radiusLarge, style: .continuous))
+    }
+}
+
+/// One of the sections read from the machine in use.
+private struct MachineSection: View {
+    let section: SettingsSection
+    let store: MachineSettingsStore
+    let repositories: [RepositorySummary]
+
+    var body: some View {
+        switch section {
+        case .agents: AgentsSettings(store: store)
+        case .usage: UsageSettings(store: store)
+        case .repository: RepositorySettings(store: store, repositories: repositories)
+        default: AdvancedSettings(store: store)
+        }
     }
 }

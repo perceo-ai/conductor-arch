@@ -1,5 +1,24 @@
 # Progress
 
+## iOS Sidebar: Launch Crash Fixed, Compact Density (2026-12-24)
+
+- The phone app crashed on launch on a real iPhone (Debug build, many
+  repositories): the main thread ran out of stack building the sidebar.
+  The sidebar's list is now a set of small views (pages, Archductors, one
+  per repository, one per workspace row) instead of one nested closure. The
+  side panel's switch, the Summary sections and the Settings sections were
+  split the same way.
+- `make ios-device` builds and installs the Release configuration.
+- The sidebar is drawn at the desktop's Compact density and type size, and
+  Dashboard, Attention, History, Search and Settings are one row of glyphs.
+  On an iPhone 15 Pro on its side the first repository and five of its
+  workspaces show without scrolling. Settings is no longer a row at the
+  foot.
+- Checked: Debug build on an iPhone 15 Pro simulator against a scratch
+  daemon with 15 repositories and 63 workspaces. The crash itself was not
+  reproduced on the simulator, so the fix is confirmed only on the phone.
+  CLI and desktop are unchanged.
+
 ## iOS Summary, Setup And Run, Settings Sections, Icons, Tab Marks (2026-12-24)
 
 - Last step of the iOS redesign, all on the one pull request.

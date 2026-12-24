@@ -128,6 +128,7 @@ ios-device:
 	cd ios && xcodegen generate
 	cd ios && xcodebuild -project Archductor.xcodeproj -scheme Archductor \
 		-destination 'platform=iOS,id=$(DEVICE)' -derivedDataPath build/device \
+		-configuration Release \
 		-allowProvisioningUpdates DEVELOPMENT_TEAM=$(TEAM) CODE_SIGN_STYLE=Automatic build
 	xcrun devicectl device install app --device $(DEVICE) \
-		ios/build/device/Build/Products/Debug-iphoneos/Archductor.app
+		ios/build/device/Build/Products/Release-iphoneos/Archductor.app

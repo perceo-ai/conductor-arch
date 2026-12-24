@@ -106,7 +106,17 @@ enum Typeface {
         CGFloat(style.points(uiSize: uiSize))
     }
 
+    /// A style at the desktop's own size, for the sidebar, which is drawn
+    /// at the desktop's Compact density.
+    static func compact(_ style: TextStyleToken) -> Font {
+        font(style, points: CGFloat(style.size))
+    }
+
     static func font(_ style: TextStyleToken) -> Font {
+        font(style, points: size(style))
+    }
+
+    private static func font(_ style: TextStyleToken, points: CGFloat) -> Font {
         let weight: Font.Weight = switch style.weight {
         case ..<450: .regular
         case ..<550: .medium
