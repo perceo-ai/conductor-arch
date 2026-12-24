@@ -21,6 +21,8 @@ struct WorkspacePane: View {
     @State private var review: ReviewStore?
     @State private var files: FilesStore?
     @State private var terminal: TerminalStore?
+    @State private var summary: SummaryStore?
+    @State private var scripts: ScriptsStore?
     @State private var creating = false
     /// Where a confirmed transfer is going, and whether to stop live agents.
     @State private var transferTarget: SavedDaemon?
@@ -29,13 +31,16 @@ struct WorkspacePane: View {
     /// Set when the source refused because an agent is still running.
     @State private var liveSessionTarget: SavedDaemon?
 
-    /// In the desktop's order: Files, Changes, Checks, then what the phone
-    /// adds to them.
+    /// In the desktop's order: Summary, Files, Changes, Checks, then the
+    /// phone's Todos, then the desktop dock's Setup, Run and Terminal.
     enum SidePanel: String, CaseIterable, Identifiable {
+        case summary = "Summary"
         case files = "Files"
         case changes = "Changes"
         case checks = "Checks"
         case todos = "Todos"
+        case setup = "Setup"
+        case run = "Run"
         case terminal = "Terminal"
         var id: String { rawValue }
     }
@@ -109,6 +114,9 @@ struct WorkspacePane: View {
             // The shell is only spawned when the Terminal panel is opened; a
             // workspace should not gain a process because someone looked at it.
             terminal = TerminalStore(session: session, workspace: workspace.name)
+            summary = SummaryStore(session: session, workspace: workspace.name)
+            scripts = ScriptsStore(
+                session: session, workspace: workspace.name, repository: workspace.repositoryName)
             await store.refreshThreads()
             if let first = opening ?? store.threads.first?.id {
                 await store.select(threadID: first)
@@ -238,35 +246,28 @@ struct WorkspacePane: View {
                         creating = true
                     })
                 Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: ShellMetrics.hair) {
-                        ForEach(SidePanel.allCases) { item in
-                            let selected = panel == item
-                            Button {
-                                panel = item
-                            } label: {
-                                Text(item.rawValue)
-                                    .font(selected ? Typeface.secondaryStrong : Typeface.secondary)
-                                    .foregroundStyle(selected ? palette.textStrong : palette.textMuted)
-                                    .padding(.horizontal, ShellMetrics.gap)
-                                    .frame(height: ShellMetrics.sectionHeader)
-                                    .background(
-                                        selected ? palette.selected : .clear,
-                                        in: RoundedRectangle(
-                                            cornerRadius: ShellMetrics.rowRadius, style: .continuous))
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityAddTraits(selected ? .isSelected : [])
-                        }
-                    }
-                    .padding(.horizontal, ShellMetrics.gap)
-                    .frame(height: ShellMetrics.tabBar)
-                }
+                PanelTabStrip(items: SidePanel.allCases, title: \.rawValue, selection: $panel)
                 Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
 
                 Group {
                     switch panel {
+                    case .summary:
+                        if let summary {
+                            SummaryPanel(store: summary, threadID: store?.selectedThread?.id)
+                        } else {
+                            ProgressView()
+                        }
+                    case .setup, .run:
+                        if let scripts {
+                            ScriptPanel(
+                                store: scripts, kind: panel == .setup ? .setup : .run,
+                                running: workspace.runRunning, chat: store,
+                                asked: { sideShown = false })
+                            // One view per script, so each keeps its own polling.
+                            .id(panel)
+                        } else {
+                            ProgressView()
+                        }
                     case .changes:
                         if let review { ChangesPanel(store: review) } else { ProgressView() }
                     case .checks:

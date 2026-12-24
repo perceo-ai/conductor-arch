@@ -235,6 +235,8 @@ struct TerminalPanel: View {
 
                 Button("Run", action: run)
                     .buttonStyle(AccentButtonStyle())
+                    // The side panel has a tab of the same name.
+                    .accessibilityIdentifier("terminal-run")
                     .disabled(command.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(.horizontal, Metrics.pageInset)

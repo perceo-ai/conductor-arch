@@ -19,10 +19,18 @@ extension XCUIApplication {
     }
 
     /// Opens a workspace from the sidebar. The row may be below the fold of
-    /// a phone on its side; the tap scrolls to it.
+    /// a phone on its side. Just below, the tap scrolls to it; further down
+    /// the sidebar has not built it yet, so the sidebar is dragged up until
+    /// it has.
     func openWorkspace(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
         let row = workspaceRow(name)
-        XCTAssertTrue(row.waitForExistence(timeout: 20), file: file, line: line)
+        var drags = 0
+        while !row.waitForExistence(timeout: drags == 0 ? 20 : 2), drags < 6 {
+            coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.8))
+                .press(forDuration: 0.05, thenDragTo: coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.35)))
+            drags += 1
+        }
+        XCTAssertTrue(row.exists, file: file, line: line)
         row.tap()
     }
 

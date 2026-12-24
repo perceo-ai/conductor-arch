@@ -108,8 +108,17 @@ final class VisualTourUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 3)
         capture(app, "07-workspace")
 
-        for panel in ["Files", "Changes", "Checks", "Todos"] {
+        // Each panel, and something only it shows once it has loaded.
+        let panels = [
+            ("Summary", "Open work"), ("Files", nil), ("Changes", nil), ("Checks", nil), ("Todos", nil),
+            ("Setup", "Setup script"), ("Run", "Run script"),
+        ]
+        for (panel, heading) in panels {
             app.openSidePanel(panel)
+            if let heading {
+                XCTAssertTrue(
+                    app.staticTexts[heading].waitForExistence(timeout: 10), "\(panel) did not show \(heading)")
+            }
             // The panels fetch; a screenshot of a spinner says nothing.
             Thread.sleep(forTimeInterval: 2.5)
             capture(app, "08-panel-\(panel.lowercased())")
@@ -127,6 +136,24 @@ final class VisualTourUITests: XCTestCase {
                 "the chat stopped responding while the keyboard was up")
             Thread.sleep(forTimeInterval: 1.5)
             capture(app, "09-composer-keyboard")
+        }
+
+        // The Settings sections that are read from the machine.
+        app.buttons["Settings"].firstMatch.tap()
+        let sections = [
+            ("General", "Appearance"), ("Agents", "Readiness"),
+            ("Usage", "How much of each agent's plan this machine has used."),
+            ("Repository behavior", "Shared"), ("Advanced", "Finish interrupted work"),
+        ]
+        for (section, landmark) in sections {
+            let tab = app.buttons[section].firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 10), "Settings has no \(section) section")
+            tab.tap()
+            let shown = app.staticTexts[landmark].firstMatch.waitForExistence(timeout: 10)
+                || app.buttons[landmark].firstMatch.exists
+            XCTAssertTrue(shown, "\(section) did not show \(landmark)")
+            Thread.sleep(forTimeInterval: 2.5)
+            capture(app, "10-settings-\(section.lowercased().replacingOccurrences(of: " ", with: "-"))")
         }
     }
 }

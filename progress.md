@@ -1,5 +1,34 @@
 # Progress
 
+## iOS Summary, Setup And Run, Settings Sections, Icons, Tab Marks (2026-12-24)
+
+- Last step of the iOS redesign, all on the one pull request.
+- Icons: the phone draws the desktop's own Lucide glyphs. The Rune exporter
+  that writes the phone's theme also writes one template image per glyph
+  into the app's asset catalog (`make ios-theme`), and fails when they are
+  stale. A glyph the desktop does not have falls back to an SF Symbol.
+- Chat tabs carry the desktop's marks: a spinner while the agent works, a
+  warning dot when it is waiting on you, a quiet dot when it finished out
+  of sight. Same rule as the desktop's `chat/tab.rs`.
+- Summary is the first side panel: the workspace's handoff note with who
+  wrote it, Refresh summary, Edit summary (Save, Draft for me, Cancel),
+  then Current chat, Open work and the agent sessions working on the same
+  files. Wording is the desktop's.
+- Setup and Run are side panels beside Terminal, as in the desktop's dock:
+  one button at a time (Run, Stop run, or Add prompt to chat when the
+  script does not exist yet), the run script's output while it is live.
+- Settings has the desktop's sections: General (the phone's appearance),
+  Machines, Agents (Readiness, Archductor tools for agents, Skills), Usage,
+  Repository behavior, Advanced (Updates, Finish interrupted work).
+- Not done: Repository behavior shows each layer as the settings file it
+  is saved in, not the desktop's fields. The desktop's General section is
+  that computer's own and has nothing to show on a phone. Updates shows the
+  version and the automatic-update switch but cannot install one. Open
+  work is read-only. Checked on the simulator against a scratch daemon;
+  starting and stopping a real run script, marks during a real agent turn,
+  iPad, light mode and a real phone are not checked. CLI and desktop are
+  unchanged.
+
 ## iOS Dashboard, History And Search (2026-12-23)
 
 - Sixth step of the iOS redesign. The sidebar has the desktop's pages in its

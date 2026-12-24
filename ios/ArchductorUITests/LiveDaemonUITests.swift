@@ -239,7 +239,8 @@ final class LiveDaemonUITests: XCTestCase {
         let input = app.textFields["terminal-input"]
         XCTAssertTrue(input.waitForExistence(timeout: 20))
         app.enter("echo phone-terminal-works", into: input)
-        app.buttons["Run"].tap()
+        // By identifier: the side panel has a Run tab too.
+        app.buttons["terminal-run"].tap()
 
         // A real shell, spawned by the daemon, echoing into a screen the phone
         // renders.

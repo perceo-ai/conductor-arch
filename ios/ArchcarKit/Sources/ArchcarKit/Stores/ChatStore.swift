@@ -305,7 +305,9 @@ public final class ChatStore {
     ///
     /// The order matters: an input queued against a thread with no live session
     /// sits there with nothing to drain it.
-    public func send(_ text: String) async {
+    /// False when the turn could not be queued.
+    @discardableResult
+    public func send(_ text: String) async -> Bool {
         await queue(text)
     }
 
