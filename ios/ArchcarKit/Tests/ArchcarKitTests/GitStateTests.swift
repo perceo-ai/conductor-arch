@@ -96,3 +96,37 @@ private func workspace(
     #expect(SidebarFilter.matches("QUEUE", workspace: found))
     #expect(!SidebarFilter.matches("sidebar", workspace: found))
 }
+
+@Test func theStripOffersTheDesktopsActionForEachState() {
+    let expected: [GitStateKind: PullRequestAction?] = [
+        .noChanges: nil,
+        .noPullRequest: .createPullRequest,
+        .uncommitted: .push,
+        .unpushed: .push,
+        .checksRunning: .review,
+        .checksFailed: .fixChecks,
+        .checksUnknown: .review,
+        .behindBase: .updateBranch,
+        .ready: .merge,
+        .merged: .review,
+        .closed: .review,
+    ]
+    for kind in GitStateKind.allCases {
+        #expect(kind.action == expected[kind]!, "\(kind)")
+    }
+}
+
+@Test func threeActionsShareTheReviewPrompt() {
+    #expect(PullRequestAction.createPullRequest.prompt == .createPullRequest)
+    #expect(PullRequestAction.push.prompt == .pushBranch)
+    #expect(PullRequestAction.merge.prompt == .mergePullRequest)
+    for action in [PullRequestAction.fixChecks, .updateBranch, .review] {
+        #expect(action.prompt == .openPullRequest)
+    }
+}
+
+@Test func aFinishedPullRequestIsOneWordOnTheStrip() {
+    #expect(GitStateKind.merged.stripTitle == "Merged")
+    #expect(GitStateKind.closed.stripTitle == "Closed")
+    #expect(GitStateKind.behindBase.stripTitle == "Behind base")
+}

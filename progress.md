@@ -1,5 +1,25 @@
 # Progress
 
+## iOS Pull Request Strip (2026-12-23)
+
+- Fourth step of the iOS redesign. The side panel opens with the desktop's
+  pull request strip: the git state glyph, the pull request's number as a
+  link, where it stands in the desktop's words, and the one button the
+  desktop offers for that state (Create pull request, Push, Fix checks,
+  Update branch, Review, Merge).
+- As on the desktop, the button asks the agent in chat with the prompt the
+  daemon writes (`get_workspace_git_action_prompt`, from the prompts in
+  Settings), then shows the chat. It goes to the chat on show, or the
+  workspace's first agent chat when a terminal is on show.
+- Side panel tabs are in the desktop's order: Files, Changes, Checks, then
+  the phone's Todos and Terminal.
+- Not done: with no agent chat in the workspace the button opens the New
+  chat form instead of starting a "Git control" chat itself; no check
+  tally on the strip; no "Conflicts with another workspace" state; Summary
+  and the Setup / Run dock are still missing; the Checks panel still has
+  its own buttons that run git directly. Asking a real agent from the
+  strip was not exercised. CLI and desktop are unchanged.
+
 ## iOS Workspace Pane (2026-12-23)
 
 - Third step of the iOS redesign. An open workspace is now the desktop's

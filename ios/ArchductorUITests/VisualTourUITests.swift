@@ -84,7 +84,7 @@ final class VisualTourUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 3)
         capture(app, "07-workspace")
 
-        for panel in ["Changes", "Checks", "Todos", "Files"] {
+        for panel in ["Files", "Changes", "Checks", "Todos"] {
             app.openSidePanel(panel)
             // The panels fetch; a screenshot of a spinner says nothing.
             Thread.sleep(forTimeInterval: 2.5)

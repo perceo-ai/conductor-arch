@@ -216,8 +216,34 @@ public final class ChatStore {
     /// The order matters: an input queued against a thread with no live session
     /// sits there with nothing to drain it.
     public func send(_ text: String) async {
+        await queue(text)
+    }
+
+    /// Asks the agent in the chat on show to do a git action, in the prompt
+    /// the daemon writes for it. False when it could not be asked.
+    ///
+    /// The chat shows the daemon's short marker rather than the prompt, which
+    /// is saved against the chat for anyone who wants to read it.
+    @discardableResult
+    public func ask(_ action: WorkspaceGitAction) async -> Bool {
+        guard let thread = selectedThread, thread.sessionKind != .shell else { return false }
+        guard case .workspaceGitActionPrompt(let prompt, let visibleInput)? = await request(
+            GetWorkspaceGitActionPromptRequest(
+                workspace: workspace, action: action, threadID: thread.id))
+        else { return false }
+        return await queue(prompt, visibleInput: visibleInput)
+    }
+
+    /// The first open chat with an agent behind it: where a git action goes
+    /// when the chat on show is a terminal. A terminal is not a chat.
+    public var firstAgentThread: ChatThread? {
+        threads.first { $0.sessionKind != .shell }
+    }
+
+    @discardableResult
+    private func queue(_ text: String, visibleInput: String? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let thread = selectedThread else { return }
+        guard !trimmed.isEmpty, let thread = selectedThread else { return false }
         isSending = true
         defer { isSending = false }
 
@@ -236,21 +262,23 @@ public final class ChatStore {
                 break
             case .none:
                 composerError = composerError ?? "Could not start a \(thread.provider) session."
-                return
+                return false
             case .some(let other):
                 ArchcarLog.store.error(
                     "session start got an unexpected response=\(String(describing: other), privacy: .private)")
                 composerError = "Could not start a \(thread.provider) session. \(UserFacingMessage.unexpectedResponse)"
-                return
+                return false
             }
         }
 
         guard await request(
             QueueChatInputRequest(
-                threadID: thread.id, input: trimmed, sessionKind: thread.sessionKind)) != nil
-        else { return }
+                threadID: thread.id, input: trimmed, visibleInput: visibleInput,
+                sessionKind: thread.sessionKind)) != nil
+        else { return false }
         composerError = nil
         await refreshQueue()
+        return true
     }
 
     public func interrupt() async {

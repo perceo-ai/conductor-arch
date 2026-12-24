@@ -105,3 +105,61 @@ public enum DisplayName {
             .joined(separator: " ")
     }
 }
+
+/// The one thing the pull request strip offers for a state, as the desktop's
+/// action table has it. Every one of them asks the agent; none runs git.
+public enum PullRequestAction: String, Sendable, CaseIterable {
+    case createPullRequest
+    case push
+    case fixChecks
+    case updateBranch
+    case review
+    case merge
+
+    public var label: String {
+        switch self {
+        case .createPullRequest: "Create pull request"
+        case .push: "Push"
+        case .fixChecks: "Fix checks"
+        case .updateBranch: "Update branch"
+        case .review: "Review"
+        case .merge: "Merge"
+        }
+    }
+
+    /// The prompt the daemon writes for it. Three share one: the agent reads
+    /// the pull request and works out what it needs.
+    public var prompt: WorkspaceGitAction {
+        switch self {
+        case .createPullRequest: .createPullRequest
+        case .push: .pushBranch
+        case .merge: .mergePullRequest
+        case .fixChecks, .updateBranch, .review: .openPullRequest
+        }
+    }
+}
+
+extension GitStateKind {
+    /// Nil when there is nothing to do.
+    public var action: PullRequestAction? {
+        switch self {
+        case .noChanges: nil
+        case .noPullRequest: .createPullRequest
+        case .uncommitted, .unpushed: .push
+        case .checksFailed: .fixChecks
+        case .behindBase: .updateBranch
+        case .checksRunning, .checksUnknown, .merged, .closed: .review
+        case .ready: .merge
+        }
+    }
+
+    /// What the strip says: the sidebar's words, but a finished pull request
+    /// is one word, its number being on the strip already.
+    public var stripTitle: String {
+        switch self {
+        case .merged: "Merged"
+        case .closed: "Closed"
+        default: title()
+        }
+    }
+}

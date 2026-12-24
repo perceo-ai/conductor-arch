@@ -28,11 +28,13 @@ struct WorkspacePane: View {
     /// Set when the source refused because an agent is still running.
     @State private var liveSessionTarget: SavedDaemon?
 
+    /// In the desktop's order: Files, Changes, Checks, then what the phone
+    /// adds to them.
     enum SidePanel: String, CaseIterable, Identifiable {
+        case files = "Files"
         case changes = "Changes"
         case checks = "Checks"
         case todos = "Todos"
-        case files = "Files"
         case terminal = "Terminal"
         var id: String { rawValue }
     }
@@ -217,6 +219,14 @@ struct WorkspacePane: View {
     private var panelSide: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                PullRequestStrip(
+                    workspace: workspace, chat: store,
+                    asked: { sideShown = false },
+                    needsChat: {
+                        sideShown = false
+                        creating = true
+                    })
+                Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: ShellMetrics.hair) {
                         ForEach(SidePanel.allCases) { item in
@@ -274,6 +284,112 @@ private extension View {
         opacity(shown ? 1 : 0)
             .allowsHitTesting(shown)
             .accessibilityHidden(!shown)
+    }
+}
+
+/// Where the branch stands, and the one thing to do about it.
+///
+/// As on the desktop, the button asks the agent in chat rather than running
+/// git: the prompt is the daemon's, from the prompts in its settings.
+private struct PullRequestStrip: View {
+    @Environment(\.palette) private var palette
+    let workspace: WorkspaceSummary
+    let chat: ChatStore?
+    /// The request is in a chat; the chat is the thing to look at now.
+    let asked: () -> Void
+    /// The workspace has no agent chat to ask in.
+    let needsChat: () -> Void
+
+    @State private var asking = false
+    @State private var failed = false
+
+    var body: some View {
+        let kind = GitStateKind.kind(for: workspace)
+        HStack(spacing: ShellMetrics.gap) {
+            Image(systemName: kind.symbolName)
+                .font(.system(size: ShellMetrics.icon))
+                .foregroundStyle(Color(components: kind.color(in: palette)))
+                .accessibilityHidden(true)
+            if let number = workspace.pullRequestNumber {
+                let label = Text("#\(String(number))").font(Typeface.monoSmall)
+                if let url = workspace.pullRequestURL.flatMap(URL.init(string:)) {
+                    Link(destination: url) { label }
+                        .tint(palette.accent)
+                        .accessibilityHint("Open the pull request in the browser")
+                } else {
+                    label.foregroundStyle(palette.textMuted)
+                }
+            }
+            Text(status(kind))
+                .font(Typeface.secondary)
+                .foregroundStyle(failed ? palette.danger : palette.text)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Button((kind.action ?? .createPullRequest).label) {
+                guard let action = kind.action else { return }
+                ask(action)
+            }
+            .buttonStyle(StripButtonStyle())
+            // "No changes" keeps the button, as the desktop does, so the
+            // strip does not jump when the first change lands.
+            .disabled(kind.action == nil || asking || chat == nil)
+        }
+        .padding(.horizontal, ShellMetrics.gap)
+        .frame(height: ShellMetrics.tabBar)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Pull request")
+    }
+
+    private func status(_ kind: GitStateKind) -> String {
+        if asking { return "Asking the agent…" }
+        if failed { return "The agent could not be asked" }
+        return kind.stripTitle
+    }
+
+    private func ask(_ action: PullRequestAction) {
+        guard let chat else { return }
+        failed = false
+        Task {
+            // A terminal is not a chat: the request goes to the chat on show
+            // if an agent is behind it, else the workspace's first that has one.
+            if chat.selectedThread.map({ $0.sessionKind == .shell }) ?? true {
+                guard let thread = chat.firstAgentThread else {
+                    needsChat()
+                    return
+                }
+                await chat.select(threadID: thread.id)
+            }
+            asking = true
+            let queued = await chat.ask(action.prompt)
+            asking = false
+            if queued { asked() } else { failed = true }
+        }
+    }
+}
+
+private struct StripButtonStyle: ButtonStyle {
+    @Environment(\.palette) private var palette
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(Typeface.secondaryStrong)
+            .foregroundStyle(foreground(pressed: configuration.isPressed))
+            .padding(.horizontal, ShellMetrics.gap)
+            .frame(height: ShellMetrics.sectionHeader)
+            .background(
+                background(pressed: configuration.isPressed),
+                in: RoundedRectangle(cornerRadius: ShellMetrics.rowRadius, style: .continuous))
+    }
+
+    private func foreground(pressed: Bool) -> Color {
+        guard isEnabled else { return palette.textQuiet }
+        return pressed ? palette.textStrong : palette.accentOn
+    }
+
+    private func background(pressed: Bool) -> Color {
+        guard isEnabled else { return palette.raised }
+        return pressed ? palette.selected : palette.accent
     }
 }
 

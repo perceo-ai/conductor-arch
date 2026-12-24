@@ -169,6 +169,10 @@ final class LiveDaemonUITests: XCTestCase {
         app.openWorkspace(config.workspace)
 
         app.openSidePanel("Changes")
+        // An edit with no pull request: the strip says so, and offers to
+        // have the agent make one.
+        XCTAssertTrue(app.staticTexts["No pull request yet"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Create pull request"].isEnabled)
         XCTAssertTrue(app.staticTexts["main.rs"].waitForExistence(timeout: 15))
         app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "main.rs"))
             .firstMatch.tap()

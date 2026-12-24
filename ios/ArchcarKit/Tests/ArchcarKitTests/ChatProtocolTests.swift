@@ -182,3 +182,31 @@ private func payloadObject<Body: ArchcarRequestBody>(_ body: Body) throws -> [St
     #expect(question.allowOther)
     #expect(question.multiSelect == false)
 }
+
+@Test func asksTheDaemonForAGitActionPrompt() throws {
+    let request = try payloadObject(
+        GetWorkspaceGitActionPromptRequest(workspace: "columbia", action: .openPullRequest, threadID: 7))
+    #expect(request["type"] as? String == "get_workspace_git_action_prompt")
+    #expect(request["workspace"] as? String == "columbia")
+    // The daemon's own spellings, which are not the app's.
+    #expect(request["action"] as? String == "open_pr")
+    #expect(request["thread_id"] as? Int == 7)
+
+    let create = try payloadObject(
+        GetWorkspaceGitActionPromptRequest(workspace: "columbia", action: .createPullRequest, threadID: nil))
+    #expect(create["action"] as? String == "create_pr")
+    #expect(create["thread_id"] == nil)
+
+    let response = try decodeResponse(
+        #"{"id":"1","payload":{"type":"workspace_git_action_prompt","workspace":"columbia","action":"push_branch","prompt":"Push the branch.","visible_input":"[push]"}}"#)
+    guard case .workspaceGitActionPrompt(let prompt, let visibleInput) = response else {
+        Issue.record("decoded as \(response)")
+        return
+    }
+    #expect(prompt == "Push the branch.")
+    #expect(visibleInput == "[push]")
+
+    let queued = try payloadObject(
+        QueueChatInputRequest(threadID: 7, input: "Push the branch.", visibleInput: "[push]", sessionKind: .claude))
+    #expect(queued["visible_input"] as? String == "[push]")
+}

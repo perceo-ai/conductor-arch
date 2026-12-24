@@ -36,6 +36,8 @@ public enum ArchcarResponse: Sendable {
     case pullRequestReadiness(workspace: String, text: String)
     case pullRequestDraft(title: String, body: String)
     case pullRequestCreated(workspace: String, output: String)
+    /// A prompt the daemon wrote, and what the chat shows in its place.
+    case workspaceGitActionPrompt(prompt: String, visibleInput: String)
     case workspaceCreated(name: String)
     case workspaceUpdated(name: String)
     case workspaceRemoved(name: String)
@@ -68,6 +70,8 @@ extension ArchcarResponse: Decodable {
         case providers, content, screen, path, queue, archductors, archductor
         case chatThreads = "chat_threads"
         case daemonSelfID = "daemon_self_id"
+        case prompt
+        case visibleInput = "visible_input"
     }
 
     public init(from decoder: Decoder) throws {
@@ -160,6 +164,10 @@ extension ArchcarResponse: Decodable {
             self = .pullRequestDraft(
                 title: try container.decode(String.self, forKey: .title),
                 body: try container.decode(String.self, forKey: .body))
+        case "workspace_git_action_prompt":
+            self = .workspaceGitActionPrompt(
+                prompt: try container.decode(String.self, forKey: .prompt),
+                visibleInput: try container.decode(String.self, forKey: .visibleInput))
         case "pull_request_created":
             self = .pullRequestCreated(
                 workspace: try container.decode(String.self, forKey: .workspace),
