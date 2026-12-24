@@ -264,3 +264,6 @@ pub fn changed(app: &mut AppState, chat: ChatId, change: impl Fn(&mut ChatSummar
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

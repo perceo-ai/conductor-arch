@@ -278,3 +278,47 @@ fn a_slower_list_answering_does_not_hide_that_the_workspaces_failed() {
     app.change(|state| apply_workspaces(state, Ok(Vec::new())));
     assert_eq!(app.state().connection, Connection::Connected);
 }
+
+/// Whether the screens read again what they show, after the first `skip`
+/// requests: what only a resync asks for, not a read of the lists.
+fn screens_read_again(app: &Harness, skip: usize) -> bool {
+    let sent: Vec<_> = app.daemon.requests().into_iter().skip(skip).collect();
+    let closed =
+        |request: &ArchcarRequest| matches!(request, ArchcarRequest::ListClosedChatThreads { .. });
+    let files =
+        |request: &ArchcarRequest| matches!(request, ArchcarRequest::ListWorkspaceFiles { .. });
+    sent.iter().any(closed) && sent.iter().any(files)
+}
+
+#[test]
+fn the_stream_coming_back_after_the_workspaces_failed_reads_what_is_open_again() {
+    let mut app = on_first_workspace();
+    // Back with no gap: the lists are read, and nothing more.
+    let before = app.daemon.requests().len();
+    app.dispatch(Msg::Connected);
+    assert!(
+        !screens_read_again(&app, before),
+        "{:?}",
+        reads(&app, before)
+    );
+
+    app.change(|state| {
+        apply_workspaces(state, Err(DaemonError::TimedOut));
+        apply_archductors(state, Ok(Vec::new()));
+    });
+    assert!(matches!(app.state().connection, Connection::Lost(_)));
+    // Events may have been missed meanwhile, so the screens read again
+    // what they show, and not only the lists.
+    let before = app.daemon.requests().len();
+    app.dispatch(Msg::Connected);
+    assert_eq!(app.state().connection, Connection::Connected);
+    assert!(
+        screens_read_again(&app, before),
+        "the open pane is read again: {:?}",
+        app.daemon
+            .requests()
+            .into_iter()
+            .skip(before)
+            .collect::<Vec<_>>()
+    );
+}

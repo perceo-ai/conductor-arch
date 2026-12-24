@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use crate::domain::{Activity, GitState, Lifecycle, WorkspaceFacts, WorkspaceId, text};
-use crate::state::inventory::{Inventory, Load};
+use crate::state::inventory::{Inventory, List, Load};
 use crate::state::nav::Route;
 
 /// What an Archductor's watch badge says.
@@ -87,9 +87,21 @@ impl SidebarModel {
     pub fn build(input: SidebarInput<'_>) -> Self {
         let archductors = archductor_rows(input);
         let groups = repository_groups(input);
-        let loading = *input.inventory.load() == Load::Pending;
-        let archductors_empty = archductors.is_empty().then(|| empty_reason(loading));
-        let workspaces_empty = groups.is_empty().then(|| empty_reason(loading));
+        // Each section waits for its own lists, not for the others: one
+        // that has answered with nothing has nothing, whatever is still
+        // out. A list that failed before it ever arrived is not loading
+        // either, once every other list has answered.
+        let pending = *input.inventory.load() == Load::Pending;
+        let loading =
+            |lists: &[List]| pending && lists.iter().any(|list| !input.inventory.has(*list));
+        let archductors_loading = loading(&[List::Archductors]);
+        // The groups are the listed repositories and those only the
+        // workspaces name.
+        let workspaces_loading = loading(&[List::Repositories, List::Workspaces]);
+        let archductors_empty = archductors
+            .is_empty()
+            .then(|| empty_reason(archductors_loading));
+        let workspaces_empty = groups.is_empty().then(|| empty_reason(workspaces_loading));
         Self {
             archductors,
             archductors_empty,
