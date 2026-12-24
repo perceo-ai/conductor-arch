@@ -241,3 +241,28 @@ private func chatResponder(threadsFail: Switch = Switch(false)) -> @Sendable (St
             >= Theme.TypeScale.body.points(uiSize: uiSize))
     }
 }
+
+/// PR #514 Greptile finding: `Typeface.compact` must scale the desktop's
+/// own size (`compactPoints`), not the UI-size-scaled value `font(_:)`
+/// uses -- the two differ for every sans style, which is exactly what
+/// `Typeface.compact(_:)` discarding its `points` argument broke.
+@Test func compactScalesTheDesktopSizeNotTheUISize() {
+    let body = Theme.TypeScale.body
+    // Default text size: Dynamic Type leaves the size alone.
+    #expect(abs(body.compactScaledPoints(scale: { $0 }) - 13) < 0.0001)
+    // The regular interface path scales a different, bigger base (15 at
+    // the phone's uiSize) -- compact must not collapse onto it.
+    #expect(abs(body.scaledPoints(uiSize: 15, scale: { $0 }) - 15) < 0.0001)
+    #expect(body.compactScaledPoints(scale: { $0 }) != body.scaledPoints(uiSize: 15, scale: { $0 }))
+
+    // An accessibility size: the system's factor applies once, to the
+    // desktop's own size, same contract as the regular path.
+    var asked: [Double] = []
+    let large = body.compactScaledPoints { points in
+        asked.append(points)
+        return points * 2.35
+    }
+    #expect(asked.count == 1)
+    #expect(abs((asked.first ?? 0) - 13) < 0.0001)
+    #expect(abs(large - 30.55) < 0.0001)
+}

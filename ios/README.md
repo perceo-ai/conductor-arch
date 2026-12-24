@@ -92,6 +92,9 @@ xcrun devicectl list devices            # UDID of the plugged-in phone
 make ios-device DEVICE=<udid> TEAM=<team-id>
 ```
 
+This builds and installs the Release configuration: a Debug build's views
+take far more stack, and a phone's main thread has little of it.
+
 The phone must be unlocked for the install to launch. First launch may need the
 developer trusted under Settings → General → VPN & Device Management.
 

@@ -2,13 +2,10 @@ import ArchcarKit
 import SwiftUI
 
 /// The desktop's sidebar: the machine in use, the pages, a filter, the
-/// Archductors, then every repository with its workspaces, and Settings at
-/// the foot. Same order, same names.
+/// Archductors, then every repository with its workspaces. Same names, at
+/// the desktop's Compact density, with the pages folded into one row of
+/// glyphs so a phone on its side shows workspaces without a scroll.
 struct SidebarView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(ShellState.self) private var shell
-    @Environment(\.palette) private var palette
-
     @State private var pairing = false
     @State private var searching = false
     @State private var addingRepository = false
@@ -16,117 +13,246 @@ struct SidebarView: View {
     @State private var creatingArchductor = false
     @State private var archductorAction: ArchductorAction?
 
+    // The body is kept shallow on purpose. Each part of the list is its own
+    // view below: written as one nested closure, the list's type grew with
+    // every row kind, and a Debug build on a phone ran out of main-thread
+    // stack building it.
     var body: some View {
-        @Bindable var shell = shell
         VStack(alignment: .leading, spacing: ShellMetrics.hair) {
-            // One row for the machine and the toggle: a phone on its side
-            // has few rows to give, and the workspaces need them.
-            HStack(spacing: ShellMetrics.hair) {
-                MachineSwitcher(pairing: $pairing)
-                SidebarToggle()
-            }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: ShellMetrics.hair) {
-                    // The desktop's pages, in its order. They scroll with the
-                    // list: fixed, they would take a third of the height.
-                    SidebarNavRow(title: "Dashboard", icon: .dashboard, selected: shell.route == .dashboard) {
-                        shell.route = .dashboard
-                    }
-                    SidebarNavRow(title: "Attention", icon: .attention, selected: shell.route == .attention) {
-                        shell.route = .attention
-                    }
-                    SidebarNavRow(title: "History", icon: .history, selected: shell.route == .history) {
-                        shell.route = .history
-                    }
-                    SidebarNavRow(title: "Search", icon: .search, selected: false) {
-                        searching = true
-                    }
-                    SidebarFilterField(text: $shell.filter)
-                    if let store = model.workspaces {
-                        if store.isStale {
-                            StaleBanner(isDisconnected: store.isDisconnected, cause: store.lastError)
-                                .padding(.top, ShellMetrics.gap)
-                        }
-                        archductors
-                        workspaces(store)
-                    }
-                }
-            }
-            .refreshable {
-                async let inventory: Void? = model.workspaces?.refresh()
-                async let managers: Void? = model.archductors?.refresh()
-                _ = await (inventory, managers)
-            }
-
-            SidebarNavRow(title: "Settings", icon: .settings, selected: shell.route == .settings) {
-                shell.route = .settings
-            }
+            SidebarTopRow(pairing: $pairing)
+            SidebarList(
+                searching: $searching, addingRepository: $addingRepository, creatingIn: $creatingIn,
+                creatingArchductor: $creatingArchductor, archductorAction: $archductorAction)
         }
         .padding(.horizontal, ShellMetrics.gap)
         .padding(.vertical, ShellMetrics.gap)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sidebar")
-        .sheet(isPresented: $pairing) { PairDaemonView() }
-        .sheet(isPresented: $searching) { SearchSheet() }
-        .sheet(isPresented: $addingRepository) { AddRepositorySheet() }
-        .sheet(item: $creatingIn) { NewWorkspaceSheet(repository: $0) }
-        .sheet(isPresented: $creatingArchductor) {
-            if let store = model.archductors {
-                NewArchductorSheet(store: store) { created in
-                    shell.route = .archductor(id: created.id)
+        .modifier(
+            SidebarSheets(
+                pairing: $pairing, searching: $searching, addingRepository: $addingRepository,
+                creatingIn: $creatingIn, creatingArchductor: $creatingArchductor,
+                archductorAction: $archductorAction))
+    }
+}
+
+// MARK: - Parts of the sidebar
+
+/// One row for the machine and the toggle: a phone on its side has few rows
+/// to give, and the workspaces need them.
+private struct SidebarTopRow: View {
+    @Binding var pairing: Bool
+
+    var body: some View {
+        HStack(spacing: ShellMetrics.hair) {
+            MachineSwitcher(pairing: $pairing)
+            SidebarToggle()
+        }
+    }
+}
+
+/// Everything the sidebar opens over itself.
+private struct SidebarSheets: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(ShellState.self) private var shell
+    @Binding var pairing: Bool
+    @Binding var searching: Bool
+    @Binding var addingRepository: Bool
+    @Binding var creatingIn: RepositorySummary?
+    @Binding var creatingArchductor: Bool
+    @Binding var archductorAction: ArchductorAction?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $pairing) { PairDaemonView() }
+            .sheet(isPresented: $searching) { SearchSheet() }
+            .sheet(isPresented: $addingRepository) { AddRepositorySheet() }
+            .sheet(item: $creatingIn) { NewWorkspaceSheet(repository: $0) }
+            .sheet(isPresented: $creatingArchductor) {
+                if let store = model.archductors {
+                    NewArchductorSheet(store: store) { created in
+                        shell.route = .archductor(id: created.id)
+                    }
+                }
+            }
+            .archductorActions($archductorAction, store: model.archductors)
+    }
+}
+
+/// The part that scrolls: the pages, the filter, the Archductors, then every
+/// repository with its workspaces.
+private struct SidebarList: View {
+    @Environment(AppModel.self) private var model
+    @Binding var searching: Bool
+    @Binding var addingRepository: Bool
+    @Binding var creatingIn: RepositorySummary?
+    @Binding var creatingArchductor: Bool
+    @Binding var archductorAction: ArchductorAction?
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: ShellMetrics.hair) {
+                SidebarPages(searching: $searching)
+                if let store = model.workspaces {
+                    SidebarStaleNote(store: store)
+                    SidebarArchductors(creating: $creatingArchductor, action: $archductorAction)
+                    SidebarWorkspaces(store: store, addingRepository: $addingRepository, creatingIn: $creatingIn)
                 }
             }
         }
-        .archductorActions($archductorAction, store: model.archductors)
+        .refreshable {
+            async let inventory: Void? = model.workspaces?.refresh()
+            async let managers: Void? = model.archductors?.refresh()
+            _ = await (inventory, managers)
+        }
     }
+}
 
-    // MARK: Archductors
+/// The desktop's pages as one row of glyphs, in its order, with Settings at
+/// the end, then the filter. As a row each, they pushed every workspace off
+/// a phone's screen.
+private struct SidebarPages: View {
+    @Environment(ShellState.self) private var shell
+    @Binding var searching: Bool
 
-    @ViewBuilder
-    private var archductors: some View {
-        if let store = model.archductors, store.isSupported {
-            let found = store.archductors.filter {
-                SidebarFilter.matches(shell.filter, in: [$0.name])
+    var body: some View {
+        @Bindable var shell = shell
+        HStack(spacing: ShellMetrics.hair) {
+            SidebarPageButton(title: "Dashboard", icon: .dashboard, selected: shell.route == .dashboard) {
+                shell.route = .dashboard
             }
+            SidebarPageButton(title: "Attention", icon: .attention, selected: shell.route == .attention) {
+                shell.route = .attention
+            }
+            SidebarPageButton(title: "History", icon: .history, selected: shell.route == .history) {
+                shell.route = .history
+            }
+            SidebarPageButton(title: "Search", icon: .search, selected: false) {
+                searching = true
+            }
+            SidebarPageButton(title: "Settings", icon: .settings, selected: shell.route == .settings) {
+                shell.route = .settings
+            }
+        }
+        SidebarFilterField(text: $shell.filter)
+    }
+}
+
+/// One page, as a glyph. Its name is what a screen reader says.
+private struct SidebarPageButton: View {
+    @Environment(\.palette) private var palette
+    let title: String
+    let icon: AppIcon
+    let selected: Bool
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            icon.image
+                .foregroundStyle(selected ? palette.textStrong : palette.textMuted)
+                .frame(maxWidth: .infinity)
+                .frame(height: SidebarMetrics.row)
+                .background(
+                    selected ? palette.selected : palette.clear,
+                    in: RoundedRectangle(cornerRadius: ShellMetrics.rowRadius, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct SidebarStaleNote: View {
+    let store: WorkspacesStore
+
+    var body: some View {
+        if store.isStale {
+            StaleBanner(isDisconnected: store.isDisconnected, cause: store.lastError)
+                .padding(.top, ShellMetrics.gap)
+        }
+    }
+}
+
+// MARK: Archductors
+
+private struct SidebarArchductors: View {
+    @Environment(AppModel.self) private var model
+    @Environment(ShellState.self) private var shell
+    @Binding var creating: Bool
+    @Binding var action: ArchductorAction?
+
+    var body: some View {
+        if let store = model.archductors, store.isSupported {
             SidebarHeading(
                 title: "Archductors", count: store.archductors.count,
                 folded: shell.archductorsFolded,
                 toggleFold: { shell.archductorsFolded.toggle() }
             ) {
-                SidebarIconButton(icon: .add, label: "New Archductor") { creatingArchductor = true }
+                SidebarIconButton(icon: .add, label: "New Archductor") { creating = true }
                     .accessibilityIdentifier("new-archductor")
             }
             .padding(.top, CGFloat(Theme.Sidebar.sectionAbove))
             if !shell.archductorsFolded {
-                if store.archductors.isEmpty {
-                    SidebarNote(text: "No Archductors yet")
-                }
-                ForEach(found) { archductor in
-                    ArchductorSidebarRow(
-                        archductor: archductor,
-                        needsYou: ArchductorTargetState.needsInput(archductor) { name in
-                            model.workspaces?.workspaces.first { $0.name == name }
-                        },
-                        selected: shell.route == .archductor(id: archductor.id)
-                    ) {
-                        shell.route = .archductor(id: archductor.id)
-                    }
-                    .contextMenu {
-                        ArchductorMenuItems(
-                            archductor: archductor, store: store, action: $archductorAction)
-                    }
-                }
-                if let error = store.lastError {
-                    SidebarNote(text: error, isError: true)
-                }
+                SidebarArchductorRows(store: store, action: $action)
             }
         }
     }
+}
 
-    // MARK: Workspaces
+private struct SidebarArchductorRows: View {
+    @Environment(ShellState.self) private var shell
+    let store: ArchductorsStore
+    @Binding var action: ArchductorAction?
 
-    @ViewBuilder
-    private func workspaces(_ store: WorkspacesStore) -> some View {
+    var body: some View {
+        let found = store.archductors.filter {
+            SidebarFilter.matches(shell.filter, in: [$0.name])
+        }
+        if store.archductors.isEmpty {
+            SidebarNote(text: "No Archductors yet")
+        }
+        ForEach(found) { archductor in
+            SidebarArchductorEntry(archductor: archductor, store: store, action: $action)
+        }
+        if let error = store.lastError {
+            SidebarNote(text: error, isError: true)
+        }
+    }
+}
+
+private struct SidebarArchductorEntry: View {
+    @Environment(AppModel.self) private var model
+    @Environment(ShellState.self) private var shell
+    let archductor: Archductor
+    let store: ArchductorsStore
+    @Binding var action: ArchductorAction?
+
+    var body: some View {
+        ArchductorSidebarRow(
+            archductor: archductor,
+            needsYou: ArchductorTargetState.needsInput(archductor) { name in
+                model.workspaces?.workspaces.first { $0.name == name }
+            },
+            selected: shell.route == .archductor(id: archductor.id)
+        ) {
+            shell.route = .archductor(id: archductor.id)
+        }
+        .contextMenu {
+            ArchductorMenuItems(archductor: archductor, store: store, action: $action)
+        }
+    }
+}
+
+// MARK: Workspaces
+
+private struct SidebarWorkspaces: View {
+    @Environment(ShellState.self) private var shell
+    let store: WorkspacesStore
+    @Binding var addingRepository: Bool
+    @Binding var creatingIn: RepositorySummary?
+
+    var body: some View {
         SidebarHeading(title: "Workspaces") {
             SidebarIconButton(icon: .add, label: "Add repository") { addingRepository = true }
         }
@@ -136,49 +262,109 @@ struct SidebarView: View {
             SidebarNote(text: "No repositories yet")
         }
         ForEach(SidebarFilter.apply(shell.filter, to: store.groups)) { group in
-            let folded = shell.foldedRepositories.contains(group.repository.id)
-            SidebarHeading(
-                title: group.repository.name, count: group.workspaces.count, isRepository: true,
-                folded: folded,
-                toggleFold: { shell.toggleFold(repositoryID: group.repository.id) }
-            ) {
-                SidebarIconButton(icon: .add, label: "New workspace") {
-                    creatingIn = group.repository
-                }
-                .disabled(store.isStale)
-            }
-            .padding(.top, CGFloat(Theme.Sidebar.repositoryAbove))
-            if !folded {
-                rows(group.workspaces, store: store)
-            }
+            SidebarRepositorySection(
+                repository: group.repository, workspaces: group.workspaces, store: store,
+                creatingIn: $creatingIn)
         }
+        SidebarOrphans(store: store)
+    }
+}
+
+/// One repository: its heading, then its workspaces unless it is folded.
+private struct SidebarRepositorySection: View {
+    @Environment(ShellState.self) private var shell
+    let repository: RepositorySummary
+    let workspaces: [WorkspaceSummary]
+    let store: WorkspacesStore
+    @Binding var creatingIn: RepositorySummary?
+
+    var body: some View {
+        let folded = shell.foldedRepositories.contains(repository.id)
+        SidebarHeading(
+            title: repository.name, count: workspaces.count, isRepository: true,
+            folded: folded,
+            toggleFold: { shell.toggleFold(repositoryID: repository.id) }
+        ) {
+            SidebarIconButton(icon: .add, label: "New workspace") {
+                creatingIn = repository
+            }
+            .disabled(store.isStale)
+        }
+        .padding(.top, CGFloat(Theme.Sidebar.repositoryAbove))
+        if !folded {
+            SidebarWorkspaceRows(workspaces: workspaces, store: store)
+        }
+    }
+}
+
+/// Workspaces whose repository is missing from the inventory; hiding them
+/// would make a workspace disappear with no explanation.
+private struct SidebarOrphans: View {
+    @Environment(ShellState.self) private var shell
+    let store: WorkspacesStore
+
+    var body: some View {
         let orphans = store.orphanedWorkspaces.filter {
             SidebarFilter.matches(shell.filter, workspace: $0)
         }
         if !orphans.isEmpty {
-            // Their repository is missing from the inventory; hiding them
-            // would make a workspace disappear with no explanation.
             SidebarHeading(title: "Other workspaces", count: orphans.count, isRepository: true)
                 .padding(.top, CGFloat(Theme.Sidebar.repositoryAbove))
-            rows(orphans, store: store)
+            SidebarWorkspaceRows(workspaces: orphans, store: store)
         }
     }
+}
 
-    private func rows(_ workspaces: [WorkspaceSummary], store: WorkspacesStore) -> some View {
+private struct SidebarWorkspaceRows: View {
+    let workspaces: [WorkspaceSummary]
+    let store: WorkspacesStore
+
+    var body: some View {
         ForEach(workspaces) { workspace in
-            WorkspaceSidebarRow(workspace: workspace, selected: shell.shows(workspaceID: workspace.id)) {
-                shell.open(workspace: workspace)
-            }
-            .contextMenu {
-                Button("Archive", role: .destructive) {
-                    Task { await store.archive(workspace, removeWorktree: false) }
-                }
+            SidebarWorkspaceEntry(workspace: workspace, store: store)
+        }
+    }
+}
+
+private struct SidebarWorkspaceEntry: View {
+    @Environment(ShellState.self) private var shell
+    let workspace: WorkspaceSummary
+    let store: WorkspacesStore
+
+    var body: some View {
+        WorkspaceSidebarRow(workspace: workspace, selected: shell.shows(workspaceID: workspace.id)) {
+            shell.open(workspace: workspace)
+        }
+        .contextMenu {
+            Button("Archive", role: .destructive) {
+                Task { await store.archive(workspace, removeWorktree: false) }
             }
         }
     }
 }
 
 // MARK: - Rows
+
+/// The sidebar's measurements: the desktop's Compact density and its type at
+/// the desktop's own size.
+///
+/// The rest of the phone is Comfortable, for fingers. The sidebar is not: on
+/// a phone on its side it has about 370 points of height, and at Comfortable
+/// the pages alone filled it, so the first workspace was a scroll away.
+enum SidebarMetrics {
+    private static let density = Theme.Density.compact
+
+    static var row: CGFloat { scaled(density.navRow) }
+    static var sectionHeader: CGFloat { scaled(density.sectionHeader) }
+    static var body: Font { Typeface.compact(Theme.TypeScale.body) }
+    static var bodyStrong: Font { Typeface.compact(Theme.TypeScale.bodyStrong) }
+    static var note: Font { Typeface.compact(Theme.TypeScale.small) }
+    static var micro: Font { Typeface.compact(Theme.TypeScale.caption) }
+
+    private static func scaled(_ value: Double) -> CGFloat {
+        UIFontMetrics.default.scaledValue(for: CGFloat(value))
+    }
+}
 
 /// Shows and hides the sidebar. It sits in the same place either way.
 struct SidebarToggle: View {
@@ -190,7 +376,7 @@ struct SidebarToggle: View {
         ) {
             withAnimation(.easeOut(duration: Theme.Motion.base)) { shell.sidebarShown.toggle() }
         }
-        .frame(height: ShellMetrics.row)
+        .frame(height: SidebarMetrics.row)
     }
 }
 
@@ -221,7 +407,7 @@ private struct MachineSwitcher: View {
                     .font(.system(size: ShellMetrics.icon))
                     .frame(width: ShellMetrics.rowIcon)
                 Text(model.activeDaemon?.label ?? "No machine yet")
-                    .font(Typeface.bodyStrong)
+                    .font(SidebarMetrics.bodyStrong)
                     .lineLimit(1)
                 AppIcon.expanded.small
                     .foregroundStyle(palette.textMuted)
@@ -229,35 +415,11 @@ private struct MachineSwitcher: View {
             }
             .foregroundStyle(palette.textStrong)
             .padding(.horizontal, ShellMetrics.gap)
-            .frame(height: ShellMetrics.row)
+            .frame(height: SidebarMetrics.row)
             .contentShape(Rectangle())
         }
         .accessibilityLabel("Machine: \(model.activeDaemon?.label ?? "none")")
         .accessibilityIdentifier("machine-switcher")
-    }
-}
-
-/// A page in the sidebar: Attention, Settings.
-struct SidebarNavRow: View {
-    @Environment(\.palette) private var palette
-    let title: String
-    let icon: AppIcon
-    let selected: Bool
-    let open: () -> Void
-
-    var body: some View {
-        Button(action: open) {
-            SidebarRowBody(selected: selected) {
-                icon.image
-                    .font(.system(size: ShellMetrics.icon))
-                    .foregroundStyle(palette.textMuted)
-                    .frame(width: ShellMetrics.rowIcon)
-                Text(title)
-                Spacer(minLength: 0)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -269,11 +431,11 @@ private struct SidebarRowBody<Content: View>: View {
 
     var body: some View {
         HStack(spacing: ShellMetrics.gap) { content }
-            .font(Typeface.body)
+            .font(SidebarMetrics.body)
             .foregroundStyle(selected ? palette.textStrong : palette.text)
             .lineLimit(1)
             .padding(.horizontal, ShellMetrics.gap)
-            .frame(height: ShellMetrics.row)
+            .frame(height: SidebarMetrics.row)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 selected ? palette.selected : palette.clear,
@@ -293,7 +455,7 @@ private struct SidebarFilterField: View {
                 .foregroundStyle(palette.textMuted)
                 .frame(width: ShellMetrics.rowIcon)
             TextField("Filter", text: $text)
-                .font(Typeface.body)
+                .font(SidebarMetrics.body)
                 .foregroundStyle(palette.text)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -309,7 +471,7 @@ private struct SidebarFilterField: View {
             }
         }
         .padding(.horizontal, ShellMetrics.gap)
-        .frame(height: ShellMetrics.row)
+        .frame(height: SidebarMetrics.row)
         .background(
             palette.chrome,
             in: RoundedRectangle(cornerRadius: ShellMetrics.rowRadius, style: .continuous))
@@ -334,14 +496,14 @@ private struct SidebarHeading<Actions: View>: View {
                 HStack(spacing: ShellMetrics.tight) {
                     Text(title)
                         .font(
-                            Typeface.font(
+                            Typeface.compact(
                                 isRepository
                                     ? Theme.TypeScale.sidebarRepository : Theme.TypeScale.sidebarSection))
                         .foregroundStyle(isRepository ? palette.textMuted : palette.text)
                         .lineLimit(1)
                     if let count {
                         Text("\(count)")
-                            .font(Typeface.micro.monospacedDigit())
+                            .font(SidebarMetrics.micro.monospacedDigit())
                             .foregroundStyle(palette.textMuted)
                     }
                     if toggleFold != nil {
@@ -360,7 +522,7 @@ private struct SidebarHeading<Actions: View>: View {
             actions
         }
         .padding(.leading, ShellMetrics.gap)
-        .frame(height: ShellMetrics.sectionHeader)
+        .frame(height: SidebarMetrics.sectionHeader)
     }
 }
 
@@ -404,7 +566,7 @@ private struct SidebarNote: View {
 
     var body: some View {
         Text(text)
-            .font(Typeface.secondary)
+            .font(SidebarMetrics.note)
             .foregroundStyle(isError ? palette.danger : palette.textMuted)
             .padding(.horizontal, ShellMetrics.gap)
             .padding(.vertical, ShellMetrics.tight)
@@ -494,11 +656,11 @@ private struct ArchductorSidebarRow: View {
                 Spacer(minLength: ShellMetrics.tight)
                 if archductor.watchPaused {
                     Text("Paused")
-                        .font(Typeface.micro)
+                        .font(SidebarMetrics.micro)
                         .foregroundStyle(palette.textMuted)
                 } else if !archductor.targets.isEmpty {
                     HStack(spacing: ShellMetrics.tight) {
-                        Text("\(archductor.targets.count)").font(Typeface.micro.monospacedDigit())
+                        Text("\(archductor.targets.count)").font(SidebarMetrics.micro.monospacedDigit())
                         AppIcon.watching.small
                     }
                     .foregroundStyle(palette.textMuted)

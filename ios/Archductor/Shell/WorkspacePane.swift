@@ -277,43 +277,63 @@ struct WorkspacePane: View {
                 PanelTabStrip(items: SidePanel.allCases, title: \.rawValue, selection: $panel)
                 Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
 
-                Group {
-                    switch panel {
-                    case .summary:
-                        if let summary {
-                            SummaryPanel(store: summary, threadID: store?.selectedThread?.id)
-                        } else {
-                            ProgressView()
-                        }
-                    case .setup, .run:
-                        if let scripts {
-                            ScriptPanel(
-                                store: scripts, kind: panel == .setup ? .setup : .run,
-                                running: workspace.runRunning, chat: store,
-                                asked: { sideShown = false })
-                            // One view per script, so each keeps its own polling.
-                            .id(panel)
-                        } else {
-                            ProgressView()
-                        }
-                    case .changes:
-                        if let review { ChangesPanel(store: review) } else { ProgressView() }
-                    case .checks:
-                        if let review { ChecksPanel(store: review) } else { ProgressView() }
-                    case .todos:
-                        if let review { TodosPanel(store: review) } else { ProgressView() }
-                    case .files:
-                        if let files { FilesPanel(store: files) } else { ProgressView() }
-                    case .terminal:
-                        // Only built once it is the panel on show: a workspace
-                        // should not gain a shell because someone looked at it.
-                        if let terminal, sideShown { TerminalPanel(store: terminal) } else { ProgressView() }
-                    }
-                }
+                SidePanelContent(
+                    panel: panel, workspace: workspace, shown: sideShown, chat: store, review: review,
+                    files: files, terminal: terminal, summary: summary, scripts: scripts,
+                    asked: { sideShown = false })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(palette.bg)
             .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+}
+
+/// The side panel on show. Its own view, so the pane's body does not carry
+/// the type of every panel at once.
+private struct SidePanelContent: View {
+    let panel: WorkspacePane.SidePanel
+    let workspace: WorkspaceSummary
+    /// Whether the side panel is what the pane is showing.
+    let shown: Bool
+    let chat: ChatStore?
+    let review: ReviewStore?
+    let files: FilesStore?
+    let terminal: TerminalStore?
+    let summary: SummaryStore?
+    let scripts: ScriptsStore?
+    let asked: () -> Void
+
+    var body: some View {
+        switch panel {
+        case .summary:
+            if let summary {
+                SummaryPanel(store: summary, threadID: chat?.selectedThread?.id)
+            } else {
+                ProgressView()
+            }
+        case .setup, .run:
+            if let scripts {
+                ScriptPanel(
+                    store: scripts, kind: panel == .setup ? .setup : .run,
+                    running: workspace.runRunning, chat: chat, asked: asked)
+                // One view per script, so each keeps its own polling.
+                .id(panel)
+            } else {
+                ProgressView()
+            }
+        case .changes:
+            if let review { ChangesPanel(store: review) } else { ProgressView() }
+        case .checks:
+            if let review { ChecksPanel(store: review) } else { ProgressView() }
+        case .todos:
+            if let review { TodosPanel(store: review) } else { ProgressView() }
+        case .files:
+            if let files { FilesPanel(store: files) } else { ProgressView() }
+        case .terminal:
+            // Only built once it is the panel on show: a workspace should
+            // not gain a shell because someone looked at it.
+            if let terminal, shown { TerminalPanel(store: terminal) } else { ProgressView() }
         }
     }
 }

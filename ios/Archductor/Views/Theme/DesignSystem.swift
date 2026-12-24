@@ -101,24 +101,38 @@ enum Typeface {
     static var monoSmall: Font { font(Theme.TypeScale.codeSmall) }
     static var code: Font { font(Theme.TypeScale.code) }
 
-    /// A style at the phone's size, in points, before Dynamic Type.
-    static func size(_ style: TextStyleToken) -> CGFloat {
-        CGFloat(style.points(uiSize: uiSize))
+    /// A style at the desktop's own size, for the sidebar, which is drawn
+    /// at the desktop's Compact density. Scales `style.compactPoints`
+    /// (13pt for body) -- ArchcarKit's tests pin this -- never `font(_:)`'s
+    /// `uiSize`-scaled value.
+    static func compact(_ style: TextStyleToken) -> Font {
+        fontFromScaledPoints(style, scaledPoints: style.compactScaledPoints(scale: dynamicTypeScale))
     }
 
     static func font(_ style: TextStyleToken) -> Font {
+        fontFromScaledPoints(style, scaledPoints: style.scaledPoints(uiSize: uiSize, scale: dynamicTypeScale))
+    }
+
+    /// Dynamic Type's scale, from `UIFontMetrics`. ArchcarKit stays
+    /// UIKit-free, so every caller above hands it this closure.
+    private static func dynamicTypeScale(_ points: Double) -> Double {
+        Double(UIFontMetrics.default.scaledValue(for: CGFloat(points)))
+    }
+
+    /// Builds the `Font` for an already Dynamic-Type-scaled point size.
+    /// This must never recompute `scaledPoints` from `style`/`uiSize`:
+    /// that recompute-and-discard is the bug this replaced, where the
+    /// sidebar's Compact density silently got the regular interface's size
+    /// because the old private `font(_:points:)` ignored its `points`.
+    private static func fontFromScaledPoints(_ style: TextStyleToken, scaledPoints: Double) -> Font {
         let weight: Font.Weight = switch style.weight {
         case ..<450: .regular
         case ..<550: .medium
         case ..<650: .semibold
         default: .bold
         }
-        // Scaled here, once: `Font.system(size:)` is a fixed size, so the
-        // Dynamic Type step is `UIFontMetrics`'s, applied by
-        // `scaledPoints`, which ArchcarKit's tests pin.
-        let points = style.scaledPoints(uiSize: uiSize) { Double(UIFontMetrics.default.scaledValue(for: CGFloat($0))) }
         return Font.system(
-            size: CGFloat(points),
+            size: CGFloat(scaledPoints),
             weight: weight,
             design: style.family == .sans ? .default : .monospaced)
     }

@@ -64,7 +64,10 @@ final class VisualTourUITests: XCTestCase {
         }
         app.buttons["Save"].tap()
 
-        XCTAssertTrue(app.workspaceRow(workspace).waitForExistence(timeout: 20))
+        // Any workspace: the one the tour opens may be further down than the
+        // sidebar has built yet.
+        let anyWorkspace = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-'"))
+        XCTAssertTrue(anyWorkspace.firstMatch.waitForExistence(timeout: 20))
         capture(app, "04-settings-with-machine")
 
         app.buttons["Attention"].firstMatch.tap()
@@ -99,9 +102,7 @@ final class VisualTourUITests: XCTestCase {
         capture(app, "06-sidebar-hidden")
         app.buttons["Show sidebar"].tap()
 
-        let row = app.workspaceRow(workspace)
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
-        row.tap()
+        app.openWorkspace(workspace)
 
         // The pane as it opens: the pane bar, the chats as tabs, the newest
         // chat beneath them.

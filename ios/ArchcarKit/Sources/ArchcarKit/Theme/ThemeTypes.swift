@@ -66,4 +66,17 @@ extension TextStyleToken {
     public func scaledPoints(uiSize: Double, scale: (Double) -> Double) -> Double {
         scale(points(uiSize: uiSize))
     }
+
+    /// The size this style draws at in a density that keeps the desktop's
+    /// own size -- the sidebar's Compact density -- instead of one recomputed
+    /// from the phone's "UI font size" setting.
+    public var compactPoints: Double { size }
+
+    /// `scaledPoints(uiSize:scale:)`, but for `compactPoints`: Dynamic
+    /// Type's scale applied directly to the desktop's own size, so the
+    /// sidebar scales its own smaller base rather than the regular
+    /// interface's `uiSize`-scaled one.
+    public func compactScaledPoints(scale: (Double) -> Double) -> Double {
+        scale(compactPoints)
+    }
 }
