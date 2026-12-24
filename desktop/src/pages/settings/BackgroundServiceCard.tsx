@@ -60,9 +60,12 @@ export function BackgroundServiceCard() {
 
   const install = () =>
     run("Installing service", async () => {
+      // The field is the whole choice: an address, or blank for no listener.
+      // Blank has to say so, or the daemon keeps the address already installed.
+      const address = listen().trim();
       const res = await send({
         type: "install_service",
-        input: { listen: listen().trim() || undefined }
+        input: address ? { listen: address } : { no_listen: true }
       });
       // Install-time warnings are not recomputed by `get_service_status` — the
       // socket-conflict one in particular is about this moment — so keep them

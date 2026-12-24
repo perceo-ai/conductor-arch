@@ -1289,8 +1289,12 @@ enum ServiceCommand {
     Install {
         /// Address for the token-guarded TCP listener (e.g. `7420`, or
         /// `0.0.0.0:7420` to accept connections from other machines).
+        /// Left out, a reinstall keeps the address already installed.
         #[arg(long)]
         listen: Option<String>,
+        /// Install with no TCP listener, dropping the installed one.
+        #[arg(long, conflicts_with = "listen")]
+        no_listen: bool,
         #[arg(long)]
         archcar_path: Option<String>,
     },
@@ -3784,6 +3788,7 @@ fn run_cli() -> Result<()> {
             } => run_service_setup(&paths, listen, no_service, archcar_path)?,
             ServiceCommand::Install {
                 listen,
+                no_listen,
                 archcar_path,
             } => {
                 // The CLI is not the daemon, so it has no listener of its own.
@@ -3792,6 +3797,7 @@ fn run_cli() -> Result<()> {
                     &service::InstallService {
                         listen,
                         archcar_path,
+                        no_listen,
                     },
                     None,
                 )?;
@@ -6381,6 +6387,7 @@ fn run_first_run_setup(
             &service::InstallService {
                 listen: Some(listen.clone()),
                 archcar_path,
+                no_listen: false,
             },
             None,
         ) {
