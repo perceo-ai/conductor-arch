@@ -271,14 +271,39 @@ fn remembered(harness: &Harness, chat: i64) -> bool {
     background::remembered(harness.state(), ChatId(chat))
 }
 
+/// A chat with no live session: closing it leaves nothing worth keeping.
+const IDLE: i64 = 9;
+
 #[test]
-fn a_background_record_is_gone_once_its_chat_closes() {
+fn a_background_record_is_gone_once_its_idle_chat_closes() {
     let (mut harness, chats, _) = open_with_away(0);
-    assert!(remembered(&harness, AWAY));
+    assert!(remembered(&harness, IDLE), "tracked once listed, tab or not");
+    harness.click(&format!("chat-tab-close-{IDLE}"));
+    assert_eq!(chats.open(), [TALKED, AWAY]);
+    assert!(!remembered(&harness, IDLE), "nothing was worth keeping for it");
+}
+
+/// Finding 2 (P1): `CloseChatThread` only marks a chat closed; it does not
+/// stop its agent. Forgetting a live session's facts when the chat closes
+/// loses them for good, since the daemon will not announce that session
+/// again once another client brings the chat back while this one shows
+/// something else.
+#[test]
+fn closing_a_working_chat_keeps_its_state_for_when_it_is_seen_again() {
+    let (mut harness, chats, _) = open_with_away(0);
+    assert_eq!(facts(&harness).0, Generation::Generating, "AWAY starts working");
     harness.click(&format!("chat-tab-close-{AWAY}"));
     harness.click_role("button", copy::CLOSE_CONFIRM);
-    assert_eq!(chats.open(), [TALKED, 9]);
-    assert!(!remembered(&harness, AWAY), "a closed chat leaves nothing behind");
+    assert_eq!(chats.open(), [TALKED, IDLE]);
+    assert!(remembered(&harness, AWAY), "a live session is not gone with its tab");
+
+    // Another client reopens it; this one's next listing sees it again,
+    // still showing a different chat, and no new session event arrives --
+    // the daemon already announced this one.
+    chats.lock().push(thread(AWAY, "Flaky sync"));
+    harness.dispatch(Msg::Resync);
+    assert!(harness.has(&tab(AWAY)), "{:?}", harness.keys());
+    assert_eq!(facts(&harness).0, Generation::Generating, "still shows working once it is back");
 }
 
 #[test]
@@ -323,4 +348,134 @@ fn a_session_exit_finds_its_chat_by_session() {
         assert!(remembered(&harness, chat), "chat {chat} is untouched");
     }
     assert_eq!(facts(&harness), (Generation::Generating, 0));
+}
+
+/// Finding 1 (P1): an older `SessionExited` deletes the whole record even
+/// when a replacement session has already taken it over, because the
+/// removal only looked at whether the chat had a tab -- not at whether its
+/// session was actually gone.
+#[test]
+fn an_older_exit_does_not_forget_the_session_that_replaced_it() {
+    let (mut harness, _, _) = open_with_away(0);
+    let old_session = session_of(LATE);
+    announce(&mut harness, LATE);
+    assert!(remembered(&harness, LATE), "noted before its chat is listed");
+
+    // A replacement starts after the old session's snapshot became exited,
+    // but before its exit event reaches this client.
+    let new_session = old_session + 1;
+    harness.emit(ArchcarEvent::SessionStarted {
+        session_id: new_session,
+        thread_id: LATE,
+        workspace: fixtures::FIRST_WORKSPACE.to_owned(),
+        kind: SessionKind::new("claude"),
+        pid: 1,
+        replayed: false,
+        ready: false,
+        runtime_state: Some(AgentSessionState::Running),
+    });
+    assert!(remembered(&harness, LATE));
+
+    // The old session's exit, arriving late, must not drop the one that
+    // replaced it: LATE still has no tab, so the old code dropped the
+    // whole record here.
+    exit(&mut harness, old_session);
+    assert!(remembered(&harness, LATE), "the newer session's record survives");
+    let app = harness.state();
+    assert_eq!(
+        model::generation(app, ChatId(LATE)),
+        Generation::Generating,
+        "the newer session is still live"
+    );
+}
+
+/// Finding 3 (P2): a status read that finds a session gone -- as a missed
+/// exit event would -- clears `background.session` but used to leave the
+/// matching `by_session` entry behind forever, since nothing else could
+/// ever find it to remove it.
+#[test]
+fn a_missed_exit_found_by_a_status_read_leaves_no_orphan_index_entry() {
+    let (mut harness, chats, away) = open_with_away(0);
+    assert_eq!(background::session_index_len(harness.state()), 1, "AWAY's session is indexed");
+
+    // The daemon no longer knows AWAY's session: its exit was missed.
+    away.set(None, 0);
+    harness.dispatch(Msg::Resync);
+    assert_eq!(
+        background::session_index_len(harness.state()),
+        0,
+        "its index entry goes with it, not just its session field"
+    );
+    assert!(remembered(&harness, AWAY), "the chat itself is still tracked, now idle");
+
+    // Closing it afterwards removes the now-empty record outright, with no
+    // orphan left in the index.
+    harness.click(&format!("chat-tab-close-{AWAY}"));
+    assert_eq!(chats.open(), [TALKED, IDLE]);
+    assert!(!remembered(&harness, AWAY), "nothing was left to keep");
+    assert_eq!(background::session_index_len(harness.state()), 0);
+}
+
+/// Finding 4 (P2): checking that a record exists does not reject a reply
+/// for an earlier record with the same chat id. A queue read in flight
+/// when a chat closes can land after the chat is seen again under a fresh
+/// record, and used to overwrite its count through `Resource::finish`.
+#[test]
+fn a_stale_queue_reply_does_not_overwrite_a_fresher_count() {
+    let (mut harness, _, _) = open_with_away(0);
+
+    // The first call this test's requests answer is the one released
+    // first, regardless of which was asked for first: it stands in for
+    // the fresh read, asked for after the chat is seen again. The second
+    // stands in for the stale one, asked for before the chat closed.
+    let calls = Arc::new(Mutex::new(0_u8));
+    let counted = Arc::clone(&calls);
+    harness.daemon.respond(move |request| match request {
+        ArchcarRequest::ListQueuedChatInputs { thread_id } if *thread_id == IDLE => {
+            let mut calls = counted.lock().unwrap_or_else(PoisonError::into_inner);
+            *calls += 1;
+            let level = if *calls == 1 { 5 } else { 1 };
+            Some(ArchcarResponse::QueuedChatInputs {
+                thread_id: IDLE,
+                inputs: (1..=level).map(|n| queued_input_for(IDLE, n)).collect(),
+            })
+        }
+        _ => None,
+    });
+
+    let daemon = harness.state().daemon.clone();
+    daemon.park();
+    // A read for IDLE goes out and is held back, as if the chat closed
+    // while it was still in flight.
+    harness.emit(ArchcarEvent::ChatQueueUpdated { thread_id: IDLE });
+    harness.change(|app| background::forget(app, ChatId(IDLE)));
+    assert!(!remembered(&harness, IDLE), "closed with no live session to keep");
+
+    // IDLE is seen again: a fresh record, and a fresh read goes out too.
+    harness.emit(ArchcarEvent::ChatQueueUpdated { thread_id: IDLE });
+
+    assert!(daemon.release_newest(), "the fresh read answers first");
+    harness.settle();
+    assert_eq!(model::queued(harness.state(), ChatId(IDLE)), 5, "the fresh count lands");
+
+    assert!(daemon.release_oldest(), "the stale read answers last");
+    harness.settle();
+    assert_eq!(
+        model::queued(harness.state(), ChatId(IDLE)),
+        5,
+        "the stale reply must not overwrite the fresher record's count"
+    );
+}
+
+fn queued_input_for(thread_id: i64, n: i64) -> QueuedArchcarInput {
+    QueuedArchcarInput {
+        id: n,
+        thread_id,
+        input: format!("Queued message {n}"),
+        visible_input: None,
+        kind: ArchcarInputKind::User,
+        session_kind: SessionKind::new("claude"),
+        created_at: "1766400000".to_owned(),
+        updated_at: "1766400000".to_owned(),
+    }
 }

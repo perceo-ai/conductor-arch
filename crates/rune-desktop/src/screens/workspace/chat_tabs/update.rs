@@ -236,6 +236,9 @@ fn closed_chat(
     let tabs = &mut app.screens.workspace.chat_tabs;
     tabs.asked.remove(&chat);
     tabs.context.forget(chat);
+    // `CloseChatThread` only marks the chat closed; it does not stop its
+    // agent. `forget` keeps a live session's facts rather than losing them
+    // for good, since the daemon will not announce that session again.
     background::forget(app, chat);
     if let Some(next) = next {
         show(app, workspace, next);
