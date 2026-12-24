@@ -695,7 +695,7 @@ fn the_palette_saves_renames_deletes_and_sets_the_default_for_the_layout_on_show
     run(&mut harness, CommandId::DeleteLayout);
     assert!(says(&harness, &copy::delete_message("Mine")));
     harness.click("prompt-confirm");
-    assert!(presets.saved().is_empty());
+    assert!(presets.saved().is_empty(), "deleted on the daemon too");
     assert_eq!(active_id(&harness), presets::CODE);
 }
 
