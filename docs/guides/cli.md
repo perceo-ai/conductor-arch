@@ -371,7 +371,8 @@ archductor layout delete custom-my-layout
 
 ```bash
 archductor service setup --listen 0.0.0.0:7420
-archductor service install
+archductor service install              # reinstall: keeps the installed listen address and environment
+archductor service install --no-listen  # reinstall without the TCP listener
 archductor service status
 archductor service doctor
 archductor service token --rotate
