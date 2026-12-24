@@ -26,6 +26,9 @@ final class ShellState {
     /// Repositories whose workspaces are folded away, by repository id.
     var foldedRepositories: Set<Int64> = []
     var archductorsFolded = false
+    /// The chat's composer has the keyboard. On a phone on its side the
+    /// keyboard takes half the height, so the pane drops its bars meanwhile.
+    var typing = false
 
     func open(workspace: WorkspaceSummary, threadID: Int64? = nil) {
         if let threadID {

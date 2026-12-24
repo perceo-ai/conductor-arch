@@ -10,6 +10,7 @@ struct WorkspacePane: View {
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @Environment(\.palette) private var palette
+    @Environment(\.verticalSizeClass) private var verticalSize
     let workspace: WorkspaceSummary
     /// The chat to show first; the newest one otherwise.
     var opening: Int64?
@@ -41,8 +42,10 @@ struct WorkspacePane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            paneBar
-            Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
+            if !barsHidden {
+                paneBar
+                Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
+            }
             // Both stay alive, so a draft in the composer or a place in the
             // file tree survives a look at the other.
             ZStack {
@@ -139,6 +142,12 @@ struct WorkspacePane: View {
         }
     }
 
+    /// While typing on a phone on its side, the keyboard leaves too little
+    /// height for the bars and the conversation both.
+    private var barsHidden: Bool {
+        shell.typing && verticalSize == .compact && !sideShown
+    }
+
     // MARK: Pane bar
 
     private var paneBar: some View {
@@ -194,8 +203,10 @@ struct WorkspacePane: View {
         if let store {
             NavigationStack {
                 VStack(spacing: 0) {
-                    ChatTabStrip(store: store, creating: $creating)
-                    Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
+                    if !barsHidden {
+                        ChatTabStrip(store: store, creating: $creating)
+                        Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
+                    }
                     if store.threads.isEmpty {
                         EmptyStateView(
                             title: "No chats yet", systemImage: AppIcon.chats.rawValue,
@@ -422,10 +433,6 @@ private struct ChatTabStrip: View {
                     guard let selected else { return }
                     withAnimation(.easeOut(duration: Theme.Motion.base)) { proxy.scrollTo(selected) }
                 }
-            }
-            if store.selectedThread != nil {
-                ChatOptionsMenu(store: store)
-                    .frame(width: ShellMetrics.sectionHeader, height: ShellMetrics.tabBar)
             }
             SidebarIconButton(icon: .add, label: "New chat") { creating = true }
                 .padding(.trailing, ShellMetrics.tight)

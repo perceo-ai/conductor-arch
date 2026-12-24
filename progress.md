@@ -1,5 +1,24 @@
 # Progress
 
+## iOS Composer (2026-12-23)
+
+- Fifth step of the iOS redesign. The chat's composer is the desktop's: one
+  bordered box with the message on top and, under it, the agent and model,
+  the reasoning effort and Plan on the left, and one button on the right.
+  The button is Stop while a turn runs and nothing is typed, otherwise
+  Send; sending during a turn queues behind it, as on the desktop (the
+  phone used to offer only Stop for the whole turn).
+- Placeholders are the desktop's: "Ask for a change" (without the desktop's
+  "@ a file or / a command", which the phone cannot do yet) and "Describe
+  what to plan".
+- The "…" chat options menu is gone; its three controls are in the
+  composer. An Archductor's own menu keeps its place in the bar.
+- While typing on an iPhone, the pane bar and the chat tabs step aside so
+  the conversation keeps some height above the keyboard.
+- Not done: Fast and Ask toggles, context use, the "Waiting for you" pill,
+  @ mentions and / commands, the queue's "Send now". CLI and desktop are
+  unchanged.
+
 ## iOS Pull Request Strip (2026-12-23)
 
 - Fourth step of the iOS redesign. The side panel opens with the desktop's

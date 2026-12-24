@@ -78,13 +78,6 @@ enum Metrics {
     static let rowPadding = CGFloat(Theme.Space.lg)
     static let sectionSpacing = CGFloat(Theme.Space.page)
     static let hairline = CGFloat(Theme.Size.border)
-
-    /// The composer at rest is a pill. Its radius is half this height rather
-    /// than the pill radius, so it keeps the same corner as it grows line by
-    /// line.
-    static let composerHeight: CGFloat = 48
-    static let composerRadius = composerHeight / 2
-    static let composerButton: CGFloat = 34
 }
 
 /// The desktop's type scale, drawn at the phone's font size.
