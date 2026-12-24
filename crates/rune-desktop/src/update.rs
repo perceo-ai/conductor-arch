@@ -312,7 +312,8 @@ fn apply_repositories(
         return;
     };
     state.inventory.set_repositories(repositories);
-    let news = instance.is_some() && instance != state.sync.instance;
+    let identified = instance.is_some();
+    let news = identified && instance != state.sync.instance;
     state.sync.instance = instance;
     // The daemon just said which daemon it is. The workspaces do not wait
     // for that: what is remembered was checked against them alone, which
@@ -332,8 +333,12 @@ fn apply_repositories(
         }
     }
     // Whatever was reopened has now been checked against the daemon that
-    // answers. From here on it is simply where the person is.
-    state.screens.workspace.reopened = None;
+    // answers. From here on it is simply where the person is. An answer
+    // that does not say which daemon it is checked nothing: what was
+    // reopened stays to be checked by the next one that does.
+    if identified {
+        state.screens.workspace.reopened = None;
+    }
     read_again_if_asked(state, List::Repositories);
 }
 
