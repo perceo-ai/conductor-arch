@@ -21,6 +21,7 @@ import { dirname, join } from "node:path";
 import { createConnection } from "node:net";
 import { randomUUID } from "node:crypto";
 import { Scratch, stats, fmtMs } from "./lib/scratch.mjs";
+import { now, pollUntil, sleep, timeBurst } from "./lib/timing.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "../..");
@@ -36,9 +37,6 @@ const LINES = arg("lines", 200_000);
 const scratch = new Scratch(repoRoot, {
   root: process.env.PERF_ROOT ?? "/tmp/archductor-perf-terminal",
 });
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const now = () => Number(process.hrtime.bigint()) / 1e6;
 
 /** The event stream, as the apps hold it open. */
 function subscribe(onEvent) {
@@ -110,17 +108,14 @@ async function main() {
     const send = (input) =>
       request({ type: "send_input", session_id: session, input, kind: "raw_terminal" });
     /** Read the screen on every change until `seen(screen)`. */
-    const until = async (seen, limitMs) => {
-      const started = now();
-      for (;;) {
-        const before = changes;
-        if (seen(await screen())) return;
-        if (now() - started > limitMs) throw new Error("the screen never showed it");
-        // A screen announced during that read is newer than what it returned.
-        if (changes !== before) continue;
-        await Promise.race([new Promise((resolve) => (changed = resolve)), sleep(250)]);
-      }
-    };
+    const until = (seen, limitMs) =>
+      pollUntil({
+        seen,
+        limitMs,
+        readScreen: screen,
+        getChanges: () => changes,
+        onChangeSubscribe: () => new Promise((resolve) => (changed = resolve)),
+      });
 
     // A plain prompt, so nothing but the echo changes the screen.
     await sleep(1500);
@@ -157,10 +152,10 @@ async function main() {
     const cpuBefore = scratch.cpuSeconds();
     // One clock for all of it: from the command being sent to its last
     // line being read, input delivery included.
-    const started = now();
-    await send(`seq 1 ${LINES}; echo done-$((40+2))\r`);
-    await until((text) => text.includes("done-42"), 120_000);
-    const burst = now() - started;
+    const { started, elapsed: burst } = await timeBurst({
+      send: () => send(`seq 1 ${LINES}; echo done-$((40+2))\r`),
+      untilDone: () => until((text) => text.includes("done-42"), 120_000),
+    });
     const during = stamps.filter((stamp) => stamp >= started);
     const gaps = during.slice(1).map((stamp, index) => stamp - during[index]);
     const cpu = scratch.cpuSeconds() - cpuBefore;
