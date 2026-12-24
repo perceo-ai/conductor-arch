@@ -8,7 +8,7 @@ use archductor_core::archcar::protocol::{ArchcarChatThread, ArchcarRequest, Arch
 use archductor_core::session_kind::SessionKind;
 
 use super::super::{ChatSummary, chats, file_tab};
-use super::{closed, model, seams};
+use super::{background, closed, model, seams};
 use crate::daemon::DaemonError;
 use crate::domain::chat::{Effort, Generation};
 use crate::domain::{ChatId, WorkspaceId};
@@ -236,6 +236,7 @@ fn closed_chat(
     let tabs = &mut app.screens.workspace.chat_tabs;
     tabs.asked.remove(&chat);
     tabs.context.forget(chat);
+    background::forget(app, chat);
     if let Some(next) = next {
         show(app, workspace, next);
     }

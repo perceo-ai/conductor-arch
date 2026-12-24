@@ -8,6 +8,13 @@
 //! when a human opens the page. Slow is acceptable here, extra bookkeeping is
 //! not.
 //!
+//! The one piece of bookkeeping is for deletes. Deleting a workspace removes
+//! the rows these queries count, so `retiring_achievements` adds what the
+//! doomed rows contributed to `achievement_retired_totals` (and the distinct
+//! models and providers they had seen to `achievement_retired_values`) in the
+//! same transaction. A metric's value is its live query plus that tally, so
+//! an achievement, once earned, does not depend on keeping the workspace.
+//!
 //! The shape of the catalog — five tiers, categories, hidden "secret" entries
 //! that only appear once there is a first signal — follows the
 //! `hermes-achievements` dashboard plugin, so the two feel like the same kind
@@ -651,11 +658,17 @@ const METRIC_QUERIES: &[(&str, &str)] = &[
     ),
     (
         "distinct_models",
-        "SELECT COUNT(DISTINCT model) FROM chat_threads WHERE model IS NOT NULL AND model <> ''",
+        "SELECT COUNT(*) FROM
+           (SELECT model FROM chat_threads WHERE model IS NOT NULL AND model <> ''
+            UNION
+            SELECT value FROM achievement_retired_values WHERE metric = 'distinct_models')",
     ),
     (
         "distinct_providers",
-        "SELECT COUNT(DISTINCT provider) FROM provider_events",
+        "SELECT COUNT(*) FROM
+           (SELECT provider FROM provider_events
+            UNION
+            SELECT value FROM achievement_retired_values WHERE metric = 'distinct_providers')",
     ),
     (
         "tool_events",
@@ -714,16 +727,155 @@ const METRIC_QUERIES: &[(&str, &str)] = &[
     ("background_tasks", "SELECT COUNT(*) FROM background_tasks"),
 ];
 
+/// How a metric keeps what deleted rows contributed to it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Retire {
+    /// A lifetime count: the deleted rows' count is added to the tally.
+    Add,
+    /// A best-ever value: the tally keeps the highest value seen.
+    Max,
+    /// Not tallied. Either the metric describes what exists right now
+    /// (`workspaces_active`), or it counts distinct values and those are kept
+    /// in `achievement_retired_values` instead (see `RETIRED_VALUE_QUERIES`).
+    Skip,
+}
+
+fn retire_rule(metric: &str) -> Retire {
+    match metric {
+        "workspaces_active" | "distinct_models" | "distinct_providers" => Retire::Skip,
+        "longest_session_minutes" => Retire::Max,
+        name if name.starts_with("max_") => Retire::Max,
+        _ => Retire::Add,
+    }
+}
+
+/// For each distinct-count metric, the statement that copies every value the
+/// live rows hold into `achievement_retired_values`. Run before a delete, so
+/// the metric's own query (a UNION with that table) still sees the values.
+const RETIRED_VALUE_QUERIES: &[(&str, &str)] = &[
+    (
+        "distinct_models",
+        "INSERT OR IGNORE INTO achievement_retired_values (metric, value)
+           SELECT DISTINCT 'distinct_models', model FROM chat_threads
+            WHERE model IS NOT NULL AND model <> ''",
+    ),
+    (
+        "distinct_providers",
+        "INSERT OR IGNORE INTO achievement_retired_values (metric, value)
+           SELECT DISTINCT 'distinct_providers', provider FROM provider_events
+            WHERE provider IS NOT NULL",
+    ),
+];
+
 impl WorkspaceStore {
+    fn live_metric(&self, sql: &str) -> i64 {
+        self.conn
+            .query_row(sql, [], |row| row.get::<_, i64>(0))
+            .unwrap_or(0)
+    }
+
+    fn retired_totals(&self) -> BTreeMap<String, i64> {
+        let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT metric, value FROM achievement_retired_totals")
+        else {
+            return BTreeMap::new();
+        };
+        stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })
+        .and_then(|rows| rows.collect::<rusqlite::Result<BTreeMap<_, _>>>())
+        .unwrap_or_default()
+    }
+
+    /// Run a delete that removes rows the achievement metrics count, and keep
+    /// what those rows contributed in the retired tally, so deleting a
+    /// workspace never lowers an achievement.
+    ///
+    /// `metrics` names the metrics the delete can change; `None` means all of
+    /// them. The tally is written inside a savepoint together with the delete:
+    /// both land or neither does, whether or not the caller already holds a
+    /// transaction.
+    ///
+    /// The contribution is measured as the metric's value before the delete
+    /// minus its value after, so no metric needs a second, per-workspace
+    /// version of its query that could drift from the real one.
+    pub(crate) fn retiring_achievements<T>(
+        &self,
+        metrics: Option<&[&str]>,
+        delete: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let wanted = |name: &str| metrics.is_none_or(|names| names.contains(&name));
+        self.conn.execute_batch("SAVEPOINT achievements_retire")?;
+        let result = (|| -> Result<T> {
+            let mut before = Vec::new();
+            for (name, sql) in METRIC_QUERIES.iter().filter(|(name, _)| wanted(name)) {
+                match retire_rule(name) {
+                    Retire::Add => before.push((*name, *sql, self.live_metric(sql))),
+                    Retire::Max => {
+                        self.conn.execute(
+                            "INSERT INTO achievement_retired_totals (metric, value)
+                             VALUES (?1, ?2)
+                             ON CONFLICT(metric) DO UPDATE
+                               SET value = MAX(value, excluded.value)",
+                            rusqlite::params![name, self.live_metric(sql)],
+                        )?;
+                    }
+                    Retire::Skip => {}
+                }
+            }
+            for (_, sql) in RETIRED_VALUE_QUERIES
+                .iter()
+                .filter(|(name, _)| wanted(name))
+            {
+                self.conn.execute(sql, [])?;
+            }
+
+            let value = delete()?;
+
+            for (name, sql, before) in before {
+                let gone = before - self.live_metric(sql);
+                if gone > 0 {
+                    self.conn.execute(
+                        "INSERT INTO achievement_retired_totals (metric, value)
+                         VALUES (?1, ?2)
+                         ON CONFLICT(metric) DO UPDATE SET value = value + excluded.value",
+                        rusqlite::params![name, gone],
+                    )?;
+                }
+            }
+            Ok(value)
+        })();
+        match result {
+            Ok(value) => {
+                self.conn.execute_batch("RELEASE achievements_retire")?;
+                Ok(value)
+            }
+            Err(err) => {
+                let _ = self
+                    .conn
+                    .execute_batch("ROLLBACK TO achievements_retire; RELEASE achievements_retire");
+                Err(err)
+            }
+        }
+    }
+
     /// Collected metrics for the achievements page. Public so the CLI and tests
     /// can show the raw numbers without the catalog on top.
+    ///
+    /// Each value is what the live rows say combined with what deleted rows
+    /// had contributed (see `retiring_achievements`).
     pub fn achievement_metrics(&self) -> BTreeMap<String, i64> {
+        let retired = self.retired_totals();
         let mut metrics = BTreeMap::new();
         for (name, sql) in METRIC_QUERIES {
-            let value = self
-                .conn
-                .query_row(sql, [], |row| row.get::<_, i64>(0))
-                .unwrap_or(0);
+            let live = self.live_metric(sql);
+            let kept = retired.get(*name).copied().unwrap_or(0);
+            let value = match retire_rule(name) {
+                Retire::Add => live + kept,
+                Retire::Max => live.max(kept),
+                Retire::Skip => live,
+            };
             metrics.insert((*name).to_owned(), value);
         }
         let discovered = self.discovered_workspace_names().unwrap_or_default();
@@ -971,6 +1123,151 @@ mod tests {
         let discovered = store.discovered_workspace_names().unwrap();
         assert!(discovered.contains(pool_name));
         assert_eq!(discovered.len(), 1, "custom names are not discoveries");
+    }
+
+    /// A workspace with one of everything the metrics count that hangs off a
+    /// workspace: a 90-minute session, a failed run, a chat with a model, two
+    /// user messages and three tool events from one provider.
+    fn insert_busy_workspace(store: &WorkspaceStore, name: &str, model: &str, provider: &str) {
+        let workspace_id = insert_workspace(store, name);
+        // Creating a workspace for real records its name; the raw insert above
+        // does not.
+        store.record_workspace_name_discovery(name).unwrap();
+        insert_session(store, workspace_id, "0", "5400");
+        insert_process(store, workspace_id, "exited", Some(1));
+        let process_id: i64 = store
+            .conn
+            .query_row(
+                "SELECT id FROM processes WHERE workspace_id = ?1 AND kind = 'session'",
+                [workspace_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let thread = store
+            .create_chat_thread(name, provider, "Chat", None)
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE chat_threads SET model = ?1 WHERE id = ?2",
+                params![model, thread.id],
+            )
+            .unwrap();
+        for seq in 0..2 {
+            store
+                .conn
+                .execute(
+                    "INSERT INTO chat_messages
+                       (thread_id, role, content, source, created_at, updated_at)
+                     VALUES (?1, 'user', ?2, 'user', '0', '0')",
+                    params![thread.id, format!("message {seq}")],
+                )
+                .unwrap();
+        }
+        for seq in 0..3 {
+            store
+                .conn
+                .execute(
+                    "INSERT INTO provider_events
+                       (identity_key, provider, workspace_id, chat_thread_id, process_id,
+                        phase, kind, received_sequence, occurred_at_ms,
+                        normalized_payload_json, raw_json, schema_version, adapter_version,
+                        created_at, updated_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, 'completed', 'tool', ?6, 0, '{}', '{}', 1,
+                             'test', '0', '0')",
+                    params![
+                        format!("{name}-{seq}"),
+                        provider,
+                        workspace_id,
+                        thread.id,
+                        process_id,
+                        seq
+                    ],
+                )
+                .unwrap();
+        }
+    }
+
+    fn delete_workspace(store: &WorkspaceStore, name: &str) {
+        let workspace = store.get_by_name(name).unwrap();
+        store
+            .retiring_achievements(None, || store.delete_workspace_rows(workspace.id))
+            .unwrap();
+    }
+
+    #[test]
+    fn deleting_a_workspace_leaves_the_achievements_unchanged() {
+        let (_temp, store) = store();
+        insert_busy_workspace(&store, "nixos", "opus", "claude");
+        let before = store.achievement_metrics();
+        assert_eq!(before["workspaces_created"], 1);
+        assert_eq!(before["sessions_started"], 1);
+        assert_eq!(before["failed_processes"], 1);
+        assert_eq!(before["longest_session_minutes"], 90);
+        assert_eq!(before["chat_threads"], 1);
+        assert_eq!(before["user_messages"], 2);
+        assert_eq!(before["max_messages_in_thread"], 2);
+        assert_eq!(before["tool_events"], 3);
+        assert_eq!(before["max_tool_events_in_thread"], 3);
+        assert_eq!(before["distinct_models"], 1);
+        assert_eq!(before["distinct_providers"], 1);
+
+        delete_workspace(&store, "nixos");
+
+        let mut expected = before.clone();
+        // The one metric that describes what exists now rather than what was
+        // ever done.
+        expected.insert("workspaces_active".to_owned(), 0);
+        assert_eq!(store.achievement_metrics(), expected);
+    }
+
+    #[test]
+    fn a_new_workspace_still_adds_after_a_delete() {
+        let (_temp, store) = store();
+        insert_busy_workspace(&store, "nixos", "opus", "claude");
+        delete_workspace(&store, "nixos");
+        // Same model and provider as the deleted one, plus a new model: the
+        // distinct counts must not count "opus"/"claude" twice.
+        insert_busy_workspace(&store, "gentoo", "opus", "claude");
+        insert_busy_workspace(&store, "void", "sonnet", "claude");
+
+        let metrics = store.achievement_metrics();
+        assert_eq!(metrics["workspaces_created"], 3);
+        assert_eq!(metrics["workspaces_active"], 2);
+        assert_eq!(metrics["sessions_started"], 3);
+        assert_eq!(metrics["user_messages"], 6);
+        assert_eq!(metrics["tool_events"], 9);
+        // Best-session metrics keep the best, they do not add up.
+        assert_eq!(metrics["longest_session_minutes"], 90);
+        assert_eq!(metrics["max_messages_in_thread"], 2);
+        assert_eq!(metrics["max_tool_events_in_thread"], 3);
+        assert_eq!(metrics["distinct_models"], 2);
+        assert_eq!(metrics["distinct_providers"], 1);
+    }
+
+    #[test]
+    fn a_failed_delete_tallies_nothing() {
+        let (_temp, store) = store();
+        insert_busy_workspace(&store, "nixos", "opus", "claude");
+        let before = store.achievement_metrics();
+
+        let result: Result<()> = store.retiring_achievements(None, || {
+            store.conn.execute("DELETE FROM chat_messages", [])?;
+            anyhow::bail!("delete failed partway")
+        });
+
+        assert!(result.is_err());
+        assert_eq!(store.achievement_metrics(), before);
+        let tallied: i64 = store
+            .conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM achievement_retired_totals)
+                      + (SELECT COUNT(*) FROM achievement_retired_values)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tallied, 0);
     }
 
     #[test]

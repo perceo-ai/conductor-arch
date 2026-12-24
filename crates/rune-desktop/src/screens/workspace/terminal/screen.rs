@@ -12,6 +12,15 @@ use std::collections::VecDeque;
 /// counts as a scroll. One matching line is too easily a coincidence.
 const MIN_OVERLAP: usize = 2;
 
+/// What one [`Screen::apply`] did to the rows. Every row that was kept is
+/// still in order, so this is all a drawing of the old rows needs to become
+/// a drawing of the new ones without starting again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Applied {
+    /// How many of the oldest rows were dropped to stay within the limit.
+    pub dropped: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen {
     /// Lines that scrolled off the top, oldest first.
@@ -33,22 +42,21 @@ impl Screen {
     }
 
     /// Replace the visible screen with `snapshot`, keeping what scrolled off.
-    /// Returns whether anything changed.
-    pub fn apply(&mut self, snapshot: &str) -> bool {
+    /// Returns what that did to the rows, or `None` when nothing changed.
+    pub fn apply(&mut self, snapshot: &str) -> Option<Applied> {
         let mut next: Vec<String> = snapshot.lines().map(str::to_owned).collect();
         while next.last().is_some_and(|line| line.trim().is_empty()) {
             next.pop();
         }
         if next == self.lines {
-            return false;
+            return None;
         }
         let scrolled = scrolled_off(&self.lines, &next);
         self.history.extend(self.lines.drain(..scrolled));
-        while self.history.len() > self.limit {
-            self.history.pop_front();
-        }
+        let dropped = self.history.len().saturating_sub(self.limit);
+        self.history.drain(..dropped);
         self.lines = next;
-        true
+        Some(Applied { dropped })
     }
 
     /// Change how much history is kept, dropping the oldest lines if needed.
@@ -102,7 +110,7 @@ fn scrolled_off(old: &[String], new: &[String]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::Screen;
+    use super::{Applied, Screen};
 
     fn rows(screen: &Screen) -> Vec<&str> {
         screen.rows().collect()
@@ -111,8 +119,8 @@ mod tests {
     #[test]
     fn appended_output_extends_the_screen_without_history() {
         let mut screen = Screen::new(100);
-        assert!(screen.apply("$ ls\n"));
-        assert!(screen.apply("$ ls\nCargo.toml\nsrc\n$ "));
+        assert!(screen.apply("$ ls\n").is_some());
+        assert!(screen.apply("$ ls\nCargo.toml\nsrc\n$ ").is_some());
         assert_eq!(rows(&screen), ["$ ls", "Cargo.toml", "src", "$ "]);
         assert_eq!(screen.history_len(), 0);
     }
@@ -120,8 +128,8 @@ mod tests {
     #[test]
     fn the_same_snapshot_twice_is_not_a_change() {
         let mut screen = Screen::new(100);
-        assert!(screen.apply("one\ntwo"));
-        assert!(!screen.apply("one\ntwo\n\n   \n"));
+        assert!(screen.apply("one\ntwo").is_some());
+        assert!(screen.apply("one\ntwo\n\n   \n").is_none());
     }
 
     #[test]
@@ -160,7 +168,7 @@ mod tests {
         let mut screen = Screen::new(3);
         screen.apply("1\n2\n3\n4");
         screen.apply("3\n4\n5\n6");
-        screen.apply("5\n6\n7\n8");
+        assert_eq!(screen.apply("5\n6\n7\n8"), Some(Applied { dropped: 1 }));
         assert_eq!(screen.history_len(), 3);
         assert_eq!(rows(&screen), ["2", "3", "4", "5", "6", "7", "8"]);
         screen.set_limit(1);

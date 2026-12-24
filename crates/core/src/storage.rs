@@ -611,6 +611,24 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           discovered_at TEXT NOT NULL
         );
 
+        -- What deleted rows contributed to the achievement metrics. A
+        -- workspace delete removes its sessions, chats and events, so their
+        -- counts are added here in the same transaction and the achievements
+        -- page reads live rows plus this tally. Starts empty: rows deleted
+        -- before this table existed cannot be recovered.
+        CREATE TABLE IF NOT EXISTS achievement_retired_totals (
+          metric TEXT PRIMARY KEY,
+          value INTEGER NOT NULL
+        );
+
+        -- The same for metrics that count distinct values (models,
+        -- providers): the values deleted rows had seen.
+        CREATE TABLE IF NOT EXISTS achievement_retired_values (
+          metric TEXT NOT NULL,
+          value TEXT NOT NULL,
+          PRIMARY KEY (metric, value)
+        );
+
         CREATE TABLE IF NOT EXISTS layout_presets (
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,

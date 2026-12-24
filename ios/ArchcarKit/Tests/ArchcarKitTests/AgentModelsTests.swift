@@ -16,7 +16,7 @@ private var repoRoot: URL {
 /// surfaces cannot offer different models.
 private func desktopModelsFile() throws -> String {
     try String(
-        contentsOf: repoRoot.appendingPathComponent("desktop/src/lib/models.ts"), encoding: .utf8)
+        contentsOf: repoRoot.appendingPathComponent("archive/desktop/src/lib/models.ts"), encoding: .utf8)
 }
 
 /// One table for every surface: the daemon's push text and the desktop assert
@@ -74,7 +74,7 @@ private func quotedStrings(in fragment: String) -> [String] {
         #expect(!desktop.isEmpty, "could not read the desktop table for \(provider)")
         #expect(
             AgentModels.models(for: provider) == desktop,
-            "\(provider) models drifted from desktop/src/lib/models.ts")
+            "\(provider) models drifted from archive/desktop/src/lib/models.ts")
     }
 }
 

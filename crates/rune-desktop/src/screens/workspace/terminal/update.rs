@@ -1,6 +1,8 @@
 //! Every change to the dock's tabs and terminals. The consoles' changes are
 //! in [`console`](super::console).
 
+use std::ops::Range;
+
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use archductor_core::session_kind::SessionKind;
 use rune::Tx;
@@ -10,6 +12,7 @@ use super::session::{read_screen, screen_read, send_input, stop_session, tell_si
 use super::limits::{RUN_LOG_POLL_SECONDS, RUN_LOG_WAKE};
 use super::seams::{CONFIRM_CLOSING_A_LIVE_TERMINAL, Notice};
 use super::state::{Dock, GridSize, Phase, State, Tab, TerminalId};
+use super::surface;
 use crate::daemon::DaemonError;
 use crate::expect_response;
 use crate::state::AppState;
@@ -43,6 +46,12 @@ pub enum Msg {
     Sent { workspace: String, id: TerminalId },
     /// The terminal area was measured.
     Resized { workspace: String, size: GridSize },
+    /// A terminal scrolled far enough that other rows are near its screen.
+    Scrolled {
+        workspace: String,
+        id: TerminalId,
+        near: Range<usize>,
+    },
     ScreenRead {
         session: i64,
         result: Result<String, DaemonError>,
@@ -162,6 +171,16 @@ pub fn update(app: &mut AppState, msg: Msg) {
                 tell_size(app, &workspace, id);
             }
         }
+        Msg::Scrolled {
+            workspace,
+            id,
+            near,
+        } => with_dock(app, &workspace, |dock| {
+            if let Some(terminal) = dock.terminal_mut(id) {
+                surface::move_near(&mut terminal.drawn, &terminal.near, &near);
+                terminal.near = near;
+            }
+        }),
         Msg::ScreenRead { session, result } => screen_read(app, session, &result),
         Msg::DismissNotice { workspace } => with_dock(app, &workspace, |dock| dock.notice = None),
         Msg::Console(msg) => console::update(app, msg),
