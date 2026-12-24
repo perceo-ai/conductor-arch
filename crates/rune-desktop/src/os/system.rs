@@ -357,7 +357,9 @@ mod tests {
             let suffix = name.strip_prefix("archductor-download-").unwrap();
             assert_eq!(suffix.len(), 32, "{name}");
             assert!(suffix.chars().all(|c| c.is_ascii_hexdigit()), "{name}");
-            assert!(!suffix.contains(&std::process::id().to_string()), "{name}");
+            // By name: `old` sits in another directory, so the whole paths
+            // would differ even if the name were still the guessable one.
+            assert_ne!(Some(name), old.file_name().and_then(|n| n.to_str()));
         }
         let _ = std::fs::remove_dir_all(&directory);
     }
