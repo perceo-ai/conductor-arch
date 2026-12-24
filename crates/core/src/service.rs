@@ -1371,10 +1371,10 @@ fn plist_entries(dict: &str) -> Vec<(String, String)> {
 }
 
 /// One `Environment=` assignment: `KEY=value`, `KEY="value"` or
-/// `"KEY=value"`.
+/// `"KEY=value"`, or either quoted form with single quotes.
 fn systemd_env_assignment(assignment: &str) -> Option<(String, String)> {
     let assignment = assignment.trim();
-    if assignment.starts_with('"') {
+    if assignment.starts_with(['"', '\'']) {
         let whole = unquote_systemd_env_value(assignment);
         let (key, value) = whole.split_once('=')?;
         return Some((key.to_owned(), value.to_owned()));
@@ -1384,30 +1384,36 @@ fn systemd_env_assignment(assignment: &str) -> Option<(String, String)> {
 }
 
 /// Split a systemd `Environment=` value into its whitespace-separated
-/// assignments, honouring double quotes so a quoted value's own spaces are
-/// not mistaken for the next assignment's start. systemd allows several
-/// assignments on one line: `Environment=A=1 "B=two words" C=3`.
+/// assignments, honouring double and single quotes so a quoted value's own
+/// spaces are not mistaken for the next assignment's start. systemd allows
+/// several assignments on one line: `Environment=A=1 "B=two words" 'C=3 4'`.
+/// Each kind of quote only closes its own span, and only a double-quoted
+/// span has backslash escapes; a single-quoted one is literal.
 ///
 /// Each token is returned raw, quotes and escapes included, for
 /// `systemd_env_assignment` to unquote.
 fn systemd_env_tokens(line: &str) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut token = String::new();
-    let mut in_quotes = false;
+    let mut quote: Option<char> = None;
     let mut chars = line.chars();
     while let Some(ch) = chars.next() {
         match ch {
-            '\\' if in_quotes => {
+            '\\' if quote == Some('"') => {
                 token.push(ch);
                 if let Some(escaped) = chars.next() {
                     token.push(escaped);
                 }
             }
-            '"' => {
-                in_quotes = !in_quotes;
+            '"' | '\'' if quote.is_none() => {
+                quote = Some(ch);
                 token.push(ch);
             }
-            ch if ch.is_whitespace() && !in_quotes => {
+            ch if quote == Some(ch) => {
+                quote = None;
+                token.push(ch);
+            }
+            ch if ch.is_whitespace() && quote.is_none() => {
                 if !token.is_empty() {
                     tokens.push(std::mem::take(&mut token));
                 }
@@ -1843,6 +1849,13 @@ fn systemd_env_quote(value: &str) -> String {
 }
 
 fn unquote_systemd_env_value(value: &str) -> String {
+    // Single quotes are literal: nothing inside them is an escape.
+    if let Some(literal) = value
+        .strip_prefix('\'')
+        .and_then(|value| value.strip_suffix('\''))
+    {
+        return literal.to_owned();
+    }
     let Some(quoted) = value
         .strip_prefix('"')
         .and_then(|value| value.strip_suffix('"'))
@@ -2972,6 +2985,31 @@ mod tests {
                 ("A".to_owned(), "1".to_owned()),
                 ("B".to_owned(), "two words".to_owned()),
                 ("C".to_owned(), "x \" y".to_owned()),
+            ]
+        );
+
+        // systemd accepts single quotes too, and keeps their contents
+        // literal: no backslash escapes inside them.
+        let installed = InstalledUnit::read(
+            "[Service]\nEnvironment=A=1 'ARCHDUCTOR_APNS_KEY_PATH=/home/u/my keys/key.p8' C=3\n",
+        );
+        assert_eq!(
+            installed.env,
+            vec![
+                ("A".to_owned(), "1".to_owned()),
+                (
+                    "ARCHDUCTOR_APNS_KEY_PATH".to_owned(),
+                    "/home/u/my keys/key.p8".to_owned()
+                ),
+                ("C".to_owned(), "3".to_owned()),
+            ]
+        );
+        let installed = InstalledUnit::read("[Service]\nEnvironment=D='a \\n \"b\"' \"E=it's\"\n");
+        assert_eq!(
+            installed.env,
+            vec![
+                ("D".to_owned(), "a \\n \"b\"".to_owned()),
+                ("E".to_owned(), "it's".to_owned()),
             ]
         );
     }
