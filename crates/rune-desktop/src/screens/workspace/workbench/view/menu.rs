@@ -8,6 +8,7 @@ use super::super::model::Preset;
 use super::super::registry;
 use super::super::state;
 use super::super::update::{Msg, send};
+use crate::domain::LayoutPresetId;
 use crate::state::AppState;
 use crate::strings::workbench as copy;
 use crate::theme::size;
@@ -17,6 +18,37 @@ use crate::ui::{Ui, icons};
 /// The key of the menu. Its button is `layout-menu-button`, which is
 /// `update::MENU_OPENER`.
 pub const KEY: &str = "layout-menu";
+
+/// What can be done to one preset from its own menu, whether or not it is
+/// the one on show. A built-in can only be made the default.
+fn preset_entries(app: &AppState, id: &LayoutPresetId) -> Vec<Entry> {
+    let Some(preset) = app.screens.workspace.workbench.preset(id) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<Entry> = Vec::new();
+    if !preset.builtin {
+        entries.push(
+            Item::new("rename", copy::RENAME, send(Msg::AskRenameOf(id.clone())))
+                .icon(&icons::PENCIL)
+                .into(),
+        );
+        entries.push(
+            Item::new("delete", copy::DELETE, send(Msg::AskDeleteOf(id.clone())))
+                .icon(&icons::X)
+                .destructive()
+                .into(),
+        );
+    }
+    if state::workspace(app).is_some() {
+        entries.push(
+            Item::new("set-default", copy::SET_DEFAULT, send(Msg::SetRepositoryDefaultOf(id.clone())))
+                .icon(&icons::CIRCLE_CHECK)
+                .disabled(state::repository_default(app) == Some(id))
+                .into(),
+        );
+    }
+    entries
+}
 
 fn preset_item(preset: &Preset, active: &Preset, default: bool) -> Entry {
     let name = if default {
@@ -30,6 +62,10 @@ fn preset_item(preset: &Preset, active: &Preset, default: bool) -> Entry {
         send(Msg::Select(preset.id.clone())),
     )
     .checked(preset.id == active.id)
+    .context({
+        let id = preset.id.clone();
+        move |app| preset_entries(app, &id)
+    })
     .into()
 }
 
@@ -89,7 +125,7 @@ fn entries(app: &AppState) -> Vec<Entry> {
         Item::new(
             "reset",
             &copy::reset_to(copy::PRESET_CODE),
-            send(Msg::Select(crate::domain::LayoutPresetId(super::super::model::presets::CODE.to_owned()))),
+            send(Msg::Select(LayoutPresetId(super::super::model::presets::CODE.to_owned()))),
         )
         .icon(&icons::REFRESH)
         .into(),

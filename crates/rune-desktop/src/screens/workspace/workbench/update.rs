@@ -30,6 +30,13 @@ pub enum Msg {
     AskDelete,
     Delete,
     SetRepositoryDefault,
+    /// The same three for a preset that need not be the one on show: what
+    /// a preset's own menu and the dialogs it opens send.
+    AskRenameOf(LayoutPresetId),
+    RenameOf { id: LayoutPresetId, name: String },
+    AskDeleteOf(LayoutPresetId),
+    DeleteOf(LayoutPresetId),
+    SetRepositoryDefaultOf(LayoutPresetId),
     /// Start or finish editing the layout.
     Edit(bool),
     /// Put the layout back as it was when editing began.
@@ -81,11 +88,16 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::Select(id) => select(app, &id),
         Msg::AskSaveCopy => ask_save_copy(app),
         Msg::SaveCopy(name) => save_copy(app, &name),
-        Msg::AskRename => ask_rename(app),
-        Msg::Rename(name) => rename(app, &name),
-        Msg::AskDelete => ask_delete(app),
-        Msg::Delete => delete(app),
-        Msg::SetRepositoryDefault => sync::set_repository_default(app),
+        Msg::AskRename => update(app, Msg::AskRenameOf(shown(app))),
+        Msg::Rename(name) => update(app, Msg::RenameOf { id: shown(app), name }),
+        Msg::AskDelete => update(app, Msg::AskDeleteOf(shown(app))),
+        Msg::Delete => update(app, Msg::DeleteOf(shown(app))),
+        Msg::SetRepositoryDefault => update(app, Msg::SetRepositoryDefaultOf(shown(app))),
+        Msg::AskRenameOf(id) => ask_rename(app, &id),
+        Msg::RenameOf { id, name } => rename(app, &id, &name),
+        Msg::AskDeleteOf(id) => ask_delete(app, &id),
+        Msg::DeleteOf(id) => delete(app, &id),
+        Msg::SetRepositoryDefaultOf(id) => sync::set_repository_default(app, &id),
         Msg::Edit(on) => edit(app, on),
         Msg::Revert => revert(app),
         Msg::Activate(panel) => {
@@ -134,6 +146,21 @@ const fn collapse_weight() -> Weight {
     } else {
         Weight::View
     }
+}
+
+/// The preset on show: what the layout menu's own items act on.
+fn shown(app: &AppState) -> LayoutPresetId {
+    state::active(app).id.clone()
+}
+
+/// A saved preset, by id. `None` for a built-in or one that is gone.
+fn saved_preset(app: &AppState, id: &LayoutPresetId) -> Option<Preset> {
+    app.screens
+        .workspace
+        .workbench
+        .preset(id)
+        .filter(|preset| !preset.builtin)
+        .cloned()
 }
 
 /// Record what a command did, for the status line and screen readers.
@@ -248,25 +275,27 @@ fn save_copy(app: &mut AppState, name: &str) {
     sync::save(app, copy);
 }
 
-fn ask_rename(app: &mut AppState) {
-    let active = state::active(app);
-    if active.builtin {
+fn ask_rename(app: &mut AppState, id: &LayoutPresetId) {
+    let Some(preset) = saved_preset(app, id) else {
         return;
-    }
+    };
+    let id = preset.id;
     let prompt = Prompt::input(
-        &copy::rename_title(&active.name),
+        &copy::rename_title(&preset.name),
         copy::LAYOUT_NAME,
-        &active.name,
+        &preset.name,
         copy::RENAME_CONFIRM,
-        |app, name| update(app, Msg::Rename(name)),
+        move |app, name| update(app, Msg::RenameOf { id: id.clone(), name }),
     );
     overlay::ask(app, prompt.opener(MENU_OPENER));
 }
 
-fn rename(app: &mut AppState, name: &str) {
-    let mut preset = state::active(app).clone();
+fn rename(app: &mut AppState, id: &LayoutPresetId, name: &str) {
+    let Some(mut preset) = saved_preset(app, id) else {
+        return;
+    };
     let name = name.trim();
-    if preset.builtin || name.is_empty() || preset.name == name {
+    if name.is_empty() || preset.name == name {
         return;
     }
     name.clone_into(&mut preset.name);
@@ -275,27 +304,27 @@ fn rename(app: &mut AppState, name: &str) {
     sync::save(app, preset);
 }
 
-fn ask_delete(app: &mut AppState) {
-    let active = state::active(app);
-    if active.builtin {
+fn ask_delete(app: &mut AppState, id: &LayoutPresetId) {
+    let Some(preset) = saved_preset(app, id) else {
         return;
-    }
+    };
+    let id = preset.id;
     let prompt = Prompt::confirm(
-        &copy::delete_title(&active.name),
-        &copy::delete_message(&active.name),
+        &copy::delete_title(&preset.name),
+        &copy::delete_message(&preset.name),
         copy::DELETE_LAYOUT,
-        |app| update(app, Msg::Delete),
+        move |app| update(app, Msg::DeleteOf(id.clone())),
     );
     overlay::ask(app, prompt.destructive().opener(MENU_OPENER));
 }
 
-/// Delete the preset on show. The workspace falls back to its repository's
-/// default, or Code.
-fn delete(app: &mut AppState) {
-    let preset = state::active(app).clone();
-    if preset.builtin {
+/// Delete a saved preset. A workspace drawn in it falls back to its
+/// repository's default, or Code.
+fn delete(app: &mut AppState, id: &LayoutPresetId) {
+    let Some(preset) = saved_preset(app, id) else {
         return;
-    }
+    };
+    let was_shown = state::active(app).id == preset.id;
     let workbench = &mut app.screens.workspace.workbench;
     workbench.presets.retain(|have| have.id != preset.id);
     workbench.saving.queued.retain(|queued| queued.id != preset.id);
@@ -306,9 +335,13 @@ fn delete(app: &mut AppState) {
     });
     workbench.drag = None;
     say(app, copy::deleted(&preset.name));
-    let layout = state::active(app).layout.clone();
-    if let Some(edit) = &mut app.screens.workspace.workbench.edit {
-        edit.snapshot = layout;
+    // Only when the layout on show went with it is there a new one for
+    // Revert to go back to.
+    if was_shown {
+        let layout = state::active(app).layout.clone();
+        if let Some(edit) = &mut app.screens.workspace.workbench.edit {
+            edit.snapshot = layout;
+        }
     }
     sync::delete(app, preset);
 }

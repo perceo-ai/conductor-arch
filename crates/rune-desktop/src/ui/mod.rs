@@ -45,7 +45,9 @@ pub use peek::{Peek, PeekCard};
 pub use resize::Split;
 pub use segmented::Segments;
 pub use select::{Select, SelectLook};
-pub use stage::{stage_color, stage_dot, working_spinner, working_spinner_in};
+pub use stage::{
+    stage_color, stage_dot, working_spinner, working_spinner_in, working_spinner_sized,
+};
 pub use status_pill::{StatusTone, status_pill, status_pill_with};
 pub use syntax::{syntax_theme, syntax_theme_in};
 pub use text::label;
