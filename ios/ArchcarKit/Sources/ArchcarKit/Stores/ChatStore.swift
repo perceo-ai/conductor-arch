@@ -250,6 +250,10 @@ public final class ChatStore {
         queued = []
         pendingInteractions = []
         sessionStatus = nil
+        // Off until this chat's plan is read: the previous chat's mode would
+        // otherwise show here, and the Plan toggle would send its inverse.
+        planMode = false
+        planMarkdown = nil
         // An agent started before this store existed announced itself on the
         // event stream before anything here was listening. The session kept
         // that, so a chat opened mid-turn still gets Stop, Model and Effort.
@@ -489,7 +493,9 @@ public final class ChatStore {
 
     public func setPlanMode(_ enabled: Bool) async {
         guard let threadID = selectedThreadID else { return }
-        _ = await request(SetChatPlanModeRequest(threadID: threadID, planMode: enabled))
+        // Only what the daemon took, and only for the chat it was asked about.
+        guard await request(SetChatPlanModeRequest(threadID: threadID, planMode: enabled)) != nil,
+              selectedThreadID == threadID else { return }
         planMode = enabled
     }
 
