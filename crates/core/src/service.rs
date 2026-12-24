@@ -286,9 +286,7 @@ pub fn install(
     ensure_durable_binary(&binary)?;
     // What is installed now, read before it is overwritten: a reinstall
     // changes what it was asked to change and keeps the rest.
-    let installed = std::fs::read_to_string(&unit_path)
-        .map(|contents| InstalledUnit::read(&contents))
-        .unwrap_or_default();
+    let installed = read_installed_unit(&unit_path)?;
     let listen_addr = match requested_listen(input, &installed)? {
         Some(value) => Some(remote::parse_listen_addr(&value)?),
         None => None,
@@ -297,6 +295,7 @@ pub fn install(
     let path_env = service_path_env();
     let mut extra_env = service_extra_env();
     extra_env.extend(pinned_xdg_env());
+    extra_env.extend(installed.shell_overrides(&extra_env));
     let extra_env = installed.carry_env_into(extra_env);
 
     if let Some(parent) = unit_path.parent() {
@@ -1190,7 +1189,7 @@ impl InstalledUnit {
         unit.hard_files = files("HardResourceLimits");
         for line in contents.lines().map(str::trim) {
             if let Some(assignment) = line.strip_prefix("Environment=") {
-                unit.env.extend(systemd_env_assignment(assignment));
+                unit.env.extend(systemd_env_assignments(assignment));
             } else if let Some(limit) = line.strip_prefix("LimitNOFILE=") {
                 unit.systemd_files = Some(limit.trim().to_owned());
             } else if let Some(assignment) = line
@@ -1202,7 +1201,29 @@ impl InstalledUnit {
                 }
             }
         }
+        unit.env = dedupe_last_wins(unit.env);
         unit
+    }
+
+    /// Any variable this unit already carries that the current shell ALSO
+    /// sets, read live: an explicit shell override belongs to the install
+    /// running right now, not to whichever earlier install produced the
+    /// carried-forward value. Scoped to keys the unit already has — this does
+    /// not go slurping unrelated/new variables out of the environment into a
+    /// file on disk, it only lets a live override win over a stale one, which
+    /// is exactly what `docs/guides/remote-daemon.md` already promises.
+    fn shell_overrides(&self, already_resolved: &[(String, String)]) -> Vec<(String, String)> {
+        self.env
+            .iter()
+            .filter(|(key, _)| key != "PATH" && key != remote::LISTEN_ENV)
+            .filter(|(key, _)| !already_resolved.iter().any(|(k, _)| k == key))
+            .filter_map(|(key, _)| {
+                std::env::var(key)
+                    .ok()
+                    .filter(|value| !value.is_empty())
+                    .map(|value| (key.clone(), value))
+            })
+            .collect()
     }
 
     fn listen(&self) -> Option<&str> {
@@ -1240,23 +1261,59 @@ impl InstalledUnit {
         (soft, keep(self.hard_files).max(soft))
     }
 
-    /// The installed `LimitNOFILE` when it grants at least what install
-    /// writes: `infinity`, a number, or `soft:hard`.
+    /// The installed `LimitNOFILE` (`infinity`, a number, or `soft:hard`)
+    /// with each component raised to at least what install writes, never
+    /// lowered. A low soft limit does not cost the installed hard one.
     fn systemd_file_limit(&self) -> String {
-        let enough = |value: &str| {
-            value == "infinity"
-                || value
-                    .parse::<u64>()
-                    .is_ok_and(|limit| limit >= SERVICE_NUMBER_OF_FILES)
+        let ours = SERVICE_NUMBER_OF_FILES;
+        let Some(installed) = self.systemd_files.as_deref() else {
+            return ours.to_string();
         };
-        self.systemd_files
-            .as_deref()
-            .filter(|limit| match limit.split_once(':') {
-                Some((soft, hard)) => enough(soft) && enough(hard),
-                None => enough(limit),
-            })
-            .map(str::to_owned)
-            .unwrap_or_else(|| SERVICE_NUMBER_OF_FILES.to_string())
+        match installed.split_once(':') {
+            Some((soft, hard)) => {
+                let (Some(soft), Some(hard)) =
+                    (systemd_limit_component(soft), systemd_limit_component(hard))
+                else {
+                    return ours.to_string();
+                };
+                let soft = systemd_limit_raise(soft, ours);
+                // A hard limit under the (possibly raised) soft one is a unit
+                // systemd rejects; infinity soft forces infinity hard.
+                let hard = match soft {
+                    Some(soft) => systemd_limit_raise(hard, soft),
+                    None => None,
+                };
+                format!(
+                    "{}:{}",
+                    systemd_limit_render(soft),
+                    systemd_limit_render(hard)
+                )
+            }
+            None => match systemd_limit_component(installed) {
+                Some(value) => systemd_limit_render(systemd_limit_raise(value, ours)),
+                None => ours.to_string(),
+            },
+        }
+    }
+}
+
+/// What is already installed, read before `install` overwrites it.
+///
+/// A missing unit is a first install and reads as nothing installed. Any
+/// OTHER read failure — wrong permissions, a unit that is not valid UTF-8 —
+/// is NOT a first install, and silently treating it as one would throw away
+/// a listen address, environment and raised limits the operator still
+/// wants. Refuse instead of guessing.
+fn read_installed_unit(unit_path: &Path) -> Result<InstalledUnit> {
+    match std::fs::read_to_string(unit_path) {
+        Ok(contents) => Ok(InstalledUnit::read(&contents)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(InstalledUnit::default()),
+        Err(err) => Err(anyhow::Error::new(err).context(format!(
+            "could not read the installed service unit at {} to carry its settings forward; \
+             refusing to overwrite it blind — fix the permissions or encoding, or remove it by \
+             hand for a clean first install",
+            unit_path.display()
+        ))),
     }
 }
 
@@ -1324,6 +1381,89 @@ fn systemd_env_assignment(assignment: &str) -> Option<(String, String)> {
     }
     let (key, value) = assignment.split_once('=')?;
     Some((key.to_owned(), unquote_systemd_env_value(value.trim())))
+}
+
+/// Split a systemd `Environment=` value into its whitespace-separated
+/// assignments, honouring double quotes so a quoted value's own spaces are
+/// not mistaken for the next assignment's start. systemd allows several
+/// assignments on one line: `Environment=A=1 "B=two words" C=3`.
+///
+/// Each token is returned raw, quotes and escapes included, for
+/// `systemd_env_assignment` to unquote.
+fn systemd_env_tokens(line: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut token = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if in_quotes => {
+                token.push(ch);
+                if let Some(escaped) = chars.next() {
+                    token.push(escaped);
+                }
+            }
+            '"' => {
+                in_quotes = !in_quotes;
+                token.push(ch);
+            }
+            ch if ch.is_whitespace() && !in_quotes => {
+                if !token.is_empty() {
+                    tokens.push(std::mem::take(&mut token));
+                }
+            }
+            ch => token.push(ch),
+        }
+    }
+    if !token.is_empty() {
+        tokens.push(token);
+    }
+    tokens
+}
+
+/// Every `KEY=value` pair in one `Environment=` line.
+fn systemd_env_assignments(line: &str) -> Vec<(String, String)> {
+    systemd_env_tokens(line)
+        .iter()
+        .filter_map(|token| systemd_env_assignment(token))
+        .collect()
+}
+
+/// The effective value of each key when it is assigned more than once:
+/// systemd's own rule is the LAST assignment wins, so the installed unit's
+/// `env` must already reflect that before anything else reads it, rather
+/// than keeping every raw occurrence and leaving "which one wins" to
+/// whoever consumes the list next. Keys keep the order they first appear in.
+fn dedupe_last_wins(entries: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut deduped: Vec<(String, String)> = Vec::with_capacity(entries.len());
+    for (key, value) in entries {
+        match deduped.iter_mut().find(|(seen, _)| *seen == key) {
+            Some((_, kept)) => *kept = value,
+            None => deduped.push((key, value)),
+        }
+    }
+    deduped
+}
+
+/// Parse one `LimitNOFILE` component. `None` means it was neither `infinity`
+/// nor a plain number, i.e. not a value systemd (or we) can reason about.
+/// The inner `Option<u64>` is `None` for `infinity`.
+fn systemd_limit_component(value: &str) -> Option<Option<u64>> {
+    let value = value.trim();
+    if value == "infinity" {
+        return Some(None);
+    }
+    value.parse::<u64>().ok().map(Some)
+}
+
+/// The higher of a parsed component and `floor`. `None` (infinity) always
+/// wins over any finite floor.
+fn systemd_limit_raise(component: Option<u64>, floor: u64) -> Option<u64> {
+    component.map(|limit| limit.max(floor))
+}
+
+fn systemd_limit_render(value: Option<u64>) -> String {
+    value.map_or_else(|| "infinity".to_owned(), |limit| limit.to_string())
 }
 
 // --- Unit rendering ------------------------------------------------------
@@ -1963,6 +2103,7 @@ fn doctor_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::EnvGuard;
 
     const NO_PATH: &str = "";
 
@@ -2720,8 +2861,129 @@ mod tests {
         assert_eq!(limit(Some("infinity")), "infinity");
         assert_eq!(limit(Some("20000:infinity")), "20000:infinity");
         assert_eq!(limit(Some("1024")), ours);
-        assert_eq!(limit(Some("1024:524288")), ours);
+        assert_eq!(limit(Some("1024:524288")), format!("{ours}:524288"));
         assert_eq!(limit(Some("lots")), ours);
+    }
+
+    #[test]
+    fn a_reinstall_keeps_the_installed_hard_limit_when_raising_the_soft_one() {
+        let installed = InstalledUnit {
+            systemd_files: Some("1024:524288".to_owned()),
+            ..InstalledUnit::default()
+        };
+        let limit = installed.systemd_file_limit();
+        assert_eq!(limit, format!("{}:524288", SERVICE_NUMBER_OF_FILES));
+
+        // An unlimited soft limit keeps the hard one from sitting under it.
+        let installed = InstalledUnit {
+            systemd_files: Some("infinity:1024".to_owned()),
+            ..InstalledUnit::default()
+        };
+        assert_eq!(installed.systemd_file_limit(), "infinity:infinity");
+    }
+
+    #[test]
+    fn a_shell_override_wins_over_an_already_installed_value() {
+        let mut env = EnvGuard::lock();
+        env.set("HTTPS_PROXY", "http://new-proxy.example:3128");
+        let installed = InstalledUnit {
+            env: vec![(
+                "HTTPS_PROXY".to_owned(),
+                "http://old-proxy.example:3128".to_owned(),
+            )],
+            ..InstalledUnit::default()
+        };
+        let overrides = installed.shell_overrides(&[]);
+        assert_eq!(
+            overrides,
+            vec![(
+                "HTTPS_PROXY".to_owned(),
+                "http://new-proxy.example:3128".to_owned()
+            )]
+        );
+        let merged = installed.carry_env_into(overrides);
+        assert_eq!(
+            merged
+                .iter()
+                .find(|(k, _)| k == "HTTPS_PROXY")
+                .map(|(_, v)| v.as_str()),
+            Some("http://new-proxy.example:3128")
+        );
+
+        // Only keys the unit already carries are looked up, and a key this
+        // install already resolved for itself is not pushed twice.
+        env.set("ARCHDUCTOR_TEST_UNRELATED", "stray");
+        let resolved = vec![(
+            "HTTPS_PROXY".to_owned(),
+            "http://new-proxy.example:3128".to_owned(),
+        )];
+        assert!(installed.shell_overrides(&resolved).is_empty());
+    }
+
+    #[test]
+    fn a_read_error_that_is_not_notfound_refuses_to_overwrite_the_unit() {
+        let temp = tempfile::tempdir().unwrap();
+        let unit_path = temp.path().join("archductor-archcar.service");
+
+        // Missing entirely: a first install, not an error.
+        assert_eq!(
+            read_installed_unit(&unit_path).unwrap(),
+            InstalledUnit::default()
+        );
+
+        // Present but not valid UTF-8: must refuse, not silently return "nothing installed".
+        std::fs::write(&unit_path, [0xFF, 0xFE, 0xFD]).unwrap();
+        let err = read_installed_unit(&unit_path).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("refusing to overwrite"),
+            "{err:#}"
+        );
+
+        // The bad file itself must be untouched.
+        assert_eq!(std::fs::read(&unit_path).unwrap(), vec![0xFF, 0xFE, 0xFD]);
+    }
+
+    #[test]
+    fn a_combined_environment_line_recovers_every_assignment() {
+        let unit = "[Service]\nEnvironment=ARCHDUCTOR_ARCHCAR_LISTEN=0.0.0.0:7420 ARCHDUCTOR_APNS_ENV=production\n";
+        let installed = InstalledUnit::read(unit);
+        assert_eq!(
+            installed.env,
+            vec![
+                (remote::LISTEN_ENV.to_owned(), "0.0.0.0:7420".to_owned()),
+                ("ARCHDUCTOR_APNS_ENV".to_owned(), "production".to_owned()),
+            ]
+        );
+
+        let installed = InstalledUnit::read("[Service]\nEnvironment=A=1 B=2\n");
+        assert_eq!(
+            installed.env,
+            vec![
+                ("A".to_owned(), "1".to_owned()),
+                ("B".to_owned(), "2".to_owned()),
+            ]
+        );
+
+        let installed =
+            InstalledUnit::read("[Service]\nEnvironment=A=1 \"B=two words\" C=\"x \\\" y\"\n");
+        assert_eq!(
+            installed.env,
+            vec![
+                ("A".to_owned(), "1".to_owned()),
+                ("B".to_owned(), "two words".to_owned()),
+                ("C".to_owned(), "x \" y".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_duplicate_assignment_keeps_the_last_value_like_systemd() {
+        let unit = "[Service]\nEnvironment=ARCHDUCTOR_APNS_ENV=development\nEnvironment=ARCHDUCTOR_APNS_ENV=production\n";
+        let installed = InstalledUnit::read(unit);
+        assert_eq!(
+            installed.env,
+            vec![("ARCHDUCTOR_APNS_ENV".to_owned(), "production".to_owned())]
+        );
     }
 
     #[test]
