@@ -89,9 +89,10 @@ pub enum Pending {
     Stopping,
 }
 
-/// Which controls a console offers. Start and stop are never offered
-/// together, and neither is offered while a request is in flight: a control
-/// that cannot act is worse than an absent one.
+/// Which control a console offers: at most one. A console whose script is
+/// configured starts it, or stops it while it runs; one with no script
+/// offers its prompt to a chat instead. None is offered while a request is
+/// in flight: a control that cannot act is worse than an absent one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Actions {
     pub start: bool,
@@ -101,14 +102,21 @@ pub struct Actions {
 
 impl Actions {
     #[must_use]
-    pub fn of(kind: ScriptKind, run_live: bool, pending: Option<Pending>, prompt: &str) -> Self {
+    pub fn of(
+        kind: ScriptKind,
+        run_live: bool,
+        pending: Option<Pending>,
+        configured: bool,
+        prompt: &str,
+    ) -> Self {
         // Only the run script is long-lived. Setup runs once and ends, so
         // its console never offers a stop.
         let stoppable = kind == ScriptKind::Run && run_live;
+        let idle = pending.is_none() && !stoppable;
         Self {
-            start: pending.is_none() && !stoppable,
+            start: idle && configured,
             stop: pending.is_none() && stoppable,
-            add_prompt_to_chat: !prompt.trim().is_empty(),
+            add_prompt_to_chat: idle && !configured && !prompt.trim().is_empty(),
         }
     }
 }
@@ -159,23 +167,59 @@ mod tests {
 
     #[test]
     fn start_and_stop_are_never_offered_together() {
-        let idle = Actions::of(ScriptKind::Run, false, None, "");
+        let idle = Actions::of(ScriptKind::Run, false, None, true, "");
         assert!(idle.start && !idle.stop);
-        let live = Actions::of(ScriptKind::Run, true, None, "");
+        let live = Actions::of(ScriptKind::Run, true, None, true, "");
         assert!(!live.start && live.stop);
-        let stopping = Actions::of(ScriptKind::Run, true, Some(Pending::Stopping), "");
+        let stopping = Actions::of(ScriptKind::Run, true, Some(Pending::Stopping), true, "");
         assert!(!stopping.start && !stopping.stop);
     }
 
     #[test]
     fn setup_never_offers_a_stop_and_can_start_beside_a_run() {
-        let actions = Actions::of(ScriptKind::Setup, true, None, "");
+        let actions = Actions::of(ScriptKind::Setup, true, None, true, "");
         assert!(actions.start && !actions.stop);
     }
 
     #[test]
     fn the_prompt_can_go_to_chat_once_it_has_loaded() {
-        assert!(!Actions::of(ScriptKind::Setup, false, None, "  \n").add_prompt_to_chat);
-        assert!(Actions::of(ScriptKind::Setup, false, None, "Write a script").add_prompt_to_chat);
+        let of = |prompt| Actions::of(ScriptKind::Setup, false, None, false, prompt);
+        assert!(!of("  \n").add_prompt_to_chat);
+        assert!(of("Write a script").add_prompt_to_chat);
+    }
+
+    #[test]
+    fn a_console_offers_one_control_whatever_it_is_doing() {
+        let pendings = [
+            None,
+            Some(Pending::Stopping),
+            Some(Pending::Starting(ScriptKind::Setup)),
+            Some(Pending::Starting(ScriptKind::Run)),
+        ];
+        for kind in [ScriptKind::Setup, ScriptKind::Run] {
+            for live in [false, true] {
+                for pending in pendings {
+                    for configured in [false, true] {
+                        let actions = Actions::of(kind, live, pending, configured, "Write a script");
+                        let offered = [actions.start, actions.stop, actions.add_prompt_to_chat];
+                        let count = offered.iter().filter(|&&on| on).count();
+                        assert!(count <= 1, "{kind:?} {live} {pending:?} {configured}: {actions:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_script_that_is_configured_runs_and_one_that_is_not_offers_its_prompt() {
+        for kind in [ScriptKind::Setup, ScriptKind::Run] {
+            let configured = Actions::of(kind, false, None, true, "Write a script");
+            assert!(configured.start && !configured.add_prompt_to_chat, "{kind:?}");
+            let missing = Actions::of(kind, false, None, false, "Write a script");
+            assert!(!missing.start && missing.add_prompt_to_chat, "{kind:?}");
+        }
+        // A run started before its script was removed can still be stopped.
+        let orphan = Actions::of(ScriptKind::Run, true, None, false, "Write a script");
+        assert!(orphan.stop && !orphan.add_prompt_to_chat);
     }
 }

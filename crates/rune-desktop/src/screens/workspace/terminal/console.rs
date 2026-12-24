@@ -4,6 +4,7 @@
 use archductor_core::archcar::protocol::{
     ArchcarInputKind, ArchcarRequest, ArchcarResponse, ArchcarRunScript,
 };
+use archductor_core::settings::repository_settings_from_toml;
 use rune_kit::AnsiLog;
 
 use super::super::chats;
@@ -31,6 +32,17 @@ pub enum Msg {
     ScriptsRead {
         workspace: String,
         result: Result<Vec<ArchcarRunScript>, DaemonError>,
+    },
+    /// Read which scripts the repository's settings give. They change
+    /// whenever the settings do, so this is asked again each time a console
+    /// comes on show.
+    ReadScripts {
+        workspace: String,
+    },
+    /// The repository's effective settings, as TOML.
+    SettingsRead {
+        workspace: String,
+        result: Result<String, DaemonError>,
     },
     ReadLog {
         workspace: String,
@@ -92,6 +104,20 @@ pub fn update(app: &mut AppState, msg: Msg) {
             // A failed read keeps the list already shown.
             if let Ok(scripts) = result {
                 dock.scripts = scripts.iter().map(RunScript::from_wire).collect();
+            }
+        }),
+        Msg::ReadScripts { workspace } => read_scripts(app, &workspace),
+        Msg::SettingsRead { workspace, result } => with_dock(app, &workspace, |dock| {
+            // A failed or unreadable answer keeps what was last known. Core's
+            // own parser reads it, the one the daemon runs the script from.
+            if let Some(settings) = result
+                .ok()
+                .and_then(|toml| repository_settings_from_toml(&toml).ok())
+            {
+                dock.setup_configured = settings
+                    .scripts
+                    .setup
+                    .is_some_and(|script| !script.trim().is_empty());
             }
         }),
         Msg::ReadLog { workspace } => read_log(app, workspace),
@@ -168,6 +194,36 @@ fn load(app: &mut AppState, workspace: &str) {
             );
         });
     }
+    read_scripts(app, workspace);
+    read_log(app, workspace.to_owned());
+}
+
+fn read_scripts(app: &mut AppState, workspace: &str) {
+    docks(app).dock_mut(workspace);
+    // The setup script has no request of its own: it is in the effective
+    // settings of the workspace's repository.
+    if let Some(repository) = app
+        .inventory
+        .workspace(workspace)
+        .map(|facts| facts.repository.clone())
+    {
+        let request = ArchcarRequest::GetSettings {
+            repository: Some(repository),
+        };
+        let owner = workspace.to_owned();
+        app.daemon.request(request, move |app, response| {
+            let result = response.and_then(|response| {
+                expect_response!(response, ArchcarResponse::Settings { toml, .. } => toml)
+            });
+            update(
+                app,
+                Msg::SettingsRead {
+                    workspace: owner,
+                    result,
+                },
+            );
+        });
+    }
     let request = ArchcarRequest::GetWorkspaceRunScripts {
         workspace: workspace.to_owned(),
     };
@@ -187,7 +243,6 @@ fn load(app: &mut AppState, workspace: &str) {
             },
         );
     });
-    read_log(app, workspace.to_owned());
 }
 
 fn read_log(app: &mut AppState, workspace: String) {
