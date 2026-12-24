@@ -2155,7 +2155,7 @@ impl WorkspaceStore {
         // transaction a failure partway through the loop would strand some
         // workspaces deleted while the repository (and the rest) survive.
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        let result = (|| -> Result<()> {
+        let result = self.retiring_achievements(None, || {
             for workspace_id in workspace_ids {
                 self.delete_workspace_rows(workspace_id)?;
             }
@@ -2168,7 +2168,7 @@ impl WorkspaceStore {
                 .execute("DELETE FROM repositories WHERE id = ?1", [repository.id])?;
             anyhow::ensure!(changed > 0, "repository '{name}' not found");
             Ok(())
-        })();
+        });
         match result {
             Ok(()) => {
                 self.conn.execute_batch("COMMIT")?;
@@ -2373,8 +2373,7 @@ impl WorkspaceStore {
                 "workspace.deleted",
                 "Deleted workspace metadata",
             )?;
-            self.delete_workspace_rows(workspace.id)?;
-            Ok(())
+            self.retiring_achievements(None, || self.delete_workspace_rows(workspace.id))
         })();
         match result {
             Ok(()) => {
@@ -2989,7 +2988,7 @@ impl WorkspaceStore {
         Ok(())
     }
 
-    fn delete_workspace_rows(&self, workspace_id: i64) -> Result<()> {
+    pub(crate) fn delete_workspace_rows(&self, workspace_id: i64) -> Result<()> {
         // Drop the cached projections for these threads before the rows go.
         // `chat_threads.id` is INTEGER PRIMARY KEY without AUTOINCREMENT, so
         // SQLite reuses ids: a new chat can be handed a deleted chat's id, and
@@ -6698,10 +6697,12 @@ mutation($threadId: ID!) {{
             "checkpoint {checkpoint_id} does not belong to workspace {name}"
         );
         let _ = git_dynamic(&workspace.path, &["update-ref", "-d", &checkpoint.git_ref]);
-        self.conn
-            .execute("DELETE FROM checkpoints WHERE id = ?1", [checkpoint_id])
-            .with_context(|| format!("delete checkpoint {checkpoint_id}"))?;
-        Ok(())
+        self.retiring_achievements(Some(&["checkpoints"]), || {
+            self.conn
+                .execute("DELETE FROM checkpoints WHERE id = ?1", [checkpoint_id])
+                .with_context(|| format!("delete checkpoint {checkpoint_id}"))?;
+            Ok(())
+        })
     }
 
     fn get_checkpoint(&self, id: i64) -> Result<Checkpoint> {
