@@ -1,5 +1,20 @@
 # Progress
 
+## Rune Saved Layouts Managed Without Choosing Them (2026-12-23)
+
+- Owner: "no way to manage saved layouts". The Rune layout menu already had
+  everything Electron's had, but Rename and Delete only showed for the
+  layout on show, so from Code a saved layout looked unmanageable.
+- A layout in the Rune layout menu now has a menu of its own (right-click,
+  the Menu key or Shift+F10): Rename and Delete for a saved layout, Set as
+  repository default for any. Built-ins stay read-only.
+- Four palette commands for the layout on show, with no default shortcut:
+  Save layout as new, Rename layout, Delete layout, Set layout as repository
+  default.
+- Rune only, and beyond Electron on purpose (owner request). The Electron
+  app and the CLI are unchanged; `archductor layout delete` and
+  `layout set-default` already cover the CLI. Clearing a repository default
+  is still not possible anywhere: the daemon has no request for it.
 ## Reinstalling The Service Keeps Its Settings (2026-12-24)
 
 - `archductor service install` rendered the unit from the installing

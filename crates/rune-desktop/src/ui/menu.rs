@@ -2,6 +2,10 @@
 //! menu where a row was right-clicked (or under it, from the Menu key or
 //! Shift+F10). Both take focus when they open, move with the arrow keys and
 //! by typing, close on Escape or an outside press, and give focus back.
+//! An [`Item`] can carry a menu of its own ([`Item::context`]), opened the
+//! same two ways.
+
+use std::rc::Rc;
 
 use rune::{El, Icon, PointerPress, Tx};
 use rune_kit::Placement;
@@ -9,6 +13,9 @@ use rune_kit::Placement;
 use super::Ui;
 use super::overlay::{self, Action, CONTEXT_MENU_KEY, Msg};
 use crate::state::AppState;
+
+/// What an item's own menu holds, asked for when it opens.
+type Context = Rc<dyn Fn(&AppState) -> Vec<Entry>>;
 
 /// One row of a menu.
 pub enum Entry {
@@ -37,6 +44,7 @@ pub struct Item {
     disabled: bool,
     checked: Option<bool>,
     action: Action,
+    context: Option<Context>,
 }
 
 impl Item {
@@ -52,7 +60,19 @@ impl Item {
             disabled: false,
             checked: None,
             action: overlay::action(run),
+            context: None,
         }
+    }
+
+    /// Give the item a menu of its own: what can be done to the thing the
+    /// item names, without choosing it first. A right-click on the item
+    /// opens it, and so do the Menu key and Shift+F10 while the item has
+    /// focus. It takes the place of the menu the item is in. `entries` is
+    /// asked for the items each time; returning none opens nothing.
+    #[must_use]
+    pub fn context(mut self, entries: impl Fn(&AppState) -> Vec<Entry> + 'static) -> Self {
+        self.context = Some(Rc::new(entries));
+        self
     }
 
     #[must_use]
@@ -174,16 +194,62 @@ impl Menu {
     /// wrapper around it, to open the menu.
     pub fn build(self, app: &AppState, ui: &mut Ui, trigger: El) -> El {
         let button = format!("{}-button", self.key);
+        let contexts = self.contexts();
         let menu = rune_kit::Menu::new(&self.key)
             .label(self.label)
             .trigger(trigger.key(button.clone()))
-            .focus_return(button)
+            .focus_return(button.clone())
             .placement(self.placement)
             .open(app.overlays.is_open(&self.key))
             .on_toggle(overlay::toggle(&self.key))
             .on_close(overlay::close(&self.key));
-        fill(menu, &self.key, self.entries).build(&ui.kit, &mut ui.overlays)
+        let drawn = ui.overlays.len();
+        let trigger = fill(menu, &self.key, self.entries).build(&ui.kit, &mut ui.overlays);
+        // The kit draws the rows, and they take no handler of their own.
+        // The open menu's surface, the last thing the kit put in the overlay
+        // layer, hears a secondary press on any of them.
+        if !contexts.is_empty()
+            && ui.overlays.len() > drawn
+            && let Some(surface) = ui.overlays.pop()
+        {
+            ui.overlays.push(with_contexts(surface, contexts, button));
+        }
+        trigger
     }
+
+    /// The items with a menu of their own: element key, label, entries.
+    fn contexts(&self) -> Vec<(String, String, Context)> {
+        self.entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Item(item) => item.context.clone().map(|context| {
+                    (
+                        format!("{}-{}", self.key, item.key),
+                        item.label.clone(),
+                        context,
+                    )
+                }),
+                Entry::Separator | Entry::Heading(_) => None,
+            })
+            .collect()
+    }
+}
+
+/// Open the menu of the item the press was on. A press with the pointer
+/// gives its item the focus first, and the Menu key and Shift+F10 act on
+/// the item that has it, so the item with focus is the one meant. Focus
+/// goes back to `opener` when that menu closes.
+fn with_contexts(surface: El, contexts: Vec<(String, String, Context)>, opener: String) -> El {
+    surface.on_secondary_press(move |app: &mut AppState, at: PointerPress, tx: &mut Tx| {
+        let Some((_, label, entries)) = tx
+            .focused()
+            .and_then(|focused| contexts.iter().find(|(key, ..)| key == focused))
+        else {
+            return;
+        };
+        let menu = ContextMenu::new(label, at, entries(app)).opener(&opener);
+        overlay::update(app, Msg::OpenContextMenu(menu));
+    })
 }
 
 /// A menu waiting to be drawn at a point: what [`context`] opens.
@@ -269,6 +335,7 @@ impl Entry {
                 disabled: item.disabled,
                 checked: item.checked,
                 action: item.action.clone(),
+                context: item.context.clone(),
             }),
             Self::Separator => Self::Separator,
             Self::Heading(text) => Self::Heading(text.clone()),
