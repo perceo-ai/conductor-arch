@@ -7,7 +7,7 @@ use rune::{El, GridRow, KeyEvent, ScrollSpec, Tx, col, grid};
 
 use super::keys::{self, KeyAction, Platform};
 use super::limits::{CELL_ADVANCE, MIN_COLS, MIN_ROWS};
-use super::screen::Screen;
+use super::screen::{Applied, Screen};
 use super::state::{Dock, GridSize, Phase, Terminal, TerminalId};
 use super::update::{Msg, update};
 use super::view::tab_key;
@@ -92,11 +92,23 @@ fn row(text: &str) -> Rc<GridRow> {
     ))
 }
 
-/// Every line of `screen` as grid rows. Built when the screen changes, not
-/// when it is drawn: a screen with full scrollback is thousands of rows.
-#[must_use]
-pub fn rows(screen: &Screen) -> Vec<Rc<GridRow>> {
-    screen.rows().map(row).collect()
+/// Bring `drawn`, the grid rows of `screen` before its last change, up to
+/// date with it. A row whose text is unchanged stays the row it was: the
+/// grid shapes a row once and keeps that for as long as it is handed the
+/// same one back, so a new line of output costs one row and not the whole
+/// scrollback. Done when the screen changes, not when it is drawn.
+pub fn redraw(drawn: &mut Vec<Rc<GridRow>>, screen: &Screen, applied: Applied) {
+    drawn.drain(..applied.dropped.min(drawn.len()));
+    // Rows above the visible screen only ever leave from the top, so what
+    // is left of them is already right.
+    let settled = screen.history_len().min(drawn.len());
+    let mut kept = drawn.split_off(settled).into_iter();
+    drawn.extend(screen.rows().skip(settled).map(|text| {
+        match kept.next() {
+            Some(row) if row.text() == text => row,
+            _ => row(text),
+        }
+    }));
 }
 
 fn screen(ui: &Ui, workspace: &str, dock: &Dock, terminal: &Terminal) -> El {
@@ -170,5 +182,82 @@ fn typed(workspace: String, id: TerminalId) -> impl Fn(&mut AppState, &KeyEvent,
             KeyAction::Pass => return false,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use rune::GridRow;
+
+    use super::{Screen, redraw};
+
+    /// Apply `snapshot` to `screen` and bring `drawn` up to date, as a
+    /// screen read does.
+    fn show(screen: &mut Screen, drawn: &mut Vec<Rc<GridRow>>, snapshot: &str) {
+        if let Some(applied) = screen.apply(snapshot) {
+            redraw(drawn, screen, applied);
+        }
+    }
+
+    fn texts(drawn: &[Rc<GridRow>]) -> Vec<&str> {
+        drawn.iter().map(|row| row.text()).collect()
+    }
+
+    #[test]
+    fn the_drawn_rows_follow_the_screen_through_output_scrolling_and_the_limit() {
+        let mut screen = Screen::new(3);
+        let mut drawn = Vec::new();
+        for snapshot in [
+            "$ make",
+            "$ make\ncc one.c\ncc two.c",
+            "cc one.c\ncc two.c\ncc three.c\n$ ",
+            "cc three.c\n$ ls\none.c\ntwo.c",
+            "top - 10:00 up 3 days\nTasks: 200 total",
+            "top - 10:00 up 3 days\nTasks: 201 total\n%Cpu(s): 3.1 us",
+            "",
+            "$ ",
+        ] {
+            show(&mut screen, &mut drawn, snapshot);
+            assert_eq!(texts(&drawn), screen.rows().collect::<Vec<_>>(), "{snapshot:?}");
+        }
+    }
+
+    #[test]
+    fn a_row_whose_text_did_not_change_stays_the_row_it_was() {
+        let mut screen = Screen::new(100);
+        let mut drawn = Vec::new();
+        show(&mut screen, &mut drawn, "one\ntwo\nthree\n$ ");
+        let before = drawn.clone();
+
+        // An echoed key changes the last row and no other.
+        show(&mut screen, &mut drawn, "one\ntwo\nthree\n$ ls");
+        let same = |at: usize| Rc::ptr_eq(&before[at], &drawn[at]);
+        assert!(same(0) && same(1) && same(2));
+        assert!(!same(3));
+
+        // Scrolled by two: the rows that moved up are kept, wherever they
+        // are now, and only what is new is built.
+        let before = drawn.clone();
+        show(&mut screen, &mut drawn, "three\n$ ls\nfour\nfive");
+        assert_eq!(texts(&drawn), ["one", "two", "three", "$ ls", "four", "five"]);
+        assert!(Rc::ptr_eq(&before[0], &drawn[0]));
+        assert!(Rc::ptr_eq(&before[1], &drawn[1]));
+        assert!(Rc::ptr_eq(&before[2], &drawn[2]));
+    }
+
+    #[test]
+    fn rows_dropped_at_the_limit_leave_the_rest_in_place() {
+        let mut screen = Screen::new(2);
+        let mut drawn = Vec::new();
+        show(&mut screen, &mut drawn, "1\n2\n3\n4");
+        show(&mut screen, &mut drawn, "3\n4\n5\n6");
+        let before = drawn.clone();
+        show(&mut screen, &mut drawn, "5\n6\n7\n8");
+        assert_eq!(texts(&drawn), ["3", "4", "5", "6", "7", "8"]);
+        // "3" was the third row and is the first now.
+        assert!(Rc::ptr_eq(&before[2], &drawn[0]));
+        assert!(Rc::ptr_eq(&before[5], &drawn[3]));
     }
 }
