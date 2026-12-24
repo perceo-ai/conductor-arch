@@ -335,6 +335,23 @@ impl Harness {
             .collect()
     }
 
+    /// Change state, run the frames that land a daemon answer to it, and
+    /// paint: one update as a person sees it. Returns how long the frames
+    /// took and how long the painting took. For benchmarks: nothing settles.
+    pub fn timed_update(
+        &mut self,
+        change: impl FnOnce(&mut AppState),
+    ) -> (std::time::Duration, std::time::Duration) {
+        let started = std::time::Instant::now();
+        self.runtime
+            .update(|state: &mut AppState, _: &mut Tx| change(state));
+        self.runtime.frame(0.0);
+        self.runtime.frame(FRAME);
+        let framed = started.elapsed();
+        let _ = snapshot::paint(&mut self.runtime);
+        (framed, started.elapsed().saturating_sub(framed))
+    }
+
     /// Write `text` to `target/rune-snapshots/<name>.txt` and return the
     /// path: measurements a person reads next to the snapshots.
     pub fn write_report(&self, name: &str, text: &str) -> PathBuf {
@@ -498,6 +515,13 @@ impl Harness {
     #[must_use]
     pub fn blank(&mut self, rects: &[[f32; 4]]) -> Vec<bool> {
         self.settle();
+        self.blank_now(rects)
+    }
+
+    /// [`Self::blank`] of the frame as it stands, with nothing settled
+    /// first: for what a person sees in the one frame after an input.
+    #[must_use]
+    pub fn blank_now(&mut self, rects: &[[f32; 4]]) -> Vec<bool> {
         let (pixels, (width, height)) = snapshot::paint(&mut self.runtime);
         let scale = self.runtime.env().scale;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]

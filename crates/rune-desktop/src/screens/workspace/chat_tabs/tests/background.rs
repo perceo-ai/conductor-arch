@@ -10,7 +10,7 @@ use archductor_core::archcar::protocol::{
 use archductor_core::session_kind::SessionKind;
 use archductor_core::session_state::AgentSessionState;
 
-use super::super::model;
+use super::super::{background, model};
 use super::{Chats, TALKED, daemon, sent, shown, tab, thread};
 use crate::domain::ChatId;
 use crate::domain::chat::Generation;
@@ -89,6 +89,20 @@ fn open_with_away(queued: i64) -> (Harness, Chats, Away) {
         thread(9, "Rename worker"),
     ];
     let (daemon, chats) = daemon(threads);
+    // Every other session a test announces runs, and is parked.
+    daemon.respond(|request| match request {
+        ArchcarRequest::GetSessionStatus { session_id } if *session_id != SESSION => {
+            Some(ArchcarResponse::SessionStatus {
+                session_id: *session_id,
+                status: "running".to_owned(),
+                runtime_state: AgentSessionState::Running,
+                ready: false,
+                pending_interactions: 0,
+                capabilities: None,
+            })
+        }
+        _ => None,
+    });
     let away = Away {
         inner: Arc::new(Mutex::new((Some((AgentSessionState::Running, false)), queued))),
     };
@@ -222,4 +236,91 @@ fn a_session_that_exits_behind_another_chat_leaves_its_tab_idle() {
         exit_code: Some(0),
     });
     assert_eq!(facts(&harness).0, Generation::Idle);
+}
+
+/// A chat the workspace has not listed when its session is announced.
+const LATE: i64 = 12;
+
+/// The session of chat `chat` in these tests.
+const fn session_of(chat: i64) -> i64 {
+    chat + 1_000
+}
+
+/// The daemon announces a running session for `chat`.
+fn announce(harness: &mut Harness, chat: i64) {
+    harness.emit(ArchcarEvent::SessionStarted {
+        session_id: session_of(chat),
+        thread_id: chat,
+        workspace: fixtures::FIRST_WORKSPACE.to_owned(),
+        kind: SessionKind::new("claude"),
+        pid: 1,
+        replayed: true,
+        ready: false,
+        runtime_state: Some(AgentSessionState::Running),
+    });
+}
+
+fn exit(harness: &mut Harness, session_id: i64) {
+    harness.emit(ArchcarEvent::SessionExited {
+        session_id,
+        exit_code: Some(0),
+    });
+}
+
+fn remembered(harness: &Harness, chat: i64) -> bool {
+    background::remembered(harness.state(), ChatId(chat))
+}
+
+#[test]
+fn a_background_record_is_gone_once_its_chat_closes() {
+    let (mut harness, chats, _) = open_with_away(0);
+    assert!(remembered(&harness, AWAY));
+    harness.click(&format!("chat-tab-close-{AWAY}"));
+    harness.click_role("button", copy::CLOSE_CONFIRM);
+    assert_eq!(chats.open(), [TALKED, 9]);
+    assert!(!remembered(&harness, AWAY), "a closed chat leaves nothing behind");
+}
+
+#[test]
+fn a_background_record_is_gone_once_its_session_exits_with_no_tab() {
+    let (mut harness, _, _) = open_with_away(0);
+    announce(&mut harness, LATE);
+    assert!(remembered(&harness, LATE), "noted before its chat is listed");
+    exit(&mut harness, session_of(LATE));
+    assert!(!remembered(&harness, LATE), "nothing is left to answer for it");
+    assert!(remembered(&harness, AWAY), "another chat's record stays");
+}
+
+#[test]
+fn a_session_announced_before_its_chat_is_listed_shows_once_it_is() {
+    let (mut harness, chats, _) = open_with_away(0);
+    announce(&mut harness, LATE);
+    // Another listing comes first, as another workspace's would.
+    harness.dispatch(Msg::Resync);
+    assert!(remembered(&harness, LATE), "an earlier listing keeps it");
+
+    chats.lock().push(thread(LATE, "Late chat"));
+    harness.dispatch(Msg::Resync);
+    assert!(harness.has(&tab(LATE)), "{:?}", harness.keys());
+    let app = harness.state();
+    assert_eq!(model::generation(app, ChatId(LATE)), Generation::Generating);
+}
+
+#[test]
+fn a_session_exit_finds_its_chat_by_session() {
+    let (mut harness, _, _) = open_with_away(0);
+    let unlisted = [20, 21, 22, 23];
+    for chat in unlisted {
+        announce(&mut harness, chat);
+    }
+    let index = |harness: &Harness| background::session_index_len(harness.state());
+    assert_eq!(index(&harness), unlisted.len() + 1, "and AWAY's");
+
+    exit(&mut harness, session_of(21));
+    assert_eq!(index(&harness), unlisted.len());
+    assert!(!remembered(&harness, 21));
+    for chat in [20, 22, 23, AWAY] {
+        assert!(remembered(&harness, chat), "chat {chat} is untouched");
+    }
+    assert_eq!(facts(&harness), (Generation::Generating, 0));
 }

@@ -3,7 +3,7 @@ import Foundation
 /// Model and effort choices per provider.
 ///
 /// There is no enumeration RPC — the daemon accepts whatever string it is
-/// given — so this mirrors `desktop/src/lib/models.ts`. A test reads that file
+/// given — so this mirrors `archive/desktop/src/lib/models.ts`. A test reads that file
 /// and fails if the two drift, because a phone offering a model the desktop
 /// dropped would send `set_session_model` with a value the provider rejects.
 public enum AgentModels {

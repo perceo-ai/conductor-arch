@@ -120,9 +120,14 @@ pub(super) fn screen_read(app: &mut AppState, session: i64, result: &Result<Stri
             again = std::mem::take(&mut terminal.sync.stale);
             // A failed read keeps the last screen: the next change retries.
             if let Ok(snapshot) = result
-                && terminal.screen.apply(snapshot)
+                && let Some(applied) = terminal.screen.apply(snapshot)
             {
-                terminal.drawn = surface::rows(&terminal.screen);
+                surface::redraw(
+                    &mut terminal.drawn,
+                    &terminal.screen,
+                    applied,
+                    &terminal.near,
+                );
             }
         }
     });
