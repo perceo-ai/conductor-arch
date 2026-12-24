@@ -106,7 +106,7 @@ enum Typeface {
     /// (13pt for body) -- ArchcarKit's tests pin this -- never `font(_:)`'s
     /// `uiSize`-scaled value.
     static func compact(_ style: TextStyleToken) -> Font {
-        fontFromScaledPoints(style, scaledPoints: style.compactScaledPoints(scale: dynamicTypeScale))
+        fontFromScaledPoints(style, scaledPoints: style.scaledPoints(uiSize: uiSize, scale: dynamicTypeScale))
     }
 
     static func font(_ style: TextStyleToken) -> Font {
