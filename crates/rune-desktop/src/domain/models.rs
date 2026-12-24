@@ -66,14 +66,74 @@ pub fn default_model(agent: &str) -> Option<&'static Model> {
     offer.models.iter().find(|model| model.id == chosen)
 }
 
-/// What to call `model` of `agent`. A model this build does not know is
-/// shown by its id, which is still the right thing to recognise it by.
+/// What to call `model` of `agent`: the one place a model's id becomes a
+/// name. A model in the catalogue has its catalogue name. One this build
+/// does not know, such as a model newer than the build, is named from its
+/// id by [`readable`], never shown as the raw id.
 #[must_use]
 pub fn label(agent: &str, model: &str) -> String {
     models(agent)
         .iter()
         .find(|known| known.id == model)
-        .map_or_else(|| model.to_owned(), |known| known.label.clone())
+        .map_or_else(|| readable(model), |known| known.label.clone())
+}
+
+/// A name made from a model id nobody named: `claude-fable-5-2` is
+/// "Claude Fable 5.2" and `claude-opus-6[1m]` is "Claude Opus 6 1M".
+///
+/// The words are the catalogue's own rule (the fallback of `modelLabel` in
+/// the Electron app and of the daemon's notifications): split on `-` and
+/// `_`, capitalise, "GPT" in capitals, `[1m]` as "1M". One step more: a
+/// version written as two short numbers is joined with a point, as every
+/// catalogue name writes it. A longer number, such as a date, stands
+/// alone.
+#[must_use]
+pub fn readable(model: &str) -> String {
+    let model = model.trim();
+    let (base, long_context) = match model.strip_suffix("[1m]") {
+        Some(base) => (base, true),
+        None => (model, false),
+    };
+    let mut words: Vec<String> = Vec::new();
+    let mut joined = false;
+    for part in base.split(['-', '_']).filter(|part| !part.is_empty()) {
+        let version = part.len() <= VERSION_DIGITS && part.bytes().all(|b| b.is_ascii_digit());
+        match words.last_mut() {
+            Some(last) if version && !joined && is_whole_number(last) => {
+                last.push('.');
+                last.push_str(part);
+                joined = true;
+            }
+            _ => {
+                words.push(word(part));
+                joined = false;
+            }
+        }
+    }
+    if long_context {
+        words.push("1M".to_owned());
+    }
+    if words.is_empty() {
+        return model.to_owned();
+    }
+    words.join(" ")
+}
+
+/// The most digits a part of a version number has.
+const VERSION_DIGITS: usize = 2;
+
+fn is_whole_number(word: &str) -> bool {
+    word.len() <= VERSION_DIGITS && word.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn word(part: &str) -> String {
+    if part.eq_ignore_ascii_case("gpt") {
+        return "GPT".to_owned();
+    }
+    let mut letters = part.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 #[cfg(test)]
@@ -83,7 +143,7 @@ mod tests {
         model_choices_for_provider,
     };
 
-    use super::{default_model, label, models};
+    use super::{default_model, label, models, readable};
 
     #[test]
     fn the_catalogue_matches_core() {
@@ -110,7 +170,41 @@ mod tests {
         assert_eq!(models("shell"), []);
         assert_eq!(models("an agent from a newer build"), []);
         assert!(default_model("shell").is_none());
-        assert_eq!(label("claude", "claude-next-9"), "claude-next-9");
+        assert_eq!(label("claude", "claude-next-9"), "Claude Next 9");
         assert_ne!(label("claude", CLAUDE_DEFAULT_MODEL), CLAUDE_DEFAULT_MODEL);
+    }
+
+    #[test]
+    fn a_model_nobody_named_is_named_from_its_id() {
+        for (id, name) in [
+            ("claude-fable-5-2", "Claude Fable 5.2"),
+            ("claude-opus-5-6", "Claude Opus 5.6"),
+            ("claude-opus-6[1m]", "Claude Opus 6 1M"),
+            ("claude-sonnet-4-7[1m]", "Claude Sonnet 4.7 1M"),
+            ("claude-haiku-4-5-20251001", "Claude Haiku 4.5 20251001"),
+            ("claude-3-5-sonnet", "Claude 3.5 Sonnet"),
+            ("gpt-6.4-sol", "GPT 6.4 Sol"),
+            ("GPT-6-mini", "GPT 6 Mini"),
+            ("some_new-model", "Some New Model"),
+            ("v-1-2-3", "V 1.2 3"),
+            ("  ", ""),
+        ] {
+            assert_eq!(readable(id), name, "{id}");
+        }
+    }
+
+    /// Whatever the catalogue names, the rule for an unnamed id would name
+    /// the same way or the catalogue chose otherwise on purpose: the two
+    /// never disagree about where a version's point goes.
+    #[test]
+    fn the_rule_agrees_with_the_catalogue_on_versions() {
+        for agent in [CODEX_PROVIDER, CLAUDE_PROVIDER] {
+            for model in models(agent) {
+                let made = readable(&model.id);
+                // The catalogue marks some models "1M" that their id does not.
+                let named = model.label.trim_end_matches(" 1M");
+                assert_eq!(made.trim_end_matches(" 1M"), named, "{}", model.id);
+            }
+        }
     }
 }
