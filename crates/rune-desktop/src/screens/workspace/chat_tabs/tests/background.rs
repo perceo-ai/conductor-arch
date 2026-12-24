@@ -467,6 +467,46 @@ fn a_stale_queue_reply_does_not_overwrite_a_fresher_count() {
     );
 }
 
+/// Greptile on #506 (P2): closing a chat keeps its record for the live
+/// session, so a status read in flight across the close can come back to
+/// a record with no tab. Finding the session gone there used to leave the
+/// record empty in the map for good: its index entry was gone with the
+/// session, so no exit event could ever find it to remove it.
+#[test]
+fn a_status_read_that_finds_a_closed_chats_session_gone_drops_its_record() {
+    let (mut harness, chats, away) = open_with_away(0);
+    let daemon = harness.state().daemon.clone();
+    daemon.park();
+    // A status read for AWAY goes out and is held back.
+    harness.emit(ArchcarEvent::TurnCompleted {
+        session_id: SESSION,
+        thread_id: AWAY,
+        status: Some("completed".to_owned()),
+        duration_ms: None,
+    });
+
+    // AWAY closes while that read is still in flight. The close was asked
+    // for after the read, so answering newest first lands it first.
+    harness.click(&format!("chat-tab-close-{AWAY}"));
+    harness.click_role("button", copy::CLOSE_CONFIRM);
+    while chats.open() != [TALKED, IDLE] {
+        assert!(daemon.release_newest(), "the close is answered");
+        harness.settle();
+    }
+    assert!(remembered(&harness, AWAY), "kept for the session still live");
+
+    // Its exit is never seen; the held read finds the session gone.
+    away.set(None, 0);
+    while daemon.release_newest() {
+        harness.settle();
+    }
+    assert_eq!(background::session_index_len(harness.state()), 0);
+    assert!(
+        !remembered(&harness, AWAY),
+        "with no session and no tab, nothing is left to keep"
+    );
+}
+
 fn queued_input_for(thread_id: i64, n: i64) -> QueuedArchcarInput {
     QueuedArchcarInput {
         id: n,

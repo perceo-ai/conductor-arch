@@ -271,6 +271,9 @@ fn read_status(app: &mut AppState, chat: ChatId) {
         // Only the session that was asked about: another may have been
         // announced meanwhile.
         let asked = background.session.filter(|known| known.id == session.id);
+        // Set when this read found the session gone, as a missed exit
+        // event would: like that exit, it may leave nothing worth keeping.
+        let mut gone = false;
         let again = match status {
             Err(DaemonError::Superseded) => false,
             Ok((status, runtime, ready)) => {
@@ -285,6 +288,7 @@ fn read_status(app: &mut AppState, chat: ChatId) {
                     // would: the index must not outlive it.
                     if !still_running {
                         background_state.by_session.remove(&session.id);
+                        gone = true;
                     }
                 }
                 background.status.finish(Ok(()))
@@ -296,10 +300,18 @@ fn read_status(app: &mut AppState, chat: ChatId) {
                 if asked.is_some() && matches!(error, DaemonError::Refused(_)) {
                     background.session = None;
                     background_state.by_session.remove(&session.id);
+                    gone = true;
                 }
                 background.status.finish(Err(error))
             }
         };
+        // A chat closed while this read was in flight kept its record for
+        // the live session; with that session gone and no tab, nothing is
+        // left to answer, and no exit event will come to clear it.
+        if gone && !has_tab(app, chat) {
+            state(app).chats.remove(&chat);
+            return;
+        }
         if again {
             read_status(app, chat);
         }
