@@ -88,11 +88,15 @@ async function main() {
 
     let session = null;
     let changed = () => {};
+    // Counts screens announced, so a change that arrives while a read is in
+    // flight is noticed when the read returns rather than waited for.
+    let changes = 0;
     const stamps = [];
     events = subscribe((event) => {
       if (event.type === "session_started" && event.kind === "shell") session = event.session_id;
       if (event.type === "session_screen_updated" && event.session_id === session) {
         stamps.push(now());
+        changes += 1;
         changed();
       }
     });
@@ -105,12 +109,15 @@ async function main() {
       (await request({ type: "get_session_screen", session_id: session })).screen ?? "";
     const send = (input) =>
       request({ type: "send_input", session_id: session, input, kind: "raw_terminal" });
-    /** Read the screen on every change until `seen(screen)`; how long it took. */
+    /** Read the screen on every change until `seen(screen)`. */
     const until = async (seen, limitMs) => {
       const started = now();
       for (;;) {
-        if (seen(await screen())) return now() - started;
+        const before = changes;
+        if (seen(await screen())) return;
         if (now() - started > limitMs) throw new Error("the screen never showed it");
+        // A screen announced during that read is newer than what it returned.
+        if (changes !== before) continue;
         await Promise.race([new Promise((resolve) => (changed = resolve)), sleep(250)]);
       }
     };
@@ -148,9 +155,12 @@ async function main() {
     // A burst of output.
     stamps.length = 0;
     const cpuBefore = scratch.cpuSeconds();
+    // One clock for all of it: from the command being sent to its last
+    // line being read, input delivery included.
     const started = now();
     await send(`seq 1 ${LINES}; echo done-$((40+2))\r`);
-    const burst = await until((text) => text.includes("done-42"), 120_000);
+    await until((text) => text.includes("done-42"), 120_000);
+    const burst = now() - started;
     const during = stamps.filter((stamp) => stamp >= started);
     const gaps = during.slice(1).map((stamp, index) => stamp - during[index]);
     const cpu = scratch.cpuSeconds() - cpuBefore;

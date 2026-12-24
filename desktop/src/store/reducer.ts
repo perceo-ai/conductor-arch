@@ -22,12 +22,27 @@ import { daemonChangedSince, daemonEpoch } from "./daemonEpoch";
 import { noteTurnCompleted, observeChatGeneration } from "./turnSound";
 
 
+const inflightScreen = new Set<number>();
+const pendingScreen = new Set<number>();
+
+// One screen read per shell at a time, and one more behind it however many
+// change events arrive meanwhile. A busy shell announces a new screen every
+// few milliseconds; a read per event would stack requests (each a new `ssh`
+// on a remote machine) and let an older screen land after a newer one.
 async function refreshTerminalScreen(sessionId: number) {
+  if (inflightScreen.has(sessionId)) {
+    pendingScreen.add(sessionId);
+    return;
+  }
+  inflightScreen.add(sessionId);
   try {
     const res = await send({ type: "get_session_screen", session_id: sessionId });
     if (res.type === "session_screen") terminalStore.setScreen(sessionId, res.screen);
   } catch {
     // transient; the next update event retries
+  } finally {
+    inflightScreen.delete(sessionId);
+    if (pendingScreen.delete(sessionId)) void refreshTerminalScreen(sessionId);
   }
 }
 

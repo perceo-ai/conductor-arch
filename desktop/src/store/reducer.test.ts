@@ -125,6 +125,37 @@ describe("loadThread", () => {
   });
 });
 
+describe("applyEvent terminal screens", () => {
+  it("reads a busy shell's screen one request at a time, with one more behind it", async () => {
+    const answers: Array<(screen: string) => void> = [];
+    api.request.mockImplementation(async (req: { type: string }) => {
+      if (req.type !== "get_session_screen") return { type: "ack" };
+      const screen = await new Promise<string>((resolve) => answers.push(resolve));
+      return { type: "session_screen", session_id: 7, screen };
+    });
+    const { applyEvent } = await import("./reducer");
+    const reads = () =>
+      api.request.mock.calls.filter(([req]) => req.type === "get_session_screen").length;
+
+    // A burst of output: five screens announced before the first read answers.
+    for (let i = 0; i < 5; i += 1) applyEvent({ type: "session_screen_updated", session_id: 7 });
+    await vi.waitFor(() => expect(reads()).toBe(1));
+
+    // The answer lets exactly one more read go, for everything that changed
+    // meanwhile; nothing is waiting behind that one.
+    answers[0]("$ one");
+    await vi.waitFor(() => expect(reads()).toBe(2));
+    answers[1]("$ two");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(reads()).toBe(2);
+
+    // And the next change is read again.
+    applyEvent({ type: "session_screen_updated", session_id: 7 });
+    await vi.waitFor(() => expect(reads()).toBe(3));
+  });
+});
+
 describe("applyEvent plan mode", () => {
   it("tracks plan mode and the plan file for the chat", async () => {
     const { applyEvent } = await import("./reducer");
