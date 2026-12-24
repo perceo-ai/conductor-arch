@@ -61,8 +61,10 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
     }
 }
 
-/// Events may have been missed: a chat may have been closed elsewhere.
+/// Events may have been missed: a chat may have been closed elsewhere, and
+/// a session may have stopped work or exited.
 pub fn on_resync(app: &mut AppState) {
+    at_work::on_resync(app);
     for workspace in layout(app).workspaces.clone() {
         closed::read(app, workspace);
     }
