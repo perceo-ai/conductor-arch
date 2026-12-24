@@ -69,6 +69,12 @@ archductor service uninstall
 
 - **macOS**: a launchd *agent* starts at login, not at boot. On a headless Mac,
   log in once after a reboot, or install a root-owned LaunchDaemon yourself.
+- **macOS priority**: the job is installed as an `Interactive` launchd process.
+  Without that, macOS runs the daemon and every agent it starts at utility
+  priority, and requests take seconds whenever the machine is busy. A service
+  installed by an older version keeps the old setting: `archductor service
+  status` warns about it, and `archductor service install` (with your
+  `--listen` address, if you use one) rewrites it. That restarts the daemon.
 - **Windows**: logon tasks have the same scope. Running while logged off means
   storing the account password in Task Scheduler, which Archductor will not do
   on your behalf.
