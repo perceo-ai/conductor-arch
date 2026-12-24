@@ -93,6 +93,13 @@ pub fn can_stop(app: &AppState, thread_id: i64) -> bool {
     chat.is_some_and(|chat| chat.session.is_some() && chat.generation() == Generation::Generating)
 }
 
+/// Whether the composer's one button is Stop: a turn is running and there
+/// is nothing typed to send. In every other case it is Send.
+#[must_use]
+pub fn shows_stop(app: &AppState, thread_id: i64) -> bool {
+    can_stop(app, thread_id) && !can_send(app, thread_id)
+}
+
 /// The plan waiting for approval, by the id of its request. While there is
 /// one, what is typed next is what to change in it.
 #[must_use]

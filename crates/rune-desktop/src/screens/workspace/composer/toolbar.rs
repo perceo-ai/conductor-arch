@@ -74,12 +74,13 @@ pub fn view(app: &AppState, ui: &mut Ui, target: &Target) -> El {
         bar
     };
     let bar = row().w_full().items_center().gap(space::SM).child(bar);
-    let bar = if model::can_stop(app, thread_id) {
-        bar.child(stop(ui, thread_id))
+    // One button, in one place: Stop or Send, never both.
+    let primary = if model::shows_stop(app, thread_id) {
+        stop(ui, thread_id)
     } else {
-        bar
+        send(app, ui, thread_id)
     };
-    bar.child(send(app, ui, thread_id))
+    bar.child(primary)
 }
 
 /// A mode that is on or off. Its name says what it is; being pressed says
@@ -157,8 +158,8 @@ fn effort_select(app: &AppState, ui: &mut Ui, target: &Target) -> El {
         })
 }
 
-/// Stop the turn. On show only while one runs, beside Send, so a turn can
-/// be stopped with a message half typed.
+/// Stop the turn. Stands where Send does, while a turn runs and nothing is
+/// typed.
 fn stop(ui: &Ui, thread_id: i64) -> El {
     IconButton::new(&icons::SQUARE)
         .variant(IconButtonVariant::Neutral)
@@ -169,7 +170,8 @@ fn stop(ui: &Ui, thread_id: i64) -> El {
         .key(keys::control(thread_id, keys::STOP))
 }
 
-/// Send what is typed, the way Return does.
+/// Send what is typed, the way Return does. While a turn runs it queues,
+/// so typing is what turns Stop back into Send.
 fn send(app: &AppState, ui: &Ui, thread_id: i64) -> El {
     IconButton::new(&icons::ARROW_UP)
         .variant(IconButtonVariant::Contrast)
