@@ -84,6 +84,11 @@ pub fn update(app: &mut AppState, msg: Msg) {
             }
             dock.tab = tab;
             set_expanded(app, true);
+            // The settings may have changed since the console last showed.
+            if matches!(tab, Tab::Setup | Tab::Run) {
+                let workspace = workspace.clone();
+                console::update(app, console::Msg::ReadScripts { workspace });
+            }
             if tab == Tab::Run {
                 console::update(app, console::Msg::ReadLog { workspace });
             }

@@ -2495,6 +2495,8 @@ fn run_session_loop(
     }
     let mut last_screen = String::new();
     let mut last_persisted_screen_fingerprint = None;
+    let mut screen_unpersisted = false;
+    let mut pace = PtyLoopPace::new(started.kind, Instant::now());
     let mut native_thread_id_resolved = false;
     let mut codex_busy_since_input = false;
     let mut pending_kill: Option<PendingKill> = None;
@@ -2540,6 +2542,7 @@ fn run_session_loop(
             .pop_front()
             .or_else(|| command_rx.try_recv().ok())
         {
+            pace.touch(Instant::now());
             let (command, queued_handoff) = command.split_queued_claim();
             match command {
                 SessionCommand::SendInput {
@@ -2795,30 +2798,22 @@ fn run_session_loop(
             }
         }
 
-        let raw = pty.read_available();
-        if !raw.is_empty() {
-            let current = snapshot.lock().unwrap().clone();
-            let _ = runtime_store.append_raw_output(current.session_id, current.kind, &raw);
+        // Asked before the output is read, so the pass that sees the exit
+        // also keeps what the program wrote last.
+        let exited = pty.has_exited();
+        let keeping = pace.keeping_due(Instant::now()) || !matches!(exited, Ok(false));
+        if keeping {
+            let raw = pty.read_available();
+            if !raw.is_empty() {
+                let current = snapshot.lock().unwrap().clone();
+                let _ = runtime_store.append_raw_output(current.session_id, current.kind, &raw);
+            }
         }
 
         let screen = pty.visible_screen_text();
         if !screen.is_empty() && screen != last_screen {
-            let current = snapshot.lock().unwrap().clone();
-            let persist_screen = should_persist_screen_output(
-                current.kind,
-                &mut last_persisted_screen_fingerprint,
-                &screen,
-            );
-            if persist_screen {
-                let _ =
-                    runtime_store.append_screen_output(current.session_id, current.kind, &screen);
-                write_pty_screen_snapshot(
-                    &logs_dir,
-                    "archcar-session-loop",
-                    current.session_id,
-                    &screen,
-                );
-            }
+            pace.touch(Instant::now());
+            screen_unpersisted = true;
             let ready_event = {
                 let mut state = snapshot.lock().unwrap();
                 state.screen = screen.clone();
@@ -2851,9 +2846,31 @@ fn run_session_loop(
             }
             last_screen = screen;
         }
+        if keeping && std::mem::take(&mut screen_unpersisted) {
+            let current = snapshot.lock().unwrap().clone();
+            if should_persist_screen_output(
+                current.kind,
+                &mut last_persisted_screen_fingerprint,
+                &last_screen,
+            ) {
+                let _ = runtime_store.append_screen_output(
+                    current.session_id,
+                    current.kind,
+                    &last_screen,
+                );
+                write_pty_screen_snapshot(
+                    &logs_dir,
+                    "archcar-session-loop",
+                    current.session_id,
+                    &last_screen,
+                );
+            }
+        }
 
         let current = snapshot.lock().unwrap().clone();
-        if should_attempt_native_thread_resolution(current.kind, native_thread_id_resolved) {
+        if keeping
+            && should_attempt_native_thread_resolution(current.kind, native_thread_id_resolved)
+        {
             native_thread_id_resolved = runtime_store
                 .resolve_codex_native_thread_id_for_process(current.session_id)
                 .ok()
@@ -2861,7 +2878,7 @@ fn run_session_loop(
                 .is_some();
         }
 
-        match pty.has_exited() {
+        match exited {
             Ok(true) => {
                 let current = snapshot.lock().unwrap().clone();
                 append_runtime_provider_event(
@@ -2930,7 +2947,74 @@ fn run_session_loop(
             }
         }
 
-        thread::sleep(Duration::from_millis(100));
+        // A command ends the wait at once, so a key is written when it
+        // arrives. It is handled first on the next pass, ahead of anything
+        // behind it in the channel.
+        let wait = pace.wait(Instant::now());
+        match command_rx.recv_timeout(wait) {
+            Ok(command) => deferred_commands.push_back(command),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            // Nobody can send any more, and the channel no longer waits.
+            Err(mpsc::RecvTimeoutError::Disconnected) => thread::sleep(wait),
+        }
+    }
+}
+
+/// How often the PTY loop looks at its terminal.
+///
+/// A shell is typed into by a person, who feels the gap between a key and
+/// its echo, so while one is in use the loop looks every few milliseconds.
+/// Left alone it goes back to the slow pass. What costs more than a look
+/// (writing output to the database, resolving a native thread) is "keeping"
+/// and stays on the slow pass whatever the terminal is doing.
+///
+/// Agents drawn in a terminal repaint all the time while they work and
+/// nobody types into them key by key: they keep the slow pass throughout.
+struct PtyLoopPace {
+    quick: bool,
+    busy_until: Option<Instant>,
+    kept_at: Instant,
+}
+
+impl PtyLoopPace {
+    /// The pass every session had before, and still has when idle.
+    const SLOW: Duration = Duration::from_millis(100);
+    /// The pass while a shell is in use: well inside one frame of a display.
+    const QUICK: Duration = Duration::from_millis(4);
+    /// How long after the last key or screen change a shell counts as in use.
+    const BUSY: Duration = Duration::from_secs(1);
+
+    fn new(kind: SessionKind, now: Instant) -> Self {
+        Self {
+            quick: kind.is_shell(),
+            busy_until: None,
+            kept_at: now,
+        }
+    }
+
+    /// A command arrived or the screen changed.
+    fn touch(&mut self, now: Instant) {
+        if self.quick {
+            self.busy_until = Some(now + Self::BUSY);
+        }
+    }
+
+    /// How long to wait before the next pass.
+    fn wait(&self, now: Instant) -> Duration {
+        if self.busy_until.is_some_and(|until| now < until) {
+            Self::QUICK
+        } else {
+            Self::SLOW
+        }
+    }
+
+    /// Whether this pass does the keeping, and if so notes that it did.
+    fn keeping_due(&mut self, now: Instant) -> bool {
+        let due = !self.quick || now.saturating_duration_since(self.kept_at) >= Self::SLOW;
+        if due {
+            self.kept_at = now;
+        }
+        due
     }
 }
 
@@ -6726,6 +6810,131 @@ mod tests {
         assert!(should_persist_provider_native_event(
             ProviderEventKind::AssistantOutput
         ));
+    }
+
+    #[test]
+    fn a_shell_in_use_is_looked_at_every_few_milliseconds_and_an_idle_one_is_not() {
+        let start = Instant::now();
+        let mut pace = PtyLoopPace::new(SessionKind::SHELL, start);
+        assert_eq!(pace.wait(start), PtyLoopPace::SLOW);
+
+        pace.touch(start);
+        assert_eq!(pace.wait(start), PtyLoopPace::QUICK);
+        let almost = start + PtyLoopPace::BUSY - Duration::from_millis(1);
+        assert_eq!(pace.wait(almost), PtyLoopPace::QUICK);
+        assert_eq!(pace.wait(start + PtyLoopPace::BUSY), PtyLoopPace::SLOW);
+    }
+
+    #[test]
+    fn a_shell_in_use_still_writes_to_the_database_on_the_slow_pass() {
+        let start = Instant::now();
+        let mut pace = PtyLoopPace::new(SessionKind::SHELL, start);
+        pace.touch(start);
+        assert!(!pace.keeping_due(start + PtyLoopPace::QUICK));
+        assert!(pace.keeping_due(start + PtyLoopPace::SLOW));
+        // Counted from the pass that kept, not from the start.
+        assert!(!pace.keeping_due(start + PtyLoopPace::SLOW + PtyLoopPace::QUICK));
+        assert!(pace.keeping_due(start + PtyLoopPace::SLOW * 2));
+    }
+
+    #[test]
+    fn an_agent_in_a_terminal_keeps_the_slow_pass_and_keeps_on_every_one() {
+        let start = Instant::now();
+        let mut pace = PtyLoopPace::new(SessionKind::CODEX, start);
+        pace.touch(start);
+        assert_eq!(pace.wait(start), PtyLoopPace::SLOW);
+        assert!(pace.keeping_due(start));
+        assert!(pace.keeping_due(start + Duration::from_millis(1)));
+    }
+
+    /// A key typed into a shell is on the screen well inside the slow pass.
+    /// Before the loop paced itself, the echo waited out a whole 100ms sleep
+    /// every time, so no key could beat that; the best of several does now.
+    #[cfg(unix)]
+    #[test]
+    fn a_key_typed_into_a_shell_is_echoed_without_waiting_out_the_slow_pass() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "shell", "Shell", None)
+            .unwrap();
+        let launch = store.session_launch("berlin", SessionKind::SHELL).unwrap();
+        // `cat` on a terminal: the line discipline echoes each key at once.
+        let pty = PtySession::spawn(
+            PathBuf::from("/bin/cat"),
+            Vec::new(),
+            temp.path(),
+            Vec::new(),
+            24,
+            80,
+        )
+        .unwrap();
+        let pid = pty.process_id().unwrap();
+        let process = store
+            .record_session_process_for_thread("berlin", thread.id, &launch, pid)
+            .unwrap();
+        let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::SHELL,
+            pid,
+            true,
+        )));
+        let (command_tx, command_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
+        let db_path = temp.path().join("state.db");
+        let logs_dir = temp.path().join("logs");
+        let snapshot_for_loop = Arc::clone(&snapshot);
+        let loop_thread = thread::spawn(move || {
+            run_session_loop(
+                db_path,
+                logs_dir,
+                snapshot_for_loop,
+                controller_for_kind(SessionKind::SHELL),
+                ManagedSessionConnection::Live(pty),
+                command_rx,
+                event_tx,
+            )
+        });
+        recv_archcar_event_until(
+            &event_rx,
+            |event| matches!(event, ArchcarEvent::SessionStarted { session_id, .. } if *session_id == process.id),
+        );
+
+        let mut typed = String::new();
+        let mut best = Duration::MAX;
+        for key in ["a", "b", "c", "d", "e"] {
+            // Idle between keys, so each one starts from the slow pass.
+            thread::sleep(PtyLoopPace::BUSY + PtyLoopPace::SLOW);
+            typed.push_str(key);
+            let sent = Instant::now();
+            command_tx
+                .send(SessionCommand::SendInput {
+                    input: key.to_owned(),
+                    visible_input: None,
+                    kind: ArchcarInputKind::RawTerminal,
+                    delivery: ArchcarInputDelivery::Immediate,
+                    ack: None,
+                })
+                .unwrap();
+            let deadline = sent + Duration::from_secs(5);
+            while !snapshot.lock().unwrap().screen.contains(&typed) {
+                assert!(
+                    Instant::now() < deadline,
+                    "{typed:?} never reached the screen"
+                );
+                let _ = event_rx.recv_timeout(Duration::from_millis(1));
+            }
+            best = best.min(sent.elapsed());
+        }
+        assert!(
+            best < PtyLoopPace::SLOW * 4 / 5,
+            "the quickest echo took {best:?}"
+        );
+
+        command_tx.send(SessionCommand::Kill(None)).unwrap();
+        loop_thread.join().unwrap();
     }
 
     #[cfg(target_os = "linux")]
