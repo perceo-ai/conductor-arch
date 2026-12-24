@@ -15,6 +15,22 @@
   app and the CLI are unchanged; `archductor layout delete` and
   `layout set-default` already cover the CLI. Clearing a repository default
   is still not possible anywhere: the daemon has no request for it.
+## Reinstalling The Service Keeps Its Settings (2026-12-24)
+
+- `archductor service install` rendered the unit from the installing
+  process's environment alone, so a reinstall dropped whatever that process
+  did not have: on the owner's Mac the listen address the phone connects
+  through, five push-notification variables, and a 65536 file limit.
+- Install now reads the installed unit first (launchd plist, systemd unit,
+  Windows launcher) and carries over its listen address, every environment
+  variable the new unit would not otherwise set, and file limits higher than
+  the default. `PATH` and the binary path are still re-derived.
+- Leaving `--listen` out no longer removes the listener; `--no-listen` does.
+  The Electron and Rune service cards send that when their address field is
+  blank, so a blank field still means no listener there. Neither card fills
+  the field from the installed address, so reinstalling from a card applies
+  what the field shows.
+- Not kept: directives other than those in a hand-edited unit.
 
 ## Daemon Priority Under launchd (2026-12-23)
 

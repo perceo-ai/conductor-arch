@@ -2615,7 +2615,11 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ServiceDoctor => "service_doctor".to_owned(),
         ArchcarRequest::InstallService { input } => format!(
             "install_service listen={}",
-            input.listen.as_deref().unwrap_or("none")
+            match (&input.listen, input.no_listen) {
+                (_, true) => "none",
+                (Some(listen), false) => listen,
+                (None, false) => "keep",
+            }
         ),
         ArchcarRequest::UninstallService => "uninstall_service".to_owned(),
         ArchcarRequest::GetRemoteAccess => "get_remote_access".to_owned(),

@@ -169,7 +169,7 @@ export type ArchcarRequest =
   | { type: "apply_update"; version?: string; force?: boolean }
   | { type: "set_auto_update"; enabled: boolean }
   | { type: "service_doctor" }
-  | { type: "install_service"; input: { listen?: string; archcar_path?: string } }
+  | { type: "install_service"; input: { listen?: string; archcar_path?: string; no_listen?: boolean } }
   | { type: "uninstall_service" }
   | { type: "get_remote_access" }
   | { type: "discover_tailscale_peers"; port?: number }
