@@ -2,12 +2,14 @@
 //! them, and stopping the ones that hang. [`super::host::Host::System`] is the
 //! only caller.
 
+use std::collections::hash_map::RandomState;
 use std::ffi::OsString;
-use std::io::Read;
-use std::path::PathBuf;
+use std::fs::{File, OpenOptions};
+use std::hash::{BuildHasher, Hasher};
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use super::host::{DOWNLOADER, Invocation, RunError};
@@ -19,8 +21,8 @@ const LOGIN_SHELL_TIMEOUT: Duration = Duration::from_secs(3);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a download may take, in seconds, as `curl` is told.
 const DOWNLOAD_SECONDS: &str = "20";
-/// Tells the files of downloads under way apart.
-static DOWNLOADS: AtomicU64 = AtomicU64::new(0);
+/// How many names a download tries before it gives up on finding a file.
+const RESERVE_ATTEMPTS: usize = 8;
 /// How often a running program is checked on.
 const POLL: Duration = Duration::from_millis(20);
 
@@ -129,11 +131,11 @@ impl SystemHost {
     /// than `limit` bytes. It is written to a file of its own and read
     /// back, because what a program prints is kept as text.
     pub(super) fn download(&self, url: &str, limit: u64) -> Result<Vec<u8>, RunError> {
-        let file = std::env::temp_dir().join(format!(
-            "archductor-download-{}-{}",
-            std::process::id(),
-            DOWNLOADS.fetch_add(1, Ordering::Relaxed)
-        ));
+        let (file, _reserved) =
+            reserve_download_file(&std::env::temp_dir()).map_err(|error| RunError::Failed {
+                program: DOWNLOADER.to_owned(),
+                detail: error.to_string(),
+            })?;
         let target = file.to_string_lossy().into_owned();
         let limit = limit.to_string();
         let fetched = self
@@ -180,6 +182,42 @@ impl SystemHost {
                 reason: error.to_string(),
             })
     }
+}
+
+/// A new, empty file in `directory` for a download to be written to, under
+/// a name nothing else on the computer can guess, so it cannot be set up in
+/// advance. A name that is taken is passed over for another.
+fn reserve_download_file(directory: &Path) -> io::Result<(PathBuf, File)> {
+    let mut taken = None;
+    for _ in 0..RESERVE_ATTEMPTS {
+        let path = directory.join(format!(
+            "archductor-download-{:016x}{:016x}",
+            unguessable(),
+            unguessable()
+        ));
+        match claim(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => taken = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(taken.unwrap_or_else(|| io::Error::other("no name for the download was free")))
+}
+
+/// Create the file at `path`, failing when anything, a link included, is
+/// already there: a link is never followed to write over what it points at.
+fn claim(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+/// A number seeded from the operating system's randomness, so not one that
+/// can be worked out from the process id or the downloads made so far.
+fn unguessable() -> u64 {
+    RandomState::new().build_hasher().finish()
 }
 
 /// What a finished program left behind.
@@ -267,7 +305,7 @@ mod tests {
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
-    use super::{Stop, run_with_timeout};
+    use super::{Stop, claim, reserve_download_file, run_with_timeout};
 
     #[test]
     fn a_program_that_hangs_is_stopped() {
@@ -278,5 +316,60 @@ mod tests {
             .stderr(Stdio::piped());
         let stopped = run_with_timeout(command, Duration::from_millis(100));
         assert!(matches!(stopped, Err(Stop::TimedOut)));
+    }
+
+    #[test]
+    fn a_download_file_is_never_written_through_a_link() {
+        let directory = scratch("link").unwrap();
+        let victim = directory.join("victim");
+        std::fs::write(&victim, b"keep me").unwrap();
+        let planted = directory.join("archductor-download-planted");
+        std::os::unix::fs::symlink(&victim, &planted).unwrap();
+
+        let claimed = claim(&planted);
+
+        assert!(claimed.is_err(), "the link was opened: {claimed:?}");
+        assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    #[expect(
+        clippy::print_stdout,
+        reason = "the names are shown, old beside new, with --nocapture"
+    )]
+    fn a_download_file_has_a_name_that_cannot_be_guessed() {
+        let directory = scratch("names").unwrap();
+        // What the name was worked out from before: the process id and a
+        // count of downloads from zero, both readable from outside.
+        let old =
+            std::env::temp_dir().join(format!("archductor-download-{}-{}", std::process::id(), 0));
+        let (first, _first) = reserve_download_file(&directory).unwrap();
+        let (second, _second) = reserve_download_file(&directory).unwrap();
+        println!("old, guessable: {}", old.display());
+        println!("reserved:       {}", first.display());
+        println!("reserved:       {}", second.display());
+
+        assert_ne!(first, second);
+        for path in [&first, &second] {
+            assert!(path.is_file(), "{} was not created", path.display());
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let suffix = name.strip_prefix("archductor-download-").unwrap();
+            assert_eq!(suffix.len(), 32, "{name}");
+            assert!(suffix.chars().all(|c| c.is_ascii_hexdigit()), "{name}");
+            assert!(!suffix.contains(&std::process::id().to_string()), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// An empty directory of the test's own.
+    fn scratch(label: &str) -> std::io::Result<std::path::PathBuf> {
+        let directory = std::env::temp_dir().join(format!(
+            "archductor-system-test-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory)?;
+        Ok(directory)
     }
 }

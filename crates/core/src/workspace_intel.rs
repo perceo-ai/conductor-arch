@@ -695,11 +695,13 @@ impl WorkspaceStore {
             [id],
         )?;
         self.conn.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
-        self.conn.execute(
-            "DELETE FROM summaries WHERE workspace_id = ?1 AND scope_type = 'task' AND scope_id = ?2",
-            params![task.workspace_id, id],
-        )?;
-        Ok(())
+        self.retiring_achievements(Some(&["summaries"]), || {
+            self.conn.execute(
+                "DELETE FROM summaries WHERE workspace_id = ?1 AND scope_type = 'task' AND scope_id = ?2",
+                params![task.workspace_id, id],
+            )?;
+            Ok(())
+        })
     }
 
     /// Attach an agent session (chat thread) to a task so per-agent diffs and
@@ -934,15 +936,17 @@ impl WorkspaceStore {
 
     pub fn delete_summary(&self, workspace_name: &str, id: i64) -> Result<()> {
         let workspace = self.get_by_name(workspace_name)?;
-        let changed = self.conn.execute(
-            "DELETE FROM summaries WHERE id = ?1 AND workspace_id = ?2",
-            params![id, workspace.id],
-        )?;
-        anyhow::ensure!(
-            changed > 0,
-            "summary {id} not found in workspace {workspace_name}"
-        );
-        Ok(())
+        self.retiring_achievements(Some(&["summaries"]), || {
+            let changed = self.conn.execute(
+                "DELETE FROM summaries WHERE id = ?1 AND workspace_id = ?2",
+                params![id, workspace.id],
+            )?;
+            anyhow::ensure!(
+                changed > 0,
+                "summary {id} not found in workspace {workspace_name}"
+            );
+            Ok(())
+        })
     }
 
     /// Build the branch-local continuity summary: goal, files touched, checks,
