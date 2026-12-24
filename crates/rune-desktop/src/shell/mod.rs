@@ -1,6 +1,7 @@
 //! The window frame: sidebar on the left, the current screen on the right,
-//! the toolbar above it, and the overlays any screen can raise: the command
-//! palette, the shortcut list, shortcut hints and confirmations.
+//! the title bar row across the top of the sidebar, and the overlays any
+//! screen can raise: the command palette, the shortcut list, shortcut hints
+//! and confirmations.
 
 mod caption;
 mod confirm;
@@ -15,6 +16,7 @@ pub mod sidebar;
 mod sweep_tests;
 #[cfg(test)]
 mod tests;
+mod titlebar;
 mod view;
 
 pub use keys::on_key;

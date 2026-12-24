@@ -27,14 +27,20 @@ pub fn view(app: &AppState, ui: &mut Ui) {
     if !app.shell.hints {
         return;
     }
+    // The two buttons touch, so their hints go to different sides. In the
+    // sidebar's row the toggle follows Forward; in the toolbar it comes
+    // before Back.
+    let (back, forward) = if app.shell.sidebar.is_open() {
+        (Side::Left, Side::Bottom)
+    } else {
+        (Side::Bottom, Side::Right)
+    };
     let mut targets = vec![
-        ("nav-back".to_owned(), CommandId::NavigateBack, Side::Bottom),
+        ("nav-back".to_owned(), CommandId::NavigateBack, back),
         (
             "nav-forward".to_owned(),
             CommandId::NavigateForward,
-            // Beside, not below: the two buttons touch, so two hints below
-            // them would overlap.
-            Side::Right,
+            forward,
         ),
     ];
     if app.shell.sidebar.is_open() {

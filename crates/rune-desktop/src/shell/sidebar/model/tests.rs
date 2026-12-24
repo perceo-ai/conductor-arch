@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::{Empty, SidebarInput, SidebarModel, Watch};
-use crate::state::inventory::Inventory;
+use crate::state::inventory::{Inventory, List};
 use crate::state::nav::Route;
 use crate::testing::fixtures;
 use crate::testing::fixtures::workspace;
@@ -99,6 +99,7 @@ fn an_empty_daemon_has_no_repositories_rather_than_no_matches() {
     let mut inventory = Inventory::default();
     inventory.set_repositories(Vec::new());
     inventory.set_workspaces(Vec::new());
+    inventory.set_archductors(Vec::new());
     let model = build(&inventory, &Route::Dashboard, &[]);
     assert_eq!(model.workspaces_empty, Some(Empty::None));
     assert_eq!(model.archductors_empty, Some(Empty::None));
@@ -133,4 +134,46 @@ fn rows_know_their_workspace_by_id() {
         .unwrap();
     assert_eq!(row.id, crate::domain::WorkspaceId(1));
     assert_eq!(row.branch, "work/payments-retry");
+}
+
+#[test]
+fn repositories_that_answered_empty_are_none_while_the_archductors_are_still_out() {
+    let mut inventory = Inventory::default();
+    inventory.set_repositories(Vec::new());
+    inventory.set_workspaces(Vec::new());
+    let model = build(&inventory, &Route::Dashboard, &[]);
+    assert_eq!(
+        model.workspaces_empty,
+        Some(Empty::None),
+        "both lists the groups come from have answered"
+    );
+    assert_eq!(model.archductors_empty, Some(Empty::Loading));
+}
+
+#[test]
+fn archductors_that_answered_empty_are_none_while_the_repositories_are_still_out() {
+    let mut inventory = Inventory::default();
+    inventory.set_archductors(Vec::new());
+    let model = build(&inventory, &Route::Dashboard, &[]);
+    assert_eq!(model.archductors_empty, Some(Empty::None));
+    assert_eq!(model.workspaces_empty, Some(Empty::Loading));
+
+    // The repositories alone do not settle the groups: a workspace can name
+    // one they do not list.
+    inventory.set_repositories(Vec::new());
+    let model = build(&inventory, &Route::Dashboard, &[]);
+    assert_eq!(model.workspaces_empty, Some(Empty::Loading));
+}
+
+#[test]
+fn a_failed_list_does_not_make_the_one_still_out_look_empty() {
+    let mut inventory = Inventory::default();
+    inventory.fail(List::Archductors, "too slow".to_owned());
+    inventory.set_repositories(Vec::new());
+    let model = build(&inventory, &Route::Dashboard, &[]);
+    assert_eq!(
+        model.workspaces_empty,
+        Some(Empty::Loading),
+        "the workspaces have yet to answer"
+    );
 }

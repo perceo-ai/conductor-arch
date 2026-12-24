@@ -96,6 +96,13 @@ pub struct DaemonView {
 }
 
 impl DaemonView {
+    /// The daemon's own id for itself when this was last checked against
+    /// it. `None` when nothing has been checked, or the daemon never said.
+    #[must_use]
+    pub fn instance(&self) -> Option<&str> {
+        self.instance.as_deref()
+    }
+
     const fn new() -> Self {
         Self {
             pinned_workspaces: BTreeSet::new(),

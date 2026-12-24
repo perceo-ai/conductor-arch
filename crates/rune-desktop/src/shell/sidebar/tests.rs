@@ -12,8 +12,13 @@ use crate::strings::sidebar as copy;
 use crate::testing::{FakeDaemon, Harness, fixtures};
 use crate::update::{Msg, update};
 
+/// A workspace was added or removed, as the daemon announces it.
 fn inventory_changed() -> ArchcarEvent {
-    ArchcarEvent::ArchductorsChanged {}
+    ArchcarEvent::InventoryChanged {
+        scope: "workspaces".to_owned(),
+        workspace: None,
+        repository: None,
+    }
 }
 
 #[test]

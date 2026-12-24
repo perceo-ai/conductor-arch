@@ -370,6 +370,13 @@ pub fn update(app: &mut AppState, msg: Msg) {
   `ArchcarEvent`, whether or not your screen is showing. The shell already
   re-reads the inventory on the events that change it; read
   `app.inventory`, do not list workspaces yourself.
+- **The inventory is three lists read apart** (`state::List`: workspaces,
+  repositories, Archductors), each a request of its own, so a slow one
+  holds up nothing but itself. An event re-reads only the lists it can
+  change (`update::lists_changed_by`). `Screen::on_inventory` follows a
+  read of the workspaces and `Screen::on_archductors` a read of the
+  Archductors. A screen that needs one list asks `app.inventory.has(..)`
+  for it; `app.inventory.load()` is ready only when all three are.
 - **Gaps:** the event stream has no replay. When it reopens after a drop,
   the shell re-reads the inventory and calls `Screen::on_resync` on every
   screen. If your screen keeps something current from events, re-read it

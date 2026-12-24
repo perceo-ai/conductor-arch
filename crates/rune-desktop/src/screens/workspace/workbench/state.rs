@@ -74,6 +74,9 @@ pub struct State {
     pub defaults: BTreeMap<String, Option<LayoutPresetId>>,
     /// The repositories whose default is being read right now.
     pub defaults_asked: BTreeSet<String>,
+    /// Counts the gaps in the daemon's events. A default asked for in an
+    /// earlier round may predate a change made meanwhile, and is not used.
+    pub defaults_round: u64,
     pub edit: Option<Edit>,
     pub drag: Option<Drag>,
     pub saving: Saving,
@@ -94,6 +97,7 @@ impl Default for State {
             told: None,
             defaults: BTreeMap::new(),
             defaults_asked: BTreeSet::new(),
+            defaults_round: 0,
             edit: None,
             drag: None,
             saving: Saving::default(),

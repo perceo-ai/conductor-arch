@@ -1,9 +1,10 @@
 //! The closed chats of a workspace: reading the list and bringing one back.
 //!
 //! Closing a chat only sets it aside, so everything listed here opens again
-//! with its whole history. The list is read when a workspace's chats are
-//! first listed, after every close and reopen here, and whenever events may
-//! have been missed, so the menu opens on what is true without a wait.
+//! with its whole history. The list is read every time a workspace's chats
+//! are listed (a chat closed from another surface leaves the open list then),
+//! after every close and reopen here, and whenever events may have been
+//! missed, so the menu opens on what is true without a wait.
 
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 
@@ -46,17 +47,6 @@ pub fn read(app: &mut AppState, workspace: WorkspaceId) {
             read(app, workspace);
         }
     });
-}
-
-/// Read the list unless it has been read already.
-pub fn read_once(app: &mut AppState, workspace: WorkspaceId) {
-    let closed = &app.screens.workspace.chat_tabs.closed;
-    let known = closed
-        .get(&workspace)
-        .is_some_and(|closed| closed.has_answered() || closed.is_reading());
-    if !known {
-        read(app, workspace);
-    }
 }
 
 /// Bring a closed chat back and show it.

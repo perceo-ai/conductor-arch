@@ -3,6 +3,7 @@
 //! never the only cue.
 
 use rune::{El, el};
+use rune_kit::Spinner;
 
 use super::Ui;
 use crate::domain::Stage;
@@ -28,4 +29,16 @@ pub fn stage_dot(ui: &Ui, stage: Stage) -> El {
     el().size(size::DOT, size::DOT)
         .radius(radius::PILL)
         .fill(stage_color(&ui.theme, stage).into())
+}
+
+/// The mark for work under way: the kit's row spinner, in the colour for
+/// work under way. The sidebar leads a working workspace's row with it and
+/// a chat's tab leads with it while its agent runs, so the two say "at
+/// work" the same way. Decorative: the caller says what is at work.
+#[must_use]
+pub fn working_spinner(ui: &Ui) -> El {
+    Spinner::new()
+        .size(ui.kit.text_size(size::ICON_SM))
+        .color(ui.theme.workspace.working.into())
+        .build(&ui.kit)
 }

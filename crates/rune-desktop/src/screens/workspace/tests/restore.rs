@@ -224,3 +224,66 @@ fn another_daemon_with_a_workspace_of_the_same_name_shows_it() {
     assert_eq!(panes(&app), (vec![1], 0), "shown, not left loading");
     assert!(app.has("workspace-panes"));
 }
+
+#[test]
+fn a_replaced_daemon_reusing_the_ids_does_not_reopen_the_old_pane() {
+    let path = scratch("reused-ids");
+    let daemon = daemon();
+    daemon.set_self_id(Some("first"));
+    let mut app = app_on(&path, &daemon);
+    app.dispatch(ShellMsg::Navigate(workspace(LOGS)));
+    quit(app);
+    // Back on the same daemon, which names itself against what is now
+    // remembered.
+    let app = app_on(&path, &daemon);
+    assert_eq!(route(&app), Some(LOGS));
+    quit(app);
+
+    // Another daemon on the same connection, whose workspace 3 is a
+    // different workspace in another folder of another repository.
+    daemon.set_self_id(Some("another-daemon"));
+    daemon.update_inventory(|inventory| {
+        let reused = inventory.workspaces.iter_mut().find(|row| row.id == 3).unwrap();
+        reused.repository_name = "elsewhere".to_owned();
+        reused.path = "/workspaces/elsewhere/daemon-logs".to_owned();
+    });
+    let mut app = app_on(&path, &daemon);
+    assert_eq!(route(&app), None, "not reopened: {:?}", app.state().nav.current());
+    assert_eq!(panes(&app).0, Vec::<i64>::new());
+
+    // Going there is the person's own doing, and it opens.
+    app.dispatch(ShellMsg::Navigate(workspace(LOGS)));
+    assert_eq!(route(&app), Some(LOGS));
+    assert_eq!(panes(&app), (vec![3], 0));
+    assert!(app.has("workspace-panes"));
+}
+
+#[test]
+fn an_answer_that_does_not_say_which_daemon_it_is_leaves_the_reopened_pane_unchecked() {
+    let path = scratch("unidentified");
+    let daemon = daemon();
+    daemon.set_self_id(Some("first"));
+    let mut app = app_on(&path, &daemon);
+    app.dispatch(ShellMsg::Navigate(workspace(LOGS)));
+    quit(app);
+    // Back on the same daemon, which names itself against what is now
+    // remembered.
+    let app = app_on(&path, &daemon);
+    assert_eq!(route(&app), Some(LOGS));
+    quit(app);
+
+    // On restart the daemon cannot read its own id, so its answer names no
+    // daemon. Nothing has been checked against it yet.
+    daemon.set_self_id(None);
+    let mut app = app_on(&path, &daemon);
+    assert_eq!(route(&app), Some(LOGS), "reopened from what was remembered");
+    assert_eq!(app.state().screens.workspace.reopened, Some(WorkspaceId(3)));
+    assert!(crate::screens::workspace::reopened_unasked(app.state()));
+
+    // The next answer names it, and it is another daemon with the same ids
+    // in the same folders: the pane was not where the person left off.
+    daemon.set_self_id(Some("another-daemon"));
+    app.dispatch(ShellMsg::Refresh);
+    assert_eq!(*app.state().nav.current(), Route::default());
+    assert_eq!(panes(&app).0, Vec::<i64>::new());
+}

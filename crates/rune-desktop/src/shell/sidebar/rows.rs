@@ -1,7 +1,6 @@
 //! The kinds of row the sidebar draws.
 
 use rune::{El, Icon, Tx, icon, row};
-use rune_kit::Spinner;
 use rune_kit::shell::{RowStatus, SidebarRow};
 
 use super::model::{ArchductorRow, Watch, WorkspaceRow};
@@ -133,15 +132,10 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
 }
 
 /// What leads a workspace's row while an agent or a script is at work in
-/// it, in place of the branch glyph: the kit's row spinner, in the colour
-/// for work under way. Decoration only; the row's description says what is
-/// at work.
+/// it, in place of the branch glyph: the spinner a working chat's tab
+/// shows too. Decoration only; the row's description says what is at work.
 fn spinner(ui: &Ui) -> El {
-    Spinner::new()
-        .size(ui.kit.text_size(size::ICON_SM))
-        .color(ui.theme.workspace.working.into())
-        .build(&ui.kit)
-        .key("working")
+    ui::working_spinner(ui).key("working")
 }
 
 /// What sits at the end of a workspace row, before its status dot: the pin,
