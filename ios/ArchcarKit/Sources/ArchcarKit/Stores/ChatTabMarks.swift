@@ -19,6 +19,31 @@ public enum ChatTabMark: String, Sendable, Equatable {
         case .finished: "Finished"
         }
     }
+
+    /// What the tab draws beside its title. Working is drawn, not only
+    /// spoken: someone watching several chats has to see which agent is busy.
+    public var indicator: ChatTabIndicator {
+        switch self {
+        case .none: .none
+        case .working: .spinner
+        case .needsInput: .dot(.warning)
+        case .finished: .dot(.quiet)
+        }
+    }
+}
+
+/// The mark drawn in a chat's tab.
+public enum ChatTabIndicator: Sendable, Equatable {
+    public enum Tone: Sendable, Equatable {
+        /// A question waiting, in the warning colour.
+        case warning
+        /// Unseen work, faint.
+        case quiet
+    }
+
+    case none
+    case spinner
+    case dot(Tone)
 }
 
 /// What is known about each chat of a workspace while its tabs are on

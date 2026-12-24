@@ -21,6 +21,8 @@ struct SummaryPanel: View {
                         PanelNote("Open a chat to see what it is keeping track of.")
                     } else if let kept = store.currentChat {
                         MarkdownText(source: kept)
+                    } else if let error = store.briefingError {
+                        PanelNote(error)
                     } else {
                         PanelNote("Nothing is kept for this chat yet. It appears after the next turn.")
                     }

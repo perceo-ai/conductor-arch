@@ -9,7 +9,10 @@ struct ChatView: View {
     /// What a caller adds around the conversation; the Archductor screen uses
     /// it for its title, its WATCHING strip and its menu.
     let chrome: ChatChrome?
-    @State private var draft = ""
+    /// Drafts kept by whoever outlives this view, one per chat. Without
+    /// them, `ownDrafts` keeps them for as long as the view is up.
+    let drafts: ChatDrafts?
+    @State private var ownDrafts = ChatDrafts()
     @State private var showQueue = false
     @Environment(ShellState.self) private var shell
     @FocusState private var composerFocused: Bool
@@ -19,9 +22,23 @@ struct ChatView: View {
     @State private var isAtTail = false
     @State private var keepTail = false
 
-    init(store: ChatStore, chrome: ChatChrome? = nil) {
+    init(store: ChatStore, chrome: ChatChrome? = nil, drafts: ChatDrafts? = nil) {
         self.store = store
         self.chrome = chrome
+        self.drafts = drafts
+    }
+
+    private var composerDrafts: ChatDrafts { drafts ?? ownDrafts }
+
+    /// The draft of the chat on show: switching tabs swaps it for that
+    /// chat's own.
+    private var draft: String {
+        get { composerDrafts.text(for: store.selectedThreadID) }
+        nonmutating set { composerDrafts.set(newValue, for: store.selectedThreadID) }
+    }
+
+    private var draftBinding: Binding<String> {
+        Binding(get: { draft }, set: { draft = $0 })
     }
 
     var body: some View {
@@ -255,7 +272,7 @@ struct ChatView: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 TextField(
-                    placeholder, text: $draft,
+                    placeholder, text: draftBinding,
                     prompt: Text(placeholder).foregroundStyle(palette.textMuted), axis: .vertical)
                     .lineLimit(1...6)
                     .textFieldStyle(.plain)
@@ -369,8 +386,7 @@ struct ChatView: View {
             .accessibilityIdentifier("chat-interrupt")
         } else {
             Button {
-                let text = draft
-                draft = ""
+                let text = composerDrafts.take(for: store.selectedThreadID)
                 Task { await store.send(text) }
             } label: {
                 roundGlyph(

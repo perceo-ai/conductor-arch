@@ -16,6 +16,8 @@ public final class SummaryStore {
     public private(set) var currentChat: String?
     /// The chat the briefing was last asked about.
     public private(set) var threadID: Int64?
+    /// Why the briefing for `threadID` could not be read.
+    public private(set) var briefingError: String?
     /// What is under way, in the desktop's words: "Refreshing…".
     public private(set) var busy: String?
     /// How the last action went.
@@ -24,7 +26,13 @@ public final class SummaryStore {
     public private(set) var isLoaded = false
 
     private let session: DaemonSession
-    public let workspace: String
+    /// The workspace's name, which is how the daemon is asked about it.
+    /// Follows a rename; see `rename(to:)`.
+    public private(set) var workspace: String
+
+    /// The daemon renamed the workspace, say after its first message. The
+    /// store carries on under the new name, so nothing on screen is lost.
+    public func rename(to name: String) { workspace = name }
 
     public init(session: DaemonSession, workspace: String) {
         self.session = session
@@ -35,6 +43,11 @@ public final class SummaryStore {
 
     /// Refetches everything, for the chat given.
     public func refresh(threadID: Int64?) async {
+        // Another chat's text is never this chat's, even for a moment.
+        if threadID != self.threadID {
+            currentChat = nil
+            briefingError = nil
+        }
         self.threadID = threadID
         var failure: String?
         do {
@@ -52,12 +65,24 @@ public final class SummaryStore {
             self.overlaps = overlaps
         }
         if let threadID {
-            if case .contextBriefing(let briefing)? = try? await session.request(
-                GetContextBriefingRequest(workspace: workspace, threadID: threadID)) {
-                currentChat = briefing.currentChat
+            do {
+                guard case .contextBriefing(let briefing) = try await session.request(
+                    GetContextBriefingRequest(workspace: workspace, threadID: threadID))
+                else { throw DaemonSessionError.daemon(UserFacingMessage.unexpectedResponse) }
+                // A refresh for another chat may have started meanwhile.
+                if self.threadID == threadID {
+                    currentChat = briefing.currentChat
+                    briefingError = nil
+                }
+            } catch {
+                if self.threadID == threadID {
+                    currentChat = nil
+                    briefingError = "This chat's notes could not be read: \(UserFacingMessage.describing(error))"
+                }
             }
         } else {
             currentChat = nil
+            briefingError = nil
         }
         loadError = failure
         isLoaded = true

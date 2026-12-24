@@ -51,3 +51,19 @@ public struct DensityToken: Sendable, Equatable {
     /// Padding inside cards and detail rows.
     public let cardPadding: Double
 }
+
+extension TextStyleToken {
+    /// The size the phone sets this style at, in points, before Dynamic Type.
+    /// Interface text follows the desktop's "UI font size" setting; code and
+    /// terminal text keep their own size, as they do on the desktop.
+    public func points(uiSize: Double) -> Double {
+        let factor = family == .sans ? uiSize / Theme.TypeScale.baseSize : 1
+        return size * factor
+    }
+
+    /// The size the font is drawn at: `points(uiSize:)` run once through
+    /// Dynamic Type's scaling, which the app takes from `UIFontMetrics`.
+    public func scaledPoints(uiSize: Double, scale: (Double) -> Double) -> Double {
+        scale(points(uiSize: uiSize))
+    }
+}

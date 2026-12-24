@@ -22,6 +22,9 @@ final class AppModel {
     /// Holds a tapped notification until the active daemon's list can answer
     /// it, then publishes the chat to open.
     let notificationTaps = NotificationTapRouter()
+    /// What each workspace's pane keeps across being rebuilt: drafts, and a
+    /// transfer under way.
+    let paneStates = WorkspacePaneStates()
     /// A chat a tapped notification asked to open, once it is resolved. The
     /// views act on it and then call `clearChatOpenRequest()`.
     var chatOpenRequest: ChatThreadLookup.Resolution? { notificationTaps.request }

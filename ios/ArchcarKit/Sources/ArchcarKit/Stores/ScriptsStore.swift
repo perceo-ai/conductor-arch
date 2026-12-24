@@ -36,12 +36,31 @@ public final class ScriptsStore {
     public private(set) var prompts: [WorkspaceScriptKind: String] = [:]
     public private(set) var promptErrors: [WorkspaceScriptKind: String] = [:]
     public private(set) var log = ""
+    /// Why each panel's last read failed: the settings for Setup, the
+    /// script list for Run. Kept whether or not an earlier read succeeded,
+    /// so a later failure is not hidden behind the value read before.
+    private var readErrors: [WorkspaceScriptKind: String] = [:]
+
+    /// Why the last read behind `kind`'s panel failed; nil when it worked.
+    public func readError(for kind: WorkspaceScriptKind) -> String? { readErrors[kind] }
+
+    /// Every read that failed last time, or nil.
+    public var loadError: String? {
+        let failures = WorkspaceScriptKind.allCases.compactMap { readErrors[$0] }
+        return failures.isEmpty ? nil : failures.joined(separator: "\n")
+    }
     /// "Starting…" or "Stopping…" while a request is out, for the script named.
     public private(set) var busy: (kind: WorkspaceScriptKind, label: String)?
     public var notice: String?
 
     private let session: DaemonSession
-    public let workspace: String
+    /// The workspace's name, which is how the daemon is asked about it.
+    /// Follows a rename; see `rename(to:)`.
+    public private(set) var workspace: String
+
+    /// The daemon renamed the workspace, say after its first message. The
+    /// store carries on under the new name, so nothing on screen is lost.
+    public func rename(to name: String) { workspace = name }
     public let repository: String
 
     public init(session: DaemonSession, workspace: String, repository: String) {
@@ -50,22 +69,43 @@ public final class ScriptsStore {
         self.repository = repository
     }
 
-    /// Nil while it is not known yet.
+    /// Nil while it is not known yet. A run script that can only run
+    /// elsewhere (`runnable_here` false) does not count: the daemon would
+    /// refuse to start it here.
     public func isConfigured(_ kind: WorkspaceScriptKind) -> Bool? {
         switch kind {
         case .setup: return setupConfigured
-        case .run: return runScripts.map { !$0.isEmpty }
+        case .run: return runScripts.map { $0.contains(where: \.runnableHere) }
         }
     }
 
-    public func load() async {
-        if case .settings(_, let toml)? = try? await session.request(
-            GetSettingsRequest(repository: repository)) {
-            setupConfigured = TomlPeek.isSet(toml, table: "scripts", key: "setup")
+    /// Why each run script cannot run on this machine, for the ones that
+    /// cannot.
+    public var unavailableRunScripts: [String] {
+        (runScripts ?? []).filter { !$0.runnableHere }.map { script in
+            "\(script.command): \(script.unavailableReason ?? "It cannot run on this machine.")"
         }
-        if case .workspaceRunScripts(_, let scripts)? = try? await session.request(
-            GetWorkspaceRunScriptsRequest(workspace: workspace)) {
+    }
+
+    /// Reads both again; also the panel's Try again.
+    public func load() async {
+        do {
+            guard case .settings(_, let toml) = try await session.request(
+                GetSettingsRequest(repository: repository))
+            else { throw DaemonSessionError.daemon(UserFacingMessage.unexpectedResponse) }
+            setupConfigured = TomlPeek.isSet(toml, table: "scripts", key: "setup")
+            readErrors[.setup] = nil
+        } catch {
+            readErrors[.setup] = "The settings could not be read: \(UserFacingMessage.describing(error))"
+        }
+        do {
+            guard case .workspaceRunScripts(_, let scripts) = try await session.request(
+                GetWorkspaceRunScriptsRequest(workspace: workspace))
+            else { throw DaemonSessionError.daemon(UserFacingMessage.unexpectedResponse) }
             runScripts = scripts
+            readErrors[.run] = nil
+        } catch {
+            readErrors[.run] = "The run scripts could not be read: \(UserFacingMessage.describing(error))"
         }
         for kind in WorkspaceScriptKind.allCases where isConfigured(kind) == false {
             await loadPrompt(kind)

@@ -19,7 +19,16 @@ public final class ChatStore {
         case status
     }
 
+    /// Whether the chat list has been read: what tells a workspace with no
+    /// chats from one whose chats could not be read.
+    public enum ThreadListState: Sendable, Equatable {
+        case loading
+        case loaded
+        case failed(String)
+    }
+
     public private(set) var threads: [ChatThread] = []
+    public private(set) var threadList: ThreadListState = .loading
     public private(set) var selectedThreadID: Int64?
     public private(set) var items: [ProjectionItem] = []
     public private(set) var queued: [QueuedChatInput] = []
@@ -55,7 +64,13 @@ public final class ChatStore {
     @ObservationIgnored private var threadSessions: [Int64: Int64] = [:]
 
     private let session: DaemonSession
-    public let workspace: String
+    /// The workspace's name, which is how the daemon is asked about it.
+    /// Follows a rename; see `rename(to:)`.
+    public private(set) var workspace: String
+
+    /// The daemon renamed the workspace, say after its first message. The
+    /// store carries on under the new name, so nothing on screen is lost.
+    public func rename(to name: String) { workspace = name }
     /// The live session behind the selected thread, learned from
     /// `ensure_chat_thread_session`, a session event, or what the session
     /// already knew when the chat was opened.
@@ -84,6 +99,15 @@ public final class ChatStore {
         await seedTabMarks()
     }
 
+    /// Reads the chats and, if none is on show yet, opens `opening` or else
+    /// the newest. What a pane does first, and what its Try again does after
+    /// that first read failed.
+    public func loadThreads(opening: Int64? = nil) async {
+        await refreshThreads()
+        guard selectedThreadID == nil, let first = opening ?? threads.first?.id else { return }
+        await select(threadID: first)
+    }
+
     // --- Tab marks ---------------------------------------------------------
 
     /// The mark for a chat's tab, by the desktop's rule. The chat on show
@@ -98,13 +122,17 @@ public final class ChatStore {
 
     /// A first reading for every chat that has none, and who is waiting on
     /// an answer. Chats that have gone are dropped.
-    private func seedTabMarks() async {
+    ///
+    /// `rereading` reads every chat again, not only the new ones: after a
+    /// reconnect or a full refresh, what each tab says may have changed
+    /// while nobody was listening.
+    private func seedTabMarks(rereading: Bool = false) async {
         let open = Set(threads.map(\.id))
         for known in threadSessions.keys where !open.contains(known) {
             threadSessions[known] = nil
             tabMarks.forget(thread: known)
         }
-        for thread in threads where thread.sessionKind != .shell && !tabMarks.hasReading(for: thread.id) {
+        for thread in threads where thread.sessionKind != .shell && (rereading || !tabMarks.hasReading(for: thread.id)) {
             if threadSessions[thread.id] == nil {
                 threadSessions[thread.id] = await session.cachedSessionID(forThread: thread.id)
             }
@@ -126,8 +154,20 @@ public final class ChatStore {
             tabMarks.note(thread: thread, busy: false, showing: showing)
             return
         }
-        guard case .sessionStatus(let status)? = try? await session.request(
-            GetSessionStatusRequest(sessionID: sessionID)) else { return }
+        let status: SessionStatus
+        do {
+            guard case .sessionStatus(let read) = try await session.request(
+                GetSessionStatusRequest(sessionID: sessionID)) else { return }
+            status = read
+        } catch DaemonSessionError.daemon(_) {
+            // The daemon no longer knows the session, say because it exited
+            // while the link was down: nothing is working there now.
+            if threadSessions[thread] == sessionID { threadSessions[thread] = nil }
+            tabMarks.note(thread: thread, busy: false, showing: thread == selectedThreadID)
+            return
+        } catch {
+            return
+        }
         // Blocked on a question is not working, whatever the runtime says.
         let busy = status.runtimeState.isBusy && status.pendingInteractions == 0
         tabMarks.note(thread: thread, busy: busy, showing: thread == selectedThreadID)
@@ -168,8 +208,14 @@ public final class ChatStore {
     }
 
     private func fetchThreads() async -> Bool {
-        guard case .chatThreads(_, let threads)? = await request(
-            ListChatThreadsRequest(workspace: workspace)) else { return false }
+        let response = await request(ListChatThreadsRequest(workspace: workspace))
+        guard case .chatThreads(_, let threads)? = response else {
+            threadList = .failed(
+                response.map { _ in UserFacingMessage.unexpectedResponse }
+                    ?? composerError ?? "The chats could not be read.")
+            return false
+        }
+        threadList = .loaded
         // Open chats first, newest first: an archived chat is history, and on a
         // phone the list is short enough that burying it is the whole design.
         self.threads = threads
@@ -194,6 +240,7 @@ public final class ChatStore {
         await clearStale(
             afterRefetchSucceeded: gotThreads && gotStatus && gotPlan && gotQueue && gotInteractions && gotTimeline,
             clearing: .all, unchangedSince: revision)
+        await seedTabMarks(rereading: true)
     }
 
     public func select(threadID: Int64) async {
@@ -203,6 +250,10 @@ public final class ChatStore {
         queued = []
         pendingInteractions = []
         sessionStatus = nil
+        // Off until this chat's plan is read: the previous chat's mode would
+        // otherwise show here, and the Plan toggle would send its inverse.
+        planMode = false
+        planMarkdown = nil
         // An agent started before this store existed announced itself on the
         // event stream before anything here was listening. The session kept
         // that, so a chat opened mid-turn still gets Stop, Model and Effort.
@@ -213,10 +264,15 @@ public final class ChatStore {
         await refreshTimeline()
         // Plan and status too, even with no session or plan traffic: a failed
         // request marks every panel, and these need a way back besides a
-        // reconnect.
+        // reconnect. Each stops once another chat is on show: that chat's own
+        // `select` reads its panels.
+        guard selectedThreadID == threadID else { return }
         await refreshStatus()
+        guard selectedThreadID == threadID else { return }
         await refreshPlan()
+        guard selectedThreadID == threadID else { return }
         await refreshQueue()
+        guard selectedThreadID == threadID else { return }
         await refreshInteractions()
     }
 
@@ -253,11 +309,18 @@ public final class ChatStore {
     // succeeded. `refreshQueue()` still returns before clearing with no
     // thread: `removeQueued` and `moveQueued` route there, and they refetched
     // nothing.
+    //
+    // Each also checks, once its reply is in, that the chat it asked about is
+    // still the one on show. A tab tapped while a read was out would
+    // otherwise get the previous chat's transcript, queue, questions, plan or
+    // status. A reply for the chat left brought nothing up to date, so it
+    // reports false and clears no mark.
 
     private func fetchTimeline() async -> Bool {
         guard let threadID = selectedThreadID else { return true }
         guard case .chatProjection(_, let items)? = await request(
             GetChatProjectionRequest(threadID: threadID)) else { return false }
+        guard selectedThreadID == threadID else { return false }
         // The same allowlist the desktop applies: only known text and activity
         // classes render, and assistant prose only once it is finalized.
         self.items = items
@@ -270,6 +333,7 @@ public final class ChatStore {
         guard let threadID = selectedThreadID else { return true }
         guard case .queuedChatInputs(_, let inputs)? = await request(
             ListQueuedChatInputsRequest(threadID: threadID)) else { return false }
+        guard selectedThreadID == threadID else { return false }
         queued = inputs
         return true
     }
@@ -278,6 +342,7 @@ public final class ChatStore {
         guard let threadID = selectedThreadID else { return true }
         guard case .providerInteractions(let interactions)? = await request(
             ListProviderInteractionsRequest(threadID: threadID, pendingOnly: true)) else { return false }
+        guard selectedThreadID == threadID else { return false }
         pendingInteractions = interactions.filter(\.isPending)
         return true
     }
@@ -286,6 +351,7 @@ public final class ChatStore {
         guard let threadID = selectedThreadID else { return true }
         guard case .chatPlan(_, let planMode, _, let markdown)? = await request(
             GetChatPlanRequest(threadID: threadID)) else { return false }
+        guard selectedThreadID == threadID else { return false }
         self.planMode = planMode
         planMarkdown = markdown
         return true
@@ -293,8 +359,10 @@ public final class ChatStore {
 
     private func fetchStatus() async -> Bool {
         guard let sessionID else { return true }
+        let threadID = selectedThreadID
         guard case .sessionStatus(let status)? = await request(
             GetSessionStatusRequest(sessionID: sessionID)) else { return false }
+        guard self.sessionID == sessionID, selectedThreadID == threadID else { return false }
         sessionStatus = status
         return true
     }
@@ -323,7 +391,9 @@ public final class ChatStore {
             GetWorkspaceGitActionPromptRequest(
                 workspace: workspace, action: action, threadID: thread.id))
         else { return false }
-        return await queue(prompt, visibleInput: visibleInput)
+        // The prompt was written for `thread`, and saved against it. Another
+        // tab may be on show by now; the action still goes where it was asked.
+        return await queue(prompt, visibleInput: visibleInput, to: thread)
     }
 
     /// The first open chat with an agent behind it: where a git action goes
@@ -332,14 +402,21 @@ public final class ChatStore {
         threads.first { $0.sessionKind != .shell }
     }
 
+    /// Queues into `target`, or the chat on show when none is named.
     @discardableResult
-    private func queue(_ text: String, visibleInput: String? = nil) async -> Bool {
+    private func queue(_ text: String, visibleInput: String? = nil, to target: ChatThread? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let thread = selectedThread else { return false }
+        guard !trimmed.isEmpty, let thread = target ?? selectedThread else { return false }
         isSending = true
         defer { isSending = false }
 
-        if sessionID == nil {
+        // `sessionID` is the chat on show's. A chat that is no longer on show
+        // has its own, if the store or the session has heard of one.
+        var known = thread.id == selectedThreadID ? sessionID : threadSessions[thread.id]
+        if known == nil, thread.id != selectedThreadID {
+            known = await session.cachedSessionID(forThread: thread.id)
+        }
+        if known == nil {
             // The daemon answers either way depending on whether it could spawn
             // immediately: `session_spawned` carries the id, `session_spawn_queued`
             // does not and the id arrives later on the event stream. Treating the
@@ -349,7 +426,9 @@ public final class ChatStore {
                 EnsureChatThreadSessionRequest(
                     workspace: workspace, threadID: thread.id, kind: thread.sessionKind)) {
             case .sessionSpawned(let sessionID, _, _, _):
-                self.sessionID = sessionID
+                threadSessions[thread.id] = sessionID
+                // Only the chat on show's session backs Stop, Model and Effort.
+                if thread.id == selectedThreadID { self.sessionID = sessionID }
             case .sessionSpawnQueued:
                 break
             case .none:
@@ -414,7 +493,9 @@ public final class ChatStore {
 
     public func setPlanMode(_ enabled: Bool) async {
         guard let threadID = selectedThreadID else { return }
-        _ = await request(SetChatPlanModeRequest(threadID: threadID, planMode: enabled))
+        // Only what the daemon took, and only for the chat it was asked about.
+        guard await request(SetChatPlanModeRequest(threadID: threadID, planMode: enabled)) != nil,
+              selectedThreadID == threadID else { return }
         planMode = enabled
     }
 
@@ -550,6 +631,14 @@ public final class ChatStore {
     /// up: a later one succeeding says nothing about an earlier one that
     /// failed.
     private func resync() async {
+        await resyncPanels()
+        // After the panels: the tabs matter less than the chat on show. A
+        // question answered or an agent stopped while the link was down must
+        // not leave its tab saying otherwise.
+        await seedTabMarks(rereading: true)
+    }
+
+    private func resyncPanels() async {
         // A mark landing while any fetch below is in flight must win.
         let revision = staleRevision
         // Each runs regardless of the others, so no `&&` short-circuit.
