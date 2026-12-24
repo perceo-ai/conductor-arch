@@ -4,14 +4,17 @@
 //! [`Msg`] (or a screen's own `update` with the screen's own message). That
 //! keeps every transition in one readable `match`, testable without a window.
 
-use archductor_core::archcar::protocol::ArchcarEvent;
+use archductor_core::archcar::protocol::{
+    ArchcarEvent, ArchcarRepositorySummary, ArchcarWorkspaceSummary,
+};
+use archductor_core::archductors::Archductor;
+use archductor_core::settings::ViewSettings;
 
-use crate::daemon::inventory::{self, Snapshot};
+use crate::daemon::inventory;
 use crate::daemon::{DaemonError, DaemonId};
-use crate::domain::WorkspaceId;
 use crate::screens::{self, Screens};
 use crate::settings::{Appearance, SaveOutcome, Sighting};
-use crate::state::{AppState, Connection, Inventory, InventorySync, Nav, Route};
+use crate::state::{AppState, Connection, Inventory, InventorySync, List, Nav, Route};
 use crate::strings;
 
 /// Something that happened at the level of the whole window.
@@ -25,8 +28,6 @@ pub enum Msg {
     /// Fold or unfold a sidebar section, by its key.
     ToggleSection(String),
     TogglePin(String),
-    /// Empty the sidebar filter.
-    ClearFilter,
     /// Re-read the inventory from the daemon.
     Refresh,
     /// The event stream is open.
@@ -74,7 +75,6 @@ pub fn update(state: &mut AppState, msg: Msg) {
             save_prefs(state);
         }
         Msg::TogglePin(workspace) => toggle_pin(state, &workspace),
-        Msg::ClearFilter => state.shell.filter = rune::TextEdit::new(""),
         Msg::Refresh => refresh(state),
         Msg::Connected => connected(state),
         Msg::Disconnected(reason) => state.connection = Connection::Lost(reason),
@@ -212,66 +212,200 @@ fn show_save_outcome(state: &mut AppState, outcome: SaveOutcome) {
     }
 }
 
-/// Ask for a fresh inventory. Reads never overlap: a request that arrives
-/// while one is in flight is remembered and runs once, after it.
+/// Ask for a fresh inventory: every list, and the look.
+///
+/// Each list is a request of its own. They used to go out one after
+/// another as a single read, so a workspace pane could not open until the
+/// slowest list (the Archductors) had answered.
 fn refresh(state: &mut AppState) {
-    if state.sync.in_flight {
-        state.sync.stale = true;
-        return;
+    // In this order on purpose: panes wait for the workspaces alone.
+    for list in List::ALL {
+        refresh_list(state, list);
     }
-    state.sync.in_flight = true;
-    state.daemon.clone().run(inventory::read, apply_inventory);
+    refresh_look(state);
     crate::shell::sidebar::load_machines(state);
 }
 
-fn apply_inventory(state: &mut AppState, result: Result<Snapshot, DaemonError>) {
-    // A read from the machine the app has left. A new one is already under
-    // way for the machine it is on, so this one changes nothing.
+/// Ask for one list again. Reads of a list never overlap: a request that
+/// arrives while one is in flight is remembered and runs once, after it.
+fn refresh_list(state: &mut AppState, list: List) {
+    let sync = state.sync.list(list);
+    if sync.in_flight {
+        sync.stale = true;
+        return;
+    }
+    sync.in_flight = true;
+    let daemon = state.daemon.clone();
+    match list {
+        List::Workspaces => daemon.run(inventory::workspaces, apply_workspaces),
+        List::Repositories => daemon.run(inventory::repositories, apply_repositories),
+        List::Archductors => daemon.run(inventory::archductors, apply_archductors),
+    }
+}
+
+/// A read of `list` came back. Returns what it read, when it read anything
+/// this app can use; otherwise the failure is recorded and there is nothing
+/// more for the caller to do.
+fn landed<T>(state: &mut AppState, list: List, result: Result<T, DaemonError>) -> Option<T> {
+    let error = match result {
+        // A read from the machine the app has left. A new one is already
+        // under way for the machine it is on, so this one changes nothing.
+        Err(DaemonError::Superseded) => return None,
+        Ok(value) => {
+            state.sync.list(list).in_flight = false;
+            // The workspaces are the list that says whether the daemon is
+            // there, well or badly. A slower list answering after they
+            // failed must not hide that.
+            if list == List::Workspaces {
+                state.connection = Connection::Connected;
+            }
+            return Some(value);
+        }
+        Err(error) => error,
+    };
+    state.sync.list(list).in_flight = false;
+    // One of the other lists timing out beside it is slowness, not an
+    // outage.
+    if list == List::Workspaces && error.is_outage() {
+        state.connection = Connection::Lost(Some(error.to_string()));
+    }
+    state.inventory.fail(list, error.to_string());
+    read_again_if_asked(state, list);
+    None
+}
+
+/// Run the read that was asked for while this one was in flight.
+fn read_again_if_asked(state: &mut AppState, list: List) {
+    if std::mem::take(&mut state.sync.list(list).stale) {
+        refresh_list(state, list);
+    }
+}
+
+fn apply_workspaces(
+    state: &mut AppState,
+    result: Result<Vec<ArchcarWorkspaceSummary>, DaemonError>,
+) {
+    let Some(workspaces) = landed(state, List::Workspaces, result) else {
+        return;
+    };
+    state.inventory.set_workspaces(workspaces);
+    // Something changed while this read was in flight, so it may predate a
+    // rename or a new workspace. It is good enough to draw, but not to
+    // decide that a route is gone: the queued read does that.
+    // The order matters: what is remembered is checked first, so a screen
+    // restoring from it never reads another daemon's ids; and screens go
+    // before routes are dropped, so the workspace screen can move to its
+    // other pane instead of losing its place.
+    if !state.sync.workspaces.stale {
+        reconcile_prefs(state);
+        screens::on_inventory(state);
+        forget_missing_routes(state, List::Workspaces);
+    }
+    read_again_if_asked(state, List::Workspaces);
+}
+
+fn apply_repositories(
+    state: &mut AppState,
+    result: Result<(Vec<ArchcarRepositorySummary>, Option<String>), DaemonError>,
+) {
+    let Some((repositories, instance)) = landed(state, List::Repositories, result) else {
+        return;
+    };
+    state.inventory.set_repositories(repositories);
+    crate::shell::sidebar::load_avatars(state);
+    let identified = instance.is_some();
+    let news = identified && instance != state.sync.instance;
+    state.sync.instance = instance;
+    // The daemon just said which daemon it is. The workspaces do not wait
+    // for that: what is remembered was checked against them alone, which
+    // catches an id given to another workspace, and panes were put back.
+    if news && state.inventory.has(List::Workspaces) {
+        // Its data was replaced by a daemon with the same ids in the same
+        // folders, and the app reopened a workspace by itself on the
+        // strength of what it remembered: that is not where the person
+        // left off. A workspace they went to themselves stays on show.
+        let reopened =
+            remembered_for_another_daemon(state) && screens::workspace::reopened_unasked(state);
+        if reopened {
+            reconcile_prefs(state);
+            start_over(state);
+        } else if !state.sync.workspaces.stale && reconcile_prefs(state) {
+            screens::on_inventory(state);
+        }
+    }
+    // Whatever was reopened has now been checked against the daemon that
+    // answers. From here on it is simply where the person is. An answer
+    // that does not say which daemon it is checked nothing: what was
+    // reopened stays to be checked by the next one that does.
+    if identified {
+        state.screens.workspace.reopened = None;
+    }
+    read_again_if_asked(state, List::Repositories);
+}
+
+/// Whether what is remembered about this connection was remembered about a
+/// daemon other than the one that just named itself.
+fn remembered_for_another_daemon(state: &AppState) -> bool {
+    let remembered = state.prefs.view(&state.daemon.identity()).instance();
+    remembered.is_some_and(|ours| Some(ours) != state.sync.instance.as_deref())
+}
+
+/// Close everything that is open and go back to where the app starts, on
+/// the daemon it is already on. For when what is open was opened from what
+/// was remembered about another daemon. The lists stay: they are this
+/// daemon's own.
+fn start_over(state: &mut AppState) {
+    let daemon = state.daemon.identity();
+    // As on a switch of machine: unsent messages and unsaved edits are the
+    // person's, and are not lost with the screens.
+    let drafts = state.screens.workspace.composer.take_drafts();
+    let edits = state.screens.workspace.file_tab.park(daemon.clone());
+    state.screens = Screens::default();
+    state.screens.workspace.composer.put_drafts(drafts);
+    state.screens.workspace.file_tab.unpark(edits, &daemon);
+    state.nav = Nav::default();
+    screens::on_inventory(state);
+    screens::on_archductors(state);
+    screens::on_enter(state);
+}
+
+fn apply_archductors(state: &mut AppState, result: Result<Vec<Archductor>, DaemonError>) {
+    let Some(archductors) = landed(state, List::Archductors, result) else {
+        return;
+    };
+    state.inventory.set_archductors(archductors);
+    if !state.sync.archductors.stale {
+        screens::on_archductors(state);
+        forget_missing_routes(state, List::Archductors);
+    }
+    read_again_if_asked(state, List::Archductors);
+}
+
+/// Ask for the saved look again, one read at a time like the lists.
+fn refresh_look(state: &mut AppState) {
+    let sync = &mut state.sync.look;
+    if sync.in_flight {
+        sync.stale = true;
+        return;
+    }
+    sync.in_flight = true;
+    state
+        .daemon
+        .clone()
+        .run(|transport| Ok(inventory::look(transport)), apply_look);
+}
+
+fn apply_look(state: &mut AppState, result: Result<Option<ViewSettings>, DaemonError>) {
     if matches!(result, Err(DaemonError::Superseded)) {
         return;
     }
-    state.sync.in_flight = false;
-    match result {
-        Ok(snapshot) => {
-            let seen = Sighting::now(
-                snapshot.daemon_self_id,
-                snapshot
-                    .workspaces
-                    .iter()
-                    .map(|workspace| (WorkspaceId(workspace.id), workspace.path.clone()))
-                    .collect(),
-            );
-            state.inventory.set_repositories(snapshot.repositories);
-            state.inventory.set_workspaces(snapshot.workspaces);
-            state.inventory.set_archductors(snapshot.archductors);
-            crate::shell::sidebar::load_avatars(state);
-            if let Some(view) = snapshot.view {
-                set_appearance(state, Appearance::from_view(&view));
-            }
-            state.connection = Connection::Connected;
-            // Something changed while this read was in flight, so it may
-            // predate a rename or a new workspace. It is good enough to draw,
-            // but not to decide that a route is gone: the queued read does
-            // that.
-            // The order matters: what is remembered is checked first, so a
-            // screen restoring from it never reads another daemon's ids; and
-            // screens go before routes are dropped, so the workspace screen
-            // can move to its other pane instead of losing its place.
-            if !state.sync.stale {
-                reconcile_prefs(state, &seen);
-                screens::on_inventory(state);
-                forget_missing_routes(state);
-            }
-        }
-        Err(error) => {
-            if error.is_outage() {
-                state.connection = Connection::Lost(Some(error.to_string()));
-            }
-            state.inventory.fail(error.to_string());
-        }
+    state.sync.look.in_flight = false;
+    // A look that could not be read leaves the current one.
+    if let Ok(Some(view)) = result {
+        set_appearance(state, Appearance::from_view(&view));
     }
-    if std::mem::take(&mut state.sync.stale) {
-        refresh(state);
+    if std::mem::take(&mut state.sync.look.stale) {
+        refresh_look(state);
     }
 }
 
@@ -301,24 +435,38 @@ pub fn sync_fonts(state: &mut AppState, tx: &mut rune::Tx) -> bool {
 }
 
 /// A deleted workspace or Archductor must not stay on screen or in history.
-fn forget_missing_routes(state: &mut AppState) {
+/// Only routes into `list` are checked, against the read of it that just
+/// landed: the other list may be a read behind.
+fn forget_missing_routes(state: &mut AppState, list: List) {
     let inventory = &state.inventory;
-    state.nav.retain(|route| match route {
-        Route::Workspace { name } => inventory.workspace(name).is_some(),
-        Route::Archductor { id } => inventory.archductor(*id).is_some(),
+    state.nav.retain(|route| match (route, list) {
+        (Route::Workspace { name }, List::Workspaces) => inventory.workspace(name).is_some(),
+        (Route::Archductor { id }, List::Archductors) => inventory.archductor(*id).is_some(),
         _ => true,
     });
 }
 
-/// Check what is remembered about this daemon against what it just said: a
+/// Check what is remembered about this daemon against what it says now: a
 /// workspace id given to another workspace, or another daemon behind the
 /// same connection, must not inherit a pin, a layout choice or a last chat.
-/// Only a read that is known to be current may decide.
-fn reconcile_prefs(state: &mut AppState, seen: &Sighting) {
+/// Only a read that is known to be current may decide. Returns whether
+/// anything remembered was dropped or changed.
+fn reconcile_prefs(state: &mut AppState) -> bool {
+    let seen = Sighting::now(
+        state.sync.instance.clone(),
+        state
+            .inventory
+            .workspaces()
+            .iter()
+            .map(|workspace| (workspace.id, workspace.path.clone()))
+            .collect(),
+    );
     let daemon = state.daemon.identity();
-    if state.prefs.daemons.reconcile(&daemon, seen) {
+    let changed = state.prefs.daemons.reconcile(&daemon, &seen);
+    if changed {
         save_prefs(state);
     }
+    changed
 }
 
 fn daemon_event(state: &mut AppState, event: &ArchcarEvent) {
@@ -331,25 +479,43 @@ fn daemon_event(state: &mut AppState, event: &ArchcarEvent) {
         // Nothing to do for preferences: they are keyed by workspace id,
         // which a rename does not change.
     }
-    if changes_inventory(event) {
-        refresh(state);
+    let lists = lists_changed_by(event);
+    for list in lists {
+        refresh_list(state, *list);
+    }
+    if !lists.is_empty() {
+        crate::shell::sidebar::load_machines(state);
     }
     screens::on_daemon_event(state, event);
 }
 
-/// Events after which a list the shell shows may be different. Reads are
-/// coalesced, so erring on the side of re-reading is cheap.
-const fn changes_inventory(event: &ArchcarEvent) -> bool {
-    matches!(
-        event,
-        ArchcarEvent::InventoryChanged { .. }
-            | ArchcarEvent::ArchductorsChanged { .. }
-            | ArchcarEvent::WorkspaceRenamed { .. }
-            | ArchcarEvent::WorkspaceGitChanged { .. }
-            | ArchcarEvent::SessionStarted { .. }
-            | ArchcarEvent::SessionExited { .. }
-            | ArchcarEvent::TurnCompleted { .. }
-            | ArchcarEvent::ProviderInteractionRequested { .. }
-            | ArchcarEvent::ProviderInteractionResolved { .. }
-    )
+/// What the daemon calls a change to one workspace's git state: its branch,
+/// its counts, its pull request. Its row moves and nothing else does.
+const ONE_WORKSPACE: &str = "workspace";
+
+/// The lists that may be different after an event. Reads are coalesced, so
+/// erring on the side of re-reading a list is cheap; re-reading every list
+/// for every event is not, on a daemon with much to list.
+fn lists_changed_by(event: &ArchcarEvent) -> &'static [List] {
+    match event {
+        ArchcarEvent::InventoryChanged { scope, .. } if scope == ONE_WORKSPACE => {
+            &[List::Workspaces]
+        }
+        // Something was added, removed or renamed. A repository counts its
+        // workspaces and an Archductor names the ones it watches, so every
+        // list may have moved.
+        ArchcarEvent::InventoryChanged { .. } | ArchcarEvent::WorkspaceRenamed { .. } => &List::ALL,
+        ArchcarEvent::ArchductorsChanged { .. } => &[List::Archductors],
+        // What an agent is doing shows on its workspace's row.
+        ArchcarEvent::WorkspaceGitChanged { .. }
+        | ArchcarEvent::SessionStarted { .. }
+        | ArchcarEvent::SessionExited { .. }
+        | ArchcarEvent::TurnCompleted { .. }
+        | ArchcarEvent::ProviderInteractionRequested { .. }
+        | ArchcarEvent::ProviderInteractionResolved { .. } => &[List::Workspaces],
+        _ => &[],
+    }
 }
+
+#[cfg(test)]
+mod tests;

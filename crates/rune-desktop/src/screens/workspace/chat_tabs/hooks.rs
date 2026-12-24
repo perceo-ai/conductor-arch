@@ -5,7 +5,7 @@ use rune::Tx;
 
 use super::super::update::layout;
 use super::update::{Msg, ensure_one, update};
-use super::{closed, context, fork, model};
+use super::{background, closed, context, fork, model};
 use crate::commands::CommandId;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::state::AppState;
@@ -13,7 +13,9 @@ use crate::state::AppState;
 /// A workspace's chats were just read.
 pub fn on_listed(app: &mut AppState, workspace: WorkspaceId) {
     ensure_one(app, workspace);
-    closed::read_once(app, workspace);
+    background::on_listed(app, workspace);
+    // A chat closed elsewhere has just left the open list: it joins this one.
+    closed::read(app, workspace);
 }
 
 /// The inventory was read afresh: a workspace a fork made may be in it.
@@ -44,6 +46,7 @@ pub fn chat_covered(app: &AppState, workspace: WorkspaceId) -> bool {
 }
 
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
+    background::on_daemon_event(app, event);
     match event {
         ArchcarEvent::ProviderInteractionRequested { interaction } => {
             let asked = &mut app.screens.workspace.chat_tabs.asked;

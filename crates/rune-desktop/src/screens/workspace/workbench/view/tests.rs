@@ -51,6 +51,32 @@ fn the_pull_request_bar_is_one_row_tall_whatever_the_ratio_says() {
 }
 
 #[test]
+fn a_group_holding_one_panel_has_no_tab_bar_until_it_is_edited() {
+    let mut harness = open(true);
+    let tree = harness.tree();
+    // Chat is alone in its group: its own strip of chat tabs is the only
+    // header over it, at the very top of the group.
+    assert!(tree.find("tab-chat").is_none(), "no second \"Chat\" header");
+    assert!(tree.find("tabs-code-1").is_none());
+    let panel = tree.find("panel-chat").expect("the chat panel");
+    assert_eq!(panel.role, "region", "no tab bar, so it names itself");
+    let group = tree.find("leaf-code-1").expect("chat's group");
+    assert!(
+        (panel.bounds[1] - group.bounds[1]).abs() < 1.0,
+        "chat starts where its group does: {:?} {:?}",
+        panel.bounds,
+        group.bounds
+    );
+    // A group of several still chooses between them.
+    assert!(tree.find("tab-summary").is_some() && tree.find("tab-changes").is_some());
+    assert!(harness.snapshot("workbench-lone-chat").exists());
+
+    // Editing brings the bar back: it is what the group is dragged by.
+    send(&mut harness, Msg::Edit(true));
+    assert!(harness.has("tab-chat") && harness.has("tabs-code-1"));
+}
+
+#[test]
 fn edit_mode_renders_with_handles_hide_buttons_and_the_edit_bar() {
     for (dark, mode) in MODES {
         let mut harness = open(dark);

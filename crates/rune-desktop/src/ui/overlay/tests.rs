@@ -9,7 +9,7 @@ use crate::screens::gallery::{self, Page, SAMPLE_BRANCH, Toggle};
 use crate::state::Route;
 use crate::strings::gallery as copy;
 use crate::testing::{Harness, Node};
-use crate::theme::{size, timing};
+use crate::theme::{size, space, timing};
 use crate::ui::toast::Toast;
 
 fn gallery(page: Page) -> Harness {
@@ -127,7 +127,7 @@ fn a_press_outside_closes_a_menu() {
     harness.click("actions-trigger");
     assert_eq!(open_keys(&harness), ["actions"]);
     let (width, height) = size::WINDOW_DEFAULT;
-    harness.click_at(width - size::FRAME_INSET * 4.0, height / 2.0);
+    harness.click_at(width - space::XXL, height / 2.0);
     assert_eq!(open_keys(&harness), NOTHING);
 }
 
@@ -391,10 +391,7 @@ fn a_peek_card_opens_after_a_rest_and_at_once_from_the_keyboard() {
     assert!(harness.state().overlays.peek.is_open("peek"));
     assert!(harness.has_text(copy::PEEK_DETAIL));
     harness.snapshot("gallery-peek");
-    harness.move_pointer(
-        size::WINDOW_DEFAULT.0 - size::FRAME_INSET * 2.0,
-        size::TITLEBAR * 2.0,
-    );
+    harness.move_pointer(size::WINDOW_DEFAULT.0 - space::XL, size::TITLEBAR * 2.0);
     harness.advance(0.3);
     assert!(!harness.state().overlays.peek.is_open("peek"));
 

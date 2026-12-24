@@ -88,8 +88,8 @@ const SCENES: &[Scene] = &[
     ("host-setup", |state| {
         update(state, Msg::Navigate(Route::HostSetup));
     }),
-    ("filtered", |state| {
-        state.shell.filter = rune::TextEdit::new("pay");
+    ("search", |state| {
+        state.shell.palette.open = true;
     }),
 ];
 

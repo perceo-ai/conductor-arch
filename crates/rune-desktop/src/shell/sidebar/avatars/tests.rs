@@ -20,6 +20,15 @@ fn png() -> Vec<u8> {
     bytes
 }
 
+/// The repositories changed, as the daemon announces it.
+fn repositories_changed() -> ArchcarEvent {
+    ArchcarEvent::InventoryChanged {
+        scope: "repositories".to_owned(),
+        workspace: None,
+        repository: None,
+    }
+}
+
 /// Give the first repository a remote and read the inventory again.
 fn give_a_remote(harness: &mut Harness, remote: &str) {
     let remote = remote.to_owned();
@@ -28,7 +37,7 @@ fn give_a_remote(harness: &mut Harness, remote: &str) {
         assert_eq!(repository.name, "conductor");
         repository.remote_url = Some(remote);
     });
-    harness.emit(ArchcarEvent::ArchductorsChanged {});
+    harness.emit(repositories_changed());
 }
 
 fn wait_for_pictures(harness: &mut Harness) {
@@ -114,7 +123,7 @@ fn a_repository_on_github_shows_its_owners_picture() {
     harness.assert_accessible();
 
     // Reading the inventory again asks for nothing new.
-    harness.emit(ArchcarEvent::ArchductorsChanged {});
+    harness.emit(repositories_changed());
     assert_eq!(downloads(&harness).len(), 1);
 }
 
@@ -130,7 +139,7 @@ fn a_picture_that_cannot_be_fetched_leaves_the_letter() {
             .is_some()
     );
     // And it is not asked for on every read.
-    harness.emit(ArchcarEvent::ArchductorsChanged {});
+    harness.emit(repositories_changed());
     assert_eq!(downloads(&harness).len(), 1);
 }
 

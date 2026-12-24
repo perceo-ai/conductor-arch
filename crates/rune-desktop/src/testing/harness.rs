@@ -298,6 +298,25 @@ impl Harness {
             })
     }
 
+    /// The lowest bottom edge of anything drawn inside the element with this
+    /// key, itself included: where its last line of text really ends.
+    #[must_use]
+    pub fn lowest_within(&self, key: &str) -> f32 {
+        let elements = self.runtime.elements();
+        let Some(root) = elements
+            .iter()
+            .find(|element| element.key.as_deref() == Some(key) && !element.exiting)
+        else {
+            return f32::NEG_INFINITY;
+        };
+        let inside = elements
+            .iter()
+            .filter(|element| element.path.starts_with(&root.path) && !element.exiting);
+        inside
+            .map(|element| element.rect[1] + element.rect[3])
+            .fold(f32::NEG_INFINITY, f32::max)
+    }
+
     /// Turn the wheel `dy` over the element with this key once per frame,
     /// `frames` times, and return how long each frame took to build and lay
     /// out. For benchmarks: nothing settles between frames.
@@ -471,6 +490,30 @@ impl Harness {
             Some(&pixel) => Rgba::from(pixel),
             None => panic!("the frame is shorter than its size says"),
         }
+    }
+
+    /// Whether each of these rectangles, `[x, y, width, height]` in points,
+    /// is drawn in one flat colour: nothing is painted across it. One frame
+    /// is painted for all of them.
+    #[must_use]
+    pub fn blank(&mut self, rects: &[[f32; 4]]) -> Vec<bool> {
+        self.settle();
+        let (pixels, (width, height)) = snapshot::paint(&mut self.runtime);
+        let scale = self.runtime.env().scale;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let device =
+            |points: f32, limit: u32| ((points * scale).max(0.0) as usize).min(limit as usize);
+        let at = |column: usize, line: usize| {
+            let start = (line * width as usize + column) * 4;
+            pixels.get(start..).and_then(<[u8]>::first_chunk::<3>)
+        };
+        let flat = |[x, y, w, h]: &[f32; 4]| {
+            let (left, right) = (device(*x, width), device(x + w, width));
+            let (top, bottom) = (device(*y, height), device(y + h, height));
+            let first = at(left, top);
+            (top..bottom).all(|line| (left..right).all(|column| at(column, line) == first))
+        };
+        rects.iter().map(flat).collect()
     }
 
     /// The family lists behind Rune's interface and code font slots.

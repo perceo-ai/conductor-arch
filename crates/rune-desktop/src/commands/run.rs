@@ -18,9 +18,6 @@ use crate::state::{AppState, Route};
 use crate::strings::commands as copy;
 use crate::update::{Msg, update};
 
-/// The key of the sidebar's filter field, which "Filter workspaces" focuses.
-const SIDEBAR_FILTER: &str = "sidebar-filter";
-
 /// What a confirmation asks, in words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Confirmation {
@@ -165,12 +162,10 @@ fn perform(app: &mut AppState, tx: &mut Tx, id: CommandId) {
         }
         Id::SwitchTheme => screens::settings::next_theme(app),
         Id::NextAccent => screens::settings::next_accent(app),
-        Id::FilterSidebar => {
-            if !app.shell.sidebar.is_open() {
-                update(app, Msg::ToggleSidebar);
-            }
-            tx.focus(SIDEBAR_FILTER, true);
-        }
+        // Named for the sidebar filter it once focused; saved shortcuts
+        // are kept by that name. It opens the search the sidebar's Search
+        // row opens.
+        Id::FilterSidebar => palette::open(app, tx),
         Id::ArchiveWorkspace
         | Id::CreatePullRequest
         | Id::RefreshPullRequest
@@ -202,14 +197,13 @@ fn current_workspace(app: &AppState) -> Option<&WorkspaceFacts> {
         .filter(|workspace| Lifecycle::in_sidebar(workspace.lifecycle))
 }
 
-/// Workspace names in sidebar order, ignoring the filter: what "next
-/// workspace" and the numbered shortcuts walk.
+/// Workspace names in sidebar order: what "next workspace" and the
+/// numbered shortcuts walk.
 #[must_use]
 pub fn workspace_order(app: &AppState) -> Vec<String> {
     SidebarModel::build(SidebarInput {
         inventory: &app.inventory,
         route: app.nav.current(),
-        filter: "",
         pinned: &app.prefs.view(&app.daemon.identity()).pinned_workspaces,
     })
     .workspace_order()
