@@ -3,10 +3,11 @@ import SwiftUI
 
 /// The shell's measurements, all off the desktop's scales.
 ///
-/// The phone is the desktop at its Comfortable density: the row a pointer
-/// can hit at 26 points is too small for a finger.
+/// The phone is the desktop at its Compact density, the sidebar and the
+/// pane alike: a phone on its side has too little height for anything
+/// roomier.
 enum ShellMetrics {
-    static let density = Theme.Density.comfortable
+    static let density = Theme.Density.compact
 
     static var row: CGFloat { scaled(density.row) }
     static var sectionHeader: CGFloat { scaled(density.sectionHeader) }

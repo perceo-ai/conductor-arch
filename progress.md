@@ -1,5 +1,16 @@
 # Progress
 
+## iOS Compact Type And Density Everywhere (2026-12-24)
+
+- The whole phone app is drawn at the sidebar's scale: the desktop's type
+  at its own 13 point base (was 15) and the desktop's Compact density (was
+  Comfortable) for rows, tab strips and headings. Pane bar, pull request
+  strip, chat, composer, side panels, Settings, Dashboard, History and
+  Search all follow, because they all read the same two tokens. Dynamic
+  Type still scales everything.
+- Not done: system list rows inside Todos and Changes keep the system's
+  own row height. CLI and desktop are unchanged.
+
 ## iOS Sidebar: Launch Crash Fixed, Compact Density (2026-12-24)
 
 - The phone app crashed on launch on a real iPhone (Debug build, many
