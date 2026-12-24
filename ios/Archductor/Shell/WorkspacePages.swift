@@ -145,7 +145,7 @@ private struct DashboardCard: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: ShellMetrics.tight) {
                 HStack(spacing: ShellMetrics.gap) {
-                    Image(systemName: state.symbolName)
+                    Glyph(state.symbolName)
                         .font(.system(size: ShellMetrics.icon))
                         .foregroundStyle(Color(components: state.color(in: palette)))
                     Text(DisplayName.workspace(workspace.name))

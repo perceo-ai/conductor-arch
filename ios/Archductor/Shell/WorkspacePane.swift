@@ -158,7 +158,7 @@ struct WorkspacePane: View {
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: ShellMetrics.tight) {
-                AppIcon.branch.image.font(Typeface.micro)
+                AppIcon.branch.small
                 Text(workspace.branch).font(Typeface.monoSmall).lineLimit(1)
             }
             .foregroundStyle(palette.textMuted)
@@ -317,7 +317,7 @@ private struct PullRequestStrip: View {
     var body: some View {
         let kind = GitStateKind.kind(for: workspace)
         HStack(spacing: ShellMetrics.gap) {
-            Image(systemName: kind.symbolName)
+            Glyph(kind.symbolName)
                 .font(.system(size: ShellMetrics.icon))
                 .foregroundStyle(Color(components: kind.color(in: palette)))
                 .accessibilityHidden(true)

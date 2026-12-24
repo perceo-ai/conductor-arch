@@ -16,6 +16,8 @@ enum ShellMetrics {
     static let hair = CGFloat(Theme.Space.hair)
     static var rowIcon: CGFloat { scaled(Theme.Size.rowIcon) }
     static var icon: CGFloat { scaled(Theme.Size.icon) }
+    static var iconSmall: CGFloat { scaled(Theme.Size.iconSmall) }
+    static var emptyIcon: CGFloat { scaled(Theme.Size.iconButton) }
     static let dot = CGFloat(Theme.Size.dot)
     static let rowRadius = CGFloat(Theme.Radius.sm)
     static let border = CGFloat(Theme.Size.border)

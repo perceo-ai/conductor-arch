@@ -368,6 +368,112 @@ fn the_ios_theme_file_is_these_tokens() {
     );
 }
 
+/// Where the phone keeps the desktop's glyphs: one image set per icon.
+fn icons_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ios/Archductor/Assets.xcassets/Icons")
+}
+
+/// The catalog entry that makes a set a tintable vector.
+const ICON_CONTENTS: &str = r#"{
+  "images" : [
+    {
+      "filename" : "icon.svg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  },
+  "properties" : {
+    "preserves-vector-representation" : true,
+    "template-rendering-intent" : "template"
+  }
+}
+"#;
+
+/// The folder's own entry: icons are named `Icons/<id>`.
+const ICONS_FOLDER_CONTENTS: &str = r#"{
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  },
+  "properties" : {
+    "provides-namespace" : true
+  }
+}
+"#;
+
+/// The desktop names an icon `archductor-<id>`; the phone drops the prefix.
+fn icon_id(icon: &rune::Icon) -> &str {
+    icon.name.strip_prefix("archductor-").unwrap_or(icon.name)
+}
+
+/// One glyph as a standalone file. Xcode's reader has no `currentColor`;
+/// the catalog tints the template, so any solid colour does.
+fn icon_svg(icon: &rune::Icon) -> String {
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{view}\" height=\"{view}\" viewBox=\"0 0 {view} {view}\">{body}</svg>\n",
+        view = icon.view,
+        body = icon.body.replace("currentColor", "#000000"),
+    )
+}
+
+/// Every file the icon folder should hold, by path under it.
+fn icon_files() -> Vec<(String, String)> {
+    let mut files = vec![("Contents.json".to_owned(), ICONS_FOLDER_CONTENTS.to_owned())];
+    for icon in crate::ui::icons::ALL {
+        let set = format!("{}.imageset", icon_id(icon));
+        files.push((format!("{set}/Contents.json"), ICON_CONTENTS.to_owned()));
+        files.push((format!("{set}/icon.svg"), icon_svg(icon)));
+    }
+    files
+}
+
+#[test]
+fn the_ios_icons_are_these_glyphs() {
+    let dir = icons_dir();
+    let files = icon_files();
+    if std::env::var_os(UPDATE).is_some() {
+        // Rewritten whole, so an icon dropped from the desktop leaves too.
+        let _ = std::fs::remove_dir_all(&dir);
+        for (path, text) in &files {
+            let path = dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+        }
+        return;
+    }
+    for (path, text) in &files {
+        let found = std::fs::read_to_string(dir.join(path)).unwrap_or_default();
+        assert!(
+            found == *text,
+            "ios icon {path} is stale: run `make ios-theme` and commit the result"
+        );
+    }
+    let sets = std::fs::read_dir(&dir).map_or(0, |entries| {
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().is_dir())
+            .count()
+    });
+    assert_eq!(
+        sets,
+        crate::ui::icons::ALL.len(),
+        "the ios icon folder holds a set the desktop no longer has: run `make ios-theme`"
+    );
+}
+
+#[test]
+fn an_icon_is_named_without_the_prefix_and_carries_no_current_colour() {
+    let icon = &crate::ui::icons::SEARCH;
+    assert_eq!(icon_id(icon), "search");
+    let svg = icon_svg(icon);
+    assert!(svg.starts_with("<svg xmlns"));
+    assert!(svg.contains("viewBox=\"0 0 24 24\""));
+    assert!(!svg.contains("currentColor"));
+}
+
 #[test]
 fn names_are_spelled_the_way_swift_spells_them() {
     assert_eq!(camel("BODY"), "body");

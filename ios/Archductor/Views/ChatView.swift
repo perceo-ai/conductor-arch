@@ -301,7 +301,7 @@ struct ChatView: View {
                         Task { await store.setModel(model) }
                     } label: {
                         if model == thread.model {
-                            Label(AgentModels.label(model), systemImage: AppIcon.inUse.rawValue)
+                            Label(AgentModels.label(model), systemImage: AppIcon.menuCheck)
                         } else {
                             Text(AgentModels.label(model))
                         }
@@ -321,7 +321,7 @@ struct ChatView: View {
                         Task { await store.setEffort(effort) }
                     } label: {
                         if effort == thread.effortMode {
-                            Label(effort.capitalized, systemImage: AppIcon.inUse.rawValue)
+                            Label(effort.capitalized, systemImage: AppIcon.menuCheck)
                         } else {
                             Text(effort.capitalized)
                         }
@@ -362,7 +362,7 @@ struct ChatView: View {
             Button {
                 Task { await store.interrupt() }
             } label: {
-                roundGlyph("stop.fill", ink: palette.content, fill: palette.textStrong)
+                roundGlyph(AppIcon.stop.rawValue, ink: palette.content, fill: palette.textStrong)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Stop")
@@ -374,7 +374,7 @@ struct ChatView: View {
                 Task { await store.send(text) }
             } label: {
                 roundGlyph(
-                    "arrow.up",
+                    AppIcon.send.rawValue,
                     ink: canSend ? palette.accentOn : palette.textMuted,
                     fill: canSend ? palette.accent : palette.selected)
                     .animation(.easeOut(duration: Theme.Motion.fast), value: canSend)
@@ -388,8 +388,7 @@ struct ChatView: View {
 
     /// A round button a control-row tall, so it lines up with the chips.
     private func roundGlyph(_ name: String, ink: Color, fill: Color) -> some View {
-        Image(systemName: name)
-            .font(.system(size: ShellMetrics.icon, weight: .bold))
+        Glyph(name)
             .foregroundStyle(ink)
             .frame(width: ShellMetrics.sectionHeader, height: ShellMetrics.sectionHeader)
             .background(fill, in: Circle())
@@ -409,7 +408,7 @@ private struct ComposerChip: View {
         HStack(spacing: ShellMetrics.tight) {
             Text(text).font(selected ? Typeface.secondaryStrong : Typeface.secondary).lineLimit(1)
             if opens {
-                AppIcon.expanded.image.font(Typeface.micro)
+                AppIcon.expanded.small
             }
         }
         .foregroundStyle(selected ? palette.textStrong : palette.textMuted)
@@ -512,8 +511,7 @@ struct ActivityRow: View {
         let split = ChatFormat.verbChip(renderClass: item.renderClass, title: item.title)
         let failed = item.renderClass == "error_card"
         return HStack(spacing: 8) {
-            Image(systemName: item.symbolName)
-                .font(Typeface.micro)
+            Glyph(item.symbolName, size: ShellMetrics.iconSmall)
                 .foregroundStyle(failed ? palette.danger : palette.textQuiet)
                 .frame(width: 18)
             Text(isReasoning ? "Thought" : split.verb)

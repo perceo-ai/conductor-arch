@@ -284,7 +284,7 @@ struct WorkflowRunRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: icon)
+            Glyph(icon)
                 .foregroundStyle(tint)
             VStack(alignment: .leading, spacing: 2) {
                 Text(run.name)

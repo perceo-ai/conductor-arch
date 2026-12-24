@@ -63,8 +63,7 @@ struct FilesPanel: View {
 
     private func entryRow(_ name: String, systemImage: String, isDirectory: Bool) -> some View {
         HStack(spacing: Self.iconSpacing) {
-            Image(systemName: systemImage)
-                .font(Typeface.secondary)
+            Glyph(systemImage)
                 .foregroundStyle(isDirectory ? palette.textMuted : palette.textQuiet)
                 .frame(width: Self.iconWidth)
             Text(name)

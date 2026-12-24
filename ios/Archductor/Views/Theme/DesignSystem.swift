@@ -259,7 +259,7 @@ struct TintChip: View {
     var body: some View {
         let tint = palette.tint(kind)
         HStack(spacing: 3) {
-            if let systemImage { Image(systemName: systemImage).imageScale(.small) }
+            if let systemImage { Glyph(systemImage, size: ShellMetrics.iconSmall) }
             Text(text)
         }
         .font(Typeface.micro.weight(.medium))
@@ -333,8 +333,7 @@ struct ActionRowLabel: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Image(systemName: systemImage)
-                .font(Typeface.secondary.weight(.medium))
+            Glyph(systemImage)
                 .frame(width: textInset - Metrics.rowInset, alignment: .leading)
             Text(title)
             Spacer(minLength: 0)
@@ -462,8 +461,7 @@ struct EmptyStateView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: systemImage)
-                .font(.system(size: 30, weight: .light))
+            Glyph(systemImage, size: ShellMetrics.emptyIcon)
                 .foregroundStyle(palette.textQuiet)
                 .padding(.bottom, 4)
             Text(title)

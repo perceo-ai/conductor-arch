@@ -207,7 +207,7 @@ private struct MachineSwitcher: View {
                     Task { await model.activate(machine) }
                 } label: {
                     if machine.id == model.activeDaemon?.id {
-                        Label(machine.label, systemImage: AppIcon.inUse.rawValue)
+                        Label(machine.label, systemImage: AppIcon.menuCheck)
                     } else {
                         Text(machine.label)
                     }
@@ -223,8 +223,7 @@ private struct MachineSwitcher: View {
                 Text(model.activeDaemon?.label ?? "No machine yet")
                     .font(Typeface.bodyStrong)
                     .lineLimit(1)
-                AppIcon.expanded.image
-                    .font(Typeface.micro)
+                AppIcon.expanded.small
                     .foregroundStyle(palette.textMuted)
                 Spacer(minLength: 0)
             }
@@ -346,8 +345,7 @@ private struct SidebarHeading<Actions: View>: View {
                             .foregroundStyle(palette.textMuted)
                     }
                     if toggleFold != nil {
-                        (folded ? AppIcon.folded : AppIcon.expanded).image
-                            .font(Typeface.micro)
+                        (folded ? AppIcon.folded : AppIcon.expanded).small
                             .foregroundStyle(palette.textQuiet)
                     }
                     Spacer(minLength: 0)
@@ -426,7 +424,7 @@ private struct WorkspaceSidebarRow: View {
     var body: some View {
         Button(action: open) {
             SidebarRowBody(selected: selected) {
-                Image(systemName: state.symbolName)
+                Glyph(state.symbolName)
                     .font(.system(size: ShellMetrics.icon))
                     .foregroundStyle(Color(components: state.color(in: palette)))
                     .frame(width: ShellMetrics.rowIcon)
@@ -501,7 +499,7 @@ private struct ArchductorSidebarRow: View {
                 } else if !archductor.targets.isEmpty {
                     HStack(spacing: ShellMetrics.tight) {
                         Text("\(archductor.targets.count)").font(Typeface.micro.monospacedDigit())
-                        AppIcon.watching.image.font(Typeface.micro)
+                        AppIcon.watching.small
                     }
                     .foregroundStyle(palette.textMuted)
                     .accessibilityLabel("Watching \(archductor.targets.count)")
