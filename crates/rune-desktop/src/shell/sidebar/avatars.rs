@@ -3,15 +3,15 @@
 //!
 //! The account comes from the repository's remote, as the daemon reports
 //! it, so it is known for a repository on another machine too, and nothing
-//! is asked of `git` here. The picture is
-//! fetched once for each repository and remote, off the UI thread, and
-//! decoded off it too. Until it is here, and for a repository that is not
+//! is asked of `git` here. Each owner's picture is
+//! fetched once, off the UI thread, and decoded off it too, and every
+//! repository of that owner shows it, however late it turns up. Until it is here, and for a repository that is not
 //! on GitHub or cannot be reached, the heading shows the repository's first
 //! letter.
 //!
 //! Pictures are kept for the session only. A fetch that fails is not tried
-//! again until the app starts again or the remote changes: the inventory is
-//! read often, and a computer that is offline would be asked every time.
+//! again until the app starts again: the inventory is read often, and a
+//! computer that is offline would be asked every time.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -21,7 +21,8 @@ use rune::{Image, ImageCache};
 use crate::os::{self, github};
 use crate::state::AppState;
 
-/// Where one repository's picture stands.
+/// Where one picture stands.
+#[derive(Clone)]
 enum Avatar {
     /// Asked for.
     Fetching,
@@ -35,6 +36,8 @@ struct Entry {
     /// The remote the picture was asked for, so a repository whose remote
     /// changes is asked again.
     remote: Option<String>,
+    /// Where its owner's picture is, when it is on GitHub.
+    picture: Option<String>,
     avatar: Avatar,
 }
 
@@ -42,6 +45,10 @@ struct Entry {
 /// `app.shell.avatars`.
 pub struct Avatars {
     by_repository: BTreeMap<String, Entry>,
+    /// Every picture asked for, by its address, kept when the repositories
+    /// that asked are gone: a repository that turns up later shows its
+    /// owner's picture without asking again.
+    by_picture: BTreeMap<String, Avatar>,
     /// Decodes off the UI thread. It needs no waker: [`decoding`] is asked
     /// once per tick.
     decoder: ImageCache,
@@ -51,6 +58,7 @@ impl Default for Avatars {
     fn default() -> Self {
         Self {
             by_repository: BTreeMap::new(),
+            by_picture: BTreeMap::new(),
             decoder: ImageCache::new(Arc::new(|| {})),
         }
     }
@@ -87,21 +95,18 @@ impl Avatars {
     }
 }
 
-/// A repository whose picture is being fetched.
-struct Wanted {
-    name: String,
-    remote_url: Option<String>,
-    /// Where its owner's picture is.
-    picture: String,
-}
-
 /// Ask for the picture of every repository that has not been asked about,
 /// and forget the repositories that are gone. Runs after each inventory
 /// read. The daemon reports each repository's remote, so nothing is asked
 /// of git here, and a repository with no GitHub remote keeps its letter
-/// without any work.
+/// without any work. A picture asked for before, by any repository, is not
+/// asked for again.
 pub fn load(app: &mut AppState) {
-    let known = &mut app.shell.avatars.by_repository;
+    let Avatars {
+        by_repository: known,
+        by_picture,
+        ..
+    } = &mut app.shell.avatars;
     let listed = app.inventory.repositories();
     known.retain(|name, _| listed.iter().any(|repository| repository.name == *name));
     let mut wanted = Vec::new();
@@ -116,60 +121,60 @@ pub fn load(app: &mut AppState) {
             .remote_url
             .as_deref()
             .and_then(github::avatar_url);
+        let avatar = match &picture {
+            Some(url) => by_picture
+                .entry(url.clone())
+                .or_insert_with(|| {
+                    wanted.push(url.clone());
+                    Avatar::Fetching
+                })
+                .clone(),
+            None => Avatar::Missing,
+        };
         known.insert(
             repository.name.clone(),
             Entry {
                 remote: repository.remote_url.clone(),
-                avatar: match picture {
-                    Some(_) => Avatar::Fetching,
-                    None => Avatar::Missing,
-                },
+                picture,
+                avatar,
             },
         );
-        if let Some(picture) = picture {
-            wanted.push(Wanted {
-                name: repository.name.clone(),
-                remote_url: repository.remote_url.clone(),
-                picture,
-            });
-        }
     }
     if wanted.is_empty() {
         return;
     }
     os::run(
         app,
+        // Each address once: repositories of one account share a picture.
         move |host| {
-            // Repositories of one account share a picture: fetch it once.
-            let mut fetched: BTreeMap<String, Option<Vec<u8>>> = BTreeMap::new();
             wanted
                 .into_iter()
-                .map(|repository| {
-                    let bytes = fetched
-                        .entry(repository.picture)
-                        .or_insert_with_key(|url| github::fetch_avatar(host, url))
-                        .clone();
-                    (repository.name, repository.remote_url, bytes)
+                .map(|url| {
+                    let bytes = github::fetch_avatar(host, &url);
+                    (url, bytes)
                 })
                 .collect::<Vec<_>>()
         },
         |app, fetched| {
             let Avatars {
                 by_repository,
+                by_picture,
                 decoder,
             } = &mut app.shell.avatars;
-            for (name, remote, bytes) in fetched {
-                // Gone, or asked again for another remote, since this left.
-                let Some(entry) = by_repository
-                    .get_mut(&name)
-                    .filter(|entry| entry.remote == remote)
-                else {
-                    continue;
-                };
-                entry.avatar = match bytes {
+            for (url, bytes) in fetched {
+                let avatar = match bytes {
                     Some(bytes) => Avatar::Loaded(decoder.load(bytes)),
                     None => Avatar::Missing,
                 };
+                // Every repository still waiting on it, including ones that
+                // turned up since it was asked for. One that has moved to
+                // another remote since waits on that remote's picture.
+                for entry in by_repository.values_mut().filter(|entry| {
+                    entry.picture.as_ref() == Some(&url) && matches!(entry.avatar, Avatar::Fetching)
+                }) {
+                    entry.avatar = avatar.clone();
+                }
+                by_picture.insert(url, avatar);
             }
         },
     );

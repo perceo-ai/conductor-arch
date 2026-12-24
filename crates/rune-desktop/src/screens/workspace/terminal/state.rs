@@ -1,6 +1,7 @@
 //! The dock's state: one [`Dock`] per workspace that has shown one.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::ops::Range;
 use std::rc::Rc;
 
 use rune::GridRow;
@@ -68,9 +69,13 @@ pub struct Terminal {
     /// The shell's session in the daemon, once it has started.
     pub session: Option<i64>,
     pub screen: Screen,
-    /// `screen`, laid out once per change for drawing. See
-    /// [`surface::rows`](super::surface::rows).
+    /// `screen` as grid rows, brought up to date on each change. See
+    /// [`surface::redraw`](super::surface::redraw).
     pub drawn: Vec<Rc<GridRow>>,
+    /// The rows near what the dock shows of this terminal, which are the
+    /// ones that draw. Every row, until the dock has said where it is
+    /// scrolled to. See [`surface::near`](super::surface::near).
+    pub near: Range<usize>,
     pub sync: ScreenSync,
     pub input: InputQueue,
     pub phase: Phase,
@@ -228,6 +233,7 @@ impl Dock {
                 session: None,
                 screen: Screen::new(scrollback),
                 drawn: Vec::new(),
+                near: 0..usize::MAX,
                 sync: ScreenSync::default(),
                 input: InputQueue::default(),
                 phase: Phase::Starting,

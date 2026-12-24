@@ -76,6 +76,10 @@ coherent.
 
 ## Verification Contract
 
+Heavy cargo work (full workspace test/build/clippy, release builds) does not
+run on low-RAM boxes: use `komodobuild` (see `AGENTS.md`, "Heavy Cargo Builds
+& Tests"). Local cargo is limited to narrow single-crate checks.
+
 Every behavior change must be verified at all three layers that matter for the
 change:
 

@@ -324,7 +324,8 @@ jobs:
   publish-aur:
     name: Publish AUR package
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    # Two release builds from nothing: the sidecars, then the desktop app.
+    timeout-minutes: 45
     needs:
       - build-release
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
@@ -377,14 +378,19 @@ jobs:
             archlinux:base-devel \
             bash -lc '
               set -euxo pipefail
+              # Everything the PKGBUILD lists in depends and makedepends:
+              # makepkg runs without -s here and refuses a missing one.
               pacman -Syu --noconfirm \
-                cargo dbus git github-cli openssh pkgconf rust sqlite xorg-server-xvfb \
-                nodejs pnpm gtk3 nss alsa-lib libxkbcommon libnotify libsecret
+                cargo git github-cli openssh pkgconf rust sqlite \
+                wayland libxkbcommon libxkbcommon-x11 libxcb openssl
               useradd -m builder
               chown -R builder:builder /pkg
               su builder -c "cd /pkg && makepkg --noconfirm"
               pacman -U --noconfirm /pkg/archductor-*.pkg.tar.*
               archductor doctor
+              # The desktop app starts, and finds the daemon packaged with it.
+              archductor-desktop --version
+              test -x /opt/archductor/share/archductor-desktop/bin/archcar
             '
           sudo chown -R "$(id -u):$(id -g)" aur-package
           chmod -R u+rwX,go+rX aur-package

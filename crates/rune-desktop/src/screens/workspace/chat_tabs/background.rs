@@ -35,14 +35,27 @@ pub struct Background {
     queue: Resource<usize>,
 }
 
-pub type State = BTreeMap<ChatId, Background>;
+/// Every chat the timeline has not opened that something is known of.
+#[derive(Debug, Default)]
+pub struct State {
+    chats: BTreeMap<ChatId, Background>,
+    /// Which chat an announced session belongs to, so `SessionExited` can
+    /// find it without scanning every background record.
+    by_session: BTreeMap<i64, ChatId>,
+}
 
 const fn state(app: &mut AppState) -> &mut State {
     &mut app.screens.workspace.chat_tabs.background
 }
 
 fn known(app: &AppState, chat: ChatId) -> Option<&Background> {
-    app.screens.workspace.chat_tabs.background.get(&chat)
+    app.screens.workspace.chat_tabs.background.chats.get(&chat)
+}
+
+/// Test-only: whether anything is still remembered for `chat`.
+#[cfg(test)]
+pub fn remembered(app: &AppState, chat: ChatId) -> bool {
+    known(app, chat).is_some()
 }
 
 /// What the agent of `chat` is doing, as far as its tab can tell.
@@ -108,27 +121,40 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
             } else {
                 AgentSessionState::Starting
             };
-            state(app).entry(ChatId(*thread_id)).or_default().session = Some(SessionFacts {
+            let chat = ChatId(*thread_id);
+            state(app).chats.entry(chat).or_default().session = Some(SessionFacts {
                 id: *session_id,
                 runtime: runtime_state.unwrap_or(parked),
                 ready: *ready,
             });
+            state(app).by_session.insert(*session_id, chat);
         }
         ArchcarEvent::SessionReady {
             session_id,
             thread_id,
         } => {
-            state(app).entry(ChatId(*thread_id)).or_default().session = Some(SessionFacts {
+            let chat = ChatId(*thread_id);
+            state(app).chats.entry(chat).or_default().session = Some(SessionFacts {
                 id: *session_id,
                 runtime: AgentSessionState::WaitingForInput,
                 ready: true,
             });
+            state(app).by_session.insert(*session_id, chat);
         }
+        // A chat announced a second session before the first exited still
+        // indexes the first; its exit finds a newer session and leaves it.
         ArchcarEvent::SessionExited { session_id, .. } => {
-            for chat in state(app).values_mut() {
-                if chat.session.is_some_and(|session| session.id == *session_id) {
-                    chat.session = None;
-                }
+            let Some(chat) = state(app).by_session.remove(session_id) else {
+                return;
+            };
+            if let Some(background) = state(app).chats.get_mut(&chat)
+                && background.session.is_some_and(|session| session.id == *session_id)
+            {
+                background.session = None;
+            }
+            // With its session gone and no tab, nothing is left to answer.
+            if !has_tab(app, chat) {
+                state(app).chats.remove(&chat);
             }
         }
         // A turn ended, though a queued message may have opened the next.
@@ -155,7 +181,7 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
 }
 
 fn read_queue(app: &mut AppState, chat: ChatId) {
-    if !wanted(app, chat) || !state(app).entry(chat).or_default().queue.begin() {
+    if !wanted(app, chat) || !state(app).chats.entry(chat).or_default().queue.begin() {
         return;
     }
     let request = ArchcarRequest::ListQueuedChatInputs { thread_id: chat.0 };
@@ -163,7 +189,11 @@ fn read_queue(app: &mut AppState, chat: ChatId) {
         let queued = response.and_then(|response| {
             expect_response!(response, ArchcarResponse::QueuedChatInputs { inputs, .. } => inputs.len())
         });
-        if state(app).entry(chat).or_default().queue.finish(queued) {
+        // A chat forgotten meanwhile stays forgotten.
+        let Some(background) = state(app).chats.get_mut(&chat) else {
+            return;
+        };
+        if background.queue.finish(queued) {
             read_queue(app, chat);
         }
     });
@@ -178,7 +208,7 @@ fn read_status(app: &mut AppState, chat: ChatId) {
     let Some(session) = known(app, chat).and_then(|chat| chat.session) else {
         return;
     };
-    if !state(app).entry(chat).or_default().status.begin() {
+    if !state(app).chats.entry(chat).or_default().status.begin() {
         return;
     }
     let request = ArchcarRequest::GetSessionStatus {
@@ -193,7 +223,9 @@ fn read_status(app: &mut AppState, chat: ChatId) {
                 ..
             } => (status, runtime_state, ready))
         });
-        let background = state(app).entry(chat).or_default();
+        let Some(background) = state(app).chats.get_mut(&chat) else {
+            return;
+        };
         // Only the session that was asked about: another may have been
         // announced meanwhile.
         let asked = background.session.filter(|known| known.id == session.id);
@@ -222,4 +254,21 @@ fn read_status(app: &mut AppState, chat: ChatId) {
             read_status(app, chat);
         }
     });
+}
+
+/// Test-only: how many announced sessions are indexed by id.
+#[cfg(test)]
+pub fn session_index_len(app: &AppState) -> usize {
+    app.screens.workspace.chat_tabs.background.by_session.len()
+}
+
+/// Remove `chat`'s record entirely: once the chat itself is gone there is
+/// nothing left here worth keeping, and nothing will read it again under
+/// this id.
+pub fn forget(app: &mut AppState, chat: ChatId) {
+    if let Some(background) = state(app).chats.remove(&chat)
+        && let Some(session) = background.session
+    {
+        state(app).by_session.remove(&session.id);
+    }
 }
