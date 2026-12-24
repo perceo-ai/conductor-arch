@@ -48,6 +48,11 @@ public final class ChatStore {
     public private(set) var isDisconnected = false
     public private(set) var composerError: String?
     public private(set) var isSending = false
+    /// What each chat's tab should say; see `mark(for:)`.
+    public private(set) var tabMarks = ChatTabMarks()
+    /// The session behind each chat, learned from events and the session's
+    /// cache, for asking how a chat that is not on show is doing.
+    @ObservationIgnored private var threadSessions: [Int64: Int64] = [:]
 
     private let session: DaemonSession
     public let workspace: String
@@ -76,6 +81,90 @@ public final class ChatStore {
 
     public func refreshThreads() async {
         await clearStale(afterRefetchSucceeded: await fetchThreads(), clearing: .threads)
+        await seedTabMarks()
+    }
+
+    // --- Tab marks ---------------------------------------------------------
+
+    /// The mark for a chat's tab, by the desktop's rule. The chat on show
+    /// reads its own live status; the others are read when something
+    /// happens to them.
+    public func mark(for thread: ChatThread) -> ChatTabMark {
+        guard thread.id == selectedThreadID else {
+            return tabMarks.mark(for: thread.id, showing: false)
+        }
+        return isTurnRunning && !isBlocked ? .working : .none
+    }
+
+    /// A first reading for every chat that has none, and who is waiting on
+    /// an answer. Chats that have gone are dropped.
+    private func seedTabMarks() async {
+        let open = Set(threads.map(\.id))
+        for known in threadSessions.keys where !open.contains(known) {
+            threadSessions[known] = nil
+            tabMarks.forget(thread: known)
+        }
+        for thread in threads where thread.sessionKind != .shell && !tabMarks.hasReading(for: thread.id) {
+            if threadSessions[thread.id] == nil {
+                threadSessions[thread.id] = await session.cachedSessionID(forThread: thread.id)
+            }
+            await probe(thread: thread.id)
+        }
+        // Not through `request`: a failure here is not the composer's error.
+        if case .providerInteractions(let pending)? = try? await session.request(
+            ListProviderInteractionsRequest(pendingOnly: true)) {
+            let waiting = Set(pending.filter(\.isPending).map(\.threadID))
+            for thread in open { tabMarks.setNeedsInput(waiting.contains(thread), thread: thread) }
+        }
+    }
+
+    /// Asks the daemon how a chat's agent is doing and records it. A chat
+    /// with no session is idle.
+    private func probe(thread: Int64) async {
+        let showing = thread == selectedThreadID
+        guard let sessionID = threadSessions[thread] else {
+            tabMarks.note(thread: thread, busy: false, showing: showing)
+            return
+        }
+        guard case .sessionStatus(let status)? = try? await session.request(
+            GetSessionStatusRequest(sessionID: sessionID)) else { return }
+        // Blocked on a question is not working, whatever the runtime says.
+        let busy = status.runtimeState.isBusy && status.pendingInteractions == 0
+        tabMarks.note(thread: thread, busy: busy, showing: thread == selectedThreadID)
+    }
+
+    /// What an event says about the tabs, for every chat and not only the
+    /// one on show.
+    private func noteForTabMarks(_ event: ArchcarEvent) async {
+        switch event {
+        case .sessionStarted(let sessionID, let threadID, _, let kind, _):
+            guard kind != .shell, threads.contains(where: { $0.id == threadID }) else { return }
+            threadSessions[threadID] = sessionID
+            await probe(thread: threadID)
+        case .sessionReady(let sessionID, let threadID):
+            guard threads.contains(where: { $0.id == threadID }) else { return }
+            threadSessions[threadID] = sessionID
+            await probe(thread: threadID)
+        case .turnCompleted(let sessionID, let threadID, _, _):
+            guard threads.contains(where: { $0.id == threadID }) else { return }
+            threadSessions[threadID] = sessionID
+            // A turn just ran, whether or not it was seen running.
+            tabMarks.note(thread: threadID, busy: true, showing: threadID == selectedThreadID)
+            await probe(thread: threadID)
+        case .chatQueueUpdated(let threadID), .sessionMessagesUpdated(let threadID):
+            guard threadID != selectedThreadID, threadSessions[threadID] != nil else { return }
+            await probe(thread: threadID)
+        case .sessionExited(let sessionID, _):
+            guard let threadID = threadSessions.first(where: { $0.value == sessionID })?.key else { return }
+            threadSessions[threadID] = nil
+            tabMarks.note(thread: threadID, busy: false, showing: threadID == selectedThreadID)
+        case .providerInteractionRequested(let interaction):
+            tabMarks.setNeedsInput(true, thread: interaction.threadID)
+        case .providerInteractionResolved(let interaction):
+            tabMarks.setNeedsInput(false, thread: interaction.threadID)
+        default:
+            break
+        }
     }
 
     private func fetchThreads() async -> Bool {
@@ -109,6 +198,7 @@ public final class ChatStore {
 
     public func select(threadID: Int64) async {
         selectedThreadID = threadID
+        tabMarks.show(thread: threadID)
         items = []
         queued = []
         pendingInteractions = []
@@ -436,6 +526,7 @@ public final class ChatStore {
                     self.sessionID = nil
                     sessionStatus = nil
                 }
+                await noteForTabMarks(event)
                 guard let kind = Self.refreshKind(for: event, thread: selectedThreadID) else { continue }
                 switch kind {
                 case .threads: await refreshThreads()

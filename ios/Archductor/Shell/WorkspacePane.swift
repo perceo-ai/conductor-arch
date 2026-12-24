@@ -420,7 +420,8 @@ private struct ChatTabStrip: View {
                         ForEach(store.threads) { thread in
                             ChatTab(
                                 title: thread.title.isEmpty ? "New chat" : thread.title,
-                                selected: thread.id == store.selectedThreadID
+                                selected: thread.id == store.selectedThreadID,
+                                mark: store.mark(for: thread)
                             ) {
                                 Task { await store.select(threadID: thread.id) }
                             }
@@ -446,14 +447,30 @@ private struct ChatTab: View {
     @Environment(\.palette) private var palette
     let title: String
     let selected: Bool
+    let mark: ChatTabMark
     let action: () -> Void
+
+    /// The desktop's dots: a question in the warning colour, unseen work
+    /// faint. Working is said, not drawn.
+    private var dot: Color? {
+        switch mark {
+        case .needsInput: palette.warning
+        case .finished: palette.textQuiet
+        case .none, .working: nil
+        }
+    }
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .font(selected ? Typeface.secondaryStrong : Typeface.secondary)
-                .foregroundStyle(selected ? palette.textStrong : palette.textMuted)
-                .lineLimit(1)
+            HStack(spacing: ShellMetrics.tight) {
+                if let dot {
+                    Circle().fill(dot).frame(width: ShellMetrics.dot, height: ShellMetrics.dot)
+                }
+                Text(title)
+                    .font(selected ? Typeface.secondaryStrong : Typeface.secondary)
+                    .foregroundStyle(selected ? palette.textStrong : palette.textMuted)
+                    .lineLimit(1)
+            }
                 .padding(.horizontal, ShellMetrics.gap)
                 .frame(maxWidth: ShellMetrics.tabMax)
                 .frame(height: ShellMetrics.tabBar)
@@ -466,6 +483,7 @@ private struct ChatTab: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+        .accessibilityValue(mark.label ?? "")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
