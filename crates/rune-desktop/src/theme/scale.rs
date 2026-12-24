@@ -34,6 +34,9 @@ pub mod sidebar {
     pub const REPOSITORY_ABOVE: f32 = space::XS;
     /// Between a repository's heading and its rows, and between the rows.
     pub const REPOSITORY_BELOW: f32 = space::HAIR;
+    /// Under a repository's last row, so the next repository stands apart
+    /// from it. A folded repository has no rows and takes none.
+    pub const REPOSITORY_AFTER: f32 = space::XS;
 }
 
 /// Corner radii, assigned by element size so curvature looks constant.
