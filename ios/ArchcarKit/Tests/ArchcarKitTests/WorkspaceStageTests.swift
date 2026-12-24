@@ -67,3 +67,24 @@ private func workspace(
         #expect(!stage.emptyText.isEmpty)
     }
 }
+
+@Test func searchListsPagesThenWorkspacesAndSkipsArchivedOnes() throws {
+    let list = [
+        try workspace(id: 1),
+        try workspace(id: 2, status: "archived"),
+    ]
+    let everything = QuickSearch.entries(matching: "", workspaces: list, archductors: [])
+    #expect(everything.map(\.title) == ["Dashboard", "Attention", "History", "Settings", "W1"])
+    #expect(everything.last?.hint == "r")
+    #expect(everything.first?.hint == "Go")
+
+    let pages = QuickSearch.entries(matching: " hist ", workspaces: list, archductors: [])
+    #expect(pages.map(\.target) == [.page(.history)])
+
+    // By repository name too, as the palette's hint is searchable there.
+    let byRepository = QuickSearch.entries(matching: "r", workspaces: list, archductors: [])
+    #expect(byRepository.contains { $0.target == .workspace(id: 1) })
+    #expect(!byRepository.contains { $0.target == .workspace(id: 2) })
+
+    #expect(QuickSearch.entries(matching: "zzz", workspaces: list, archductors: []).isEmpty)
+}

@@ -1,9 +1,9 @@
 # Progress
 
-## iOS Dashboard And History (2026-12-23)
+## iOS Dashboard, History And Search (2026-12-23)
 
 - Sixth step of the iOS redesign. The sidebar has the desktop's pages in its
-  order: Dashboard, Attention, History.
+  order: Dashboard, Attention, History, Search.
 - Dashboard: every workspace in a column for what it is waiting on (Needs
   you, Ready, Running, Review, Archived), by the desktop's stage rule. A
   card shows the git state glyph, the title, the line diff or the state in
@@ -11,6 +11,10 @@
 - History: every workspace, archived ones included, most urgent stage
   first and then newest; All / Active / Archived; Restore on an archived
   row. This is the first place the phone shows archived workspaces.
+- Search, in the sidebar after History: one field over pages, workspaces
+  and Archductors, matched on the phone, each row with the desktop's hint
+  ("Go", the repository, "Archductor"). The desktop's palette also runs
+  commands and finds files; the phone's does not yet.
 - Not done: the Dashboard's repository tabs, background tasks strip and
   "New workspace" button; a card's or row's "more" menu; the desktop's
   "Just now" and dated ages (the phone keeps its own relative times). CLI

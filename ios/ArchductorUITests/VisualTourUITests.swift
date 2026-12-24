@@ -80,6 +80,21 @@ final class VisualTourUITests: XCTestCase {
         XCTAssertTrue(app.buttons["history-\(workspace)"].waitForExistence(timeout: 10))
         capture(app, "05-history")
 
+        // Search finds a workspace by part of its name and opens it.
+        app.buttons["Search"].firstMatch.tap()
+        let search = app.textFields["search-field"]
+        app.enter(String(workspace.prefix(4)), into: search)
+        capture(app, "05-search")
+        // The first result, not the first match on screen: the page behind
+        // the sheet lists the same workspace.
+        let found = app.buttons.matching(identifier: "search-result").firstMatch
+        XCTAssertTrue(found.waitForExistence(timeout: 5), "search did not find the workspace")
+        found.tap()
+        XCTAssertTrue(
+            app.buttons["Expand side panel"].waitForExistence(timeout: 10),
+            "search did not open the workspace")
+        app.buttons["Attention"].firstMatch.tap()
+
         app.buttons["Hide sidebar"].tap()
         capture(app, "06-sidebar-hidden")
         app.buttons["Show sidebar"].tap()

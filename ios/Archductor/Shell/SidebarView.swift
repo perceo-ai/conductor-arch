@@ -10,6 +10,7 @@ struct SidebarView: View {
     @Environment(\.palette) private var palette
 
     @State private var pairing = false
+    @State private var searching = false
     @State private var addingRepository = false
     @State private var creatingIn: RepositorySummary?
     @State private var creatingArchductor = false
@@ -37,6 +38,9 @@ struct SidebarView: View {
                     SidebarNavRow(title: "History", icon: .history, selected: shell.route == .history) {
                         shell.route = .history
                     }
+                    SidebarNavRow(title: "Search", icon: .search, selected: false) {
+                        searching = true
+                    }
                     SidebarFilterField(text: $shell.filter)
                     if let store = model.workspaces {
                         if store.isStale {
@@ -63,6 +67,7 @@ struct SidebarView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sidebar")
         .sheet(isPresented: $pairing) { PairDaemonView() }
+        .sheet(isPresented: $searching) { SearchSheet() }
         .sheet(isPresented: $addingRepository) { AddRepositorySheet() }
         .sheet(item: $creatingIn) { NewWorkspaceSheet(repository: $0) }
         .sheet(isPresented: $creatingArchductor) {
