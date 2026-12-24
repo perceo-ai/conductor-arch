@@ -147,7 +147,10 @@ pub fn group(ui: &Ui, name: &str, level: Level, heading: El, rows: Vec<El>) -> E
         Level::Section => (sidebar::SECTION_ABOVE, sidebar::SECTION_BELOW),
         Level::Repository => (sidebar::REPOSITORY_ABOVE, sidebar::REPOSITORY_BELOW),
     };
-    col()
+    // Room under the last row of a repository, before the next one.
+    let after =
+        (level == Level::Repository && !rows.is_empty()).then_some(sidebar::REPOSITORY_AFTER);
+    let group = col()
         .role("group")
         .label(name.to_owned())
         .w_full()
@@ -155,7 +158,11 @@ pub fn group(ui: &Ui, name: &str, level: Level, heading: El, rows: Vec<El>) -> E
         .gap(below)
         .motion(ui.kit.motion.disclosure)
         .child(heading.sticky_top(0.0))
-        .children(rows)
+        .children(rows);
+    match after {
+        Some(after) => group.pb(after),
+        None => group,
+    }
 }
 
 /// A section heading whose rows are groups of their own, such as
