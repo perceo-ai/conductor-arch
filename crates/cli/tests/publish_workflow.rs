@@ -182,6 +182,20 @@ fn publish_build_uses_ci_verified_release_packaging() {
             && publish.contains("pacman -U --noconfirm /pkg/archductor-*.pkg.tar.*"),
         "publish should build and install the AUR package before publishing"
     );
+    // v1.0.0's AUR publish failed because the PKGBUILD still built the
+    // Electron app from a folder that had moved to archive/.
+    assert!(
+        aur.contains("cargo build --release --locked --bin archductor-rune")
+            && aur.contains("\"$pkgdir/opt/$pkgname/bin/archductor-desktop\"")
+            && aur.contains("share/archductor-desktop/bin/archcar")
+            && !aur.contains("pnpm")
+            && !aur.contains("desktop/release"),
+        "the AUR package should build and install the Rune desktop app, not the Electron one"
+    );
+    assert!(
+        publish.contains("archductor-desktop --version"),
+        "the AUR validation should start the installed desktop app"
+    );
     assert!(
         publish.contains("Validate Homebrew formula")
             && publish.contains("brew audit --strict --online --formula")

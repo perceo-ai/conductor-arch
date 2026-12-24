@@ -89,11 +89,16 @@ example:
 
 ### AUR (Arch Linux)
 
-The AUR package builds the Rust sidecars **and** the Electron desktop GUI, so it
+The AUR package builds the Rust sidecars **and** the desktop app, so it
 installs the full product: the `archductor` CLI, the `archcar` daemon, and the
-`archductor-desktop` GUI (with a `.desktop` launcher entry and icon). Building
-therefore needs `nodejs` + `pnpm` in addition to the Rust toolchain (declared in
-`makedepends`).
+`archductor-desktop` GUI (with a `.desktop` launcher entry and icon). The
+desktop app is the Rune app in `crates/rune-desktop`, a Cargo workspace of its
+own, so the build is two `cargo build` runs and needs only the Rust toolchain;
+cargo fetches the Rune crates from their git repository during the build.
+
+Arch builds with its own `rust` package, which does not read the repository's
+`rust-toolchain.toml` pins. It has to be at least the version
+`crates/rune-desktop/rust-toolchain.toml` names.
 
 ```bash
 scripts/update-aur-checksum.sh 0.1.0 <64-character-sha256>
@@ -105,7 +110,9 @@ Layout after install:
 
 - `/usr/bin/archductor` — CLI
 - `/usr/bin/archcar` — daemon
-- `/usr/bin/archductor-desktop` → `/opt/archductor/archductor-desktop` — GUI
+- `/usr/bin/archductor-desktop` → `/opt/archductor/bin/archductor-desktop` — GUI
+- `/opt/archductor/share/archductor-desktop/bin/{archcar,archductor}` — links to
+  the two programs above, where the app looks for its sidecars
 - `/usr/share/applications/archductor.desktop`, icon under `hicolor/256x256`
 
 ### Nix
