@@ -3,7 +3,7 @@
 //! with its element tree checked.
 
 use super::super::model::drop::Rect;
-use super::super::model::{PanelId, presets};
+use super::super::model::{PanelId, limits, presets};
 use super::super::tests::{Presets, open_with, send};
 use super::super::{Msg, active};
 use crate::screens::workspace;
@@ -44,7 +44,11 @@ fn the_pull_request_bar_is_one_row_tall_whatever_the_ratio_says() {
     let harness = open(true);
     let tree = harness.tree();
     let bar = tree.find("leaf-code-2").expect("the pull request bar's group");
-    assert!((bar.bounds[3] - 40.0).abs() < 1.0, "{:?}", bar.bounds);
+    assert!(
+        (bar.bounds[3] - limits::STRIP_HEIGHT).abs() < 1.0,
+        "{:?}",
+        bar.bounds
+    );
     let panel = tree.find("panel-pr").expect("its body");
     assert_eq!(panel.role, "region", "no tab bar, so it names itself");
     assert!(tree.find("tab-pr").is_none());

@@ -342,6 +342,19 @@ fn every_state_draws_its_action_in_both_themes() {
         let tabs = tree.find("tabs-code-3").expect("the tab bar under it").bounds;
         assert!((strip[1] - band[1]).abs() < 0.5 && (strip[3] - band[3]).abs() < 0.5, "{name}: {strip:?} in {band:?}");
         assert!((strip[3] - limits::STRIP_HEIGHT).abs() < 0.5, "{name}: {strip:?}");
+        // It is the chat tab bar's twin across the pane: the two start on
+        // one line and their bottom rules are one line too.
+        let chat_tabs = dark
+            .keys()
+            .into_iter()
+            .find(|key| key.starts_with("chat-strip-"))
+            .and_then(|key| dark.rect(&key))
+            .expect("the chat tab bar");
+        assert!((chat_tabs[1] - strip[1]).abs() < 0.5, "{name}: {chat_tabs:?} {strip:?}");
+        assert!(
+            (chat_tabs[1] + chat_tabs[3] - (strip[1] + strip[3] + size::BORDER)).abs() < 0.5,
+            "{name}: the chat tab bar {chat_tabs:?} and the strip {strip:?} end on one line"
+        );
         assert!(
             (tabs[1] - (strip[1] + strip[3] + size::BORDER)).abs() < 0.5,
             "{name}: only a hairline between the strip and the tabs: {strip:?} {tabs:?}"

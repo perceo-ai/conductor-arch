@@ -1,6 +1,8 @@
 //! Every size limit and threshold of the workbench layout, in one place.
 //! Electron spread these across TypeScript and CSS.
 
+use crate::theme::size;
+
 /// A split never gives a side less than this share, or more than the rest.
 pub const MIN_RATIO: f64 = 0.1;
 /// The share a new split gives each side, and what a double press on a
@@ -21,8 +23,10 @@ pub const TERMINAL_MIN: f32 = 160.0;
 /// Every other panel.
 pub const PANEL_MIN_WIDTH: f32 = 220.0;
 pub const PANEL_MIN_HEIGHT: f32 = 80.0;
-/// The pull request bar is one row of chrome, exactly this tall.
-pub const STRIP_HEIGHT: f32 = 40.0;
+/// The pull request bar is one row of chrome, exactly this tall: with the
+/// rule under it, as tall as the chat tab bar it stands beside, so the two
+/// read as one band across the pane.
+pub const STRIP_HEIGHT: f32 = size::CHAT_TAB_BAR - size::BORDER;
 
 /// What a collapsed subtree keeps: its header when stacked in a column, a
 /// rail when side by side in a row.
