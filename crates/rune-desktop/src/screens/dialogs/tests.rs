@@ -367,7 +367,8 @@ fn first_message_agent(harness: &mut Harness) -> Option<(String, Option<String>)
 fn a_prompt_runs_on_the_model_picked_in_the_dialog() {
     use crate::domain::models;
     let mut harness = start(true, new_workspace());
-    assert!(harness.has("new-workspace-model-trigger"));
+    assert!(harness.has("new-workspace-agent-trigger"));
+    assert!(!harness.has("new-workspace-model-trigger"), "one select, not two");
     // Untouched, the dialog shows and sends the agent's default.
     let shown = first_message_agent(&mut harness);
     let default = models::default_model("claude").map(|model| model.id.clone());
@@ -377,8 +378,11 @@ fn a_prompt_runs_on_the_model_picked_in_the_dialog() {
         .map(|model| model.id.clone())
         .find(|id| Some(id) != default.as_ref())
         .expect("claude offers more than one model");
-    let picked = other.clone();
-    harness.change(move |app| new_workspace::update(app, new_workspace::Msg::Model(picked)));
+    harness.click("new-workspace-agent-trigger");
+    harness.click(&format!(
+        "new-workspace-agent-option-{}",
+        crate::ui::agent_model_choice_id("claude", Some(&other))
+    ));
     answer(&harness, is_create, created);
     harness.daemon.respond(|request| match request {
         ArchcarRequest::CreateChatThread { provider, .. } => {
@@ -412,20 +416,28 @@ fn a_prompt_runs_on_the_model_picked_in_the_dialog() {
     assert_eq!(options.and_then(|options| options.model), Some(other));
 }
 
-/// A model belongs to one agent: picking another agent drops the pick and
-/// offers that agent's own models.
+/// One list holds every agent's models: picking a model of another agent
+/// changes the agent with it.
 #[test]
-fn changing_the_agent_drops_the_picked_model() {
+fn picking_another_agents_model_changes_the_agent_too() {
     use crate::domain::models;
     let mut harness = start(true, new_workspace());
-    let claude = models::models("claude")[0].id.clone();
-    harness.change(move |app| new_workspace::update(app, new_workspace::Msg::Model(claude)));
-    harness.change(|app| {
-        new_workspace::update(app, new_workspace::Msg::Agent("codex".to_owned()));
+    let codex = models::models("codex")
+        .last()
+        .map(|model| model.id.clone())
+        .expect("codex offers models");
+    let picked = codex.clone();
+    harness.change(move |app| {
+        let pick = new_workspace::Msg::Pick {
+            agent: "codex".to_owned(),
+            model: Some(picked),
+        };
+        new_workspace::update(app, pick);
     });
-    let shown = first_message_agent(&mut harness);
-    let default = models::default_model("codex").map(|model| model.id.clone());
-    assert_eq!(shown, Some(("codex".to_owned(), default)));
+    assert_eq!(
+        first_message_agent(&mut harness),
+        Some(("codex".to_owned(), Some(codex)))
+    );
 }
 
 #[test]

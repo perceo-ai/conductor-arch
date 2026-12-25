@@ -23,7 +23,6 @@ use crate::update::save_prefs;
 pub use view::view;
 
 pub const AGENT_ROW: &str = "default-agent";
-pub const MODEL_ROW: &str = "default-model";
 pub const TURN_SOUND_ROW: &str = "turn-sound";
 pub const QUIET_ROW: &str = "quiet-on-screen";
 
@@ -56,8 +55,11 @@ impl Default for State {
 #[derive(Debug, Clone)]
 pub enum Msg {
     Reload,
-    PickAgent(String),
-    PickModel(String),
+    /// An agent and one of its models, picked together.
+    Pick {
+        agent: String,
+        model: String,
+    },
     FlipTurnSound,
     FlipQuiet,
 }
@@ -67,7 +69,6 @@ pub fn entries() -> Vec<Entry> {
     let row = |id, title, detail| Entry::row(Section::General, id, title, detail);
     let mut entries = vec![
         row(AGENT_ROW, copy::AGENT, copy::AGENT_DETAIL),
-        row(MODEL_ROW, copy::MODEL, copy::MODEL_DETAIL),
         row(TURN_SOUND_ROW, copy::TURN_SOUND, copy::TURN_SOUND_DETAIL),
         row(QUIET_ROW, copy::QUIET, copy::QUIET_DETAIL),
     ];
@@ -115,20 +116,9 @@ pub fn load(app: &mut AppState) {
 pub fn update(app: &mut AppState, msg: Msg) {
     match msg {
         Msg::Reload => load(app),
-        Msg::PickAgent(agent) => {
-            if let Some(model) = models::default_model(&agent) {
-                app.prefs.chat.default_model = Some(ModelChoice {
-                    agent,
-                    model: model.id.clone(),
-                });
-                save_prefs(app);
-            }
-        }
-        Msg::PickModel(model) => {
-            if let Some(choice) = &mut app.prefs.chat.default_model {
-                choice.model = model;
-                save_prefs(app);
-            }
+        Msg::Pick { agent, model } => {
+            app.prefs.chat.default_model = Some(ModelChoice { agent, model });
+            save_prefs(app);
         }
         Msg::FlipTurnSound => {
             app.prefs.sounds.turn_finished = !app.prefs.sounds.turn_finished;

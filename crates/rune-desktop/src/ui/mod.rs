@@ -4,6 +4,7 @@
 //! Views receive a [`Ui`] and pass it down. It carries the resolved theme, the
 //! rune-kit `Kit` drawn in that theme, and the overlay layer.
 
+mod agent_model;
 pub mod ansi;
 mod async_action;
 pub mod dialog;
@@ -35,6 +36,7 @@ use rune_kit::{IconButton, IconButtonVariant, Kit};
 
 use crate::theme::{Theme, typography};
 
+pub use agent_model::{AgentModelSelect, choice_id as agent_model_choice_id};
 pub use async_action::{AsyncAction, AsyncRow};
 pub use diff_stat::diff_stat;
 pub use empty_state::{EmptyState, empty_state};

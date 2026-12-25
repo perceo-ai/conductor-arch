@@ -10,10 +10,11 @@ use crate::screens::dialogs::form::{self, TextField};
 use crate::screens::dialogs::picker::{self, Choice, Fetch, Picker, Words};
 use crate::domain::models;
 use crate::state::AppState;
+use crate::strings::composer as composer_copy;
 use crate::strings::dialogs::{self as shared, new_workspace as copy};
 use crate::theme::{radius, size, space, typography};
 use crate::ui::dialog::{Dialog, DialogWidth};
-use crate::ui::{self, Select, SelectLook, Ui, label};
+use crate::ui::{self, AgentModelSelect, Select, SelectLook, Ui, label};
 
 fn send(msg: fn() -> Msg) -> impl Fn(&mut AppState) + 'static {
     move |app| update(app, msg())
@@ -182,7 +183,6 @@ fn prompt(app: &AppState, form: &Form, ui: &mut Ui) -> Vec<El> {
     );
     let agents = &app.screens.dialogs.agents;
     let picked = first_message_agent(app, form);
-    let current = picked.as_ref().map(|(key, _)| key.as_str());
     let agent = match &agents.fetch {
         Fetch::Loading | Fetch::Idle => form::note(ui, "new-workspace-agents", shared::LOADING_AGENTS),
         Fetch::Failed(reason) => form::note(ui, "new-workspace-agents", reason),
@@ -190,51 +190,30 @@ fn prompt(app: &AppState, form: &Form, ui: &mut Ui) -> Vec<El> {
             form::note(ui, "new-workspace-agents", shared::NO_AGENTS)
         }
         Fetch::Ready(_) => {
-            let select = Select::new("new-workspace-agent", shared::AGENT)
-                .choices(agents.managed().map(|agent| (agent.key.as_str(), agent.name.as_str())))
-                .current(current)
-                .build(app, ui, |app, id| update(app, Msg::Agent(id.to_owned())));
+            // One list, as Electron's "Agent and model" select was: picking
+            // a model picks its agent.
+            let select = AgentModelSelect::new("new-workspace-agent")
+                .agents(agents.managed().map(|agent| (agent.key.as_str(), agent.name.as_str())));
+            let select = match &picked {
+                Some((agent, model)) => select.current(agent, model.as_deref()),
+                None => select,
+            };
+            let select = select.build(app, ui, |app, agent, model| {
+                update(
+                    app,
+                    Msg::Pick {
+                        agent: agent.to_owned(),
+                        model: model.map(str::to_owned),
+                    },
+                );
+            });
             rune_kit::Field::new()
-                .label(shared::AGENT)
+                .label(composer_copy::AGENT_AND_MODEL)
                 .control(select)
                 .build(&ui.kit)
         }
     };
-    let mut fields = vec![task, agent];
-    if let Some(model) = model(app, picked.as_ref(), ui) {
-        fields.push(model);
-    }
-    fields
-}
-
-/// The exact model the first message runs on: every model the picked agent
-/// offers. Left out for an agent with no model choice.
-fn model(app: &AppState, picked: Option<&(String, Option<String>)>, ui: &mut Ui) -> Option<El> {
-    let (agent, current) = picked?;
-    let offered = models::models(agent);
-    if offered.is_empty() {
-        return None;
-    }
-    // A remembered model newer than this build is still what will be sent,
-    // so it is listed too rather than shown as nothing.
-    let unlisted = current
-        .as_deref()
-        .filter(|model| !offered.iter().any(|known| known.id == *model))
-        .map(|model| (model.to_owned(), models::label(agent, model)));
-    let choices = offered
-        .iter()
-        .map(|model| (model.id.as_str(), model.label.as_str()))
-        .chain(unlisted.iter().map(|(id, name)| (id.as_str(), name.as_str())));
-    let select = Select::new("new-workspace-model", shared::MODEL)
-        .choices(choices)
-        .current(current.as_deref())
-        .build(app, ui, |app, id| update(app, Msg::Model(id.to_owned())));
-    Some(
-        rune_kit::Field::new()
-            .label(shared::MODEL)
-            .control(select)
-            .build(&ui.kit),
-    )
+    vec![task, agent]
 }
 
 fn branch(app: &AppState, form: &Form, ui: &mut Ui) -> Vec<El> {

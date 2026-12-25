@@ -87,8 +87,11 @@ impl Form {
 
 pub enum Msg {
     Show(Source),
-    Agent(String),
-    Model(String),
+    /// An agent and one of its models, picked together.
+    Pick {
+        agent: String,
+        model: Option<String>,
+    },
     Base(String),
     Branches(Serial, Result<Vec<String>, DaemonError>),
     Work(Serial, Result<Vec<WorkItem>, String>),
@@ -168,18 +171,10 @@ pub fn update(app: &mut AppState, msg: Msg) {
                 list_work(app, serial);
             }
         }
-        Msg::Agent(agent) => {
+        Msg::Pick { agent, model } => {
             if let Some(form) = form_mut(app) {
-                // A model belongs to one agent, so the pick does not carry.
-                if form.agent.as_deref() != Some(agent.as_str()) {
-                    form.model = None;
-                }
                 form.agent = Some(agent);
-            }
-        }
-        Msg::Model(model) => {
-            if let Some(form) = form_mut(app) {
-                form.model = Some(model);
+                form.model = model;
             }
         }
         Msg::Base(branch) => {

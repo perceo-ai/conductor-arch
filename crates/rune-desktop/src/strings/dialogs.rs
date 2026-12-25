@@ -9,7 +9,6 @@ pub const WORKING: &str = "Working…";
 pub const BROWSE: &str = "Browse…";
 pub const RELOAD: &str = "Reload";
 pub const AGENT: &str = "Agent";
-pub const MODEL: &str = "Model";
 pub const NO_AGENTS: &str = "No agents are set up on this machine yet";
 pub const LOADING_AGENTS: &str = "Loading agents…";
 pub const PROBLEM: &str = "That did not work";

@@ -61,28 +61,36 @@ fn a_machine_with_no_agent_to_launch_says_so_and_offers_no_choice() {
     let harness = general(daemon);
     assert!(says(&harness, copy::NO_AGENTS), "{:?}", harness.texts());
     assert!(!harness.has("default-agent-trigger"));
-    assert!(!harness.has("default-model-trigger"));
     assert!(harness.state().prefs.chat.default_model.is_none());
 }
 
+/// Electron's "Agent and model" select: one list of every model, under
+/// its agent's name. Picking a model picks its agent with it.
 #[test]
-fn choosing_a_model_keeps_the_agent_and_changes_only_the_model() {
+fn one_list_picks_the_agent_and_the_model_together() {
+    use crate::ui::agent_model_choice_id as choice_id;
     let mut harness = general(daemon(&Files::default()));
-    assert!(!harness.has("default-model-trigger"), "no model before an agent");
-    harness.click("default-agent-trigger");
-    harness.click("default-agent-option-codex");
-    let first = models::default_model("codex").expect("codex has a default");
-    assert_eq!(
-        harness.state().prefs.chat.default_model.as_ref().map(|choice| choice.model.as_str()),
-        Some(first.id.as_str()),
-        "the agent's own default to start with"
-    );
-    let other = models::models("codex")
+    assert!(!harness.has("default-model-trigger"), "there is no second select");
+    let first = models::default_model("claude").expect("claude has a default");
+    let other = models::models("claude")
         .iter()
         .find(|model| model.id != first.id)
-        .expect("codex has a second model");
-    harness.click("default-model-trigger");
-    harness.click(&format!("default-model-option-{}", other.id));
+        .expect("claude has a second model");
+    harness.click("default-agent-trigger");
+    // Every agent's models are in the one list, each under its agent.
+    for agent in ["claude", "codex"] {
+        for model in models::models(agent) {
+            let key = format!("default-agent-option-{}", choice_id(agent, Some(&model.id)));
+            assert!(harness.has(&key), "{key} missing from {:?}", harness.keys());
+        }
+    }
+    harness.snapshot("settings-general-agent-and-model-dark");
+    // The model an agent starts on by itself is marked, and each agent's
+    // models sit under its name.
+    assert!(harness.has_text(&crate::strings::composer::default_model(&first.label)));
+    assert!(harness.has_text("Codex"), "{:?}", harness.texts());
+    harness.assert_accessible();
+    harness.click(&format!("default-agent-option-{}", choice_id("claude", Some(&other.id))));
     let choice = harness
         .state()
         .prefs
@@ -90,6 +98,6 @@ fn choosing_a_model_keeps_the_agent_and_changes_only_the_model() {
         .default_model
         .clone()
         .expect("a default is remembered");
-    assert_eq!(choice.agent, "codex");
+    assert_eq!(choice.agent, "claude");
     assert_eq!(choice.model, other.id);
 }

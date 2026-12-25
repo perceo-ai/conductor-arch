@@ -24,8 +24,9 @@ pub enum SelectLook {
 pub struct Select {
     key: String,
     label: String,
-    choices: Vec<(String, String)>,
+    choices: Vec<SelectOption>,
     current: Option<String>,
+    current_label: Option<String>,
     placeholder: Option<String>,
     look: SelectLook,
 }
@@ -39,6 +40,7 @@ impl Select {
             label: label.to_owned(),
             choices: Vec::new(),
             current: None,
+            current_label: None,
             placeholder: None,
             look: SelectLook::Field,
         }
@@ -48,7 +50,15 @@ impl Select {
     /// element, `<key>-option-<id>`; `label` is what people read.
     #[must_use]
     pub fn choice(mut self, id: &str, label: &str) -> Self {
-        self.choices.push((id.to_owned(), label.to_owned()));
+        self.choices.push(SelectOption::new(id, label));
+        self
+    }
+
+    /// Add a choice under a heading: choices that share `group` are listed
+    /// together beneath it.
+    #[must_use]
+    pub fn grouped_choice(mut self, id: &str, label: &str, group: &str) -> Self {
+        self.choices.push(SelectOption::new(id, label).group(group));
         self
     }
 
@@ -64,6 +74,14 @@ impl Select {
     #[must_use]
     pub fn current(mut self, id: Option<&str>) -> Self {
         self.current = id.map(str::to_owned);
+        self
+    }
+
+    /// What the button says for the current choice, when that is more than
+    /// the choice's own label: a grouped choice read without its heading.
+    #[must_use]
+    pub fn current_label(mut self, text: &str) -> Self {
+        self.current_label = Some(text.to_owned());
         self
     }
 
@@ -89,11 +107,7 @@ impl Select {
         on_choose: impl Fn(&mut AppState, &str) + Clone + 'static,
     ) -> El {
         let owner = self.key.clone();
-        let options = self
-            .choices
-            .into_iter()
-            .map(|(id, label)| SelectOption::new(id, label));
-        let select = rune_kit::Select::options(&self.key, options)
+        let select = rune_kit::Select::options(&self.key, self.choices)
             .label(self.label)
             .current(self.current.as_deref())
             .appearance(match self.look {
@@ -108,6 +122,10 @@ impl Select {
                 overlay::update(app, Msg::Close(owner.clone()));
                 on_choose(app, id);
             });
+        let select = match self.current_label {
+            Some(label) => select.current_label(Some(label)),
+            None => select,
+        };
         let select = match self.placeholder {
             Some(placeholder) => select.placeholder(placeholder),
             None => select,

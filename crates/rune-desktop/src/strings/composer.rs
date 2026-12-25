@@ -20,6 +20,8 @@ pub const FILES_MENU: &str = "Files";
 pub const COMMANDS_MENU: &str = "Commands";
 
 pub const AGENT_AND_MODEL: &str = "Agent and model";
+/// The one choice under an agent that has no choice of model.
+pub const ONLY_MODEL: &str = "Default model";
 pub const EFFORT: &str = "Reasoning effort";
 pub const FAST: &str = "Fast";
 pub const PLAN: &str = "Plan";
@@ -78,6 +80,13 @@ pub const fn effort(effort: Effort) -> &'static str {
 #[must_use]
 pub fn agent_model(agent: &str, model: &str) -> String {
     format!("{agent} · {model}")
+}
+
+/// A model in the agent and model list that its agent starts on when
+/// nobody picks one: `Fable 5.1 · Default`.
+#[must_use]
+pub fn default_model(model: &str) -> String {
+    format!("{model} · Default")
 }
 
 /// The name of one queued message's row.
