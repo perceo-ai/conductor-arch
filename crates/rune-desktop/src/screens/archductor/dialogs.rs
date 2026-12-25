@@ -129,7 +129,7 @@ fn agents(app: &AppState, form: &CreateForm, ui: &Ui) -> El {
     let keys: Vec<String> = list.managed().map(|agent| agent.key.clone()).collect();
     let segments = list
         .managed()
-        .fold(Segments::new("archductor-agent", shared::AGENT), |segments, agent| {
+        .fold(Segments::new("archductor-agent", shared::AGENT).fit(), |segments, agent| {
             segments.option(&agent.name)
         });
     let segments = match keys.iter().position(|key| Some(key) == current.as_ref()) {

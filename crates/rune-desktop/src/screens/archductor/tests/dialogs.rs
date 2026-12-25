@@ -226,3 +226,46 @@ fn the_sidebar_menu_opens_the_same_dialog() {
     assert!(app.has_text(&copy::watch_title("Release watch")));
     assert!(app.has("archductor-pick-list"));
 }
+
+/// Every agent's name reads whole however many agents the machine has: a
+/// segment is as wide as the longest name needs, not a share of a fixed
+/// width that shrinks with each agent added.
+#[test]
+fn agent_names_are_not_squeezed_as_agents_are_added() {
+    use crate::screens::dialogs::Agent;
+    use crate::screens::dialogs::picker::Fetch;
+
+    let (mut app, _served) = creating();
+    let segment = |app: &Harness, index: usize| {
+        app.rect(&format!("archductor-agent-{index}"))
+            .unwrap_or_else(|| panic!("no agent segment {index}"))
+    };
+    // Two agents: "Claude Code" has the room it needs.
+    let [_, _, roomy, _] = segment(&app, 0);
+    app.change(|app| {
+        let agent = |key: &str, name: &str| Agent {
+            key: key.to_owned(),
+            name: name.to_owned(),
+            managed: true,
+            reduced: false,
+        };
+        app.screens.dialogs.agents.fetch = Fetch::Ready(vec![
+            agent("claude", "Claude Code"),
+            agent("codex", "Codex"),
+            agent("gemini", "Gemini"),
+            agent("opencode", "OpenCode"),
+            agent("cursor", "Cursor"),
+        ]);
+    });
+    let [first_x, line, width, _] = segment(&app, 0);
+    assert!((width - roomy).abs() < 0.5, "five agents: {width}, two: {roomy}");
+    let [last_x, last_line, last_width, _] = segment(&app, 4);
+    assert!((last_line - line).abs() < 0.5, "the segments stay on one line");
+    assert!((last_width - width).abs() < 0.5, "{last_width} {width}");
+    // The whole control still fits the dialog's field column.
+    let [name_x, _, name_width, _] = app.rect("archductor-name").expect("the name field");
+    assert!(first_x >= name_x - 0.5);
+    assert!(last_x + last_width <= name_x + name_width + 0.5);
+    assert!(app.snapshot("archductor-create-five-agents-dark").exists());
+    app.assert_accessible();
+}
