@@ -1,13 +1,14 @@
 //! How the new-workspace dialog is drawn.
 
 use rune::{El, TextEdit, col, row};
-use rune_kit::{RadioGroup, RadioItem};
+use rune_kit::headless::{RadioGroup, RadioItem};
 
 use super::source::{self, Readiness, Source, WorkRef};
 use super::{Form, Invalid, KEY, Msg, first_message_agent, form_mut, update};
 use crate::os::github::{WorkItem, WorkKind};
 use crate::screens::dialogs::form::{self, TextField};
 use crate::screens::dialogs::picker::{self, Choice, Fetch, Picker, Words};
+use crate::domain::models;
 use crate::state::AppState;
 use crate::strings::dialogs::{self as shared, new_workspace as copy};
 use crate::theme::{radius, size, space, typography};
@@ -52,15 +53,19 @@ pub fn view(app: &AppState, form: &Form, opener: Option<&str>, ui: &mut Ui) {
         Source::Github => github(app, form, ui),
         Source::Linear => linear(form, ui),
     };
-    let agent_name = first_message_agent(app, form)
-        .and_then(|(key, _)| app.screens.dialogs.agents.named(&key))
-        .map(|agent| agent.name.as_str());
+    let agent_name = first_message_agent(app, form).and_then(|(key, model)| {
+        let agent = app.screens.dialogs.agents.named(&key)?;
+        Some(match model {
+            Some(model) => copy::agent_and_model(&agent.name, &models::label(&key, &model)),
+            None => agent.name.clone(),
+        })
+    });
     let body = col()
         .w_full()
         .gap(space::LG)
         .child(sources(app, form, ui))
         .children(fields)
-        .child(summary(form, agent_name, ui));
+        .child(summary(form, agent_name.as_deref(), ui));
     let body = match form.submit.error() {
         Some(reason) => body.child(form::failure(ui, "new-workspace-failure", reason)),
         None => body,
@@ -90,40 +95,73 @@ pub fn view(app: &AppState, form: &Form, opener: Option<&str>, ui: &mut Ui) {
     .build(app, ui);
 }
 
-/// The four places a workspace can start from: a radio group, each choice
-/// with a pill saying whether it can be used right now.
+/// The four places a workspace can start from, as Electron drew them: a
+/// two-by-two grid of cards, each with a pill saying whether it can be used
+/// right now. Still one radio group, so the arrow keys move between them.
 fn sources(app: &AppState, form: &Form, ui: &Ui) -> El {
     let theme = &ui.theme;
-    Source::ALL
-        .into_iter()
-        .fold(
-            RadioGroup::new()
-                .key("new-workspace-source")
-                .label(copy::SOURCE),
-            |group, source| {
-                let readiness = source::readiness(app, form, source);
-                let words = col()
+    let cards = Source::ALL.into_iter().map(|source| {
+        let readiness = source::readiness(app, form, source);
+        let chosen = form.source == source;
+        let head = row()
+            .w_full()
+            .items_center()
+            .gap(space::MD)
+            .child(
+                label(source.name(), typography::BODY_STRONG, theme.text.heading)
                     .grow(1.0)
                     .shrink()
-                    .gap(space::HAIR)
-                    .child(
-                        row()
-                            .items_center()
-                            .gap(space::MD)
-                            .child(label(source.name(), typography::BODY_STRONG, theme.text.heading))
-                            .child(pill(ui, source, readiness)),
-                    )
-                    .child(label(source.detail(), typography::SMALL, theme.text.label).wrap());
-                group.item(
-                    RadioItem::new(source.name(), form.source == source)
-                        .key(format!("new-workspace-source-{}", source.slug()))
-                        .description(copy::source_description(readiness.words(), source.detail()))
-                        .content(words)
-                        .on_select(move |app: &mut AppState| update(app, Msg::Show(source))),
-                )
-            },
-        )
-        .build(&ui.kit)
+                    .truncate(),
+            )
+            .child(pill(ui, source, readiness));
+        let (fill, edge) = if chosen {
+            (theme.accent.wash_soft, theme.accent.fill)
+        } else {
+            (theme.surface.raised, theme.border.hairline)
+        };
+        let card = col()
+            .w(size::SOURCE_CARD)
+            .min_w(size::SOURCE_CARD)
+            .grow(1.0)
+            .min_h(size::SOURCE_CARD_MIN_HEIGHT)
+            .padding(space::LG)
+            .radius(radius::MD)
+            .fill(fill.into())
+            .border(size::BORDER, edge.into())
+            .focus_ring(size::FOCUS_RING, size::BORDER, theme.accent.fill.into())
+            // The radio is named and described in words of its own, so what
+            // is drawn is not read a second time.
+            .child(
+                col()
+                    .w_full()
+                    .gap(space::XS)
+                    .a11y_hidden()
+                    .child(head)
+                    .child(label(source.detail(), typography::SMALL, theme.text.label).wrap()),
+            )
+            .key(format!("new-workspace-source-{}", source.slug()));
+        let card = if chosen {
+            card
+        } else {
+            card.hover_fill(theme.overlay.hover.into())
+        };
+        RadioItem::new(source.slug(), source.name())
+            .checked(chosen)
+            .description(copy::source_description(readiness.words(), source.detail()))
+            .visual(card)
+            .on_select(move |app: &mut AppState| update(app, Msg::Show(source)))
+    });
+    let group = RadioGroup::new("new-workspace-source")
+        .label(copy::SOURCE)
+        .container(col().w_full())
+        .items_container(row().w_full().gap(space::MD).flex_wrap())
+        .items(cards)
+        .build();
+    col()
+        .w_full()
+        .gap(space::SM)
+        .child(label(copy::SOURCE, typography::SMALL_STRONG, theme.text.label))
+        .child(group)
 }
 
 fn pill(ui: &Ui, source: Source, readiness: Readiness) -> El {
@@ -143,7 +181,8 @@ fn prompt(app: &AppState, form: &Form, ui: &mut Ui) -> Vec<El> {
         task_lens,
     );
     let agents = &app.screens.dialogs.agents;
-    let current = first_message_agent(app, form).map(|(key, _)| key);
+    let picked = first_message_agent(app, form);
+    let current = picked.as_ref().map(|(key, _)| key.as_str());
     let agent = match &agents.fetch {
         Fetch::Loading | Fetch::Idle => form::note(ui, "new-workspace-agents", shared::LOADING_AGENTS),
         Fetch::Failed(reason) => form::note(ui, "new-workspace-agents", reason),
@@ -153,7 +192,7 @@ fn prompt(app: &AppState, form: &Form, ui: &mut Ui) -> Vec<El> {
         Fetch::Ready(_) => {
             let select = Select::new("new-workspace-agent", shared::AGENT)
                 .choices(agents.managed().map(|agent| (agent.key.as_str(), agent.name.as_str())))
-                .current(current.as_deref())
+                .current(current)
                 .build(app, ui, |app, id| update(app, Msg::Agent(id.to_owned())));
             rune_kit::Field::new()
                 .label(shared::AGENT)
@@ -161,7 +200,41 @@ fn prompt(app: &AppState, form: &Form, ui: &mut Ui) -> Vec<El> {
                 .build(&ui.kit)
         }
     };
-    vec![task, agent]
+    let mut fields = vec![task, agent];
+    if let Some(model) = model(app, picked.as_ref(), ui) {
+        fields.push(model);
+    }
+    fields
+}
+
+/// The exact model the first message runs on: every model the picked agent
+/// offers. Left out for an agent with no model choice.
+fn model(app: &AppState, picked: Option<&(String, Option<String>)>, ui: &mut Ui) -> Option<El> {
+    let (agent, current) = picked?;
+    let offered = models::models(agent);
+    if offered.is_empty() {
+        return None;
+    }
+    // A remembered model newer than this build is still what will be sent,
+    // so it is listed too rather than shown as nothing.
+    let unlisted = current
+        .as_deref()
+        .filter(|model| !offered.iter().any(|known| known.id == *model))
+        .map(|model| (model.to_owned(), models::label(agent, model)));
+    let choices = offered
+        .iter()
+        .map(|model| (model.id.as_str(), model.label.as_str()))
+        .chain(unlisted.iter().map(|(id, name)| (id.as_str(), name.as_str())));
+    let select = Select::new("new-workspace-model", shared::MODEL)
+        .choices(choices)
+        .current(current.as_deref())
+        .build(app, ui, |app, id| update(app, Msg::Model(id.to_owned())));
+    Some(
+        rune_kit::Field::new()
+            .label(shared::MODEL)
+            .control(select)
+            .build(&ui.kit),
+    )
 }
 
 fn branch(app: &AppState, form: &Form, ui: &mut Ui) -> Vec<El> {

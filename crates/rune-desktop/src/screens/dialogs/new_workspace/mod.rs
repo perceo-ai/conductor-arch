@@ -14,6 +14,7 @@ use super::form::Submit;
 use super::picker::Fetch;
 use super::{Form as Open, Serial, agents};
 use crate::daemon::DaemonError;
+use crate::domain::models;
 use crate::expect_response;
 use crate::os::github::{self, WorkItem};
 use crate::state::{AppState, Route};
@@ -45,6 +46,9 @@ pub struct Form {
     /// The agent picked for the first message, by its registry key. `None`
     /// until the person picks: the preferred one is used.
     pub agent: Option<String>,
+    /// The model picked for the first message. `None` until the person
+    /// picks: the remembered one, or the agent's default, is used.
+    pub model: Option<String>,
     pub name: TextEdit,
     pub branch: TextEdit,
     pub base: TextEdit,
@@ -66,6 +70,7 @@ impl Form {
             source: Source::default(),
             task: TextEdit::new(""),
             agent: None,
+            model: None,
             name: TextEdit::new(""),
             branch: TextEdit::new(""),
             base: TextEdit::new(""),
@@ -83,6 +88,7 @@ impl Form {
 pub enum Msg {
     Show(Source),
     Agent(String),
+    Model(String),
     Base(String),
     Branches(Serial, Result<Vec<String>, DaemonError>),
     Work(Serial, Result<Vec<WorkItem>, String>),
@@ -124,8 +130,9 @@ pub fn on_open(app: &mut AppState) {
     );
 }
 
-/// The agent the first message goes to, and the model this device's new
-/// chats use when it is that agent's.
+/// The agent the first message goes to, and the model it runs: the one
+/// picked here, else the one this device's new chats use when it is that
+/// agent's, else the agent's default. The dialog shows exactly this pair.
 #[must_use]
 pub fn first_message_agent(app: &AppState, form: &Form) -> Option<(String, Option<String>)> {
     let remembered = app.prefs.chat.default_model.as_ref();
@@ -134,9 +141,16 @@ pub fn first_message_agent(app: &AppState, form: &Form) -> Option<(String, Optio
         Some(picked) => agents.named(picked),
         None => agents.preferred(remembered.map(|choice| choice.agent.as_str())),
     }?;
-    let model = remembered
-        .filter(|choice| choice.agent == agent.key)
-        .map(|choice| choice.model.clone());
+    let model = form
+        .model
+        .as_deref()
+        .or_else(|| {
+            remembered
+                .filter(|choice| choice.agent == agent.key)
+                .map(|choice| choice.model.as_str())
+        })
+        .map(str::to_owned)
+        .or_else(|| models::default_model(&agent.key).map(|model| model.id.clone()));
     Some((agent.key.clone(), model))
 }
 
@@ -156,7 +170,16 @@ pub fn update(app: &mut AppState, msg: Msg) {
         }
         Msg::Agent(agent) => {
             if let Some(form) = form_mut(app) {
+                // A model belongs to one agent, so the pick does not carry.
+                if form.agent.as_deref() != Some(agent.as_str()) {
+                    form.model = None;
+                }
                 form.agent = Some(agent);
+            }
+        }
+        Msg::Model(model) => {
+            if let Some(form) = form_mut(app) {
+                form.model = Some(model);
             }
         }
         Msg::Base(branch) => {

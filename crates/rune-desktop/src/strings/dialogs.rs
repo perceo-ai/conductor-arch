@@ -9,6 +9,7 @@ pub const WORKING: &str = "Working…";
 pub const BROWSE: &str = "Browse…";
 pub const RELOAD: &str = "Reload";
 pub const AGENT: &str = "Agent";
+pub const MODEL: &str = "Model";
 pub const NO_AGENTS: &str = "No agents are set up on this machine yet";
 pub const LOADING_AGENTS: &str = "Loading agents…";
 pub const PROBLEM: &str = "That did not work";
@@ -185,6 +186,13 @@ pub mod new_workspace {
     #[must_use]
     pub fn sent_to(agent: &str) -> String {
         format!("Sent to {agent}")
+    }
+
+    /// Who a first message goes to when the model is known too: "Claude ·
+    /// Opus 5.6".
+    #[must_use]
+    pub fn agent_and_model(agent: &str, model: &str) -> String {
+        format!("{agent} · {model}")
     }
 
     /// An issue's title in the list: "Issue #12 · Fix the retry loop".
