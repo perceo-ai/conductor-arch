@@ -46,11 +46,16 @@ private func functionBody(after signature: String, in source: String) -> String?
 
     // The extraction itself, so nothing below can pass or fail vacuously.
     #expect(compactBody.contains("fontFromScaledPoints"))
-    #expect(fontBody.contains("fontFromScaledPoints"))
 
-    // `compact` scales the desktop's own size and nothing else.
+    // `compact` scales the desktop's own size from `style.compactPoints`,
+    // exactly once, and nothing else.
     #expect(compactBody.contains("compactScaledPoints"))
     #expect(!compactBody.contains("uiSize"))
-    // The regular path still scales the phone's `uiSize`-derived size.
-    #expect(fontBody.contains("scaledPoints(uiSize:"))
+
+    // Every style draws compact now: `font` routes through the single
+    // shared `compact(_:)` path instead of scaling anything itself, so
+    // compact text is never scaled twice.
+    #expect(fontBody.contains("compact(style)"))
+    #expect(!fontBody.contains("fontFromScaledPoints"))
+    #expect(!fontBody.contains("uiSize"))
 }

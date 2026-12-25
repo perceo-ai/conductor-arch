@@ -80,16 +80,13 @@ enum Metrics {
     static let hairline = CGFloat(Theme.Size.border)
 }
 
-/// The desktop's type scale, drawn at the phone's font size.
+/// The desktop's type scale, at the desktop's own size.
 ///
-/// The desktop writes every style at a 13 point base and scales them all by
-/// its "UI font size" setting. The phone is that setting at 15: a 13 point
-/// body is uncomfortable at arm's length. Code keeps the desktop's default.
-/// Sizes then follow Dynamic Type.
+/// The desktop writes every style at a 13 point base. The phone draws them
+/// at that size too, everywhere, as the sidebar does: at a larger size a
+/// phone on its side showed too little of anything. Sizes follow Dynamic
+/// Type, so a reader who wants larger text gets it from the system.
 enum Typeface {
-    /// The desktop's "UI font size" setting, as the phone sets it.
-    private static let uiSize = 15.0
-
     static var display: Font { font(Theme.TypeScale.display) }
     static var title: Font { font(Theme.TypeScale.heading) }
     static var body: Font { font(Theme.TypeScale.body) }
@@ -101,17 +98,15 @@ enum Typeface {
     static var monoSmall: Font { font(Theme.TypeScale.codeSmall) }
     static var code: Font { font(Theme.TypeScale.code) }
 
-    /// A style at the desktop's own size, for the sidebar, which is drawn
-    /// at the desktop's Compact density. Scales `style.compactPoints`
-    /// (13pt for body) -- pinned by `typefaceCompactScalesItsOwnPoints` in
-    /// ArchcarKitTests/TypefaceCompactSourceTests.swift -- never `font(_:)`'s
-    /// `uiSize`-scaled value.
+    /// A style at the desktop's own size. Scales `style.compactPoints`
+    /// (13pt for body); ArchcarKit's tests pin this.
     static func compact(_ style: TextStyleToken) -> Font {
         fontFromScaledPoints(style, scaledPoints: style.compactScaledPoints(scale: dynamicTypeScale))
     }
 
+    /// Every style is drawn compact; this is the name most of the app uses.
     static func font(_ style: TextStyleToken) -> Font {
-        fontFromScaledPoints(style, scaledPoints: style.scaledPoints(uiSize: uiSize, scale: dynamicTypeScale))
+        compact(style)
     }
 
     /// Dynamic Type's scale, from `UIFontMetrics`. ArchcarKit stays

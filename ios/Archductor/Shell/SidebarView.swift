@@ -348,9 +348,9 @@ private struct SidebarWorkspaceEntry: View {
 /// The sidebar's measurements: the desktop's Compact density and its type at
 /// the desktop's own size.
 ///
-/// The rest of the phone is Comfortable, for fingers. The sidebar is not: on
-/// a phone on its side it has about 370 points of height, and at Comfortable
-/// the pages alone filled it, so the first workspace was a scroll away.
+/// On a phone on its side the sidebar has about 370 points of height; at
+/// anything roomier the pages alone filled it. The rest of the app is drawn
+/// at the same density and size.
 enum SidebarMetrics {
     private static let density = Theme.Density.compact
 
