@@ -110,17 +110,6 @@ fn model_select(app: &AppState, ui: &mut Ui, target: &Target) -> El {
     let current = options
         .iter()
         .position(|option| option.agent == target.agent && option.model == target.model);
-    let labels: Vec<(String, String)> = options
-        .iter()
-        .enumerate()
-        .map(|(index, option)| {
-            let label = match &option.model_name {
-                Some(model) => copy::agent_model(&option.agent_name, model),
-                None => option.agent_name.clone(),
-            };
-            (index.to_string(), label)
-        })
-        .collect();
     // A model this build has no name for is still the chat's model.
     let unlisted = target.model.as_deref().map_or_else(
         || target.agent.display_name().to_owned(),
@@ -130,9 +119,23 @@ fn model_select(app: &AppState, ui: &mut Ui, target: &Target) -> El {
         },
     );
     let target = target.clone();
-    ui::Select::new(&keys::control(thread_id, keys::MODEL), copy::AGENT_AND_MODEL)
-        .choices(labels.iter().map(|(id, label)| (id.as_str(), label.as_str())))
+    // Each agent's models sit under its name, as in every other agent and
+    // model list; the button names both.
+    let select = options.iter().enumerate().fold(
+        ui::Select::new(&keys::control(thread_id, keys::MODEL), copy::AGENT_AND_MODEL),
+        |select, (index, option)| {
+            let default = models::default_model(option.agent.as_str()).map(|model| model.id.as_str());
+            let label = match (&option.model_name, &option.model) {
+                (Some(name), Some(id)) if default == Some(id.as_str()) => copy::default_model(name),
+                (Some(name), _) => name.clone(),
+                (None, _) => copy::ONLY_MODEL.to_owned(),
+            };
+            select.grouped_choice(&index.to_string(), &label, &option.agent_name)
+        },
+    );
+    select
         .current(current.map(|index| index.to_string()).as_deref())
+        .current_label(&unlisted)
         .placeholder(&unlisted)
         .look(SelectLook::Compact)
         .build(app, ui, move |app, id| {

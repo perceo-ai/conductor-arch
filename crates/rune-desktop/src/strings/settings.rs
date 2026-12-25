@@ -55,12 +55,9 @@ pub const RETRY: &str = "Try again";
 /// The General section.
 pub mod general {
     pub const CHATS: &str = "New chats";
-    pub const AGENT: &str = "Default agent";
-    pub const AGENT_DETAIL: &str = "The agent a new chat starts with.";
-    pub const AGENT_PLACEHOLDER: &str = "Choose an agent";
-    pub const MODEL: &str = "Default model";
-    pub const MODEL_DETAIL: &str = "The model a new chat starts with.";
-    pub const MODEL_PLACEHOLDER: &str = "Choose a model";
+    pub const AGENT: &str = "Default agent and model";
+    pub const AGENT_DETAIL: &str = "The agent and model a new chat starts with.";
+    pub const AGENT_PLACEHOLDER: &str = "Choose an agent and model";
     pub const AGENTS_FAILED: &str = "The list of agents could not be loaded";
     pub const NO_AGENTS: &str = "No agent is ready to use on this machine.";
 

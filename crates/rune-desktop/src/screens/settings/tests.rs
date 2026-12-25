@@ -185,10 +185,15 @@ fn a_shortcut_is_rebound_refused_when_taken_and_reset() {
 }
 
 #[test]
-fn choosing_an_agent_sets_its_default_model() {
+fn one_pick_sets_the_agent_and_its_model() {
     let mut harness = settings(true, &Files::default());
+    let claude_default =
+        crate::domain::models::default_model("claude").map(|model| model.id.clone());
     harness.click("default-agent-trigger");
-    harness.click("default-agent-option-claude");
+    harness.click(&format!(
+        "default-agent-option-{}",
+        crate::ui::agent_model_choice_id("claude", claude_default.as_deref())
+    ));
     let choice = harness
         .state()
         .prefs
@@ -196,8 +201,10 @@ fn choosing_an_agent_sets_its_default_model() {
         .default_model
         .clone()
         .expect("a default is remembered");
+    // One pick sets both: there is no second select for the model.
     assert_eq!(choice.agent, "claude");
-    assert!(harness.has("default-model-trigger"));
+    assert_eq!(Some(choice.model), claude_default);
+    assert!(!harness.has("default-model-trigger"));
     harness.click("switch-turn-sound");
     assert!(!harness.has("switch-quiet"), "the second switch goes with the first");
 }

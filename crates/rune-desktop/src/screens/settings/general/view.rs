@@ -3,15 +3,14 @@
 use rune::{El, col};
 use rune_kit::{Button, ButtonVariant};
 
-use super::{AGENT_ROW, MODEL_ROW, Msg, QUIET_ROW, TURN_SOUND_ROW, shortcuts};
-use crate::domain::models;
+use super::{AGENT_ROW, Msg, QUIET_ROW, TURN_SOUND_ROW, shortcuts};
 use crate::screens::settings::row::{self, SettingRow, group};
 use crate::screens::settings::{Loaded, Msg as Settings, send, update};
 use crate::state::AppState;
 use crate::strings::settings as page;
 use crate::strings::settings::general as copy;
 use crate::theme::{space, typography};
-use crate::ui::{PageHeader, Select, Ui, label};
+use crate::ui::{AgentModelSelect, PageHeader, Ui, label};
 
 fn say(msg: Msg) -> impl Fn(&mut AppState) + Clone + 'static {
     send(Settings::General(msg))
@@ -57,38 +56,24 @@ fn chats(app: &AppState, ui: &mut Ui) -> Vec<El> {
         let none = label(copy::NO_AGENTS, typography::SMALL, ui.theme.text.label);
         return vec![agent_row.build(ui, none)];
     }
-    let agent = Select::new("default-agent", copy::AGENT)
-        .choices(agents.iter().map(|agent| (agent.key.as_str(), agent.name.as_str())))
-        .current(chosen.map(|choice| choice.agent.as_str()))
-        .placeholder(copy::AGENT_PLACEHOLDER)
-        .build(app, ui, |app, id| {
-            update(app, Settings::General(Msg::PickAgent(id.to_owned())));
-        });
-    let mut rows = vec![agent_row.build(ui, agent)];
-    if let Some(choice) = chosen {
-        let offered = models::models(&choice.agent);
-        // A default this build has no name for is still the default: it
-        // shows by the name made from its id, not as nothing chosen.
-        let unlisted = if choice.model.trim().is_empty() {
-            copy::MODEL_PLACEHOLDER.to_owned()
-        } else {
-            models::label(&choice.agent, &choice.model)
-        };
-        let model = Select::new("default-model", copy::MODEL)
-            .choices(offered.iter().map(|model| (model.id.as_str(), model.label.as_str())))
-            .current(Some(choice.model.as_str()))
-            .placeholder(&unlisted)
-            .build(app, ui, |app, id| {
-                update(app, Settings::General(Msg::PickModel(id.to_owned())));
-            });
-        rows.push(
-            SettingRow::new(MODEL_ROW, copy::MODEL)
-                .detail(copy::MODEL_DETAIL)
-                .found(state.found == Some(MODEL_ROW))
-                .build(ui, model),
-        );
-    }
-    rows
+    // One list, as Electron's "Agent and model" select was: picking a
+    // model picks its agent.
+    let select = AgentModelSelect::new("default-agent")
+        .label(copy::AGENT)
+        .agents(agents.iter().map(|agent| (agent.key.as_str(), agent.name.as_str())))
+        .placeholder(copy::AGENT_PLACEHOLDER);
+    let select = match chosen {
+        Some(choice) => select.current(&choice.agent, Some(choice.model.as_str())),
+        None => select,
+    };
+    let select = select.build(app, ui, |app, agent, model| {
+        // Settings lists only agents that offer models, so there is one.
+        if let Some(model) = model {
+            let (agent, model) = (agent.to_owned(), model.to_owned());
+            update(app, Settings::General(Msg::Pick { agent, model }));
+        }
+    });
+    vec![agent_row.build(ui, select)]
 }
 
 fn sounds(app: &AppState, ui: &Ui) -> Vec<El> {

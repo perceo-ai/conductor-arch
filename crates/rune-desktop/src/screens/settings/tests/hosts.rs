@@ -276,8 +276,13 @@ fn what_general_sets_is_kept_on_this_device_across_a_restart() {
     let mut harness = start();
     assert!(harness.state().prefs.sounds.turn_finished, "the sound starts on");
     assert!(!harness.state().prefs.sounds.quiet_when_viewing);
+    let claude_default =
+        crate::domain::models::default_model("claude").map(|model| model.id.clone());
     harness.click("default-agent-trigger");
-    harness.click("default-agent-option-claude");
+    harness.click(&format!(
+        "default-agent-option-{}",
+        crate::ui::agent_model_choice_id("claude", claude_default.as_deref())
+    ));
     harness.click("switch-quiet");
     harness.change(flush_prefs);
     drop(harness);
