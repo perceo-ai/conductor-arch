@@ -35,6 +35,9 @@ pub struct Form {
     /// The agent picked to run the task. `None` follows this device's
     /// choice for new chats.
     pub agent: Option<String>,
+    /// The model picked with it. `None` is the one remembered for the
+    /// agent, else the agent's default.
+    pub model: Option<String>,
     /// More agents to run on the same task, by registry key.
     pub extra: BTreeSet<String>,
     pub run_checks: bool,
@@ -52,6 +55,7 @@ impl Form {
             repository: repository.to_owned(),
             task: TextEdit::new(""),
             agent: None,
+            model: None,
             extra: BTreeSet::new(),
             run_checks: true,
             open_pull_request: false,
@@ -63,7 +67,11 @@ impl Form {
 }
 
 pub enum Msg {
-    Agent(String),
+    /// An agent and one of its models, picked together.
+    Pick {
+        agent: String,
+        model: Option<String>,
+    },
     ToggleExtra(String),
     ToggleChecks,
     TogglePullRequest,
@@ -79,26 +87,25 @@ pub fn form_mut(app: &mut AppState) -> Option<&mut Form> {
     }
 }
 
-/// The agent that runs the task: the one picked, else the one this device's
-/// new chats use, else the first that can work unattended.
+/// The agent that runs the task and the model it starts on: the pair
+/// picked, else what this device's new chats use, else the first agent that
+/// can work unattended on its default model.
 #[must_use]
-pub fn agent(app: &AppState, form: &Form) -> Option<String> {
-    let agents = &app.screens.dialogs.agents;
-    let remembered = app.prefs.chat.default_model.as_ref();
-    match form.agent.as_deref() {
-        Some(picked) => agents.managed().find(|agent| agent.key == picked),
-        None => agents.preferred(remembered.map(|choice| choice.agent.as_str())),
-    }
-    .map(|agent| agent.key.clone())
+pub fn agent(app: &AppState, form: &Form) -> Option<(String, Option<String>)> {
+    app.screens.dialogs.agents.chosen(
+        form.agent.as_deref(),
+        form.model.as_deref(),
+        app.prefs.chat.default_model.as_ref(),
+    )
 }
 
 /// The request the form would send.
-pub fn request(form: &Form, agent: Option<String>) -> Result<ArchcarRequest, Invalid> {
+pub fn request(form: &Form, agent: Option<(String, Option<String>)>) -> Result<ArchcarRequest, Invalid> {
     let prompt = form.task.text.trim();
     if prompt.is_empty() {
         return Err(Invalid::Task);
     }
-    let provider = agent.ok_or(Invalid::Agent)?;
+    let (provider, model) = agent.ok_or(Invalid::Agent)?;
     let extra_agents = form
         .extra
         .iter()
@@ -117,6 +124,7 @@ pub fn request(form: &Form, agent: Option<String>) -> Result<ArchcarRequest, Inv
             branch: None,
             base_ref: None,
             provider,
+            model,
             run_checks: form.run_checks,
             open_pr: form.open_pull_request,
             draft_pr: form.draft,
@@ -133,9 +141,10 @@ pub fn update(app: &mut AppState, msg: Msg) {
         change => {
             let Some(form) = form_mut(app) else { return };
             match change {
-                Msg::Agent(agent) => {
+                Msg::Pick { agent, model } => {
                     form.extra.remove(&agent);
                     form.agent = Some(agent);
+                    form.model = model;
                     if form.invalid == Some(Invalid::Agent) {
                         form.invalid = None;
                     }

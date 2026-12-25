@@ -81,6 +81,10 @@ pub struct StartBackgroundTask {
     /// Agent provider to run the prompt with (codex, claude, …).
     #[serde(default = "default_provider")]
     pub provider: String,
+    /// The model the primary agent's session starts on. `None` leaves the
+    /// choice to the provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// Run the repository's configured checks once the agent goes idle.
     #[serde(default = "default_true")]
     pub run_checks: bool,
@@ -587,6 +591,7 @@ mod tests {
                 run_checks: true,
                 open_pr,
                 draft_pr: true,
+                model: None,
                 extra_agents: Vec::new(),
             })
             .unwrap()
@@ -624,6 +629,7 @@ mod tests {
                 run_checks: true,
                 open_pr: false,
                 draft_pr: true,
+                model: None,
                 extra_agents: Vec::new(),
             })
             .unwrap_err();
@@ -643,6 +649,7 @@ mod tests {
                 run_checks: true,
                 open_pr: false,
                 draft_pr: true,
+                model: None,
                 extra_agents: vec![BackgroundAgentSpec {
                     provider: "shell".to_owned(),
                     prompt: None,

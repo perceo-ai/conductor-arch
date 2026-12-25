@@ -26,7 +26,8 @@ archductor archductor list
 ```
 
 `archductor archductors` is an alias. Every command takes an Archductor by id
-or by name.
+or by name. `create` also takes `--provider` and `--model`; without them the
+provider is the default one and the model is the provider's own choice.
 
 ## What it watches
 

@@ -267,6 +267,10 @@ archductor archcar cancel-background-task <id>
 archductor archcar tick-background-tasks     # advance now instead of waiting
 ```
 
+`--model <id>` starts the primary agent on a specific model; without it the
+provider picks. Extra agents (`--agent`) always start on their provider's own
+choice.
+
 A supervisor thread ticks every 10 seconds and moves the task through
 `pending → running → checking → summarizing → opening_pr → ready`, or to
 `failed` / `cancelled`. Liveness comes from real session state, not from

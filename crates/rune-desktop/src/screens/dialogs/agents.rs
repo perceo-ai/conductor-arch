@@ -8,7 +8,9 @@ use archductor_core::archcar::protocol::{AgentProviderSummary, ArchcarRequest, A
 
 use super::picker::Fetch;
 use crate::daemon::DaemonError;
+use crate::domain::models;
 use crate::expect_response;
+use crate::settings::ModelChoice;
 use crate::state::AppState;
 
 /// What `tier` says for an agent that runs with every feature. Any other
@@ -60,6 +62,32 @@ impl Agents {
     #[must_use]
     pub fn named(&self, key: &str) -> Option<&Agent> {
         self.launchable().iter().find(|agent| agent.key == key)
+    }
+
+    /// The agent and model a form sends: the pair picked in it, else the
+    /// agent this device's new chats use (or the first that can work
+    /// unattended) with the model remembered for it, else that agent's own
+    /// default. The model is `None` for an agent with no choice of model.
+    #[must_use]
+    pub fn chosen(
+        &self,
+        picked: Option<&str>,
+        picked_model: Option<&str>,
+        remembered: Option<&ModelChoice>,
+    ) -> Option<(String, Option<String>)> {
+        let agent = match picked {
+            Some(picked) => self.managed().find(|agent| agent.key == picked),
+            None => self.preferred(remembered.map(|choice| choice.agent.as_str())),
+        }?;
+        let model = picked_model
+            .or_else(|| {
+                remembered
+                    .filter(|choice| choice.agent == agent.key)
+                    .map(|choice| choice.model.as_str())
+            })
+            .map(str::to_owned)
+            .or_else(|| models::default_model(&agent.key).map(|model| model.id.clone()));
+        Some((agent.key.clone(), model))
     }
 
     /// The agent a form starts on: the one this device's new chats use when

@@ -177,7 +177,8 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   (`archductor archcar attention [--json]`); there is no MCP tool for it.
 - Archductors (manager chats with no workspace): `list_archductors` →
   `archductors { archductors }`; `get_archductor { id }`, `create_archductor
-  { name, provider?, targets?, message? }`, `rename_archductor`,
+  { name, provider?, model?, targets?, message? }` (`model` is kept on the
+  Archductor's chat, so every session it starts runs on it), `rename_archductor`,
   `delete_archductor`, `set_archductor_targets { id, targets }` and
   `set_archductor_watch_paused { id, paused }` → `archductor { archductor }`.
   A target spec is `{kind: "workspace", workspace}` or `{kind: "chat",
@@ -192,7 +193,7 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
 - Checks and review: configured check list/run/logs, review comments, PR
   draft/create/refresh/merge, readiness detail.
 - Background tasks: `start_background_task` (one or more managed agents via
-  `extra_agents`), list/get/cancel/tick; progress is broadcast as
+  `extra_agents`; an optional `model` for the primary agent), list/get/cancel/tick; progress is broadcast as
   `background_task_updated` events.
 - Service management: install/uninstall/status, `service_doctor` (the tools the
   daemon can reach through its own PATH), remote access status, token rotation.

@@ -19,6 +19,9 @@ pub struct CreateForm {
     pub name: TextEdit,
     /// The agent picked. `None` follows this device's choice for new chats.
     pub agent: Option<String>,
+    /// The model picked with it. `None` is the one remembered for the
+    /// agent, else the agent's default.
+    pub model: Option<String>,
     pub instructions: TextEdit,
     pub selection: Selection,
     /// The picker is showing in place of the form, holding this draft of

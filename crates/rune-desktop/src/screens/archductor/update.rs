@@ -19,7 +19,11 @@ pub enum Msg {
         archductor: i64,
         opener: Option<String>,
     },
-    Agent(String),
+    /// An agent and one of its models, picked together.
+    Pick {
+        agent: String,
+        model: Option<String>,
+    },
     /// In the new-Archductor dialog: show the picker, use what it holds, or
     /// go back without it.
     Choose,
@@ -46,9 +50,10 @@ pub fn update(app: &mut AppState, msg: Msg) {
         }
         Msg::OpenCreate { opener } => forms::open_create(app, opener),
         Msg::OpenWatch { archductor, opener } => forms::open_watch(app, archductor, opener),
-        Msg::Agent(agent) => {
+        Msg::Pick { agent, model } => {
             if let Some(form) = &mut app.screens.archductor.create {
                 form.agent = Some(agent);
+                form.model = model;
             }
         }
         Msg::Choose => {

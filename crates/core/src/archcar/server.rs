@@ -3884,9 +3884,17 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
         ArchcarRequest::CreateArchductor {
             name,
             provider,
+            model,
             targets,
             message,
-        } => create_archductor(state, &name, provider.as_deref(), &targets, message),
+        } => create_archductor(
+            state,
+            &name,
+            provider.as_deref(),
+            model.as_deref(),
+            &targets,
+            message,
+        ),
         ArchcarRequest::RenameArchductor { id, name } => {
             let response = archductor_changed(state, |store| store.rename_archductor(id, &name));
             if let ArchcarResponse::Archductor { archductor } = &response {
@@ -4239,6 +4247,12 @@ fn start_background_task(
         (guard.db_path.clone(), guard.logs_dir.clone())
     };
     let provider = input.provider.clone();
+    let model = input
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .map(str::to_owned);
     let extra_agents = input.extra_agents.clone();
     let started = WorkspaceStore::open_app_with_logs(&db_path, &logs_dir)
         .and_then(|store| store.start_background_task(input));
@@ -4279,7 +4293,7 @@ fn start_background_task(
     }
 
     let mut thread_ids = Vec::new();
-    for (agent_provider, prompt, title) in &agents {
+    for (index, (agent_provider, prompt, title)) in agents.iter().enumerate() {
         // Core rejects anything but a managed provider before we get here.
         let kind = if agent_provider == "claude" {
             SessionKind::CLAUDE
@@ -4319,7 +4333,14 @@ fn start_background_task(
                 workspace: workspace.clone(),
                 thread_id,
                 kind,
-                harness: None,
+                // The model is the primary agent's: an extra agent is another
+                // provider, which would not know it.
+                harness: model.clone().filter(|_| index == 0).map(|model| {
+                    crate::workspace::SessionHarnessOptions {
+                        model: Some(model),
+                        ..Default::default()
+                    }
+                }),
             },
             state,
         );
@@ -4846,6 +4867,7 @@ fn create_archductor(
     state: &Arc<Mutex<ServerState>>,
     name: &str,
     provider: Option<&str>,
+    model: Option<&str>,
     targets: &[crate::archductors::ArchductorTargetSpec],
     message: Option<String>,
 ) -> ArchcarResponse {
@@ -4862,8 +4884,20 @@ fn create_archductor(
             ),
         };
     }
+    let model = model.map(str::trim).filter(|model| !model.is_empty());
     let response = archductor_changed(state, |store| {
-        store.create_archductor_with_targets(name, Some(&provider), targets)
+        let archductor = store.create_archductor_with_targets(name, Some(&provider), targets)?;
+        // The model is kept on the chat itself, so it shows in the chat and
+        // every session the chat starts runs on it, the first one included.
+        if let Some(model) = model {
+            let harness = crate::workspace::SessionHarnessOptions {
+                model: Some(model.to_owned()),
+                ..Default::default()
+            };
+            let metadata = crate::harness::build_harness_metadata(kind, &harness);
+            store.update_chat_thread_harness_metadata(archductor.thread_id, metadata.as_deref())?;
+        }
+        Ok(archductor)
     });
     if let (ArchcarResponse::Archductor { archductor }, Some(message)) = (&response, message) {
         let message = message.trim().to_owned();
@@ -6029,15 +6063,20 @@ fn start_session_for_queued_thread(
         ?kind,
         "archcar starting chat-thread session to deliver queued input"
     );
+    // The chat's own settings, so a session started to deliver a message
+    // runs on the model the chat was given and not the provider's default.
+    let harness = store
+        .get_chat_thread_record(thread_id)
+        .map(|thread| {
+            crate::workspace::SessionHarnessOptions::from_metadata(
+                thread.harness_metadata.as_deref(),
+            )
+        })
+        .unwrap_or_default();
     let state = Arc::clone(state);
     std::thread::spawn(move || {
-        let response = ensure_chat_thread_session(
-            &state,
-            workspace.clone(),
-            thread_id,
-            kind,
-            crate::workspace::SessionHarnessOptions::default(),
-        );
+        let response =
+            ensure_chat_thread_session(&state, workspace.clone(), thread_id, kind, harness);
         if let ArchcarResponse::Error { message } = response {
             warn!(
                 %workspace,
@@ -14321,6 +14360,7 @@ default = true
             ArchcarRequest::CreateArchductor {
                 name: "Nope".to_owned(),
                 provider: Some("shell".to_owned()),
+                model: None,
                 targets: Vec::new(),
                 message: None,
             },
@@ -14335,6 +14375,7 @@ default = true
             ArchcarRequest::CreateArchductor {
                 name: "Captain".to_owned(),
                 provider: None,
+                model: Some(" claude-opus-5-5 ".to_owned()),
                 targets: vec![
                     crate::archductors::ArchductorTargetSpec::Workspace {
                         workspace: "berlin".to_owned(),
@@ -14352,6 +14393,21 @@ default = true
         };
         assert_eq!(archductor.targets.len(), 2);
         assert_eq!(archductor.provider, "claude");
+        // The model asked for is kept on the Archductor's chat, where every
+        // session the chat starts reads it.
+        let chat = WorkspaceStore::open_app(&db_path)
+            .unwrap()
+            .get_chat_thread_record(archductor.thread_id)
+            .unwrap();
+        assert_eq!(chat.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(
+            crate::workspace::SessionHarnessOptions::from_metadata(
+                chat.harness_metadata.as_deref()
+            )
+            .model
+            .as_deref(),
+            Some("claude-opus-5-5")
+        );
         assert!(matches!(
             events_rx.try_iter().last(),
             Some(ArchcarEvent::ArchductorsChanged {})
@@ -14673,6 +14729,7 @@ default = true
                     run_checks: false,
                     open_pr: false,
                     draft_pr: true,
+                    model: None,
                     extra_agents: Vec::new(),
                 })
                 .unwrap();

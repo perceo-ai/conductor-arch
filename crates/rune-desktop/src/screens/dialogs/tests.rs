@@ -1018,6 +1018,18 @@ fn a_background_task_sends_the_task_and_the_choices() {
     // Only agents that can work unattended are offered.
     assert!(!harness.has("background-task-extra-shell"));
     assert!(!harness.has("background-task-draft"));
+    // One list picks the agent and the model together.
+    let default = crate::domain::models::default_model("claude").map(|model| model.id.clone());
+    let model = crate::domain::models::models("claude")
+        .iter()
+        .map(|model| model.id.clone())
+        .find(|id| Some(id) != default.as_ref())
+        .expect("claude offers more than one model");
+    harness.click("background-task-agent-trigger");
+    harness.click(&format!(
+        "background-task-agent-option-{}",
+        crate::ui::agent_model_choice_id("claude", Some(&model))
+    ));
     harness.type_into("background-task-task", "Add a context tab");
     harness.click("background-task-extra-codex");
     harness.click("background-task-checks");
@@ -1030,6 +1042,7 @@ fn a_background_task_sends_the_task_and_the_choices() {
     assert_eq!(input.repository, "conductor");
     assert_eq!(input.prompt, "Add a context tab");
     assert_eq!(input.provider, "claude");
+    assert_eq!(input.model, Some(model));
     assert!(!input.run_checks);
     assert!(input.open_pr);
     assert!(input.draft_pr);

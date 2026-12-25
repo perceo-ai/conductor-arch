@@ -14,10 +14,11 @@ use crate::screens::dialogs::form;
 use crate::screens::dialogs::picker::Fetch;
 use crate::state::AppState;
 use crate::strings::archductor as copy;
+use crate::strings::composer as composer_copy;
 use crate::strings::dialogs as shared;
 use crate::theme::{size, space};
 use crate::ui::dialog::{Dialog, DialogWidth};
-use crate::ui::{Segments, Ui, empty_state, icons};
+use crate::ui::{AgentModelSelect, Ui, empty_state, icons};
 
 /// The fewest and the most lines the instructions box shows.
 const INSTRUCTION_ROWS: (usize, usize) = (3, 8);
@@ -78,7 +79,7 @@ fn create(app: &AppState, form: &CreateForm, ui: &mut Ui) {
     .build(app, ui);
 }
 
-fn create_body(app: &AppState, form: &CreateForm, ui: &Ui) -> El {
+fn create_body(app: &AppState, form: &CreateForm, ui: &mut Ui) -> El {
     let name = form::TextField::new("archductor-name", copy::NAME, &form.name)
         .placeholder(copy::NAME_PLACEHOLDER)
         .error(form.name_needed.then_some(copy::NAME_NEEDED))
@@ -112,9 +113,10 @@ fn create_body(app: &AppState, form: &CreateForm, ui: &Ui) -> El {
     }
 }
 
-/// One segment per agent that can work unattended, as the machine lists
-/// them. With no list the daemon picks, so the form can still be sent.
-fn agents(app: &AppState, form: &CreateForm, ui: &Ui) -> El {
+/// Every model of every agent that can work unattended, in one list, as
+/// the machine lists them. With no list the daemon picks, so the form can
+/// still be sent.
+fn agents(app: &AppState, form: &CreateForm, ui: &mut Ui) -> El {
     let list = &app.screens.dialogs.agents;
     let note = match &list.fetch {
         Fetch::Idle | Fetch::Loading => Some(shared::LOADING_AGENTS),
@@ -125,23 +127,23 @@ fn agents(app: &AppState, form: &CreateForm, ui: &Ui) -> El {
     if let Some(note) = note {
         return form::note(ui, "archductor-agents", note);
     }
-    let current = agent(app, form);
-    let keys: Vec<String> = list.managed().map(|agent| agent.key.clone()).collect();
-    let segments = list
-        .managed()
-        .fold(Segments::new("archductor-agent", shared::AGENT).fit(), |segments, agent| {
-            segments.option(&agent.name)
-        });
-    let segments = match keys.iter().position(|key| Some(key) == current.as_ref()) {
-        Some(index) => segments.selected(index),
-        None => segments,
+    let select = AgentModelSelect::new("archductor-agent")
+        .agents(list.managed().map(|agent| (agent.key.as_str(), agent.name.as_str())));
+    let select = match agent(app, form) {
+        Some((agent, model)) => select.current(&agent, model.as_deref()),
+        None => select,
     };
-    let control = segments.build(ui, move |app, index| {
-        if let Some(key) = keys.get(index) {
-            super::update::update(app, Msg::Agent(key.clone()));
-        }
+    let control = select.build(app, ui, |app, agent, model| {
+        let pick = Msg::Pick {
+            agent: agent.to_owned(),
+            model: model.map(str::to_owned),
+        };
+        super::update::update(app, pick);
     });
-    Field::new().label(shared::AGENT).control(control).build(&ui.kit)
+    Field::new()
+        .label(composer_copy::AGENT_AND_MODEL)
+        .control(control)
+        .build(&ui.kit)
 }
 
 /// What is picked so far, and the way into the picker.
