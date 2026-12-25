@@ -74,6 +74,42 @@ fn a_model_of_the_chats_own_agent_is_told_to_the_session() {
     assert_eq!(model::target(harness.state(), THREAD).expect("the chat").model, picked);
 }
 
+/// Controls: the one agent and model list is grouped, as it is in Settings
+/// and the new-workspace dialog: each agent's models sit under that agent's
+/// name, and the model an agent starts on by itself is marked.
+#[test]
+fn the_agent_and_model_list_groups_every_model_under_its_agent() {
+    let desk = Desk::default();
+    let mut harness = desk.open();
+    let headings: Vec<String> = {
+        let state = harness.state();
+        let target = model::target(state, THREAD).expect("the chat");
+        let mut names: Vec<String> = model::model_options(state, &target)
+            .iter()
+            .map(|option| option.agent_name.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    };
+    assert!(headings.len() > 1, "more than one agent to group under: {headings:?}");
+    harness.click(&format!("{}-trigger", control(keys::MODEL)));
+    for name in &headings {
+        assert!(
+            harness.has_text(name),
+            "no heading {name} in the open list: {:?}",
+            harness.texts()
+        );
+    }
+    harness.snapshot("composer-agent-and-model-dark");
+    let default = crate::domain::models::default_model("claude").expect("claude has a default");
+    assert!(
+        harness.has_text(&crate::strings::composer::default_model(&default.label)),
+        "the agent's own default is not marked: {:?}",
+        harness.texts()
+    );
+}
+
 /// Controls: picking a model of another agent opens a chat of that agent
 /// and leaves this one alone.
 #[test]
