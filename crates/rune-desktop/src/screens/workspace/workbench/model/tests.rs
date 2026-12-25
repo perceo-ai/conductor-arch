@@ -2,7 +2,7 @@
 //! form round-trips with Electron's.
 
 use super::drop::{self, LeafRect, Rect};
-use super::limits::MIN_RATIO;
+use super::limits::{self, MIN_RATIO};
 use super::ops::Move;
 use super::presets::{self, Preset};
 use super::sizing::{self, Share};
@@ -482,13 +482,14 @@ fn a_subtree_needs_the_sum_along_its_axis_and_the_largest_across() {
     assert!((sizing::min_extent(&root.first, Direction::Row) - 360.0).abs() < f32::EPSILON);
     assert!((sizing::min_extent(&root.second, Direction::Row) - 220.0).abs() < f32::EPSILON);
     // Pull request bar + inspector + terminal, stacked.
-    assert!((sizing::min_extent(&root.second, Direction::Column) - 280.0).abs() < f32::EPSILON);
+    let stacked = limits::STRIP_HEIGHT + limits::PANEL_MIN_HEIGHT + limits::TERMINAL_MIN;
+    assert!((sizing::min_extent(&root.second, Direction::Column) - stacked).abs() < f32::EPSILON);
     assert!((sizing::min_extent(&layout.root, Direction::Row) - 580.0).abs() < f32::EPSILON);
 
     let Node::Split(side) = &root.second else { panic!("side") };
     assert_eq!(
         sizing::shares(&side.first, &side.second, Direction::Column, false),
-        (Share::Fixed(40.0), Share::Rest),
+        (Share::Fixed(limits::STRIP_HEIGHT), Share::Rest),
         "the pull request bar is exactly its own height"
     );
     assert_eq!(sizing::shares(&root.first, &root.second, Direction::Row, false), (Share::Ratio, Share::Ratio));

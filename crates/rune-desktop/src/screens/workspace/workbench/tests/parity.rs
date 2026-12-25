@@ -319,7 +319,7 @@ fn chat_and_the_terminal_have_minimum_sizes_of_their_own() {
         let (width, height) = match panel {
             PanelId::Chat => (360.0, 240.0),
             PanelId::Terminal => (160.0, 160.0),
-            PanelId::Pr => (220.0, 40.0),
+            PanelId::Pr => (220.0, limits::STRIP_HEIGHT),
             _ => (220.0, 80.0),
         };
         assert!(
