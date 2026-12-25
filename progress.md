@@ -10,6 +10,12 @@
   Type still scales everything.
 - Not done: system list rows inside Todos and Changes keep the system's
   own row height. CLI and desktop are unchanged.
+- `typefaceCompactScalesItsOwnPoints` (ArchcarKitTests) re-pointed at the new
+  shape: `font(_:)` now forwards to `compact(_:)` instead of duplicating its
+  body, so the test asserts that routing directly (and that `font(_:)` itself
+  never calls `fontFromScaledPoints` or touches `uiSize`) rather than matching
+  the old duplicated source text. Same intent — compact text scaled exactly
+  once — pointed at where the behavior now lives.
 
 ## iOS Sidebar: Launch Crash Fixed, Compact Density (2026-12-24)
 
