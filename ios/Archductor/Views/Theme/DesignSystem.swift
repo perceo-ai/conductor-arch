@@ -103,7 +103,8 @@ enum Typeface {
 
     /// A style at the desktop's own size, for the sidebar, which is drawn
     /// at the desktop's Compact density. Scales `style.compactPoints`
-    /// (13pt for body) -- ArchcarKit's tests pin this -- never `font(_:)`'s
+    /// (13pt for body) -- pinned by `typefaceCompactScalesItsOwnPoints` in
+    /// ArchcarKitTests/TypefaceCompactSourceTests.swift -- never `font(_:)`'s
     /// `uiSize`-scaled value.
     static func compact(_ style: TextStyleToken) -> Font {
         fontFromScaledPoints(style, scaledPoints: style.compactScaledPoints(scale: dynamicTypeScale))
