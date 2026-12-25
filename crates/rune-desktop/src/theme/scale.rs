@@ -84,6 +84,9 @@ pub mod size {
     pub const TRAFFIC_LIGHTS: (f32, f32) = (16.0, 17.0);
     /// The live-activity dot.
     pub const DOT: f32 = 6.0;
+    /// A dot that stands where a row's icon would: large enough to read
+    /// as the row's mark and not as a speck in the icon's box.
+    pub const DOT_LEAD: f32 = 8.0;
     /// A project avatar.
     pub const AVATAR: f32 = 16.0;
     /// The strip the window controls sit in.

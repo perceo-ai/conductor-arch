@@ -246,12 +246,22 @@ fn a_finished_chat_is_marked_until_it_is_seen() {
     assert_eq!(mark(app.state(), THREAD), Some(Mark::Finished));
     assert!(workspace_finished(app.state(), workspace));
     assert!(!workspace_finished(app.state(), fixtures::SECOND_WORKSPACE));
+    // The sidebar says so where the row's git glyph is, not at its end.
+    let row = format!("workspace-{workspace}");
+    let slot = app.rect_in(&row, "avatar").expect("the lead slot");
+    let dot = app.rect_in(&row, "finished").expect("the finished dot");
+    assert!(
+        dot[0] >= slot[0] && dot[0] + dot[2] <= slot[0] + slot[2],
+        "the dot at {dot:?} is in the lead slot at {slot:?}"
+    );
+    assert!(app.rect_in(&row, "status").is_none(), "nothing at the end");
 
     // Coming back to the window with the chat on screen is seeing it.
     app.set_window_focused(true);
     app.settle();
     assert_eq!(mark(app.state(), THREAD), None);
     assert!(!workspace_finished(app.state(), workspace));
+    assert!(app.rect_in(&row, "finished").is_none(), "the glyph is back");
 }
 
 #[test]

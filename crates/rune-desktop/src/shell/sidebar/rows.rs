@@ -1,6 +1,6 @@
 //! The kinds of row the sidebar draws.
 
-use rune::{El, Icon, Tx, icon, row};
+use rune::{El, Icon, Tx, el, icon, row};
 use rune_kit::shell::{RowStatus, SidebarRow};
 
 use super::model::{ArchductorRow, Watch, WorkspaceRow};
@@ -10,7 +10,7 @@ use crate::screens::workspace::alerts;
 use crate::state::{AppState, Route};
 use crate::strings::{self, sidebar as copy};
 use crate::strings::{sidebar_menus, sidebar_peeks};
-use crate::theme::{size, space, typography};
+use crate::theme::{radius, size, space, typography};
 use crate::ui::menu::context;
 use crate::ui::{self, PeekCard, Ui, icons};
 use crate::update::{Msg, update};
@@ -89,8 +89,14 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
     // alive and parked after its turn: the daemon counts it among the
     // workspace's sessions for as long as its process lives.
     let working = row.activity.is_some_and(Activity::at_work) && !row.awaiting_input;
+    // A finished chat nobody has read outranks the git state until it is
+    // seen, as in the Electron app: the state is one click away, the reply
+    // is what is waiting.
+    let unread = finished && !working && !row.awaiting_input;
     let lead = if working {
         spinner(ui)
+    } else if unread {
+        finished_dot(ui)
     } else {
         ui::git_glyph(&ui.theme, row.git.kind)
     };
@@ -107,8 +113,6 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
     };
     let built = if row.awaiting_input {
         built.status(RowStatus::Attention)
-    } else if finished && !working {
-        built.status(RowStatus::Unread)
     } else {
         built
     };
@@ -138,6 +142,23 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
 /// shows too. Decoration only; the row's description says what is at work.
 fn spinner(ui: &Ui) -> El {
     ui::working_spinner(ui).key("working")
+}
+
+/// What leads a workspace's row while a chat in it has finished unread, in
+/// place of the branch glyph: a dot in the accent colour, in the glyph's
+/// box so the name beside it stays put. Decoration only; the row's
+/// description says a chat finished.
+fn finished_dot(ui: &Ui) -> El {
+    let dot = el()
+        .size(size::DOT_LEAD, size::DOT_LEAD)
+        .radius(radius::PILL)
+        .fill(ui.theme.accent.fill.into());
+    row()
+        .size(size::ICON, size::ICON)
+        .items_center()
+        .justify_center()
+        .child(dot)
+        .key("finished")
 }
 
 /// What sits at the end of a workspace row, before its status dot: the pin,
