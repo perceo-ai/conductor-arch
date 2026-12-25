@@ -1,0 +1,528 @@
+diff --git a/crates/cli/src/main.rs b/crates/cli/src/main.rs
+index 673c667..46db97c 100644
+--- a/crates/cli/src/main.rs
++++ b/crates/cli/src/main.rs
+@@ -9731,4 +9731,47 @@ text = "#f0f0f0"
+             consumed_at: None,
+         }
+     }
++
++    /// qa run 518 probe for PR #522, criterion 7 (reviewer-added, NOT for
++    /// merge): `--model` parses on `archcar start-background-task`, and is
++    /// optional there.
++    #[test]
++    fn qa522_start_background_task_takes_an_optional_model() {
++        let with = command_of(&[
++            "archductor",
++            "archcar",
++            "start-background-task",
++            "conductor",
++            "do the thing",
++            "--provider",
++            "claude",
++            "--model",
++            "claude-opus-5-5",
++        ]);
++        match with {
++            Command::Archcar {
++                command: ArchcarCommand::StartBackgroundTask { provider, model, .. },
++            } => {
++                assert_eq!(provider, "claude");
++                assert_eq!(model.as_deref(), Some("claude-opus-5-5"));
++            }
++            other => panic!("unexpected {other:?}"),
++        }
++        let without = command_of(&[
++            "archductor",
++            "archcar",
++            "start-background-task",
++            "conductor",
++            "do the thing",
++        ]);
++        match without {
++            Command::Archcar {
++                command: ArchcarCommand::StartBackgroundTask { provider, model, .. },
++            } => {
++                assert_eq!(provider, "codex", "the old default is kept");
++                assert_eq!(model, None, "omitting --model leaves the choice to the provider");
++            }
++            other => panic!("unexpected {other:?}"),
++        }
++    }
+ }
+diff --git a/crates/core/src/archcar/server.rs b/crates/core/src/archcar/server.rs
+index aaa2c60..da64187 100644
+--- a/crates/core/src/archcar/server.rs
++++ b/crates/core/src/archcar/server.rs
+@@ -17404,4 +17404,153 @@ default = true
+         child.wait().unwrap();
+         pid
+     }
++
++    /// qa run 518 probe for PR #522 (reviewer-added, NOT for merge).
++    /// Criterion 5's last hop: the model a new Archductor is created with
++    /// reaches the argv of the session the daemon starts to deliver its
++    /// FIRST queued message. Criterion 6: a chat with stale or unparsable
++    /// stored settings still yields a launchable plan.
++    #[test]
++    fn qa522_queued_first_message_session_runs_on_the_archductors_model() {
++        let temp = tempfile::tempdir().unwrap();
++        let db_path = temp.path().join("state.db");
++        let repo_path = init_repo(temp.path().join("demo"));
++        let state = Arc::new(Mutex::new(ServerState {
++            db_path: db_path.clone(),
++            logs_dir: temp.path().join("logs"),
++            shutting_down: false,
++            spawning_pids: HashSet::new(),
++            queued_defaults: HashSet::new(),
++            queued_threads: HashSet::new(),
++            draining_threads: HashSet::new(),
++            drain_reruns: HashSet::new(),
++            sessions: HashMap::new(),
++            subscribers: Vec::new(),
++            remote_listen: None,
++            git_facts: Arc::new(GitFactCache::default()),
++            transcript_facts: Arc::default(),
++            attention_cache: None,
++            attention_generation: 0,
++            attention_sweep: None,
++        }));
++        dispatch_request(
++            ArchcarRequest::AddRepository {
++                path: repo_path.to_string_lossy().into_owned(),
++                name: Some("demo".to_owned()),
++                remote_name: None,
++                default_branch: Some("main".to_owned()),
++                workspace_parent: Some(
++                    temp.path()
++                        .join("workspaces/demo")
++                        .to_string_lossy()
++                        .into_owned(),
++                ),
++            },
++            &state,
++        );
++
++        let created = dispatch_request(
++            ArchcarRequest::CreateArchductor {
++                name: "Captain".to_owned(),
++                provider: Some("claude".to_owned()),
++                model: Some("claude-opus-5-5".to_owned()),
++                targets: Vec::new(),
++                message: Some("get going".to_owned()),
++            },
++            &state,
++        );
++        let ArchcarResponse::Archductor { archductor } = created else {
++            panic!("create_archductor got {created:?}");
++        };
++
++        let store = WorkspaceStore::open_app(&db_path).unwrap();
++        let thread = store
++            .get_chat_thread_record(archductor.thread_id)
++            .unwrap();
++        // Both halves of criterion 5's persistence, re-asserted here.
++        assert_eq!(thread.model.as_deref(), Some("claude-opus-5-5"));
++        assert!(
++            thread
++                .harness_metadata
++                .as_deref()
++                .is_some_and(|metadata| metadata.contains("model=claude-opus-5-5")),
++            "{:?}",
++            thread.harness_metadata
++        );
++
++        // The first message really is queued, so the queued-delivery path is
++        // the one that starts this chat's very first session.
++        assert!(
++            store
++                .peek_next_queued_chat_input(archductor.thread_id)
++                .unwrap()
++                .is_some(),
++            "the Archductor's first message should be waiting in the queue"
++        );
++        // ...and that path decides a session is needed for this chat.
++        assert_eq!(
++            workspace_needing_session_for_queue(
++                &state,
++                &store,
++                archductor.thread_id,
++                SessionKind::CLAUDE
++            ),
++            Some(archductor.workspace.clone())
++        );
++
++        // Exactly the read `start_session_for_queued_thread` performs, then
++        // the launch plan `ensure_chat_thread_session` builds from it.
++        let harness = crate::workspace::SessionHarnessOptions::from_metadata(
++            thread.harness_metadata.as_deref(),
++        );
++        assert_eq!(harness.model.as_deref(), Some("claude-opus-5-5"));
++        let launch = crate::harness::build_session_harness_launch_plan(
++            SessionKind::CLAUDE,
++            temp.path(),
++            &harness,
++        );
++        let at = launch
++            .args
++            .iter()
++            .position(|arg| arg == "--model")
++            .unwrap_or_else(|| panic!("no --model in {:?}", launch.args));
++        assert_eq!(launch.args[at + 1], "claude-opus-5-5");
++
++        // Criterion 6, old default: a chat with NO stored settings reads back
++        // exactly the value this path used before the change.
++        assert_eq!(
++            crate::workspace::SessionHarnessOptions::from_metadata(None),
++            crate::workspace::SessionHarnessOptions::default()
++        );
++        // Criterion 6, stale or malformed settings: still a launchable plan.
++        for stale in [
++            "",
++            ";;;",
++            "model",
++            "garbage",
++            "harness=claude;model=",
++            "harness=claude;model=no-such-model-9;plan=true;effort=bogus",
++            "harness=codex;model=gpt-6.2-sol",
++        ] {
++            let options = crate::workspace::SessionHarnessOptions::from_metadata(Some(stale));
++            let plan = crate::harness::build_session_harness_launch_plan(
++                SessionKind::CLAUDE,
++                temp.path(),
++                &options,
++            );
++            assert!(!plan.args.is_empty(), "{stale:?} produced no argv");
++        }
++        // An empty `model=` entry is not carried through as an empty flag.
++        let empty = crate::workspace::SessionHarnessOptions::from_metadata(Some(
++            "harness=claude;model=",
++        ));
++        assert!(empty.model.is_none());
++        let plan = crate::harness::build_session_harness_launch_plan(
++            SessionKind::CLAUDE,
++            temp.path(),
++            &empty,
++        );
++        assert!(!plan.args.iter().any(|arg| arg == "--model"), "{:?}", plan.args);
++    }
++
+ }
+diff --git a/crates/core/src/background_tasks.rs b/crates/core/src/background_tasks.rs
+index b4bef09..48d4746 100644
+--- a/crates/core/src/background_tasks.rs
++++ b/crates/core/src/background_tasks.rs
+@@ -817,4 +817,25 @@ mod tests {
+         assert_eq!(failed.status, "failed", "{failed:?}");
+         assert!(failed.error.is_some(), "{failed:?}");
+     }
++
++    /// qa run 518 probe for PR #522, criterion 4 (reviewer-added, NOT for
++    /// merge): an old client that never heard of `model` is unchanged.
++    #[test]
++    fn qa522_an_old_clients_start_background_task_omits_model() {
++        let wire = r#"{"repository":"conductor","prompt":"do the thing","provider":"codex"}"#;
++        let parsed: StartBackgroundTask = serde_json::from_str(wire).unwrap();
++        assert_eq!(parsed.model, None);
++        assert_eq!(parsed.provider, "codex");
++        assert!(parsed.run_checks);
++        assert!(parsed.draft_pr);
++        // Round-trips without inventing a `model` key.
++        let back = serde_json::to_string(&parsed).unwrap();
++        assert!(!back.contains("model"), "{back}");
++        let again: StartBackgroundTask = serde_json::from_str(&back).unwrap();
++        assert_eq!(again, parsed);
++        // And a new client that sends one is read.
++        let with_model = r#"{"repository":"conductor","prompt":"do the thing","provider":"codex","model":"gpt-6.2-sol"}"#;
++        let parsed: StartBackgroundTask = serde_json::from_str(with_model).unwrap();
++        assert_eq!(parsed.model.as_deref(), Some("gpt-6.2-sol"));
++    }
+ }
+diff --git a/crates/core/src/mcp_server.rs b/crates/core/src/mcp_server.rs
+index 2b57c22..575a082 100644
+--- a/crates/core/src/mcp_server.rs
++++ b/crates/core/src/mcp_server.rs
+@@ -2309,4 +2309,41 @@ mod tests {
+ 
+         assert!(err.to_string().contains("read-only"), "{err}");
+     }
++
++    /// qa run 518 probe for PR #522, criterion 7 (reviewer-added, NOT for
++    /// merge): the MCP tool offers `model` and does not require it.
++    #[test]
++    fn qa522_mcp_start_background_task_takes_an_optional_model() {
++        let tools = tools();
++        let tool = tools
++            .iter()
++            .find(|tool| tool.name == "start_background_task")
++            .unwrap();
++        let schema = (tool.schema)();
++        assert_eq!(
++            schema["properties"]["model"],
++            json!({"type": "string"}),
++            "{schema}"
++        );
++        let required: Vec<&str> = schema["required"]
++            .as_array()
++            .unwrap()
++            .iter()
++            .map(|value| value.as_str().unwrap())
++            .collect();
++        assert_eq!(required, ["repository", "prompt"], "model must stay optional");
++        let with = (tool.build)(
++            &json!({"repository": "demo", "prompt": "do it", "model": "gpt-6.2-sol"}),
++        )
++        .unwrap();
++        let ArchcarRequest::StartBackgroundTask { input } = with else {
++            panic!("expected start_background_task");
++        };
++        assert_eq!(input.model.as_deref(), Some("gpt-6.2-sol"));
++        let without = (tool.build)(&json!({"repository": "demo", "prompt": "do it"})).unwrap();
++        let ArchcarRequest::StartBackgroundTask { input } = without else {
++            panic!("expected start_background_task");
++        };
++        assert_eq!(input.model, None);
++    }
+ }
+diff --git a/crates/rune-desktop/src/screens/archductor/tests/dialogs.rs b/crates/rune-desktop/src/screens/archductor/tests/dialogs.rs
+index d9af9a5..84208a7 100644
+--- a/crates/rune-desktop/src/screens/archductor/tests/dialogs.rs
++++ b/crates/rune-desktop/src/screens/archductor/tests/dialogs.rs
+@@ -269,3 +269,120 @@ fn an_untouched_form_sends_the_agents_default_model() {
+         }]
+     );
+ }
++
++// ---- qa run 518 probes for PR #522 (reviewer-added, NOT for merge) ----
++
++/// Criterion 1 (new-Archductor dialog): one grouped "Agent and model" list
++/// where the agent switch used to be. Segment keys (`archductor-agent-0`)
++/// are gone and every option is agent+model.
++#[test]
++fn qa522_new_archductor_dialog_shows_one_grouped_agent_and_model_list() {
++    let (mut app, _served) = creating();
++    assert!(app.has("archductor-agent-trigger"), "{:?}", app.keys());
++    assert!(!app.has("archductor-agent-0"), "the agent switch is gone");
++    assert!(!app.has("archductor-agent-1"), "the agent switch is gone");
++    assert!(
++        app.has_text(crate::strings::composer::AGENT_AND_MODEL),
++        "{:?}",
++        app.texts()
++    );
++    assert!(app.snapshot("qa522-archductor-create-closed").exists());
++    app.click("archductor-agent-trigger");
++    for agent in ["claude", "codex"] {
++        for model in crate::domain::models::models(agent) {
++            let key = format!(
++                "archductor-agent-option-{}",
++                crate::ui::agent_model_choice_id(agent, Some(&model.id))
++            );
++            assert!(app.has(&key), "missing {key}");
++        }
++        assert!(!app.has(&format!("archductor-agent-option-{agent}")));
++    }
++    assert!(!app.has("archductor-agent-option-shell"));
++    assert!(app.snapshot("qa522-archductor-create-open-list").exists());
++    app.write_report(
++        "qa522-archductor-create-keys",
++        &app.keys()
++            .iter()
++            .filter(|key| key.starts_with("archductor-agent"))
++            .cloned()
++            .collect::<Vec<_>>()
++            .join("\n"),
++    );
++}
++
++/// Criterion 3 (new-Archductor dialog, untouched, a model remembered for
++/// another agent): that pair is sent, not the first agent's default.
++#[test]
++fn qa522_untouched_new_archductor_sends_the_remembered_model() {
++    let (mut app, _served) = creating();
++    let default = crate::domain::models::default_model("codex").map(|model| model.id.clone());
++    let remembered = crate::domain::models::models("codex")
++        .iter()
++        .map(|model| model.id.clone())
++        .find(|id| Some(id) != default.as_ref())
++        .expect("codex offers more than one model");
++    let choice = remembered.clone();
++    app.change(move |app| {
++        app.prefs.chat.default_model = Some(crate::settings::ModelChoice {
++            agent: "codex".to_owned(),
++            model: choice,
++        });
++    });
++    app.type_into("archductor-name", "Remembered");
++    app.click("archductor-create-submit");
++    assert_eq!(
++        changes(&app),
++        [ArchcarRequest::CreateArchductor {
++            name: "Remembered".to_owned(),
++            provider: Some("codex".to_owned()),
++            model: Some(remembered),
++            targets: Vec::new(),
++            message: None,
++        }]
++    );
++}
++
++/// qa run 518 probe for PR #522, criterion 2 (reviewer-added, NOT for
++/// merge): the new-Archductor dialog's request carries the model picked by
++/// CLICKING a row in the list, not only by dispatching the message. The
++/// dev's own test asserts the option exists and then dispatches Msg::Pick
++/// directly; this one drives the widget.
++#[test]
++fn qa522_clicking_a_model_in_the_new_archductor_list_sends_it() {
++    let (mut app, _served) = creating();
++    let default = crate::domain::models::default_model("claude").map(|model| model.id.clone());
++    let picked = crate::domain::models::models("claude")
++        .iter()
++        .map(|model| model.id.clone())
++        .find(|id| Some(id) != default.as_ref())
++        .expect("claude offers more than one model");
++    app.type_into("archductor-name", "Clicked");
++    app.click("archductor-agent-trigger");
++    app.click(&format!(
++        "archductor-agent-option-{}",
++        crate::ui::agent_model_choice_id("claude", Some(&picked))
++    ));
++    // The closed control now reads the model that was clicked.
++    assert!(
++        app.has_text(&crate::strings::composer::agent_model(
++            "Claude Code",
++            &crate::domain::models::label("claude", &picked)
++        )),
++        "{:?}",
++        app.texts()
++    );
++    assert!(app.snapshot("qa522-archductor-create-picked").exists());
++    app.click("archductor-create-submit");
++    assert_eq!(
++        changes(&app),
++        [ArchcarRequest::CreateArchductor {
++            name: "Clicked".to_owned(),
++            provider: Some("claude".to_owned()),
++            model: Some(picked.clone()),
++            targets: Vec::new(),
++            message: None,
++        }]
++    );
++    assert_ne!(Some(picked), default);
++}
+diff --git a/crates/rune-desktop/src/screens/dialogs/tests.rs b/crates/rune-desktop/src/screens/dialogs/tests.rs
+index 49bbf4c..0f76cd7 100644
+--- a/crates/rune-desktop/src/screens/dialogs/tests.rs
++++ b/crates/rune-desktop/src/screens/dialogs/tests.rs
+@@ -1076,3 +1076,112 @@ fn a_refused_background_task_shows_inline_and_keeps_the_task() {
+     harness.press(Key::Escape, Mods::default());
+     assert!(!harness.has("background-task-submit"));
+ }
++
++// ---- qa run 518 probes for PR #522 (reviewer-added, NOT for merge) ----
++
++/// Criterion 1 (background-task dialog): one grouped "Agent and model"
++/// list where an agent select used to be. The old select's options were
++/// keyed by the agent alone; every option is now agent+model.
++#[test]
++fn qa522_background_task_dialog_shows_one_grouped_agent_and_model_list() {
++    let mut harness = start(true, background_task());
++    assert!(
++        harness.has("background-task-agent-trigger"),
++        "{:?}",
++        harness.keys()
++    );
++    assert!(
++        harness.has_text(crate::strings::composer::AGENT_AND_MODEL),
++        "{:?}",
++        harness.texts()
++    );
++    // The closed control names the agent AND the model it will send.
++    let default = crate::domain::models::default_model("claude").expect("claude has a default");
++    assert!(
++        harness.has_text(&crate::strings::composer::agent_model(
++            "Claude",
++            &crate::strings::composer::default_model(&default.label)
++        )) || harness
++            .texts()
++            .iter()
++            .any(|text| text.contains("Claude") && text.contains(&default.label)),
++        "{:?}",
++        harness.texts()
++    );
++    assert!(harness.snapshot("qa522-background-task-closed").exists());
++    harness.click("background-task-agent-trigger");
++    // Every model of every managed agent is in the one list.
++    for agent in ["claude", "codex"] {
++        for model in crate::domain::models::models(agent) {
++            let key = format!(
++                "background-task-agent-option-{}",
++                crate::ui::agent_model_choice_id(agent, Some(&model.id))
++            );
++            assert!(harness.has(&key), "missing {key}");
++        }
++        // An agent-only option would be the old agent select.
++        assert!(!harness.has(&format!("background-task-agent-option-{agent}")));
++    }
++    // An agent with no model choice is still one row; a plain terminal is
++    // not offered at all.
++    assert!(harness.has("background-task-agent-option-gemini"));
++    assert!(!harness.has("background-task-agent-option-shell"));
++    assert!(harness.snapshot("qa522-background-task-open-list").exists());
++    harness.write_report(
++        "qa522-background-task-keys",
++        &harness
++            .keys()
++            .iter()
++            .filter(|key| key.starts_with("background-task-agent"))
++            .cloned()
++            .collect::<Vec<_>>()
++            .join("\n"),
++    );
++}
++
++/// Criterion 3 (background-task dialog, untouched, nothing remembered):
++/// the agent's own default model is sent, not `None`.
++#[test]
++fn qa522_untouched_background_task_sends_the_agents_default_model() {
++    let mut harness = start(true, background_task());
++    answer(&harness, is_task, || ArchcarResponse::Ack);
++    harness.type_into("background-task-task", "Untouched");
++    harness.click("background-task-submit");
++    let Some(ArchcarRequest::StartBackgroundTask { input }) = sent(&harness, is_task) else {
++        panic!("no background task was started");
++    };
++    assert_eq!(input.provider, "claude");
++    assert_eq!(
++        input.model,
++        crate::domain::models::default_model("claude").map(|model| model.id.clone())
++    );
++}
++
++/// Criterion 3 (background-task dialog, untouched, a model remembered for
++/// another agent): that pair is sent, not the first agent's default.
++#[test]
++fn qa522_untouched_background_task_sends_the_remembered_model() {
++    let mut harness = start(true, background_task());
++    answer(&harness, is_task, || ArchcarResponse::Ack);
++    let default = crate::domain::models::default_model("codex").map(|model| model.id.clone());
++    let remembered = crate::domain::models::models("codex")
++        .iter()
++        .map(|model| model.id.clone())
++        .find(|id| Some(id) != default.as_ref())
++        .expect("codex offers more than one model");
++    let choice = remembered.clone();
++    harness.change(move |app| {
++        app.prefs.chat.default_model = Some(crate::settings::ModelChoice {
++            agent: "codex".to_owned(),
++            model: choice,
++        });
++    });
++    harness.type_into("background-task-task", "Untouched");
++    harness.click("background-task-submit");
++    let Some(ArchcarRequest::StartBackgroundTask { input }) = sent(&harness, is_task) else {
++        panic!("no background task was started");
++    };
++    assert_eq!(input.provider, "codex");
++    assert_eq!(input.model, Some(remembered));
++    assert_ne!(input.model, default);
++}
