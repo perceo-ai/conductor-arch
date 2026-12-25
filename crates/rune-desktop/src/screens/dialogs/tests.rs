@@ -312,6 +312,122 @@ fn the_source_cards_are_a_radio_group() {
     assert!(prompt.has_state("checked"));
 }
 
+/// Electron drew the four sources as a two-by-two grid of equal cards, not
+/// as a list of radio rows.
+#[test]
+fn the_source_cards_sit_two_by_two() {
+    let mut harness = start(true, new_workspace());
+    let card = |harness: &Harness, slug: &str| {
+        harness
+            .rect(&format!("new-workspace-source-{slug}"))
+            .unwrap_or_else(|| panic!("no {slug} card"))
+    };
+    let [prompt, branch, github, linear] =
+        ["prompt", "branch", "github", "linear"].map(|slug| card(&harness, slug));
+    // Two rows of two: each pair shares a line, the second row sits below.
+    assert!((prompt[1] - branch[1]).abs() < 0.5, "{prompt:?} {branch:?}");
+    assert!((github[1] - linear[1]).abs() < 0.5, "{github:?} {linear:?}");
+    assert!(github[1] >= prompt[1] + prompt[3], "{prompt:?} {github:?}");
+    assert!(branch[0] >= prompt[0] + prompt[2], "{prompt:?} {branch:?}");
+    // One column each, and the cards of a row are one size.
+    assert!((prompt[0] - github[0]).abs() < 0.5, "{prompt:?} {github:?}");
+    assert!((branch[0] - linear[0]).abs() < 0.5, "{branch:?} {linear:?}");
+    for other in [branch, github, linear] {
+        assert!((prompt[2] - other[2]).abs() < 0.5, "{prompt:?} {other:?}");
+    }
+    assert!((prompt[3] - branch[3]).abs() < 0.5, "{prompt:?} {branch:?}");
+    // The grid fills the dialog's width, as the fields below it do.
+    let task = harness.rect("new-workspace-task").expect("the task field");
+    assert!((prompt[0] - task[0]).abs() < 0.5, "{prompt:?} {task:?}");
+    let right = |rect: [f32; 4]| rect[0] + rect[2];
+    assert!((right(branch) - right(task)).abs() < 0.5, "{branch:?} {task:?}");
+    // A card is still how a source is picked.
+    harness.click("new-workspace-source-branch");
+    assert!(harness.has("new-workspace-name"));
+    let tree = harness.dump_tree("dialogs-new-workspace-branch-picked");
+    let picked = tree
+        .find("new-workspace-source-branch")
+        .expect("the branch card");
+    assert!(picked.has_state("checked"));
+}
+
+/// The agent and model the open dialog would send a first message to.
+fn first_message_agent(harness: &mut Harness) -> Option<(String, Option<String>)> {
+    let mut shown = None;
+    harness.change(|app| {
+        shown = new_workspace::form(app)
+            .and_then(|form| new_workspace::first_message_agent(app, form));
+    });
+    shown
+}
+
+/// The exact model is picked in the dialog, and it is the one the first
+/// message's session starts on.
+#[test]
+fn a_prompt_runs_on_the_model_picked_in_the_dialog() {
+    use crate::domain::models;
+    let mut harness = start(true, new_workspace());
+    assert!(harness.has("new-workspace-model-trigger"));
+    // Untouched, the dialog shows and sends the agent's default.
+    let shown = first_message_agent(&mut harness);
+    let default = models::default_model("claude").map(|model| model.id.clone());
+    assert_eq!(shown, Some(("claude".to_owned(), default.clone())));
+    let other = models::models("claude")
+        .iter()
+        .map(|model| model.id.clone())
+        .find(|id| Some(id) != default.as_ref())
+        .expect("claude offers more than one model");
+    let picked = other.clone();
+    harness.change(move |app| new_workspace::update(app, new_workspace::Msg::Model(picked)));
+    answer(&harness, is_create, created);
+    harness.daemon.respond(|request| match request {
+        ArchcarRequest::CreateChatThread { provider, .. } => {
+            Some(ArchcarResponse::ChatThreadCreated {
+                thread: ArchcarChatThread {
+                    id: 7,
+                    provider: provider.clone(),
+                    title: String::new(),
+                    status: "idle".to_owned(),
+                    model: None,
+                    effort_mode: None,
+                    fast_mode: false,
+                    updated_at: "1766400000".to_owned(),
+                    archived_at: None,
+                },
+            })
+        }
+        ArchcarRequest::EnsureChatThreadSession { .. } | ArchcarRequest::QueueChatInput { .. } => {
+            Some(ArchcarResponse::Ack)
+        }
+        _ => None,
+    });
+    harness.type_into("new-workspace-task", "Fix the sidebar width");
+    harness.click("new-workspace-submit");
+    let session = sent(&harness, |request| {
+        matches!(request, ArchcarRequest::EnsureChatThreadSession { .. })
+    });
+    let Some(ArchcarRequest::EnsureChatThreadSession { harness: options, .. }) = session else {
+        panic!("no session was started: {session:?}");
+    };
+    assert_eq!(options.and_then(|options| options.model), Some(other));
+}
+
+/// A model belongs to one agent: picking another agent drops the pick and
+/// offers that agent's own models.
+#[test]
+fn changing_the_agent_drops_the_picked_model() {
+    use crate::domain::models;
+    let mut harness = start(true, new_workspace());
+    let claude = models::models("claude")[0].id.clone();
+    harness.change(move |app| new_workspace::update(app, new_workspace::Msg::Model(claude)));
+    harness.change(|app| {
+        new_workspace::update(app, new_workspace::Msg::Agent("codex".to_owned()));
+    });
+    let shown = first_message_agent(&mut harness);
+    let default = models::default_model("codex").map(|model| model.id.clone());
+    assert_eq!(shown, Some(("codex".to_owned(), default)));
+}
+
 #[test]
 fn an_error_is_tied_to_its_field() {
     let mut harness = start(true, add_repository());

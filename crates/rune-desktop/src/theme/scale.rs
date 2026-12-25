@@ -206,6 +206,11 @@ pub mod size {
     /// The pairing code, and the window it is shown in.
     pub const PAIRING_CODE: f32 = 232.0;
     pub const PAIRING_WINDOW: (f32, f32) = (360.0, 480.0);
+    /// The least width of a start-from card in the new-workspace dialog: two
+    /// fit side by side in the wide dialog and grow to share the line.
+    pub const SOURCE_CARD: f32 = 264.0;
+    /// The least height of a start-from card, so all four are one size.
+    pub const SOURCE_CARD_MIN_HEIGHT: f32 = 76.0;
     /// A card in a grid of cards that wraps.
     pub const GRID_CARD: f32 = 264.0;
     /// The list of sections beside a settings page.
