@@ -966,6 +966,10 @@ enum ArchcarCommand {
         base: Option<String>,
         #[arg(long, default_value = "codex")]
         provider: String,
+        /// Model the primary agent starts on. Defaults to the provider's own
+        /// choice.
+        #[arg(long)]
+        model: Option<String>,
         /// Skip the repository's configured checks when the agent goes idle.
         #[arg(long)]
         no_checks: bool,
@@ -2519,6 +2523,7 @@ fn run_cli() -> Result<()> {
                     branch,
                     base,
                     provider,
+                    model,
                     no_checks,
                     open_pr,
                     ready_pr,
@@ -2546,6 +2551,7 @@ fn run_cli() -> Result<()> {
                             branch,
                             base_ref: base,
                             provider,
+                            model,
                             run_checks: !no_checks,
                             open_pr,
                             draft_pr: !ready_pr,
@@ -8237,6 +8243,8 @@ mod tests {
             "Captain",
             "--provider",
             "codex",
+            "--model",
+            "gpt-6.2-sol",
             "--workspace",
             "berlin",
             "--chat",
@@ -8249,6 +8257,7 @@ mod tests {
                     archductor_cmd::ArchductorCommand::Create {
                         name,
                         provider,
+                        model,
                         workspaces,
                         chats,
                         message,
@@ -8256,6 +8265,7 @@ mod tests {
             } => {
                 assert_eq!(name, "Captain");
                 assert_eq!(provider.as_deref(), Some("codex"));
+                assert_eq!(model.as_deref(), Some("gpt-6.2-sol"));
                 assert_eq!(workspaces, vec!["berlin".to_owned()]);
                 assert_eq!(chats, vec![7]);
                 assert_eq!(message.as_deref(), Some("keep them moving"));

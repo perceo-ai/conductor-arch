@@ -28,6 +28,7 @@ pub fn open_create(app: &mut AppState, opener: Option<String>) {
     app.screens.archductor.create = Some(CreateForm {
         name: TextEdit::new(""),
         agent: None,
+        model: None,
         instructions: TextEdit::new(""),
         selection: Selection::default(),
         choosing: None,
@@ -74,25 +75,25 @@ pub fn picking(app: &mut AppState) -> Option<&mut Selection> {
     }
 }
 
-/// The agent a new Archductor runs on: the one picked, else the one this
-/// device's new chats use, else the first that can work unattended. `None`
-/// leaves the choice to the daemon.
+/// The agent a new Archductor runs on and the model its chat starts on:
+/// the pair picked, else what this device's new chats use, else the first
+/// agent that can work unattended on its default model. `None` leaves the
+/// choice to the daemon.
 #[must_use]
-pub fn agent(app: &AppState, form: &CreateForm) -> Option<String> {
-    let agents = &app.screens.dialogs.agents;
-    let remembered = app.prefs.chat.default_model.as_ref();
-    match form.agent.as_deref() {
-        Some(picked) => agents.managed().find(|agent| agent.key == picked),
-        None => agents.preferred(remembered.map(|choice| choice.agent.as_str())),
-    }
-    .map(|agent| agent.key.clone())
+pub fn agent(app: &AppState, form: &CreateForm) -> Option<(String, Option<String>)> {
+    app.screens.dialogs.agents.chosen(
+        form.agent.as_deref(),
+        form.model.as_deref(),
+        app.prefs.chat.default_model.as_ref(),
+    )
 }
 
 pub fn create(app: &mut AppState) {
-    let provider = match &app.screens.archductor.create {
-        Some(form) => agent(app, form),
+    let (provider, model) = match &app.screens.archductor.create {
+        Some(form) => agent(app, form).unzip(),
         None => return,
     };
+    let model = model.flatten();
     let Some(form) = &mut app.screens.archductor.create else {
         return;
     };
@@ -108,6 +109,7 @@ pub fn create(app: &mut AppState) {
     let request = ArchcarRequest::CreateArchductor {
         name,
         provider,
+        model,
         targets: form.selection.specs(),
         message: (!message.is_empty()).then(|| message.to_owned()),
     };

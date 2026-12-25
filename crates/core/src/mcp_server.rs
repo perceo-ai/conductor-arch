@@ -1084,6 +1084,7 @@ pub fn tools() -> Vec<ToolSpec> {
                         "prompt": {"type": "string"},
                         "title": {"type": "string"},
                         "provider": {"type": "string", "enum": ["codex", "claude"]},
+                        "model": {"type": "string"},
                         "run_checks": {"type": "boolean"},
                         "open_pr": {"type": "boolean"},
                         "draft_pr": {"type": "boolean"},
@@ -1114,6 +1115,7 @@ pub fn tools() -> Vec<ToolSpec> {
                         base_ref: optional_string(args, "base_ref"),
                         provider: optional_string(args, "provider")
                             .unwrap_or_else(|| "codex".to_owned()),
+                        model: optional_string(args, "model"),
                         run_checks: bool_arg(args, "run_checks", true),
                         open_pr: bool_arg(args, "open_pr", false),
                         draft_pr: bool_arg(args, "draft_pr", true),

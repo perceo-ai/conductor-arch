@@ -943,6 +943,10 @@ pub enum ArchcarRequest {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         provider: Option<String>,
+        /// The model its chat starts on. `None` leaves the choice to the
+        /// provider.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         targets: Vec<crate::archductors::ArchductorTargetSpec>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2637,9 +2641,10 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
             token.chars().count()
         ),
         ArchcarRequest::StartBackgroundTask { input } => format!(
-            "start_background_task repository={} provider={} open_pr={} prompt_chars={}",
+            "start_background_task repository={} provider={} model={} open_pr={} prompt_chars={}",
             input.repository,
             input.provider,
+            input.model.as_deref().unwrap_or("-"),
             input.open_pr,
             input.prompt.chars().count()
         ),
@@ -2658,10 +2663,14 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ListArchductors {} => "list_archductors".to_owned(),
         ArchcarRequest::GetArchductor { id } => format!("get_archductor id={id}"),
         ArchcarRequest::CreateArchductor {
-            provider, targets, ..
+            provider,
+            model,
+            targets,
+            ..
         } => format!(
-            "create_archductor provider={} targets={}",
+            "create_archductor provider={} model={} targets={}",
             provider.as_deref().unwrap_or("-"),
+            model.as_deref().unwrap_or("-"),
             targets.len()
         ),
         ArchcarRequest::RenameArchductor { id, .. } => format!("rename_archductor id={id}"),
@@ -5673,7 +5682,7 @@ mod tests {
         let parsed: ArchcarRequest = serde_json::from_str(wire).unwrap();
         assert!(matches!(
             &parsed,
-            ArchcarRequest::CreateArchductor { name, provider: None, targets, message: Some(m) }
+            ArchcarRequest::CreateArchductor { name, provider: None, model: None, targets, message: Some(m) }
                 if name == "Captain" && targets.len() == 2 && m == "go"
         ));
         assert_eq!(serde_json::to_string(&parsed).unwrap(), wire);

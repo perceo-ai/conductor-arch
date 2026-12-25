@@ -34,6 +34,9 @@ pub enum ArchductorCommand {
         /// Agent provider (claude, codex, or any managed provider).
         #[arg(long)]
         provider: Option<String>,
+        /// Model its chat starts on. Defaults to the provider's own choice.
+        #[arg(long)]
+        model: Option<String>,
         /// Watch every chat in this workspace. Repeatable.
         #[arg(long = "workspace", value_name = "WORKSPACE")]
         workspaces: Vec<String>,
@@ -219,6 +222,7 @@ pub fn run(paths: &AppPaths, command: ArchductorCommand) -> Result<()> {
         ArchductorCommand::Create {
             name,
             provider,
+            model,
             workspaces,
             chats,
             message,
@@ -228,6 +232,7 @@ pub fn run(paths: &AppPaths, command: ArchductorCommand) -> Result<()> {
                 ArchcarRequest::CreateArchductor {
                     name,
                     provider,
+                    model,
                     targets: specs(workspaces, chats),
                     message,
                 },

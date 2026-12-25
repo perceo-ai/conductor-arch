@@ -7,10 +7,11 @@ use super::{Form, Invalid, KEY, Msg, agent, form_mut, update};
 use crate::screens::dialogs::form;
 use crate::screens::dialogs::picker::Fetch;
 use crate::state::AppState;
+use crate::strings::composer as composer_copy;
 use crate::strings::dialogs::{self as shared, background_task as copy};
 use crate::theme::space;
 use crate::ui::dialog::{Dialog, DialogWidth};
-use crate::ui::{Select, Ui};
+use crate::ui::{AgentModelSelect, Ui};
 
 fn send(msg: fn() -> Msg) -> impl Fn(&mut AppState) + 'static {
     move |app| update(app, msg())
@@ -91,16 +92,24 @@ fn agents(app: &AppState, form: &Form, ui: &mut Ui) -> Vec<El> {
         Fetch::Failed(reason) => return vec![form::note(ui, "background-task-agents", reason)],
         Fetch::Ready(_) => {}
     }
-    let Some(current) = agent(app, form) else {
+    let Some((current, model)) = agent(app, form) else {
         return vec![form::note(ui, "background-task-agents", shared::NO_AGENTS)];
     };
-    let select = Select::new("background-task-agent", shared::AGENT)
-        .choices(list.managed().map(|agent| (agent.key.as_str(), agent.name.as_str())))
-        .current(Some(&current))
-        .build(app, ui, |app, id| update(app, Msg::Agent(id.to_owned())));
+    // One list, as Electron's "Agent and model" select was: picking a
+    // model picks its agent.
+    let select = AgentModelSelect::new("background-task-agent")
+        .agents(list.managed().map(|agent| (agent.key.as_str(), agent.name.as_str())))
+        .current(&current, model.as_deref())
+        .build(app, ui, |app, agent, model| {
+            let pick = Msg::Pick {
+                agent: agent.to_owned(),
+                model: model.map(str::to_owned),
+            };
+            update(app, pick);
+        });
     let mut parts = vec![
         Field::new()
-            .label(shared::AGENT)
+            .label(composer_copy::AGENT_AND_MODEL)
             .control(select)
             .build(&ui.kit),
     ];
