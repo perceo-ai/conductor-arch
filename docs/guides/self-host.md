@@ -49,6 +49,11 @@ or feed an agent. The daemon enforces the level on every request.
 - **MCP clients** (e.g. a claude.ai custom connector): the server URL is
   `https://<domain>/mcp` with the token as the bearer. A `read` token can
   list and inspect; prompting an agent needs `full`.
+- **MCP clients that use OAuth**: give them the same `https://<domain>/mcp`
+  URL and pick OAuth; the daemon runs the flow itself. The browser lands on
+  an authorize page where you paste one of your tokens, and the client gets
+  a new revocable token with exactly that token's access level
+  (`archductor token list` shows it as `oauth:<client>:…`).
 
 ## Give it work
 

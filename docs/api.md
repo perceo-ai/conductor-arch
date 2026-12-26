@@ -69,6 +69,19 @@ request each call builds. One request per connection (`Connection: close`);
 chunked request bodies are refused. The listener is cleartext — terminate
 TLS in front of it.
 
+The HTTP face also carries a minimal OAuth 2.1 authorization server for MCP
+clients that need the flow: RFC 8414/9728 discovery (and a
+`WWW-Authenticate` pointer on 401), RFC 7591 dynamic registration (public
+clients, PKCE S256 required), an authorize page where the operator pastes an
+existing token, and a token endpoint with `authorization_code` and
+`refresh_token` grants. The issued access token *is* a named token
+(`oauth:<client>:<suffix>`, the pasted credential's level, 30-day expiry;
+refresh rotates it, and `revoke_access_token` severs the refresh grant), so
+listing, levels, expiry and revocation are the ones above. State lives in
+`archcar.oauth.json` (owner-only) next to the token files;
+`ARCHDUCTOR_ARCHCAR_PUBLIC_URL` overrides the origin in the discovery
+documents when the `Host` header should not decide it.
+
 TLS was considered and
 not built: it would encrypt the channel but leave the single shared credential
 and the open port in place, where SSH removes all three problems using the

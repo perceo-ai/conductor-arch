@@ -5,6 +5,7 @@ pub mod handoff;
 pub mod harness;
 pub mod harness_contract;
 pub mod http;
+pub mod oauth;
 pub mod protocol;
 pub mod remote;
 pub mod server;

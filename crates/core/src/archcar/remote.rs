@@ -782,6 +782,12 @@ pub fn revoke_named_token(paths: &AppPaths, name_or_id: &str) -> Result<Option<N
     Ok(Some(removed))
 }
 
+/// Owner-only permissions for a credential-bearing file; shared with the
+/// OAuth store.
+pub(crate) fn restrict_file_to_owner(path: &Path) -> Result<()> {
+    restrict_to_owner(path)
+}
+
 fn write_token(path: &Path, token: &str) -> Result<()> {
     std::fs::write(path, format!("{token}\n"))
         .with_context(|| format!("write archcar token {}", path.display()))?;

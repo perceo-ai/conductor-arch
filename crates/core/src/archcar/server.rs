@@ -754,6 +754,9 @@ fn handle_http_connection(
         }
     };
 
+    if try_oauth_routes(&request, paths, &mut writer)? {
+        return Ok(());
+    }
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/healthz") => http::respond(&mut writer, 200, "text/plain", b"ok")?,
         ("POST", "/rpc") | ("POST", "/mcp") => {
@@ -767,10 +770,17 @@ fn handle_http_connection(
                 .filter(|presented| !presented.is_empty() && !legacy.is_empty())
                 .and_then(|presented| remote::credential_level(presented, &legacy, &named));
             let Some(access) = access else {
-                http::respond(
+                // The WWW-Authenticate pointer is how an OAuth-capable MCP
+                // client finds the authorization server.
+                let origin = http::request_origin(&request);
+                let challenge = format!(
+                    "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource\""
+                );
+                http::respond_with_headers(
                     &mut writer,
                     401,
                     "application/json",
+                    &[("WWW-Authenticate", &challenge)],
                     br#"{"type":"error","message":"archcar authentication failed"}"#,
                 )?;
                 return Ok(());
@@ -795,6 +805,109 @@ fn handle_http_connection(
         )?,
     }
     Ok(())
+}
+
+/// The OAuth surface of the HTTP face: discovery, registration, the
+/// authorize page, and the token endpoint. Unauthenticated by design — this
+/// is how a client *gets* a credential; what it gets is gated by the
+/// existing token the owner pastes on the authorize page. Returns whether
+/// the request was one of these routes.
+fn try_oauth_routes(
+    request: &super::http::HttpRequest,
+    paths: &AppPaths,
+    writer: &mut std::net::TcpStream,
+) -> Result<bool> {
+    use super::http;
+    use super::oauth;
+
+    let origin = http::request_origin(request);
+    match (request.method.as_str(), request.path.as_str()) {
+        // RFC 8414/9728 allow a path suffix on the well-known documents.
+        ("GET", path) if path.starts_with("/.well-known/oauth-authorization-server") => {
+            let body = serde_json::to_vec(&oauth::authorization_server_metadata(&origin))?;
+            http::respond(writer, 200, "application/json", &body)?;
+        }
+        ("GET", path) if path.starts_with("/.well-known/oauth-protected-resource") => {
+            let body = serde_json::to_vec(&oauth::protected_resource_metadata(&origin))?;
+            http::respond(writer, 200, "application/json", &body)?;
+        }
+        ("POST", "/oauth/register") => match oauth::register_client(paths, &request.body) {
+            Ok(client) => {
+                http::respond(
+                    writer,
+                    201,
+                    "application/json",
+                    &serde_json::to_vec(&client)?,
+                )?;
+            }
+            Err(err) => {
+                let body = serde_json::json!({
+                    "error": "invalid_client_metadata",
+                    "error_description": err.to_string(),
+                });
+                http::respond(writer, 400, "application/json", &serde_json::to_vec(&body)?)?;
+            }
+        },
+        ("GET", "/oauth/authorize") => match oauth::validate_authorize(paths, &request.query) {
+            Ok(params) => {
+                let client_name = oauth::load_store(paths)?
+                    .clients
+                    .iter()
+                    .find(|client| client.client_id == params.client_id)
+                    .map(|client| client.client_name.clone())
+                    .unwrap_or_else(|| "client".to_owned());
+                let page = oauth::authorize_page(&params, &client_name, None);
+                http::respond(writer, 200, "text/html; charset=utf-8", page.as_bytes())?;
+            }
+            // Render the reason; never redirect an unvalidated request.
+            Err(err) => {
+                let page = format!("<!doctype html><p>{err}</p>");
+                http::respond(writer, 400, "text/html; charset=utf-8", page.as_bytes())?;
+            }
+        },
+        ("POST", "/oauth/authorize") => {
+            let form = String::from_utf8_lossy(&request.body);
+            match oauth::approve_authorize(paths, &form) {
+                Ok(Ok(redirect)) => http::respond_with_headers(
+                    writer,
+                    302,
+                    "text/plain",
+                    &[("Location", &redirect)],
+                    b"",
+                )?,
+                Ok(Err(page)) => {
+                    http::respond(writer, 200, "text/html; charset=utf-8", page.as_bytes())?;
+                }
+                Err(err) => {
+                    let page = format!("<!doctype html><p>{err}</p>");
+                    http::respond(writer, 400, "text/html; charset=utf-8", page.as_bytes())?;
+                }
+            }
+        }
+        ("POST", "/oauth/token") => {
+            let form = String::from_utf8_lossy(&request.body);
+            match oauth::token_endpoint(paths, &form) {
+                Ok(response) => {
+                    http::respond(
+                        writer,
+                        200,
+                        "application/json",
+                        &serde_json::to_vec(&response)?,
+                    )?;
+                }
+                Err(error) => {
+                    http::respond(
+                        writer,
+                        400,
+                        "application/json",
+                        &serde_json::to_vec(&error)?,
+                    )?;
+                }
+            }
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 fn handle_http_rpc(
@@ -4086,8 +4199,16 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
             }
         }
         ArchcarRequest::RevokeAccessToken { name_or_id } => {
-            match remote::revoke_named_token(&AppPaths::from_env(), &name_or_id) {
-                Ok(Some(token)) => ArchcarResponse::AccessTokenRevoked { name: token.name },
+            let paths = AppPaths::from_env();
+            match remote::revoke_named_token(&paths, &name_or_id) {
+                Ok(Some(token)) => {
+                    // An OAuth-minted token must not come back on the next
+                    // refresh; sever its grant with it.
+                    if let Err(err) = super::oauth::forget_grants_for_token(&paths, &token.id) {
+                        warn!(error = %err, "revoked token's oauth grants were not cleared");
+                    }
+                    ArchcarResponse::AccessTokenRevoked { name: token.name }
+                }
                 Ok(None) => ArchcarResponse::Error {
                     message: format!("no access token named `{name_or_id}`"),
                 },
@@ -9849,6 +9970,75 @@ mod tests {
             ),
         );
         assert!(reply.starts_with("HTTP/1.1 202"), "{reply}");
+    }
+
+    /// The OAuth surface answers over HTTP: discovery documents without a
+    /// credential, a 401 that points at them, and a registration that an
+    /// authorize page then validates against.
+    #[test]
+    fn oauth_discovery_registration_and_the_401_pointer_work_over_http() {
+        let temp = tempfile::tempdir().unwrap();
+
+        // 401 on /mcp carries the resource-metadata pointer.
+        let reply = http_exchange(
+            temp.path(),
+            "POST /mcp HTTP/1.1\r\nHost: d.example\r\nX-Forwarded-Proto: https\r\nContent-Length: 2\r\n\r\n{}",
+        );
+        assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
+        assert!(
+            reply.contains(
+                "WWW-Authenticate: Bearer resource_metadata=\"https://d.example/.well-known/oauth-protected-resource\""
+            ),
+            "{reply}"
+        );
+
+        // Discovery names the endpoints on the request's own origin.
+        let reply = http_exchange(
+            temp.path(),
+            "GET /.well-known/oauth-authorization-server HTTP/1.1\r\nHost: d.example\r\nX-Forwarded-Proto: https\r\n\r\n",
+        );
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(
+            reply.contains("\"token_endpoint\":\"https://d.example/oauth/token\""),
+            "{reply}"
+        );
+
+        // Register, then the authorize page renders for that client.
+        let body = r#"{"client_name":"Web","redirect_uris":["https://web.example/cb"]}"#;
+        let reply = http_exchange(
+            temp.path(),
+            &format!(
+                "POST /oauth/register HTTP/1.1\r\nHost: d.example\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert!(reply.starts_with("HTTP/1.1 201"), "{reply}");
+        let client_id = reply
+            .split("\"client_id\":\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned();
+        let reply = http_exchange(
+            temp.path(),
+            &format!(
+                "GET /oauth/authorize?response_type=code&code_challenge_method=S256&code_challenge=x&client_id={client_id}&redirect_uri=https%3A%2F%2Fweb.example%2Fcb HTTP/1.1\r\nHost: d.example\r\n\r\n"
+            ),
+        );
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(reply.contains("Authorize Web"), "{reply}");
+
+        // An unregistered redirect_uri renders an error, never a redirect.
+        let reply = http_exchange(
+            temp.path(),
+            &format!(
+                "GET /oauth/authorize?response_type=code&code_challenge_method=S256&code_challenge=x&client_id={client_id}&redirect_uri=https%3A%2F%2Fevil.example%2Fcb HTTP/1.1\r\nHost: d.example\r\n\r\n"
+            ),
+        );
+        assert!(reply.starts_with("HTTP/1.1 400"), "{reply}");
+        assert!(!reply.contains("Location:"), "{reply}");
     }
 
     /// One round trip over a real socket pair: send one request line under

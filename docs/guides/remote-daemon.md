@@ -609,6 +609,15 @@ including per MCP tool call: a `read` bearer can list and watch, but
 cleartext HTTP: keep it on loopback or put TLS in front (the self-hosting
 guide's proxy does this) before leaving the machine.
 
+MCP clients that authenticate with OAuth instead of a pasted bearer (a
+claude.ai custom connector, say) are served by the same address: the daemon
+answers the OAuth discovery documents, registers the client dynamically,
+and sends you to an authorize page where you paste one of your existing
+tokens. The client then receives a **new named token with exactly that
+token's access level** — it shows up in `archductor token list` as
+`oauth:<client>:<suffix>`, expires in 30 days (refreshing rotates it), and
+`archductor token revoke` cuts that client off alone.
+
 ## Protocol details
 
 `docs/api.md` documents the transports, the envelope format, the workflow
