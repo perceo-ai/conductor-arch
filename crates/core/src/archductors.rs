@@ -16,9 +16,9 @@
 //!
 //! Watching. [`targets_snapshot`] reduces the shared status report to one
 //! state per monitored chat, and [`transitions`] diffs two snapshots. The
-//! daemon turns transitions into a short digest ([`digest_message`]) queued
-//! into the Archductor's chat, so the agent wakes on what changed instead of
-//! polling. The first snapshot is a baseline and produces nothing.
+//! daemon turns transitions into a short digest ([`digest_message`]) sent
+//! into the Archductor's chat, mid-turn when its agent can be steered, so the
+//! agent wakes on what changed instead of polling. The first snapshot is a baseline and produces nothing.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -44,7 +44,9 @@ pub const ARCHDUCTOR_ENV: &str = "ARCHDUCTOR_ARCHDUCTOR_ID";
 /// provider works: the role and targets reach the agent through instruction
 /// files in its own folder, which every provider reads.
 pub const DEFAULT_PROVIDER: &str = "claude";
-/// Shortest gap between two watch updates queued into one Archductor's chat.
+/// Opens every message the daemon posts about an Archductor's targets.
+pub(crate) const WATCH_PREFIX: &str = "[Archductor watch]";
+/// Shortest gap between two watch updates sent to one Archductor's chat.
 pub const WATCH_UPDATE_MIN_INTERVAL_SECS: u64 = 30;
 
 /// SQL fragment: true for a workspace row that is not the hidden home.
@@ -693,7 +695,8 @@ pub fn archductor_system_prompt(archductor: &Archductor) -> String {
     prompt.push_str(
         "\nArchductor will post a short status digest into this chat when a monitored chat \
          finishes a turn, starts waiting for input, looks stalled, or fails, and when your \
-         targets change. You do not need to poll on a timer.\n\n\
+         targets change. It can arrive in the middle of your turn: take it in and carry on. \
+         You do not need to poll on a timer.\n\n\
          Tools: the `archductor` MCP server is your main interface. It offers \
          list_workspaces, list_repositories, list_sessions, list_attention, read_chat, \
          get_summary, list_tasks, my_targets, create_workspace, rename_workspace, \
@@ -818,9 +821,9 @@ pub fn transitions(previous: &TargetSnapshot, next: &TargetSnapshot) -> Vec<Targ
     out
 }
 
-/// The message queued into an Archductor's chat for a batch of transitions.
+/// The message sent into an Archductor's chat for a batch of transitions.
 pub fn digest_message(transitions: &[TargetTransition]) -> String {
-    let mut message = String::from("[Archductor watch] Your monitored chats changed:\n");
+    let mut message = format!("{WATCH_PREFIX} Your monitored chats changed:\n");
     for transition in transitions {
         let chat = &transition.chat;
         let what = match chat.state {
@@ -851,12 +854,12 @@ pub fn digest_message(transitions: &[TargetTransition]) -> String {
     message
 }
 
-/// The message queued when the target list itself changed.
+/// The message sent when the target list itself changed.
 pub fn targets_changed_message(archductor: &Archductor) -> String {
     if archductor.targets.is_empty() {
-        return "[Archductor watch] You are no longer monitoring anything.".to_owned();
+        return format!("{WATCH_PREFIX} You are no longer monitoring anything.");
     }
-    let mut message = String::from("[Archductor watch] Your targets changed. You now monitor:\n");
+    let mut message = format!("{WATCH_PREFIX} Your targets changed. You now monitor:\n");
     for target in &archductor.targets {
         message.push_str(&format!("- {}\n", defang(&target.label())));
     }
@@ -866,7 +869,7 @@ pub fn targets_changed_message(archductor: &Archductor) -> String {
     message
 }
 
-/// A digest ready to be queued into one Archductor's chat.
+/// A digest ready to be sent into one Archductor's chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchDelivery {
     pub archductor_id: i64,
@@ -1365,6 +1368,7 @@ mod tests {
             assert!(prompt.contains(tool), "{tool} missing from the prompt");
         }
         assert!(prompt.contains("`archductor` CLI, which is on your PATH"));
+        assert!(prompt.contains("It can arrive in the middle of your turn"));
     }
 
     fn captain(paused: bool) -> Archductor {

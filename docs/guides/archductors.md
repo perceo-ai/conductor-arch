@@ -51,8 +51,13 @@ A running Archductor is told when its targets change.
 The daemon compares each target chat's state (the same states `archductor
 status` and the Attention queue use) and, when one **finishes a turn**, starts
 **waiting for input**, **looks stalled** (no progress for 10+ minutes), or
-**fails**, it queues one short *Watch update* into the Archductor's chat. That
+**fails**, it sends one short *Watch update* into the Archductor's chat. That
 wakes the agent; it does not poll.
+
+A busy Archductor does not have to finish first. Claude and Codex take the
+update into the turn they are running, as with `session send --immediate`;
+nothing running is interrupted. Agents that take one prompt at a time get it
+right after the current turn, ahead of anything else queued in the chat.
 
 - At most one update every 30 seconds per Archductor. Changes in between are
   batched into the next one.
@@ -62,8 +67,8 @@ wakes the agent; it does not poll.
   updates**; CLI: `archductor archductor pause|resume <name>`). Nothing is
   replayed on resume.
 
-Every update is a turn for the agent, so a busy board costs tokens. Pause one
-you are not using.
+Every update costs the agent a turn, or adds to the one it is running, so a
+busy board costs tokens. Pause one you are not using.
 
 ## What it can do
 
