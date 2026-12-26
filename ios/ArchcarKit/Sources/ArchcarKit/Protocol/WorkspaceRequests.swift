@@ -58,28 +58,11 @@ public struct CreateWorkspaceRequest: ArchcarRequestBody {
     }
 }
 
-/// Describe the task and let the daemon name the workspace and branch from it.
-public struct CreateWorkspaceFromPromptRequest: ArchcarRequestBody {
-    public static let typeName = "create_workspace_from_prompt"
+/// The branches a new workspace can start from.
+public struct ListRepositoryBranchesRequest: ArchcarRequestBody {
+    public static let typeName = "list_repository_branches"
     public let repository: String
-    public let prompt: String
-    public let name: String?
-    public let branch: String?
-    public let baseRef: String?
-
-    public init(repository: String, prompt: String, name: String? = nil,
-                branch: String? = nil, baseRef: String? = nil) {
-        self.repository = repository
-        self.prompt = prompt
-        self.name = name
-        self.branch = branch
-        self.baseRef = baseRef
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case repository, prompt, name, branch
-        case baseRef = "base_ref"
-    }
+    public init(repository: String) { self.repository = repository }
 }
 
 public struct CreateWorkspaceFromIssueRequest: ArchcarRequestBody {

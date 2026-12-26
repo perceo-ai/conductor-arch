@@ -66,6 +66,12 @@ final class LiveDaemonUITests: XCTestCase {
 
         let titleField = app.textFields["Title"]
         XCTAssertTrue(titleField.waitForExistence(timeout: 5))
+        // The sheet offers the machine's agents and never a sign-in command:
+        // nothing here knows whether an agent is signed out.
+        XCTAssertTrue(app.buttons["agent-and-model"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS[c] 'login' OR label CONTAINS[c] 'sign in'")).firstMatch.exists)
+        attach(app, "new-chat")
         app.enter("Phone chat", into: titleField)
         app.buttons["Create"].tap()
 
@@ -157,6 +163,51 @@ final class LiveDaemonUITests: XCTestCase {
         add(shot)
     }
 
+    /// A task typed while creating a workspace reaches an agent, and the app
+    /// lands in the chat it was sent to.
+    ///
+    /// Opt-in via ARCHDUCTOR_UITEST_ANSWER, a line the agent answers with:
+    /// it needs an agent on the daemon's machine, real or replayed.
+    func testATaskStartsAnAgentInANewWorkspace() throws {
+        let config = try liveConfig()
+        guard let expected = ProcessInfo.processInfo.environment["ARCHDUCTOR_UITEST_ANSWER"] else {
+            throw XCTSkip("No agent configured for this run.")
+        }
+        let app = pair(XCUIApplication(), with: config)
+
+        let new = app.buttons["New workspace"].firstMatch
+        XCTAssertTrue(new.waitForExistence(timeout: 20))
+        new.tap()
+        for source in ["branch", "github", "linear", "prompt"] {
+            let card = app.buttons["workspace-source-\(source)"]
+            XCTAssertTrue(card.waitForExistence(timeout: 10), "no card for \(source)")
+            card.tap()
+            XCTAssertTrue(card.isSelected)
+            attach(app, "new-workspace-\(source)")
+        }
+
+        app.buttons["agent-and-model"].tap()
+        app.buttons["Claude Code"].firstMatch.tap()
+        app.buttons["Claude Opus 5.5"].firstMatch.tap()
+        app.enter("tidy up the readme", into: app.textFields["workspace-prompt"].exists
+            ? app.textFields["workspace-prompt"] : app.textViews["workspace-prompt"])
+        attach(app, "new-workspace-filled")
+        app.buttons["workspace-create"].tap()
+
+        XCTAssertTrue(app.textFields["chat-composer"].waitForExistence(timeout: 30), "never opened the chat")
+        XCTAssertTrue(app.staticTexts["tidy up the readme"].waitForExistence(timeout: 30), "task never sent")
+        let answer = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", expected)).firstMatch
+        XCTAssertTrue(answer.waitForExistence(timeout: 60), "the agent never answered")
+        attach(app, "new-workspace-agent-answered")
+    }
+
+    private func attach(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// Repositories, workspace creation, and the review surface, against a
     /// daemon with a real edit in its worktree.
     func testReviewsARealChangeAndCreatesAWorkspace() throws {
@@ -200,7 +251,7 @@ final class LiveDaemonUITests: XCTestCase {
             : app.textFields["workspace-prompt"]
         XCTAssertTrue(promptField.waitForExistence(timeout: 10))
         app.enter("tidy up the readme", into: promptField)
-        app.buttons["Create"].tap()
+        app.buttons["workspace-create"].tap()
 
         // The daemon names it, so the assertion is that the list grew rather
         // than that a particular name appeared.

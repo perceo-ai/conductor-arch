@@ -1,5 +1,22 @@
 # Progress
 
+## iOS Starts Agents, And The Desktop's New-Workspace Screen (2026-12-26)
+
+- A task typed while creating a workspace on the phone now reaches an agent.
+  Before, the phone only asked for the worktree: no chat was opened and the
+  task was never sent. It now takes the desktop's steps (create, open a chat,
+  start its agent, queue the first message) and lands in that chat. A message
+  that could not be sent is kept as the chat's draft.
+- New chat no longer shows each agent's sign-in command. That text is a
+  constant of the agent registry, not a check, so it read as "not logged in"
+  for agents that were. The sheet also starts the agent on the chosen model,
+  and stays open with the reason when the daemon refuses.
+- New workspace is the desktop's dialog: four source cards with a readiness
+  pill, one agent-and-model picker, and "What will be created". Upright the
+  cards are two by two; on its side, four in a row.
+- Not done: the phone takes an issue or pull request by number. The daemon has
+  no request that lists them. CLI and desktop are unchanged.
+
 ## iOS Compact Type And Density Everywhere (2026-12-24)
 
 - The whole phone app is drawn at the sidebar's scale: the desktop's type

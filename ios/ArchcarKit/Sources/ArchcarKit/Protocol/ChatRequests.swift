@@ -29,21 +29,33 @@ public struct CreateChatThreadRequest: ArchcarRequestBody {
     }
 }
 
+/// How to start an agent. Mirrors the part of `SessionHarnessOptions` the
+/// phone sets; the daemon defaults the rest.
+public struct SessionHarnessOptions: Encodable, Sendable, Equatable {
+    public let model: String?
+    public init(model: String?) { self.model = model }
+}
+
 /// Starts (or reuses) the agent session behind a chat.
 public struct EnsureChatThreadSessionRequest: ArchcarRequestBody {
     public static let typeName = "ensure_chat_thread_session"
     public let workspace: String
     public let threadID: Int64
     public let kind: SessionKind
+    /// Only read when the session is started, not when one is reused.
+    public let harness: SessionHarnessOptions?
 
-    public init(workspace: String, threadID: Int64, kind: SessionKind) {
+    public init(
+        workspace: String, threadID: Int64, kind: SessionKind, harness: SessionHarnessOptions? = nil
+    ) {
         self.workspace = workspace
         self.threadID = threadID
         self.kind = kind
+        self.harness = harness
     }
 
     private enum CodingKeys: String, CodingKey {
-        case workspace, kind
+        case workspace, kind, harness
         case threadID = "thread_id"
     }
 }
