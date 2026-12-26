@@ -52,7 +52,14 @@ pub struct ArchcarServer {
     /// Optional token-guarded TCP listener for clients that are not on this
     /// machine. Off unless the operator asked for it.
     remote: Option<RemoteListener>,
+    /// Optional HTTP listener: the RPC protocol and MCP on one address,
+    /// bearer-authenticated by the same tokens. Off unless asked for.
+    http: Option<HttpListener>,
     state: Arc<Mutex<ServerState>>,
+}
+
+struct HttpListener {
+    listener: std::net::TcpListener,
 }
 
 struct RemoteListener {
@@ -400,6 +407,26 @@ impl ArchcarServer {
             (_, Some(Err(err))) => return Err(err),
             (_, None) => None,
         };
+        let http = match super::http::configured_http_addr() {
+            Some(Ok(addr)) => {
+                let listener = remote::bind(addr)?;
+                listener.set_nonblocking(true)?;
+                // Provision the credential before serving: a listener nobody
+                // can authenticate to is a trap.
+                remote::ensure_token(&paths)?;
+                if remote::is_public_addr(&addr) {
+                    warn!(
+                        %addr,
+                        "archcar HTTP is listening on a non-loopback address in cleartext; put TLS in front and treat the bearer tokens as the only guard"
+                    );
+                } else {
+                    info!(%addr, "archcar HTTP listener bound to loopback");
+                }
+                Some(HttpListener { listener })
+            }
+            Some(Err(err)) => return Err(err),
+            None => None,
+        };
         let state = Arc::new(Mutex::new(ServerState {
             remote_listen: remote.as_ref().map(|listener| listener.addr),
             git_facts: Arc::new(GitFactCache::default()),
@@ -422,6 +449,7 @@ impl ArchcarServer {
             listener,
             endpoint_path,
             remote,
+            http,
             state,
         })
     }
@@ -444,6 +472,9 @@ impl ArchcarServer {
             .and_then(|remote| remote.listener.try_clone().ok());
         if let Some(remote) = self.remote.take() {
             spawn_remote_listener(remote, &self.state, Arc::clone(&shutdown));
+        }
+        if let Some(http) = self.http.take() {
+            spawn_http_listener(http, &self.state, Arc::clone(&shutdown));
         }
         let shutdown_for_signal = Arc::clone(&shutdown);
         ctrlc::set_handler(move || {
@@ -657,6 +688,202 @@ fn spawn_remote_listener(
             }
         }
     });
+}
+
+/// Serve the HTTP face: `/rpc`, `/mcp` and `/healthz` on one address. Same
+/// lifecycle rules as the TCP listener: one bad client never stops the loop,
+/// and only shutdown ends it.
+fn spawn_http_listener(
+    http: HttpListener,
+    state: &Arc<Mutex<ServerState>>,
+    shutdown: Arc<AtomicBool>,
+) {
+    let state = Arc::clone(state);
+    std::thread::spawn(move || {
+        while !shutdown.load(Ordering::SeqCst) {
+            match http.listener.accept() {
+                Ok((stream, peer)) => {
+                    let state = Arc::clone(&state);
+                    std::thread::spawn(move || {
+                        let paths = AppPaths::from_env();
+                        if let Err(err) = handle_http_connection(stream, state, &paths) {
+                            debug!(%peer, error = %err, "archcar http connection ended with an error");
+                        }
+                    });
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    if let Err(err) =
+                        transport::wait_for_connection(&http.listener, ACCEPT_POLL_INTERVAL)
+                    {
+                        warn!(error = %err, "archcar http listener wait failed; retrying");
+                        std::thread::sleep(ACCEPT_POLL_INTERVAL);
+                    }
+                }
+                Err(err) => {
+                    warn!(error = %err, "archcar http listener accept failed; retrying");
+                    std::thread::sleep(ACCEPT_POLL_INTERVAL);
+                }
+            }
+        }
+    });
+}
+
+/// One HTTP exchange: read the request, authenticate the bearer, enforce its
+/// level, dispatch, close. `POST /rpc` takes a bare `ArchcarRequest` and
+/// answers the bare `ArchcarResponse` (a `subscribe` answers an NDJSON event
+/// stream); `POST /mcp` takes one JSON-RPC message and answers it (202 for a
+/// notification); `GET /healthz` answers without authentication.
+fn handle_http_connection(
+    stream: std::net::TcpStream,
+    state: Arc<Mutex<ServerState>>,
+    paths: &AppPaths,
+) -> Result<()> {
+    use super::http;
+
+    stream.set_nonblocking(false)?;
+    // The same deadline as a TCP request line: a connected-but-silent peer
+    // gives the descriptors back.
+    stream.set_read_timeout(Some(REMOTE_REQUEST_READ_TIMEOUT))?;
+    let mut writer = stream.try_clone()?;
+    let mut reader = BufReader::new(stream);
+    let request = match http::read_request(&mut reader)? {
+        Ok(request) => request,
+        Err(refusal) => {
+            http::respond_refusal(&mut writer, &refusal)?;
+            return Ok(());
+        }
+    };
+
+    match (request.method.as_str(), request.path.as_str()) {
+        ("GET", "/healthz") => http::respond(&mut writer, 200, "text/plain", b"ok")?,
+        ("POST", "/rpc") | ("POST", "/mcp") => {
+            // Same credentials as the TCP handshake, re-read per request so
+            // create/revoke/rotate apply without a restart.
+            let legacy = remote::ensure_token(paths).unwrap_or_default();
+            let named = remote::load_named_tokens(paths).unwrap_or_default();
+            let access = request
+                .bearer
+                .as_deref()
+                .filter(|presented| !presented.is_empty() && !legacy.is_empty())
+                .and_then(|presented| remote::credential_level(presented, &legacy, &named));
+            let Some(access) = access else {
+                http::respond(
+                    &mut writer,
+                    401,
+                    "application/json",
+                    br#"{"type":"error","message":"archcar authentication failed"}"#,
+                )?;
+                return Ok(());
+            };
+            if request.path == "/rpc" {
+                handle_http_rpc(&request.body, access, &mut writer, state)?;
+            } else {
+                handle_http_mcp(&request.body, access, paths, &mut writer)?;
+            }
+        }
+        ("POST", _) | ("GET", _) => http::respond(
+            &mut writer,
+            404,
+            "application/json",
+            br#"{"type":"error","message":"not found; the daemon serves POST /rpc, POST /mcp and GET /healthz"}"#,
+        )?,
+        _ => http::respond(
+            &mut writer,
+            405,
+            "application/json",
+            br#"{"type":"error","message":"method not allowed"}"#,
+        )?,
+    }
+    Ok(())
+}
+
+fn handle_http_rpc(
+    body: &[u8],
+    access: super::access::AccessLevel,
+    writer: &mut std::net::TcpStream,
+    state: Arc<Mutex<ServerState>>,
+) -> Result<()> {
+    use super::http;
+
+    let request: ArchcarRequest = match serde_json::from_slice(body) {
+        Ok(request) => request,
+        Err(err) => {
+            let reply = serde_json::to_vec(&ArchcarResponse::Error {
+                message: format!("unparseable request: {err}"),
+            })?;
+            http::respond(writer, 400, "application/json", &reply)?;
+            return Ok(());
+        }
+    };
+    let id = Uuid::new_v4().to_string();
+    log_archcar_rpc(
+        &id,
+        "recv",
+        "http-request",
+        archcar_request_summary(&request),
+        "",
+    );
+    let needed = super::access::required_access(&request);
+    if !access.allows(needed) {
+        let name = archcar_request_summary(&request);
+        let name = name.split_whitespace().next().unwrap_or("request");
+        let reply = serde_json::to_vec(&ArchcarResponse::Error {
+            message: format!(
+                "this connection's access level `{access}` cannot call `{name}` (needs `{needed}`)"
+            ),
+        })?;
+        http::respond(writer, 403, "application/json", &reply)?;
+        return Ok(());
+    }
+    if matches!(request, ArchcarRequest::Subscribe) {
+        use std::io::Write as _;
+        http::respond_stream_head(writer)?;
+        let (tx, rx) = mpsc::channel();
+        register_subscriber_with_snapshot(&mut state.lock().unwrap(), tx);
+        spawn_queued_input_startup_sweep(&state);
+        while let Ok(event) = rx.recv() {
+            let line = serde_json::to_string(&event)?;
+            writer.write_all(line.as_bytes())?;
+            writer.write_all(b"\n")?;
+            writer.flush()?;
+        }
+        return Ok(());
+    }
+    let response = dispatch_request(request, &state);
+    log_archcar_rpc(
+        &id,
+        "send",
+        "http-response",
+        archcar_response_summary(&response),
+        "",
+    );
+    let reply = serde_json::to_vec(&response)?;
+    http::respond(writer, 200, "application/json", &reply)?;
+    Ok(())
+}
+
+/// MCP over HTTP: each `POST /mcp` carries one JSON-RPC message. The bridge
+/// dials this daemon's own local socket (which is `full`), so the bearer's
+/// level is enforced in the MCP layer itself, per tool call, before the
+/// underlying request is sent.
+fn handle_http_mcp(
+    body: &[u8],
+    access: super::access::AccessLevel,
+    paths: &AppPaths,
+    writer: &mut std::net::TcpStream,
+) -> Result<()> {
+    use super::http;
+
+    let line = String::from_utf8_lossy(body);
+    let client = super::client::ArchcarClient::local(paths);
+    let options = crate::mcp_server::McpOptions::new(false, crate::mcp_server::McpProfile::Full)
+        .with_access(access);
+    match crate::mcp_server::handle_message(&client, &line, options) {
+        Some(reply) => http::respond(writer, 200, "application/json", reply.as_bytes())?,
+        // A notification gets no body, per JSON-RPC; 202 says "taken".
+        None => http::respond(writer, 202, "application/json", b"")?,
+    }
+    Ok(())
 }
 
 /// Workspaces whose live agent sessions are mid-turn. A managed session keeps
@@ -9480,6 +9707,148 @@ mod tests {
             crate::archcar::access::AccessLevel::Full,
         )
         .unwrap();
+    }
+
+    fn test_paths(dir: &Path) -> AppPaths {
+        AppPaths {
+            config_dir: dir.join("config"),
+            data_dir: dir.join("data"),
+            state_dir: dir.join("state"),
+            cache_dir: dir.join("cache"),
+            database_path: dir.join("data/archductor.db"),
+            logs_dir: dir.join("state/logs"),
+        }
+    }
+
+    /// One HTTP exchange over a real socket pair: write the raw request,
+    /// return the raw response (headers and body).
+    fn http_exchange(temp: &Path, raw: &str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        client.write_all(raw.as_bytes()).unwrap();
+        client.flush().unwrap();
+        handle_http_connection(accepted, empty_state(temp), &test_paths(temp)).unwrap();
+        let mut reply = String::new();
+        client.read_to_string(&mut reply).unwrap();
+        reply
+    }
+
+    #[test]
+    fn the_http_face_authenticates_and_enforces_levels() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+        let reader = remote::create_named_token(
+            &paths,
+            "reader",
+            crate::archcar::access::AccessLevel::Read,
+            None,
+        )
+        .unwrap();
+
+        // Health needs no credential and gives none away.
+        let reply = http_exchange(temp.path(), "GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+
+        // No bearer, wrong bearer: 401, same fixed message as the TCP refusal.
+        let reply = http_exchange(
+            temp.path(),
+            "POST /rpc HTTP/1.1\r\nContent-Length: 28\r\n\r\n{\"type\":\"list_repositories\"}",
+        );
+        assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
+        let reply = http_exchange(
+            temp.path(),
+            "POST /rpc HTTP/1.1\r\nAuthorization: Bearer wrong\r\nContent-Length: 28\r\n\r\n{\"type\":\"list_repositories\"}",
+        );
+        assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
+
+        // A read under a read token dispatches.
+        let reply = http_exchange(
+            temp.path(),
+            &format!(
+                "POST /rpc HTTP/1.1\r\nAuthorization: Bearer {}\r\nContent-Length: 28\r\n\r\n{{\"type\":\"list_repositories\"}}",
+                reader.token
+            ),
+        );
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(!reply.contains("access level"), "{reply}");
+
+        // A manage mutation under a read token is refused with the level it
+        // needs, before dispatch.
+        let body = r#"{"type":"add_todo","workspace":"w","text":"t"}"#;
+        let reply = http_exchange(
+            temp.path(),
+            &format!(
+                "POST /rpc HTTP/1.1\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
+                reader.token,
+                body.len()
+            ),
+        );
+        assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
+        assert!(
+            reply.contains("access level `read`") && reply.contains("needs `manage`"),
+            "{reply}"
+        );
+
+        // An unknown path is a 404, not a hang or a reset.
+        let reply = http_exchange(temp.path(), "GET /metrics HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert!(reply.starts_with("HTTP/1.1 404"), "{reply}");
+    }
+
+    #[test]
+    fn mcp_over_http_answers_initialize_and_enforces_the_bearers_level() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+        let reader = remote::create_named_token(
+            &paths,
+            "reader",
+            crate::archcar::access::AccessLevel::Read,
+            None,
+        )
+        .unwrap();
+
+        // `initialize` is answered by the MCP layer without a daemon.
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#;
+        let reply = http_exchange(
+            temp.path(),
+            &format!(
+                "POST /mcp HTTP/1.1\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
+                reader.token,
+                body.len()
+            ),
+        );
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(reply.contains("protocolVersion"), "{reply}");
+
+        // A tool that would feed an agent is refused by the bearer's level in
+        // the MCP layer itself — before anything dials the daemon (there is no
+        // daemon behind these test paths to dial).
+        let body = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send_prompt","arguments":{"thread_id":1,"prompt":"hi"}}}"#;
+        let reply = http_exchange(
+            temp.path(),
+            &format!(
+                "POST /mcp HTTP/1.1\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
+                reader.token,
+                body.len()
+            ),
+        );
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(reply.contains("\"isError\":true"), "{reply}");
+        assert!(reply.contains("needs access level `full`"), "{reply}");
+
+        // A notification (no id) is accepted with no body.
+        let body = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        let reply = http_exchange(
+            temp.path(),
+            &format!(
+                "POST /mcp HTTP/1.1\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
+                reader.token,
+                body.len()
+            ),
+        );
+        assert!(reply.starts_with("HTTP/1.1 202"), "{reply}");
     }
 
     /// One round trip over a real socket pair: send one request line under

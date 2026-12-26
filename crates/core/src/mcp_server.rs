@@ -118,15 +118,39 @@ pub const SESSION_PROFILE_TOOLS: [&str; 7] = [
 ];
 
 /// How the server was started.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct McpOptions {
     pub read_only: bool,
     pub profile: McpProfile,
+    /// The credential's access level, enforced per tool call on the request
+    /// each call builds. `Full` for stdio servers: their caller already holds
+    /// the local socket. The HTTP face sets the bearer token's level.
+    pub access: crate::archcar::access::AccessLevel,
+}
+
+/// `Full` access by default: an MCP server a user spawns over stdio is gated
+/// by the local socket it dials, not by a token.
+impl Default for McpOptions {
+    fn default() -> Self {
+        Self {
+            read_only: false,
+            profile: McpProfile::default(),
+            access: crate::archcar::access::AccessLevel::Full,
+        }
+    }
 }
 
 impl McpOptions {
     pub fn new(read_only: bool, profile: McpProfile) -> Self {
-        Self { read_only, profile }
+        Self {
+            read_only,
+            profile,
+            ..Self::default()
+        }
+    }
+
+    pub fn with_access(self, access: crate::archcar::access::AccessLevel) -> Self {
+        Self { access, ..self }
     }
 
     /// The profile a server started inside an agent session should serve.
@@ -1407,6 +1431,16 @@ pub fn call_tool(
     );
     let args = bind_session_arguments(client, tool, args, options.profile)?;
     let request = (tool.build)(&args)?;
+    // The bearer's level, enforced on the request this call actually builds —
+    // the same classification the daemon applies to its own transports. This
+    // matters because this bridge dials the daemon's local socket, which is
+    // `full`.
+    let needed = crate::archcar::access::required_access(&request);
+    anyhow::ensure!(
+        options.access.allows(needed),
+        "`{name}` needs access level `{needed}` and this connection's token is `{}`",
+        options.access
+    );
     let response = client.send(request)?;
     if let ArchcarResponse::Error { message } = &response {
         anyhow::bail!("{message}");

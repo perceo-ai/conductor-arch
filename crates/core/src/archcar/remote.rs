@@ -951,7 +951,7 @@ fn authenticate(
 /// The level the presented token earns, or `None` when it matches nothing.
 /// Every candidate is compared, match or not, so timing says nothing about
 /// which entry (if any) was close.
-fn credential_level(
+pub(crate) fn credential_level(
     presented: &str,
     legacy_token: &str,
     named: &[NamedToken],
