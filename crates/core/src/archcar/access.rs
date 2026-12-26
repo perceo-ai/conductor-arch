@@ -79,9 +79,9 @@ pub fn required_access(request: &ArchcarRequest) -> AccessLevel {
         | R::ListQueuedChatInputs { .. }
         | R::GetChatPlan { .. }
         | R::GetInventorySnapshot
-        | R::ListWorkspaces { .. }
+        | R::ListWorkspaces
         | R::ListRepositories
-        | R::ListSkills { .. }
+        | R::ListSkills
         | R::ListSkillCatalog
         | R::GetSyncPlan { .. }
         | R::ListChatThreads { .. }
@@ -118,7 +118,7 @@ pub fn required_access(request: &ArchcarRequest) -> AccessLevel {
         | R::GetChecksSummary { .. }
         | R::GetSettings { .. }
         | R::GetAchievements
-        | R::ListLayoutPresets { .. }
+        | R::ListLayoutPresets
         | R::ListRepositoryBranches { .. }
         | R::ListAgentProviders
         | R::GetProviderUsage { .. }
@@ -224,7 +224,7 @@ pub fn required_access(request: &ArchcarRequest) -> AccessLevel {
         | R::StartSpotlight { .. }
         | R::StartWorkspaceSetup { .. }
         | R::StartWorkspaceRun { .. }
-        | R::RecoverWorkspaceLifecycleJobs { .. }
+        | R::RecoverWorkspaceLifecycleJobs
         | R::StartBackgroundTask { .. }
         | R::TickBackgroundTasks
         // Agent-driven summaries: they run an agent.
