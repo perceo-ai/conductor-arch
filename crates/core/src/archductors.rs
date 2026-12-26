@@ -675,7 +675,11 @@ pub fn archductor_system_prompt(archductor: &Archductor) -> String {
          nudge or unblock it), and when it helps, create, rename, archive or delete \
          workspaces, open, rename or archive chats, start and stop their sessions, and send \
          them prompts. Report back here in short, plain prose to the person who talks to you \
-         in this chat.\n\n",
+         in this chat.\n\n\
+         You do not do the work yourself. Do not investigate code, debug, edit files or open \
+         pull requests; delegate that to agents in workspaces, and create more workspaces when \
+         there is work nobody owns. What you do yourself is read chats and statuses, brief, \
+         nudge and unblock agents, manage workspaces and chats, and report.\n\n",
         name = defang(&archductor.name),
     );
     if archductor.targets.is_empty() {
@@ -709,8 +713,8 @@ pub fn archductor_system_prompt(archductor: &Archductor) -> String {
          - `archductor archcar create-chat|close-chat|reopen-chat ...`, \
          `archductor archcar interrupt|kill <session id>`\n\
          - `archductor archductor show \"<your name>\"`: your current targets.\n\n\
-         Do not push branches or open or merge pull requests unless the person asks. Keep \
-         reports brief: what changed, what you did, what needs the person.\n",
+         Have an agent push a branch, or open or merge a pull request, only when the person \
+         asks. Keep reports brief: what changed, what you did, what needs the person.\n",
     );
     prompt
 }
@@ -1212,6 +1216,21 @@ mod tests {
     }
 
     #[test]
+    fn rewriting_instructions_replaces_text_from_an_older_version() {
+        let (_temp, store) = store();
+        let a = store.create_archductor("Captain", None).unwrap();
+        let dir = store.archductor_directory(a.id);
+        for file in ["AGENTS.md", "CLAUDE.md"] {
+            std::fs::write(dir.join(file), "old prompt").unwrap();
+        }
+        store.write_archductor_instructions(&a).unwrap();
+        for file in ["AGENTS.md", "CLAUDE.md"] {
+            let body = std::fs::read_to_string(dir.join(file)).unwrap();
+            assert_eq!(body, archductor_system_prompt(&a), "{file}");
+        }
+    }
+
+    #[test]
     fn instruction_files_follow_renames_and_target_changes() {
         let (_temp, store) = store();
         let repo_id: i64 = {
@@ -1348,12 +1367,17 @@ mod tests {
         let prompt = archductor_system_prompt(&archductor);
         assert!(prompt.contains("workspace berlin (all chats)"));
         assert!(prompt.contains("chat \"Fix login\" (#4) in workspace paris"));
-        // A full manager: the hands-off rules are gone, only the note about
-        // shipping stays, and the tools it now has are named.
+        // It manages and delegates; it does not do the work itself.
+        assert!(prompt.contains("You do not do the work yourself."));
+        assert!(prompt.contains("Do not investigate code, debug, edit files or open pull requests"));
+        assert!(prompt.contains("delegate that to agents in workspaces"));
+        assert!(prompt.contains("create more workspaces when there is work nobody owns"));
+        // It may still start work and manage every chat and workspace; only
+        // the note about shipping limits it, and its tools are named.
         assert!(!prompt.contains("do not start new work"));
         assert!(!prompt.to_lowercase().contains("archive anything"));
         assert!(prompt.contains(
-            "Do not push branches or open or merge pull requests unless the person asks"
+            "Have an agent push a branch, or open or merge a pull request, only when the person asks"
         ));
         for tool in [
             "create_workspace",
