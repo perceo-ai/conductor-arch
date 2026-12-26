@@ -3848,8 +3848,7 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
             level,
             expires_in_days,
         } => {
-            match remote::create_named_token(&AppPaths::from_env(), &name, level, expires_in_days)
-            {
+            match remote::create_named_token(&AppPaths::from_env(), &name, level, expires_in_days) {
                 Ok(token) => ArchcarResponse::AccessTokenCreated {
                     summary: token.summary(),
                     token: token.token,

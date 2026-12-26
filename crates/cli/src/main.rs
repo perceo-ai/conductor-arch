@@ -3816,69 +3816,71 @@ fn run_cli() -> Result<()> {
                 archcar_path,
             } => run_mcp_setup(&paths, listen, no_service, archcar_path)?,
         },
-        Command::Token { command } => match command {
-            TokenCommand::Create {
-                name,
-                level,
-                expires_days,
-            } => {
-                let level = archductor_core::archcar::access::AccessLevel::parse(&level)?;
-                let client = ArchcarClient::from_paths(&paths);
-                match client.send(ArchcarRequest::CreateAccessToken {
+        Command::Token { command } => {
+            match command {
+                TokenCommand::Create {
                     name,
                     level,
-                    expires_in_days: expires_days,
-                })? {
-                    ArchcarResponse::AccessTokenCreated { summary, token } => {
-                        println!("{token}");
-                        eprintln!(
-                            "name: {}  level: {}  expires: {}",
-                            summary.name,
-                            summary.level,
-                            expiry_text(summary.expires_ms)
-                        );
-                        eprintln!(
-                            "shown once; revoke with `archductor token revoke {}`",
-                            summary.name
-                        );
-                    }
-                    ArchcarResponse::Error { message } => anyhow::bail!(message),
-                    other => anyhow::bail!("unexpected archcar response: {other:?}"),
-                }
-            }
-            TokenCommand::List => {
-                let client = ArchcarClient::from_paths(&paths);
-                match client.send(ArchcarRequest::ListAccessTokens)? {
-                    ArchcarResponse::AccessTokens { tokens } => {
-                        if tokens.is_empty() {
-                            println!("No named tokens. Mint one: archductor token create --name <who>");
-                        }
-                        for token in tokens {
-                            println!(
-                                "{}  level={}  ends=…{}  expires={}  id={}",
-                                token.name,
-                                token.level,
-                                token.token_suffix,
-                                expiry_text(token.expires_ms),
-                                token.id
+                    expires_days,
+                } => {
+                    let level = archductor_core::archcar::access::AccessLevel::parse(&level)?;
+                    let client = ArchcarClient::from_paths(&paths);
+                    match client.send(ArchcarRequest::CreateAccessToken {
+                        name,
+                        level,
+                        expires_in_days: expires_days,
+                    })? {
+                        ArchcarResponse::AccessTokenCreated { summary, token } => {
+                            println!("{token}");
+                            eprintln!(
+                                "name: {}  level: {}  expires: {}",
+                                summary.name,
+                                summary.level,
+                                expiry_text(summary.expires_ms)
+                            );
+                            eprintln!(
+                                "shown once; revoke with `archductor token revoke {}`",
+                                summary.name
                             );
                         }
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        other => anyhow::bail!("unexpected archcar response: {other:?}"),
                     }
-                    ArchcarResponse::Error { message } => anyhow::bail!(message),
-                    other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                }
+                TokenCommand::List => {
+                    let client = ArchcarClient::from_paths(&paths);
+                    match client.send(ArchcarRequest::ListAccessTokens)? {
+                        ArchcarResponse::AccessTokens { tokens } => {
+                            if tokens.is_empty() {
+                                println!("No named tokens. Mint one: archductor token create --name <who>");
+                            }
+                            for token in tokens {
+                                println!(
+                                    "{}  level={}  ends=…{}  expires={}  id={}",
+                                    token.name,
+                                    token.level,
+                                    token.token_suffix,
+                                    expiry_text(token.expires_ms),
+                                    token.id
+                                );
+                            }
+                        }
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                    }
+                }
+                TokenCommand::Revoke { name_or_id } => {
+                    let client = ArchcarClient::from_paths(&paths);
+                    match client.send(ArchcarRequest::RevokeAccessToken { name_or_id })? {
+                        ArchcarResponse::AccessTokenRevoked { name } => {
+                            println!("Revoked `{name}`. Applies from the next connection.");
+                        }
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                    }
                 }
             }
-            TokenCommand::Revoke { name_or_id } => {
-                let client = ArchcarClient::from_paths(&paths);
-                match client.send(ArchcarRequest::RevokeAccessToken { name_or_id })? {
-                    ArchcarResponse::AccessTokenRevoked { name } => {
-                        println!("Revoked `{name}`. Applies from the next connection.");
-                    }
-                    ArchcarResponse::Error { message } => anyhow::bail!(message),
-                    other => anyhow::bail!("unexpected archcar response: {other:?}"),
-                }
-            }
-        },
+        }
         Command::Service { command } => match command {
             ServiceCommand::Setup {
                 listen,
@@ -8342,9 +8344,12 @@ mod tests {
             "30",
         ]) {
             Command::Token {
-                command: TokenCommand::Create {
-                    level, expires_days, ..
-                },
+                command:
+                    TokenCommand::Create {
+                        level,
+                        expires_days,
+                        ..
+                    },
             } => {
                 assert_eq!(level, "manage");
                 assert_eq!(expires_days, Some(30));

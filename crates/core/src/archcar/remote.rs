@@ -1685,8 +1685,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let paths = paths_in(temp.path());
 
-        let created =
-            create_named_token(&paths, "phone", AccessLevel::Manage, Some(30)).unwrap();
+        let created = create_named_token(&paths, "phone", AccessLevel::Manage, Some(30)).unwrap();
         assert_eq!(created.level, AccessLevel::Manage);
         assert!(created.expires_ms.is_some());
         // A second token with the same name is refused, so `revoke <name>` is
@@ -1715,7 +1714,10 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let paths = paths_in(temp.path());
         create_named_token(&paths, "a", crate::archcar::access::AccessLevel::Read, None).unwrap();
-        let mode = std::fs::metadata(tokens_path(&paths)).unwrap().permissions().mode();
+        let mode = std::fs::metadata(tokens_path(&paths))
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o600, "mode was {mode:o}");
     }
 

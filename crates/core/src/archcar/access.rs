@@ -19,9 +19,7 @@ use super::protocol::ArchcarRequest;
 
 /// What a credential lets its holder do. Ordered: each level includes the
 /// ones below it.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccessLevel {
     /// Observe: reads and the event stream.
@@ -291,10 +289,7 @@ mod tests {
         for level in [AccessLevel::Read, AccessLevel::Manage, AccessLevel::Full] {
             assert_eq!(AccessLevel::parse(level.as_str()).unwrap(), level);
         }
-        assert_eq!(
-            AccessLevel::parse("read-only").unwrap(),
-            AccessLevel::Read
-        );
+        assert_eq!(AccessLevel::parse("read-only").unwrap(), AccessLevel::Read);
         assert!(AccessLevel::parse("root").is_err());
     }
 
