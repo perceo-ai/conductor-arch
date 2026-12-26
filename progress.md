@@ -1,5 +1,21 @@
 # Progress
 
+## Named Access Tokens With Levels (2026-12-26)
+
+- First step of remote access without the tailnet (design:
+  `docs/superpowers/specs/2026-12-26-remote-access-tokens-design.md`).
+  `archductor token create|list|revoke` mints named tokens, each with an
+  access level (`read` default, `manage`, `full`), optional expiry, and
+  individual revocation. The daemon classifies every RPC
+  (`core/src/archcar/access.rs`, exhaustive) and refuses a request above
+  the connection's level before dispatch. Legacy shared token, local
+  socket, and SSH stay full access; credentials are re-read per accept,
+  so revoke applies from the next connection without a restart.
+- Not done: desktop (Rune) token-management UI — the daemon side is in,
+  so Rune connections are unaffected (they use the shared token or SSH);
+  UI lands with a later step. HTTPS/MCP-over-HTTP, Docker self-hosting,
+  and OAuth are the next steps in the design doc.
+
 ## iOS Compact Type And Density Everywhere (2026-12-24)
 
 - The whole phone app is drawn at the sidebar's scale: the desktop's type

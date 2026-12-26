@@ -462,7 +462,14 @@ impl ArchcarServer {
                 Ok((stream, _)) => {
                     let state = self.state.clone();
                     handlers.push(std::thread::spawn(move || {
-                        let _ = handle_connection(stream, state, None);
+                        // The local socket is gated by filesystem permissions:
+                        // whoever can open it owns the machine.
+                        let _ = handle_connection(
+                            stream,
+                            state,
+                            None,
+                            super::access::AccessLevel::Full,
+                        );
                     }));
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -607,16 +614,31 @@ fn spawn_remote_listener(
     let state = Arc::clone(state);
     std::thread::spawn(move || {
         while !shutdown.load(Ordering::SeqCst) {
-            match remote::accept_authenticated(&remote.listener, &remote.token) {
-                Ok(Some((stream, peer))) => {
-                    info!(%peer, listener = %remote.addr, "archcar remote client authenticated");
+            // Credentials are re-read per accept, so creating, revoking or
+            // rotating a token applies to the next connection without a
+            // daemon restart. The bind-time copy is only the fallback when
+            // the file goes unreadable mid-flight.
+            let paths = AppPaths::from_env();
+            let legacy = remote::read_token(&remote::token_path(&paths))
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| remote.token.clone());
+            let named = remote::load_named_tokens(&paths).unwrap_or_default();
+            match remote::accept_with_level(&remote.listener, &legacy, &named) {
+                Ok(Some((stream, peer, access))) => {
+                    info!(%peer, %access, listener = %remote.addr, "archcar remote client authenticated");
                     if let Err(err) = stream.set_nonblocking(false) {
                         warn!(error = %err, "archcar remote stream setup failed");
                         continue;
                     }
                     let state = Arc::clone(&state);
                     std::thread::spawn(move || {
-                        let _ = handle_connection(stream, state, Some(REMOTE_REQUEST_READ_TIMEOUT));
+                        let _ = handle_connection(
+                            stream,
+                            state,
+                            Some(REMOTE_REQUEST_READ_TIMEOUT),
+                            access,
+                        );
                     });
                 }
                 Ok(None) => {}
@@ -1212,6 +1234,7 @@ fn handle_connection<S: DuplexStream>(
     stream: S,
     state: Arc<Mutex<ServerState>>,
     request_read_timeout: Option<Duration>,
+    access: super::access::AccessLevel,
 ) -> Result<()> {
     let mut writer = stream.try_clone_stream()?;
     if let Some(timeout) = request_read_timeout {
@@ -1236,6 +1259,34 @@ fn handle_connection<S: DuplexStream>(
         archcar_request_summary(&envelope.payload),
         line.trim_end(),
     );
+    // Enforce the credential's level before anything dispatches. The refusal
+    // is a normal error envelope, so every client renders the reason.
+    let needed = super::access::required_access(&envelope.payload);
+    if !access.allows(needed) {
+        let name = archcar_request_summary(&envelope.payload);
+        let name = name.split_whitespace().next().unwrap_or("request");
+        let response = ArchcarResponse::Error {
+            message: format!(
+                "this connection's access level `{access}` cannot call `{name}` (needs `{needed}`)"
+            ),
+        };
+        let envelope = RpcEnvelope {
+            id: envelope.id,
+            payload: response,
+        };
+        let line = serde_json::to_string(&envelope)?;
+        log_archcar_rpc(
+            &envelope.id,
+            "send",
+            "response",
+            archcar_response_summary(&envelope.payload),
+            &line,
+        );
+        writer.write_all(line.as_bytes())?;
+        writer.write_all(b"\n")?;
+        writer.flush()?;
+        return Ok(());
+    }
     match envelope.payload {
         ArchcarRequest::Subscribe => {
             let (tx, rx) = mpsc::channel();
@@ -3782,6 +3833,43 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
         }
         ArchcarRequest::GetRemoteAccess => remote_access_response(false, state),
         ArchcarRequest::RotateRemoteToken => remote_access_response(true, state),
+        ArchcarRequest::ListAccessTokens => {
+            match remote::load_named_tokens(&AppPaths::from_env()) {
+                Ok(tokens) => ArchcarResponse::AccessTokens {
+                    tokens: tokens.iter().map(remote::NamedToken::summary).collect(),
+                },
+                Err(err) => ArchcarResponse::Error {
+                    message: err.to_string(),
+                },
+            }
+        }
+        ArchcarRequest::CreateAccessToken {
+            name,
+            level,
+            expires_in_days,
+        } => {
+            match remote::create_named_token(&AppPaths::from_env(), &name, level, expires_in_days)
+            {
+                Ok(token) => ArchcarResponse::AccessTokenCreated {
+                    summary: token.summary(),
+                    token: token.token,
+                },
+                Err(err) => ArchcarResponse::Error {
+                    message: err.to_string(),
+                },
+            }
+        }
+        ArchcarRequest::RevokeAccessToken { name_or_id } => {
+            match remote::revoke_named_token(&AppPaths::from_env(), &name_or_id) {
+                Ok(Some(token)) => ArchcarResponse::AccessTokenRevoked { name: token.name },
+                Ok(None) => ArchcarResponse::Error {
+                    message: format!("no access token named `{name_or_id}`"),
+                },
+                Err(err) => ArchcarResponse::Error {
+                    message: err.to_string(),
+                },
+            }
+        }
         // `saved` is left false: which peers a client has saved is the
         // client's knowledge, not this daemon's.
         ArchcarRequest::DiscoverTailscalePeers { port } => {
@@ -9354,6 +9442,7 @@ mod tests {
             accepted,
             empty_state(temp.path()),
             Some(Duration::from_millis(250)),
+            crate::archcar::access::AccessLevel::Full,
         );
 
         let err = result.expect_err("a silent client should not read as a served request");
@@ -9385,7 +9474,73 @@ mod tests {
 
         // An empty line (EOF) is a connection the client gave up on, not an
         // error: the handler returns cleanly and drops both descriptors.
-        handle_connection(accepted, empty_state(temp.path()), None).unwrap();
+        handle_connection(
+            accepted,
+            empty_state(temp.path()),
+            None,
+            crate::archcar::access::AccessLevel::Full,
+        )
+        .unwrap();
+    }
+
+    /// One round trip over a real socket pair: send one request line under
+    /// `access`, return the one response line.
+    fn answer_under_access(
+        temp: &Path,
+        access: crate::archcar::access::AccessLevel,
+        request_line: &str,
+    ) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        client
+            .write_all(format!("{request_line}\n").as_bytes())
+            .unwrap();
+        client.flush().unwrap();
+        handle_connection(accepted, empty_state(temp), None, access).unwrap();
+        let mut reply = String::new();
+        BufReader::new(client).read_line(&mut reply).unwrap();
+        reply
+    }
+
+    /// The server, not the client, is what refuses a lower level: a request
+    /// above the connection's level answers the error envelope and never
+    /// dispatches.
+    #[test]
+    fn a_request_above_the_connections_level_is_refused_before_dispatch() {
+        let temp = tempfile::tempdir().unwrap();
+
+        // `manage` work is refused at `read`…
+        let reply = answer_under_access(
+            temp.path(),
+            crate::archcar::access::AccessLevel::Read,
+            r#"{"id":"t1","payload":{"type":"add_todo","workspace":"w","text":"t"}}"#,
+        );
+        assert!(
+            reply.contains("access level `read`") && reply.contains("needs `manage`"),
+            "{reply}"
+        );
+
+        // …and agent input is refused at `manage`: it is code execution.
+        let reply = answer_under_access(
+            temp.path(),
+            crate::archcar::access::AccessLevel::Manage,
+            r#"{"id":"t2","payload":{"type":"send_input","session_id":1,"input":"hi","kind":"user"}}"#,
+        );
+        assert!(
+            reply.contains("access level `manage`") && reply.contains("needs `full`"),
+            "{reply}"
+        );
+
+        // A read at `read` level is dispatched, not refused.
+        let reply = answer_under_access(
+            temp.path(),
+            crate::archcar::access::AccessLevel::Read,
+            r#"{"id":"t3","payload":{"type":"list_repositories"}}"#,
+        );
+        assert!(!reply.contains("access level"), "{reply}");
     }
 
     #[test]

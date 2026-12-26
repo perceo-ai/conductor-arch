@@ -650,6 +650,138 @@ pub fn rotate_token(paths: &AppPaths) -> Result<String> {
     Ok(token)
 }
 
+// --- Named access tokens --------------------------------------------------
+//
+// The legacy token above is one shared `full` credential: rotating it revokes
+// every client at once. Named tokens are what the owner hands to someone (or
+// something) else: each has its own name, access level, optional expiry, and
+// individual revocation. They authenticate the same TCP handshake; nothing
+// changes on the wire.
+
+/// Where the named tokens live: next to the legacy token, owner-only. Bodies
+/// are plaintext for the same reason the legacy token's is — whoever reads
+/// this file owns the machine already.
+pub fn tokens_path(paths: &AppPaths) -> PathBuf {
+    paths.state_dir.join("archcar.tokens.json")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct NamedToken {
+    pub id: String,
+    pub name: String,
+    pub token: String,
+    #[serde(default)]
+    pub level: super::access::AccessLevel,
+    pub created_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<u64>,
+}
+
+impl NamedToken {
+    pub fn expired(&self, now_ms: u64) -> bool {
+        self.expires_ms.is_some_and(|expires| now_ms >= expires)
+    }
+
+    pub fn summary(&self) -> crate::archcar::protocol::AccessTokenSummary {
+        crate::archcar::protocol::AccessTokenSummary {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            level: self.level,
+            created_ms: self.created_ms,
+            expires_ms: self.expires_ms,
+            token_suffix: self
+                .token
+                .chars()
+                .rev()
+                .take(4)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect(),
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Every named token, expired ones included (the listing shows them; the
+/// handshake refuses them).
+pub fn load_named_tokens(paths: &AppPaths) -> Result<Vec<NamedToken>> {
+    let path = tokens_path(paths);
+    let contents = match std::fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => {
+            return Err(err).with_context(|| format!("read archcar tokens {}", path.display()))
+        }
+    };
+    serde_json::from_str(&contents)
+        .with_context(|| format!("parse archcar tokens {}", path.display()))
+}
+
+fn save_named_tokens(paths: &AppPaths, tokens: &[NamedToken]) -> Result<()> {
+    std::fs::create_dir_all(&paths.state_dir)
+        .with_context(|| format!("create archcar state dir {}", paths.state_dir.display()))?;
+    let path = tokens_path(paths);
+    let body = serde_json::to_string_pretty(tokens)?;
+    std::fs::write(&path, format!("{body}\n"))
+        .with_context(|| format!("write archcar tokens {}", path.display()))?;
+    restrict_to_owner(&path)?;
+    Ok(())
+}
+
+/// Mint a named token. The returned entry holds the only copy of the body a
+/// caller should show; listings carry summaries.
+pub fn create_named_token(
+    paths: &AppPaths,
+    name: &str,
+    level: super::access::AccessLevel,
+    expires_in_days: Option<u32>,
+) -> Result<NamedToken> {
+    let name = name.trim();
+    anyhow::ensure!(!name.is_empty(), "a token needs a name");
+    let mut tokens = load_named_tokens(paths)?;
+    anyhow::ensure!(
+        !tokens.iter().any(|existing| existing.name == name),
+        "a token named `{name}` already exists; revoke it first or pick another name"
+    );
+    let created_ms = now_ms();
+    let token = NamedToken {
+        id: Uuid::new_v4().simple().to_string(),
+        name: name.to_owned(),
+        token: generate_token(),
+        level,
+        created_ms,
+        expires_ms: expires_in_days
+            .map(|days| created_ms.saturating_add(u64::from(days) * 24 * 60 * 60 * 1000)),
+    };
+    tokens.push(token.clone());
+    save_named_tokens(paths, &tokens)?;
+    Ok(token)
+}
+
+/// Remove one token by name or id. Takes effect at the next handshake; a
+/// connection it already authenticated keeps its stream, like legacy
+/// rotation.
+pub fn revoke_named_token(paths: &AppPaths, name_or_id: &str) -> Result<Option<NamedToken>> {
+    let needle = name_or_id.trim();
+    let mut tokens = load_named_tokens(paths)?;
+    let position = tokens
+        .iter()
+        .position(|token| token.name == needle || token.id == needle);
+    let Some(position) = position else {
+        return Ok(None);
+    };
+    let removed = tokens.remove(position);
+    save_named_tokens(paths, &tokens)?;
+    Ok(Some(removed))
+}
+
 fn write_token(path: &Path, token: &str) -> Result<()> {
     std::fs::write(path, format!("{token}\n"))
         .with_context(|| format!("write archcar token {}", path.display()))?;
@@ -773,16 +905,31 @@ pub fn accept_authenticated(
     listener: &TcpListener,
     expected_token: &str,
 ) -> io::Result<Option<(TcpStream, SocketAddr)>> {
+    Ok(accept_with_level(listener, expected_token, &[])?
+        .map(|(stream, peer, _level)| (stream, peer)))
+}
+
+/// [`accept_authenticated`], but matching the legacy token (level `full`)
+/// and the named tokens, and saying which level the credential carries.
+pub fn accept_with_level(
+    listener: &TcpListener,
+    legacy_token: &str,
+    named: &[NamedToken],
+) -> io::Result<Option<(TcpStream, SocketAddr, super::access::AccessLevel)>> {
     let (stream, peer) = listener.accept()?;
     // Setting up the accepted socket fails when the client is already gone:
     // macOS answers EINVAL to `setsockopt` after a reset, which is what a phone
     // going to sleep or changing network leaves behind.
-    Ok(authenticate(stream, expected_token)
+    Ok(authenticate(stream, legacy_token, named)
         .unwrap_or(None)
-        .map(|stream| (stream, peer)))
+        .map(|(stream, level)| (stream, peer, level)))
 }
 
-fn authenticate(mut stream: TcpStream, expected_token: &str) -> io::Result<Option<TcpStream>> {
+fn authenticate(
+    mut stream: TcpStream,
+    legacy_token: &str,
+    named: &[NamedToken],
+) -> io::Result<Option<(TcpStream, super::access::AccessLevel)>> {
     // The listener may be non-blocking; the accepted stream must not be, since
     // the handshake relies on a read timeout.
     stream.set_nonblocking(false)?;
@@ -790,15 +937,36 @@ fn authenticate(mut stream: TcpStream, expected_token: &str) -> io::Result<Optio
     let Some(token) = read_token_line(&mut stream)? else {
         return Ok(None);
     };
-    if !constant_time_eq(&token, expected_token) {
+    let Some(level) = credential_level(&token, legacy_token, named) else {
         // Reply in the envelope shape every client already parses, so the
         // failure reads as "authentication failed" and not as a decode error.
         let _ = stream.write_all(AUTH_FAILURE_LINE.as_bytes());
         refuse_gently(&mut stream);
         return Ok(None);
-    }
+    };
     stream.set_read_timeout(None)?;
-    Ok(Some(stream))
+    Ok(Some((stream, level)))
+}
+
+/// The level the presented token earns, or `None` when it matches nothing.
+/// Every candidate is compared, match or not, so timing says nothing about
+/// which entry (if any) was close.
+fn credential_level(
+    presented: &str,
+    legacy_token: &str,
+    named: &[NamedToken],
+) -> Option<super::access::AccessLevel> {
+    let now = now_ms();
+    let mut earned = None;
+    if constant_time_eq(presented, legacy_token) {
+        earned = Some(super::access::AccessLevel::Full);
+    }
+    for token in named {
+        if constant_time_eq(presented, &token.token) && !token.expired(now) && earned.is_none() {
+            earned = Some(token.level);
+        }
+    }
+    earned
 }
 
 /// Close a refused connection so the refusal arrives. Dropping the socket
@@ -1509,6 +1677,115 @@ mod tests {
         assert_eq!(&reply, b"pong");
 
         server.join().unwrap();
+    }
+
+    #[test]
+    fn named_tokens_round_trip_create_list_revoke() {
+        use crate::archcar::access::AccessLevel;
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths_in(temp.path());
+
+        let created =
+            create_named_token(&paths, "phone", AccessLevel::Manage, Some(30)).unwrap();
+        assert_eq!(created.level, AccessLevel::Manage);
+        assert!(created.expires_ms.is_some());
+        // A second token with the same name is refused, so `revoke <name>` is
+        // never ambiguous.
+        assert!(create_named_token(&paths, "phone", AccessLevel::Read, None).is_err());
+        // A name made of spaces is not a name.
+        assert!(create_named_token(&paths, "  ", AccessLevel::Read, None).is_err());
+
+        let listed = load_named_tokens(&paths).unwrap();
+        assert_eq!(listed, vec![created.clone()]);
+        let summary = created.summary();
+        assert_eq!(summary.name, "phone");
+        assert_eq!(summary.token_suffix.chars().count(), 4);
+        assert!(created.token.ends_with(&summary.token_suffix));
+
+        let revoked = revoke_named_token(&paths, "phone").unwrap().unwrap();
+        assert_eq!(revoked.id, created.id);
+        assert!(load_named_tokens(&paths).unwrap().is_empty());
+        assert!(revoke_named_token(&paths, "phone").unwrap().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_tokens_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths_in(temp.path());
+        create_named_token(&paths, "a", crate::archcar::access::AccessLevel::Read, None).unwrap();
+        let mode = std::fs::metadata(tokens_path(&paths)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "mode was {mode:o}");
+    }
+
+    #[test]
+    fn a_credential_earns_exactly_its_level() {
+        use crate::archcar::access::AccessLevel;
+        let named = vec![
+            NamedToken {
+                id: "1".into(),
+                name: "reader".into(),
+                token: "reader-token".into(),
+                level: AccessLevel::Read,
+                created_ms: 0,
+                expires_ms: None,
+            },
+            NamedToken {
+                id: "2".into(),
+                name: "expired".into(),
+                token: "expired-token".into(),
+                level: AccessLevel::Full,
+                created_ms: 0,
+                expires_ms: Some(1),
+            },
+        ];
+        assert_eq!(
+            credential_level("legacy", "legacy", &named),
+            Some(AccessLevel::Full)
+        );
+        assert_eq!(
+            credential_level("reader-token", "legacy", &named),
+            Some(AccessLevel::Read)
+        );
+        // An expired token authenticates nothing, whatever its level was.
+        assert_eq!(credential_level("expired-token", "legacy", &named), None);
+        assert_eq!(credential_level("wrong", "legacy", &named), None);
+    }
+
+    /// The wire handshake is unchanged: a named token is presented exactly
+    /// like the legacy one, and the level comes back out of the accept.
+    #[test]
+    fn a_named_token_authenticates_the_tcp_handshake_with_its_level() {
+        use crate::archcar::access::AccessLevel;
+        let listener = bind(parse_listen_addr("127.0.0.1:0").unwrap()).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let named = vec![NamedToken {
+            id: "1".into(),
+            name: "reader".into(),
+            token: "reader-token".into(),
+            level: AccessLevel::Read,
+            created_ms: 0,
+            expires_ms: None,
+        }];
+
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(b"reader-token\n").unwrap();
+        client.flush().unwrap();
+        let accepted = accept_with_level(&listener, "legacy", &named)
+            .unwrap()
+            .expect("a live named token authenticates");
+        assert_eq!(accepted.2, AccessLevel::Read);
+
+        // The legacy token still works and is full access: the owner's
+        // already-paired phone keeps its whole surface.
+        let mut client = TcpStream::connect(addr).unwrap();
+        client.write_all(b"legacy\n").unwrap();
+        client.flush().unwrap();
+        let accepted = accept_with_level(&listener, "legacy", &named)
+            .unwrap()
+            .expect("the legacy token still authenticates");
+        assert_eq!(accepted.2, AccessLevel::Full);
     }
 
     #[test]

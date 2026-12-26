@@ -173,6 +173,13 @@ enum Command {
         #[command(subcommand)]
         command: McpCommand,
     },
+    /// Named access tokens for remote clients: each has its own access level,
+    /// optional expiry, and individual revocation. The shared token
+    /// (`service token`) stays for already-paired clients.
+    Token {
+        #[command(subcommand)]
+        command: TokenCommand,
+    },
     Review {
         #[command(subcommand)]
         command: ReviewCommand,
@@ -1316,6 +1323,29 @@ enum ServiceCommand {
         #[arg(long)]
         rotate: bool,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum TokenCommand {
+    /// Mint a named token and print it, once. It is not stored anywhere it
+    /// can be shown again.
+    Create {
+        /// What to revoke it by later — usually who or what it is for.
+        #[arg(long)]
+        name: String,
+        /// `read` (the default), `manage`, or `full`. Only `full` can run
+        /// code or feed an agent.
+        #[arg(long, default_value = "read")]
+        level: String,
+        /// Days until the token stops authenticating. Left out, it never
+        /// expires.
+        #[arg(long)]
+        expires_days: Option<u32>,
+    },
+    /// List named tokens: name, level, created, expiry. Never token bodies.
+    List,
+    /// Revoke one token by name or id. Applies from the next connection.
+    Revoke { name_or_id: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -3786,6 +3816,69 @@ fn run_cli() -> Result<()> {
                 archcar_path,
             } => run_mcp_setup(&paths, listen, no_service, archcar_path)?,
         },
+        Command::Token { command } => match command {
+            TokenCommand::Create {
+                name,
+                level,
+                expires_days,
+            } => {
+                let level = archductor_core::archcar::access::AccessLevel::parse(&level)?;
+                let client = ArchcarClient::from_paths(&paths);
+                match client.send(ArchcarRequest::CreateAccessToken {
+                    name,
+                    level,
+                    expires_in_days: expires_days,
+                })? {
+                    ArchcarResponse::AccessTokenCreated { summary, token } => {
+                        println!("{token}");
+                        eprintln!(
+                            "name: {}  level: {}  expires: {}",
+                            summary.name,
+                            summary.level,
+                            expiry_text(summary.expires_ms)
+                        );
+                        eprintln!(
+                            "shown once; revoke with `archductor token revoke {}`",
+                            summary.name
+                        );
+                    }
+                    ArchcarResponse::Error { message } => anyhow::bail!(message),
+                    other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                }
+            }
+            TokenCommand::List => {
+                let client = ArchcarClient::from_paths(&paths);
+                match client.send(ArchcarRequest::ListAccessTokens)? {
+                    ArchcarResponse::AccessTokens { tokens } => {
+                        if tokens.is_empty() {
+                            println!("No named tokens. Mint one: archductor token create --name <who>");
+                        }
+                        for token in tokens {
+                            println!(
+                                "{}  level={}  ends=…{}  expires={}  id={}",
+                                token.name,
+                                token.level,
+                                token.token_suffix,
+                                expiry_text(token.expires_ms),
+                                token.id
+                            );
+                        }
+                    }
+                    ArchcarResponse::Error { message } => anyhow::bail!(message),
+                    other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                }
+            }
+            TokenCommand::Revoke { name_or_id } => {
+                let client = ArchcarClient::from_paths(&paths);
+                match client.send(ArchcarRequest::RevokeAccessToken { name_or_id })? {
+                    ArchcarResponse::AccessTokenRevoked { name } => {
+                        println!("Revoked `{name}`. Applies from the next connection.");
+                    }
+                    ArchcarResponse::Error { message } => anyhow::bail!(message),
+                    other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                }
+            }
+        },
         Command::Service { command } => match command {
             ServiceCommand::Setup {
                 listen,
@@ -5491,6 +5584,25 @@ fn print_archcar_response(response: ArchcarResponse) {
             println!("token stored in {token_path}");
             println!("{token}");
         }
+        ArchcarResponse::AccessTokens { tokens } => {
+            for token in tokens {
+                println!(
+                    "{} level={} ends=…{} expires={} id={}",
+                    token.name,
+                    token.level,
+                    token.token_suffix,
+                    expiry_text(token.expires_ms),
+                    token.id
+                );
+            }
+        }
+        ArchcarResponse::AccessTokenCreated { summary, token } => {
+            println!("{token}");
+            println!("name={} level={}", summary.name, summary.level);
+        }
+        ArchcarResponse::AccessTokenRevoked { name } => {
+            println!("revoked {name}");
+        }
         ArchcarResponse::TailscalePeers { peers } => {
             for peer in peers {
                 println!(
@@ -7053,6 +7165,27 @@ fn mcp_client_config_json(executable: &str) -> String {
 
 /// Which agent CLIs a register/unregister run should touch. No `--client` means
 /// every client Archductor knows how to talk to.
+/// When a token stops working, for a listing: `never`, `expired`, or days
+/// from now.
+fn expiry_text(expires_ms: Option<u64>) -> String {
+    let Some(expires) = expires_ms else {
+        return "never".to_owned();
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0);
+    if expires <= now {
+        return "expired".to_owned();
+    }
+    let days = (expires - now) / 86_400_000;
+    if days == 0 {
+        "today".to_owned()
+    } else {
+        format!("in {days}d")
+    }
+}
+
 fn mcp_clients(client: Option<&str>) -> anyhow::Result<Vec<archductor_core::mcp::McpClientKind>> {
     use archductor_core::mcp::McpClientKind;
     match client {
@@ -8176,6 +8309,62 @@ mod tests {
         // Own the arguments so they can cross into the parse thread.
         let owned: Vec<OsString> = args.iter().map(OsString::from).collect();
         try_parse(owned).unwrap().command
+    }
+
+    #[test]
+    fn token_commands_parse_and_default_to_read() {
+        match command_of(&["archductor", "token", "create", "--name", "phone"]) {
+            Command::Token {
+                command:
+                    TokenCommand::Create {
+                        name,
+                        level,
+                        expires_days,
+                    },
+            } => {
+                assert_eq!(name, "phone");
+                // The safe default: a handed-out token observes until the
+                // owner says otherwise.
+                assert_eq!(level, "read");
+                assert_eq!(expires_days, None);
+            }
+            other => panic!("{other:?}"),
+        }
+        match command_of(&[
+            "archductor",
+            "token",
+            "create",
+            "--name",
+            "ci",
+            "--level",
+            "manage",
+            "--expires-days",
+            "30",
+        ]) {
+            Command::Token {
+                command: TokenCommand::Create {
+                    level, expires_days, ..
+                },
+            } => {
+                assert_eq!(level, "manage");
+                assert_eq!(expires_days, Some(30));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            command_of(&["archductor", "token", "list"]),
+            Command::Token {
+                command: TokenCommand::List
+            }
+        ));
+        match command_of(&["archductor", "token", "revoke", "phone"]) {
+            Command::Token {
+                command: TokenCommand::Revoke { name_or_id },
+            } => assert_eq!(name_or_id, "phone"),
+            other => panic!("{other:?}"),
+        }
+        // A token needs a name to be revoked by.
+        assert!(try_parse(["archductor", "token", "create"]).is_err());
     }
 
     #[test]

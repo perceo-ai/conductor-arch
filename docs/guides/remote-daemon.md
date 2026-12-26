@@ -119,10 +119,23 @@ Resolution order, highest first:
 |  | SSH | Token over TCP |
 | --- | --- | --- |
 | Encryption | yes, by sshd | **none** |
-| Identity | your SSH key, per user | one shared token for everyone |
-| Revoke one user | remove their `authorized_keys` line | impossible — rotating cuts off everybody |
+| Identity | your SSH key, per user | the shared token, or a named token per client |
+| Revoke one user | remove their `authorized_keys` line | `archductor token revoke <name>` (named tokens only; rotating the shared token cuts off everybody) |
 | Open port on the daemon | none | yes |
 | Server setup | sshd, which a headless box already runs | `--listen`, plus a firewall you trust |
+
+### Named tokens
+
+A token to hand to someone else should not be the shared one. Named tokens
+(`archductor token create --name <who> [--level read|manage|full]
+[--expires-days <d>]`, then `token list` / `token revoke`) authenticate the
+same TCP handshake, but each carries its own access level, expires on its
+own schedule, and revokes alone. The daemon enforces the level on every
+request: `read` observes, `manage` coordinates without ever running code or
+feeding an agent, and only `full` can start sessions, send prompts, run
+scripts, or administer the daemon. New tokens are `read` by default. The
+transport is still cleartext — the trusted-network warning below applies to
+named tokens too.
 
 `ssh://` runs `archductor archcar stdio-proxy` on the far side and pipes the
 protocol through the SSH connection. The destination is handed to `ssh`

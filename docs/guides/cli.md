@@ -379,6 +379,24 @@ archductor service token --rotate
 archductor service uninstall
 ```
 
+Named access tokens are the credential to hand to someone (or something)
+else: each has its own access level, optional expiry, and individual
+revocation, where the shared `service token` is always full access and
+rotating it revokes every client at once. Levels: `read` observes, `manage`
+coordinates (lifecycle, tasks, summaries, stopping things), `full` can run
+code and feed agents. New tokens are `read` unless you say otherwise.
+
+```bash
+archductor token create --name laptop                 # read-only, no expiry
+archductor token create --name ci --level manage --expires-days 30
+archductor token list                                 # names and levels, never bodies
+archductor token revoke ci                            # applies from the next connection
+```
+
+The daemon enforces the level: a request above it is refused with an error
+naming the level it needs. The local socket, SSH, and the shared token stay
+full access.
+
 `service doctor` answers for **the daemon**, not for your shell — the two differ
 in exactly the cases worth diagnosing. It prints the PATH the service unit
 recorded, every tool resolved against it, and on macOS a `file access` section:

@@ -1,3 +1,4 @@
+pub mod access;
 pub mod client;
 #[cfg(unix)]
 pub mod handoff;

@@ -903,6 +903,20 @@ pub enum ArchcarRequest {
     /// Remote access details for setting up a client on another machine.
     GetRemoteAccess,
     RotateRemoteToken,
+    /// Named access tokens: individually revocable, levelled credentials for
+    /// the TCP transport, alongside the legacy shared token.
+    ListAccessTokens,
+    CreateAccessToken {
+        name: String,
+        /// Defaults to `read`, the safe level.
+        #[serde(default)]
+        level: super::access::AccessLevel,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expires_in_days: Option<u32>,
+    },
+    RevokeAccessToken {
+        name_or_id: String,
+    },
     /// Archductor daemons on the serving machine's tailnet. Lets a client that
     /// cannot run `tailscale` itself (the phone) find peers to pair with.
     DiscoverTailscalePeers {
@@ -1090,6 +1104,19 @@ pub enum ArchcarRequest {
         app_bundle: String,
     },
     Subscribe,
+}
+
+/// A named access token, without its body. `token_suffix` (the last four
+/// characters) is only for telling entries apart in a listing.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AccessTokenSummary {
+    pub id: String,
+    pub name: String,
+    pub level: super::access::AccessLevel,
+    pub created_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_ms: Option<u64>,
+    pub token_suffix: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1528,6 +1555,17 @@ pub enum ArchcarResponse {
         listen: Option<String>,
         token: String,
         token_path: String,
+    },
+    AccessTokens {
+        tokens: Vec<AccessTokenSummary>,
+    },
+    AccessTokenCreated {
+        summary: AccessTokenSummary,
+        /// The token body, shown exactly once at creation.
+        token: String,
+    },
+    AccessTokenRevoked {
+        name: String,
     },
     BackgroundTaskSaved {
         task: BackgroundTask,
@@ -2628,6 +2666,18 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::UninstallService => "uninstall_service".to_owned(),
         ArchcarRequest::GetRemoteAccess => "get_remote_access".to_owned(),
         ArchcarRequest::RotateRemoteToken => "rotate_remote_token".to_owned(),
+        ArchcarRequest::ListAccessTokens => "list_access_tokens".to_owned(),
+        ArchcarRequest::CreateAccessToken {
+            name,
+            level,
+            expires_in_days,
+        } => format!(
+            "create_access_token name={name} level={level} expires_in_days={}",
+            expires_in_days.map_or_else(|| "never".to_owned(), |days| days.to_string())
+        ),
+        ArchcarRequest::RevokeAccessToken { name_or_id } => {
+            format!("revoke_access_token name_or_id={name_or_id}")
+        }
         ArchcarRequest::DiscoverTailscalePeers { port } => format!(
             "discover_tailscale_peers port={}",
             port.map(|p| p.to_string()).unwrap_or_else(|| "default".to_owned())
@@ -3264,6 +3314,19 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             listen.as_deref().unwrap_or("none"),
             token.chars().count()
         ),
+        ArchcarResponse::AccessTokens { tokens } => {
+            format!("access_tokens count={}", tokens.len())
+        }
+        // The token is a credential: report its length, never its value.
+        ArchcarResponse::AccessTokenCreated { summary, token } => format!(
+            "access_token_created name={} level={} token_chars={}",
+            summary.name,
+            summary.level,
+            token.chars().count()
+        ),
+        ArchcarResponse::AccessTokenRevoked { name } => {
+            format!("access_token_revoked name={name}")
+        }
         ArchcarResponse::BackgroundTaskSaved { task } => format!(
             "background_task_saved id={} status={} workspace={}",
             task.id,
