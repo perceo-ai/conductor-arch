@@ -16,7 +16,10 @@ FROM debian:trixie-slim
 RUN apt-get update -q \
     && apt-get install -y --no-install-recommends git gh curl ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --user-group archductor
+    && useradd --create-home --user-group archductor \
+    # Pre-create the state roots owned by the daemon user: it cannot mkdir at
+    # /, and a named volume mounted here inherits this ownership.
+    && install -d -o archductor -g archductor /data /state
 COPY --from=builder /src/target/release/archcar /src/target/release/archductor /usr/local/bin/
 
 USER archductor
