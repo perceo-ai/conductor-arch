@@ -639,17 +639,27 @@ fn spawn_expired_token_device_sweeper(state: &Arc<Mutex<ServerState>>, shutdown:
     let db_path = state.lock().unwrap().db_path.clone();
     std::thread::spawn(move || {
         let mut swept = HashSet::new();
+        // An unreadable token file or database would otherwise repeat the
+        // same warning every second; say it once until it changes.
+        let mut last_error: Option<String> = None;
         while !shutdown.load(Ordering::SeqCst) {
             match remote::sweep_expired_token_devices(&AppPaths::from_env(), &db_path, &mut swept) {
-                Ok(0) => {}
+                Ok(0) => {
+                    last_error = None;
+                }
                 Ok(removed) => {
+                    last_error = None;
                     info!(
                         removed,
                         "archcar removed notification devices of expired tokens"
                     );
                 }
                 Err(err) => {
-                    warn!(error = %format!("{err:#}"), "archcar could not remove expired tokens' notification devices");
+                    let message = format!("{err:#}");
+                    if last_error.as_deref() != Some(message.as_str()) {
+                        warn!(error = %message, "archcar could not remove expired tokens' notification devices");
+                        last_error = Some(message);
+                    }
                 }
             }
             std::thread::sleep(EXPIRED_TOKEN_SWEEP_INTERVAL);
@@ -4600,25 +4610,50 @@ fn dispatch_request_with_auth(
             app_bundle,
         } => {
             // The handshake checked the credential, but it may have expired
-            // or been revoked since. Enrolling now would leave a phone the
-            // expiry sweep or the revoke handler has already been past.
-            if !auth.still_valid() {
-                return ArchcarResponse::Error {
-                    message: "this connection's access token has expired or been revoked"
-                        .to_owned(),
-                };
-            }
+            // or been revoked since. One read of the stores decides both
+            // whether it is still live and which named token it is, so a
+            // revoke landing between two reads cannot leave the phone
+            // enrolled as the owner's, beyond every token's reach.
             let db_path = state.lock().unwrap().db_path.clone();
-            // Remember which access token enrolled the device, so revoking
-            // that token silences it too. The local socket and the legacy
-            // shared token leave it unset.
-            let registered_by = auth.credential.as_deref().and_then(|credential| {
-                remote::load_named_tokens(&auth.paths)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|named| remote::constant_time_eq(&named.token, credential))
-                    .map(|named| named.id)
-            });
+            let registered_by = match auth.credential.as_deref() {
+                // The local socket; the owner's own device, no registrant.
+                None => None,
+                Some(credential) => {
+                    let legacy = remote::read_token(&remote::token_path(&auth.paths))
+                        .ok()
+                        .flatten();
+                    if legacy.as_deref().is_some_and(|token| {
+                        !token.is_empty() && remote::constant_time_eq(token, credential)
+                    }) {
+                        // The shared token: documented as the owner's, unset.
+                        None
+                    } else {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|elapsed| elapsed.as_millis() as u64)
+                            .unwrap_or(0);
+                        let named = remote::load_named_tokens(&auth.paths)
+                            .unwrap_or_default()
+                            .into_iter()
+                            .find(|named| {
+                                remote::constant_time_eq(&named.token, credential)
+                                    && !named.expired(now)
+                            });
+                        match named {
+                            Some(named) => Some(named.id),
+                            // Neither the shared token nor a live named
+                            // token: refuse rather than enrol unattributed.
+                            None => {
+                                return ArchcarResponse::Error {
+                                    message:
+                                        "this connection's access token has expired or been revoked"
+                                            .to_owned(),
+                                };
+                            }
+                        }
+                    }
+                }
+            };
             match NotificationDeviceStore::new(db_path).register_by(
                 &platform,
                 &token,

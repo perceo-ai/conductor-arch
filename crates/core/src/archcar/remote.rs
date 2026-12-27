@@ -742,7 +742,18 @@ pub(crate) fn sweep_expired_token_devices(
     swept: &mut std::collections::HashSet<String>,
 ) -> Result<usize> {
     let now = now_ms();
-    let expired: Vec<NamedToken> = load_named_tokens(paths)?
+    let tokens = load_named_tokens(paths)?;
+    // `swept` keeps only ids that are still expired: a token revoked (gone
+    // from the list) needs no entry, and one that stops reading as expired —
+    // a clock that jumped forward and was corrected — must be swept again
+    // when it really expires, or a phone it re-enrolled would outlive it.
+    let expired_now: std::collections::HashSet<&str> = tokens
+        .iter()
+        .filter(|token| token.expired(now))
+        .map(|token| token.id.as_str())
+        .collect();
+    swept.retain(|id| expired_now.contains(id.as_str()));
+    let expired: Vec<NamedToken> = tokens
         .into_iter()
         .filter(|token| token.expired(now) && !swept.contains(&token.id))
         .collect();
