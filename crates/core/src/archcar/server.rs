@@ -229,6 +229,10 @@ const AUTO_UPDATE_RETRY: Duration = Duration::from_secs(5 * 60);
 /// This is no longer per-connection latency — `wait_for_connection` returns as
 /// soon as a client arrives — so it only bounds shutdown responsiveness.
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// How often the daemon looks for named tokens that have expired, to drop
+/// the phones they enrolled. Matches how promptly revocation reaches a live
+/// subscription; between sweeps it only reads the token file.
+const EXPIRED_TOKEN_SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 /// How often mid-turn metadata/summary maintenance may run for one thread.
 const MID_TURN_CONTEXT_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -464,6 +468,7 @@ impl ArchcarServer {
         spawn_attention_prewarm(&self.state);
         spawn_update_check_refresher(&self.state, Arc::clone(&shutdown));
         spawn_chat_projection_backfill(&self.state);
+        spawn_expired_token_device_sweeper(&self.state, Arc::clone(&shutdown));
         // Kept for an in-place restart: the listener thread drops its own
         // handle on shutdown, which would close the socket before the handoff.
         let remote_handoff = self
@@ -622,6 +627,34 @@ fn adopt_remote_listener(
         token,
         addr,
     })
+}
+
+/// Expiry's counterpart of the revoke handler dropping a token's phones.
+/// Its own thread rather than a step of an accept loop: a phone keeps
+/// receiving pushes whether or not any client connects, and a daemon may run
+/// without a remote listener at all. The first pass runs at startup, which
+/// sweeps tokens that expired while the daemon was down; after that each
+/// token is swept once, when it is first seen expired.
+fn spawn_expired_token_device_sweeper(state: &Arc<Mutex<ServerState>>, shutdown: Arc<AtomicBool>) {
+    let db_path = state.lock().unwrap().db_path.clone();
+    std::thread::spawn(move || {
+        let mut swept = HashSet::new();
+        while !shutdown.load(Ordering::SeqCst) {
+            match remote::sweep_expired_token_devices(&AppPaths::from_env(), &db_path, &mut swept) {
+                Ok(0) => {}
+                Ok(removed) => {
+                    info!(
+                        removed,
+                        "archcar removed notification devices of expired tokens"
+                    );
+                }
+                Err(err) => {
+                    warn!(error = %format!("{err:#}"), "archcar could not remove expired tokens' notification devices");
+                }
+            }
+            std::thread::sleep(EXPIRED_TOKEN_SWEEP_INTERVAL);
+        }
+    });
 }
 
 /// Serve token-authenticated TCP clients alongside the local endpoint. Failed
@@ -4385,6 +4418,15 @@ fn dispatch_request_with_auth(
             token,
             app_bundle,
         } => {
+            // The handshake checked the credential, but it may have expired
+            // or been revoked since. Enrolling now would leave a phone the
+            // expiry sweep or the revoke handler has already been past.
+            if !auth.still_valid() {
+                return ArchcarResponse::Error {
+                    message: "this connection's access token has expired or been revoked"
+                        .to_owned(),
+                };
+            }
             let db_path = state.lock().unwrap().db_path.clone();
             // Remember which access token enrolled the device, so revoking
             // that token silences it too. The local socket and the legacy
@@ -11533,6 +11575,82 @@ mod tests {
         let left = store.list().unwrap();
         assert_eq!(left.len(), 1, "{left:?}");
         assert_eq!(left[0].token, "device-of-owner");
+    }
+
+    /// A connection authenticates once, so its credential can expire or be
+    /// revoked before its request arrives. Enrolling a phone then would slip
+    /// in after the expiry sweep or the revoke handler (and a revoked token's
+    /// phone would be stored as the owner's, which nothing ever removes).
+    #[test]
+    fn a_connection_whose_token_died_cannot_enrol_a_phone() {
+        use crate::archcar::access::AccessLevel;
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+        let expiring =
+            remote::create_named_token(&paths, "expiring", AccessLevel::Full, None).unwrap();
+        let revoked =
+            remote::create_named_token(&paths, "revoked", AccessLevel::Full, None).unwrap();
+        let state = empty_state(temp.path());
+        let db_path = state.lock().unwrap().db_path.clone();
+        let auth_of = |token: &remote::NamedToken| ConnectionAuth {
+            access: AccessLevel::Full,
+            credential: Some(token.token.clone()),
+            paths: paths.clone(),
+        };
+        let register = |auth: &ConnectionAuth, device: &str| {
+            dispatch_request_with_auth(
+                ArchcarRequest::RegisterNotificationDevice {
+                    platform: "ios".to_owned(),
+                    token: device.to_owned(),
+                    app_bundle: "ai.perceo.archductor.ios".to_owned(),
+                },
+                &state,
+                auth,
+            )
+        };
+        let (expiring_auth, revoked_auth) = (auth_of(&expiring), auth_of(&revoked));
+        // Both valid at first.
+        assert!(matches!(
+            register(&expiring_auth, "early"),
+            ArchcarResponse::Ack
+        ));
+
+        // Expire one behind the connection's back, revoke the other.
+        let tokens_path = remote::tokens_path(&paths);
+        let mut stored: Vec<serde_json::Value> =
+            serde_json::from_str(&std::fs::read_to_string(&tokens_path).unwrap()).unwrap();
+        for token in &mut stored {
+            if token["id"] == expiring.id.as_str() {
+                token["expires_ms"] = 1.into();
+            }
+        }
+        std::fs::write(&tokens_path, serde_json::to_string(&stored).unwrap()).unwrap();
+        remote::revoke_named_token(&paths, "revoked")
+            .unwrap()
+            .unwrap();
+
+        for (auth, device) in [
+            (&expiring_auth, "late-expired"),
+            (&revoked_auth, "late-revoked"),
+        ] {
+            let response = register(auth, device);
+            assert!(
+                matches!(&response, ArchcarResponse::Error { message } if message.contains("expired or been revoked")),
+                "{device}: {response:?}"
+            );
+        }
+        let stored: Vec<String> = NotificationDeviceStore::new(db_path)
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|device| device.token)
+            .collect();
+        assert_eq!(stored, vec!["early"]);
+        // The owner's local socket is unaffected.
+        assert!(matches!(
+            register(&ConnectionAuth::local(), "owner"),
+            ArchcarResponse::Ack
+        ));
     }
 
     /// Below full access, response and event envelopes are redacted before

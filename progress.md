@@ -34,6 +34,10 @@
   shared token, local socket, and SSH stay full access; credentials are
   re-read per accept, so revoke applies from the next connection without
   a restart.
+- Expiry now silences phones as revocation does (qa F1 on #526): a daemon
+  thread sweeps the notification devices of newly-expired tokens every
+  second, first at startup (tokens that expired while it was down), and a
+  connection whose token died can no longer register a device.
 - Not done: desktop (Rune) token-management UI — the daemon side is in,
   so Rune connections are unaffected (they use the shared token or SSH);
   UI lands with a later step. HTTPS/MCP-over-HTTP, Docker self-hosting,
