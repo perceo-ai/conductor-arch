@@ -1327,8 +1327,9 @@ enum ServiceCommand {
 
 #[derive(Debug, Subcommand)]
 enum TokenCommand {
-    /// Mint a named token and print it, once. It is not stored anywhere it
-    /// can be shown again.
+    /// Mint a named token and print it, once: `token list` never shows a body
+    /// again, only its last four characters. The body itself is stored in
+    /// `archcar.tokens.json` beside the shared token, owner-only (0600).
     Create {
         /// What to revoke it by later — usually who or what it is for.
         #[arg(long)]
