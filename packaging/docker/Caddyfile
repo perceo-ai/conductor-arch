@@ -1,0 +1,10 @@
+# Automatic HTTPS for the archcar daemon: Caddy obtains and renews the
+# certificate for ARCHDUCTOR_DOMAIN on its own (ports 80 and 443 must reach
+# this box from the internet, and the name must resolve to it).
+
+{$ARCHDUCTOR_DOMAIN} {
+	# The event stream (`subscribe`) is long-lived NDJSON; never buffer it.
+	reverse_proxy archcar:7462 {
+		flush_interval -1
+	}
+}

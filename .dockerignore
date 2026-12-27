@@ -1,0 +1,13 @@
+# The Docker build context is the repository root (see
+# packaging/docker/compose.yaml); keep everything the cargo build does not
+# read out of it.
+.git
+target
+archive
+brag-output
+docs
+ios
+qa-evidence
+tests/fixtures
+crates/rune-desktop/target
+**/node_modules
