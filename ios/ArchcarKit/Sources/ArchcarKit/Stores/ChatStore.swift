@@ -543,12 +543,32 @@ public final class ChatStore {
         return .success
     }
 
-    public func createThread(provider: String, title: String) async -> ChatThread? {
+    /// What a chat is called until its agent names it, as on the desktop.
+    public nonisolated static let newChatTitle = "New chat"
+
+    /// Opens a chat and starts its agent on the chosen model, so the agent is
+    /// there before the first message. Nil when the chat was not made, with
+    /// the reason in `composerError`; an agent that did not start leaves its
+    /// reason there too, and the next message tries again.
+    public func startChat(with choice: AgentChoice, title: String) async -> ChatThread? {
+        composerError = nil
         guard case .chatThreadCreated(let thread)? = await request(
-            CreateChatThreadRequest(workspace: workspace, provider: provider, title: title))
-        else { return nil }
+            CreateChatThreadRequest(workspace: workspace, provider: choice.agent, title: title))
+        else {
+            composerError = composerError ?? "Could not start the chat."
+            return nil
+        }
+        let response = await request(
+            EnsureChatThreadSessionRequest(
+                workspace: workspace, threadID: thread.id, kind: thread.sessionKind,
+                harness: SessionHarnessOptions(model: choice.model)))
+        if case .sessionSpawned(let sessionID, _, _, _)? = response {
+            threadSessions[thread.id] = sessionID
+        }
+        let failure = response == nil ? composerError : nil
         await refreshThreads()
         await select(threadID: thread.id)
+        if let failure { composerError = failure }
         return thread
     }
 

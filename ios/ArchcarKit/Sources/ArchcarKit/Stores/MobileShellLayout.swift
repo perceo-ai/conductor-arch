@@ -10,3 +10,12 @@ public enum MobileShellLayout: Equatable, Sendable {
         width < stackedWidth ? .stacked : .split
     }
 }
+
+extension MobileShellLayout {
+    /// Whether a daemon switch (which always routes to `.attention`) should
+    /// also force the sidebar open. Only stacked (portrait) layouts need the
+    /// nudge back to the sidebar — `ShellState.show(.attention)` already
+    /// hides it there; split layouts never auto-reopened it and must not
+    /// start now.
+    public var reopensSidebarOnDaemonSwitch: Bool { self == .stacked }
+}

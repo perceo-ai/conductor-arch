@@ -118,14 +118,13 @@ public final class WorkspacesStore {
 
     public enum CreateRequest: Sendable, Equatable {
         case branch(name: String, branch: String, baseRef: String?)
-        case prompt(String)
         case issue(number: Int)
         case pullRequest(number: Int)
         case linear(id: String)
     }
 
     /// Creates a workspace and returns its name, which the daemon assigns for
-    /// the prompt and issue forms.
+    /// a blank name and the issue forms.
     @discardableResult
     public func createWorkspace(in repository: String, _ request: CreateRequest) async -> String? {
         isMutating = true
@@ -136,9 +135,6 @@ public final class WorkspacesStore {
             response = await send(
                 CreateWorkspaceRequest(
                     repository: repository, name: name, branch: branch, baseRef: baseRef))
-        case .prompt(let prompt):
-            response = await send(
-                CreateWorkspaceFromPromptRequest(repository: repository, prompt: prompt))
         case .issue(let number):
             response = await send(
                 CreateWorkspaceFromIssueRequest(repository: repository, issueNumber: number))
@@ -152,6 +148,57 @@ public final class WorkspacesStore {
         guard case .workspaceCreated(let name)? = response else { return nil }
         await refresh()
         return name
+    }
+
+    /// A workspace that was made, and whether its agent got the first message.
+    public struct StartedWorkspace: Sendable {
+        /// Nil when the list could not be read back after the create.
+        public let workspace: WorkspaceSummary?
+        /// The chat opened for the first message.
+        public let threadID: Int64?
+        public let firstMessageLost: Bool
+    }
+
+    /// Creates a workspace, then opens a chat in it, starts its agent and
+    /// queues the first message: the desktop's steps, in its order.
+    ///
+    /// Nil only when there is no workspace. A first message that fails after
+    /// that is reported on the result, since trying again would make a second
+    /// workspace.
+    public func startWorkspace(
+        in repository: String, _ request: CreateRequest, firstMessage: FirstMessage?
+    ) async -> StartedWorkspace? {
+        guard let name = await createWorkspace(in: repository, request) else { return nil }
+        let workspace = workspaces.first { $0.name == name }
+        guard let firstMessage else {
+            return StartedWorkspace(workspace: workspace, threadID: nil, firstMessageLost: false)
+        }
+        let kind = SessionKind(rawValue: firstMessage.agent.agent)
+        guard case .chatThreadCreated(let thread)? = await send(
+            CreateChatThreadRequest(
+                workspace: name, provider: firstMessage.agent.agent, title: ChatStore.newChatTitle))
+        else { return StartedWorkspace(workspace: workspace, threadID: nil, firstMessageLost: true) }
+        let started = await send(
+            EnsureChatThreadSessionRequest(
+                workspace: name, threadID: thread.id, kind: kind,
+                harness: SessionHarnessOptions(model: firstMessage.agent.model))) != nil
+        let sent: Bool
+        if started {
+            sent = await send(
+                QueueChatInputRequest(
+                    threadID: thread.id, input: firstMessage.text, sessionKind: kind)) != nil
+        } else {
+            sent = false
+        }
+        return StartedWorkspace(workspace: workspace, threadID: thread.id, firstMessageLost: !sent)
+    }
+
+    /// The branches a workspace can start from. Empty when they cannot be
+    /// read: the base can always be typed, so that is not worth an error.
+    public func branches(of repository: String) async -> [String] {
+        guard case .repositoryBranches(let branches)? = try? await session.request(
+            ListRepositoryBranchesRequest(repository: repository)) else { return [] }
+        return branches
     }
 
     @discardableResult
