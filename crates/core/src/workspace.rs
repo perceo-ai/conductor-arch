@@ -2448,27 +2448,21 @@ impl WorkspaceStore {
             let Some(_claim) = self.try_claim_workspace_lifecycle_job(job.id)? else {
                 continue;
             };
-            let outcome = match job.kind.as_str() {
-                "workspace.create" => self
-                    .execute_create_lifecycle_job(job.id, |_| {})
-                    .map(|_| ()),
-                "workspace.delete" => self.execute_delete_lifecycle_job(job.id).map(|_| ()),
+            match job.kind.as_str() {
+                "workspace.create" => {
+                    self.execute_create_lifecycle_job(job.id, |_| {})?;
+                    recovered += 1;
+                }
+                "workspace.delete" => {
+                    self.execute_delete_lifecycle_job(job.id)?;
+                    recovered += 1;
+                }
                 _ => {
                     self.mark_workspace_lifecycle_job_failed(
                         job.id,
                         &format!("unknown workspace lifecycle job kind {}", job.kind),
                     )?;
-                    continue;
                 }
-            };
-            match outcome {
-                Ok(()) => recovered += 1,
-                Err(err) => tracing::warn!(
-                    job_id = job.id,
-                    kind = %job.kind,
-                    error = %format!("{err:#}"),
-                    "could not recover a workspace lifecycle job"
-                ),
             }
         }
         Ok(recovered)
@@ -3079,12 +3073,6 @@ impl WorkspaceStore {
             .execute("DELETE FROM tasks WHERE workspace_id = ?1", [workspace_id])?;
         self.conn.execute(
             "DELETE FROM processes WHERE workspace_id = ?1",
-            [workspace_id],
-        )?;
-        self.conn.execute(
-            "DELETE FROM archductor_targets
-             WHERE workspace_id = ?1
-                OR thread_id IN (SELECT id FROM chat_threads WHERE workspace_id = ?1)",
             [workspace_id],
         )?;
         self.conn.execute(
