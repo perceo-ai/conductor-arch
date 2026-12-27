@@ -4959,15 +4959,14 @@ fn set_archductor_targets(
             .map(|messages| messages.iter().any(|message| message.role == "user"))
             .unwrap_or(false);
         if started && !archductor.watch_paused {
-            let _ = queue_chat_input(
+            if let Err(err) = deliver_watch_message(
                 state,
                 archductor.thread_id,
-                crate::archductors::targets_changed_message(archductor),
-                None,
-                crate::archcar::protocol::ArchcarInputKind::User,
                 SessionKind::new(&archductor.provider),
-                true,
-            );
+                &crate::archductors::targets_changed_message(archductor),
+            ) {
+                warn!(archductor = archductor.id, error = %format!("{err:#}"), "could not tell an Archductor its targets changed");
+            }
         }
     }
     response
@@ -4992,8 +4991,8 @@ fn probe_live_session(
 
 /// Tell each Archductor when its targets change state. The policy (baseline,
 /// pause, rate limit, batching) lives in [`crate::archductors::WatchState`];
-/// this loop only decides when to sweep and delivers what it returns, as an
-/// ordinary queued message, so the agent wakes on its next turn boundary.
+/// this loop only decides when to sweep, and [`deliver_watch_message`] gets
+/// what it returns to the agent.
 fn spawn_archductor_watcher(state: &Arc<Mutex<ServerState>>, shutdown: Arc<AtomicBool>) {
     let state = Arc::clone(state);
     std::thread::spawn(move || {
@@ -5078,21 +5077,87 @@ fn sweep_archductor_targets(
         info!(
             archductor = delivery.archductor_id,
             thread_id = delivery.thread_id,
-            "queueing Archductor watch update"
+            "delivering Archductor watch update"
         );
-        if let ArchcarResponse::Error { message } = queue_chat_input(
+        if let Err(err) = deliver_watch_message(
             state,
             delivery.thread_id,
-            delivery.message,
-            None,
-            crate::archcar::protocol::ArchcarInputKind::User,
             SessionKind::new(&delivery.provider),
-            true,
+            &delivery.message,
         ) {
-            warn!(archductor = delivery.archductor_id, error = %message, "could not queue an Archductor watch update");
+            warn!(archductor = delivery.archductor_id, error = %format!("{err:#}"), "could not deliver an Archductor watch update");
         }
     }
     Ok(())
+}
+
+/// Get a watch message to an Archductor as soon as its agent can take it.
+///
+/// It goes on the chat's durable queue first, ahead of everything but earlier
+/// watch messages, so no failure from here on loses it. An agent that can be
+/// steered then takes it into the turn it is running, like `session send
+/// --immediate`; any other agent, and one still starting, takes it at the next
+/// turn boundary. Claiming the row is what hands it over, so it goes out once.
+fn deliver_watch_message(
+    state: &Arc<Mutex<ServerState>>,
+    thread_id: i64,
+    session_kind: SessionKind,
+    message: &str,
+) -> Result<()> {
+    let db_path = state.lock().unwrap().db_path.clone();
+    let store = WorkspaceStore::open_app(&db_path)?;
+    store.enqueue_watch_message(thread_id, message, session_kind)?;
+    let steered = steer_waiting_watch_messages(state, &store, thread_id, session_kind);
+    broadcast(
+        &mut state.lock().unwrap(),
+        ArchcarEvent::ChatQueueUpdated { thread_id },
+    );
+    if !steered? {
+        drain_queued_input_for_thread(state, thread_id);
+    }
+    Ok(())
+}
+
+/// Hand the watch messages at the head of the queue to a session that is in
+/// the middle of a turn. `false` when there is no such turn to steer.
+fn steer_waiting_watch_messages(
+    state: &Arc<Mutex<ServerState>>,
+    store: &WorkspaceStore,
+    thread_id: i64,
+    session_kind: SessionKind,
+) -> Result<bool> {
+    if !matches!(session_kind, SessionKind::CODEX | SessionKind::CLAUDE) {
+        return Ok(false);
+    }
+    let Some(handle) = live_session_handle_for_thread(state, thread_id, session_kind) else {
+        return Ok(false);
+    };
+    let mid_turn = {
+        let snapshot = handle.snapshot.lock().unwrap();
+        // A session that has taken no input yet may still be starting, and
+        // codex fails on input sent before its thread exists.
+        !snapshot.ready
+            && snapshot.turns.started > 0
+            && snapshot.runtime_state != AgentSessionState::Failed
+    };
+    if !mid_turn {
+        return Ok(false);
+    }
+    while let Some(claim) = store.claim_next_watch_message(thread_id)? {
+        let sent =
+            handle
+                .command_tx
+                .send(crate::archcar::session::SessionCommand::SendQueuedInput {
+                    claim: claim.clone(),
+                    delivery: crate::archcar::protocol::ArchcarInputDelivery::Immediate,
+                });
+        if sent.is_err() {
+            // The session loop is gone; the next session delivers it.
+            store.requeue_claimed_chat_input_front(&claim)?;
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// The attention queue. The report is built exactly as `archductor status`
@@ -5613,6 +5678,7 @@ fn drain_queued_input_once(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
         .command_tx
         .send(crate::archcar::session::SessionCommand::SendQueuedInput {
             claim: queued.clone(),
+            delivery: crate::archcar::protocol::ArchcarInputDelivery::Auto,
         }) {
         Ok(()) => {
             crate::archcar::test_hooks::pause_after_provider_handoff();
@@ -11024,7 +11090,7 @@ exit 1
 
         assert!(matches!(
             command_rx.try_recv(),
-            Ok(crate::archcar::session::SessionCommand::SendQueuedInput { claim }) if claim.input == "run tests" && claim.visible_input.as_deref() == Some("visible tests")
+            Ok(crate::archcar::session::SessionCommand::SendQueuedInput { claim, .. }) if claim.input == "run tests" && claim.visible_input.as_deref() == Some("visible tests")
         ));
         assert_eq!(
             WorkspaceStore::open_with_logs(&db_path, temp.path().join("logs"))
@@ -11118,7 +11184,7 @@ exit 1
 
         assert!(matches!(
             command_rx.try_recv(),
-            Ok(SessionCommand::SendQueuedInput { claim }) if claim.input == "follow up"
+            Ok(SessionCommand::SendQueuedInput { claim, .. }) if claim.input == "follow up"
         ));
         assert!(store.list_queued_chat_inputs(thread.id).unwrap().is_empty());
         assert_eq!(
@@ -11199,6 +11265,146 @@ exit 1
         }
     }
 
+    const DIGEST: &str =
+        "[Archductor watch] Your monitored chats changed:\n- berlin · chat (#4) failed";
+    const LATER_DIGEST: &str =
+        "[Archductor watch] Your monitored chats changed:\n- berlin · chat (#5) finished its turn";
+
+    fn queued_inputs(store: &WorkspaceStore, thread_id: i64) -> Vec<String> {
+        store
+            .list_queued_chat_inputs(thread_id)
+            .unwrap()
+            .into_iter()
+            .map(|queued| queued.input)
+            .collect()
+    }
+
+    /// Every input handed to the session so far. Anything else, an interrupt
+    /// above all, fails the test.
+    fn handed_over(
+        command_rx: &mpsc::Receiver<SessionCommand>,
+    ) -> Vec<(String, ArchcarInputDelivery)> {
+        command_rx
+            .try_iter()
+            .map(|command| match command {
+                SessionCommand::SendQueuedInput { claim, delivery } => (claim.input, delivery),
+                other => panic!("a watch update sent {other:?}"),
+            })
+            .collect()
+    }
+
+    /// A manager in the middle of a turn hears a watch update in that turn,
+    /// ahead of input already queued, exactly once.
+    #[test]
+    fn a_watch_update_steers_a_busy_archductor() {
+        for kind in [SessionKind::CLAUDE, SessionKind::CODEX] {
+            let temp = tempfile::tempdir().unwrap();
+            let busy = busy_session_with_a_queued_follow_up(temp.path(), kind);
+
+            deliver_watch_message(&busy.state, busy.thread_id, kind, DIGEST).unwrap();
+
+            assert_eq!(
+                handed_over(&busy.command_rx),
+                [(DIGEST.to_owned(), ArchcarInputDelivery::Immediate)],
+                "{kind:?}"
+            );
+            assert_eq!(queued_inputs(&busy.store, busy.thread_id), ["follow up"]);
+
+            // The turn ending later delivers the follow-up, not the digest again.
+            let completed = loop_turn_completed(&busy.snapshot, FinishedTurn::Latest);
+            handle_session_event(&busy.state, completed);
+            assert_eq!(
+                handed_over(&busy.command_rx),
+                [("follow up".to_owned(), ArchcarInputDelivery::Auto)],
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_watch_update_starts_the_next_turn_of_an_idle_archductor() {
+        let temp = tempfile::tempdir().unwrap();
+        let kind = SessionKind::CLAUDE;
+        let idle = busy_session_with_a_queued_follow_up(temp.path(), kind);
+        loop_turn_completed(&idle.snapshot, FinishedTurn::Latest);
+        idle.snapshot.lock().unwrap().ready = true;
+
+        deliver_watch_message(&idle.state, idle.thread_id, kind, DIGEST).unwrap();
+
+        assert_eq!(
+            handed_over(&idle.command_rx),
+            [(DIGEST.to_owned(), ArchcarInputDelivery::Auto)]
+        );
+        assert_eq!(queued_inputs(&idle.store, idle.thread_id), ["follow up"]);
+    }
+
+    /// An agent that takes one prompt at a time cannot be steered. Its watch
+    /// updates wait on the durable queue, ahead of other input and in order,
+    /// and go out when the turn ends.
+    #[test]
+    fn a_watch_update_goes_next_for_an_archductor_that_cannot_be_steered() {
+        let temp = tempfile::tempdir().unwrap();
+        let kind = SessionKind::new("gemini");
+        let busy = busy_session_with_a_queued_follow_up(temp.path(), kind);
+
+        deliver_watch_message(&busy.state, busy.thread_id, kind, DIGEST).unwrap();
+        deliver_watch_message(&busy.state, busy.thread_id, kind, LATER_DIGEST).unwrap();
+
+        assert_eq!(handed_over(&busy.command_rx), []);
+        assert_eq!(
+            queued_inputs(&busy.store, busy.thread_id),
+            [DIGEST, LATER_DIGEST, "follow up"]
+        );
+
+        let completed = loop_turn_completed(&busy.snapshot, FinishedTurn::Latest);
+        busy.snapshot.lock().unwrap().ready = true;
+        handle_session_event(&busy.state, completed);
+        assert_eq!(
+            handed_over(&busy.command_rx),
+            [(DIGEST.to_owned(), ArchcarInputDelivery::Auto)]
+        );
+        assert_eq!(
+            queued_inputs(&busy.store, busy.thread_id),
+            [LATER_DIGEST, "follow up"]
+        );
+    }
+
+    /// A session still starting has no turn to steer, and codex fails outright
+    /// on input before its thread exists. The update waits for `SessionReady`.
+    #[test]
+    fn a_watch_update_waits_for_an_archductor_that_is_still_starting() {
+        let temp = tempfile::tempdir().unwrap();
+        let kind = SessionKind::CODEX;
+        let starting = busy_session_with_a_queued_follow_up(temp.path(), kind);
+        starting.snapshot.lock().unwrap().turns = Default::default();
+
+        deliver_watch_message(&starting.state, starting.thread_id, kind, DIGEST).unwrap();
+
+        assert_eq!(handed_over(&starting.command_rx), []);
+        assert_eq!(
+            queued_inputs(&starting.store, starting.thread_id),
+            [DIGEST, "follow up"]
+        );
+    }
+
+    #[test]
+    fn a_watch_update_returns_to_the_queue_when_the_session_is_gone() {
+        let temp = tempfile::tempdir().unwrap();
+        let kind = SessionKind::CLAUDE;
+        let BusySession {
+            state,
+            command_rx,
+            store,
+            thread_id,
+            ..
+        } = busy_session_with_a_queued_follow_up(temp.path(), kind);
+        drop(command_rx);
+
+        deliver_watch_message(&state, thread_id, kind, DIGEST).unwrap();
+
+        assert_eq!(queued_inputs(&store, thread_id), [DIGEST, "follow up"]);
+    }
+
     /// The loop's completion path for `turn`: the `TurnCompleted` it sends,
     /// taken off its channel.
     fn loop_turn_completed(
@@ -11247,7 +11453,7 @@ exit 1
 
         assert!(matches!(
             command_rx.try_recv(),
-            Ok(SessionCommand::SendQueuedInput { claim }) if claim.input == "follow up"
+            Ok(SessionCommand::SendQueuedInput { claim, .. }) if claim.input == "follow up"
         ));
         assert!(store.list_queued_chat_inputs(thread_id).unwrap().is_empty());
     }
@@ -11338,7 +11544,7 @@ exit 1
         handle_session_event(&state, completed);
         assert!(matches!(
             command_rx.try_recv(),
-            Ok(SessionCommand::SendQueuedInput { claim }) if claim.input == "follow up"
+            Ok(SessionCommand::SendQueuedInput { claim, .. }) if claim.input == "follow up"
         ));
     }
 
@@ -11363,7 +11569,7 @@ exit 1
 
         assert!(matches!(
             command_rx.try_recv(),
-            Ok(SessionCommand::SendQueuedInput { claim }) if claim.input == "follow up"
+            Ok(SessionCommand::SendQueuedInput { claim, .. }) if claim.input == "follow up"
         ));
         assert!(store.list_queued_chat_inputs(thread_id).unwrap().is_empty());
     }
@@ -11822,7 +12028,7 @@ exit 1
 
         assert!(matches!(
             command_rx.try_recv(),
-            Ok(crate::archcar::session::SessionCommand::SendQueuedInput { claim }) if claim.input == "left over from before the restart"
+            Ok(crate::archcar::session::SessionCommand::SendQueuedInput { claim, .. }) if claim.input == "left over from before the restart"
         ));
         assert!(store.list_queued_chat_inputs(thread.id).unwrap().is_empty());
     }
@@ -12153,7 +12359,7 @@ exit 1
         ));
         assert!(matches!(
             command_rx.try_recv(),
-            Ok(crate::archcar::session::SessionCommand::SendQueuedInput { claim }) if claim.input == "run tests"
+            Ok(crate::archcar::session::SessionCommand::SendQueuedInput { claim, .. }) if claim.input == "run tests"
         ));
         assert!(
             WorkspaceStore::open_with_logs(&db_path, temp.path().join("logs"))
@@ -13351,7 +13557,7 @@ exit 1
         // waiting first, not the one that just arrived.
         assert!(matches!(
             command_rx.try_recv(),
-            Ok(crate::archcar::session::SessionCommand::SendQueuedInput { claim })
+            Ok(crate::archcar::session::SessionCommand::SendQueuedInput { claim, .. })
                 if claim.input == "first, read the spec"
         ));
         assert_eq!(
