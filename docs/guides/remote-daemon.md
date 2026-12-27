@@ -119,10 +119,30 @@ Resolution order, highest first:
 |  | SSH | Token over TCP |
 | --- | --- | --- |
 | Encryption | yes, by sshd | **none** |
-| Identity | your SSH key, per user | one shared token for everyone |
-| Revoke one user | remove their `authorized_keys` line | impossible — rotating cuts off everybody |
+| Identity | your SSH key, per user | the shared token, or a named token per client |
+| Revoke one user | remove their `authorized_keys` line | `archductor token revoke <name>` (named tokens only; rotating the shared token cuts off everybody) |
 | Open port on the daemon | none | yes |
 | Server setup | sshd, which a headless box already runs | `--listen`, plus a firewall you trust |
+
+### Named tokens
+
+A token to hand to someone else should not be the shared one. Named tokens
+(`archductor token create --name <who> [--level read|manage|full]
+[--expires-days <d>]`, then `token list` / `token revoke`) authenticate the
+same TCP handshake, but each carries its own access level, expires on its
+own schedule, and revokes alone. The daemon enforces the level on every
+request, before dispatch: `read` is a short allowlist — daemon version
+and health, repository and workspace listings, session and check status —
+whose replies and events are rebuilt below `full` to ids, names, status,
+counts and timestamps only (no agent or human text, no paths, no URLs
+that can carry credentials); `manage` adds leaving todos and review
+comments for the owner; everything else, and anything unclassified, is
+`full`. Responses to sub-`full` connections also pass secret redaction as
+a second layer, and revoking a token drops its open subscriptions. The
+table, with what the owner might widen later, is in
+[docs/access-levels.md](../access-levels.md). New tokens are `read` by
+default. The transport is still cleartext — the trusted-network warning
+below applies to named tokens too.
 
 `ssh://` runs `archductor archcar stdio-proxy` on the far side and pipes the
 protocol through the SSH connection. The destination is handed to `ssh`

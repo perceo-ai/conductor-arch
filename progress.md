@@ -1,5 +1,28 @@
 # Progress
 
+## Named Access Tokens With Levels (2026-12-26)
+
+- First step of remote access without the tailnet (design:
+  `docs/superpowers/specs/2026-12-26-remote-access-tokens-design.md`).
+  `archductor token create|list|revoke` mints named tokens, each with an
+  access level (`read` default, `manage`, `full`), optional expiry, and
+  individual revocation. The daemon classifies every RPC
+  (`core/src/archcar/access.rs`, default-deny name lists after a security
+  review: unclassified means `full`, and a source-scan test fails when a
+  new RPC is added without classifying and documenting it in
+  `docs/access-levels.md`) and refuses a request above the connection's
+  level before dispatch. Credential-bearing reads (settings, raw files,
+  diffs, logs) and script-running lifecycle (create/archive/restore
+  workspace, checkpoints) are `full`-only; responses to sub-`full`
+  connections are redacted; an open subscription re-checks its credential
+  between events, so revoking a token ends its live streams. Legacy
+  shared token, local socket, and SSH stay full access; credentials are
+  re-read per accept, so revoke applies from the next connection without
+  a restart.
+- Not done: desktop (Rune) token-management UI — the daemon side is in,
+  so Rune connections are unaffected (they use the shared token or SSH);
+  UI lands with a later step. HTTPS/MCP-over-HTTP, Docker self-hosting,
+  and OAuth are the next steps in the design doc.
 ## iOS Starts Agents, And The Desktop's New-Workspace Screen (2026-12-26)
 
 - A task typed while creating a workspace on the phone now reaches an agent.

@@ -462,7 +462,7 @@ impl ArchcarServer {
                 Ok((stream, _)) => {
                     let state = self.state.clone();
                     handlers.push(std::thread::spawn(move || {
-                        let _ = handle_connection(stream, state, None);
+                        let _ = handle_connection(stream, state, None, ConnectionAuth::local());
                     }));
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -607,16 +607,32 @@ fn spawn_remote_listener(
     let state = Arc::clone(state);
     std::thread::spawn(move || {
         while !shutdown.load(Ordering::SeqCst) {
-            match remote::accept_authenticated(&remote.listener, &remote.token) {
-                Ok(Some((stream, peer))) => {
-                    info!(%peer, listener = %remote.addr, "archcar remote client authenticated");
+            // Credentials are re-read per accept, so creating, revoking or
+            // rotating a token applies to the next connection without a
+            // daemon restart. The bind-time copy is only the fallback when
+            // the file goes unreadable mid-flight.
+            let paths = AppPaths::from_env();
+            let legacy = remote::read_token(&remote::token_path(&paths))
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| remote.token.clone());
+            let named = remote::load_named_tokens(&paths).unwrap_or_default();
+            match remote::accept_with_level(&remote.listener, &legacy, &named) {
+                Ok(Some((stream, peer, authed))) => {
+                    info!(%peer, access = %authed.level, listener = %remote.addr, "archcar remote client authenticated");
                     if let Err(err) = stream.set_nonblocking(false) {
                         warn!(error = %err, "archcar remote stream setup failed");
                         continue;
                     }
                     let state = Arc::clone(&state);
+                    let auth = ConnectionAuth::token(&authed, AppPaths::from_env());
                     std::thread::spawn(move || {
-                        let _ = handle_connection(stream, state, Some(REMOTE_REQUEST_READ_TIMEOUT));
+                        let _ = handle_connection(
+                            stream,
+                            state,
+                            Some(REMOTE_REQUEST_READ_TIMEOUT),
+                            auth,
+                        );
                     });
                 }
                 Ok(None) => {}
@@ -1160,6 +1176,14 @@ fn spawn_attention_prewarm(state: &Arc<Mutex<ServerState>>) {
     });
 }
 
+/// Whether a subscriber may trigger the queued-input sweep. Draining the
+/// queue starts sessions and delivers prompts — code execution — so only a
+/// full connection may cause it. `subscribe` itself is `read`; without this
+/// gate a read token could start and prompt agents just by subscribing.
+fn subscribe_may_drain_queued_inputs(access: super::access::AccessLevel) -> bool {
+    access.allows(super::access::AccessLevel::Full)
+}
+
 fn spawn_queued_input_startup_sweep(state: &Arc<Mutex<ServerState>>) {
     let state = Arc::clone(state);
     std::thread::spawn(move || drain_every_queued_chat_thread(&state));
@@ -1209,11 +1233,84 @@ fn drain_every_queued_chat_thread(state: &Arc<Mutex<ServerState>>) {
 /// EOF, so they keep the unbounded wait.
 const REMOTE_REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// What a connection authenticated as: its level, and (for token clients)
+/// the credential itself, so a long-lived subscription can notice its own
+/// revocation.
+#[derive(Debug, Clone)]
+struct ConnectionAuth {
+    access: super::access::AccessLevel,
+    credential: Option<String>,
+    /// Where this daemon's credential stores live; captured at accept time
+    /// so revalidation and token lookups read the same files that
+    /// authenticated the connection.
+    paths: AppPaths,
+}
+
+impl ConnectionAuth {
+    /// The local socket: gated by filesystem permissions, no token.
+    fn local() -> Self {
+        Self {
+            access: super::access::AccessLevel::Full,
+            credential: None,
+            paths: AppPaths::from_env(),
+        }
+    }
+
+    fn token(authed: &remote::AuthedClient, paths: AppPaths) -> Self {
+        Self {
+            access: authed.level,
+            credential: Some(authed.token.clone()),
+            paths,
+        }
+    }
+
+    /// Whether the credential that opened this connection still earns the
+    /// same level. A connection with no credential (the local socket)
+    /// always does.
+    fn still_valid(&self) -> bool {
+        let Some(credential) = &self.credential else {
+            return true;
+        };
+        let legacy = remote::read_token(&remote::token_path(&self.paths))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let named = remote::load_named_tokens(&self.paths).unwrap_or_default();
+        if legacy.is_empty() && named.is_empty() {
+            return false;
+        }
+        remote::credential_level(credential, &legacy, &named) == Some(self.access)
+    }
+}
+
+/// How often a live subscription re-checks that its credential still
+/// exists. Short enough that revocation reaches open connections promptly,
+/// long enough that a streaming turn does not read the token files per
+/// event.
+const SUBSCRIPTION_REVALIDATION_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Serialize a payload for a connection, redacting values under
+/// credential-shaped keys and secret-shaped strings when the connection is
+/// below full access.
+fn json_line_for<T: serde::Serialize>(
+    payload: &T,
+    access: super::access::AccessLevel,
+) -> Result<String> {
+    if access.allows(super::access::AccessLevel::Full) {
+        return Ok(serde_json::to_string(payload)?);
+    }
+    let mut value = serde_json::to_value(payload)?;
+    crate::redaction::redact_json_value(&mut value);
+    Ok(serde_json::to_string(&value)?)
+}
+
 fn handle_connection<S: DuplexStream>(
     stream: S,
     state: Arc<Mutex<ServerState>>,
     request_read_timeout: Option<Duration>,
+    auth: ConnectionAuth,
 ) -> Result<()> {
+    let access = auth.access;
     let mut writer = stream.try_clone_stream()?;
     if let Some(timeout) = request_read_timeout {
         stream.set_stream_read_timeout(Some(timeout))?;
@@ -1237,17 +1334,64 @@ fn handle_connection<S: DuplexStream>(
         archcar_request_summary(&envelope.payload),
         line.trim_end(),
     );
+    // Enforce the credential's level before anything dispatches. The refusal
+    // is a normal error envelope, so every client renders the reason.
+    let needed = super::access::required_access(&envelope.payload);
+    if !access.allows(needed) {
+        let name = archcar_request_summary(&envelope.payload);
+        let name = name.split_whitespace().next().unwrap_or("request");
+        let response = ArchcarResponse::Error {
+            message: format!(
+                "this connection's access level `{access}` cannot call `{name}` (needs `{needed}`)"
+            ),
+        };
+        let envelope = RpcEnvelope {
+            id: envelope.id,
+            payload: response,
+        };
+        let line = serde_json::to_string(&envelope)?;
+        log_archcar_rpc(
+            &envelope.id,
+            "send",
+            "response",
+            archcar_response_summary(&envelope.payload),
+            &line,
+        );
+        writer.write_all(line.as_bytes())?;
+        writer.write_all(b"\n")?;
+        writer.flush()?;
+        return Ok(());
+    }
     match envelope.payload {
         ArchcarRequest::Subscribe => {
             let (tx, rx) = mpsc::channel();
             register_subscriber_with_snapshot(&mut state.lock().unwrap(), tx);
-            spawn_queued_input_startup_sweep(&state);
+            if subscribe_may_drain_queued_inputs(auth.access) {
+                spawn_queued_input_startup_sweep(&state);
+            }
+            let mut last_validation = Instant::now();
             while let Ok(event) = rx.recv() {
+                // Revocation reaches open connections: a subscription whose
+                // credential disappeared is dropped at the next event.
+                if auth.credential.is_some()
+                    && last_validation.elapsed() >= SUBSCRIPTION_REVALIDATION_INTERVAL
+                {
+                    if !auth.still_valid() {
+                        info!("archcar subscription dropped: its credential was revoked");
+                        break;
+                    }
+                    last_validation = Instant::now();
+                }
+                // Below full, events are an allowlist rebuilt by guest.rs;
+                // an event not on it is not sent.
+                let Some(event) = super::guest::guest_event(&event, access) else {
+                    continue;
+                };
                 let envelope = RpcEnvelope {
                     id: Uuid::new_v4().to_string(),
                     payload: event,
                 };
-                let line = serde_json::to_string(&envelope)?;
+                let line = json_line_for(&envelope, access)?;
                 log_archcar_rpc(
                     &envelope.id,
                     "send",
@@ -1261,12 +1405,15 @@ fn handle_connection<S: DuplexStream>(
             }
         }
         request => {
-            let response = dispatch_request(request, &state);
+            let response = dispatch_request_with_auth(request, &state, &auth);
+            // Below full, the reply is rebuilt from the guest shapes: only
+            // ids, names, status, counts and timestamps survive.
+            let response = super::guest::guest_response(response, access);
             let envelope = RpcEnvelope {
                 id: envelope.id,
                 payload: response,
             };
-            let line = serde_json::to_string(&envelope)?;
+            let line = json_line_for(&envelope, access)?;
             log_archcar_rpc(
                 &envelope.id,
                 "send",
@@ -1512,7 +1659,17 @@ fn refuse_archductor_home(
     }
 }
 
+/// Dispatch with the trust of the local socket: full access, no credential.
+/// Server-internal calls and the SSH transport use this.
 fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) -> ArchcarResponse {
+    dispatch_request_with_auth(request, state, &ConnectionAuth::local())
+}
+
+fn dispatch_request_with_auth(
+    request: ArchcarRequest,
+    state: &Arc<Mutex<ServerState>>,
+    auth: &ConnectionAuth,
+) -> ArchcarResponse {
     let _in_flight = InFlight::enter();
     if let Some(message) = refuse_archductor_home(&request, state) {
         return ArchcarResponse::Error { message };
@@ -1664,7 +1821,15 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
             },
         },
         ArchcarRequest::GetSessionStatus { session_id } => {
-            match load_or_restore_session_handle(state, session_id) {
+            // Restoring an unknown session can terminate a provider-native
+            // orphan — that is process management, not observation. Below
+            // full access this only peeks at already-registered handles.
+            let looked_up = if auth.access.allows(super::access::AccessLevel::Full) {
+                load_or_restore_session_handle(state, session_id)
+            } else {
+                Ok(state.lock().unwrap().sessions.get(&session_id).cloned())
+            };
+            match looked_up {
                 Ok(Some(handle)) => {
                     let snapshot = handle.snapshot.lock().unwrap().clone();
                     let pending_interactions = {
@@ -3783,6 +3948,51 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
         }
         ArchcarRequest::GetRemoteAccess => remote_access_response(false, state),
         ArchcarRequest::RotateRemoteToken => remote_access_response(true, state),
+        ArchcarRequest::ListAccessTokens => match remote::load_named_tokens(&auth.paths) {
+            Ok(tokens) => ArchcarResponse::AccessTokens {
+                tokens: tokens.iter().map(remote::NamedToken::summary).collect(),
+            },
+            Err(err) => ArchcarResponse::Error {
+                message: err.to_string(),
+            },
+        },
+        ArchcarRequest::CreateAccessToken {
+            name,
+            level,
+            expires_in_days,
+        } => match remote::create_named_token(&auth.paths, &name, level, expires_in_days) {
+            Ok(token) => ArchcarResponse::AccessTokenCreated {
+                summary: token.summary(),
+                token: token.token,
+            },
+            Err(err) => ArchcarResponse::Error {
+                message: err.to_string(),
+            },
+        },
+        ArchcarRequest::RevokeAccessToken { name_or_id } => {
+            match remote::revoke_named_token(&auth.paths, &name_or_id) {
+                Ok(Some(token)) => {
+                    // A revoked credential's phones go silent with it.
+                    let db_path = state.lock().unwrap().db_path.clone();
+                    match NotificationDeviceStore::new(db_path).remove_registered_by(&token.id) {
+                        Ok(removed) if removed > 0 => {
+                            info!(removed, token = %token.name, "archcar removed notification devices of revoked token");
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            warn!(error = %format!("{err:#}"), "archcar could not remove revoked token's notification devices");
+                        }
+                    }
+                    ArchcarResponse::AccessTokenRevoked { name: token.name }
+                }
+                Ok(None) => ArchcarResponse::Error {
+                    message: format!("no access token named `{name_or_id}`"),
+                },
+                Err(err) => ArchcarResponse::Error {
+                    message: err.to_string(),
+                },
+            }
+        }
         // `saved` is left false: which peers a client has saved is the
         // client's knowledge, not this daemon's.
         ArchcarRequest::DiscoverTailscalePeers { port } => {
@@ -3799,7 +4009,22 @@ fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) ->
             app_bundle,
         } => {
             let db_path = state.lock().unwrap().db_path.clone();
-            match NotificationDeviceStore::new(db_path).register(&platform, &token, &app_bundle) {
+            // Remember which access token enrolled the device, so revoking
+            // that token silences it too. The local socket and the legacy
+            // shared token leave it unset.
+            let registered_by = auth.credential.as_deref().and_then(|credential| {
+                remote::load_named_tokens(&auth.paths)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|named| remote::constant_time_eq(&named.token, credential))
+                    .map(|named| named.id)
+            });
+            match NotificationDeviceStore::new(db_path).register_by(
+                &platform,
+                &token,
+                &app_bundle,
+                registered_by.as_deref(),
+            ) {
                 Ok(_) => ArchcarResponse::Ack,
                 Err(err) => ArchcarResponse::Error {
                     message: err.to_string(),
@@ -9466,6 +9691,7 @@ mod tests {
             accepted,
             empty_state(temp.path()),
             Some(Duration::from_millis(250)),
+            ConnectionAuth::local(),
         );
 
         let err = result.expect_err("a silent client should not read as a served request");
@@ -9497,7 +9723,922 @@ mod tests {
 
         // An empty line (EOF) is a connection the client gave up on, not an
         // error: the handler returns cleanly and drops both descriptors.
-        handle_connection(accepted, empty_state(temp.path()), None).unwrap();
+        handle_connection(
+            accepted,
+            empty_state(temp.path()),
+            None,
+            ConnectionAuth::local(),
+        )
+        .unwrap();
+    }
+
+    /// One round trip over a real socket pair: send one request line under
+    /// `access`, return the one response line.
+    fn test_paths(dir: &Path) -> AppPaths {
+        AppPaths {
+            config_dir: dir.join("config"),
+            data_dir: dir.join("data"),
+            state_dir: dir.join("state"),
+            cache_dir: dir.join("cache"),
+            database_path: dir.join("data/archductor.db"),
+            logs_dir: dir.join("state/logs"),
+        }
+    }
+
+    fn answer_under_access(
+        temp: &Path,
+        access: crate::archcar::access::AccessLevel,
+        request_line: &str,
+    ) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        client
+            .write_all(format!("{request_line}\n").as_bytes())
+            .unwrap();
+        client.flush().unwrap();
+        handle_connection(
+            accepted,
+            empty_state(temp),
+            None,
+            ConnectionAuth {
+                access,
+                credential: None,
+                paths: test_paths(temp),
+            },
+        )
+        .unwrap();
+        let mut reply = String::new();
+        BufReader::new(client).read_line(&mut reply).unwrap();
+        reply
+    }
+
+    /// The server, not the client, is what refuses a lower level: a request
+    /// above the connection's level answers the error envelope and never
+    /// dispatches.
+    #[test]
+    fn a_request_above_the_connections_level_is_refused_before_dispatch() {
+        let temp = tempfile::tempdir().unwrap();
+
+        // `manage` work is refused at `read`…
+        let reply = answer_under_access(
+            temp.path(),
+            crate::archcar::access::AccessLevel::Read,
+            r#"{"id":"t1","payload":{"type":"add_todo","workspace":"w","text":"t"}}"#,
+        );
+        assert!(
+            reply.contains("access level `read`") && reply.contains("needs `manage`"),
+            "{reply}"
+        );
+
+        // …and agent input is refused at `manage`: it is code execution.
+        let reply = answer_under_access(
+            temp.path(),
+            crate::archcar::access::AccessLevel::Manage,
+            r#"{"id":"t2","payload":{"type":"send_input","session_id":1,"input":"hi","kind":"user"}}"#,
+        );
+        assert!(
+            reply.contains("access level `manage`") && reply.contains("needs `full`"),
+            "{reply}"
+        );
+
+        // A read at `read` level is dispatched, not refused.
+        let reply = answer_under_access(
+            temp.path(),
+            crate::archcar::access::AccessLevel::Read,
+            r#"{"id":"t3","payload":{"type":"list_repositories"}}"#,
+        );
+        assert!(!reply.contains("access level"), "{reply}");
+    }
+
+    /// Regression (review 2, item 1): `subscribe` is `read`, but draining
+    /// the queued-input backlog starts and prompts agents. Only a full
+    /// subscriber may trigger the sweep.
+    #[test]
+    fn only_a_full_subscriber_triggers_the_queued_input_sweep() {
+        use crate::archcar::access::AccessLevel;
+        assert!(!subscribe_may_drain_queued_inputs(AccessLevel::Read));
+        assert!(!subscribe_may_drain_queued_inputs(AccessLevel::Manage));
+        assert!(subscribe_may_drain_queued_inputs(AccessLevel::Full));
+    }
+
+    /// Review 3: a canary planted in every reachable text field of a seeded
+    /// store must never appear in any reply below full. The request list
+    /// comes from the code (`READ_REQUESTS`/`MANAGE_REQUESTS`), so an
+    /// allowlist addition without a canary payload fails here.
+    #[test]
+    fn no_guest_reply_carries_the_canary() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("state.db");
+        // The repository root and workspace parent live under a directory
+        // whose name is the canary, so every stored filesystem path carries
+        // it: a path reaching a guest reply fails the test.
+        let repo_path = init_repo(temp.path().join(format!("demo-{CANARY}")));
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo_path,
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join(format!("ws-{CANARY}"))),
+            })
+            .unwrap();
+        let store = WorkspaceStore::open_with_logs(&db_path, temp.path().join("logs")).unwrap();
+        store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "guest-ws".to_owned(),
+                branch: "lc/guest".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        store.add_todo("guest-ws", CANARY).unwrap();
+        store
+            .create_chat_thread("guest-ws", "codex", CANARY, None)
+            .unwrap();
+
+        let state = {
+            let mut guard = empty_state(temp.path());
+            Arc::get_mut(&mut guard); // keep the shape; db_path differs below
+            guard
+        };
+        state.lock().unwrap().db_path = db_path.clone();
+
+        // One payload per allowlisted tag; the loop fails when a tag has no
+        // payload, so widening the allowlist forces a canary check.
+        let payloads: &[(&str, crate::archcar::access::AccessLevel, &str)] = &[
+            (
+                "get_update_status",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_update_status"}"#,
+            ),
+            (
+                "get_service_status",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_service_status"}"#,
+            ),
+            (
+                "list_repositories",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"list_repositories"}"#,
+            ),
+            (
+                "list_workspaces",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"list_workspaces"}"#,
+            ),
+            (
+                "get_session_status",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_session_status","session_id":1}"#,
+            ),
+            (
+                "get_checks_summary",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_checks_summary","workspace":"guest-ws"}"#,
+            ),
+            // `subscribe` is covered by the event canary test below.
+            ("subscribe", crate::archcar::access::AccessLevel::Read, ""),
+            (
+                "add_todo",
+                crate::archcar::access::AccessLevel::Manage,
+                r#"{"type":"add_todo","workspace":"guest-ws","text":"CANARY-9f3a71-SECRET"}"#,
+            ),
+            (
+                "add_review_comment",
+                crate::archcar::access::AccessLevel::Manage,
+                r#"{"type":"add_review_comment","workspace":"guest-ws","file_path":"CANARY-9f3a71-SECRET","body":"CANARY-9f3a71-SECRET"}"#,
+            ),
+        ];
+        for tag in crate::archcar::access::READ_REQUESTS
+            .iter()
+            .chain(crate::archcar::access::MANAGE_REQUESTS)
+        {
+            let (_, level, payload) = payloads
+                .iter()
+                .find(|(name, _, _)| name == tag)
+                .unwrap_or_else(|| {
+                    panic!("`{tag}` was allowlisted without a canary payload in this test")
+                });
+            if payload.is_empty() {
+                continue;
+            }
+            // Dispatched through the real connection path at the lowest
+            // level that may call it.
+            use std::io::Write as _;
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let mut client = std::net::TcpStream::connect(addr).unwrap();
+            let (accepted, _) = listener.accept().unwrap();
+            client
+                .write_all(format!("{{\"id\":\"c\",\"payload\":{payload}}}\n").as_bytes())
+                .unwrap();
+            client.flush().unwrap();
+            handle_connection(
+                accepted,
+                Arc::clone(&state),
+                None,
+                ConnectionAuth {
+                    access: *level,
+                    credential: None,
+                    paths: test_paths(temp.path()),
+                },
+            )
+            .unwrap();
+            let mut reply = String::new();
+            std::io::BufRead::read_line(&mut BufReader::new(client), &mut reply).unwrap();
+            assert!(
+                !reply.contains(CANARY),
+                "`{tag}` leaked the canary below full: {reply}"
+            );
+            assert!(!reply.is_empty(), "`{tag}` answered nothing");
+        }
+    }
+
+    /// Review 3: events below full are an allowlist; a canary in any text
+    /// field of any variant must never reach a guest subscriber.
+    #[test]
+    fn no_guest_event_carries_the_canary() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+        use crate::archcar::access::AccessLevel;
+        use crate::archcar::guest::guest_event;
+
+        let events = vec![
+            ArchcarEvent::SessionError {
+                session_id: Some(1),
+                thread_id: Some(1),
+                message: CANARY.to_owned(),
+            },
+            ArchcarEvent::WorkspaceRenamed {
+                old_name: CANARY.to_owned(),
+                new_name: CANARY.to_owned(),
+            },
+            ArchcarEvent::ChatThreadRenamed {
+                thread_id: 1,
+                title: CANARY.to_owned(),
+            },
+            ArchcarEvent::ChatPlanUpdated {
+                thread_id: 1,
+                plan_mode: true,
+                plan_path: Some(CANARY.to_owned()),
+            },
+            // Allowed variants may carry workspace names, which are allowed
+            // by design; their other fields are ids and status.
+            ArchcarEvent::TurnCompleted {
+                session_id: 1,
+                thread_id: 1,
+                status: Some("completed".to_owned()),
+                duration_ms: Some(5),
+            },
+        ];
+        for event in events {
+            match guest_event(&event, AccessLevel::Read) {
+                None => {}
+                Some(sent) => {
+                    let line = serde_json::to_string(&sent).unwrap();
+                    assert!(!line.contains(CANARY), "{line}");
+                }
+            }
+            // At full everything passes through untouched.
+            assert!(guest_event(&event, AccessLevel::Full).is_some());
+        }
+    }
+
+    /// Review 4, minor 2: fields the live canary test cannot seed — a
+    /// repository's remote URL (the test repository has no remote), the
+    /// service unit's PATH, warnings and detail, and error text — are
+    /// checked synthetically: every withheld field carries the canary and
+    /// must not survive `guest_response`. Struct literals are exhaustive,
+    /// so a new field fails to compile here until it is classified.
+    #[test]
+    fn no_withheld_reply_field_survives_guest_rebuild() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+        use crate::archcar::access::AccessLevel;
+        use crate::archcar::guest::guest_response;
+
+        let responses = vec![
+            ArchcarResponse::Repositories {
+                repositories: vec![crate::archcar::protocol::ArchcarRepositorySummary {
+                    id: 1,
+                    name: "demo".to_owned(),
+                    root_path: CANARY.to_owned(),
+                    default_branch: "main".to_owned(),
+                    remote_name: "origin".to_owned(),
+                    // The case the live test cannot reach: a configured
+                    // remote, whose URL can embed credentials.
+                    remote_url: Some(format!("https://user:{CANARY}@example.com/repo.git")),
+                    active_workspaces: 0,
+                    total_workspaces: 0,
+                }],
+                daemon_self_id: None,
+            },
+            ArchcarResponse::Workspaces {
+                workspaces: vec![crate::archcar::protocol::ArchcarWorkspaceSummary {
+                    id: 1,
+                    name: "ws".to_owned(),
+                    repository_name: "demo".to_owned(),
+                    path: CANARY.to_owned(),
+                    branch: "main".to_owned(),
+                    base_ref: "main".to_owned(),
+                    status: "active".to_owned(),
+                    open_todos: 0,
+                    open_tasks: 0,
+                    blocked_tasks: 0,
+                    active_sessions: 0,
+                    awaiting_input: false,
+                    run_running: false,
+                    changed_files: 0,
+                    diff_additions: 0,
+                    diff_deletions: 0,
+                    pull_request_number: None,
+                    pull_request_state: None,
+                    pull_request_checks: None,
+                    pull_request_check_counts: None,
+                    pull_request_url: None,
+                    branch_ahead: None,
+                    branch_behind: None,
+                    updated_at: "2026-12-26T00:00:00Z".to_owned(),
+                }],
+            },
+            ArchcarResponse::UpdateStatus {
+                status: crate::self_update::UpdateStatus {
+                    current_version: "1.0.0".to_owned(),
+                    latest_version: None,
+                    checked_at: None,
+                    update_available: false,
+                    channel: crate::self_update::InstallChannel::Tarball,
+                    binary_path: CANARY.to_owned(),
+                    on_disk_version: None,
+                    restart_pending: false,
+                    can_self_update: false,
+                    guidance: Some(CANARY.to_owned()),
+                    auto_update: false,
+                },
+            },
+            ArchcarResponse::ServiceStatus {
+                status: crate::service::ServiceStatus {
+                    manager: "launchd".to_owned(),
+                    installed: true,
+                    running: true,
+                    unit_path: Some(CANARY.to_owned()),
+                    listen: Some(CANARY.to_owned()),
+                    boot_persistent: false,
+                    // The unit's PATH: the field the live test cannot seed.
+                    path: Some(CANARY.to_owned()),
+                    warnings: vec![CANARY.to_owned()],
+                    detail: CANARY.to_owned(),
+                },
+            },
+            ArchcarResponse::TodoAdded {
+                todo: crate::workspace::Todo {
+                    id: 1,
+                    workspace_id: 1,
+                    text: CANARY.to_owned(),
+                    status: "open".to_owned(),
+                    source: "manual".to_owned(),
+                    created_at: "2026-12-26T00:00:00Z".to_owned(),
+                    updated_at: "2026-12-26T00:00:00Z".to_owned(),
+                },
+            },
+            ArchcarResponse::ReviewCommentAdded {
+                comment: crate::workspace::ReviewComment {
+                    id: 1,
+                    workspace_id: 1,
+                    file_path: CANARY.to_owned(),
+                    line_number: None,
+                    body: CANARY.to_owned(),
+                    status: "open".to_owned(),
+                    github_thread_id: None,
+                    created_at: "2026-12-26T00:00:00Z".to_owned(),
+                    updated_at: "2026-12-26T00:00:00Z".to_owned(),
+                },
+            },
+            // Error detail can name files (and so the account); guests get
+            // fixed text.
+            ArchcarResponse::Error {
+                message: format!("cannot open /Users/{CANARY}/state.db"),
+            },
+        ];
+        for response in responses {
+            let full = serde_json::to_string(&response).unwrap();
+            assert!(full.contains(CANARY), "test did not seed: {full}");
+            for level in [AccessLevel::Read, AccessLevel::Manage] {
+                let rebuilt = guest_response(response.clone(), level);
+                let line = serde_json::to_string(&rebuilt).unwrap();
+                assert!(!line.contains(CANARY), "leak at {level}: {line}");
+            }
+        }
+    }
+
+    /// Review 4, minor 2: a denied event must stay denied whatever its
+    /// contents — including the variants the first canary test skipped
+    /// (approvals, background tasks, screens, capabilities). Every denied
+    /// variant is constructed with the canary in each text field.
+    #[test]
+    fn every_denied_event_variant_is_withheld_from_guests() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+        use crate::archcar::access::AccessLevel;
+        use crate::archcar::guest::guest_event;
+        use crate::archcar::harness_contract::ProviderInteractionKind;
+        use crate::provider_interactions::{ProviderInteractionRecord, ProviderInteractionStatus};
+
+        let interaction = ProviderInteractionRecord {
+            id: "i1".to_owned(),
+            provider_key: "claude".to_owned(),
+            workspace: CANARY.to_owned(),
+            thread_id: 1,
+            session_id: 1,
+            native_session_id: Some(CANARY.to_owned()),
+            native_id: "n1".to_owned(),
+            kind: ProviderInteractionKind::Permission,
+            title: CANARY.to_owned(),
+            detail: CANARY.to_owned(),
+            questions: Vec::new(),
+            auto_resolution_ms: None,
+            plan_path: Some(CANARY.to_owned()),
+            native_request: serde_json::json!({ "command": CANARY }),
+            request_fingerprint: "f1".to_owned(),
+            status: ProviderInteractionStatus::Pending,
+            resolution: None,
+            native_response: None,
+            error: Some(CANARY.to_owned()),
+            created_at: "2026-12-26T00:00:00Z".to_owned(),
+            resolved_at: None,
+            consumed_at: None,
+        };
+        let task = crate::background_tasks::BackgroundTask {
+            id: 1,
+            repository_name: "demo".to_owned(),
+            workspace_name: Some(CANARY.to_owned()),
+            task_id: None,
+            title: CANARY.to_owned(),
+            prompt: CANARY.to_owned(),
+            provider: "claude".to_owned(),
+            status: "running".to_owned(),
+            run_checks: false,
+            open_pr: false,
+            draft_pr: false,
+            detail: CANARY.to_owned(),
+            error: Some(CANARY.to_owned()),
+            created_at: "2026-12-26T00:00:00Z".to_owned(),
+            updated_at: "2026-12-26T00:00:00Z".to_owned(),
+        };
+        let denied = vec![
+            ArchcarEvent::SessionCapabilitiesChanged {
+                session_id: 1,
+                thread_id: 1,
+                capabilities: crate::archcar::protocol::SessionHarnessCapabilities {
+                    contract_version: 1,
+                    tier: CANARY.to_owned(),
+                    required: vec![CANARY.to_owned()],
+                    extended: Vec::new(),
+                    optional: Vec::new(),
+                    observed_native: vec![CANARY.to_owned()],
+                },
+            },
+            ArchcarEvent::SessionScreenUpdated { session_id: 1 },
+            ArchcarEvent::SessionMessagesUpdated { thread_id: 1 },
+            ArchcarEvent::ChatQueueUpdated { thread_id: 1 },
+            ArchcarEvent::ChatPlanUpdated {
+                thread_id: 1,
+                plan_mode: true,
+                plan_path: Some(CANARY.to_owned()),
+            },
+            ArchcarEvent::SessionError {
+                session_id: Some(1),
+                thread_id: Some(1),
+                message: CANARY.to_owned(),
+            },
+            ArchcarEvent::ProviderInteractionRequested {
+                interaction: interaction.clone(),
+            },
+            ArchcarEvent::ProviderInteractionResolved { interaction },
+            ArchcarEvent::BackgroundTaskUpdated { task },
+            ArchcarEvent::SummaryUpdated {
+                workspace: CANARY.to_owned(),
+                summary_id: 1,
+                scope_type: "workspace".to_owned(),
+                scope_id: 1,
+            },
+            ArchcarEvent::TaskUpdated {
+                workspace: CANARY.to_owned(),
+                task_id: 1,
+                status: CANARY.to_owned(),
+            },
+            ArchcarEvent::WorkspaceRenamed {
+                old_name: CANARY.to_owned(),
+                new_name: CANARY.to_owned(),
+            },
+            ArchcarEvent::ChatThreadRenamed {
+                thread_id: 1,
+                title: CANARY.to_owned(),
+            },
+            ArchcarEvent::ArchductorsChanged {},
+        ];
+        for event in denied {
+            for level in [AccessLevel::Read, AccessLevel::Manage] {
+                assert!(
+                    guest_event(&event, level).is_none(),
+                    "denied variant reached {level}: {event:?}"
+                );
+            }
+            assert!(guest_event(&event, AccessLevel::Full).is_some());
+        }
+    }
+
+    /// Review 4, minor 2: the *stream wiring*, not just `guest_event`. A
+    /// live read-level TCP subscription receives an allowed event and never
+    /// a denied one, so removing the stream's filter fails this test.
+    #[test]
+    fn a_live_guest_tcp_stream_never_carries_a_denied_event() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+        use std::io::Write as _;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+        // A real named token, so the subscription can be ended by revoking
+        // it (the clean way to make the server side exit and join).
+        let named = remote::create_named_token(
+            &paths,
+            "guest",
+            crate::archcar::access::AccessLevel::Read,
+            None,
+        )
+        .unwrap();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+
+        let state = empty_state(temp.path());
+        let auth = ConnectionAuth {
+            access: crate::archcar::access::AccessLevel::Read,
+            credential: Some(named.token.clone()),
+            paths: paths.clone(),
+        };
+        let server_state = Arc::clone(&state);
+        let server = std::thread::spawn(move || {
+            let _ = handle_connection(accepted, server_state, None, auth);
+        });
+        client
+            .write_all(b"{\"id\":\"s\",\"payload\":{\"type\":\"subscribe\"}}\n")
+            .unwrap();
+        client.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+
+        // A denied event with the canary, then an allowed one: the allowed
+        // one arriving proves the denied one was dropped, not just late.
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::SessionError {
+                session_id: Some(1),
+                thread_id: Some(1),
+                message: CANARY.to_owned(),
+            },
+        );
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::SessionReady {
+                session_id: 7,
+                thread_id: 7,
+            },
+        );
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(client.try_clone().unwrap());
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut reader, &mut line).unwrap();
+        assert!(
+            line.contains("session_ready") && line.contains("\"session_id\":7"),
+            "first delivered event was not the allowed one: {line}"
+        );
+        assert!(!line.contains(CANARY), "{line}");
+        // End the subscription the way revocation does, so the server
+        // thread exits and the join cannot hang.
+        remote::revoke_named_token(&paths, "guest").unwrap();
+        std::thread::sleep(SUBSCRIPTION_REVALIDATION_INTERVAL + Duration::from_millis(100));
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::SessionReady {
+                session_id: 8,
+                thread_id: 8,
+            },
+        );
+        drop(reader);
+        drop(client);
+        server.join().unwrap();
+    }
+
+    /// Regression: the review found a read-level token could obtain the
+    /// full-access token. Every credential-bearing read is full-only now.
+    #[test]
+    fn a_read_token_cannot_reach_credentials_or_raw_file_contents() {
+        let temp = tempfile::tempdir().unwrap();
+        for (id, line) in [
+            (
+                "r1",
+                r#"{"id":"r1","payload":{"type":"get_remote_access"}}"#,
+            ),
+            (
+                "r2",
+                r#"{"id":"r2","payload":{"type":"get_settings_source"}}"#,
+            ),
+            ("r3", r#"{"id":"r3","payload":{"type":"get_settings"}}"#),
+            (
+                "r4",
+                r#"{"id":"r4","payload":{"type":"read_workspace_file","workspace":"w","path":"a"}}"#,
+            ),
+            (
+                "r5",
+                r#"{"id":"r5","payload":{"type":"list_access_tokens"}}"#,
+            ),
+        ] {
+            let reply =
+                answer_under_access(temp.path(), crate::archcar::access::AccessLevel::Read, line);
+            assert!(
+                reply.contains("access level `read`") && reply.contains("needs `full`"),
+                "{id}: {reply}"
+            );
+        }
+    }
+
+    /// Regression: the review found a manage-level token could cause code to
+    /// run. Lifecycle requests that run setup/archive scripts or hooks are
+    /// full-only now.
+    #[test]
+    fn a_manage_token_cannot_cause_code_to_run() {
+        let temp = tempfile::tempdir().unwrap();
+        for (id, line) in [
+            (
+                "m1",
+                r#"{"id":"m1","payload":{"type":"archive_workspace","workspace":"w"}}"#,
+            ),
+            (
+                "m2",
+                r#"{"id":"m2","payload":{"type":"create_workspace","repository":"r","name":"n","branch":"b"}}"#,
+            ),
+            (
+                "m3",
+                r#"{"id":"m3","payload":{"type":"queue_chat_input","thread_id":1,"input":"hi","kind":"user","session_kind":"claude"}}"#,
+            ),
+            (
+                "m4",
+                r#"{"id":"m4","payload":{"type":"run_workspace_check","workspace":"w","key":"c"}}"#,
+            ),
+            // Review 2, items 2 and 3: side effects that reach an agent's
+            // input or run git are full.
+            (
+                "m5",
+                r#"{"id":"m5","payload":{"type":"fork_chat_thread","thread_id":1}}"#,
+            ),
+            (
+                "m6",
+                r#"{"id":"m6","payload":{"type":"rename_workspace","workspace":"w","new_name":"x"}}"#,
+            ),
+            (
+                "m7",
+                r#"{"id":"m7","payload":{"type":"save_summary","workspace":"w","scope_type":"workspace","body_markdown":"s"}}"#,
+            ),
+            (
+                "m8",
+                r#"{"id":"m8","payload":{"type":"interrupt_turn","session_id":1}}"#,
+            ),
+        ] {
+            let reply = answer_under_access(
+                temp.path(),
+                crate::archcar::access::AccessLevel::Manage,
+                line,
+            );
+            assert!(
+                reply.contains("access level `manage`") && reply.contains("needs `full`"),
+                "{id}: {reply}"
+            );
+        }
+    }
+
+    /// Revocation reaches open connections: a connection's credential stops
+    /// validating the moment the token is revoked, which the subscribe loop
+    /// checks between events.
+    #[test]
+    fn a_revoked_credential_no_longer_validates_an_open_connection() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = AppPaths {
+            config_dir: temp.path().join("config"),
+            data_dir: temp.path().join("data"),
+            state_dir: temp.path().join("state"),
+            cache_dir: temp.path().join("cache"),
+            database_path: temp.path().join("data/archductor.db"),
+            logs_dir: temp.path().join("state/logs"),
+        };
+        let named = remote::create_named_token(
+            &paths,
+            "phone",
+            crate::archcar::access::AccessLevel::Read,
+            None,
+        )
+        .unwrap();
+        let auth = ConnectionAuth {
+            access: crate::archcar::access::AccessLevel::Read,
+            credential: Some(named.token.clone()),
+            paths: paths.clone(),
+        };
+        assert!(auth.still_valid());
+
+        remote::revoke_named_token(&paths, "phone").unwrap();
+        assert!(!auth.still_valid());
+
+        // The local socket never re-validates: it has no credential.
+        assert!(ConnectionAuth::local().still_valid());
+    }
+
+    /// Review 2 test gap: not just the validity helper — a live TCP
+    /// subscription must actually be dropped when its credential is
+    /// revoked. The subscribe loop re-checks between events, so after the
+    /// revalidation interval passes, the next event ends the stream.
+    #[test]
+    fn a_live_tcp_subscription_is_dropped_when_its_token_is_revoked() {
+        use std::io::Read as _;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+        let named = remote::create_named_token(
+            &paths,
+            "phone",
+            crate::archcar::access::AccessLevel::Read,
+            None,
+        )
+        .unwrap();
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+
+        let state = empty_state(temp.path());
+        let auth = ConnectionAuth {
+            access: crate::archcar::access::AccessLevel::Read,
+            credential: Some(named.token.clone()),
+            paths: paths.clone(),
+        };
+        let server_state = Arc::clone(&state);
+        let server = std::thread::spawn(move || {
+            let _ = handle_connection(accepted, server_state, None, auth);
+        });
+
+        {
+            use std::io::Write as _;
+            client
+                .write_all(b"{\"id\":\"s\",\"payload\":{\"type\":\"subscribe\"}}\n")
+                .unwrap();
+            client.flush().unwrap();
+        }
+
+        // An event before revocation flows.
+        std::thread::sleep(Duration::from_millis(100));
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::SessionReady {
+                session_id: 1,
+                thread_id: 1,
+            },
+        );
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(client.try_clone().unwrap());
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut reader, &mut line).unwrap();
+        assert!(line.contains("session_ready"), "{line}");
+
+        // Revoke, let the revalidation interval lapse, send another event:
+        // the connection must close rather than deliver it.
+        remote::revoke_named_token(&paths, "phone").unwrap();
+        std::thread::sleep(SUBSCRIPTION_REVALIDATION_INTERVAL + Duration::from_millis(100));
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::SessionReady {
+                session_id: 2,
+                thread_id: 2,
+            },
+        );
+        let mut rest = Vec::new();
+        reader.read_to_end(&mut rest).unwrap();
+        let rest = String::from_utf8_lossy(&rest);
+        assert!(
+            !rest.contains("\"session_id\":2"),
+            "an event was delivered after revocation: {rest}"
+        );
+        server.join().unwrap();
+    }
+
+    /// Review 2 test gap: event output is redacted below full, with a real
+    /// event rather than a synthetic envelope.
+    #[test]
+    fn a_real_event_is_redacted_for_sub_full_subscribers() {
+        let event = ArchcarEvent::SessionSpawnQueued {
+            workspace: "deploy ghp_0123456789abcdef0123456789abcdef0123".to_owned(),
+            kind: SessionKind::CLAUDE,
+        };
+        let read_line = json_line_for(&event, crate::archcar::access::AccessLevel::Read).unwrap();
+        assert!(!read_line.contains("ghp_0123"), "{read_line}");
+        let full_line = json_line_for(&event, crate::archcar::access::AccessLevel::Full).unwrap();
+        assert!(full_line.contains("ghp_0123"), "{full_line}");
+    }
+
+    /// Review 2: revoking a token removes the phone notification
+    /// registrations it made, and only those.
+    #[test]
+    fn revoking_a_token_removes_the_devices_it_registered() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+        let named = remote::create_named_token(
+            &paths,
+            "phone",
+            crate::archcar::access::AccessLevel::Manage,
+            None,
+        )
+        .unwrap();
+        let state = empty_state(temp.path());
+        let db_path = state.lock().unwrap().db_path.clone();
+
+        // Registered over the token connection…
+        let auth = ConnectionAuth {
+            access: crate::archcar::access::AccessLevel::Manage,
+            credential: Some(named.token.clone()),
+            paths: paths.clone(),
+        };
+        let response = dispatch_request_with_auth(
+            ArchcarRequest::RegisterNotificationDevice {
+                platform: "ios".to_owned(),
+                token: "device-of-token".to_owned(),
+                app_bundle: "ai.perceo.archductor.ios".to_owned(),
+            },
+            &state,
+            &auth,
+        );
+        assert!(matches!(response, ArchcarResponse::Ack), "{response:?}");
+        // …and one from the local socket, which must survive.
+        let response = dispatch_request(
+            ArchcarRequest::RegisterNotificationDevice {
+                platform: "ios".to_owned(),
+                token: "device-of-owner".to_owned(),
+                app_bundle: "ai.perceo.archductor.ios".to_owned(),
+            },
+            &state,
+        );
+        assert!(matches!(response, ArchcarResponse::Ack), "{response:?}");
+
+        let store = NotificationDeviceStore::new(db_path);
+        assert_eq!(store.list().unwrap().len(), 2);
+
+        // The real revoke RPC does both: removes the token and its devices.
+        let owner = ConnectionAuth {
+            access: crate::archcar::access::AccessLevel::Full,
+            credential: None,
+            paths: paths.clone(),
+        };
+        let response = dispatch_request_with_auth(
+            ArchcarRequest::RevokeAccessToken {
+                name_or_id: "phone".to_owned(),
+            },
+            &state,
+            &owner,
+        );
+        assert!(
+            matches!(response, ArchcarResponse::AccessTokenRevoked { .. }),
+            "{response:?}"
+        );
+        assert!(remote::load_named_tokens(&paths).unwrap().is_empty());
+        let left = store.list().unwrap();
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert_eq!(left[0].token, "device-of-owner");
+    }
+
+    /// Below full access, response and event envelopes are redacted before
+    /// they reach the wire.
+    #[test]
+    fn envelopes_below_full_access_are_redacted() {
+        let envelope = RpcEnvelope {
+            id: "e1".to_owned(),
+            payload: serde_json::json!({
+                "api_key": "sk-ant-abcdefghijklmnopqrstuvwxyz012345",
+                "note": "plain text stays",
+            }),
+        };
+        let read_line =
+            json_line_for(&envelope, crate::archcar::access::AccessLevel::Read).unwrap();
+        assert!(!read_line.contains("sk-ant-abcdef"), "{read_line}");
+        assert!(read_line.contains("plain text stays"), "{read_line}");
+
+        let full_line =
+            json_line_for(&envelope, crate::archcar::access::AccessLevel::Full).unwrap();
+        assert!(full_line.contains("sk-ant-abcdef"), "{full_line}");
     }
 
     #[test]

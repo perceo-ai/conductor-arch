@@ -35,10 +35,38 @@ so one `archductor remote connect` moves every client on the machine.
 An `ssh://` profile carries no token, and the stores treat a blank token as
 complete for that transport only — the TCP transport still refuses one.
 
-For the TCP transport specifically: token-only security, no TLS, no per-client
-identity; expose non-loopback listeners only behind infrastructure you trust.
-`archductor service token --rotate` (RPC `rotate_remote_token`) is its whole
-revocation story, and it revokes every client at once. TLS was considered and
+For the TCP transport specifically: token-only security, no TLS; expose
+non-loopback listeners only behind infrastructure you trust. Two kinds of
+credential authenticate the same first-line handshake:
+
+- The **shared token** (`$XDG_STATE_HOME/archductor/archcar.token`). Full
+  access. `archductor service token --rotate` (RPC `rotate_remote_token`) is
+  its whole revocation story, and it revokes every client of it at once.
+- **Named tokens** (`archcar.tokens.json`, same directory, owner-only). Each
+  has a name, an access level, an optional expiry, and revokes alone (RPCs
+  `list_access_tokens`, `create_access_token`, `revoke_access_token` — all
+  `full`-level; CLI `archductor token create|list|revoke`). The daemon
+  enforces the level per request, before dispatch: `read` is a short
+  allowlist — daemon version and health, repository and workspace
+  listings, session and check status, plus the filtered event stream;
+  `manage` adds leaving todos and review comments; everything else is
+  `full`, and so is anything unclassified (default-deny: a new request is
+  refused below `full` until someone lists it, and a test fails if it is
+  not also documented). Below `full`, replies and events are rebuilt by
+  `core/src/archcar/guest.rs` from purpose-made shapes holding only ids,
+  names, status, counts and timestamps; events not on the guest list are
+  not sent, and a canary test proves no seeded text reaches a guest. The
+  classification is explicit name lists in `core/src/archcar/access.rs`;
+  the owner-facing table is `docs/access-levels.md`. A refused request
+  gets the normal `error` envelope naming the needed level. Responses and
+  events to sub-`full` connections also pass secret redaction as a second
+  layer. The local socket,
+  the SSH transport, and the shared token are `full`. Credentials are
+  re-read on every accept, so create/revoke/rotate apply from the next
+  connection without a restart, and an open subscription re-checks its
+  credential between events, so revocation also ends live streams.
+
+TLS was considered and
 not built: it would encrypt the channel but leave the single shared credential
 and the open port in place, where SSH removes all three problems using the
 authentication the server already runs.
