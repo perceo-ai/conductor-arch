@@ -9897,6 +9897,332 @@ mod tests {
         }
     }
 
+    /// Review 4, minor 2: fields the live canary test cannot seed — a
+    /// repository's remote URL (the test repository has no remote), the
+    /// service unit's PATH, warnings and detail, and error text — are
+    /// checked synthetically: every withheld field carries the canary and
+    /// must not survive `guest_response`. Struct literals are exhaustive,
+    /// so a new field fails to compile here until it is classified.
+    #[test]
+    fn no_withheld_reply_field_survives_guest_rebuild() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+        use crate::archcar::access::AccessLevel;
+        use crate::archcar::guest::guest_response;
+
+        let responses = vec![
+            ArchcarResponse::Repositories {
+                repositories: vec![crate::archcar::protocol::ArchcarRepositorySummary {
+                    id: 1,
+                    name: "demo".to_owned(),
+                    root_path: CANARY.to_owned(),
+                    default_branch: "main".to_owned(),
+                    remote_name: "origin".to_owned(),
+                    // The case the live test cannot reach: a configured
+                    // remote, whose URL can embed credentials.
+                    remote_url: Some(format!("https://user:{CANARY}@example.com/repo.git")),
+                    active_workspaces: 0,
+                    total_workspaces: 0,
+                }],
+                daemon_self_id: None,
+            },
+            ArchcarResponse::Workspaces {
+                workspaces: vec![crate::archcar::protocol::ArchcarWorkspaceSummary {
+                    id: 1,
+                    name: "ws".to_owned(),
+                    repository_name: "demo".to_owned(),
+                    path: CANARY.to_owned(),
+                    branch: "main".to_owned(),
+                    base_ref: "main".to_owned(),
+                    status: "active".to_owned(),
+                    open_todos: 0,
+                    open_tasks: 0,
+                    blocked_tasks: 0,
+                    active_sessions: 0,
+                    awaiting_input: false,
+                    run_running: false,
+                    changed_files: 0,
+                    diff_additions: 0,
+                    diff_deletions: 0,
+                    pull_request_number: None,
+                    pull_request_state: None,
+                    pull_request_checks: None,
+                    pull_request_check_counts: None,
+                    pull_request_url: None,
+                    branch_ahead: None,
+                    branch_behind: None,
+                    updated_at: "2026-12-26T00:00:00Z".to_owned(),
+                }],
+            },
+            ArchcarResponse::UpdateStatus {
+                status: crate::self_update::UpdateStatus {
+                    current_version: "1.0.0".to_owned(),
+                    latest_version: None,
+                    checked_at: None,
+                    update_available: false,
+                    channel: crate::self_update::InstallChannel::Tarball,
+                    binary_path: CANARY.to_owned(),
+                    on_disk_version: None,
+                    restart_pending: false,
+                    can_self_update: false,
+                    guidance: Some(CANARY.to_owned()),
+                    auto_update: false,
+                },
+            },
+            ArchcarResponse::ServiceStatus {
+                status: crate::service::ServiceStatus {
+                    manager: "launchd".to_owned(),
+                    installed: true,
+                    running: true,
+                    unit_path: Some(CANARY.to_owned()),
+                    listen: Some(CANARY.to_owned()),
+                    boot_persistent: false,
+                    // The unit's PATH: the field the live test cannot seed.
+                    path: Some(CANARY.to_owned()),
+                    warnings: vec![CANARY.to_owned()],
+                    detail: CANARY.to_owned(),
+                },
+            },
+            ArchcarResponse::TodoAdded {
+                todo: crate::workspace::Todo {
+                    id: 1,
+                    workspace_id: 1,
+                    text: CANARY.to_owned(),
+                    status: "open".to_owned(),
+                    source: "manual".to_owned(),
+                    created_at: "2026-12-26T00:00:00Z".to_owned(),
+                    updated_at: "2026-12-26T00:00:00Z".to_owned(),
+                },
+            },
+            ArchcarResponse::ReviewCommentAdded {
+                comment: crate::workspace::ReviewComment {
+                    id: 1,
+                    workspace_id: 1,
+                    file_path: CANARY.to_owned(),
+                    line_number: None,
+                    body: CANARY.to_owned(),
+                    status: "open".to_owned(),
+                    github_thread_id: None,
+                    created_at: "2026-12-26T00:00:00Z".to_owned(),
+                    updated_at: "2026-12-26T00:00:00Z".to_owned(),
+                },
+            },
+            // Error detail can name files (and so the account); guests get
+            // fixed text.
+            ArchcarResponse::Error {
+                message: format!("cannot open /Users/{CANARY}/state.db"),
+            },
+        ];
+        for response in responses {
+            let full = serde_json::to_string(&response).unwrap();
+            assert!(full.contains(CANARY), "test did not seed: {full}");
+            for level in [AccessLevel::Read, AccessLevel::Manage] {
+                let rebuilt = guest_response(response.clone(), level);
+                let line = serde_json::to_string(&rebuilt).unwrap();
+                assert!(!line.contains(CANARY), "leak at {level}: {line}");
+            }
+        }
+    }
+
+    /// Review 4, minor 2: a denied event must stay denied whatever its
+    /// contents — including the variants the first canary test skipped
+    /// (approvals, background tasks, screens, capabilities). Every denied
+    /// variant is constructed with the canary in each text field.
+    #[test]
+    fn every_denied_event_variant_is_withheld_from_guests() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+        use crate::archcar::access::AccessLevel;
+        use crate::archcar::guest::guest_event;
+        use crate::archcar::harness_contract::ProviderInteractionKind;
+        use crate::provider_interactions::{ProviderInteractionRecord, ProviderInteractionStatus};
+
+        let interaction = ProviderInteractionRecord {
+            id: "i1".to_owned(),
+            provider_key: "claude".to_owned(),
+            workspace: CANARY.to_owned(),
+            thread_id: 1,
+            session_id: 1,
+            native_session_id: Some(CANARY.to_owned()),
+            native_id: "n1".to_owned(),
+            kind: ProviderInteractionKind::Permission,
+            title: CANARY.to_owned(),
+            detail: CANARY.to_owned(),
+            questions: Vec::new(),
+            auto_resolution_ms: None,
+            plan_path: Some(CANARY.to_owned()),
+            native_request: serde_json::json!({ "command": CANARY }),
+            request_fingerprint: "f1".to_owned(),
+            status: ProviderInteractionStatus::Pending,
+            resolution: None,
+            native_response: None,
+            error: Some(CANARY.to_owned()),
+            created_at: "2026-12-26T00:00:00Z".to_owned(),
+            resolved_at: None,
+            consumed_at: None,
+        };
+        let task = crate::background_tasks::BackgroundTask {
+            id: 1,
+            repository_name: "demo".to_owned(),
+            workspace_name: Some(CANARY.to_owned()),
+            task_id: None,
+            title: CANARY.to_owned(),
+            prompt: CANARY.to_owned(),
+            provider: "claude".to_owned(),
+            status: "running".to_owned(),
+            run_checks: false,
+            open_pr: false,
+            draft_pr: false,
+            detail: CANARY.to_owned(),
+            error: Some(CANARY.to_owned()),
+            created_at: "2026-12-26T00:00:00Z".to_owned(),
+            updated_at: "2026-12-26T00:00:00Z".to_owned(),
+        };
+        let denied = vec![
+            ArchcarEvent::SessionCapabilitiesChanged {
+                session_id: 1,
+                thread_id: 1,
+                capabilities: crate::archcar::protocol::SessionHarnessCapabilities {
+                    contract_version: 1,
+                    tier: CANARY.to_owned(),
+                    required: vec![CANARY.to_owned()],
+                    extended: Vec::new(),
+                    optional: Vec::new(),
+                    observed_native: vec![CANARY.to_owned()],
+                },
+            },
+            ArchcarEvent::SessionScreenUpdated { session_id: 1 },
+            ArchcarEvent::SessionMessagesUpdated { thread_id: 1 },
+            ArchcarEvent::ChatQueueUpdated { thread_id: 1 },
+            ArchcarEvent::ChatPlanUpdated {
+                thread_id: 1,
+                plan_mode: true,
+                plan_path: Some(CANARY.to_owned()),
+            },
+            ArchcarEvent::SessionError {
+                session_id: Some(1),
+                thread_id: Some(1),
+                message: CANARY.to_owned(),
+            },
+            ArchcarEvent::ProviderInteractionRequested {
+                interaction: interaction.clone(),
+            },
+            ArchcarEvent::ProviderInteractionResolved { interaction },
+            ArchcarEvent::BackgroundTaskUpdated { task },
+            ArchcarEvent::SummaryUpdated {
+                workspace: CANARY.to_owned(),
+                summary_id: 1,
+                scope_type: "workspace".to_owned(),
+                scope_id: 1,
+            },
+            ArchcarEvent::TaskUpdated {
+                workspace: CANARY.to_owned(),
+                task_id: 1,
+                status: CANARY.to_owned(),
+            },
+            ArchcarEvent::WorkspaceRenamed {
+                old_name: CANARY.to_owned(),
+                new_name: CANARY.to_owned(),
+            },
+            ArchcarEvent::ChatThreadRenamed {
+                thread_id: 1,
+                title: CANARY.to_owned(),
+            },
+            ArchcarEvent::ArchductorsChanged {},
+        ];
+        for event in denied {
+            for level in [AccessLevel::Read, AccessLevel::Manage] {
+                assert!(
+                    guest_event(&event, level).is_none(),
+                    "denied variant reached {level}: {event:?}"
+                );
+            }
+            assert!(guest_event(&event, AccessLevel::Full).is_some());
+        }
+    }
+
+    /// Review 4, minor 2: the *stream wiring*, not just `guest_event`. A
+    /// live read-level TCP subscription receives an allowed event and never
+    /// a denied one, so removing the stream's filter fails this test.
+    #[test]
+    fn a_live_guest_tcp_stream_never_carries_a_denied_event() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+        use std::io::Write as _;
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+        // A real named token, so the subscription can be ended by revoking
+        // it (the clean way to make the server side exit and join).
+        let named = remote::create_named_token(
+            &paths,
+            "guest",
+            crate::archcar::access::AccessLevel::Read,
+            None,
+        )
+        .unwrap();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut client = std::net::TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+
+        let state = empty_state(temp.path());
+        let auth = ConnectionAuth {
+            access: crate::archcar::access::AccessLevel::Read,
+            credential: Some(named.token.clone()),
+            paths: paths.clone(),
+        };
+        let server_state = Arc::clone(&state);
+        let server = std::thread::spawn(move || {
+            let _ = handle_connection(accepted, server_state, None, auth);
+        });
+        client
+            .write_all(b"{\"id\":\"s\",\"payload\":{\"type\":\"subscribe\"}}\n")
+            .unwrap();
+        client.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+
+        // A denied event with the canary, then an allowed one: the allowed
+        // one arriving proves the denied one was dropped, not just late.
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::SessionError {
+                session_id: Some(1),
+                thread_id: Some(1),
+                message: CANARY.to_owned(),
+            },
+        );
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::SessionReady {
+                session_id: 7,
+                thread_id: 7,
+            },
+        );
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(client.try_clone().unwrap());
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut reader, &mut line).unwrap();
+        assert!(
+            line.contains("session_ready") && line.contains("\"session_id\":7"),
+            "first delivered event was not the allowed one: {line}"
+        );
+        assert!(!line.contains(CANARY), "{line}");
+        // End the subscription the way revocation does, so the server
+        // thread exits and the join cannot hang.
+        remote::revoke_named_token(&paths, "guest").unwrap();
+        std::thread::sleep(SUBSCRIPTION_REVALIDATION_INTERVAL + Duration::from_millis(100));
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::SessionReady {
+                session_id: 8,
+                thread_id: 8,
+            },
+        );
+        drop(reader);
+        drop(client);
+        server.join().unwrap();
+    }
+
     /// Regression: the review found a read-level token could obtain the
     /// full-access token. Every credential-bearing read is full-only now.
     #[test]
