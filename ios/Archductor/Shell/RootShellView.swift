@@ -40,7 +40,9 @@ struct RootShellView: View {
         // The pane's workspace belongs to the machine being left.
         .onChange(of: model.activeDaemon?.id) { _, _ in
             shell.show(.attention)
-            shell.sidebarShown = true
+            if shell.layout.reopensSidebarOnDaemonSwitch {
+                shell.sidebarShown = true
+            }
             shell.filter = ""
         }
         .alert("Chat not found", isPresented: $showMissingChat) {
