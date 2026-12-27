@@ -8885,6 +8885,62 @@ mutation($threadId: ID!) {{
         Ok(queued)
     }
 
+    /// Queue an Archductor watch message ahead of everything waiting except the
+    /// watch messages already at the head, so updates keep their order.
+    pub(crate) fn enqueue_watch_message(
+        &self,
+        thread_id: i64,
+        message: &str,
+        session_kind: SessionKind,
+    ) -> Result<()> {
+        self.in_transaction(|store| {
+            // The insert comes first so the transaction holds the write lock
+            // before it reads the queue it reorders.
+            let new = store.enqueue_chat_input_front(
+                thread_id,
+                message,
+                None,
+                ArchcarInputKind::User,
+                session_kind,
+            )?;
+            let queued = store.list_queued_chat_inputs(thread_id)?;
+            let earlier = queued[1..]
+                .iter()
+                .take_while(|row| row.input.starts_with(crate::archductors::WATCH_PREFIX))
+                .count();
+            // Queue order is by row id, so move the texts, not the ids.
+            let now = timestamp();
+            for position in 0..earlier {
+                store.write_queued_payload(queued[position].id, &queued[position + 1], &now)?;
+            }
+            store.write_queued_payload(queued[earlier].id, &new, &now)
+        })
+    }
+
+    /// Take the head of the queue, only if it is an Archductor watch message.
+    pub(crate) fn claim_next_watch_message(
+        &self,
+        thread_id: i64,
+    ) -> Result<Option<QueuedChatInputRecord>> {
+        self.conn
+            .query_row(
+                "DELETE FROM chat_queued_inputs
+                 WHERE id = (
+                   SELECT id
+                   FROM chat_queued_inputs
+                   WHERE thread_id = ?1
+                   ORDER BY id ASC
+                   LIMIT 1
+                 )
+                 AND substr(input, 1, length(?2)) = ?2
+                 RETURNING id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at",
+                params![thread_id, crate::archductors::WATCH_PREFIX],
+                row_to_queued_chat_input,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
     /// Runs `body` in one transaction on this store's connection: everything
     /// it writes lands together, or (on `Err`) none of it does.
     pub(crate) fn in_transaction<T>(&self, body: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
