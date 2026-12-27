@@ -1,0 +1,66 @@
+### qa run 528 — MUTATION m2
+2026-12-27T04:13:14Z
+sentinel pre-mutation (fix present): 1
+mutated (m2)
+--- changed lines ---
+-                        client = client.as_str(),
++                        client = "not-the-client",
+--- cargo test -p archductor-core --lib mcp::tests::a_rollback ---
+   Compiling archductor-core v0.1.0 (/home/kitts/qa535-run528/wt/crates/core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.65s
+     Running unittests src/lib.rs (/home/kitts/qa525/head/target/debug/deps/archductor_core-63ca8f88084ce54b)
+
+running 1 test
+test mcp::tests::a_rollback_that_also_fails_is_reported ... FAILED
+
+failures:
+
+---- mcp::tests::a_rollback_that_also_fails_is_reported stdout ----
+
+thread 'mcp::tests::a_rollback_that_also_fails_is_reported' (1509766) panicked at crates/core/src/mcp.rs:963:9:
+["could not put a stale Archductor MCP registration back: this client now has no Archductor entry, so the next start will not retry client=\"not-the-client\" detail=no"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    mcp::tests::a_rollback_that_also_fails_is_reported
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1666 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p archductor-core --lib`
+--- restore ---
+index-sha: 706309dad6c5cf3f9e0e307195e7338203e1ac36 file-sha: 706309dad6c5cf3f9e0e307195e7338203e1ac36 status:[]
+
+### qa run 528 — MUTATION m3
+2026-12-27T04:13:24Z
+sentinel pre-mutation (fix present): 1
+mutated (m3)
+--- changed lines ---
+-                        "could not put a stale Archductor MCP registration back: this client now has no \
++                        "COULD NOT put a stale Archductor MCP registration back: this client now has no \
+--- cargo test -p archductor-core --lib mcp::tests::a_rollback ---
+     Running unittests src/lib.rs (/home/kitts/qa525/head/target/debug/deps/archductor_core-63ca8f88084ce54b)
+
+running 1 test
+test mcp::tests::a_rollback_that_also_fails_is_reported ... FAILED
+
+failures:
+
+---- mcp::tests::a_rollback_that_also_fails_is_reported stdout ----
+
+thread 'mcp::tests::a_rollback_that_also_fails_is_reported' (1510089) panicked at crates/core/src/mcp.rs:962:9:
+assertion `left == right` failed: ["COULD NOT put a stale Archductor MCP registration back: this client now has no Archductor entry, so the next start will not retry client=\"codex\" detail=no"]
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    mcp::tests::a_rollback_that_also_fails_is_reported
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1666 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p archductor-core --lib`
+--- restore ---
+index-sha: 706309dad6c5cf3f9e0e307195e7338203e1ac36 file-sha: 706309dad6c5cf3f9e0e307195e7338203e1ac36 status:[]
+
