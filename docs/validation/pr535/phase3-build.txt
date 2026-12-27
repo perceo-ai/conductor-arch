@@ -1,0 +1,30 @@
+### qa run 528 — PHASE 3 BEFORE-probe build (F1 KEPT, only the logger call removed)
+2026-12-27T04:18:17Z
+--- line 1751 before ---
+        // Held until `serve` returns: dropping it flushes the log.
+        let _log_guard = init_archcar_logger(&paths)?;
+        reconcile_managed_sessions_on_startup(&paths)?;
+BEFORE probe applied
+--- changed lines ---
+-        let _log_guard = init_archcar_logger(&paths)?;
++        // qa-528 BEFORE probe: logger wiring removed, F1 warning left intact.
++        #[allow(unused)]
++        let _log_guard = ();
+--- F1 still present in source? ---
+1
+--- build ---
+     |    ^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `archductor` (bin "archductor") generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.95s
+--- restore ---
+main.rs index-sha: 1cc948315f183991cdac7b114eda178ec21826da file-sha: 1cc948315f183991cdac7b114eda178ec21826da
+status: []
+--- rebuild head binary for AFTER ---
+   Compiling archductor v0.1.0 (/home/kitts/qa535-run528/wt/crates/cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.02s
+--- binary string census ---
+BEFORE: F1warn=1 loggerstr=0 sha=e92f10051db97486
+AFTER: F1warn=1 loggerstr=1 sha=791ffb4b4c2a3f83
