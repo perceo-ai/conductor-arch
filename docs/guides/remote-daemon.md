@@ -131,13 +131,15 @@ A token to hand to someone else should not be the shared one. Named tokens
 [--expires-days <d>]`, then `token list` / `token revoke`) authenticate the
 same TCP handshake, but each carries its own access level, expires on its
 own schedule, and revokes alone. The daemon enforces the level on every
-request, before dispatch: `read` observes listings, statuses and
-conversation (never credentials, raw file contents, diffs or logs), `manage`
-adds stopping things and harmless coordination, and everything else is
-`full` — anything that can run code, start or feed an agent, or return a
-secret. Unclassified requests are refused below `full`, responses to
-sub-`full` connections are redacted, and revoking a token drops its open
-subscriptions. The full per-request table is in
+request, before dispatch: `read` is a short allowlist — daemon version
+and health, repository and workspace listings, session and check status —
+whose replies and events are rebuilt below `full` to ids, names, status,
+counts and timestamps only (no agent or human text, no paths, no URLs
+that can carry credentials); `manage` adds leaving todos and review
+comments for the owner; everything else, and anything unclassified, is
+`full`. Responses to sub-`full` connections also pass secret redaction as
+a second layer, and revoking a token drops its open subscriptions. The
+table, with what the owner might widen later, is in
 [docs/access-levels.md](../access-levels.md). New tokens are `read` by
 default. The transport is still cleartext — the trusted-network warning
 below applies to named tokens too.

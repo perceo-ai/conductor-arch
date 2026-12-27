@@ -63,23 +63,25 @@ source-scan test fails when a new `ArchcarRequest` variant is added without
 classifying and documenting it, and the owner-facing per-request table
 lives in [docs/access-levels.md](../../access-levels.md).
 
-- **read**: listings and statuses, plus `Subscribe`. Nothing that returns
-  a credential or content that may contain one — settings, raw workspace
-  files, diffs, logs, screens, transcripts, images and sync plans are all
-  `full` — and, after the second review, no chat content, queued prompts
-  or approval details either: they can quote private code.
-- **manage**: stopping things (not `interrupt_turn`, which can let the
-  next queued prompt start), queue/model/metadata coordination, todos,
-  tasks, review comments, layout presets, notification devices (a device
-  registered by a token is removed when that token is revoked). Nothing
-  that runs scripts, hooks or git, or that lands in an agent's prompt:
-  workspace create/archive/restore/duplicate/delete, checkpoints,
-  `fork_chat_thread`, `rename_workspace`, `apply_agent_context`,
-  `save_summary`, `rename_archductor`, `set_archductor_watch_paused` and
-  `set_project_default_preset` are all `full`.
-- **full**: everything else, and anything unclassified. Where the level
-  was in doubt, `full` won; `docs/access-levels.md` lists those calls so
-  the owner can relax them deliberately.
+After the third review the approach inverted — reviewing a wide surface
+request-by-request kept finding leaks:
+
+- **read**: a short allowlist with a reason per entry — daemon version
+  and health, repository and workspace listings, session and check
+  status, and the event stream filtered to status events. Below `full`,
+  replies and events are *rebuilt* (`guest.rs`) from purpose-made shapes
+  holding only ids, names, status, counts and timestamps; a field not
+  copied there cannot leak. Events not on the guest list are not sent.
+- **manage**: read plus `add_todo` and `add_review_comment` — notes for
+  the owner, not fed to agents automatically and with no MCP tool; the
+  replies echo ids and timestamps, not the text.
+- **full**: everything else, and anything unclassified — including
+  everything that used to be `manage` (stopping, spend knobs, lifecycle,
+  metadata). `docs/access-levels.md` lists what the owner might widen.
+
+A canary test plants a secret in every text field of a seeded store and
+asserts no reply or event below `full` carries it, with the request list
+taken from the code so new allowlist entries are forced through it.
 
 Two more guards: responses and events to sub-`full` connections pass
 through secret redaction (`redact_json_value`) — a second layer, not the

@@ -77,7 +77,7 @@ pub fn redact_sensitive_text(value: &str) -> String {
             continue;
         }
 
-        if let Some(redacted) = redact_secret_shaped(part) {
+        if let Some(redacted) = redact_secret_shaped_repeatedly(part) {
             output.push_str(&redacted);
             continue;
         }
@@ -85,6 +85,19 @@ pub fn redact_sensitive_text(value: &str) -> String {
         output.push_str(part);
     }
     output
+}
+
+/// Apply [`redact_secret_shaped`] until the string stops changing: one
+/// token can hold several credentials (`user:ghp_…@host,sk-…`).
+fn redact_secret_shaped_repeatedly(part: &str) -> Option<String> {
+    let mut current = redact_secret_shaped(part)?;
+    while let Some(next) = redact_secret_shaped(&current) {
+        if next == current {
+            break;
+        }
+        current = next;
+    }
+    Some(current)
 }
 
 /// Known credential shapes that appear bare in prose or inside URLs:
@@ -448,6 +461,21 @@ mod tests {
         assert_eq!(value["secret"], true);
         assert_eq!(value["count"], 3);
         assert_eq!(value["api_key"], "[redacted]");
+    }
+
+    /// Review 3: only the first secret in an unbroken string was removed.
+    #[test]
+    fn redacts_every_secret_in_one_unbroken_string() {
+        let raw = format!(
+            "ghp_{}:ghp_{}@x,sk-ant-{}",
+            "a".repeat(36),
+            "b".repeat(36),
+            "c".repeat(24)
+        );
+        let redacted = super::redact_sensitive_text(&raw);
+        assert!(!redacted.contains("ghp_a"), "{redacted}");
+        assert!(!redacted.contains("ghp_b"), "{redacted}");
+        assert!(!redacted.contains("sk-ant-c"), "{redacted}");
     }
 
     #[test]

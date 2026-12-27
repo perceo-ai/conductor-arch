@@ -1445,6 +1445,9 @@ pub fn call_tool(
     if let ArchcarResponse::Error { message } = &response {
         anyhow::bail!("{message}");
     }
+    // The bridge dials the local socket (full); the bearer's reply is
+    // rebuilt to the guest shapes just like the daemon's own transports.
+    let response = crate::archcar::guest::guest_response(response, options.access);
     Ok(serde_json::to_value(response)?)
 }
 
@@ -1606,7 +1609,7 @@ mod tests {
             if needed == crate::archcar::access::AccessLevel::Read {
                 continue;
             }
-            let err = call_tool(&client, tool.name, &args, options.clone()).expect_err(tool.name);
+            let err = call_tool(&client, tool.name, &args, options).expect_err(tool.name);
             assert!(
                 err.to_string().contains("needs access level"),
                 "`{}`: {err}",
