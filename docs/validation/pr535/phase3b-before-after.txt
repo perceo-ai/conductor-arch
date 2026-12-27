@@ -1,0 +1,65 @@
+### qa run 528 — PHASE 3b: BEFORE vs AFTER, real --archcar-serve daemons
+Only variable: the init_archcar_logger wiring. F1 is present in BOTH binaries.
+
+=== BEFORE ===
+started: 2026-12-27T04:18:40Z
+root: /home/kitts/qa535-run528/run-wRZpUj
+binary under test: /home/kitts/qa535-run528/archductor-BEFORE
+sha256(binary): e92f10051db97486754e0808f2d300bdf37869d703cad2367b4a1bdff4cf4521
+F1 warning string compiled into this binary : 1
+F2 logger strings compiled into this binary : 0
+boot 1 (warm-up, no stale entry) finished: 2026-12-27T04:19:24Z
+/home/kitts/qa535-run528/smoke.sh: 78: cannot open /home/kitts/qa535-run528/run-wRZpUj/calls.log: No such file
+  calls during warm-up: []
+stale codex entry written (86 bytes):
+    [mcp_servers.archductor]
+    command = "/gone/refused-archductor"
+    args = ["mcp", "serve"]
+boot 2 (measured) finished: 2026-12-27T04:20:06Z
+--- client calls the daemon actually made ---
+    codex mcp remove archductor
+    codex mcp add archductor -- /home/kitts/qa535-run528/run-wRZpUj/refused/archductor mcp serve
+    codex mcp add archductor -- /gone/refused-archductor mcp serve
+--- codex config.toml after the run (0 bytes = the entry really is gone) ---
+    0 bytes
+--- archcar.log files under the state dir ---
+    (NO archcar.log anywhere under /home/kitts/qa535-run528/run-wRZpUj/state)
+--- F1 warning lines in archcar.log ---
+    (NONE)
+--- every line in archcar.log ---
+--- daemon stderr, measured boot (first 10 lines) ---
+=== end BEFORE ===
+
+=== AFTER ===
+started: 2026-12-27T04:20:06Z
+root: /home/kitts/qa535-run528/run-KGXOtD
+binary under test: /home/kitts/qa535-run528/archductor-AFTER
+sha256(binary): 791ffb4b4c2a3f83384191fb13fc9b28a4d897478fdefa1a0cd63d9430054ea0
+F1 warning string compiled into this binary : 1
+F2 logger strings compiled into this binary : 1
+boot 1 (warm-up, no stale entry) finished: 2026-12-27T04:20:51Z
+/home/kitts/qa535-run528/smoke.sh: 78: cannot open /home/kitts/qa535-run528/run-KGXOtD/calls.log: No such file
+  calls during warm-up: []
+stale codex entry written (86 bytes):
+    [mcp_servers.archductor]
+    command = "/gone/refused-archductor"
+    args = ["mcp", "serve"]
+boot 2 (measured) finished: 2026-12-27T04:21:33Z
+--- client calls the daemon actually made ---
+    codex mcp remove archductor
+    codex mcp add archductor -- /home/kitts/qa535-run528/run-KGXOtD/refused/archductor mcp serve
+    codex mcp add archductor -- /gone/refused-archductor mcp serve
+--- codex config.toml after the run (0 bytes = the entry really is gone) ---
+    0 bytes
+--- archcar.log files under the state dir ---
+    /home/kitts/qa535-run528/run-KGXOtD/state/archductor/logs/archcar.log
+--- F1 warning lines in archcar.log ---
+    2026-12-27T04:20:51.280041Z  WARN archductor_core::mcp: could not put a stale Archductor MCP registration back: this client now has no Archductor entry, so the next start will not retry client="codex" detail=no
+--- every line in archcar.log ---
+    2026-12-27T04:20:51.269335Z  INFO archductor: archcar logger initialized log_path=/home/kitts/qa535-run528/run-KGXOtD/state/archductor/logs/archcar.log
+    2026-12-27T04:20:51.280041Z  WARN archductor_core::mcp: could not put a stale Archductor MCP registration back: this client now has no Archductor entry, so the next start will not retry client="codex" detail=no
+    2026-12-27T04:20:51.280113Z  WARN archductor_core::mcp: could not repair a stale Archductor MCP registration client="codex" detail=no
+    2026-12-27T04:20:51.283492Z  INFO archductor_core::archcar::server: archcar prewarmed the attention queue elapsed_ms=5
+--- daemon stderr, measured boot (first 10 lines) ---
+=== end AFTER ===
+
