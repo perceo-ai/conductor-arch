@@ -724,14 +724,67 @@ pub fn load_named_tokens(paths: &AppPaths) -> Result<Vec<NamedToken>> {
         .with_context(|| format!("parse archcar tokens {}", path.display()))
 }
 
+/// Serializes every read-modify-write of the named-token store within this
+/// process, so simultaneous creates, revokes and OAuth refreshes cannot
+/// lose each other's writes. The daemon is the only writer; the CLI goes
+/// through its RPCs.
+static TOKEN_STORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn lock_token_store() -> std::sync::MutexGuard<'static, ()> {
+    TOKEN_STORE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Write a credential file atomically and born 0600: the bytes go to an
+/// owner-only temp file in the same directory, which then renames over the
+/// destination, so no reader ever sees a half-written or world-readable
+/// store.
+pub(crate) fn write_owner_only_atomic(path: &Path, body: &str) -> Result<()> {
+    use std::io::Write as _;
+    let directory = path
+        .parent()
+        .with_context(|| format!("credential path {} has no parent", path.display()))?;
+    let temp = directory.join(format!(
+        ".{}.tmp-{}",
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("credential"),
+        Uuid::new_v4().simple()
+    ));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let result = (|| -> Result<()> {
+        let mut file = options
+            .open(&temp)
+            .with_context(|| format!("create credential temp {}", temp.display()))?;
+        file.write_all(body.as_bytes())?;
+        file.sync_all().ok();
+        drop(file);
+        #[cfg(windows)]
+        let _ = std::fs::remove_file(path);
+        std::fs::rename(&temp, path)
+            .with_context(|| format!("move credential into place at {}", path.display()))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
 fn save_named_tokens(paths: &AppPaths, tokens: &[NamedToken]) -> Result<()> {
     std::fs::create_dir_all(&paths.state_dir)
         .with_context(|| format!("create archcar state dir {}", paths.state_dir.display()))?;
     let path = tokens_path(paths);
     let body = serde_json::to_string_pretty(tokens)?;
-    std::fs::write(&path, format!("{body}\n"))
+    write_owner_only_atomic(&path, &format!("{body}\n"))
         .with_context(|| format!("write archcar tokens {}", path.display()))?;
-    restrict_to_owner(&path)?;
     Ok(())
 }
 
@@ -745,6 +798,7 @@ pub fn create_named_token(
 ) -> Result<NamedToken> {
     let name = name.trim();
     anyhow::ensure!(!name.is_empty(), "a token needs a name");
+    let _guard = lock_token_store();
     let mut tokens = load_named_tokens(paths)?;
     anyhow::ensure!(
         !tokens.iter().any(|existing| existing.name == name),
@@ -770,6 +824,7 @@ pub fn create_named_token(
 /// rotation.
 pub fn revoke_named_token(paths: &AppPaths, name_or_id: &str) -> Result<Option<NamedToken>> {
     let needle = name_or_id.trim();
+    let _guard = lock_token_store();
     let mut tokens = load_named_tokens(paths)?;
     let position = tokens
         .iter()
@@ -789,10 +844,8 @@ pub(crate) fn restrict_file_to_owner(path: &Path) -> Result<()> {
 }
 
 fn write_token(path: &Path, token: &str) -> Result<()> {
-    std::fs::write(path, format!("{token}\n"))
-        .with_context(|| format!("write archcar token {}", path.display()))?;
-    restrict_to_owner(path)?;
-    Ok(())
+    write_owner_only_atomic(path, &format!("{token}\n"))
+        .with_context(|| format!("write archcar token {}", path.display()))
 }
 
 fn generate_token() -> String {
@@ -1040,7 +1093,7 @@ pub fn connect(addr: &str, token: &str) -> Result<TcpStream> {
 }
 
 /// Compare without an early exit on the first differing byte.
-fn constant_time_eq(a: &str, b: &str) -> bool {
+pub(crate) fn constant_time_eq(a: &str, b: &str) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -1270,6 +1323,49 @@ mod tests {
         .unwrap_err();
 
         assert!(err.to_string().contains("token"), "{err}");
+    }
+
+    /// Review 2, item 7: unlocked read-modify-write lost tokens under
+    /// concurrent creates (9 of 16 survived).
+    #[test]
+    fn concurrent_token_creates_all_survive() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = std::sync::Arc::new(paths_in(temp.path()));
+        let handles: Vec<_> = (0..16)
+            .map(|index| {
+                let paths = std::sync::Arc::clone(&paths);
+                std::thread::spawn(move || {
+                    create_named_token(
+                        &paths,
+                        &format!("client-{index}"),
+                        super::super::access::AccessLevel::Read,
+                        None,
+                    )
+                    .unwrap()
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let tokens = load_named_tokens(&paths).unwrap();
+        assert_eq!(tokens.len(), 16, "lost tokens: {tokens:?}");
+    }
+
+    /// Minor from the same review: the file must never exist with open
+    /// permissions, so it is created 0600 rather than chmodded after.
+    #[cfg(unix)]
+    #[test]
+    fn token_files_are_born_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths_in(temp.path());
+        create_named_token(&paths, "a", super::super::access::AccessLevel::Read, None).unwrap();
+        let mode = std::fs::metadata(tokens_path(&paths))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "mode {mode:o}");
     }
 
     fn paths_in(dir: &Path) -> AppPaths {
