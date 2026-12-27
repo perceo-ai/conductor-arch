@@ -19,7 +19,7 @@ struct DaemonsView: View {
                 // system's bar sat on top of the sections in landscape.
                 PageHeader(title: "Settings", detail: "This phone, and the machine in use")
                 PanelTabStrip(items: SettingsSection.allCases, title: \.rawValue, selection: $section)
-                Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
+                BarRule()
                 ScrollView {
                     VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                         sectionBody
@@ -27,8 +27,11 @@ struct DaemonsView: View {
                     .padding(.horizontal, Metrics.pageInset)
                     .padding(.vertical, ShellMetrics.gap)
                 }
+                // On this scroll view alone: its bottom margin would reach
+                // the tab strip too, and push the tabs up over the heading.
+                .archductorScreen()
             }
-            .archductorScreen()
+            .background(palette.bg)
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $pairing) { PairDaemonView() }
             .sheet(item: $pairingSuggestion) { PairDaemonView(suggestion: $0) }

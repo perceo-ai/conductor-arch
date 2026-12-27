@@ -98,6 +98,13 @@ enum Typeface {
     static var monoSmall: Font { font(Theme.TypeScale.codeSmall) }
     static var code: Font { font(Theme.TypeScale.code) }
 
+    /// How wide one character of a monospaced style is drawn.
+    static func characterWidth(_ style: TextStyleToken) -> CGFloat {
+        let font = UIFont.monospacedSystemFont(
+            ofSize: CGFloat(style.compactScaledPoints(scale: dynamicTypeScale)), weight: .regular)
+        return ("0" as NSString).size(withAttributes: [.font: font]).width
+    }
+
     /// A style at the desktop's own size. Scales `style.compactPoints`
     /// (13pt for body); ArchcarKit's tests pin this.
     static func compact(_ style: TextStyleToken) -> Font {
@@ -192,6 +199,30 @@ struct RowDivider: View {
             .fill(palette.border)
             .frame(height: Metrics.hairline)
             .padding(.leading, leading)
+    }
+}
+
+/// The line under a bar, or between two.
+///
+/// Runs under the notch and to the screen's edge on a phone on its side, as
+/// the surfaces either side of it do.
+struct BarRule: View {
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        Rectangle()
+            .fill(palette.border)
+            .frame(height: Metrics.hairline)
+            .ignoresSafeArea(edges: .horizontal)
+    }
+}
+
+/// Puts the keyboard away, whichever field has it.
+@MainActor
+enum Keyboard {
+    static func dismiss() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 }
 

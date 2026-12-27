@@ -480,7 +480,15 @@ pub fn repair_archductor_mcp(executable: &Path) -> Vec<McpRegistrationOutcome> {
             if !repaired.ok {
                 // Keep the entry, stale as it is: without it the next start
                 // would read this client as one the user never registered.
-                let _ = add_registration(client, &stale);
+                let restored = add_registration(client, &stale);
+                if !restored.ok {
+                    tracing::warn!(
+                        client = client.as_str(),
+                        detail = %restored.detail,
+                        "could not put a stale Archductor MCP registration back: this client now has no \
+                         Archductor entry, so the next start will not retry"
+                    );
+                }
             }
             repaired
         })
@@ -866,6 +874,93 @@ mod tests {
             calls(&log).last().unwrap(),
             "codex mcp add archductor -- /gone/archductor mcp serve"
         );
+    }
+
+    /// Every warning or error emitted on this thread, one line each: the
+    /// message, then its fields as ` name=value`.
+    #[derive(Clone, Default)]
+    struct Warnings(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl tracing::Subscriber for Warnings {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            *metadata.level() <= tracing::Level::WARN
+        }
+
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+        fn event(&self, event: &tracing::Event<'_>) {
+            struct Line(String, String);
+            impl tracing::field::Visit for Line {
+                fn record_debug(
+                    &mut self,
+                    field: &tracing::field::Field,
+                    value: &dyn std::fmt::Debug,
+                ) {
+                    if field.name() == "message" {
+                        self.0 = format!("{value:?}");
+                    } else {
+                        self.1 += &format!(" {}={value:?}", field.name());
+                    }
+                }
+            }
+            let mut line = Line(String::new(), String::new());
+            event.record(&mut line);
+            self.0.lock().unwrap().push(line.0 + &line.1);
+        }
+
+        fn enter(&self, _: &tracing::span::Id) {}
+
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    fn warnings(body: impl FnOnce()) -> Vec<String> {
+        let warnings = Warnings::default();
+        tracing::subscriber::with_default(warnings.clone(), body);
+        let lines = warnings.0.lock().unwrap().clone();
+        lines
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rollback_that_also_fails_is_reported() {
+        let mut env = EnvGuard::lock();
+        let home = temp_home(&mut env);
+        let log = fake_clients(&mut env, home.path());
+        write_codex_entry(
+            home.path(),
+            "command = \"/gone/refused-archductor\"\nargs = [\"mcp\", \"serve\"]",
+        );
+
+        let lines = warnings(|| {
+            repair_archductor_mcp(Path::new("/new/refused/archductor"));
+        });
+
+        // Both the repair and the rollback were tried, and both refused.
+        assert_eq!(
+            calls(&log),
+            [
+                "codex mcp remove archductor",
+                "codex mcp add archductor -- /new/refused/archductor mcp serve",
+                "codex mcp add archductor -- /gone/refused-archductor mcp serve",
+            ]
+        );
+        let reported: Vec<_> = lines
+            .iter()
+            .filter(|line| {
+                line.starts_with(
+                    "could not put a stale Archductor MCP registration back: this client now \
+                     has no Archductor entry, so the next start will not retry",
+                )
+            })
+            .collect();
+        assert_eq!(reported.len(), 1, "{lines:?}");
+        assert!(reported[0].contains(" client=\"codex\""), "{lines:?}");
     }
 
     #[test]
