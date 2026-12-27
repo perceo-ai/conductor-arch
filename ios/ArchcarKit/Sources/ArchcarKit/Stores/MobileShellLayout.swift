@@ -17,5 +17,5 @@ extension MobileShellLayout {
     /// nudge back to the sidebar — `ShellState.show(.attention)` already
     /// hides it there; split layouts never auto-reopened it and must not
     /// start now.
-    public var reopensSidebarOnDaemonSwitch: Bool { true }
+    public var reopensSidebarOnDaemonSwitch: Bool { self == .stacked }
 }
