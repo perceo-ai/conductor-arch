@@ -18,9 +18,10 @@ targets:
       properties:
         CFBundleDisplayName: Archductor
         UILaunchScreen: {}
-        # The app is the desktop's layout, a sidebar beside a pane, which
-        # needs a phone's long side. An iPad has the room either way up.
+        # Phones stack the sidebar and pane in portrait, and split them when
+        # the long side has room. An iPad has the room either way up.
         UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         UISupportedInterfaceOrientations~ipad:
