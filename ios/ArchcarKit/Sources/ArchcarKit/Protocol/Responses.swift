@@ -18,7 +18,8 @@ public enum ArchcarResponse: Sendable {
     case remoteAccess(listen: String?, token: String)
     case chatThreads(workspace: String, threads: [ChatThread])
     case chatThreadCreated(ChatThread)
-    case chatProjection(threadID: Int64, items: [ProjectionItem])
+    /// `total` counts the whole timeline's top-level rows, however few came.
+    case chatProjection(threadID: Int64, items: [ProjectionItem], total: Int)
     case queuedChatInput(QueuedChatInput)
     case queuedChatInputs(threadID: Int64, inputs: [QueuedChatInput])
     case chatPlan(threadID: Int64, planMode: Bool, planPath: String?, planMarkdown: String?)
@@ -86,6 +87,7 @@ extension ArchcarResponse: Decodable {
         case type, workspaces, repositories, message, listen, token
         case workspace, threads, items, inputs, thread, interaction, interactions, kind
         case threadID = "thread_id"
+        case totalTopLevel = "total_top_level"
         case sessionID = "session_id"
         case planMode = "plan_mode"
         case planPath = "plan_path"
@@ -137,7 +139,8 @@ extension ArchcarResponse: Decodable {
         case "chat_projection":
             self = .chatProjection(
                 threadID: try container.decode(Int64.self, forKey: .threadID),
-                items: try container.decode([ProjectionItem].self, forKey: .items))
+                items: try container.decode([ProjectionItem].self, forKey: .items),
+                total: try container.decodeIfPresent(Int.self, forKey: .totalTopLevel) ?? 0)
         case "queued_chat_input":
             self = .queuedChatInput(try container.decode(QueuedChatInput.self, forKey: .input))
         case "queued_chat_inputs":

@@ -256,6 +256,7 @@ struct HistoryPage: View {
                             Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
                         }
                     }
+                    .rowsMove(shown.map(\.id))
                     .keepsScroll("history-\(filter.rawValue)", in: shell.scroll)
                 }
                 .refreshable { await store.refresh() }

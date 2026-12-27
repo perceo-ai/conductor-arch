@@ -35,6 +35,7 @@ struct ChangesPanel: View {
                             }
                         }
                         .rowGroup()
+                        .rowsMove(store.files.map(\.id))
                         Button("Commit these changes") { committing = true }
                             .buttonStyle(AccentButtonStyle(fillsWidth: true))
                     }
@@ -354,6 +355,7 @@ struct TodosPanel: View {
             }
         }
         .archductorScreen()
+        .rowsMove(store.todos.map(\.id))
         .keepsScroll("todos", in: pane.scroll)
         .tint(palette.accent)
         .refreshable { await store.refreshTodos() }

@@ -40,6 +40,7 @@ struct ChatView: View {
             // One per chat, so each opens where it was left.
             Transcript(store: store, place: place, composerFocused: composerFocused)
                 .id(store.selectedThreadID)
+                .fadesIn(on: store.selectedThreadID)
             // Below the transcript rather than inset over it: `scrollTo` does
             // not count an inset, so the newest message would land behind the
             // composer. The dock's fade supplies the overlap.
@@ -328,7 +329,7 @@ struct ChatView: View {
                     AppIcon.send.rawValue,
                     ink: canSend ? palette.accentOn : palette.textMuted,
                     fill: canSend ? palette.accent : palette.selected)
-                    .animation(.easeOut(duration: Theme.Motion.fast), value: canSend)
+                    .animation(Motion.change, value: canSend)
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
@@ -395,6 +396,7 @@ private struct Transcript: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     let items = store.items
+                    if store.hasEarlier { EarlierMessagesButton(store: store) }
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         TimelineRow(item: item, place: place)
                             .background(TranscriptRowMarker(item: item.id, keeper: keeper))
@@ -414,7 +416,7 @@ private struct Transcript: View {
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await store.refreshAll() }
             .overlay {
-                if store.items.isEmpty {
+                if store.items.isEmpty, !store.hasEarlier {
                     if store.timelineLoaded {
                         EmptyStateView(
                             title: "No messages yet", systemImage: "bubble.left",
@@ -437,6 +439,8 @@ private struct Transcript: View {
             // Where it was left, or the end: once it is here, whether it was
             // here already or has just been read.
             .onAppear { putBack(proxy) }
+            // Older messages went in above: what was being read stays put.
+            .onChange(of: store.items.first?.id) { old, _ in if old != nil { putBack(proxy) } }
             .onChange(of: store.timelineLoaded) { _, loaded in if loaded { putBack(proxy) } }
             .onGeometryChange(for: CGFloat.self, of: \.size.width) { _ in putBack(proxy) }
             .onChange(of: composerFocused) { _, focused in keepTail = focused && place.atTail }
@@ -451,7 +455,7 @@ private struct Transcript: View {
 
     private func follow(_ proxy: ScrollViewProxy, animated: Bool) {
         keeper.follow {
-            withAnimation(animated ? .easeOut(duration: 0.2) : nil) {
+            withAnimation(animated ? Motion.travel : nil) {
                 proxy.scrollTo(store.items.last?.id, anchor: .bottom)
             }
         }
@@ -460,7 +464,10 @@ private struct Transcript: View {
     private func putBack(_ proxy: ScrollViewProxy) {
         guard !store.items.isEmpty else { return }
         keeper.putBack(items: store.items) { item in
-            proxy.scrollTo(item ?? store.items.last?.id, anchor: item == nil ? .bottom : .top)
+            // At once: it opens where it was left, rather than going there.
+            withTransaction(\.disablesAnimations, true) {
+                proxy.scrollTo(item ?? store.items.last?.id, anchor: item == nil ? .bottom : .top)
+            }
         }
     }
 
@@ -473,6 +480,33 @@ private struct Transcript: View {
         case (.userMessage, _): 22
         default: 14
         }
+    }
+}
+
+/// The way to what came before the newest messages, in the desktop's words.
+private struct EarlierMessagesButton: View {
+    @Environment(\.palette) private var palette
+    let store: ChatStore
+    @State private var loading = false
+
+    var body: some View {
+        Button {
+            loading = true
+            Task {
+                await store.showEarlier()
+                loading = false
+            }
+        } label: {
+            HStack(spacing: ShellMetrics.gap) {
+                if loading { ProgressView().controlSize(.mini).tint(palette.textMuted) }
+                Text("Show earlier messages")
+            }
+        }
+        .buttonStyle(QuietButtonStyle())
+        .disabled(loading)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 14)
+        .accessibilityIdentifier("chat-show-earlier")
     }
 }
 
@@ -537,7 +571,7 @@ struct ActivityRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Button {
-                withAnimation(.easeOut(duration: 0.18)) {
+                withAnimation(Motion.travel) {
                     if expanded { place.expanded.remove(item.id) } else { place.expanded.insert(item.id) }
                 }
             } label: {

@@ -61,11 +61,11 @@ final class StatePersistenceUITests: XCTestCase {
     }
 
     /// The first `prefix` text well inside the screen, and where it is.
-    private func landmark(_ prefix: String) -> (label: String, y: CGFloat)? {
+    private func landmark(_ prefix: String, below top: CGFloat = 260) -> (label: String, y: CGFloat)? {
         let texts = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", prefix))
         for text in texts.allElementsBoundByIndex where text.exists {
             let frame = text.frame
-            if frame.minY > 260, frame.maxY < 640 { return (text.label, frame.minY) }
+            if frame.minY > top, frame.maxY < 640 { return (text.label, frame.minY) }
         }
         return nil
     }
@@ -202,6 +202,29 @@ final class StatePersistenceUITests: XCTestCase {
         assertStillThere(mark)
         XCTAssertEqual(app.textFields["chat-composer"].value as? String, "half a thought")
         attach("chat-relaunched")
+    }
+
+    /// A chat opens with its newest messages. Asking for the ones before them
+    /// moves nothing, and they are still there after the app was closed.
+    func testEarlierMessagesArriveAboveWhatIsBeingRead() throws {
+        try pairAndOpenWorkspace()
+        app.openChat(titled: "Claude Code Chat 1")
+        let earlier = app.buttons["chat-show-earlier"]
+        for _ in 0..<40 where !(earlier.exists && earlier.isHittable) { app.swipeDown(velocity: .fast) }
+        XCTAssertTrue(earlier.isHittable, "no way to the earlier messages")
+        Thread.sleep(forTimeInterval: 1.5)
+        attach("earlier-before")
+        let mark = try XCTUnwrap(landmark(Self.chatLine, below: 190))
+        earlier.tap()
+        XCTAssertTrue(earlier.waitForNonExistence(timeout: 10), "nothing was added above")
+        assertStillThere(mark)
+        attach("earlier-after")
+        for _ in 0..<3 { app.swipeDown(velocity: .fast) }
+        Thread.sleep(forTimeInterval: 1.5)
+        let further = try XCTUnwrap(landmark(Self.chatLine))
+        XCTAssertNotEqual(further.label, mark.label)
+        relaunch()
+        assertStillThere(further, within: 3)
     }
 
     func testKillingTheAppKeepsTheOpenDiff() throws {

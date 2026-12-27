@@ -100,6 +100,7 @@ private struct SidebarList: View {
                     SidebarWorkspaces(store: store, addingRepository: $addingRepository, creatingIn: $creatingIn)
                 }
             }
+            .rowsMove(model.workspaces?.workspaces.map(\.id) ?? [])
             .keepsScroll("sidebar", in: shell.scroll)
         }
         .refreshable {
@@ -190,7 +191,7 @@ private struct SidebarArchductors: View {
             SidebarHeading(
                 title: "Archductors", count: store.archductors.count,
                 folded: shell.archductorsFolded,
-                toggleFold: { shell.archductorsFolded.toggle() }
+                toggleFold: { withAnimation(Motion.travel) { shell.archductorsFolded.toggle() } }
             ) {
                 SidebarIconButton(icon: .add, label: "New Archductor") { creating = true }
                     .accessibilityIdentifier("new-archductor")
@@ -377,7 +378,7 @@ struct SidebarToggle: View {
         SidebarIconButton(
             icon: .sidebar, label: shell.sidebarShown ? "Hide sidebar" : "Show sidebar"
         ) {
-            withAnimation(.easeOut(duration: Theme.Motion.base)) { shell.sidebarShown.toggle() }
+            shell.toggleSidebar()
         }
         .frame(height: SidebarMetrics.row)
     }

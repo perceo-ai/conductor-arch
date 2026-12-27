@@ -34,6 +34,19 @@ public final class ChatStore {
     /// Whether `items` is this chat's transcript, current or from last time:
     /// what tells an empty chat from one not read yet.
     public private(set) var timelineLoaded = false
+    /// Whether the chat has rows older than the first of `items`.
+    public var hasEarlier: Bool { earlierRows > 0 }
+    /// How many top-level rows, shown or not, come before `items`, and how
+    /// many the whole chat has. New ones go at the end, so only the second
+    /// grows.
+    private var earlierRows = 0
+    @ObservationIgnored private var totalRows = 0
+    /// How many of a chat's newest rows are asked for: a few screens. The
+    /// whole of a long chat is most of a second on a phone's link, and was
+    /// asked for again with every message.
+    static let window = 100
+    /// How many more "Show earlier messages" brings.
+    static let windowStep = 200
     public private(set) var queued: [QueuedChatInput] = []
     public private(set) var pendingInteractions: [ProviderInteraction] = []
     public private(set) var planMode = false
@@ -87,12 +100,16 @@ public final class ChatStore {
     /// that at once. The chats looked at last only: transcripts are large.
     private struct Kept {
         let items: [ProjectionItem]
+        let earlierRows: Int
+        let totalRows: Int
         let queued: [QueuedChatInput]
         let pendingInteractions: [ProviderInteraction]
         let planMode: Bool
         let planMarkdown: String?
     }
     static let keptChats = 8
+    @ObservationIgnored private var timelineRefresh: Task<Void, Never>?
+    @ObservationIgnored private var timelineOvertaken = false
     @ObservationIgnored private var kept = Recents<Int64, Kept>(limit: ChatStore.keptChats)
 
     public init(session: DaemonSession, workspace: String, workspaceID: Int64? = nil) {
@@ -133,12 +150,23 @@ public final class ChatStore {
                 await show(threadID: first)
             }
         }
-        await refreshThreads()
-        // The chat shown meanwhile may have been closed since; one asked for
-        // by name is opened either way.
+        // The chat on show is read without waiting for the list.
+        let early = selectedThreadID
+        async let reading: Void = select(early)
+        await clearStale(afterRefetchSucceeded: await fetchThreads(), clearing: .threads)
+        // It may have been closed since; one asked for by name is opened
+        // either way.
         let shown = selectedThreadID.flatMap { $0 == opening ? $0 : openChat($0) }
-        guard let chat = shown ?? opening ?? openChat(last) ?? threads.first?.id else { return }
-        await select(threadID: chat)
+        if let chat = shown ?? opening ?? openChat(last) ?? threads.first?.id, chat != early {
+            await select(threadID: chat)
+        }
+        await reading
+        // The tabs matter less than the chat on show.
+        await seedTabMarks()
+    }
+
+    private func select(_ thread: Int64?) async {
+        if let thread { await select(threadID: thread) }
     }
 
     private func openChat(_ thread: Int64?) -> Int64? {
@@ -292,14 +320,9 @@ public final class ChatStore {
         let revision = staleRevision
         // Each runs regardless of the others, so no `&&` short-circuit.
         let gotThreads = await fetchThreads()
-        let gotStatus = await fetchStatus()
-        let gotPlan = await fetchPlan()
-        let gotQueue = await fetchQueue()
-        let gotInteractions = await fetchInteractions()
-        let gotTimeline = await fetchTimeline()
+        let gotPanels = await fetchPanels()
         await clearStale(
-            afterRefetchSucceeded: gotThreads && gotStatus && gotPlan && gotQueue && gotInteractions && gotTimeline,
-            clearing: .all, unchangedSince: revision)
+            afterRefetchSucceeded: gotThreads && gotPanels, clearing: .all, unchangedSince: revision)
         await seedTabMarks(rereading: true)
     }
 
@@ -311,13 +334,15 @@ public final class ChatStore {
         if let leaving = selectedThreadID, timelineLoaded {
             kept.set(
                 Kept(
-                    items: items, queued: queued, pendingInteractions: pendingInteractions,
+                    items: items, earlierRows: earlierRows, totalRows: totalRows, queued: queued, pendingInteractions: pendingInteractions,
                     planMode: planMode, planMarkdown: planMarkdown),
                 for: leaving)
         }
         selectedThreadID = threadID
         let known = kept[threadID]
         items = known?.items ?? []
+        earlierRows = known?.earlierRows ?? 0
+        totalRows = known?.totalRows ?? 0
         timelineLoaded = known != nil
         queued = known?.queued ?? []
         pendingInteractions = known?.pendingInteractions ?? []
@@ -326,22 +351,53 @@ public final class ChatStore {
         // otherwise show here, and the Plan toggle would send its inverse.
         planMode = known?.planMode ?? false
         planMarkdown = known?.planMarkdown
-        guard known == nil,
-              case .chatProjection(_, let items)? = await session.cached(.projection(thread: threadID)),
-              selectedThreadID == threadID, !timelineLoaded
-        else { return }
-        adopt(items)
+        guard known == nil else { return }
+        let earlier = await session.cached(.earlierProjection(thread: threadID))
+        let newest = await session.cached(.projection(thread: threadID))
+        guard selectedThreadID == threadID, !timelineLoaded else { return }
+        for case .chatProjection(_, let items, let total)? in [earlier, newest] { adopt(items, of: total) }
     }
 
-    private func adopt(_ projection: [ProjectionItem]) {
-        // The same allowlist the desktop applies: only known text and activity
-        // classes render, and assistant prose only once it is finalized.
-        let next = projection
-            .filter(ChatFormat.isDisplayable)
-            .sorted { $0.sequence < $1.sequence }
+    /// Puts the chat's newest rows on show, after the older ones that are
+    /// there already.
+    private func adopt(_ projection: [ProjectionItem], of total: Int) {
+        let next = Self.shownRows(of: projection)
+        var older = items[..<0]
+        if let first = next.first, let join = items.firstIndex(where: { $0.id == first.id }) { older = items[..<join] }
+        if older.isEmpty { earlierRows = Self.rows(before: projection, of: total) }
+        totalRows = total
         // An unchanged transcript is not redrawn.
-        if next != items { items = next }
+        if older + next != items[...] { items = older + next }
         timelineLoaded = true
+    }
+
+    /// Adds the rows before the first one shown.
+    public func showEarlier() async {
+        guard let threadID = selectedThreadID, hasEarlier else { return }
+        let limit = totalRows - earlierRows + Self.windowStep
+        guard case .chatProjection(_, let projection, let total)? = await request(
+            GetChatProjectionRequest(threadID: threadID, limit: limit), keep: .earlierProjection(thread: threadID)),
+            selectedThreadID == threadID
+        else { return }
+        let read = Self.shownRows(of: projection)
+        // Only what comes before: the rows on show may be newer than these.
+        if let first = items.first {
+            guard let join = read.firstIndex(where: { $0.id == first.id }) else { return }
+            items = read[..<join] + items
+        } else {
+            items = read
+        }
+        earlierRows = Self.rows(before: projection, of: total)
+    }
+
+    /// The same allowlist the desktop applies: only known text and activity
+    /// classes render, and assistant prose only once it is finalized.
+    private static func shownRows(of projection: [ProjectionItem]) -> [ProjectionItem] {
+        projection.filter(ChatFormat.isDisplayable).sorted { $0.sequence < $1.sequence }
+    }
+
+    private static func rows(before projection: [ProjectionItem], of total: Int) -> Int {
+        max(0, total - projection.count { $0.parentID == nil })
     }
 
     public func select(threadID: Int64) async {
@@ -353,24 +409,41 @@ public final class ChatStore {
         let known = await session.cachedSessionID(forThread: threadID)
         guard selectedThreadID == threadID else { return }
         sessionID = known
-        // The transcript first, so a slow plan or status cannot hold it back.
-        await refreshTimeline()
         // Plan and status too, even with no session or plan traffic: a failed
         // request marks every panel, and these need a way back besides a
-        // reconnect. Each stops once another chat is on show: that chat's own
-        // `select` reads its panels.
-        guard selectedThreadID == threadID else { return }
-        await refreshStatus()
-        guard selectedThreadID == threadID else { return }
-        await refreshPlan()
-        guard selectedThreadID == threadID else { return }
-        await refreshQueue()
-        guard selectedThreadID == threadID else { return }
-        await refreshInteractions()
+        // reconnect. Together, so none waits for another's round trip.
+        async let timeline: Void = refreshTimeline()
+        async let status: Void = refreshStatus()
+        async let plan: Void = refreshPlan()
+        async let queue: Void = refreshQueue()
+        async let interactions: Void = refreshInteractions()
+        _ = await (timeline, status, plan, queue, interactions)
     }
 
     public func refreshTimeline() async {
         await clearStale(afterRefetchSucceeded: await fetchTimeline(), clearing: .timeline)
+    }
+
+    /// How long a burst of messages is left to settle before the next refetch.
+    static let timelineQuietWindow = Duration.milliseconds(120)
+
+    /// Asks for the transcript without waiting for it: at once when nothing
+    /// is out, and once more after a reply that something overtook. A reply
+    /// streams in as many events, and a refetch for each fell further behind
+    /// with every one.
+    private func refreshTimelineSoon() {
+        guard timelineRefresh == nil else {
+            timelineOvertaken = true
+            return
+        }
+        timelineRefresh = Task { [weak self] in
+            repeat {
+                self?.timelineOvertaken = false
+                await self?.refreshTimeline()
+                try? await Task.sleep(for: Self.timelineQuietWindow)
+            } while self?.timelineOvertaken == true
+            self?.timelineRefresh = nil
+        }
     }
 
     public func refreshQueue() async {
@@ -409,13 +482,24 @@ public final class ChatStore {
     // status. A reply for the chat left brought nothing up to date, so it
     // reports false and clears no mark.
 
+    /// Every panel of the chat on show, together. Each runs regardless of the
+    /// others.
+    private func fetchPanels() async -> Bool {
+        async let status = fetchStatus()
+        async let plan = fetchPlan()
+        async let queue = fetchQueue()
+        async let interactions = fetchInteractions()
+        async let timeline = fetchTimeline()
+        return await [status, plan, queue, interactions, timeline].allSatisfy { $0 }
+    }
+
     private func fetchTimeline() async -> Bool {
         guard let threadID = selectedThreadID else { return true }
-        guard case .chatProjection(_, let items)? = await request(
-            GetChatProjectionRequest(threadID: threadID), keep: .projection(thread: threadID))
+        guard case .chatProjection(_, let items, let total)? = await request(
+            GetChatProjectionRequest(threadID: threadID, limit: Self.window), keep: .projection(thread: threadID))
         else { return false }
         guard selectedThreadID == threadID else { return false }
-        adopt(items)
+        adopt(items, of: total)
         return true
     }
 
@@ -723,7 +807,7 @@ public final class ChatStore {
                 guard let kind = Self.refreshKind(for: event, thread: selectedThreadID) else { continue }
                 switch kind {
                 case .threads: await refreshThreads()
-                case .timeline: await refreshTimeline()
+                case .timeline: refreshTimelineSoon()
                 case .queue: await refreshQueue()
                 case .plan: await refreshPlan()
                 case .interactions: await refreshInteractions()
@@ -770,14 +854,9 @@ public final class ChatStore {
             // and Effort pointed at a session that is gone.
             await reconcileSession(current)
         }
-        let gotStatus = await fetchStatus()
-        let gotPlan = await fetchPlan()
-        let gotQueue = await fetchQueue()
-        let gotInteractions = await fetchInteractions()
-        let gotTimeline = await fetchTimeline()
+        let gotPanels = await fetchPanels()
         await clearStale(
-            afterRefetchSucceeded: gotThreads && gotStatus && gotPlan && gotQueue && gotInteractions && gotTimeline,
-            clearing: .all, unchangedSince: revision)
+            afterRefetchSucceeded: gotThreads && gotPanels, clearing: .all, unchangedSince: revision)
     }
 
     /// Forgets `sessionID` if the daemon says it is no longer running.
