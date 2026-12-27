@@ -616,6 +616,24 @@ including per MCP tool call: a `read` bearer can list and watch, but
 cleartext HTTP: keep it on loopback or put TLS in front (the self-hosting
 guide's proxy does this) before leaving the machine.
 
+MCP clients that authenticate with OAuth instead of a pasted bearer (a
+claude.ai custom connector, say) are served by the same address: the daemon
+answers the OAuth discovery documents, registers the client dynamically,
+and sends you to an authorize page where you paste one of your existing
+tokens and choose the level to grant. The page names the host the code
+will be sent to. The client then receives a **new named token at the chosen
+level — default `read`, never above the pasted token's own** — it shows up
+in `archductor token list` as `oauth:<client>:<suffix>`, expires in 30 days
+or when the pasted token does, whichever is sooner (refreshing rotates both
+the access and refresh tokens), and `archductor token revoke` cuts that
+client off alone. The grant lives and dies with the token that approved
+it: revoke or let the pasted token expire and every client it authorized
+stops refreshing; rotating the shared token likewise cuts off every client
+it approved. An OAuth-minted token cannot itself approve another client.
+`archductor token clients` lists registered OAuth clients and
+`archductor token remove-client <id>` removes one, with its grants and
+minted tokens.
+
 ## Protocol details
 
 `docs/api.md` documents the transports, the envelope format, the workflow

@@ -83,6 +83,7 @@ private struct SidebarSheets: ViewModifier {
 /// repository with its workspaces.
 private struct SidebarList: View {
     @Environment(AppModel.self) private var model
+    @Environment(ShellState.self) private var shell
     @Binding var searching: Bool
     @Binding var addingRepository: Bool
     @Binding var creatingIn: RepositorySummary?
@@ -99,6 +100,7 @@ private struct SidebarList: View {
                     SidebarWorkspaces(store: store, addingRepository: $addingRepository, creatingIn: $creatingIn)
                 }
             }
+            .keepsScroll("sidebar", in: shell.scroll)
         }
         .refreshable {
             async let inventory: Void? = model.workspaces?.refresh()
@@ -164,10 +166,11 @@ private struct SidebarPageButton: View {
 }
 
 private struct SidebarStaleNote: View {
+    @Environment(\.settling) private var settling
     let store: WorkspacesStore
 
     var body: some View {
-        if store.isStale {
+        if store.isStale, !settling {
             StaleBanner(isDisconnected: store.isDisconnected, cause: store.lastError)
                 .padding(.top, ShellMetrics.gap)
         }

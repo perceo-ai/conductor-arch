@@ -1347,6 +1347,10 @@ enum TokenCommand {
     List,
     /// Revoke one token by name or id. Applies from the next connection.
     Revoke { name_or_id: String },
+    /// List OAuth clients registered against this daemon.
+    Clients,
+    /// Remove an OAuth client by id, ending its grants and minted tokens.
+    RemoveClient { client_id: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1778,8 +1782,6 @@ fn run_cli() -> Result<()> {
         // needs the same raised open-file limit as the `archcar` binary.
         archductor_core::fd_limit::raise_for_daemon();
         let paths = AppPaths::from_env();
-        // Held until `serve` returns: dropping it flushes the log.
-        let _log_guard = init_archcar_logger(&paths)?;
         reconcile_managed_sessions_on_startup(&paths)?;
         let server = ArchcarServer::bind(paths)?;
         archductor_core::mcp::spawn_archductor_mcp_repair();
@@ -3884,6 +3886,36 @@ fn run_cli() -> Result<()> {
                         other => anyhow::bail!("unexpected archcar response: {other:?}"),
                     }
                 }
+                TokenCommand::Clients => {
+                    let client = ArchcarClient::from_paths(&paths);
+                    match client.send(ArchcarRequest::ListOauthClients)? {
+                        ArchcarResponse::OauthClients { clients } => {
+                            if clients.is_empty() {
+                                println!("No OAuth clients registered.");
+                            }
+                            for client in clients {
+                                println!(
+                                    "{}  grant={}  id={}",
+                                    client.client_name,
+                                    if client.has_grant { "yes" } else { "no" },
+                                    client.client_id
+                                );
+                            }
+                        }
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                    }
+                }
+                TokenCommand::RemoveClient { client_id } => {
+                    let client = ArchcarClient::from_paths(&paths);
+                    match client.send(ArchcarRequest::RemoveOauthClient { client_id })? {
+                        ArchcarResponse::OauthClientRemoved { client_name } => {
+                            println!("Removed `{client_name}`, its grants and minted tokens.");
+                        }
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                    }
+                }
             }
         }
         Command::Service { command } => match command {
@@ -4288,42 +4320,6 @@ fn archive_workspace_command(
         workspace.name
     );
     Ok(())
-}
-
-/// The `archcar` binary's logger, for the daemon this CLI serves: the same
-/// size-capped `archcar.log`, format and filter, so what the daemon reports
-/// (a stale MCP registration it could not repair, say) lands in the one log
-/// a user already knows to check, whichever binary runs it.
-fn init_archcar_logger(paths: &AppPaths) -> Result<tracing_appender::non_blocking::WorkerGuard> {
-    use archductor_core::log_rotation::{self, RotatingLogFile};
-    use tracing_subscriber::filter::LevelFilter;
-    use tracing_subscriber::layer::SubscriberExt;
-    use tracing_subscriber::util::SubscriberInitExt;
-    use tracing_subscriber::{EnvFilter, Layer};
-
-    fs::create_dir_all(&paths.logs_dir)
-        .with_context(|| format!("create archcar logs dir {}", paths.logs_dir.display()))?;
-    let log_path = paths.logs_dir.join("archcar.log");
-    let max_bytes = std::env::var("ARCHDUCTOR_LOG_MAX_BYTES")
-        .ok()
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .filter(|bytes| *bytes > 0)
-        .unwrap_or(log_rotation::DEFAULT_MAX_BYTES);
-    let log_file = RotatingLogFile::open(&log_path, max_bytes, log_rotation::DEFAULT_KEEP)
-        .with_context(|| format!("open archcar log {}", log_path.display()))?;
-    let (writer, guard) = tracing_appender::non_blocking(log_file);
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-        EnvFilter::builder()
-            .with_default_directive(LevelFilter::INFO.into())
-            .from_env_lossy()
-    });
-    let layer = tracing_subscriber::fmt::layer()
-        .with_writer(writer)
-        .with_ansi(false)
-        .with_filter(filter);
-    tracing_subscriber::registry().with(layer).try_init()?;
-    tracing::info!(log_path = %log_path.display(), "archcar logger initialized");
-    Ok(guard)
 }
 
 fn should_run_archcar_server_mode<I, S>(args: I) -> bool
@@ -5645,6 +5641,19 @@ fn print_archcar_response(response: ArchcarResponse) {
         }
         ArchcarResponse::AccessTokenRevoked { name } => {
             println!("revoked {name}");
+        }
+        ArchcarResponse::OauthClients { clients } => {
+            for client in clients {
+                println!(
+                    "{} grant={} id={}",
+                    client.client_name,
+                    if client.has_grant { "yes" } else { "no" },
+                    client.client_id
+                );
+            }
+        }
+        ArchcarResponse::OauthClientRemoved { client_name } => {
+            println!("removed {client_name}");
         }
         ArchcarResponse::TailscalePeers { peers } => {
             for peer in peers {

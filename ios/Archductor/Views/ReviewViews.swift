@@ -4,7 +4,9 @@ import SwiftUI
 /// Changed files, with a scope picker matching the desktop's.
 struct ChangesPanel: View {
     @Environment(\.palette) private var palette
+    @Environment(\.settling) private var settling
     let store: ReviewStore
+    let scroll: ScrollMemory
     @State private var committing = false
 
     var body: some View {
@@ -19,13 +21,11 @@ struct ChangesPanel: View {
 
             ScrollView {
                 VStack(spacing: 14) {
-                    if store.changesStale { StaleBanner(isDisconnected: store.isDisconnected, cause: store.changesError) }
+                    if store.changesStale, !settling { StaleBanner(isDisconnected: store.isDisconnected, cause: store.changesError) }
                     if !store.files.isEmpty {
                         LazyVStack(spacing: 0) {
                             ForEach(store.files) { file in
-                                NavigationLink {
-                                    DiffView(store: store, path: file.path)
-                                } label: {
+                                NavigationLink(value: PanelRoute.diff(path: file.path)) {
                                     ChangedFileRow(file: file)
                                 }
                                 .buttonStyle(RowButtonStyle())
@@ -41,11 +41,16 @@ struct ChangesPanel: View {
                 }
                 .padding(.horizontal, Metrics.pageInset)
                 .padding(.bottom, 14)
+                .keepsScroll("changes-\(store.scope)", in: scroll)
             }
             .archductorScreen()
             .refreshable { await store.refreshChanges() }
             .overlay {
-                if let failure = store.changesError {
+                if !store.files.isEmpty {
+                    // The banner says it could not be refreshed; the list as
+                    // last read is still worth more than an error page.
+                    EmptyView()
+                } else if let failure = store.changesError {
                     // Never claim a clean tree on a failed fetch — that is a
                     // statement about someone's work, and it would be wrong.
                     EmptyStateView(
@@ -55,7 +60,9 @@ struct ChangesPanel: View {
                         action: (label: "Try again", run: {
                             Task { await store.refreshChanges() }
                         }))
-                } else if store.files.isEmpty {
+                } else if !store.changesLoaded {
+                    PatientSpinner()
+                } else {
                     EmptyStateView(
                         title: "No changes", systemImage: "checkmark.circle",
                         detail: store.scope == .uncommitted
@@ -118,23 +125,16 @@ struct DiffView: View {
     @Environment(\.palette) private var palette
     let store: ReviewStore
     let path: String
-
-    @State private var lines: [DiffLine] = []
-    @State private var columns = 0
-    @State private var truncated = false
-    @State private var loading = true
+    let scroll: ScrollMemory
+    @State private var failed = false
 
     var body: some View {
         Group {
-            if loading {
-                ProgressView()
-            } else if lines.isEmpty {
-                EmptyStateView(title: "No diff", systemImage: "doc", detail: "Nothing to show for this file.")
-            } else {
+            if let diff = store.diff(of: path), !diff.lines.isEmpty {
                 CodeScroll(
-                    columns: columns, characterWidth: Typeface.characterWidth(Theme.TypeScale.code)
+                    columns: diff.columns, characterWidth: Typeface.characterWidth(Theme.TypeScale.code)
                 ) { width in
-                    ForEach(lines) { line in
+                    ForEach(diff.lines) { line in
                         Text(line.text.isEmpty ? " " : line.text)
                             .font(Typeface.code)
                             .foregroundStyle(colour(for: line.kind))
@@ -143,26 +143,30 @@ struct DiffView: View {
                             .frame(width: width, alignment: .leading)
                             .background(background(for: line.kind))
                     }
-                    if truncated {
+                    if diff.truncated {
                         Text("… diff truncated at \(DiffParser.lineLimit) lines")
                             .font(Typeface.micro)
                             .foregroundStyle(palette.textMuted)
                             .padding(CodeScroll<EmptyView>.inset)
                     }
                 }
+                .keepsScroll("diff-\(store.scope)-\(path)", in: scroll)
                 .background(palette.codeSurface)
+            } else if store.diff(of: path) != nil || failed {
+                EmptyStateView(
+                    title: failed ? "Could not read the diff" : "No diff", systemImage: "doc",
+                    detail: failed
+                        ? store.lastError ?? "The daemon did not answer." : "Nothing to show for this file.")
+            } else {
+                PatientSpinner()
             }
         }
         .background(palette.bg)
         .navigationTitle(path.split(separator: "/").last.map(String.init) ?? path)
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            let text = await store.diff(for: path) ?? ""
-            let parsed = DiffParser.parse(text)
-            lines = parsed.lines
-            columns = CodeColumns.widest(in: parsed.lines.lazy.map(\.text))
-            truncated = parsed.truncated
-            loading = false
+            // Not when leaving before it arrived, which cancels the read.
+            failed = await !store.loadDiff(of: path) && !Task.isCancelled
         }
     }
 
@@ -188,12 +192,14 @@ struct DiffView: View {
 /// Checks, CI runs, and the pull request.
 struct ChecksPanel: View {
     @Environment(\.palette) private var palette
+    @Environment(\.settling) private var settling
     let store: ReviewStore
+    let scroll: ScrollMemory
     @State private var creatingPR = false
 
     var body: some View {
         ThemedList {
-            if store.checksStale {
+            if store.checksStale, !settling {
                 Section { StaleBanner(isDisconnected: store.isDisconnected, cause: store.checksError) }
             }
             if let checks = store.checks {
@@ -270,6 +276,7 @@ struct ChecksPanel: View {
             }
         }
         .archductorScreen()
+        .keepsScroll("checks", in: scroll)
         .tint(palette.accent)
         .refreshable { await store.refreshChecks() }
         .sheet(isPresented: $creatingPR) { CreatePullRequestSheet(store: store) }
@@ -313,12 +320,13 @@ struct WorkflowRunRow: View {
 
 struct TodosPanel: View {
     @Environment(\.palette) private var palette
+    @Environment(\.settling) private var settling
     let store: ReviewStore
-    @State private var draft = ""
+    @Bindable var pane: WorkspacePaneState
 
     var body: some View {
         ThemedList {
-            if store.todosStale { StaleBanner(isDisconnected: store.isDisconnected, cause: store.todosError) }
+            if store.todosStale, !settling { StaleBanner(isDisconnected: store.isDisconnected, cause: store.todosError) }
             ForEach(store.todos) { todo in
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: todo.isOpen ? "circle" : "checkmark.circle.fill")
@@ -335,21 +343,22 @@ struct TodosPanel: View {
             }
             Section {
                 HStack {
-                    TextField("Add a todo", text: $draft)
+                    TextField("Add a todo", text: $pane.todoDraft)
                     Button("Add") {
-                        let text = draft
-                        draft = ""
+                        let text = pane.todoDraft
+                        pane.todoDraft = ""
                         Task { await store.addTodo(text) }
                     }
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(pane.todoDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
         .archductorScreen()
+        .keepsScroll("todos", in: pane.scroll)
         .tint(palette.accent)
         .refreshable { await store.refreshTodos() }
         .overlay {
-            if store.todos.isEmpty {
+            if store.todosLoaded, store.todos.isEmpty {
                 // Clear: the "Add a todo" field is behind it.
                 EmptyStateView(
                     title: "No todos", systemImage: "checklist",

@@ -47,12 +47,19 @@ public final class ArchductorsStore {
         return false
     }
 
+    /// Shows the list kept from last time until a current one arrives.
+    public func prime() async {
+        guard case .archductors(let kept)? = await session.cached(.archductors), !hasLoaded else { return }
+        archductors = kept
+        hasLoaded = true
+    }
+
     public func refresh() async {
         refreshCount += 1
         generation += 1
         let mine = generation
         do {
-            let response = try await session.request(ListArchductorsRequest())
+            let response = try await session.request(ListArchductorsRequest(), keep: .archductors)
             guard mine == generation else { return }
             guard case .archductors(let list) = response else {
                 ArchcarLog.store.error(

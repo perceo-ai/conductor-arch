@@ -31,6 +31,9 @@ public final class ChatStore {
     public private(set) var threadList: ThreadListState = .loading
     public private(set) var selectedThreadID: Int64?
     public private(set) var items: [ProjectionItem] = []
+    /// Whether `items` is this chat's transcript, current or from last time:
+    /// what tells an empty chat from one not read yet.
+    public private(set) var timelineLoaded = false
     public private(set) var queued: [QueuedChatInput] = []
     public private(set) var pendingInteractions: [ProviderInteraction] = []
     public private(set) var planMode = false
@@ -76,9 +79,26 @@ public final class ChatStore {
     /// already knew when the chat was opened.
     private var sessionID: Int64?
 
-    public init(session: DaemonSession, workspace: String) {
+    /// The workspace's id, under which its chats are kept for next time. Nil
+    /// for an Archductor's chat, which is in no workspace.
+    private let workspaceID: Int64?
+
+    /// What a chat that is not on show was showing, so going back to it shows
+    /// that at once. The chats looked at last only: transcripts are large.
+    private struct Kept {
+        let items: [ProjectionItem]
+        let queued: [QueuedChatInput]
+        let pendingInteractions: [ProviderInteraction]
+        let planMode: Bool
+        let planMarkdown: String?
+    }
+    static let keptChats = 8
+    @ObservationIgnored private var kept = Recents<Int64, Kept>(limit: ChatStore.keptChats)
+
+    public init(session: DaemonSession, workspace: String, workspaceID: Int64? = nil) {
         self.session = session
         self.workspace = workspace
+        self.workspaceID = workspaceID
     }
 
     public var selectedThread: ChatThread? {
@@ -99,13 +119,48 @@ public final class ChatStore {
         await seedTabMarks()
     }
 
-    /// Reads the chats and, if none is on show yet, opens `opening` or else
-    /// the newest. What a pane does first, and what its Try again does after
-    /// that first read failed.
-    public func loadThreads(opening: Int64? = nil) async {
+    /// Reads the chats and, if none is on show yet, opens `opening`, else the
+    /// one last on show, else the newest. What a pane does first, and what its
+    /// Try again does after that first read failed.
+    ///
+    /// What was kept from last time shows while the read is out.
+    public func loadThreads(opening: Int64? = nil, last: Int64? = nil) async {
+        if threads.isEmpty, let workspaceID,
+           case .chatThreads(_, let kept)? = await session.cached(.chatThreads(workspace: workspaceID)),
+           threads.isEmpty {
+            adopt(kept)
+            if selectedThreadID == nil, let first = opening ?? openChat(last) ?? threads.first?.id {
+                await show(threadID: first)
+            }
+        }
         await refreshThreads()
-        guard selectedThreadID == nil, let first = opening ?? threads.first?.id else { return }
-        await select(threadID: first)
+        // The chat shown meanwhile may have been closed since; one asked for
+        // by name is opened either way.
+        let shown = selectedThreadID.flatMap { $0 == opening ? $0 : openChat($0) }
+        guard let chat = shown ?? opening ?? openChat(last) ?? threads.first?.id else { return }
+        await select(threadID: chat)
+    }
+
+    private func openChat(_ thread: Int64?) -> Int64? {
+        threads.contains { $0.id == thread } ? thread : nil
+    }
+
+    /// Brings one chat to the front, whatever is on show: one just created may
+    /// not be in the list yet.
+    public func open(threadID: Int64) async {
+        guard selectedThreadID != nil else { return await loadThreads(opening: threadID) }
+        await select(threadID: threadID)
+        await refreshThreads()
+    }
+
+    /// Brings a store that has been off screen up to date, or loads it if it
+    /// never was. Nothing on show goes away meanwhile.
+    public func resume(last: Int64? = nil) async {
+        if selectedThreadID == nil || threadList == .loading {
+            await loadThreads(last: last)
+        } else {
+            await refreshAll()
+        }
     }
 
     // --- Tab marks ---------------------------------------------------------
@@ -208,20 +263,25 @@ public final class ChatStore {
     }
 
     private func fetchThreads() async -> Bool {
-        let response = await request(ListChatThreadsRequest(workspace: workspace))
+        let response = await request(
+            ListChatThreadsRequest(workspace: workspace), keep: workspaceID.map { .chatThreads(workspace: $0) })
         guard case .chatThreads(_, let threads)? = response else {
             threadList = .failed(
                 response.map { _ in UserFacingMessage.unexpectedResponse }
                     ?? composerError ?? "The chats could not be read.")
             return false
         }
+        adopt(threads)
+        return true
+    }
+
+    private func adopt(_ threads: [ChatThread]) {
         threadList = .loaded
         // Open chats first, newest first: an archived chat is history, and on a
         // phone the list is short enough that burying it is the whole design.
         self.threads = threads
             .filter { !$0.isArchived }
             .sorted { $0.updatedAt > $1.updatedAt }
-        return true
     }
 
     /// Refetches every panel on screen and clears the stale mark only if all
@@ -243,17 +303,50 @@ public final class ChatStore {
         await seedTabMarks(rereading: true)
     }
 
-    public func select(threadID: Int64) async {
-        selectedThreadID = threadID
+    /// Puts a chat on show with whatever is known of it: what it showed when
+    /// it was left, else the transcript kept from an earlier launch.
+    private func show(threadID: Int64) async {
         tabMarks.show(thread: threadID)
-        items = []
-        queued = []
-        pendingInteractions = []
+        guard threadID != selectedThreadID else { return }
+        if let leaving = selectedThreadID, timelineLoaded {
+            kept.set(
+                Kept(
+                    items: items, queued: queued, pendingInteractions: pendingInteractions,
+                    planMode: planMode, planMarkdown: planMarkdown),
+                for: leaving)
+        }
+        selectedThreadID = threadID
+        let known = kept[threadID]
+        items = known?.items ?? []
+        timelineLoaded = known != nil
+        queued = known?.queued ?? []
+        pendingInteractions = known?.pendingInteractions ?? []
         sessionStatus = nil
-        // Off until this chat's plan is read: the previous chat's mode would
+        // Off until this chat's plan is known: the previous chat's mode would
         // otherwise show here, and the Plan toggle would send its inverse.
-        planMode = false
-        planMarkdown = nil
+        planMode = known?.planMode ?? false
+        planMarkdown = known?.planMarkdown
+        guard known == nil,
+              case .chatProjection(_, let items)? = await session.cached(.projection(thread: threadID)),
+              selectedThreadID == threadID, !timelineLoaded
+        else { return }
+        adopt(items)
+    }
+
+    private func adopt(_ projection: [ProjectionItem]) {
+        // The same allowlist the desktop applies: only known text and activity
+        // classes render, and assistant prose only once it is finalized.
+        let next = projection
+            .filter(ChatFormat.isDisplayable)
+            .sorted { $0.sequence < $1.sequence }
+        // An unchanged transcript is not redrawn.
+        if next != items { items = next }
+        timelineLoaded = true
+    }
+
+    public func select(threadID: Int64) async {
+        await show(threadID: threadID)
+        guard selectedThreadID == threadID else { return }
         // An agent started before this store existed announced itself on the
         // event stream before anything here was listening. The session kept
         // that, so a chat opened mid-turn still gets Stop, Model and Effort.
@@ -319,13 +412,10 @@ public final class ChatStore {
     private func fetchTimeline() async -> Bool {
         guard let threadID = selectedThreadID else { return true }
         guard case .chatProjection(_, let items)? = await request(
-            GetChatProjectionRequest(threadID: threadID)) else { return false }
+            GetChatProjectionRequest(threadID: threadID), keep: .projection(thread: threadID))
+        else { return false }
         guard selectedThreadID == threadID else { return false }
-        // The same allowlist the desktop applies: only known text and activity
-        // classes render, and assistant prose only once it is finalized.
-        self.items = items
-            .filter(ChatFormat.isDisplayable)
-            .sorted { $0.sequence < $1.sequence }
+        adopt(items)
         return true
     }
 
@@ -718,9 +808,9 @@ public final class ChatStore {
     /// Marks the chat stale when a request fails, but never clears the mark:
     /// an action succeeding says nothing about whether what is on screen is
     /// current. Only a refetch clears it, through `clearStale`.
-    private func request<Body: ArchcarRequestBody>(_ body: Body) async -> ArchcarResponse? {
+    private func request<Body: ArchcarRequestBody>(_ body: Body, keep: CacheKey? = nil) async -> ArchcarResponse? {
         do {
-            return try await session.request(body)
+            return try await session.request(body, keep: keep)
         } catch {
             let connected = await session.connectionState == .connected
             markStale(disconnected: !connected)

@@ -8,7 +8,12 @@ import Foundation
 @MainActor
 @Observable
 public final class ReviewStore {
-    public private(set) var files: [DiffFileSummary] = []
+    /// The changed files per scope, each kept while the other is on show.
+    private var filesByScope: [WorkspaceChangeScope: [DiffFileSummary]] = [:]
+    public var files: [DiffFileSummary] { filesByScope[scope] ?? [] }
+    /// Whether `files` has been read: a tree with no changes is not one whose
+    /// changes are still on their way.
+    public var changesLoaded: Bool { filesByScope[scope] != nil }
     /// Why the last changes fetch failed, if it did.
     ///
     /// Tracked separately from `lastError` because an empty `files` is
@@ -26,6 +31,7 @@ public final class ReviewStore {
     /// failed summary request would wipe the cause before the panel shows it.
     public private(set) var checksError: String?
     public private(set) var todos: [Todo] = []
+    public private(set) var todosLoaded = false
     /// Why the last todos fetch failed, if it did. Separate from `lastError`
     /// for the same reason as `checksError`: an event refetches changes and
     /// checks but not todos, and their success would wipe the todos cause.
@@ -63,9 +69,62 @@ public final class ReviewStore {
     /// store carries on under the new name, so nothing on screen is lost.
     public func rename(to name: String) { workspace = name }
 
-    public init(session: DaemonSession, workspace: String) {
+    /// A diff ready to draw.
+    public struct FileDiff: Equatable, Sendable {
+        public let lines: [DiffLine]
+        /// The longest line, in characters.
+        public let columns: Int
+        public let truncated: Bool
+
+        init(_ text: String) {
+            let parsed = DiffParser.parse(text)
+            lines = parsed.lines
+            columns = CodeColumns.widest(in: parsed.lines.lazy.map(\.text))
+            truncated = parsed.truncated
+        }
+    }
+    private struct DiffKey: Hashable {
+        let scope: WorkspaceChangeScope
+        let path: String
+    }
+    /// The diffs looked at last.
+    private var diffs = Recents<DiffKey, FileDiff>(limit: 10)
+    /// The workspace's id, under which its answers are kept for next time.
+    private let workspaceID: Int64?
+
+    public init(session: DaemonSession, workspace: String, workspaceID: Int64? = nil) {
         self.session = session
         self.workspace = workspace
+        self.workspaceID = workspaceID
+    }
+
+    private func key(_ make: (Int64) -> CacheKey) -> CacheKey? { workspaceID.map(make) }
+
+    private func kept(_ make: (Int64) -> CacheKey) async -> ArchcarResponse? {
+        guard let key = key(make) else { return nil }
+        return await session.cached(key)
+    }
+
+    private static func name(_ scope: WorkspaceChangeScope) -> String { String(describing: scope) }
+
+    /// Shows what was kept from last time in every panel not read yet.
+    public func prime() async {
+        let scope = scope
+        if filesByScope[scope] == nil,
+           case .workspaceChanges(_, let files)? = await kept({ .changes(workspace: $0, scope: Self.name(scope)) }),
+           filesByScope[scope] == nil {
+            filesByScope[scope] = files.sorted { $0.path < $1.path }
+        }
+        if checks == nil, case .checksSummary(_, let summary)? = await kept({ .checks(workspace: $0) }), checks == nil {
+            checks = summary
+        }
+        if runs == nil, case .workflowRuns(_, let summary)? = await kept({ .runs(workspace: $0) }), runs == nil {
+            runs = summary
+        }
+        if !todosLoaded, case .todos(_, let todos)? = await kept({ .todos(workspace: $0) }), !todosLoaded {
+            self.todos = todos
+            todosLoaded = true
+        }
     }
 
     public var openTodos: [Todo] { todos.filter(\.isOpen) }
@@ -105,8 +164,10 @@ public final class ReviewStore {
     // stale mark to their caller, which knows how much was refetched.
 
     private func fetchChanges() async -> Bool {
+        let scope = scope
         guard case .workspaceChanges(_, let files)? = await request(
-            GetWorkspaceChangesRequest(workspace: workspace, scope: scope))
+            GetWorkspaceChangesRequest(workspace: workspace, scope: scope),
+            keep: key { .changes(workspace: $0, scope: Self.name(scope)) })
         else {
             changesError = lastError ?? "The daemon did not answer."
             ArchcarLog.store.error(
@@ -114,7 +175,8 @@ public final class ReviewStore {
             return false
         }
         changesError = nil
-        self.files = files.sorted { $0.path < $1.path }
+        let sorted = files.sorted { $0.path < $1.path }
+        if filesByScope[scope] != sorted { filesByScope[scope] = sorted }
         return true
     }
 
@@ -123,13 +185,13 @@ public final class ReviewStore {
         // request's success clears `lastError`.
         var failure: String?
         if case .checksSummary(_, let summary)? = await request(
-            GetChecksSummaryRequest(workspace: workspace)) {
+            GetChecksSummaryRequest(workspace: workspace), keep: key { .checks(workspace: $0) }) {
             checks = summary
         } else {
             failure = lastError ?? "The daemon did not answer."
         }
         if case .workflowRuns(_, let summary)? = await request(
-            ListWorkflowRunsRequest(workspace: workspace)) {
+            ListWorkflowRunsRequest(workspace: workspace), keep: key { .runs(workspace: $0) }) {
             runs = summary
         } else {
             failure = failure ?? lastError ?? "The daemon did not answer."
@@ -140,13 +202,14 @@ public final class ReviewStore {
 
     private func fetchTodos() async -> Bool {
         guard case .todos(_, let todos)? = await request(
-            ListTodosRequest(workspace: workspace))
+            ListTodosRequest(workspace: workspace), keep: key { .todos(workspace: $0) })
         else {
             todosError = lastError ?? "The daemon did not answer."
             return false
         }
         todosError = nil
         self.todos = todos
+        todosLoaded = true
         return true
     }
 
@@ -178,13 +241,30 @@ public final class ReviewStore {
         await refreshTodos()
     }
 
-    public func diff(for path: String?) async -> String? {
-        guard case .workspaceDiff(_, let text)? = await request(
-            GetWorkspaceDiffRequest(workspace: workspace, path: path, scope: scope)) else {
-            return nil
+    /// The diff of a file as last read, if it has been.
+    public func diff(of path: String) -> FileDiff? { diffs[DiffKey(scope: scope, path: path)] }
+
+    /// Reads a file's diff again, showing the one kept from an earlier launch
+    /// meanwhile if this one has not read it yet. False when it could not be.
+    @discardableResult
+    public func loadDiff(of path: String) async -> Bool {
+        let scope = scope
+        let place = DiffKey(scope: scope, path: path)
+        diffs.use(place)
+        let keep = key { .diff(workspace: $0, scope: Self.name(scope), path: path) }
+        if diffs[place] == nil, let keep, case .workspaceDiff(_, let text)? = await session.cached(keep) {
+            diffs.set(await Self.parse(text), for: place)
         }
-        return text
+        guard case .workspaceDiff(_, let text)? = await request(
+            GetWorkspaceDiffRequest(workspace: workspace, path: path, scope: scope), keep: keep)
+        else { return false }
+        let diff = await Self.parse(text)
+        if diffs[place] != diff { diffs.set(diff, for: place) }
+        return true
     }
+
+    /// Off the main actor: a long diff takes long enough to drop frames.
+    private nonisolated static func parse(_ text: String) async -> FileDiff { FileDiff(text) }
 
     public func refreshReadiness() async {
         guard case .pullRequestReadiness(_, let text)? = await request(
@@ -280,9 +360,9 @@ public final class ReviewStore {
     /// Marks the store stale on failure, but never clears it: a one-shot
     /// request succeeding is not a refetch of the panels. Clearing is the
     /// `refresh…` methods' job.
-    private func request<Body: ArchcarRequestBody>(_ body: Body) async -> ArchcarResponse? {
+    private func request<Body: ArchcarRequestBody>(_ body: Body, keep: CacheKey? = nil) async -> ArchcarResponse? {
         do {
-            let response = try await session.request(body)
+            let response = try await session.request(body, keep: keep)
             lastError = nil
             return response
         } catch {

@@ -280,10 +280,21 @@ public final class WorkspacesStore {
         }
     }
 
+    /// Shows the list kept from last time until a current one arrives. True
+    /// when there was one.
+    public func prime() async -> Bool {
+        guard case .inventorySnapshot(let repositories, let workspaces, let chatThreads)? =
+            await session.cached(.inventory) else { return false }
+        self.repositories = repositories
+        self.workspaces = workspaces.sorted { $0.updatedAt > $1.updatedAt }
+        self.chatThreads = chatThreads
+        return true
+    }
+
     public func refresh() async {
         refreshCount += 1
         do {
-            let response = try await session.request(GetInventorySnapshotRequest())
+            let response = try await session.request(GetInventorySnapshotRequest(), keep: .inventory)
             guard case .inventorySnapshot(let repositories, let workspaces, let chatThreads) = response
             else {
                 ArchcarLog.store.error(
