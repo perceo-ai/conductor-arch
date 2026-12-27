@@ -628,7 +628,11 @@ or when the pasted token does, whichever is sooner (refreshing rotates both
 the access and refresh tokens), and `archductor token revoke` cuts that
 client off alone. The grant lives and dies with the token that approved
 it: revoke or let the pasted token expire and every client it authorized
-stops refreshing.
+stops refreshing; rotating the shared token likewise cuts off every client
+it approved. An OAuth-minted token cannot itself approve another client.
+`archductor token clients` lists registered OAuth clients and
+`archductor token remove-client <id>` removes one, with its grants and
+minted tokens.
 
 ## Protocol details
 

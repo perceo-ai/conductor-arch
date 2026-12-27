@@ -55,7 +55,9 @@ or feed an agent. The daemon enforces the level on every request.
   paste one of your tokens and choose the level to grant (default `read`,
   never above the pasted token's own), and the client gets a new revocable
   token at that level (`archductor token list` shows it as
-  `oauth:<client>:…`). The grant dies with the token that approved it.
+  `oauth:<client>:…`). The grant dies with the token that approved it —
+  rotating the shared token included — and `archductor token clients` /
+  `archductor token remove-client <id>` manage the registered clients.
 
 ## Give it work
 

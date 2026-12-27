@@ -1346,6 +1346,10 @@ enum TokenCommand {
     List,
     /// Revoke one token by name or id. Applies from the next connection.
     Revoke { name_or_id: String },
+    /// List OAuth clients registered against this daemon.
+    Clients,
+    /// Remove an OAuth client by id, ending its grants and minted tokens.
+    RemoveClient { client_id: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -3879,6 +3883,36 @@ fn run_cli() -> Result<()> {
                         other => anyhow::bail!("unexpected archcar response: {other:?}"),
                     }
                 }
+                TokenCommand::Clients => {
+                    let client = ArchcarClient::from_paths(&paths);
+                    match client.send(ArchcarRequest::ListOauthClients)? {
+                        ArchcarResponse::OauthClients { clients } => {
+                            if clients.is_empty() {
+                                println!("No OAuth clients registered.");
+                            }
+                            for client in clients {
+                                println!(
+                                    "{}  grant={}  id={}",
+                                    client.client_name,
+                                    if client.has_grant { "yes" } else { "no" },
+                                    client.client_id
+                                );
+                            }
+                        }
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                    }
+                }
+                TokenCommand::RemoveClient { client_id } => {
+                    let client = ArchcarClient::from_paths(&paths);
+                    match client.send(ArchcarRequest::RemoveOauthClient { client_id })? {
+                        ArchcarResponse::OauthClientRemoved { client_name } => {
+                            println!("Removed `{client_name}`, its grants and minted tokens.");
+                        }
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                    }
+                }
             }
         }
         Command::Service { command } => match command {
@@ -5604,6 +5638,19 @@ fn print_archcar_response(response: ArchcarResponse) {
         }
         ArchcarResponse::AccessTokenRevoked { name } => {
             println!("revoked {name}");
+        }
+        ArchcarResponse::OauthClients { clients } => {
+            for client in clients {
+                println!(
+                    "{} grant={} id={}",
+                    client.client_name,
+                    if client.has_grant { "yes" } else { "no" },
+                    client.client_id
+                );
+            }
+        }
+        ArchcarResponse::OauthClientRemoved { client_name } => {
+            println!("removed {client_name}");
         }
         ArchcarResponse::TailscalePeers { peers } => {
             for peer in peers {

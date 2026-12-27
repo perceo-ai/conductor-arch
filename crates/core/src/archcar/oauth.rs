@@ -71,6 +71,10 @@ pub struct AuthCode {
     /// grant never outlive it.
     #[serde(default)]
     pub parent_expires_ms: Option<u64>,
+    /// When the legacy shared token approved (`approved_by_id` is `None`):
+    /// the SHA-256 of that exact token value, so rotating it ends the grant.
+    #[serde(default)]
+    pub approved_by_legacy_sha256: Option<String>,
     pub created_ms: u64,
 }
 
@@ -90,6 +94,10 @@ pub struct RefreshGrant {
     /// past it.
     #[serde(default)]
     pub parent_expires_ms: Option<u64>,
+    /// When the legacy shared token approved: the SHA-256 of that exact
+    /// token value. Rotation changes the value, which ends the grant.
+    #[serde(default)]
+    pub approved_by_legacy_sha256: Option<String>,
     pub created_ms: u64,
 }
 
@@ -139,39 +147,45 @@ fn lock_oauth_store() -> std::sync::MutexGuard<'static, ()> {
 
 /// Whether the credential that approved a grant still exists and has not
 /// expired. A grant must not outlive its parent.
-fn parent_still_valid(paths: &AppPaths, approved_by_id: Option<&str>) -> bool {
+fn parent_still_valid(
+    paths: &AppPaths,
+    approved_by_id: Option<&str>,
+    legacy_sha256: Option<&str>,
+) -> bool {
     match approved_by_id {
         Some(id) => remote::load_named_tokens(paths)
             .unwrap_or_default()
             .iter()
             .any(|token| token.id == id && !token.expired(now_ms())),
-        None => remote::read_token(&remote::token_path(paths))
-            .ok()
-            .flatten()
-            .map(|token| !token.is_empty())
-            .unwrap_or(false),
+        // The legacy shared token approved. The grant is tied to that exact
+        // value: rotating the token ends it, not just emptying the file.
+        None => match legacy_sha256 {
+            Some(expected) => remote::read_token(&remote::token_path(paths))
+                .ok()
+                .flatten()
+                .is_some_and(|token| !token.is_empty() && sha256_hex(&token) == expected),
+            None => false,
+        },
     }
 }
 
-/// Days a minted access token may live: the standard 30, but never past the
-/// approving credential's own expiry. `None` when the parent is already
-/// expired.
-fn capped_token_days(parent_expires_ms: Option<u64>) -> Option<u32> {
-    let Some(parent_expires_ms) = parent_expires_ms else {
-        return Some(ACCESS_TOKEN_DAYS);
-    };
+fn sha256_hex(value: &str) -> String {
+    let digest = sha2::Sha256::digest(value.as_bytes());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// When a minted access token expires: the standard 30 days, but never past
+/// the approving credential's own expiry, to the millisecond, so a token a
+/// day from expiring can still mint — the mint just dies with it. `None`
+/// when the parent has already expired.
+fn capped_expiry_ms(parent_expires_ms: Option<u64>) -> Option<u64> {
     let now = now_ms();
-    if parent_expires_ms <= now {
-        return None;
+    let standard = now.saturating_add(u64::from(ACCESS_TOKEN_DAYS) * 24 * 60 * 60 * 1000);
+    match parent_expires_ms {
+        None => Some(standard),
+        Some(parent) if parent <= now => None,
+        Some(parent) => Some(standard.min(parent)),
     }
-    let day_ms = 24 * 60 * 60 * 1000;
-    // Floor: a minted token must never outlive the credential that approved
-    // it, so a parent within a day of expiry can no longer mint.
-    let days_left = (parent_expires_ms - now) / day_ms;
-    if days_left == 0 {
-        return None;
-    }
-    Some(u32::try_from(days_left.min(u64::from(ACCESS_TOKEN_DAYS))).unwrap_or(ACCESS_TOKEN_DAYS))
 }
 
 fn now_ms() -> u64 {
@@ -255,12 +269,31 @@ pub fn register_client(paths: &AppPaths, body: &[u8]) -> Result<serde_json::Valu
     };
     let _guard = lock_oauth_store();
     let mut store = load_store(paths)?;
+    prune_codes(&mut store);
     // Registration is unauthenticated, so it is bounded: no login means no
-    // right to grow the store without limit.
-    anyhow::ensure!(
-        store.clients.len() < MAX_REGISTERED_CLIENTS,
-        "this daemon already has {MAX_REGISTERED_CLIENTS} registered clients; revoke some first"
-    );
+    // right to grow the store without limit. At the cap, registrations that
+    // never earned a grant or a live code are strangers knocking — the
+    // oldest of them is evicted rather than bricking OAuth forever.
+    while store.clients.len() >= MAX_REGISTERED_CLIENTS {
+        let in_use: std::collections::HashSet<&str> = store
+            .refresh_grants
+            .iter()
+            .map(|grant| grant.client_id.as_str())
+            .chain(store.codes.iter().map(|code| code.client_id.as_str()))
+            .collect();
+        let victim = store
+            .clients
+            .iter()
+            .filter(|client| !in_use.contains(client.client_id.as_str()))
+            .min_by_key(|client| client.created_ms)
+            .map(|client| client.client_id.clone());
+        let Some(victim) = victim else {
+            anyhow::bail!(
+                "this daemon already has {MAX_REGISTERED_CLIENTS} registered clients with active grants; remove some first"
+            );
+        };
+        store.clients.retain(|client| client.client_id != victim);
+    }
     store.clients.push(client.clone());
     save_store(paths, &store)?;
     Ok(serde_json::json!({
@@ -436,6 +469,16 @@ pub fn approve_authorize(
     let chosen = AccessLevel::parse(get("level")).unwrap_or(AccessLevel::Read);
     let level = chosen.min(level);
     let parent = named.iter().find(|token| token.token == pasted);
+    // An OAuth-minted token must not approve another client: revocation of
+    // the owner's credential has to reach everything in one step, not chase
+    // a chain of grants approving grants.
+    if parent.is_some_and(|token| token.name.starts_with("oauth:")) {
+        return Ok(Err(authorize_page(
+            &params,
+            &client_name,
+            Some("an OAuth-minted token cannot approve a client; paste a token the owner issued"),
+        )));
+    }
     let approved_by = parent
         .map(|token| token.name.clone())
         .unwrap_or_else(|| "the shared token".to_owned());
@@ -449,6 +492,7 @@ pub fn approve_authorize(
         approved_by,
         approved_by_id: parent.map(|token| token.id.clone()),
         parent_expires_ms: parent.and_then(|token| token.expires_ms),
+        approved_by_legacy_sha256: parent.is_none().then(|| sha256_hex(&legacy)),
         created_ms: now_ms(),
     };
     let _guard = lock_oauth_store();
@@ -540,7 +584,11 @@ fn exchange_code(
     );
     verify_pkce(get("code_verifier"), &code.code_challenge)?;
     anyhow::ensure!(
-        parent_still_valid(paths, code.approved_by_id.as_deref()),
+        parent_still_valid(
+            paths,
+            code.approved_by_id.as_deref(),
+            code.approved_by_legacy_sha256.as_deref(),
+        ),
         "the credential that approved this grant is gone"
     );
 
@@ -558,6 +606,7 @@ fn exchange_code(
         access_token_id: access.id.clone(),
         approved_by_id: code.approved_by_id.clone(),
         parent_expires_ms: code.parent_expires_ms,
+        approved_by_legacy_sha256: code.approved_by_legacy_sha256.clone(),
         created_ms: now_ms(),
     };
     store.refresh_grants.push(grant.clone());
@@ -579,7 +628,7 @@ fn refresh(
         .iter()
         .position(|grant| grant.secret == secret)
         .context("unknown refresh_token (its access token may have been revoked)")?;
-    let (client_id, level, old_id, approved_by_id, parent_expires_ms) = {
+    let (client_id, level, old_id, approved_by_id, parent_expires_ms, legacy_sha) = {
         let grant = &store.refresh_grants[index];
         (
             grant.client_id.clone(),
@@ -587,16 +636,26 @@ fn refresh(
             grant.access_token_id.clone(),
             grant.approved_by_id.clone(),
             grant.parent_expires_ms,
+            grant.approved_by_legacy_sha256.clone(),
         )
     };
     // A public client must name itself, and the grant is bound to it.
     anyhow::ensure!(get("client_id") == client_id, "client_id mismatch");
-    if !parent_still_valid(paths, approved_by_id.as_deref()) {
+    if !parent_still_valid(paths, approved_by_id.as_deref(), legacy_sha.as_deref()) {
         // The approving credential is gone: the grant dies with it.
         store.refresh_grants.remove(index);
         let _ = remote::revoke_named_token(paths, &old_id);
         save_store(paths, &store)?;
         anyhow::bail!("the credential that approved this grant is gone");
+    }
+    // Rotate both halves, per OAuth 2.1 for public clients: the old access
+    // token dies with the refresh that replaces it, and the refresh secret
+    // itself is single-use. If the token is *already* gone, a revoke won the
+    // race: the grant closes rather than resurrecting the client.
+    if remote::revoke_named_token(paths, &old_id)?.is_none() {
+        store.refresh_grants.remove(index);
+        save_store(paths, &store)?;
+        anyhow::bail!("this grant's access token was revoked; the grant is closed");
     }
     let client_name = store
         .clients
@@ -605,10 +664,6 @@ fn refresh(
         .map(|client| client.client_name.clone())
         .unwrap_or_else(|| "client".to_owned());
     let access = mint_access_token(paths, &client_name, level, parent_expires_ms)?;
-    // Rotate both halves, per OAuth 2.1 for public clients: the old access
-    // token dies with the refresh that replaces it, and the refresh secret
-    // itself is single-use.
-    let _ = remote::revoke_named_token(paths, &old_id)?;
     let grant = &mut store.refresh_grants[index];
     grant.access_token_id = access.id.clone();
     grant.secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
@@ -627,6 +682,24 @@ fn refresh(
 ///   token is.
 pub fn forget_grants_for_token(paths: &AppPaths, token_id: &str) -> Result<()> {
     let _guard = lock_oauth_store();
+    forget_grants_for_token_locked(paths, token_id)
+}
+
+/// Revoke a named token *and* everything it implies for OAuth under the one
+/// store lock, so a refresh cannot land between the two steps and write the
+/// grant back.
+pub fn revoke_access_token(paths: &AppPaths, name_or_id: &str) -> Result<Option<NamedToken>> {
+    let _guard = lock_oauth_store();
+    let Some(token) = remote::revoke_named_token(paths, name_or_id)? else {
+        return Ok(None);
+    };
+    if let Err(err) = forget_grants_for_token_locked(paths, &token.id) {
+        tracing::warn!(error = %err, "revoked token's oauth grants were not cleared");
+    }
+    Ok(Some(token))
+}
+
+fn forget_grants_for_token_locked(paths: &AppPaths, token_id: &str) -> Result<()> {
     let mut store = load_store(paths)?;
     let before_grants = store.refresh_grants.len();
     let before_codes = store.codes.len();
@@ -653,13 +726,74 @@ pub fn forget_grants_for_token(paths: &AppPaths, token_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Called after the legacy shared token is rotated: every grant and pending
+/// code that token approved dies with it, their minted access tokens
+/// revoked. The lazy check in `parent_still_valid` would refuse the next
+/// refresh anyway; this also kills the already-minted access tokens.
+pub fn forget_grants_of_rotated_shared_token(paths: &AppPaths) -> Result<()> {
+    let _guard = lock_oauth_store();
+    let mut store = load_store(paths)?;
+    let current = remote::read_token(&remote::token_path(paths))
+        .ok()
+        .flatten()
+        .map(|token| sha256_hex(&token));
+    let stale = |approved_by_id: &Option<String>, sha: &Option<String>| {
+        approved_by_id.is_none() && sha.as_deref() != current.as_deref()
+    };
+    let mut orphaned_access_ids = Vec::new();
+    store.refresh_grants.retain(|grant| {
+        if stale(&grant.approved_by_id, &grant.approved_by_legacy_sha256) {
+            orphaned_access_ids.push(grant.access_token_id.clone());
+            return false;
+        }
+        true
+    });
+    store
+        .codes
+        .retain(|code| !stale(&code.approved_by_id, &code.approved_by_legacy_sha256));
+    for access_id in &orphaned_access_ids {
+        let _ = remote::revoke_named_token(paths, access_id);
+    }
+    save_store(paths, &store)
+}
+
+/// Remove a registered client outright, with every pending code and grant it
+/// holds; minted access tokens of those grants are revoked. Answers the
+/// removed client's name, or `None` when the id is unknown.
+pub fn remove_client(paths: &AppPaths, client_id: &str) -> Result<Option<String>> {
+    let _guard = lock_oauth_store();
+    let mut store = load_store(paths)?;
+    let Some(position) = store
+        .clients
+        .iter()
+        .position(|client| client.client_id == client_id)
+    else {
+        return Ok(None);
+    };
+    let removed = store.clients.remove(position);
+    store.codes.retain(|code| code.client_id != client_id);
+    let mut orphaned_access_ids = Vec::new();
+    store.refresh_grants.retain(|grant| {
+        if grant.client_id == client_id {
+            orphaned_access_ids.push(grant.access_token_id.clone());
+            return false;
+        }
+        true
+    });
+    for access_id in &orphaned_access_ids {
+        let _ = remote::revoke_named_token(paths, access_id);
+    }
+    save_store(paths, &store)?;
+    Ok(Some(removed.client_name))
+}
+
 fn mint_access_token(
     paths: &AppPaths,
     client_name: &str,
     level: AccessLevel,
     parent_expires_ms: Option<u64>,
 ) -> Result<NamedToken> {
-    let days = capped_token_days(parent_expires_ms)
+    let expires_ms = capped_expiry_ms(parent_expires_ms)
         .context("the credential that approved this grant has expired")?;
     let slug: String = client_name
         .chars()
@@ -682,7 +816,7 @@ fn mint_access_token(
     };
     let suffix = Uuid::new_v4().simple().to_string();
     let name = format!("oauth:{slug}:{}", &suffix[..8]);
-    remote::create_named_token(paths, &name, level, Some(days))
+    remote::create_named_token_expiring_at(paths, &name, level, Some(expires_ms))
 }
 
 fn token_response(access: &NamedToken, refresh: Option<&str>) -> serde_json::Value {
@@ -1066,7 +1200,10 @@ mod tests {
             "client_name": "one-too-many",
             "redirect_uris": ["https://client.example/cb"],
         });
-        assert!(register_client(&paths, body.to_string().as_bytes()).is_err());
+        // At the cap a grantless stranger is evicted, so this succeeds —
+        // but the count never grows past the cap.
+        register_client(&paths, body.to_string().as_bytes()).unwrap();
+        assert!(load_store(&paths).unwrap().clients.len() <= super::MAX_REGISTERED_CLIENTS);
 
         // The consent page names the redirect host, not just the client.
         let params = AuthorizeParams {
@@ -1152,6 +1289,206 @@ mod tests {
             )
             .is_err(),
             "the grant survived its parent's revocation"
+        );
+    }
+
+    fn run_code_flow(paths: &AppPaths, client_id: &str, pasted_token: &str) -> (String, String) {
+        let verifier = "a".repeat(43);
+        let challenge = challenge_for(&verifier);
+        let form = format!(
+            "client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&code_challenge={challenge}&token={pasted_token}&level=manage"
+        );
+        let redirect = approve_authorize(paths, &form).unwrap().unwrap();
+        let code = redirect
+            .split("code=")
+            .nth(1)
+            .unwrap()
+            .split('&')
+            .next()
+            .unwrap()
+            .to_owned();
+        let exchange = format!(
+            "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&code_verifier={verifier}"
+        );
+        let response = token_endpoint(paths, &exchange).unwrap();
+        (
+            response["access_token"].as_str().unwrap().to_owned(),
+            response["refresh_token"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    /// Review 3, item E: rotating the shared token must end the OAuth
+    /// grants it approved — the grant is tied to that exact token, not to
+    /// "some shared token exists".
+    #[test]
+    fn rotating_the_shared_token_ends_the_grants_it_approved() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths_in(temp.path());
+        let legacy = remote::ensure_token(&paths).unwrap();
+        let client_id = register(&paths, "https://client.example/cb");
+        let (access_token, refresh_secret) = run_code_flow(&paths, &client_id, &legacy);
+
+        // Rotate the shared token.
+        remote::rotate_token(&paths).unwrap();
+
+        // The minted access token is revoked and the refresh grant is dead.
+        let named = remote::load_named_tokens(&paths).unwrap();
+        assert!(
+            !named.iter().any(|token| token.token == access_token),
+            "the access token survived the shared token's rotation"
+        );
+        assert!(
+            token_endpoint(
+                &paths,
+                &format!(
+                    "grant_type=refresh_token&refresh_token={refresh_secret}&client_id={client_id}"
+                ),
+            )
+            .is_err(),
+            "the grant survived the shared token's rotation"
+        );
+    }
+
+    /// Review 3, item F: an OAuth-minted token must not approve another
+    /// client — otherwise revocation stops after one generation.
+    #[test]
+    fn an_oauth_minted_token_cannot_approve_a_grant() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths_in(temp.path());
+        remote::ensure_token(&paths).unwrap();
+        let pasted =
+            remote::create_named_token(&paths, "owner", AccessLevel::Manage, None).unwrap();
+        let client_id = register(&paths, "https://client.example/cb");
+        let (access_token, _) = run_code_flow(&paths, &client_id, &pasted.token);
+
+        // The minted token tries to approve a second client: refused, the
+        // page re-renders with an error instead of redirecting.
+        let verifier = "a".repeat(43);
+        let challenge = challenge_for(&verifier);
+        let form = format!(
+            "client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&code_challenge={challenge}&token={access_token}&level=read"
+        );
+        let outcome = approve_authorize(&paths, &form).unwrap();
+        assert!(
+            outcome.is_err(),
+            "an oauth-minted token approved a grant: {outcome:?}"
+        );
+    }
+
+    /// Review 3, item G: a refresh landing between the two steps of a
+    /// revoke must not resurrect the client. When the grant's access token
+    /// is already gone, refresh refuses instead of minting.
+    #[test]
+    fn a_refresh_cannot_undo_a_revoke() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths_in(temp.path());
+        remote::ensure_token(&paths).unwrap();
+        let pasted =
+            remote::create_named_token(&paths, "owner", AccessLevel::Manage, None).unwrap();
+        let client_id = register(&paths, "https://client.example/cb");
+        let (access_token, refresh_secret) = run_code_flow(&paths, &client_id, &pasted.token);
+
+        // Simulate the revoke's first step having happened: the named token
+        // is gone, but the grant has not been forgotten yet.
+        let minted_id = remote::load_named_tokens(&paths)
+            .unwrap()
+            .into_iter()
+            .find(|token| token.token == access_token)
+            .unwrap()
+            .id;
+        remote::revoke_named_token(&paths, &minted_id).unwrap();
+
+        let outcome = token_endpoint(
+            &paths,
+            &format!(
+                "grant_type=refresh_token&refresh_token={refresh_secret}&client_id={client_id}"
+            ),
+        );
+        assert!(
+            outcome.is_err(),
+            "a refresh resurrected a half-revoked client: {outcome:?}"
+        );
+    }
+
+    /// Review 3, item H: a full registry evicts clients that never earned a
+    /// grant instead of blocking OAuth forever, and a client can be removed.
+    #[test]
+    fn a_full_registry_evicts_grantless_clients() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths_in(temp.path());
+        let legacy = remote::ensure_token(&paths).unwrap();
+
+        // One client earns a grant.
+        let granted_id = register(&paths, "https://granted.example/cb");
+        let verifier = "a".repeat(43);
+        let challenge = challenge_for(&verifier);
+        let form = format!(
+            "client_id={granted_id}&redirect_uri=https%3A%2F%2Fgranted.example%2Fcb&code_challenge={challenge}&token={legacy}&level=read"
+        );
+        approve_authorize(&paths, &form).unwrap().unwrap();
+
+        // Strangers fill the registry…
+        for index in 0..(MAX_REGISTERED_CLIENTS - 1) {
+            register(&paths, &format!("https://stranger{index}.example/cb"));
+        }
+        // …and the next registration still succeeds by evicting a
+        // grantless stranger, never the granted client.
+        let newcomer = register(&paths, "https://newcomer.example/cb");
+        let store = load_store(&paths).unwrap();
+        assert!(store.clients.iter().any(|c| c.client_id == granted_id));
+        assert!(store.clients.iter().any(|c| c.client_id == newcomer));
+        assert!(store.clients.len() <= MAX_REGISTERED_CLIENTS);
+
+        // And a client can be removed outright.
+        remove_client(&paths, &granted_id).unwrap();
+        let store = load_store(&paths).unwrap();
+        assert!(!store.clients.iter().any(|c| c.client_id == granted_id));
+        assert!(
+            !store.codes.iter().any(|code| code.client_id == granted_id),
+            "removing a client leaves its codes"
+        );
+    }
+
+    /// Review 3: a token created with --expires-days 1 can still approve an
+    /// OAuth client; the minted token simply dies with it.
+    #[test]
+    fn a_one_day_token_can_approve_and_its_mint_dies_with_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths_in(temp.path());
+        remote::ensure_token(&paths).unwrap();
+        let pasted = remote::create_named_token(&paths, "day", AccessLevel::Read, Some(1)).unwrap();
+        let client_id = register(&paths, "https://client.example/cb");
+        let verifier = "a".repeat(43);
+        let challenge = challenge_for(&verifier);
+        let form = format!(
+            "client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&code_challenge={challenge}&token={}&level=read",
+            pasted.token
+        );
+        let redirect = approve_authorize(&paths, &form).unwrap().unwrap();
+        let code = redirect
+            .split("code=")
+            .nth(1)
+            .unwrap()
+            .split('&')
+            .next()
+            .unwrap()
+            .to_owned();
+        let exchange = format!(
+            "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&code_verifier={verifier}"
+        );
+        let response = token_endpoint(&paths, &exchange)
+            .unwrap_or_else(|err| panic!("a one-day token could not approve: {err}"));
+        let access_token = response["access_token"].as_str().unwrap().to_owned();
+        let minted = remote::load_named_tokens(&paths)
+            .unwrap()
+            .into_iter()
+            .find(|token| token.token == access_token)
+            .unwrap();
+        assert!(
+            minted.expires_ms.unwrap() <= pasted.expires_ms.unwrap(),
+            "minted {:?} outlives its one-day parent {:?}",
+            minted.expires_ms,
+            pasted.expires_ms
         );
     }
 

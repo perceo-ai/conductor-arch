@@ -90,8 +90,17 @@ grant's `client_id`, and rotates the refresh token as well as the access
 token (OAuth 2.1 public-client rotation). A code is burned by a failed
 exchange, not only a successful one. Each grant is tied to the credential
 that approved it: revoking or expiring that credential severs the grant
-and revokes what it minted. Registration is bounded (64 clients, 8
-redirect URIs of ≤512 bytes), loopback redirects match the host exactly,
+and revokes what it minted. A grant the shared token approved is tied to
+that exact token value, so rotating it ends the grant; an OAuth-minted
+token cannot approve a client itself (revocation would otherwise stop
+after one generation). Revocation and refresh share one lock, and a
+refresh whose access token is already revoked is refused instead of
+resurrecting the client. Registration is bounded (64 clients, 8
+redirect URIs of ≤512 bytes; at the cap the oldest registration with no
+grant or pending code is evicted, and `archductor token clients` /
+`archductor token remove-client <id>` list and remove them — RPCs
+`list_oauth_clients`, `remove_oauth_client`, both `full`-level), loopback
+redirects match the host exactly,
 token responses are `Cache-Control: no-store`, and the consent page sends
 anti-framing headers and names the redirect host. The issued
 access token *is* a named token

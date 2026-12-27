@@ -34,8 +34,15 @@ system.
   security review, a grant is also tied to the credential that approved
   it — `approved_by_id` — so revoking or expiring the pasted token severs
   the grant, revokes what it minted, and caps every minted token's expiry
-  at the parent's. Codes are burned by failed exchanges too, and the
-  stores are written under a lock, atomically.
+  at the parent's (to the millisecond, so a one-day token can still
+  approve). After the third review: a grant the shared token approved is
+  tied to that exact value (its SHA-256), so rotation ends it; an
+  OAuth-minted token is refused as an approver; revoke and refresh share
+  one lock and a refresh whose access token is gone is refused; at the
+  64-client registration cap the oldest grantless registration is evicted,
+  and `list_oauth_clients`/`remove_oauth_client` manage the registry.
+  Codes are burned by failed exchanges too, and the stores are written
+  under a lock, atomically.
 
 ## Non-goals
 

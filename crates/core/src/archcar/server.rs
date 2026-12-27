@@ -4494,14 +4494,10 @@ fn dispatch_request_with_auth(
             },
         },
         ArchcarRequest::RevokeAccessToken { name_or_id } => {
-            match remote::revoke_named_token(&auth.paths, &name_or_id) {
+            // One lock around the token's removal and its grants' end, so a
+            // refresh cannot land between them and resurrect the client.
+            match super::oauth::revoke_access_token(&auth.paths, &name_or_id) {
                 Ok(Some(token)) => {
-                    // An OAuth-minted token must not come back on the next
-                    // refresh; sever its grant with it.
-                    if let Err(err) = super::oauth::forget_grants_for_token(&auth.paths, &token.id)
-                    {
-                        warn!(error = %err, "revoked token's oauth grants were not cleared");
-                    }
                     // A revoked credential's phones go silent with it.
                     let db_path = state.lock().unwrap().db_path.clone();
                     match NotificationDeviceStore::new(db_path).remove_registered_by(&token.id) {
@@ -4525,6 +4521,37 @@ fn dispatch_request_with_auth(
         }
         // `saved` is left false: which peers a client has saved is the
         // client's knowledge, not this daemon's.
+        ArchcarRequest::ListOauthClients => match super::oauth::load_store(&auth.paths) {
+            Ok(store) => ArchcarResponse::OauthClients {
+                clients: store
+                    .clients
+                    .iter()
+                    .map(|client| super::protocol::OauthClientSummary {
+                        client_id: client.client_id.clone(),
+                        client_name: client.client_name.clone(),
+                        created_ms: client.created_ms,
+                        has_grant: store
+                            .refresh_grants
+                            .iter()
+                            .any(|grant| grant.client_id == client.client_id),
+                    })
+                    .collect(),
+            },
+            Err(err) => ArchcarResponse::Error {
+                message: err.to_string(),
+            },
+        },
+        ArchcarRequest::RemoveOauthClient { client_id } => {
+            match super::oauth::remove_client(&auth.paths, &client_id) {
+                Ok(Some(client_name)) => ArchcarResponse::OauthClientRemoved { client_name },
+                Ok(None) => ArchcarResponse::Error {
+                    message: format!("no oauth client with id `{client_id}`"),
+                },
+                Err(err) => ArchcarResponse::Error {
+                    message: err.to_string(),
+                },
+            }
+        }
         ArchcarRequest::DiscoverTailscalePeers { port } => {
             match crate::archcar::tailscale::discover(port, &[]) {
                 Ok(peers) => ArchcarResponse::TailscalePeers { peers },
