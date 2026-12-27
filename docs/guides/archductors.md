@@ -75,11 +75,18 @@ busy board costs tokens. Pause one you are not using.
 It runs in its own folder under the data directory
 (`$XDG_DATA_HOME/archductor/archductors/<id>/`), not in any worktree. That
 folder holds `AGENTS.md` and `CLAUDE.md` with its role and current targets,
-rewritten whenever they change, so every provider reads them.
+rewritten whenever they change and each time its session starts, so every
+provider reads them.
 
-An Archductor is a full manager. Its main tools come from the `archductor` MCP
-server, which serves a dedicated **archductor profile** in its session. The
-tools call the same daemon requests the CLI and desktop app use:
+An Archductor manages; it does not do the work itself. Its role prompt tells it
+not to investigate code, debug, edit files or open pull requests, but to
+delegate that to agents in workspaces and create more workspaces when there is
+work nobody owns. What it does itself is read chats and statuses, brief, nudge
+and unblock agents, manage workspaces and chats, and report.
+
+Its main tools come from the `archductor` MCP server, which serves a dedicated
+**archductor profile** in its session. The tools call the same daemon requests
+the CLI and desktop app use:
 
 | Area | Tools |
 |---|---|
@@ -94,11 +101,11 @@ agent's `PATH` (the daemon puts the CLI's directory first), so `archductor
 status`, `archductor workspace …`, `archductor archcar create-chat|close-chat|kill
 …` and `archductor session send …` work from its shell too.
 
-Its role prompt asks only one thing beyond doing the job: don't push branches
-or open or merge pull requests unless you ask. That is an instruction, not
-enforcement. The one hard limit is the hidden home workspace that holds the
-Archductors' own chats: the daemon refuses to rename, archive, delete or add
-chats to it, whichever client asks.
+Its role prompt also says to have an agent push a branch, or open or merge a
+pull request, only when you ask. These are instructions, not enforcement. The
+one hard limit is the hidden home workspace that holds the Archductors' own
+chats: the daemon refuses to rename, archive, delete or add chats to it,
+whichever client asks.
 
 ## Talk to it
 
