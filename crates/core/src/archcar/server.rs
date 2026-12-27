@@ -858,15 +858,25 @@ fn handle_http_connection(
         }
     };
 
+    if try_oauth_routes(&request, paths, &mut writer)? {
+        return Ok(());
+    }
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/healthz") => http::respond(&mut writer, 200, "text/plain", b"ok")?,
         ("POST", "/rpc") | ("POST", "/mcp") => {
             let access = level_of(request.bearer.as_deref());
             let Some(access) = access else {
-                http::respond(
+                // The WWW-Authenticate pointer is how an OAuth-capable MCP
+                // client finds the authorization server.
+                let origin = http::request_origin(&request);
+                let challenge = format!(
+                    "Bearer resource_metadata=\"{origin}/.well-known/oauth-protected-resource\""
+                );
+                http::respond_with_headers(
                     &mut writer,
                     401,
                     "application/json",
+                    &[("WWW-Authenticate", &challenge)],
                     br#"{"type":"error","message":"archcar authentication failed"}"#,
                 )?;
                 return Ok(());
@@ -896,6 +906,144 @@ fn handle_http_connection(
         )?,
     }
     Ok(())
+}
+
+/// The OAuth surface of the HTTP face: discovery, registration, the
+/// authorize page, and the token endpoint. Unauthenticated by design — this
+/// is how a client *gets* a credential; what it gets is gated by the
+/// existing token the owner pastes on the authorize page. Returns whether
+/// the request was one of these routes.
+fn try_oauth_routes(
+    request: &super::http::HttpRequest,
+    paths: &AppPaths,
+    writer: &mut std::net::TcpStream,
+) -> Result<bool> {
+    use super::http;
+    use super::oauth;
+
+    // Token responses carry credentials: no cache may keep them. The consent
+    // page takes a pasted credential: no frame may embed it (clickjacking).
+    const NO_STORE: [(&str, &str); 2] = [("Cache-Control", "no-store"), ("Pragma", "no-cache")];
+    const NO_FRAMING: [(&str, &str); 3] = [
+        ("X-Frame-Options", "DENY"),
+        ("Content-Security-Policy", "frame-ancestors 'none'"),
+        ("Cache-Control", "no-store"),
+    ];
+
+    let origin = http::request_origin(request);
+    match (request.method.as_str(), request.path.as_str()) {
+        // RFC 8414/9728 allow a path suffix on the well-known documents.
+        ("GET", path) if path.starts_with("/.well-known/oauth-authorization-server") => {
+            let body = serde_json::to_vec(&oauth::authorization_server_metadata(&origin))?;
+            http::respond(writer, 200, "application/json", &body)?;
+        }
+        ("GET", path) if path.starts_with("/.well-known/oauth-protected-resource") => {
+            let body = serde_json::to_vec(&oauth::protected_resource_metadata(&origin))?;
+            http::respond(writer, 200, "application/json", &body)?;
+        }
+        ("POST", "/oauth/register") => match oauth::register_client(paths, &request.body) {
+            Ok(client) => {
+                http::respond(
+                    writer,
+                    201,
+                    "application/json",
+                    &serde_json::to_vec(&client)?,
+                )?;
+            }
+            Err(err) => {
+                let body = serde_json::json!({
+                    "error": "invalid_client_metadata",
+                    "error_description": err.to_string(),
+                });
+                http::respond(writer, 400, "application/json", &serde_json::to_vec(&body)?)?;
+            }
+        },
+        ("GET", "/oauth/authorize") => match oauth::validate_authorize(paths, &request.query) {
+            Ok(params) => {
+                let client_name = oauth::load_store(paths)?
+                    .clients
+                    .iter()
+                    .find(|client| client.client_id == params.client_id)
+                    .map(|client| client.client_name.clone())
+                    .unwrap_or_else(|| "client".to_owned());
+                let page = oauth::authorize_page(&params, &client_name, None);
+                http::respond_with_headers(
+                    writer,
+                    200,
+                    "text/html; charset=utf-8",
+                    &NO_FRAMING,
+                    page.as_bytes(),
+                )?;
+            }
+            // Render the reason; never redirect an unvalidated request.
+            Err(err) => {
+                let page = format!("<!doctype html><p>{err}</p>");
+                http::respond_with_headers(
+                    writer,
+                    400,
+                    "text/html; charset=utf-8",
+                    &NO_FRAMING,
+                    page.as_bytes(),
+                )?;
+            }
+        },
+        ("POST", "/oauth/authorize") => {
+            let form = String::from_utf8_lossy(&request.body);
+            match oauth::approve_authorize(paths, &form) {
+                Ok(Ok(redirect)) => http::respond_with_headers(
+                    writer,
+                    302,
+                    "text/plain",
+                    &[("Location", &redirect)],
+                    b"",
+                )?,
+                Ok(Err(page)) => {
+                    http::respond_with_headers(
+                        writer,
+                        200,
+                        "text/html; charset=utf-8",
+                        &NO_FRAMING,
+                        page.as_bytes(),
+                    )?;
+                }
+                Err(err) => {
+                    let page = format!("<!doctype html><p>{err}</p>");
+                    http::respond_with_headers(
+                        writer,
+                        400,
+                        "text/html; charset=utf-8",
+                        &NO_FRAMING,
+                        page.as_bytes(),
+                    )?;
+                }
+            }
+        }
+        ("POST", "/oauth/token") => {
+            let form = String::from_utf8_lossy(&request.body);
+            match oauth::token_endpoint(paths, &form) {
+                Ok(response) => {
+                    http::respond_with_headers(
+                        writer,
+                        200,
+                        "application/json",
+                        &NO_STORE,
+                        &serde_json::to_vec(&response)?,
+                    )?;
+                }
+                Err(error) => {
+                    http::respond_with_headers(
+                        writer,
+                        400,
+                        "application/json",
+                        &NO_STORE,
+                        &serde_json::to_vec(&error)?,
+                    )?;
+                }
+            }
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
 }
 
 fn handle_http_rpc(
@@ -4347,7 +4495,9 @@ fn dispatch_request_with_auth(
             },
         },
         ArchcarRequest::RevokeAccessToken { name_or_id } => {
-            match remote::revoke_named_token(&auth.paths, &name_or_id) {
+            // One lock around the token's removal and its grants' end, so a
+            // refresh cannot land between them and resurrect the client.
+            match super::oauth::revoke_access_token(&auth.paths, &name_or_id) {
                 Ok(Some(token)) => {
                     // A revoked credential's phones go silent with it.
                     let db_path = state.lock().unwrap().db_path.clone();
@@ -4372,6 +4522,37 @@ fn dispatch_request_with_auth(
         }
         // `saved` is left false: which peers a client has saved is the
         // client's knowledge, not this daemon's.
+        ArchcarRequest::ListOauthClients => match super::oauth::load_store(&auth.paths) {
+            Ok(store) => ArchcarResponse::OauthClients {
+                clients: store
+                    .clients
+                    .iter()
+                    .map(|client| super::protocol::OauthClientSummary {
+                        client_id: client.client_id.clone(),
+                        client_name: client.client_name.clone(),
+                        created_ms: client.created_ms,
+                        has_grant: store
+                            .refresh_grants
+                            .iter()
+                            .any(|grant| grant.client_id == client.client_id),
+                    })
+                    .collect(),
+            },
+            Err(err) => ArchcarResponse::Error {
+                message: err.to_string(),
+            },
+        },
+        ArchcarRequest::RemoveOauthClient { client_id } => {
+            match super::oauth::remove_client(&auth.paths, &client_id) {
+                Ok(Some(client_name)) => ArchcarResponse::OauthClientRemoved { client_name },
+                Ok(None) => ArchcarResponse::Error {
+                    message: format!("no oauth client with id `{client_id}`"),
+                },
+                Err(err) => ArchcarResponse::Error {
+                    message: err.to_string(),
+                },
+            }
+        }
         ArchcarRequest::DiscoverTailscalePeers { port } => {
             match crate::archcar::tailscale::discover(port, &[]) {
                 Ok(peers) => ArchcarResponse::TailscalePeers { peers },
@@ -10645,6 +10826,202 @@ mod tests {
             ),
         );
         assert!(reply.starts_with("HTTP/1.1 202"), "{reply}");
+    }
+
+    /// The OAuth surface answers over HTTP: discovery documents without a
+    /// credential, a 401 that points at them, and a registration that an
+    /// authorize page then validates against.
+    /// Review 2 test gap: the real `revoke_access_token` RPC (not the
+    /// helpers) severs an OAuth grant, and token responses are marked
+    /// no-store while the consent page refuses framing.
+    #[test]
+    fn the_revoke_rpc_severs_oauth_grants_and_oauth_headers_protect_credentials() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+        remote::ensure_token(&paths).unwrap();
+        let pasted = remote::create_named_token(
+            &paths,
+            "owner",
+            crate::archcar::access::AccessLevel::Manage,
+            None,
+        )
+        .unwrap();
+
+        // Register and run the code flow with the oauth module directly;
+        // the wire form is covered by the discovery test.
+        let registration = serde_json::json!({
+            "client_name": "Client",
+            "redirect_uris": ["https://client.example/cb"],
+        });
+        let client =
+            super::super::oauth::register_client(&paths, registration.to_string().as_bytes())
+                .unwrap();
+        let client_id = client["client_id"].as_str().unwrap().to_owned();
+        let verifier = "a".repeat(43);
+        let challenge = {
+            use sha2::Digest as _;
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .encode(sha2::Sha256::digest(verifier.as_bytes()))
+        };
+        let form = format!(
+            "client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&code_challenge={challenge}&token={}&level=manage",
+            pasted.token
+        );
+        let redirect = super::super::oauth::approve_authorize(&paths, &form)
+            .unwrap()
+            .unwrap();
+        let code = redirect
+            .split("code=")
+            .nth(1)
+            .unwrap()
+            .split('&')
+            .next()
+            .unwrap()
+            .to_owned();
+
+        // The token endpoint over HTTP answers no-store.
+        let body = format!(
+            "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&code_verifier={verifier}"
+        );
+        let reply = http_exchange(
+            temp.path(),
+            &format!(
+                "POST /oauth/token HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(reply.contains("Cache-Control: no-store"), "{reply}");
+        let access_token = reply
+            .split("\"access_token\":\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned();
+        let refresh_secret = reply
+            .split("\"refresh_token\":\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned();
+
+        // The consent page refuses framing.
+        let query = format!(
+            "response_type=code&code_challenge_method=S256&client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&code_challenge={challenge}"
+        );
+        let reply = http_exchange(
+            temp.path(),
+            &format!("GET /oauth/authorize?{query} HTTP/1.1\r\nHost: x\r\n\r\n"),
+        );
+        assert!(reply.contains("X-Frame-Options: DENY"), "{reply}");
+        assert!(reply.contains("frame-ancestors 'none'"), "{reply}");
+
+        // The actual RPC revokes the minted token; the refresh grant dies
+        // with it, through dispatch, not through the helpers.
+        let minted_id = remote::load_named_tokens(&paths)
+            .unwrap()
+            .into_iter()
+            .find(|named| named.token == access_token)
+            .unwrap()
+            .id;
+        let owner = ConnectionAuth {
+            access: crate::archcar::access::AccessLevel::Full,
+            credential: None,
+            paths: paths.clone(),
+        };
+        let state = empty_state(temp.path());
+        let response = dispatch_request_with_auth(
+            ArchcarRequest::RevokeAccessToken {
+                name_or_id: minted_id,
+            },
+            &state,
+            &owner,
+        );
+        assert!(
+            matches!(response, ArchcarResponse::AccessTokenRevoked { .. }),
+            "{response:?}"
+        );
+        let refresh_body = format!(
+            "grant_type=refresh_token&refresh_token={refresh_secret}&client_id={client_id}"
+        );
+        let reply = http_exchange(
+            temp.path(),
+            &format!(
+                "POST /oauth/token HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{refresh_body}",
+                refresh_body.len()
+            ),
+        );
+        assert!(reply.starts_with("HTTP/1.1 400"), "{reply}");
+    }
+
+    #[test]
+    fn oauth_discovery_registration_and_the_401_pointer_work_over_http() {
+        let temp = tempfile::tempdir().unwrap();
+
+        // 401 on /mcp carries the resource-metadata pointer.
+        let reply = http_exchange(
+            temp.path(),
+            "POST /mcp HTTP/1.1\r\nHost: d.example\r\nX-Forwarded-Proto: https\r\nContent-Length: 2\r\n\r\n{}",
+        );
+        assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
+        assert!(
+            reply.contains(
+                "WWW-Authenticate: Bearer resource_metadata=\"https://d.example/.well-known/oauth-protected-resource\""
+            ),
+            "{reply}"
+        );
+
+        // Discovery names the endpoints on the request's own origin.
+        let reply = http_exchange(
+            temp.path(),
+            "GET /.well-known/oauth-authorization-server HTTP/1.1\r\nHost: d.example\r\nX-Forwarded-Proto: https\r\n\r\n",
+        );
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(
+            reply.contains("\"token_endpoint\":\"https://d.example/oauth/token\""),
+            "{reply}"
+        );
+
+        // Register, then the authorize page renders for that client.
+        let body = r#"{"client_name":"Web","redirect_uris":["https://web.example/cb"]}"#;
+        let reply = http_exchange(
+            temp.path(),
+            &format!(
+                "POST /oauth/register HTTP/1.1\r\nHost: d.example\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        assert!(reply.starts_with("HTTP/1.1 201"), "{reply}");
+        let client_id = reply
+            .split("\"client_id\":\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned();
+        let reply = http_exchange(
+            temp.path(),
+            &format!(
+                "GET /oauth/authorize?response_type=code&code_challenge_method=S256&code_challenge=x&client_id={client_id}&redirect_uri=https%3A%2F%2Fweb.example%2Fcb HTTP/1.1\r\nHost: d.example\r\n\r\n"
+            ),
+        );
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(reply.contains("Authorize Web"), "{reply}");
+
+        // An unregistered redirect_uri renders an error, never a redirect.
+        let reply = http_exchange(
+            temp.path(),
+            &format!(
+                "GET /oauth/authorize?response_type=code&code_challenge_method=S256&code_challenge=x&client_id={client_id}&redirect_uri=https%3A%2F%2Fevil.example%2Fcb HTTP/1.1\r\nHost: d.example\r\n\r\n"
+            ),
+        );
+        assert!(reply.starts_with("HTTP/1.1 400"), "{reply}");
+        assert!(!reply.contains("Location:"), "{reply}");
     }
 
     /// One round trip over a real socket pair: send one request line under

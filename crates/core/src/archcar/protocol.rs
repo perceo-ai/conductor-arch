@@ -917,6 +917,12 @@ pub enum ArchcarRequest {
     RevokeAccessToken {
         name_or_id: String,
     },
+    /// Clients the OAuth server has registered (dynamic registration is
+    /// unauthenticated, so the owner needs to see and prune them).
+    ListOauthClients,
+    RemoveOauthClient {
+        client_id: String,
+    },
     /// Archductor daemons on the serving machine's tailnet. Lets a client that
     /// cannot run `tailscale` itself (the phone) find peers to pair with.
     DiscoverTailscalePeers {
@@ -1104,6 +1110,17 @@ pub enum ArchcarRequest {
         app_bundle: String,
     },
     Subscribe,
+}
+
+/// A registered OAuth client, for the owner's listing: ids, names and
+/// timestamps only.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OauthClientSummary {
+    pub client_id: String,
+    pub client_name: String,
+    pub created_ms: u64,
+    /// Whether the client currently holds a refresh grant.
+    pub has_grant: bool,
 }
 
 /// A named access token, without its body. `token_suffix` (the last four
@@ -1566,6 +1583,12 @@ pub enum ArchcarResponse {
     },
     AccessTokenRevoked {
         name: String,
+    },
+    OauthClients {
+        clients: Vec<OauthClientSummary>,
+    },
+    OauthClientRemoved {
+        client_name: String,
     },
     BackgroundTaskSaved {
         task: BackgroundTask,
@@ -2678,6 +2701,10 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::RevokeAccessToken { name_or_id } => {
             format!("revoke_access_token name_or_id={name_or_id}")
         }
+        ArchcarRequest::ListOauthClients => "list_oauth_clients".to_owned(),
+        ArchcarRequest::RemoveOauthClient { client_id } => {
+            format!("remove_oauth_client client_id={client_id}")
+        }
         ArchcarRequest::DiscoverTailscalePeers { port } => format!(
             "discover_tailscale_peers port={}",
             port.map(|p| p.to_string()).unwrap_or_else(|| "default".to_owned())
@@ -3326,6 +3353,12 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         ),
         ArchcarResponse::AccessTokenRevoked { name } => {
             format!("access_token_revoked name={name}")
+        }
+        ArchcarResponse::OauthClients { clients } => {
+            format!("oauth_clients count={}", clients.len())
+        }
+        ArchcarResponse::OauthClientRemoved { client_name } => {
+            format!("oauth_client_removed client_name={client_name}")
         }
         ArchcarResponse::BackgroundTaskSaved { task } => format!(
             "background_task_saved id={} status={} workspace={}",

@@ -122,6 +122,36 @@ impl NotificationDeviceStore {
         Ok(removed)
     }
 
+    /// Remove registrations whose registering token no longer authenticates
+    /// — revoked behind our back or, the case `remove_registered_by` cannot
+    /// catch, *expired*. An expired credential's phone goes silent exactly
+    /// like a revoked one's. Devices registered over the Unix socket
+    /// (`registered_by` NULL) are the owner's and stay.
+    pub fn prune_dead_registrations(
+        &self,
+        registrant_is_live: impl Fn(&str) -> bool,
+    ) -> Result<usize> {
+        let conn = self.open()?;
+        let registrants: Vec<String> = {
+            let mut stmt = conn.prepare(
+                "SELECT DISTINCT registered_by FROM notification_devices
+                 WHERE registered_by IS NOT NULL",
+            )?;
+            let rows = stmt.query_map([], |row| row.get(0))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let mut removed = 0;
+        for registrant in registrants {
+            if !registrant_is_live(&registrant) {
+                removed += conn.execute(
+                    "DELETE FROM notification_devices WHERE registered_by = ?1",
+                    params![registrant],
+                )?;
+            }
+        }
+        Ok(removed)
+    }
+
     pub fn list(&self) -> Result<Vec<NotificationDevice>> {
         let conn = self.open()?;
         let mut stmt = conn.prepare(
@@ -417,6 +447,29 @@ fn truncated(value: &str, max: usize) -> String {
 }
 
 pub fn notify_event(db_path: PathBuf, event: ArchcarEvent) {
+    // A token that expired since it registered its phone must stop that
+    // phone's pushes; expiry fires no revoke RPC, so the send path sweeps.
+    let paths = crate::paths::AppPaths::from_env();
+    if paths.database_path == db_path {
+        match crate::archcar::remote::load_named_tokens(&paths) {
+            Ok(tokens) => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|elapsed| elapsed.as_millis() as u64)
+                    .unwrap_or(0);
+                if let Err(err) =
+                    NotificationDeviceStore::new(&db_path).prune_dead_registrations(|id| {
+                        tokens
+                            .iter()
+                            .any(|token| token.id == id && !token.expired(now))
+                    })
+                {
+                    warn!("expired-token notification devices were not pruned: {err:#}");
+                }
+            }
+            Err(err) => warn!("named tokens unreadable; device prune skipped: {err:#}"),
+        }
+    }
     let thread_id = match &event {
         ArchcarEvent::TurnCompleted { thread_id, .. } => Some(*thread_id),
         ArchcarEvent::SessionError { thread_id, .. } => *thread_id,
@@ -858,6 +911,43 @@ mod tests {
         let conn = Connection::open(&db_path).unwrap();
         crate::storage::migrate_workspace_db(&conn).unwrap();
         (temp, db_path)
+    }
+
+    /// Review 3: expiring a token must stop its phone notifications, not
+    /// just revoking it. The send path prunes devices whose registering
+    /// token no longer authenticates; owner devices (no registrant) stay.
+    #[test]
+    fn an_expired_registrants_devices_are_pruned() {
+        let (_temp, db_path) = migrated_db();
+        let store = NotificationDeviceStore::new(&db_path);
+        store
+            .register_by("ios", "owner-device", "com.example.app", None)
+            .unwrap();
+        store
+            .register_by("ios", "live-device", "com.example.app", Some("live-token"))
+            .unwrap();
+        store
+            .register_by(
+                "ios",
+                "expired-device",
+                "com.example.app",
+                Some("dead-token"),
+            )
+            .unwrap();
+
+        let removed = store
+            .prune_dead_registrations(|id| id == "live-token")
+            .unwrap();
+        assert_eq!(removed, 1);
+        let tokens: Vec<String> = store
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|device| device.token)
+            .collect();
+        assert!(tokens.contains(&"owner-device".to_owned()));
+        assert!(tokens.contains(&"live-device".to_owned()));
+        assert!(!tokens.contains(&"expired-device".to_owned()));
     }
 
     #[test]
