@@ -44,6 +44,7 @@ fn main() -> Result<()> {
     wait_for_endpoint_if_service_managed(&paths);
     reconcile_managed_sessions_on_startup(&paths)?;
     let server = ArchcarServer::bind(paths)?;
+    archductor_core::mcp::spawn_archductor_mcp_repair();
     server.serve()
 }
 
