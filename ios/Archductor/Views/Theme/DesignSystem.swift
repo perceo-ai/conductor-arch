@@ -399,6 +399,7 @@ struct SegmentedControl<Value: Hashable>: View {
     let options: [(value: Value, label: String)]
     let selection: Value
     let select: (Value) -> Void
+    @Namespace private var marks
 
     var body: some View {
         HStack(spacing: 2) {
@@ -414,9 +415,11 @@ struct SegmentedControl<Value: Hashable>: View {
                         .padding(.vertical, 8)
                         .background {
                             if isSelected {
-                                RoundedRectangle(cornerRadius: Metrics.radiusMedium, style: .continuous)
-                                    .fill(palette.popover)
-                                    .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                                SelectionMark(namespace: marks) {
+                                    RoundedRectangle(cornerRadius: Metrics.radiusMedium, style: .continuous)
+                                        .fill(palette.popover)
+                                        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                                }
                             }
                         }
                         .contentShape(Rectangle())
@@ -425,6 +428,7 @@ struct SegmentedControl<Value: Hashable>: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+        .animation(Motion.change, value: selection)
         .padding(3)
         .background(
             palette.selected,

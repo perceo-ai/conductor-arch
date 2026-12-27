@@ -9,32 +9,25 @@ struct ChatView: View {
     /// What a caller adds around the conversation; the Archductor screen uses
     /// it for its title, its WATCHING strip and its menu.
     let chrome: ChatChrome?
-    /// Drafts kept by whoever outlives this view, one per chat. Without
-    /// them, `ownDrafts` keeps them for as long as the view is up.
-    let drafts: ChatDrafts?
-    @State private var ownDrafts = ChatDrafts()
-    @State private var showQueue = false
+    /// Drafts, places and opened steps, which outlive this view.
+    let pane: WorkspacePaneState
     @Environment(ShellState.self) private var shell
+    @Environment(\.settling) private var settling
     @FocusState private var composerFocused: Bool
-    /// Whether the end of the transcript is on screen. Only read when the
-    /// composer takes focus: opening the keyboard should keep the newest
-    /// message in view, but not drag back someone who had scrolled up to read.
-    @State private var isAtTail = false
-    @State private var keepTail = false
 
-    init(store: ChatStore, chrome: ChatChrome? = nil, drafts: ChatDrafts? = nil) {
+    init(store: ChatStore, chrome: ChatChrome? = nil, pane: WorkspacePaneState) {
         self.store = store
         self.chrome = chrome
-        self.drafts = drafts
+        self.pane = pane
     }
 
-    private var composerDrafts: ChatDrafts { drafts ?? ownDrafts }
+    private var place: ChatPlace { pane.place(in: store.selectedThreadID) }
 
     /// The draft of the chat on show: switching tabs swaps it for that
     /// chat's own.
     private var draft: String {
-        get { composerDrafts.text(for: store.selectedThreadID) }
-        nonmutating set { composerDrafts.set(newValue, for: store.selectedThreadID) }
+        get { pane.drafts.text(for: store.selectedThreadID) }
+        nonmutating set { pane.drafts.set(newValue, for: store.selectedThreadID) }
     }
 
     private var draftBinding: Binding<String> {
@@ -44,7 +37,10 @@ struct ChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             chrome?.header
-            transcript
+            // One per chat, so each opens where it was left.
+            Transcript(store: store, place: place, composerFocused: composerFocused)
+                .id(store.selectedThreadID)
+                .fadesIn(on: store.selectedThreadID)
             // Below the transcript rather than inset over it: `scrollTo` does
             // not count an inset, so the newest message would land behind the
             // composer. The dock's fade supplies the overlap.
@@ -68,7 +64,7 @@ struct ChatView: View {
                 }
             }
         }
-        .task { await store.observe() }
+        .task(id: ObjectIdentifier(store)) { await store.observe() }
         .onChange(of: composerFocused) { _, focused in shell.typing = focused }
         .onDisappear { shell.typing = false }
     }
@@ -93,73 +89,11 @@ struct ChatView: View {
         return "\(store.workspace) · \(agent)"
     }
 
-    private static let tailID = "transcript-tail"
-
-    private var transcript: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    let items = store.items
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        TimelineRow(item: item)
-                            .padding(.top, index == 0 ? 0 : gap(before: item, after: items[index - 1]))
-                            .id(item.id)
-                    }
-                    Color.clear
-                        .frame(height: 24)
-                        .id(Self.tailID)
-                        .onAppear { isAtTail = true }
-                        .onDisappear { isAtTail = false }
-                }
-                .padding(.horizontal, Metrics.pageInset)
-                .padding(.top, 12)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable { await store.refreshAll() }
-            .overlay {
-                if store.items.isEmpty {
-                    EmptyStateView(
-                        title: "No messages yet", systemImage: "bubble.left",
-                        detail: "Send a message to start the chat.", fill: \.content)
-                }
-            }
-            // Following the tail is the whole point of watching from a phone.
-            .onChange(of: store.items.last?.id) { _, last in
-                guard last != nil else { return }
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.tailID, anchor: .bottom) }
-            }
-            .onChange(of: store.items.last?.body) { _, _ in
-                proxy.scrollTo(Self.tailID, anchor: .bottom)
-            }
-            // A chat opened from the Chats tab arrives already loaded, so
-            // neither change above fires for it.
-            .onAppear { proxy.scrollTo(Self.tailID, anchor: .bottom) }
-            .onChange(of: composerFocused) { _, focused in keepTail = focused && isAtTail }
-            .onReceive(NotificationCenter.default.publisher(
-                for: UIResponder.keyboardDidShowNotification)
-            ) { _ in
-                guard keepTail else { return }
-                withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(Self.tailID, anchor: .bottom) }
-            }
-        }
-    }
-
-    /// Consecutive tool rows read as one block of work; a new question opens
-    /// the widest gap, so turns are visible at a glance.
-    private func gap(before item: ProjectionItem, after previous: ProjectionItem) -> CGFloat {
-        switch (previous.presentation, item.presentation) {
-        case (.card, .card): 0
-        case (_, .userMessage): 30
-        case (.userMessage, _): 22
-        default: 14
-        }
-    }
-
     /// Everything pinned to the bottom edge, over a fade so text dissolves
     /// under it instead of being cut by a rule.
     private var dock: some View {
         VStack(spacing: 8) {
-            if store.isStale {
+            if store.isStale, !settling {
                 StaleBanner(isDisconnected: store.isDisconnected, cause: store.composerError)
             }
             if store.isBlocked { blockedBanner }
@@ -218,7 +152,7 @@ struct ChatView: View {
     }
 
     private var queueStrip: some View {
-        DisclosureGroup(isExpanded: $showQueue) {
+        DisclosureGroup(isExpanded: Bindable(place).queueShown) {
             ForEach(store.queued) { input in
                 HStack(spacing: 14) {
                     Text(input.displayText)
@@ -386,14 +320,16 @@ struct ChatView: View {
             .accessibilityIdentifier("chat-interrupt")
         } else {
             Button {
-                let text = composerDrafts.take(for: store.selectedThreadID)
+                let text = pane.drafts.take(for: store.selectedThreadID)
+                // Wherever they were reading, the answer comes at the end.
+                place.anchor = nil
                 Task { await store.send(text) }
             } label: {
                 roundGlyph(
                     AppIcon.send.rawValue,
                     ink: canSend ? palette.accentOn : palette.textMuted,
                     fill: canSend ? palette.accent : palette.selected)
-                    .animation(.easeOut(duration: Theme.Motion.fast), value: canSend)
+                    .animation(Motion.change, value: canSend)
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
@@ -437,9 +373,147 @@ private struct ComposerChip: View {
     }
 }
 
+/// The conversation itself.
+private struct Transcript: View {
+    let store: ChatStore
+    let place: ChatPlace
+    let composerFocused: Bool
+    @State private var keeper: TranscriptKeeper
+    /// Whether the end was on screen when the composer took focus: opening the
+    /// keyboard should keep the newest message in view, but not drag back
+    /// someone who had scrolled up to read.
+    @State private var keepTail = false
+
+    init(store: ChatStore, place: ChatPlace, composerFocused: Bool) {
+        self.store = store
+        self.place = place
+        self.composerFocused = composerFocused
+        _keeper = State(initialValue: TranscriptKeeper(place: place))
+    }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    let items = store.items
+                    if store.hasEarlier { EarlierMessagesButton(store: store) }
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        TimelineRow(item: item, place: place)
+                            .background(TranscriptRowMarker(item: item.id, keeper: keeper))
+                            .padding(.top, index == 0 ? 0 : gap(before: item, after: items[index - 1]))
+                            // Part of the last row, not a row of its own to
+                            // scroll to: with one, the stack asked for another
+                            // layout on every frame at some pane heights, and
+                            // the app hung as the keyboard rose.
+                            .padding(.bottom, index == items.count - 1 ? 24 : 0)
+                            .id(item.id)
+                    }
+                }
+                .padding(.horizontal, Metrics.pageInset)
+                .padding(.top, 12)
+                .background(TranscriptProbe(keeper: keeper))
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable { await store.refreshAll() }
+            .overlay {
+                if store.items.isEmpty, !store.hasEarlier {
+                    if store.timelineLoaded {
+                        EmptyStateView(
+                            title: "No messages yet", systemImage: "bubble.left",
+                            detail: "Send a message to start the chat.", fill: \.content)
+                    } else if !store.isStale {
+                        PatientSpinner()
+                    }
+                }
+            }
+            // Following the end is the whole point of watching from a phone,
+            // for as long as the end is what is being read.
+            .onChange(of: store.items.last?.id) { old, _ in
+                guard old != nil, place.atTail else { return }
+                follow(proxy, animated: true)
+            }
+            .onChange(of: store.items.last?.body) { old, _ in
+                guard old != nil, place.atTail else { return }
+                follow(proxy, animated: false)
+            }
+            // Where it was left, or the end: once it is here, whether it was
+            // here already or has just been read.
+            .onAppear { putBack(proxy) }
+            // Older messages went in above: what was being read stays put.
+            .onChange(of: store.items.first?.id) { old, _ in if old != nil { putBack(proxy) } }
+            .onChange(of: store.timelineLoaded) { _, loaded in if loaded { putBack(proxy) } }
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { _ in putBack(proxy) }
+            .onChange(of: composerFocused) { _, focused in keepTail = focused && place.atTail }
+            .onReceive(NotificationCenter.default.publisher(
+                for: UIResponder.keyboardDidShowNotification)
+            ) { _ in
+                guard keepTail else { return }
+                follow(proxy, animated: true)
+            }
+        }
+    }
+
+    private func follow(_ proxy: ScrollViewProxy, animated: Bool) {
+        keeper.follow {
+            withAnimation(animated ? Motion.travel : nil) {
+                proxy.scrollTo(store.items.last?.id, anchor: .bottom)
+            }
+        }
+    }
+
+    private func putBack(_ proxy: ScrollViewProxy) {
+        guard !store.items.isEmpty else { return }
+        keeper.putBack(items: store.items) { item in
+            // At once: it opens where it was left, rather than going there.
+            withTransaction(\.disablesAnimations, true) {
+                proxy.scrollTo(item ?? store.items.last?.id, anchor: item == nil ? .bottom : .top)
+            }
+        }
+    }
+
+    /// Consecutive tool rows read as one block of work; a new question opens
+    /// the widest gap, so turns are visible at a glance.
+    private func gap(before item: ProjectionItem, after previous: ProjectionItem) -> CGFloat {
+        switch (previous.presentation, item.presentation) {
+        case (.card, .card): 0
+        case (_, .userMessage): 30
+        case (.userMessage, _): 22
+        default: 14
+        }
+    }
+}
+
+/// The way to what came before the newest messages, in the desktop's words.
+private struct EarlierMessagesButton: View {
+    @Environment(\.palette) private var palette
+    let store: ChatStore
+    @State private var loading = false
+
+    var body: some View {
+        Button {
+            loading = true
+            Task {
+                await store.showEarlier()
+                loading = false
+            }
+        } label: {
+            HStack(spacing: ShellMetrics.gap) {
+                if loading { ProgressView().controlSize(.mini).tint(palette.textMuted) }
+                Text("Show earlier messages")
+            }
+        }
+        .buttonStyle(QuietButtonStyle())
+        .disabled(loading)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 14)
+        .accessibilityIdentifier("chat-show-earlier")
+    }
+}
+
 struct TimelineRow: View {
     @Environment(\.palette) private var palette
     let item: ProjectionItem
+    let place: ChatPlace
 
     var body: some View {
         switch item.presentation {
@@ -454,7 +528,7 @@ struct TimelineRow: View {
         case .assistantMessage:
             MarkdownText(source: item.displayBody)
         case .card:
-            ActivityRow(item: item)
+            ActivityRow(item: item, place: place)
         }
     }
 
@@ -488,14 +562,18 @@ struct ChatChrome {
 struct ActivityRow: View {
     @Environment(\.palette) private var palette
     let item: ProjectionItem
-    @State private var expanded = false
+    let place: ChatPlace
+
+    private var expanded: Bool { place.expanded.contains(item.id) }
 
     private var isReasoning: Bool { item.renderClass == "reasoning_card" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Button {
-                withAnimation(.easeOut(duration: 0.18)) { expanded.toggle() }
+                withAnimation(Motion.travel) {
+                    if expanded { place.expanded.remove(item.id) } else { place.expanded.insert(item.id) }
+                }
             } label: {
                 label
             }

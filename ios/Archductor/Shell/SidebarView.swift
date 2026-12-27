@@ -83,6 +83,7 @@ private struct SidebarSheets: ViewModifier {
 /// repository with its workspaces.
 private struct SidebarList: View {
     @Environment(AppModel.self) private var model
+    @Environment(ShellState.self) private var shell
     @Binding var searching: Bool
     @Binding var addingRepository: Bool
     @Binding var creatingIn: RepositorySummary?
@@ -99,6 +100,8 @@ private struct SidebarList: View {
                     SidebarWorkspaces(store: store, addingRepository: $addingRepository, creatingIn: $creatingIn)
                 }
             }
+            .rowsMove(model.workspaces?.workspaces.map(\.id) ?? [])
+            .keepsScroll("sidebar", in: shell.scroll)
         }
         .refreshable {
             async let inventory: Void? = model.workspaces?.refresh()
@@ -164,10 +167,11 @@ private struct SidebarPageButton: View {
 }
 
 private struct SidebarStaleNote: View {
+    @Environment(\.settling) private var settling
     let store: WorkspacesStore
 
     var body: some View {
-        if store.isStale {
+        if store.isStale, !settling {
             StaleBanner(isDisconnected: store.isDisconnected, cause: store.lastError)
                 .padding(.top, ShellMetrics.gap)
         }
@@ -187,7 +191,7 @@ private struct SidebarArchductors: View {
             SidebarHeading(
                 title: "Archductors", count: store.archductors.count,
                 folded: shell.archductorsFolded,
-                toggleFold: { shell.archductorsFolded.toggle() }
+                toggleFold: { withAnimation(Motion.travel) { shell.archductorsFolded.toggle() } }
             ) {
                 SidebarIconButton(icon: .add, label: "New Archductor") { creating = true }
                     .accessibilityIdentifier("new-archductor")
@@ -374,7 +378,7 @@ struct SidebarToggle: View {
         SidebarIconButton(
             icon: .sidebar, label: shell.sidebarShown ? "Hide sidebar" : "Show sidebar"
         ) {
-            withAnimation(.easeOut(duration: Theme.Motion.base)) { shell.sidebarShown.toggle() }
+            shell.toggleSidebar()
         }
         .frame(height: SidebarMetrics.row)
     }

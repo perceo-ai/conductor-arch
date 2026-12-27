@@ -7,6 +7,7 @@ struct PanelTabStrip<Item: Hashable & Identifiable>: View {
     let items: [Item]
     let title: (Item) -> String
     @Binding var selection: Item
+    @Namespace private var marks
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -21,15 +22,21 @@ struct PanelTabStrip<Item: Hashable & Identifiable>: View {
                             .foregroundStyle(selected ? palette.textStrong : palette.textMuted)
                             .padding(.horizontal, ShellMetrics.gap)
                             .frame(height: ShellMetrics.sectionHeader)
-                            .background(
-                                selected ? palette.selected : .clear,
-                                in: RoundedRectangle(cornerRadius: ShellMetrics.rowRadius, style: .continuous))
+                            .background {
+                                if selected {
+                                    SelectionMark(namespace: marks) {
+                                        RoundedRectangle(cornerRadius: ShellMetrics.rowRadius, style: .continuous)
+                                            .fill(palette.selected)
+                                    }
+                                }
+                            }
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
+            .animation(Motion.change, value: selection)
             .padding(.horizontal, ShellMetrics.gap)
         }
         // On the scroll view, which would otherwise take all the height it

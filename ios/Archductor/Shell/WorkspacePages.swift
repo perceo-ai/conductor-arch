@@ -90,11 +90,13 @@ struct DashboardPage: View {
                 }
             }
             .padding(ShellMetrics.gap)
+            .keepsScroll("dashboard", in: shell.scroll)
         }
     }
 }
 
 private struct DashboardColumn: View {
+    @Environment(ShellState.self) private var shell
     @Environment(\.palette) private var palette
     let stage: WorkspaceStage
     let workspaces: [WorkspaceSummary]
@@ -126,6 +128,7 @@ private struct DashboardColumn: View {
                         DashboardCard(workspace: workspace) { open(workspace) }
                     }
                 }
+                .keepsScroll("dashboard-\(stage)", in: shell.scroll)
             }
         }
         .frame(width: ShellMetrics.sidebarWidth(compact: true), alignment: .leading)
@@ -210,9 +213,9 @@ struct HistoryPage: View {
     @Environment(ShellState.self) private var shell
     @Environment(\.palette) private var palette
     let store: WorkspacesStore
-    @State private var filter: HistoryFilter = .all
 
     var body: some View {
+        let filter = shell.historyFilter
         let shown = filter.apply(to: store.workspaces)
         VStack(spacing: 0) {
             PageHeader(title: "History", detail: "Every workspace, archived ones included") {
@@ -220,7 +223,7 @@ struct HistoryPage: View {
                     ForEach(HistoryFilter.allCases) { item in
                         let selected = filter == item
                         Button {
-                            filter = item
+                            shell.historyFilter = item
                         } label: {
                             Text(item.rawValue)
                                 .font(selected ? Typeface.secondaryStrong : Typeface.secondary)
@@ -253,6 +256,8 @@ struct HistoryPage: View {
                             Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
                         }
                     }
+                    .rowsMove(shown.map(\.id))
+                    .keepsScroll("history-\(filter.rawValue)", in: shell.scroll)
                 }
                 .refreshable { await store.refresh() }
             }

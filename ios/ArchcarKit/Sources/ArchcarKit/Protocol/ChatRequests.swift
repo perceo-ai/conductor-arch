@@ -11,9 +11,18 @@ public struct ListChatThreadsRequest: ArchcarRequestBody {
 public struct GetChatProjectionRequest: ArchcarRequestBody {
     public static let typeName = "get_chat_projection"
     public let threadID: Int64
-    public init(threadID: Int64) { self.threadID = threadID }
+    /// Only the newest this many top-level rows, with their nested ones. Nil
+    /// for the whole timeline.
+    public let limit: Int?
+    public init(threadID: Int64, limit: Int? = nil) {
+        self.threadID = threadID
+        self.limit = limit
+    }
 
-    private enum CodingKeys: String, CodingKey { case threadID = "thread_id" }
+    private enum CodingKeys: String, CodingKey {
+        case limit
+        case threadID = "thread_id"
+    }
 }
 
 public struct CreateChatThreadRequest: ArchcarRequestBody {
