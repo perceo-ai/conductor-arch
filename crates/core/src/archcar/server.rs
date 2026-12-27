@@ -10261,6 +10261,176 @@ mod tests {
         }
     }
 
+    /// Review 4, minor 2: the MCP filter itself, over a local test socket —
+    /// the bridge dials the daemon at `full`, so only `call_tool`'s own
+    /// guest rebuild stands between a read bearer and the full reply.
+    /// Removing that rebuild fails this test.
+    #[cfg(unix)]
+    #[test]
+    fn no_guest_mcp_reply_carries_the_canary() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+        let temp = tempfile::Builder::new()
+            .prefix("archcar-mcp-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let paths = test_paths(temp.path());
+        let db_path = temp.path().join("data/archductor.db");
+        let repo_path = init_repo(temp.path().join(format!("demo-{CANARY}")));
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo_path,
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join(format!("ws-{CANARY}"))),
+            })
+            .unwrap();
+        let store = WorkspaceStore::open_with_logs(&db_path, temp.path().join("logs")).unwrap();
+        store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "guest-ws".to_owned(),
+                branch: "lc/guest".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+
+        // A tiny local daemon on the real Unix endpoint: the socket is
+        // `full`, exactly like production, serving one connection per call.
+        let state = empty_state(temp.path());
+        state.lock().unwrap().db_path = db_path;
+        let endpoint = paths.archcar_endpoint_path();
+        std::fs::create_dir_all(endpoint.parent().unwrap()).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(&endpoint).unwrap();
+        let server_state = Arc::clone(&state);
+        let server_paths = paths.clone();
+        // Serves until the test ends; the thread is deliberately not joined
+        // (the client may probe-connect, so the accept count is not fixed).
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { break };
+                let _ = handle_connection(
+                    stream,
+                    Arc::clone(&server_state),
+                    None,
+                    ConnectionAuth {
+                        access: crate::archcar::access::AccessLevel::Full,
+                        credential: None,
+                        paths: server_paths.clone(),
+                    },
+                );
+            }
+        });
+
+        let client = crate::archcar::client::ArchcarClient::local(&paths);
+        let read = crate::mcp_server::McpOptions::new(false, crate::mcp_server::McpProfile::Full)
+            .with_access(crate::archcar::access::AccessLevel::Read);
+        let full = crate::mcp_server::McpOptions::new(false, crate::mcp_server::McpProfile::Full);
+        for tool in ["list_repositories", "list_workspaces"] {
+            let value =
+                crate::mcp_server::call_tool(&client, tool, &serde_json::json!({}), read).unwrap();
+            let line = value.to_string();
+            assert!(!line.contains(CANARY), "`{tool}` leaked over MCP: {line}");
+            assert!(!line.is_empty());
+            // At full the same call carries the seeded paths, proving the
+            // canary was there to leak.
+            let value =
+                crate::mcp_server::call_tool(&client, tool, &serde_json::json!({}), full).unwrap();
+            assert!(
+                value.to_string().contains(CANARY),
+                "`{tool}` at full did not see the seeded store"
+            );
+        }
+    }
+
+    /// Review 4, minor 2: the HTTP stream wiring. A live read-bearer HTTP
+    /// subscription receives an allowed event and never a denied one, so
+    /// removing the HTTP stream's filter fails this test.
+    #[test]
+    fn a_live_guest_http_stream_never_carries_a_denied_event() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+        let named = remote::create_named_token(
+            &paths,
+            "watcher",
+            crate::archcar::access::AccessLevel::Read,
+            None,
+        )
+        .unwrap();
+
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::net::TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        let mut server_writer = accepted;
+
+        let state = empty_state(temp.path());
+        let auth = ConnectionAuth {
+            access: crate::archcar::access::AccessLevel::Read,
+            credential: Some(named.token.clone()),
+            paths: paths.clone(),
+        };
+        let server_state = Arc::clone(&state);
+        let server = std::thread::spawn(move || {
+            let _ = handle_http_rpc(
+                br#"{"type":"subscribe"}"#,
+                auth,
+                &mut server_writer,
+                server_state,
+            );
+        });
+        std::thread::sleep(Duration::from_millis(100));
+
+        // A denied event with the canary, then an allowed one: receiving
+        // the allowed one proves the denied one was dropped, not just late.
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::SessionError {
+                session_id: Some(1),
+                thread_id: Some(1),
+                message: CANARY.to_owned(),
+            },
+        );
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::SessionReady {
+                session_id: 7,
+                thread_id: 7,
+            },
+        );
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(client.try_clone().unwrap());
+        let event_line = loop {
+            let mut line = String::new();
+            std::io::BufRead::read_line(&mut reader, &mut line).unwrap();
+            assert!(!line.is_empty(), "stream ended before any event");
+            assert!(!line.contains(CANARY), "denied event delivered: {line}");
+            if line.contains("session_ready") {
+                break line;
+            }
+        };
+        assert!(event_line.contains("\"session_id\":7"), "{event_line}");
+
+        // End the subscription the way revocation does, so the join returns.
+        remote::revoke_named_token(&paths, "watcher").unwrap();
+        std::thread::sleep(SUBSCRIPTION_REVALIDATION_INTERVAL + Duration::from_millis(100));
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::SessionReady {
+                session_id: 8,
+                thread_id: 8,
+            },
+        );
+        drop(reader);
+        drop(client);
+        server.join().unwrap();
+    }
+
     /// Regression over HTTP, mirroring the TCP tests: a read bearer cannot
     /// reach credentials and a manage bearer cannot cause code to run.
     #[test]
