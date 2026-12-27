@@ -15,6 +15,15 @@
   so Rune connections are unaffected (they use the shared token or SSH);
   UI lands with a later step. HTTPS/MCP-over-HTTP, Docker self-hosting,
   and OAuth are the next steps in the design doc.
+## iOS Portrait Shell (2026-12-26)
+
+- The phone app is no longer landscape-only. iPhone now supports portrait in
+  the app metadata and switches the shell below phone-portrait widths to one
+  section at a time: the sidebar first, then the selected page, workspace, or
+  Archductor chat full width with a Show sidebar control at the top.
+- Landscape phone widths and iPad-sized widths keep the existing desktop-like
+  split sidebar + pane layout.
+- CLI and Electron desktop are unchanged; this is an iOS layout-only change.
 
 ## iOS Compact Type And Density Everywhere (2026-12-24)
 
