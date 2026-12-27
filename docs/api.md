@@ -66,6 +66,19 @@ credential authenticate the same first-line handshake:
   connection without a restart, and an open subscription re-checks its
   credential between events, so revocation also ends live streams.
 
+The daemon can also serve HTTP on one address (`ARCHDUCTOR_ARCHCAR_HTTP`,
+bare port = loopback): `POST /rpc` takes a bare request JSON and answers the
+bare response (a `subscribe` body answers a close-delimited NDJSON event
+stream), `POST /mcp` takes one MCP JSON-RPC message per request (202 for
+notifications), `GET /healthz` needs no credential. Authentication is
+`Authorization: Bearer <token>` against the same two credential kinds,
+re-read per request; the same per-request level enforcement applies (401
+unauthenticated, 403 with the error envelope when the level is too low).
+MCP tool calls enforce the bearer's level in the MCP layer, on the archcar
+request each call builds. One request per connection (`Connection: close`);
+chunked request bodies are refused. The listener is cleartext — terminate
+TLS in front of it.
+
 TLS was considered and
 not built: it would encrypt the channel but leave the single shared credential
 and the open port in place, where SSH removes all three problems using the
