@@ -31,10 +31,15 @@
 //!    knobs, chat-thread lifecycle without content, todos, tasks,
 //!    summaries, local review comments, layout presets, notification
 //!    devices.
-//! 4. `Read` observes: listings, statuses, and the rendered conversation.
-//!    (Judgment call, documented for the owner: chat messages may quote
-//!    file contents an agent chose to print; the raw artifacts — files,
-//!    diffs, logs, transcripts, screens — are still `Full`.)
+//! 4. `Read` observes: listings and statuses. After the second security
+//!    review, chat content, queued prompts and pending approval details
+//!    are `Full` too — they can quote private code. These, and several
+//!    former `Manage` requests whose side effects reach an agent's input
+//!    or run git (fork_chat_thread, rename_workspace, apply_agent_context,
+//!    save_summary, rename_archductor, set_archductor_watch_paused,
+//!    interrupt_turn, set_project_default_preset), were resolved to `Full`
+//!    on the rule "where the level is in doubt, choose full"; the owner
+//!    can relax them later via `docs/access-levels.md`.
 
 use serde::{Deserialize, Serialize};
 
@@ -91,12 +96,7 @@ impl std::fmt::Display for AccessLevel {
 /// settings or screen *contents*, and nothing can cause code to run.
 pub const READ_REQUESTS: &[&str] = &[
     "get_session_status",
-    "get_chat_snapshot",
-    "get_session_messages",
-    "get_chat_projection",
     "list_chat_transcripts",
-    "list_queued_chat_inputs",
-    "get_chat_plan",
     "get_inventory_snapshot",
     "list_workspaces",
     "list_repositories",
@@ -128,8 +128,6 @@ pub const READ_REQUESTS: &[&str] = &[
     "list_prompt_packs",
     "get_setup_readiness",
     "get_pull_request_draft",
-    "get_provider_interaction",
-    "list_provider_interactions",
     "get_mcp_registration",
     "get_service_status",
     "get_update_status",
@@ -154,7 +152,6 @@ pub const READ_REQUESTS: &[&str] = &[
 /// stopping things, spend knobs, chat lifecycle without content, and
 /// metadata (todos, tasks, summaries, local comments, presets).
 pub const MANAGE_REQUESTS: &[&str] = &[
-    "interrupt_turn",
     "kill_session",
     "stop_workspace_script",
     "stop_spotlight",
@@ -167,25 +164,18 @@ pub const MANAGE_REQUESTS: &[&str] = &[
     "set_session_fast_mode",
     "resize_session",
     "create_chat_thread",
-    "fork_chat_thread",
     "close_chat_thread",
     "reopen_chat_thread",
-    "rename_workspace",
-    "apply_agent_context",
     "add_todo",
     "add_review_comment",
     "save_layout_preset",
     "delete_layout_preset",
-    "set_project_default_preset",
-    "rename_archductor",
     "delete_archductor",
-    "set_archductor_watch_paused",
     "create_task",
     "update_task",
     "delete_task",
     "assign_session_task",
     "set_session_intended_areas",
-    "save_summary",
     "delete_summary",
     "sync_chat_tasks",
     "remove_context_attachment",
@@ -292,8 +282,25 @@ mod tests {
             "get_workspace_script_prompt",
             "get_workspace_run_scripts",
             "get_workspace_git_action_prompt",
+            // Chat content, queued prompts and approval details: they can
+            // quote private code (second security review).
+            "get_chat_snapshot",
+            "get_session_messages",
+            "get_chat_projection",
+            "list_queued_chat_inputs",
+            "get_chat_plan",
+            "get_provider_interaction",
+            "list_provider_interactions",
             // Code execution, direct or indirect.
             "send_input",
+            "fork_chat_thread",
+            "rename_workspace",
+            "apply_agent_context",
+            "save_summary",
+            "rename_archductor",
+            "set_archductor_watch_paused",
+            "interrupt_turn",
+            "set_project_default_preset",
             "queue_chat_input",
             "seed_chat_thread",
             "save_chat_paste",
