@@ -1,0 +1,17 @@
+### qa run 528 — CI by-name no-regression set diff
+lane: Linux tests (core-cli-archcar)
+head job 160933666823 @ 0ffe50e936455a493093daeb85a54d2ea51215f2
+base job 160931846166 @ b8176e6c3dfd5e58649c749ffc5c5bedc40d80a0 (merge base; compare says behind_by=0)
+lane command: cargo test -p archductor-core -p archductor -p archcar --locked -- --test-threads=1
+
+head passing-test names: 1220
+base passing-test names: 1219
+
+comm -23 base head  (pre-existing tests missing on head):
+    (empty above = no pre-existing test renamed, deleted or skipped)
+
+comm -13 base head  (head-only names):
+    mcp::tests::a_rollback_that_also_fails_is_reported
+
+new test name occurrences: head=1 base=0
+core lib binary: base=test result: ok. 1660 passed head=test result: ok. 1661 passed
