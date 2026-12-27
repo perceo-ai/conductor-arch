@@ -65,6 +65,7 @@ public enum ArchcarResponse: Sendable {
     case workspaceUpdated(name: String)
     case workspaceRemoved(name: String)
     case repositoryAdded(name: String)
+    case repositoryBranches([String])
     case agentProviders([AgentProvider])
     case workspaceFiles(workspace: String, files: [String])
     case workspaceFileContent(workspace: String, path: String, content: String)
@@ -90,7 +91,7 @@ extension ArchcarResponse: Decodable {
         case planPath = "plan_path"
         case planMarkdown = "plan_markdown"
         case input, files, todos, todo, summary, diff, text, title, body, output, name
-        case providers, content, screen, path, queue, archductors, archductor
+        case branches, providers, content, screen, path, queue, archductors, archductor
         case chatThreads = "chat_threads"
         case daemonSelfID = "daemon_self_id"
         case prompt
@@ -228,6 +229,8 @@ extension ArchcarResponse: Decodable {
             self = .workspaceProcesses(
                 workspace: try container.decode(String.self, forKey: .workspace),
                 text: try container.decode(String.self, forKey: .text))
+        case "repository_branches":
+            self = .repositoryBranches(try container.decode([String].self, forKey: .branches))
         case "agent_providers":
             self = .agentProviders(try container.decode([AgentProvider].self, forKey: .providers))
         case "provider_interaction":

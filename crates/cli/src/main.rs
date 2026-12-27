@@ -1778,7 +1778,9 @@ fn run_cli() -> Result<()> {
         archductor_core::fd_limit::raise_for_daemon();
         let paths = AppPaths::from_env();
         reconcile_managed_sessions_on_startup(&paths)?;
-        return ArchcarServer::bind(paths)?.serve();
+        let server = ArchcarServer::bind(paths)?;
+        archductor_core::mcp::spawn_archductor_mcp_repair();
+        return server.serve();
     }
     let cli = Cli::parse();
     let paths = AppPaths::from_env();

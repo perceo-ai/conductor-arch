@@ -229,8 +229,10 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   (`@archductors`), so every chat RPC works on it; that workspace and its
   repository are left out of every workspace/repository listing. Deleting
   closes only the Archductor's own chat and drops its targets. The daemon
-  queues rate-limited "[Archductor watch]" messages into the chat when a
-  target chat finishes, waits for input, stalls, or fails.
+  sends rate-limited "[Archductor watch]" messages into the chat when a
+  target chat finishes, waits for input, stalls, or fails. They steer a
+  running Claude or Codex turn; for other agents they go to the head of the
+  chat's queue.
 - Checks and review: configured check list/run/logs, review comments, PR
   draft/create/refresh/merge, readiness detail.
 - Background tasks: `start_background_task` (one or more managed agents via

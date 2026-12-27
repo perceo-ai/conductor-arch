@@ -2432,6 +2432,11 @@ impl WorkspaceStore {
         Ok(())
     }
 
+    /// Run the lifecycle jobs a crash left behind, returning how many finished.
+    ///
+    /// Recovery comes before every lifecycle command, so a job that fails is
+    /// logged (and keeps its error on its row) rather than returned: one
+    /// workspace that cannot be deleted must not stop work on the others.
     pub fn recover_workspace_lifecycle_jobs(&self) -> Result<usize> {
         let jobs = self.pending_workspace_lifecycle_jobs()?;
         let mut recovered = 0;
@@ -2443,21 +2448,27 @@ impl WorkspaceStore {
             let Some(_claim) = self.try_claim_workspace_lifecycle_job(job.id)? else {
                 continue;
             };
-            match job.kind.as_str() {
-                "workspace.create" => {
-                    self.execute_create_lifecycle_job(job.id, |_| {})?;
-                    recovered += 1;
-                }
-                "workspace.delete" => {
-                    self.execute_delete_lifecycle_job(job.id)?;
-                    recovered += 1;
-                }
+            let outcome = match job.kind.as_str() {
+                "workspace.create" => self
+                    .execute_create_lifecycle_job(job.id, |_| {})
+                    .map(|_| ()),
+                "workspace.delete" => self.execute_delete_lifecycle_job(job.id).map(|_| ()),
                 _ => {
                     self.mark_workspace_lifecycle_job_failed(
                         job.id,
                         &format!("unknown workspace lifecycle job kind {}", job.kind),
                     )?;
+                    continue;
                 }
+            };
+            match outcome {
+                Ok(()) => recovered += 1,
+                Err(err) => tracing::warn!(
+                    job_id = job.id,
+                    kind = %job.kind,
+                    error = %format!("{err:#}"),
+                    "could not recover a workspace lifecycle job"
+                ),
             }
         }
         Ok(recovered)
@@ -3068,6 +3079,12 @@ impl WorkspaceStore {
             .execute("DELETE FROM tasks WHERE workspace_id = ?1", [workspace_id])?;
         self.conn.execute(
             "DELETE FROM processes WHERE workspace_id = ?1",
+            [workspace_id],
+        )?;
+        self.conn.execute(
+            "DELETE FROM archductor_targets
+             WHERE workspace_id = ?1
+                OR thread_id IN (SELECT id FROM chat_threads WHERE workspace_id = ?1)",
             [workspace_id],
         )?;
         self.conn.execute(
@@ -8883,6 +8900,62 @@ mutation($threadId: ID!) {{
         after_queued_chat_input_insert(queued.id);
         self.touch_chat_thread(thread_id, &now)?;
         Ok(queued)
+    }
+
+    /// Queue an Archductor watch message ahead of everything waiting except the
+    /// watch messages already at the head, so updates keep their order.
+    pub(crate) fn enqueue_watch_message(
+        &self,
+        thread_id: i64,
+        message: &str,
+        session_kind: SessionKind,
+    ) -> Result<()> {
+        self.in_transaction(|store| {
+            // The insert comes first so the transaction holds the write lock
+            // before it reads the queue it reorders.
+            let new = store.enqueue_chat_input_front(
+                thread_id,
+                message,
+                None,
+                ArchcarInputKind::User,
+                session_kind,
+            )?;
+            let queued = store.list_queued_chat_inputs(thread_id)?;
+            let earlier = queued[1..]
+                .iter()
+                .take_while(|row| row.input.starts_with(crate::archductors::WATCH_PREFIX))
+                .count();
+            // Queue order is by row id, so move the texts, not the ids.
+            let now = timestamp();
+            for position in 0..earlier {
+                store.write_queued_payload(queued[position].id, &queued[position + 1], &now)?;
+            }
+            store.write_queued_payload(queued[earlier].id, &new, &now)
+        })
+    }
+
+    /// Take the head of the queue, only if it is an Archductor watch message.
+    pub(crate) fn claim_next_watch_message(
+        &self,
+        thread_id: i64,
+    ) -> Result<Option<QueuedChatInputRecord>> {
+        self.conn
+            .query_row(
+                "DELETE FROM chat_queued_inputs
+                 WHERE id = (
+                   SELECT id
+                   FROM chat_queued_inputs
+                   WHERE thread_id = ?1
+                   ORDER BY id ASC
+                   LIMIT 1
+                 )
+                 AND substr(input, 1, length(?2)) = ?2
+                 RETURNING id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at",
+                params![thread_id, crate::archductors::WATCH_PREFIX],
+                row_to_queued_chat_input,
+            )
+            .optional()
+            .map_err(Into::into)
     }
 
     /// Runs `body` in one transaction on this store's connection: everything
@@ -20632,6 +20705,76 @@ CUSTOM_VALUE = "from-settings"
         assert!(store.get_by_name("berlin").is_err());
         assert!(!git_output(&repo_path, ["worktree", "list"])
             .contains(workspace.path.to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn deleting_a_workspace_drops_the_archductor_targets_that_point_at_it() {
+        use crate::archductors::ArchductorTargetSpec;
+        for watch_the_chat in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let (store, workspace, _repo_path) = demo_store_with_workspace(temp.path());
+            let chat = store
+                .create_chat_thread("berlin", "claude", "Fix login", None)
+                .unwrap();
+            let target = if watch_the_chat {
+                ArchductorTargetSpec::Chat { thread_id: chat.id }
+            } else {
+                ArchductorTargetSpec::Workspace {
+                    workspace: "berlin".to_owned(),
+                }
+            };
+            let archductor = store.create_archductor("Captain", None).unwrap();
+            store
+                .set_archductor_targets(archductor.id, &[target])
+                .unwrap();
+
+            store.delete_lifecycle_job("berlin", true, false).unwrap();
+
+            assert!(!workspace.path.exists());
+            assert!(store.get_by_name("berlin").is_err());
+            // The Archductor itself stays, watching nothing.
+            assert!(store.get_archductor(archductor.id).is_ok());
+            assert!(store
+                .archductor_target_ids(archductor.id)
+                .unwrap()
+                .is_empty());
+        }
+    }
+
+    #[test]
+    fn a_stuck_delete_does_not_block_other_workspaces() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, _workspace, _repo_path) = demo_store_with_workspace(temp.path());
+        store
+            .conn
+            .execute_batch(
+                "CREATE TRIGGER block_workspace_delete BEFORE DELETE ON workspaces
+                 BEGIN SELECT RAISE(ABORT, 'simulated database failure'); END;",
+            )
+            .unwrap();
+        store
+            .delete_lifecycle_job("berlin", true, false)
+            .unwrap_err();
+
+        // Every lifecycle command recovers first, then does its own work.
+        assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 0);
+        let oslo = store
+            .create_lifecycle_job(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "oslo".to_owned(),
+                branch: "lc/oslo".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        assert_eq!(oslo.status, "active");
+
+        // The stuck job is still queued and finishes once it can.
+        store
+            .conn
+            .execute_batch("DROP TRIGGER block_workspace_delete")
+            .unwrap();
+        assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 1);
+        assert!(store.get_by_name("berlin").is_err());
     }
 
     #[test]
