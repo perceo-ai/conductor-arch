@@ -11337,17 +11337,14 @@ mod tests {
         ] {
             let reply = answer_under_access(temp.path(), level, line);
             assert!(
-                reply.contains(&format!("access level `{name}`"))
-                    && reply.contains("needs `full`"),
+                reply.contains(&format!("access level `{name}`")) && reply.contains("needs `full`"),
                 "{name}: {reply}"
             );
         }
-        assert!(
-            NotificationDeviceStore::new(temp.path().join("state.db"))
-                .list()
-                .unwrap_or_default()
-                .is_empty()
-        );
+        assert!(NotificationDeviceStore::new(temp.path().join("state.db"))
+            .list()
+            .unwrap_or_default()
+            .is_empty());
     }
 
     /// Regression: the review found a manage-level token could cause code to
