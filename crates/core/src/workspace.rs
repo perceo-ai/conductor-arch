@@ -3082,12 +3082,6 @@ impl WorkspaceStore {
             [workspace_id],
         )?;
         self.conn.execute(
-            "DELETE FROM archductor_targets
-             WHERE workspace_id = ?1
-                OR thread_id IN (SELECT id FROM chat_threads WHERE workspace_id = ?1)",
-            [workspace_id],
-        )?;
-        self.conn.execute(
             "DELETE FROM chat_messages
              WHERE thread_id IN (SELECT id FROM chat_threads WHERE workspace_id = ?1)",
             [workspace_id],
