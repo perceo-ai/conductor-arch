@@ -1688,6 +1688,11 @@ fn handle_connection<S: DuplexStream>(
                     }
                     last_validation = Instant::now();
                 }
+                // Below full, events are an allowlist rebuilt by guest.rs;
+                // an event not on it is not sent.
+                let Some(event) = super::guest::guest_event(&event, access) else {
+                    continue;
+                };
                 let envelope = RpcEnvelope {
                     id: Uuid::new_v4().to_string(),
                     payload: event,
@@ -1707,6 +1712,9 @@ fn handle_connection<S: DuplexStream>(
         }
         request => {
             let response = dispatch_request_with_auth(request, &state, &auth);
+            // Below full, the reply is rebuilt from the guest shapes: only
+            // ids, names, status, counts and timestamps survive.
+            let response = super::guest::guest_response(response, access);
             let envelope = RpcEnvelope {
                 id: envelope.id,
                 payload: response,
@@ -10287,6 +10295,191 @@ mod tests {
         assert!(!subscribe_may_drain_queued_inputs(AccessLevel::Read));
         assert!(!subscribe_may_drain_queued_inputs(AccessLevel::Manage));
         assert!(subscribe_may_drain_queued_inputs(AccessLevel::Full));
+    }
+
+    /// Review 3: a canary planted in every reachable text field of a seeded
+    /// store must never appear in any reply below full. The request list
+    /// comes from the code (`READ_REQUESTS`/`MANAGE_REQUESTS`), so an
+    /// allowlist addition without a canary payload fails here.
+    #[test]
+    fn no_guest_reply_carries_the_canary() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("state.db");
+        // The repository root and workspace parent live under a directory
+        // whose name is the canary, so every stored filesystem path carries
+        // it: a path reaching a guest reply fails the test.
+        let repo_path = init_repo(temp.path().join(format!("demo-{CANARY}")));
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo_path,
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join(format!("ws-{CANARY}"))),
+            })
+            .unwrap();
+        let store = WorkspaceStore::open_with_logs(&db_path, temp.path().join("logs")).unwrap();
+        store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "guest-ws".to_owned(),
+                branch: "lc/guest".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        store.add_todo("guest-ws", CANARY).unwrap();
+        store
+            .create_chat_thread("guest-ws", "codex", CANARY, None)
+            .unwrap();
+
+        let state = {
+            let mut guard = empty_state(temp.path());
+            Arc::get_mut(&mut guard); // keep the shape; db_path differs below
+            guard
+        };
+        state.lock().unwrap().db_path = db_path.clone();
+
+        // One payload per allowlisted tag; the loop fails when a tag has no
+        // payload, so widening the allowlist forces a canary check.
+        let payloads: &[(&str, crate::archcar::access::AccessLevel, &str)] = &[
+            (
+                "get_update_status",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_update_status"}"#,
+            ),
+            (
+                "get_service_status",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_service_status"}"#,
+            ),
+            (
+                "list_repositories",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"list_repositories"}"#,
+            ),
+            (
+                "list_workspaces",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"list_workspaces"}"#,
+            ),
+            (
+                "get_session_status",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_session_status","session_id":1}"#,
+            ),
+            (
+                "get_checks_summary",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_checks_summary","workspace":"guest-ws"}"#,
+            ),
+            // `subscribe` is covered by the event canary test below.
+            ("subscribe", crate::archcar::access::AccessLevel::Read, ""),
+            (
+                "add_todo",
+                crate::archcar::access::AccessLevel::Manage,
+                r#"{"type":"add_todo","workspace":"guest-ws","text":"CANARY-9f3a71-SECRET"}"#,
+            ),
+            (
+                "add_review_comment",
+                crate::archcar::access::AccessLevel::Manage,
+                r#"{"type":"add_review_comment","workspace":"guest-ws","file_path":"CANARY-9f3a71-SECRET","body":"CANARY-9f3a71-SECRET"}"#,
+            ),
+        ];
+        for tag in crate::archcar::access::READ_REQUESTS
+            .iter()
+            .chain(crate::archcar::access::MANAGE_REQUESTS)
+        {
+            let (_, level, payload) = payloads
+                .iter()
+                .find(|(name, _, _)| name == tag)
+                .unwrap_or_else(|| {
+                    panic!("`{tag}` was allowlisted without a canary payload in this test")
+                });
+            if payload.is_empty() {
+                continue;
+            }
+            // Dispatched through the real connection path at the lowest
+            // level that may call it.
+            use std::io::Write as _;
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let mut client = std::net::TcpStream::connect(addr).unwrap();
+            let (accepted, _) = listener.accept().unwrap();
+            client
+                .write_all(format!("{{\"id\":\"c\",\"payload\":{payload}}}\n").as_bytes())
+                .unwrap();
+            client.flush().unwrap();
+            handle_connection(
+                accepted,
+                Arc::clone(&state),
+                None,
+                ConnectionAuth {
+                    access: *level,
+                    credential: None,
+                    paths: test_paths(temp.path()),
+                },
+            )
+            .unwrap();
+            let mut reply = String::new();
+            std::io::BufRead::read_line(&mut BufReader::new(client), &mut reply).unwrap();
+            assert!(
+                !reply.contains(CANARY),
+                "`{tag}` leaked the canary below full: {reply}"
+            );
+            assert!(!reply.is_empty(), "`{tag}` answered nothing");
+        }
+    }
+
+    /// Review 3: events below full are an allowlist; a canary in any text
+    /// field of any variant must never reach a guest subscriber.
+    #[test]
+    fn no_guest_event_carries_the_canary() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+        use crate::archcar::access::AccessLevel;
+        use crate::archcar::guest::guest_event;
+
+        let events = vec![
+            ArchcarEvent::SessionError {
+                session_id: Some(1),
+                thread_id: Some(1),
+                message: CANARY.to_owned(),
+            },
+            ArchcarEvent::WorkspaceRenamed {
+                old_name: CANARY.to_owned(),
+                new_name: CANARY.to_owned(),
+            },
+            ArchcarEvent::ChatThreadRenamed {
+                thread_id: 1,
+                title: CANARY.to_owned(),
+            },
+            ArchcarEvent::ChatPlanUpdated {
+                thread_id: 1,
+                plan_mode: true,
+                plan_path: Some(CANARY.to_owned()),
+            },
+            // Allowed variants may carry workspace names, which are allowed
+            // by design; their other fields are ids and status.
+            ArchcarEvent::TurnCompleted {
+                session_id: 1,
+                thread_id: 1,
+                status: Some("completed".to_owned()),
+                duration_ms: Some(5),
+            },
+        ];
+        for event in events {
+            match guest_event(&event, AccessLevel::Read) {
+                None => {}
+                Some(sent) => {
+                    let line = serde_json::to_string(&sent).unwrap();
+                    assert!(!line.contains(CANARY), "{line}");
+                }
+            }
+            // At full everything passes through untouched.
+            assert!(guest_event(&event, AccessLevel::Full).is_some());
+        }
     }
 
     /// Regression: the review found a read-level token could obtain the

@@ -27,19 +27,19 @@
 //!    GitHub mutations, repository and settings writes, skills and prompt
 //!    packs, MCP registration, service and update administration, and file
 //!    or path attachments that later land in an agent's context.
-//! 3. `Manage` is coordination that does neither: stopping things, spend
-//!    knobs, chat-thread lifecycle without content, todos, tasks,
-//!    summaries, local review comments, layout presets, notification
-//!    devices.
-//! 4. `Read` observes: listings and statuses. After the second security
-//!    review, chat content, queued prompts and pending approval details
-//!    are `Full` too — they can quote private code. These, and several
-//!    former `Manage` requests whose side effects reach an agent's input
-//!    or run git (fork_chat_thread, rename_workspace, apply_agent_context,
-//!    save_summary, rename_archductor, set_archductor_watch_paused,
-//!    interrupt_turn, set_project_default_preset), were resolved to `Full`
-//!    on the rule "where the level is in doubt, choose full"; the owner
-//!    can relax them later via `docs/access-levels.md`.
+//! 3. `Manage` adds exactly two writes: todos and review comments — notes
+//!    for the owner that no agent is fed automatically.
+//! 4. `Read` is a short allowlist (below, each entry with its reason):
+//!    daemon version and health, repository and workspace listings,
+//!    session status, check status, and the filtered event stream.
+//!    Reviewing a wide surface request-by-request kept finding leaks, so
+//!    the third review inverted the approach: instead of classifying ~180
+//!    requests, a guest gets a handful, and below `Full` every reply and
+//!    event is rebuilt by `guest.rs` from purpose-made shapes holding only
+//!    ids, names, status, counts and timestamps — no free text written by
+//!    an agent or a person, no prompts, plans, commands, summaries, paths
+//!    beyond the repository name, no URLs that can carry credentials.
+//!    `docs/access-levels.md` lists what the owner might widen later.
 
 use serde::{Deserialize, Serialize};
 
@@ -91,96 +91,45 @@ impl std::fmt::Display for AccessLevel {
     }
 }
 
-/// Requests a `read` credential may make: listings, statuses, the rendered
-/// conversation, and the event stream. Nothing here returns file, log,
-/// settings or screen *contents*, and nothing can cause code to run.
+/// Requests a `read` credential may make — a short allowlist, each entry
+/// with its reason. The guest story: see that the daemon is up and what
+/// state the work is in, nothing more. Below `full`, replies to these are
+/// rebuilt by `guest.rs` from purpose-made shapes holding only ids, names,
+/// status, counts and timestamps.
 pub const READ_REQUESTS: &[&str] = &[
-    "get_session_status",
-    "list_chat_transcripts",
-    "get_inventory_snapshot",
-    "list_workspaces",
-    "list_repositories",
-    "list_skills",
-    "list_skill_catalog",
-    "list_chat_threads",
-    "list_closed_chat_threads",
-    "list_context_plans",
-    "list_workspace_files",
-    "get_workspace_changes",
-    "list_todos",
-    "list_checkpoints",
-    "get_workspace_processes",
-    "list_workspace_timeline",
-    "list_workspace_conflicts",
-    "list_linked_directories",
-    "get_recent_commits",
-    "get_commit_message_draft",
-    "get_pull_request_readiness",
-    "get_spotlight_status",
-    "list_review_comments",
-    "list_workflow_runs",
-    "get_checks_summary",
-    "get_achievements",
-    "list_layout_presets",
-    "list_repository_branches",
-    "list_agent_providers",
-    "get_provider_usage",
-    "list_prompt_packs",
-    "get_setup_readiness",
-    "get_pull_request_draft",
-    "get_mcp_registration",
-    "get_service_status",
+    // Daemon version and update state (binary path and upgrade command
+    // stripped below full).
     "get_update_status",
-    "discover_tailscale_peers",
-    "list_background_tasks",
-    "get_background_task",
-    "list_tasks",
-    "list_attention",
-    "list_archductors",
-    "get_archductor",
-    "list_summaries",
-    "get_context_briefing",
-    "list_context_attachments",
-    "list_session_contributions",
-    "list_session_overlaps",
-    "list_session_runs",
-    "list_diff_contributions",
+    // Daemon health: whether the service is installed and running (paths,
+    // warnings and detail text stripped below full).
+    "get_service_status",
+    // Repository names and workspace counts (filesystem roots and remote
+    // URLs stripped below full: a remote URL can embed credentials).
+    "list_repositories",
+    // Workspace names, branches, status, diff counts and PR state (the
+    // worktree path stripped below full).
+    "list_workspaces",
+    // One session's status, readiness and pending-interaction count.
+    "get_session_status",
+    // Run/check/PR rollup for a workspace: statuses and counts only.
+    "get_checks_summary",
+    // The event stream, filtered below full to the status events in
+    // `guest.rs`; events not on that list are not sent.
     "subscribe",
 ];
 
-/// Requests a `manage` credential may make on top of `READ_REQUESTS`:
-/// stopping things, spend knobs, chat lifecycle without content, and
-/// metadata (todos, tasks, summaries, local comments, presets).
+/// Requests a `manage` credential may make on top of `READ_REQUESTS`: leave
+/// notes for the owner. Todos and review comments are not fed to agents
+/// automatically and have no MCP tool, so writing one cannot reach an
+/// agent's input; reading them back stays `full` because their text is
+/// free text. Everything else — including stopping sessions, which can let
+/// the next queued prompt start — is `full`.
 pub const MANAGE_REQUESTS: &[&str] = &[
-    "kill_session",
-    "stop_workspace_script",
-    "stop_spotlight",
-    "stop_workspace_run",
-    "cancel_background_task",
-    "remove_queued_chat_input",
-    "move_queued_chat_input",
-    "set_session_model",
-    "set_session_effort",
-    "set_session_fast_mode",
-    "resize_session",
-    "create_chat_thread",
-    "close_chat_thread",
-    "reopen_chat_thread",
+    // Leave a todo on a workspace. The reply echoes only the todo's id,
+    // status and timestamps, not its text.
     "add_todo",
+    // Leave a review comment. Same reply shape rule.
     "add_review_comment",
-    "save_layout_preset",
-    "delete_layout_preset",
-    "delete_archductor",
-    "create_task",
-    "update_task",
-    "delete_task",
-    "assign_session_task",
-    "set_session_intended_areas",
-    "delete_summary",
-    "sync_chat_tasks",
-    "remove_context_attachment",
-    "snapshot_diff_contribution",
-    "register_notification_device",
 ];
 
 /// The wire tag of a request: the serde `type` field, which is what the
