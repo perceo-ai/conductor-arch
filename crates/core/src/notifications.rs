@@ -58,6 +58,19 @@ impl NotificationDeviceStore {
         token: &str,
         app_bundle: &str,
     ) -> Result<NotificationDevice> {
+        self.register_by(platform, token, app_bundle, None)
+    }
+
+    /// Register a device, remembering which access token enrolled it
+    /// (`registered_by` = the named token's id), so revoking that token can
+    /// remove the device too.
+    pub fn register_by(
+        &self,
+        platform: &str,
+        token: &str,
+        app_bundle: &str,
+        registered_by: Option<&str>,
+    ) -> Result<NotificationDevice> {
         let platform = platform.trim();
         let token = token.trim();
         let app_bundle = app_bundle.trim();
@@ -74,13 +87,14 @@ impl NotificationDeviceStore {
         let now = timestamp();
         let conn = self.open()?;
         conn.execute(
-            "INSERT INTO notification_devices (platform, token, app_bundle, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?4)
+            "INSERT INTO notification_devices (platform, token, app_bundle, created_at, updated_at, registered_by)
+             VALUES (?1, ?2, ?3, ?4, ?4, ?5)
              ON CONFLICT(token) DO UPDATE SET
                platform = excluded.platform,
                app_bundle = excluded.app_bundle,
-               updated_at = excluded.updated_at",
-            params![platform, token, app_bundle, now],
+               updated_at = excluded.updated_at,
+               registered_by = excluded.registered_by",
+            params![platform, token, app_bundle, now, registered_by],
         )?;
         self.get_by_token(token)?
             .ok_or_else(|| anyhow!("notification device was not stored"))
@@ -93,6 +107,18 @@ impl NotificationDeviceStore {
     pub fn clear(&self) -> Result<usize> {
         let conn = self.open()?;
         let removed = conn.execute("DELETE FROM notification_devices", [])?;
+        Ok(removed)
+    }
+
+    /// Remove every device a given access token registered. Called when
+    /// that token is revoked: a phone enrolled by a revoked credential must
+    /// stop receiving pushes.
+    pub fn remove_registered_by(&self, token_id: &str) -> Result<usize> {
+        let conn = self.open()?;
+        let removed = conn.execute(
+            "DELETE FROM notification_devices WHERE registered_by = ?1",
+            params![token_id],
+        )?;
         Ok(removed)
     }
 

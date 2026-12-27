@@ -31,6 +31,12 @@ const MAX_HEAD_BYTES: usize = 16 * 1024;
 /// (base64 of [`crate::chat_attachments::MAX_CHAT_ATTACHMENT_BYTES`]).
 const MAX_BODY_BYTES: usize = 24 * 1024 * 1024;
 
+/// What a request may carry before it has proven a valid credential: enough
+/// for any OAuth form or JSON-RPC handshake, far too small to be a useful
+/// memory or bandwidth lever. The full limit applies only once the bearer
+/// in the head authenticates.
+const MAX_UNAUTHENTICATED_BODY_BYTES: usize = 64 * 1024;
+
 /// Where the daemon should serve HTTP, if anywhere. Environment only for
 /// now: the self-hosting deployment sets it on the service, and nothing
 /// else writes it yet.
@@ -70,8 +76,13 @@ impl HttpRefusal {
 
 /// Read one request off the stream. `Err(io)` is a dead or silent peer;
 /// `Ok(Err(refusal))` is a live peer that sent something unservable.
+/// Read one request. `authorize` is consulted with the head's bearer before
+/// the body is read: an unauthenticated request may carry at most
+/// [`MAX_UNAUTHENTICATED_BODY_BYTES`], so no one spends the daemon's memory
+/// without a credential.
 pub fn read_request<R: BufRead>(
     reader: &mut R,
+    authorize: impl Fn(Option<&str>) -> bool,
 ) -> io::Result<std::result::Result<HttpRequest, HttpRefusal>> {
     let mut head = Vec::new();
     // Read the head byte-wise up to the blank line, bounded. A BufRead makes
@@ -157,11 +168,16 @@ pub fn read_request<R: BufRead>(
         )));
     }
     let content_length = content_length.unwrap_or(0);
-    if content_length > MAX_BODY_BYTES {
+    let body_limit = if authorize(bearer.as_deref()) {
+        MAX_BODY_BYTES
+    } else {
+        MAX_UNAUTHENTICATED_BODY_BYTES
+    };
+    if content_length > body_limit {
         return Ok(Err(HttpRefusal::new(
             413,
             "Content Too Large",
-            format!("the body exceeds {MAX_BODY_BYTES} bytes"),
+            format!("the body exceeds {body_limit} bytes"),
         )));
     }
     let mut body = vec![0_u8; content_length];
@@ -242,7 +258,43 @@ mod tests {
     use std::io::BufReader;
 
     fn parse(raw: &str) -> std::result::Result<HttpRequest, HttpRefusal> {
-        read_request(&mut BufReader::new(raw.as_bytes())).unwrap()
+        parse_authorized(raw, |_| true)
+    }
+
+    fn parse_authorized(
+        raw: &str,
+        authorize: impl Fn(Option<&str>) -> bool,
+    ) -> std::result::Result<HttpRequest, HttpRefusal> {
+        read_request(&mut BufReader::new(raw.as_bytes()), authorize).unwrap()
+    }
+
+    /// Review 2 minor: a 24 MB body could be read before authentication.
+    /// Without a credential the body cap is 64 KB, refused from the head's
+    /// Content-Length, before any body byte is read.
+    #[test]
+    fn an_unauthenticated_body_is_capped_small() {
+        let refusal = parse_authorized(
+            "POST /rpc HTTP/1.1\r\nHost: x\r\nContent-Length: 1048576\r\n\r\n",
+            |bearer| bearer.is_some(),
+        )
+        .unwrap_err();
+        assert_eq!(refusal.status, 413);
+
+        // The same length with a valid bearer is allowed through.
+        let raw = format!(
+            "POST /rpc HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer good\r\nContent-Length: 70000\r\n\r\n{}",
+            "x".repeat(70000)
+        );
+        let request = parse_authorized(&raw, |bearer| bearer == Some("good")).unwrap();
+        assert_eq!(request.body.len(), 70000);
+
+        // And with a wrong bearer it is refused at the small cap.
+        let refusal = parse_authorized(
+            "POST /rpc HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer bad\r\nContent-Length: 70000\r\n\r\n",
+            |bearer| bearer == Some("good"),
+        )
+        .unwrap_err();
+        assert_eq!(refusal.status, 413);
     }
 
     #[test]
