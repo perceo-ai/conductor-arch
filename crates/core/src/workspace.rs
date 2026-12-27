@@ -19535,6 +19535,68 @@ CUSTOM_VALUE = "from-settings"
             .unwrap()
     }
 
+    /// qa probe (NOT FOR MERGE): what the recovery swallow loses beyond the
+    /// job row when the failure happens before any row-error write.
+    #[test]
+    fn qa_probe_corrupt_delete_payload_leaves_nothing_on_the_job_row() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_repo_path, _db_path, store) = store_with_one_workspace(&temp);
+
+        let pending = store
+            .begin_delete_lifecycle_job("berlin", true, true)
+            .unwrap();
+        let job_id = pending.job_id;
+        drop(pending);
+
+        // A payload this build cannot parse: a job queued by a newer build, or
+        // a row corrupted in place.
+        store
+            .conn
+            .execute(
+                "UPDATE workspace_lifecycle_jobs SET payload_json = '{\"nope\":1}' WHERE id = ?1",
+                [job_id],
+            )
+            .unwrap();
+
+        // Recovery reports zero finished and does NOT fail the command: the
+        // fix works as advertised.
+        assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 0);
+
+        let observed = |label: &str| {
+            let (status, error, attempts): (String, Option<String>, i64) = store
+                .conn
+                .query_row(
+                    "SELECT status, error, attempts FROM workspace_lifecycle_jobs WHERE id = ?1",
+                    [job_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .unwrap();
+            println!("{label}: status={status} error={error:?} attempts={attempts}");
+            (status, error, attempts)
+        };
+
+        let (status, error, attempts) = observed("after 1 recovery");
+        assert_eq!(
+            (status.as_str(), error.as_deref(), attempts),
+            ("running", None, 1),
+            "the parse error never reached the job row"
+        );
+
+        // Retried on every later lifecycle command, forever: attempts climb
+        // past WORKSPACE_LIFECYCLE_MAX_ATTEMPTS (3) because that cap only
+        // lives in mark_workspace_lifecycle_job_queued_error, which this path
+        // never reaches.
+        assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 0);
+        assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 0);
+        assert_eq!(store.recover_workspace_lifecycle_jobs().unwrap(), 0);
+        let (status, error, attempts) = observed("after 4 recoveries");
+        assert_eq!(
+            (status.as_str(), error.as_deref(), attempts),
+            ("running", None, 4),
+            "still pending, still silent, past the attempt cap"
+        );
+    }
+
     #[test]
     fn a_begun_delete_that_fails_before_removing_anything_shows_the_row_again() {
         let temp = tempfile::tempdir().unwrap();
