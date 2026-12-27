@@ -52,30 +52,31 @@ for new tokens.
 
 Three levels, ordered `read < manage < full`. A connection's level comes
 from the credential that authenticated it; the local socket and the SSH
-transport are `full` (filesystem/sshd already gate them). Every
-`ArchcarRequest` variant is classified by an exhaustive match, so adding an
-RPC without choosing its level fails to compile.
+transport are `full` (filesystem/sshd already gate them).
 
-- **read**: pure reads, plus `Subscribe` (the event stream). Exception:
-  `GetRemoteAccess` is `full` — its reply contains the legacy token.
-- **manage**: coordination that cannot execute code or feed an agent's
-  input: workspace and chat lifecycle (create/rename/archive/restore/
-  delete), todos, tasks, summaries (save/delete), review comments, context
-  attachments, checkpoints (create/compare/delete), layout presets, stopping
-  things (kill/interrupt/stop script/run/spotlight, cancel background task,
-  remove queued input), notification device registration.
-- **full**: everything else. Notably: starting sessions and sending or
-  queueing input, approving provider interactions, plan/approval mode that
-  loosens approvals, run/setup/check/spotlight starts, background task
-  starts, `WriteWorkspaceFile`, checkpoint restore, git/GitHub mutations
-  (commit runs hooks; push/PR/merge touch remotes), repository add/clone/
-  remove, import from remote, settings writes, prompt-pack selection, skill
-  install/sync, MCP registration writes, service/update administration,
-  token administration, `DraftSummary`/`RefreshSummary` (they run an agent).
+Revised after an independent review found a read token could obtain the
+full-access token (via settings/file/log reads) and a manage token could
+cause code to run (via lifecycle requests that run setup/archive scripts
+and hooks). The classification is now **default-deny name lists**: every
+request tag is on an explicit `read` or `manage` list or it is `full`, a
+source-scan test fails when a new `ArchcarRequest` variant is added without
+classifying and documenting it, and the owner-facing per-request table
+lives in [docs/access-levels.md](../../access-levels.md).
 
-The drawn line, documented so it can be argued with: writing stored
-metadata that an agent may later read (a summary, a task) is `manage`;
-putting text into an agent's input path or authorizing its tools is `full`.
+- **read**: listings, statuses and conversation, plus `Subscribe`. Nothing
+  that returns a credential or content that may contain one — settings,
+  raw workspace files, diffs, logs, screens, transcripts, images and
+  sync plans are all `full`.
+- **manage**: stopping things, queue/model/metadata coordination, todos,
+  tasks, summaries, review comments, layout presets, notification devices.
+  Nothing that runs scripts or hooks: workspace create/archive/restore/
+  duplicate/delete and checkpoints moved to `full`.
+- **full**: everything else, and anything unclassified.
+
+Two more guards: responses and events to sub-`full` connections pass
+through secret redaction (`redact_json_value`), and an open subscription
+re-checks its credential between events, so revoking a token also ends its
+live streams.
 
 ## Token store
 

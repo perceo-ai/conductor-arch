@@ -909,27 +909,35 @@ pub fn accept_authenticated(
         .map(|(stream, peer, _level)| (stream, peer)))
 }
 
+/// A credential that passed the handshake: its level, and the token itself
+/// so a long-lived connection can re-check that it is still valid.
+#[derive(Debug, Clone)]
+pub struct AuthedClient {
+    pub level: super::access::AccessLevel,
+    pub token: String,
+}
+
 /// [`accept_authenticated`], but matching the legacy token (level `full`)
-/// and the named tokens, and saying which level the credential carries.
+/// and the named tokens, and saying which credential authenticated.
 pub fn accept_with_level(
     listener: &TcpListener,
     legacy_token: &str,
     named: &[NamedToken],
-) -> io::Result<Option<(TcpStream, SocketAddr, super::access::AccessLevel)>> {
+) -> io::Result<Option<(TcpStream, SocketAddr, AuthedClient)>> {
     let (stream, peer) = listener.accept()?;
     // Setting up the accepted socket fails when the client is already gone:
     // macOS answers EINVAL to `setsockopt` after a reset, which is what a phone
     // going to sleep or changing network leaves behind.
     Ok(authenticate(stream, legacy_token, named)
         .unwrap_or(None)
-        .map(|(stream, level)| (stream, peer, level)))
+        .map(|(stream, authed)| (stream, peer, authed)))
 }
 
 fn authenticate(
     mut stream: TcpStream,
     legacy_token: &str,
     named: &[NamedToken],
-) -> io::Result<Option<(TcpStream, super::access::AccessLevel)>> {
+) -> io::Result<Option<(TcpStream, AuthedClient)>> {
     // The listener may be non-blocking; the accepted stream must not be, since
     // the handshake relies on a read timeout.
     stream.set_nonblocking(false)?;
@@ -945,13 +953,13 @@ fn authenticate(
         return Ok(None);
     };
     stream.set_read_timeout(None)?;
-    Ok(Some((stream, level)))
+    Ok(Some((stream, AuthedClient { level, token })))
 }
 
 /// The level the presented token earns, or `None` when it matches nothing.
 /// Every candidate is compared, match or not, so timing says nothing about
 /// which entry (if any) was close.
-fn credential_level(
+pub(crate) fn credential_level(
     presented: &str,
     legacy_token: &str,
     named: &[NamedToken],
@@ -1777,7 +1785,7 @@ mod tests {
         let accepted = accept_with_level(&listener, "legacy", &named)
             .unwrap()
             .expect("a live named token authenticates");
-        assert_eq!(accepted.2, AccessLevel::Read);
+        assert_eq!(accepted.2.level, AccessLevel::Read);
 
         // The legacy token still works and is full access: the owner's
         // already-paired phone keeps its whole surface.
@@ -1787,7 +1795,7 @@ mod tests {
         let accepted = accept_with_level(&listener, "legacy", &named)
             .unwrap()
             .expect("the legacy token still authenticates");
-        assert_eq!(accepted.2, AccessLevel::Full);
+        assert_eq!(accepted.2.level, AccessLevel::Full);
     }
 
     #[test]
