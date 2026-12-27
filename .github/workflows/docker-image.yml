@@ -9,6 +9,11 @@ on:
       - "packaging/docker/**"
       - ".dockerignore"
       - ".github/workflows/docker-image.yml"
+      # The image is the daemon: rebuild and re-smoke it when the code it
+      # compiles changes, not only when the packaging does.
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
   workflow_dispatch:
 
 permissions:
