@@ -24,47 +24,60 @@ Local socket, SSH, and the legacy shared token are always `full`.
 
 ## `read` — observe
 
-Listings, statuses, and the rendered conversation. Returns metadata and
-chat messages; cannot cause anything to run and returns no file, log,
-settings or screen contents.
+Listings and statuses. Cannot cause anything to run; returns no file, log,
+settings or screen contents, and — after the second security review — no
+chat content, queued prompts or pending approval details either (all
+`full`, see "Chosen full" below).
 
-**Judgment call for the owner:** chat messages (`get_chat_snapshot`,
-`get_session_messages`, `get_chat_projection`) can quote whatever an agent
-chose to print, which may include file contents. The raw artifacts (files,
-diffs, logs, screens, transcripts) are `full`; the conversation rendering
-is the one surface `read` keeps. The event stream (`subscribe`) carries
-the same class of content. Provider interaction reads
-(`get_provider_interaction`, `list_provider_interactions`) show what an
-agent is asking to run; answering is `full`.
-
-`get_session_status`, `get_chat_snapshot`, `get_session_messages`, `get_chat_projection`, `list_chat_transcripts`, `list_queued_chat_inputs`, `get_chat_plan`, `get_inventory_snapshot`, `list_workspaces`, `list_repositories`, `list_skills`, `list_skill_catalog`, `list_chat_threads`, `list_closed_chat_threads`, `list_context_plans`, `list_workspace_files`, `get_workspace_changes`, `list_todos`, `list_checkpoints`, `get_workspace_processes`, `list_workspace_timeline`, `list_workspace_conflicts`, `list_linked_directories`, `get_recent_commits`, `get_commit_message_draft`, `get_pull_request_readiness`, `get_spotlight_status`, `list_review_comments`, `list_workflow_runs`, `get_checks_summary`, `get_achievements`, `list_layout_presets`, `list_repository_branches`, `list_agent_providers`, `get_provider_usage`, `list_prompt_packs`, `get_setup_readiness`, `get_pull_request_draft`, `get_provider_interaction`, `list_provider_interactions`, `get_mcp_registration`, `get_service_status`, `get_update_status`, `discover_tailscale_peers`, `list_background_tasks`, `get_background_task`, `list_tasks`, `list_attention`, `list_archductors`, `get_archductor`, `list_summaries`, `get_context_briefing`, `list_context_attachments`, `list_session_contributions`, `list_session_overlaps`, `list_session_runs`, `list_diff_contributions`, `subscribe`
+`get_session_status`, `list_chat_transcripts`, `get_inventory_snapshot`, `list_workspaces`, `list_repositories`, `list_skills`, `list_skill_catalog`, `list_chat_threads`, `list_closed_chat_threads`, `list_context_plans`, `list_workspace_files`, `get_workspace_changes`, `list_todos`, `list_checkpoints`, `get_workspace_processes`, `list_workspace_timeline`, `list_workspace_conflicts`, `list_linked_directories`, `get_recent_commits`, `get_commit_message_draft`, `get_pull_request_readiness`, `get_spotlight_status`, `list_review_comments`, `list_workflow_runs`, `get_checks_summary`, `get_achievements`, `list_layout_presets`, `list_repository_branches`, `list_agent_providers`, `get_provider_usage`, `list_prompt_packs`, `get_setup_readiness`, `get_pull_request_draft`, `get_provider_interaction`, `list_provider_interactions`, `get_mcp_registration`, `get_service_status`, `get_update_status`, `discover_tailscale_peers`, `list_background_tasks`, `get_background_task`, `list_tasks`, `list_attention`, `list_archductors`, `get_archductor`, `list_summaries`, `get_context_briefing`, `list_context_attachments`, `list_session_contributions`, `list_session_overlaps`, `list_session_runs`, `list_diff_contributions`, `subscribe`
 
 ## `manage` — coordinate
 
 Everything in `read`, plus actions that stop or arrange work without
 executing code, feeding an agent, or reading contents. Stopping:
-`interrupt_turn`, `kill_session`, `stop_workspace_script`,
-`stop_workspace_run`, `stop_spotlight`, `cancel_background_task`,
-`remove_queued_chat_input` (removing a queued prompt; adding one is
-`full`). Spend and surface knobs that cannot loosen permissions:
-`set_session_model`, `set_session_effort`, `set_session_fast_mode`,
-`resize_session`. Lifecycle without content: `create_chat_thread`,
-`fork_chat_thread`, `close_chat_thread`, `reopen_chat_thread`,
-`rename_workspace`, `rename_archductor`, `delete_archductor` (stops its
-agent), `set_archductor_watch_paused`. Metadata agents may later read but
-that cannot execute: todos, tasks, summaries, local review comments,
-context names (`apply_agent_context`), layout presets,
+`kill_session`, `stop_workspace_script`, `stop_workspace_run`,
+`stop_spotlight`, `cancel_background_task`, `remove_queued_chat_input`
+(removing a queued prompt; adding one is `full`). Spend and surface knobs
+that cannot loosen permissions: `set_session_model`, `set_session_effort`,
+`set_session_fast_mode`, `resize_session`. Lifecycle without content:
+`create_chat_thread`, `close_chat_thread`, `reopen_chat_thread`,
+`delete_archductor` (stops its agent). Metadata agents may later read but
+that cannot execute: todos, tasks, local review comments, layout presets,
 `snapshot_diff_contribution`, `move_queued_chat_input` (reorders existing
 prompts, cannot add one), `sync_chat_tasks`, `remove_context_attachment`
 (adding one is `full`), `assign_session_task`, `set_session_intended_areas`,
-`register_notification_device`.
+`register_notification_device` (a device registered by a token is removed
+when that token is revoked).
 
-`interrupt_turn`, `kill_session`, `stop_workspace_script`, `stop_spotlight`, `stop_workspace_run`, `cancel_background_task`, `remove_queued_chat_input`, `move_queued_chat_input`, `set_session_model`, `set_session_effort`, `set_session_fast_mode`, `resize_session`, `create_chat_thread`, `fork_chat_thread`, `close_chat_thread`, `reopen_chat_thread`, `rename_workspace`, `apply_agent_context`, `add_todo`, `add_review_comment`, `save_layout_preset`, `delete_layout_preset`, `set_project_default_preset`, `rename_archductor`, `delete_archductor`, `set_archductor_watch_paused`, `create_task`, `update_task`, `delete_task`, `assign_session_task`, `set_session_intended_areas`, `save_summary`, `delete_summary`, `sync_chat_tasks`, `remove_context_attachment`, `snapshot_diff_contribution`, `register_notification_device`
+`kill_session`, `stop_workspace_script`, `stop_spotlight`, `stop_workspace_run`, `cancel_background_task`, `remove_queued_chat_input`, `move_queued_chat_input`, `set_session_model`, `set_session_effort`, `set_session_fast_mode`, `resize_session`, `create_chat_thread`, `close_chat_thread`, `reopen_chat_thread`, `add_todo`, `add_review_comment`, `save_layout_preset`, `delete_layout_preset`, `delete_archductor`, `create_task`, `update_task`, `delete_task`, `assign_session_task`, `set_session_intended_areas`, `delete_summary`, `sync_chat_tasks`, `remove_context_attachment`, `snapshot_diff_contribution`, `register_notification_device`
 
 ## `full` — everything else (default)
 
 Any request not listed above requires `full`, including every future
 request until it is classified. By group:
+
+### Chosen `full` pending the owner's decision
+
+These were resolved to `full` on the rule "where the level is in doubt,
+choose full" after the second security review. The owner can relax any of
+them later by moving its tag back to the `read`/`manage` lists in
+`core/src/archcar/access.rs` and this document.
+
+- Chat content, queued prompts and approval details — they can quote
+  private code even through redaction: `get_chat_snapshot` (also returns
+  raw provider events), `get_session_messages`, `get_chat_projection`,
+  `get_chat_plan`, `list_queued_chat_inputs`, `get_provider_interaction`,
+  `list_provider_interactions`.
+- Side effects that reach an agent's input or run git:
+  `fork_chat_thread` (with `new_workspace` it creates a worktree, hooks
+  and setup included), `rename_workspace` (opening the lifecycle store
+  resumes pending create/delete jobs), `apply_agent_context` (lands in
+  the next session's system prompt and can run `git branch -m`),
+  `save_summary` (next session's system prompt, and can mark a summary
+  agent-written), `rename_archductor` (rewrites that agent's instruction
+  files), `set_archductor_watch_paused` (unpausing queues prompts),
+  `interrupt_turn` (can let the next queued prompt start),
+  `set_project_default_preset` (writes repository settings).
 
 ### Credentials and credential-bearing contents
 

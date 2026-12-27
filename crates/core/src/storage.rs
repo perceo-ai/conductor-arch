@@ -649,6 +649,15 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         "exit_code",
         "ALTER TABLE processes ADD COLUMN exit_code INTEGER",
     )?;
+    // Which access token registered a push device, so revoking the token
+    // also silences the devices it enrolled. NULL for the local socket and
+    // the legacy shared token.
+    ensure_column(
+        conn,
+        "notification_devices",
+        "registered_by",
+        "ALTER TABLE notification_devices ADD COLUMN registered_by TEXT",
+    )?;
     ensure_column(
         conn,
         "processes",

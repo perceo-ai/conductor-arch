@@ -63,20 +63,33 @@ source-scan test fails when a new `ArchcarRequest` variant is added without
 classifying and documenting it, and the owner-facing per-request table
 lives in [docs/access-levels.md](../../access-levels.md).
 
-- **read**: listings, statuses and conversation, plus `Subscribe`. Nothing
-  that returns a credential or content that may contain one — settings,
-  raw workspace files, diffs, logs, screens, transcripts, images and
-  sync plans are all `full`.
-- **manage**: stopping things, queue/model/metadata coordination, todos,
-  tasks, summaries, review comments, layout presets, notification devices.
-  Nothing that runs scripts or hooks: workspace create/archive/restore/
-  duplicate/delete and checkpoints moved to `full`.
-- **full**: everything else, and anything unclassified.
+- **read**: listings and statuses, plus `Subscribe`. Nothing that returns
+  a credential or content that may contain one — settings, raw workspace
+  files, diffs, logs, screens, transcripts, images and sync plans are all
+  `full` — and, after the second review, no chat content, queued prompts
+  or approval details either: they can quote private code.
+- **manage**: stopping things (not `interrupt_turn`, which can let the
+  next queued prompt start), queue/model/metadata coordination, todos,
+  tasks, review comments, layout presets, notification devices (a device
+  registered by a token is removed when that token is revoked). Nothing
+  that runs scripts, hooks or git, or that lands in an agent's prompt:
+  workspace create/archive/restore/duplicate/delete, checkpoints,
+  `fork_chat_thread`, `rename_workspace`, `apply_agent_context`,
+  `save_summary`, `rename_archductor`, `set_archductor_watch_paused` and
+  `set_project_default_preset` are all `full`.
+- **full**: everything else, and anything unclassified. Where the level
+  was in doubt, `full` won; `docs/access-levels.md` lists those calls so
+  the owner can relax them deliberately.
 
 Two more guards: responses and events to sub-`full` connections pass
-through secret redaction (`redact_json_value`), and an open subscription
-re-checks its credential between events, so revoking a token also ends its
-live streams.
+through secret redaction (`redact_json_value`) — a second layer, not the
+protection itself: what a level should not see is withheld by
+classification — and an open subscription re-checks its credential between
+events, so revoking a token also ends its live streams. The token store is
+written under a lock, atomically, born 0600. `subscribe` no longer drains
+the queued-input backlog below `full` (that starts agents), and
+`get_session_status` below `full` only peeks at registered sessions (a
+restore can terminate orphaned processes).
 
 ## Token store
 

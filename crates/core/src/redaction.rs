@@ -1,12 +1,22 @@
-/// Redact a JSON value in place, keeping it valid JSON: a value under a
-/// sensitive key becomes the string `"[redacted]"` whatever its type, and
-/// every other string runs through [`redact_sensitive_text`]. Used on
+/// Redact a JSON value in place, keeping it valid JSON: a string or
+/// container under a sensitive key becomes the string `"[redacted]"`, and
+/// every other string runs through [`redact_sensitive_text`]. Booleans,
+/// numbers and nulls under a sensitive key stay: they cannot hold a
+/// credential, and replacing them with a string breaks typed clients (the
+/// achievements response has a boolean field named `secret`). Used on
 /// responses and events served to connections below full access.
 pub fn redact_json_value(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(map) => {
             for (key, entry) in map.iter_mut() {
-                if is_sensitive_key_or_flag(key) {
+                if is_sensitive_key_or_flag(key)
+                    && matches!(
+                        entry,
+                        serde_json::Value::String(_)
+                            | serde_json::Value::Object(_)
+                            | serde_json::Value::Array(_)
+                    )
+                {
                     *entry = serde_json::Value::String("[redacted]".to_owned());
                 } else {
                     redact_json_value(entry);
@@ -67,9 +77,68 @@ pub fn redact_sensitive_text(value: &str) -> String {
             continue;
         }
 
+        if let Some(redacted) = redact_secret_shaped(part) {
+            output.push_str(&redacted);
+            continue;
+        }
+
         output.push_str(part);
     }
     output
+}
+
+/// Known credential shapes that appear bare in prose or inside URLs:
+/// provider token prefixes (`ghp_…`, `sk-ant-…`) and the userinfo of a URL
+/// (`https://user:token@host`, the way git stores remotes).
+fn redact_secret_shaped(part: &str) -> Option<String> {
+    // URL userinfo: everything between `://` and the authority's `@`.
+    if let Some(scheme_end) = part.find("://") {
+        let rest = &part[scheme_end + 3..];
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        if let Some(at) = rest[..authority_end].rfind('@') {
+            return Some(format!(
+                "{}[redacted]@{}",
+                &part[..scheme_end + 3],
+                &rest[at + 1..]
+            ));
+        }
+    }
+
+    const SECRET_PREFIXES: &[&str] = &[
+        "github_pat_",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "sk-ant-",
+        "sk-proj-",
+        "xoxb-",
+        "xoxp-",
+        "xoxa-",
+        "xoxr-",
+        "glpat-",
+        "AKIA",
+    ];
+    for prefix in SECRET_PREFIXES {
+        if let Some(start) = part.find(prefix) {
+            let tail = &part[start + prefix.len()..];
+            let run = tail
+                .bytes()
+                .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+                .count();
+            // Short matches are prose (`ghp_secret` in a sentence), not
+            // credentials; real tokens carry long random tails.
+            if run >= 8 {
+                return Some(format!(
+                    "{}[redacted]{}",
+                    &part[..start],
+                    &part[start + prefix.len() + run..]
+                ));
+            }
+        }
+    }
+    None
 }
 
 fn redact_structured_secrets(value: &str) -> String {
@@ -306,11 +375,24 @@ fn is_bearer_marker(part: &str) -> bool {
 }
 
 pub(crate) fn is_sensitive_key_or_flag(key: &str) -> bool {
-    let normalized = key
+    let trimmed = key
         .trim_matches(|ch: char| matches!(ch, '\'' | '"' | ':' | ',' | '{' | '}' | '[' | ']'))
-        .trim_start_matches('-')
-        .replace('-', "_")
-        .to_ascii_lowercase();
+        .trim_start_matches('-');
+    // camelCase keys (`accessToken`, `apiKey`) normalize to the same
+    // snake_case the suffix checks below expect.
+    let mut normalized = String::with_capacity(trimmed.len() + 4);
+    let mut previous_was_lowercase = false;
+    for ch in trimmed.chars() {
+        if ch.is_ascii_uppercase() && previous_was_lowercase {
+            normalized.push('_');
+        }
+        previous_was_lowercase = ch.is_ascii_lowercase();
+        normalized.push(if ch == '-' {
+            '_'
+        } else {
+            ch.to_ascii_lowercase()
+        });
+    }
     normalized == "token"
         || normalized.ends_with("_token")
         || normalized == "api_key"
@@ -326,6 +408,47 @@ pub(crate) fn is_sensitive_key_or_flag(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::redact_sensitive_text;
+
+    #[test]
+    fn redacts_camel_case_keys_and_bare_tokens_and_url_credentials() {
+        // Review 2, item 5: these all passed through unchanged.
+        let mut value = serde_json::json!({
+            "accessToken": "abc123",
+            "apiKey": "xyz",
+            "note": "push ghp_0123456789abcdef0123456789abcdef0123 done",
+            "prose": "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 here",
+            "remote": "https://pranav:ghp_0123456789abcdef0123456789abcdef0123@github.com/a/b.git",
+        });
+        super::redact_json_value(&mut value);
+        assert_eq!(value["accessToken"], "[redacted]");
+        assert_eq!(value["apiKey"], "[redacted]");
+        let note = value["note"].as_str().unwrap();
+        assert!(!note.contains("ghp_0123"), "{note}");
+        assert!(note.contains("push"), "{note}");
+        let prose = value["prose"].as_str().unwrap();
+        assert!(!prose.contains("sk-ant-api03"), "{prose}");
+        let remote = value["remote"].as_str().unwrap();
+        assert!(!remote.contains("ghp_"), "{remote}");
+        assert!(
+            remote.contains("github.com/a/b.git"),
+            "the host must survive: {remote}"
+        );
+    }
+
+    #[test]
+    fn redaction_leaves_non_string_scalars_decodable() {
+        // Review 2, item 6: achievements have a boolean field named
+        // `secret`; turning it into a string broke typed clients.
+        let mut value = serde_json::json!({
+            "secret": true,
+            "count": 3,
+            "api_key": "shh",
+        });
+        super::redact_json_value(&mut value);
+        assert_eq!(value["secret"], true);
+        assert_eq!(value["count"], 3);
+        assert_eq!(value["api_key"], "[redacted]");
+    }
 
     #[test]
     fn redacts_common_secret_forms() {
