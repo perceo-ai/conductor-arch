@@ -33,8 +33,14 @@ pub const PUBLIC_URL_ENV: &str = "ARCHDUCTOR_ARCHCAR_PUBLIC_URL";
 /// How long an authorization code may sit unredeemed.
 const CODE_TTL_MS: u64 = 10 * 60 * 1000;
 
-/// The expiry of access tokens this server mints.
+/// The expiry of access tokens this server mints (capped further by the
+/// approving credential's own expiry).
 pub const ACCESS_TOKEN_DAYS: u32 = 30;
+
+/// Registration is unauthenticated; these bounds keep the store finite.
+const MAX_REGISTERED_CLIENTS: usize = 64;
+const MAX_REDIRECT_URIS: usize = 8;
+const MAX_REDIRECT_URI_BYTES: usize = 512;
 
 pub fn store_path(paths: &AppPaths) -> PathBuf {
     paths.state_dir.join("archcar.oauth.json")
@@ -57,6 +63,14 @@ pub struct AuthCode {
     pub level: AccessLevel,
     /// The credential the owner pasted, by name — only for the audit trail.
     pub approved_by: String,
+    /// The pasted named token's id; `None` means the legacy shared token.
+    /// The grant lives and dies with this credential.
+    #[serde(default)]
+    pub approved_by_id: Option<String>,
+    /// When the approving credential itself expires; minted tokens and the
+    /// grant never outlive it.
+    #[serde(default)]
+    pub parent_expires_ms: Option<u64>,
     pub created_ms: u64,
 }
 
@@ -68,6 +82,14 @@ pub struct RefreshGrant {
     /// The named token currently answering for this grant; rotated (revoked
     /// and re-minted) on every refresh.
     pub access_token_id: String,
+    /// The id of the credential that approved the grant (`None` = legacy
+    /// shared token). Revoking or expiring that credential severs the grant.
+    #[serde(default)]
+    pub approved_by_id: Option<String>,
+    /// The approving credential's own expiry; the grant refuses to refresh
+    /// past it.
+    #[serde(default)]
+    pub parent_expires_ms: Option<u64>,
     pub created_ms: u64,
 }
 
@@ -97,9 +119,59 @@ pub fn save_store(paths: &AppPaths, store: &OauthStore) -> Result<()> {
     std::fs::create_dir_all(&paths.state_dir)
         .with_context(|| format!("create archcar state dir {}", paths.state_dir.display()))?;
     let path = store_path(paths);
-    std::fs::write(&path, format!("{}\n", serde_json::to_string_pretty(store)?))
-        .with_context(|| format!("write oauth store {}", path.display()))?;
-    super::remote::restrict_file_to_owner(&path)
+    remote::write_owner_only_atomic(
+        &path,
+        &format!("{}\n", serde_json::to_string_pretty(store)?),
+    )
+    .with_context(|| format!("write oauth store {}", path.display()))
+}
+
+/// Serializes every read-modify-write of the OAuth store in this process:
+/// two simultaneous exchanges of the same code must not both succeed, and a
+/// refresh racing a revoke must not write the revoked grant back.
+static OAUTH_STORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn lock_oauth_store() -> std::sync::MutexGuard<'static, ()> {
+    OAUTH_STORE_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether the credential that approved a grant still exists and has not
+/// expired. A grant must not outlive its parent.
+fn parent_still_valid(paths: &AppPaths, approved_by_id: Option<&str>) -> bool {
+    match approved_by_id {
+        Some(id) => remote::load_named_tokens(paths)
+            .unwrap_or_default()
+            .iter()
+            .any(|token| token.id == id && !token.expired(now_ms())),
+        None => remote::read_token(&remote::token_path(paths))
+            .ok()
+            .flatten()
+            .map(|token| !token.is_empty())
+            .unwrap_or(false),
+    }
+}
+
+/// Days a minted access token may live: the standard 30, but never past the
+/// approving credential's own expiry. `None` when the parent is already
+/// expired.
+fn capped_token_days(parent_expires_ms: Option<u64>) -> Option<u32> {
+    let Some(parent_expires_ms) = parent_expires_ms else {
+        return Some(ACCESS_TOKEN_DAYS);
+    };
+    let now = now_ms();
+    if parent_expires_ms <= now {
+        return None;
+    }
+    let day_ms = 24 * 60 * 60 * 1000;
+    // Floor: a minted token must never outlive the credential that approved
+    // it, so a parent within a day of expiry can no longer mint.
+    let days_left = (parent_expires_ms - now) / day_ms;
+    if days_left == 0 {
+        return None;
+    }
+    Some(u32::try_from(days_left.min(u64::from(ACCESS_TOKEN_DAYS))).unwrap_or(ACCESS_TOKEN_DAYS))
 }
 
 fn now_ms() -> u64 {
@@ -159,6 +231,16 @@ pub fn register_client(paths: &AppPaths, body: &[u8]) -> Result<serde_json::Valu
         redirect_uris.iter().all(|uri| is_acceptable_redirect(uri)),
         "redirect_uris must be https:// or http://localhost or http://127.0.0.1"
     );
+    anyhow::ensure!(
+        redirect_uris.len() <= MAX_REDIRECT_URIS,
+        "at most {MAX_REDIRECT_URIS} redirect_uris"
+    );
+    anyhow::ensure!(
+        redirect_uris
+            .iter()
+            .all(|uri| uri.len() <= MAX_REDIRECT_URI_BYTES),
+        "a redirect_uri may be at most {MAX_REDIRECT_URI_BYTES} bytes"
+    );
     let client = OauthClient {
         client_id: Uuid::new_v4().simple().to_string(),
         client_name: request
@@ -171,7 +253,14 @@ pub fn register_client(paths: &AppPaths, body: &[u8]) -> Result<serde_json::Valu
         redirect_uris,
         created_ms: now_ms(),
     };
+    let _guard = lock_oauth_store();
     let mut store = load_store(paths)?;
+    // Registration is unauthenticated, so it is bounded: no login means no
+    // right to grow the store without limit.
+    anyhow::ensure!(
+        store.clients.len() < MAX_REGISTERED_CLIENTS,
+        "this daemon already has {MAX_REGISTERED_CLIENTS} registered clients; revoke some first"
+    );
     store.clients.push(client.clone());
     save_store(paths, &store)?;
     Ok(serde_json::json!({
@@ -186,10 +275,31 @@ pub fn register_client(paths: &AppPaths, body: &[u8]) -> Result<serde_json::Valu
 
 /// A loopback redirect is how native clients listen; anything else must be
 /// https. Plain-http redirects to the network would hand codes to the wire.
+/// The host is parsed and compared exactly: `http://localhost.example.com`
+/// is the network, not loopback.
 fn is_acceptable_redirect(uri: &str) -> bool {
-    uri.starts_with("https://")
-        || uri.starts_with("http://localhost")
-        || uri.starts_with("http://127.0.0.1")
+    if uri.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = uri.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if authority.contains('@') {
+        return false;
+    }
+    let host = if let Some(bracketed) = authority.strip_prefix('[') {
+        match bracketed.split_once(']') {
+            Some((host, port)) if port.is_empty() || port.starts_with(':') => host,
+            _ => return false,
+        }
+    } else {
+        authority.split(':').next().unwrap_or(authority)
+    };
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "localhost" | "127.0.0.1" | "::1"
+    )
 }
 
 // --- The authorize page -----------------------------------------------------
@@ -242,6 +352,17 @@ pub fn validate_authorize(paths: &AppPaths, query: &str) -> Result<AuthorizePara
 
 /// The approval page: the owner pastes an existing credential. The hidden
 /// fields round-trip the validated request.
+/// The host a redirect URI sends the code to, for the consent page: the
+/// owner should see where the authorization will land, not just the
+/// client's self-chosen name.
+fn redirect_host(redirect_uri: &str) -> &str {
+    let rest = redirect_uri
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(redirect_uri);
+    &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())]
+}
+
 pub fn authorize_page(params: &AuthorizeParams, client_name: &str, error: Option<&str>) -> String {
     let error = error
         .map(|error| format!("<p class=\"error\">{}</p>", escape_html(error)))
@@ -251,7 +372,8 @@ pub fn authorize_page(params: &AuthorizeParams, client_name: &str, error: Option
          {client}</title><style>body{{font-family:system-ui;max-width:28rem;margin:4rem \
          auto;padding:0 1rem}}input[type=password]{{width:100%;padding:.5rem}}button{{margin-top:1rem;padding:.5rem \
          1.5rem}}.error{{color:#b00}}</style></head><body><h1>Authorize {client}</h1><p>This \
-         client asks to use your Archductor daemon. Paste one of your access tokens \
+         client asks to use your Archductor daemon. If you authorize it, the code will be \
+         sent to <strong>{redirect_host}</strong>. Paste one of your access tokens \
          (<code>archductor token list</code> names them) and choose the level to grant; the \
          client gets a new revocable token at <strong>the chosen level, never above the pasted \
          token's own</strong>.</p>{error}<form method=\"post\" \
@@ -267,6 +389,7 @@ pub fn authorize_page(params: &AuthorizeParams, client_name: &str, error: Option
          feed agents</option></select><button \
          type=\"submit\">Authorize</button></form></body></html>",
         client = escape_html(client_name),
+        redirect_host = escape_html(redirect_host(&params.redirect_uri)),
         client_id = escape_html(&params.client_id),
         redirect_uri = escape_html(&params.redirect_uri),
         state = escape_html(params.state.as_deref().unwrap_or("")),
@@ -312,9 +435,8 @@ pub fn approve_authorize(
     // read, and never above the pasted token's own level.
     let chosen = AccessLevel::parse(get("level")).unwrap_or(AccessLevel::Read);
     let level = chosen.min(level);
-    let approved_by = named
-        .iter()
-        .find(|token| token.token == pasted)
+    let parent = named.iter().find(|token| token.token == pasted);
+    let approved_by = parent
         .map(|token| token.name.clone())
         .unwrap_or_else(|| "the shared token".to_owned());
 
@@ -325,8 +447,11 @@ pub fn approve_authorize(
         code_challenge: params.code_challenge.clone(),
         level,
         approved_by,
+        approved_by_id: parent.map(|token| token.id.clone()),
+        parent_expires_ms: parent.and_then(|token| token.expires_ms),
         created_ms: now_ms(),
     };
+    let _guard = lock_oauth_store();
     let mut store = load_store(paths)?;
     prune_codes(&mut store);
     store.codes.push(code.clone());
@@ -379,7 +504,7 @@ pub fn token_endpoint(
     let get = |key: &str| fields.get(key).map(String::as_str).unwrap_or("");
     match get("grant_type") {
         "authorization_code" => exchange_code(paths, &fields).map_err(oauth_error),
-        "refresh_token" => refresh(paths, get("refresh_token")).map_err(oauth_error),
+        "refresh_token" => refresh(paths, &fields).map_err(oauth_error),
         other => Err(serde_json::json!({
             "error": "unsupported_grant_type",
             "error_description": format!("`{other}` is not supported"),
@@ -396,6 +521,7 @@ fn exchange_code(
     fields: &std::collections::BTreeMap<String, String>,
 ) -> Result<serde_json::Value> {
     let get = |key: &str| fields.get(key).map(String::as_str).unwrap_or("");
+    let _guard = lock_oauth_store();
     let mut store = load_store(paths)?;
     prune_codes(&mut store);
     let position = store
@@ -403,14 +529,20 @@ fn exchange_code(
         .iter()
         .position(|code| code.code == get("code"))
         .context("unknown or expired code")?;
-    // Single-use: the code leaves the store whatever happens next.
+    // Single-use whatever happens next: the code is removed and the store
+    // saved *before* any check, so a failed exchange burns it too.
     let code = store.codes.remove(position);
+    save_store(paths, &store)?;
     anyhow::ensure!(code.client_id == get("client_id"), "client_id mismatch");
     anyhow::ensure!(
         code.redirect_uri == get("redirect_uri"),
         "redirect_uri mismatch"
     );
     verify_pkce(get("code_verifier"), &code.code_challenge)?;
+    anyhow::ensure!(
+        parent_still_valid(paths, code.approved_by_id.as_deref()),
+        "the credential that approved this grant is gone"
+    );
 
     let client_name = store
         .clients
@@ -418,12 +550,14 @@ fn exchange_code(
         .find(|client| client.client_id == code.client_id)
         .map(|client| client.client_name.clone())
         .unwrap_or_else(|| "client".to_owned());
-    let access = mint_access_token(paths, &client_name, code.level)?;
+    let access = mint_access_token(paths, &client_name, code.level, code.parent_expires_ms)?;
     let grant = RefreshGrant {
         secret: format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
         client_id: code.client_id,
         level: code.level,
         access_token_id: access.id.clone(),
+        approved_by_id: code.approved_by_id.clone(),
+        parent_expires_ms: code.parent_expires_ms,
         created_ms: now_ms(),
     };
     store.refresh_grants.push(grant.clone());
@@ -431,46 +565,89 @@ fn exchange_code(
     Ok(token_response(&access, Some(&grant.secret)))
 }
 
-fn refresh(paths: &AppPaths, secret: &str) -> Result<serde_json::Value> {
+fn refresh(
+    paths: &AppPaths,
+    fields: &std::collections::BTreeMap<String, String>,
+) -> Result<serde_json::Value> {
+    let get = |key: &str| fields.get(key).map(String::as_str).unwrap_or("");
+    let secret = get("refresh_token");
     anyhow::ensure!(!secret.is_empty(), "missing refresh_token");
+    let _guard = lock_oauth_store();
     let mut store = load_store(paths)?;
     let index = store
         .refresh_grants
         .iter()
         .position(|grant| grant.secret == secret)
         .context("unknown refresh_token (its access token may have been revoked)")?;
-    let (client_id, level, old_id) = {
+    let (client_id, level, old_id, approved_by_id, parent_expires_ms) = {
         let grant = &store.refresh_grants[index];
         (
             grant.client_id.clone(),
             grant.level,
             grant.access_token_id.clone(),
+            grant.approved_by_id.clone(),
+            grant.parent_expires_ms,
         )
     };
+    // A public client must name itself, and the grant is bound to it.
+    anyhow::ensure!(get("client_id") == client_id, "client_id mismatch");
+    if !parent_still_valid(paths, approved_by_id.as_deref()) {
+        // The approving credential is gone: the grant dies with it.
+        store.refresh_grants.remove(index);
+        let _ = remote::revoke_named_token(paths, &old_id);
+        save_store(paths, &store)?;
+        anyhow::bail!("the credential that approved this grant is gone");
+    }
     let client_name = store
         .clients
         .iter()
         .find(|client| client.client_id == client_id)
         .map(|client| client.client_name.clone())
         .unwrap_or_else(|| "client".to_owned());
-    let access = mint_access_token(paths, &client_name, level)?;
-    // Rotate: the old access token dies with the refresh that replaces it.
+    let access = mint_access_token(paths, &client_name, level, parent_expires_ms)?;
+    // Rotate both halves, per OAuth 2.1 for public clients: the old access
+    // token dies with the refresh that replaces it, and the refresh secret
+    // itself is single-use.
     let _ = remote::revoke_named_token(paths, &old_id)?;
-    store.refresh_grants[index].access_token_id = access.id.clone();
+    let grant = &mut store.refresh_grants[index];
+    grant.access_token_id = access.id.clone();
+    grant.secret = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    let rotated_secret = grant.secret.clone();
     save_store(paths, &store)?;
-    Ok(token_response(&access, None))
+    Ok(token_response(&access, Some(&rotated_secret)))
 }
 
-/// Revoking an OAuth-minted access token should also sever its refresh
-/// grant, or revocation would last one refresh. Called by the daemon after
-/// a successful `revoke_access_token`.
+/// Everything a token's revocation implies for OAuth, called by the daemon
+/// after a successful `revoke_access_token`:
+///
+/// - the grant *answering* with that token dies (or revocation would last
+///   one refresh), and
+/// - every grant and pending code the token *approved* dies with it, their
+///   minted access tokens revoked — anyone the token let in is out when the
+///   token is.
 pub fn forget_grants_for_token(paths: &AppPaths, token_id: &str) -> Result<()> {
+    let _guard = lock_oauth_store();
     let mut store = load_store(paths)?;
-    let before = store.refresh_grants.len();
+    let before_grants = store.refresh_grants.len();
+    let before_codes = store.codes.len();
+    let mut orphaned_access_ids = Vec::new();
+    store.refresh_grants.retain(|grant| {
+        if grant.access_token_id == token_id {
+            return false;
+        }
+        if grant.approved_by_id.as_deref() == Some(token_id) {
+            orphaned_access_ids.push(grant.access_token_id.clone());
+            return false;
+        }
+        true
+    });
     store
-        .refresh_grants
-        .retain(|grant| grant.access_token_id != token_id);
-    if store.refresh_grants.len() != before {
+        .codes
+        .retain(|code| code.approved_by_id.as_deref() != Some(token_id));
+    for access_id in &orphaned_access_ids {
+        let _ = remote::revoke_named_token(paths, access_id);
+    }
+    if store.refresh_grants.len() != before_grants || store.codes.len() != before_codes {
         save_store(paths, &store)?;
     }
     Ok(())
@@ -480,7 +657,10 @@ fn mint_access_token(
     paths: &AppPaths,
     client_name: &str,
     level: AccessLevel,
+    parent_expires_ms: Option<u64>,
 ) -> Result<NamedToken> {
+    let days = capped_token_days(parent_expires_ms)
+        .context("the credential that approved this grant has expired")?;
     let slug: String = client_name
         .chars()
         .map(|c| {
@@ -502,14 +682,18 @@ fn mint_access_token(
     };
     let suffix = Uuid::new_v4().simple().to_string();
     let name = format!("oauth:{slug}:{}", &suffix[..8]);
-    remote::create_named_token(paths, &name, level, Some(ACCESS_TOKEN_DAYS))
+    remote::create_named_token(paths, &name, level, Some(days))
 }
 
 fn token_response(access: &NamedToken, refresh: Option<&str>) -> serde_json::Value {
+    let expires_in = access
+        .expires_ms
+        .map(|expires_ms| expires_ms.saturating_sub(now_ms()) / 1000)
+        .unwrap_or(u64::from(ACCESS_TOKEN_DAYS) * 24 * 60 * 60);
     let mut response = serde_json::json!({
         "access_token": access.token,
         "token_type": "Bearer",
-        "expires_in": u64::from(ACCESS_TOKEN_DAYS) * 24 * 60 * 60,
+        "expires_in": expires_in,
         "scope": access.level.as_str(),
     });
     if let Some(refresh) = refresh {
@@ -698,15 +882,20 @@ mod tests {
             .unwrap()
             .to_owned();
 
-        // A wrong verifier is refused; the code is single-use, so approve again.
+        // A wrong verifier is refused — and burns the code (review 2, item
+        // 8): the right verifier afterwards must fail too, or an attacker
+        // gets retries against a stolen code.
         let bad = format!(
             "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&code_verifier={}",
             "b".repeat(43)
         );
         assert!(token_endpoint(&paths, &bad).is_err());
+        let good_after_bad = format!(
+            "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&code_verifier={verifier}"
+        );
         assert!(
-            token_endpoint(&paths, &bad).is_err(),
-            "a spent code must stay spent"
+            token_endpoint(&paths, &good_after_bad).is_err(),
+            "a code that failed an exchange must be spent"
         );
 
         let redirect = approve_authorize(&paths, &form).unwrap().unwrap();
@@ -773,14 +962,34 @@ mod tests {
         );
         assert!(minted.expires_ms.is_some());
 
-        // Refresh rotates: new token lives, old one is gone.
+        // A refresh without the grant's client_id is refused (review 2,
+        // item 10).
+        assert!(token_endpoint(
+            &paths,
+            &format!("grant_type=refresh_token&refresh_token={refresh_secret}")
+        )
+        .is_err());
+
+        // Refresh rotates both halves: new access token, new refresh secret.
         let response = token_endpoint(
             &paths,
-            &format!("grant_type=refresh_token&refresh_token={refresh_secret}"),
+            &format!(
+                "grant_type=refresh_token&refresh_token={refresh_secret}&client_id={client_id}"
+            ),
         )
         .unwrap();
         let rotated = response["access_token"].as_str().unwrap().to_owned();
+        let rotated_refresh = response["refresh_token"].as_str().unwrap().to_owned();
         assert_ne!(rotated, access_token);
+        assert_ne!(rotated_refresh, refresh_secret);
+        // The spent refresh secret is dead (review 2, item 10).
+        assert!(token_endpoint(
+            &paths,
+            &format!(
+                "grant_type=refresh_token&refresh_token={refresh_secret}&client_id={client_id}"
+            ),
+        )
+        .is_err());
         // Refresh never raises the level: the rotated token carries the
         // grant's level, unchanged.
         assert_eq!(response["scope"], "manage");
@@ -807,9 +1016,143 @@ mod tests {
         forget_grants_for_token(&paths, &rotated_id).unwrap();
         assert!(token_endpoint(
             &paths,
-            &format!("grant_type=refresh_token&refresh_token={refresh_secret}")
+            &format!(
+                "grant_type=refresh_token&refresh_token={rotated_refresh}&client_id={client_id}"
+            ),
         )
         .is_err());
+    }
+
+    /// Review 2, item 9: the loopback allowance must compare the host
+    /// exactly, not by prefix.
+    #[test]
+    fn loopback_redirects_are_matched_by_exact_host() {
+        assert!(is_acceptable_redirect("https://client.example/cb"));
+        assert!(is_acceptable_redirect("http://localhost/cb"));
+        assert!(is_acceptable_redirect("http://localhost:8080/cb"));
+        assert!(is_acceptable_redirect("http://127.0.0.1:49152/cb"));
+        assert!(is_acceptable_redirect("http://[::1]:8080/cb"));
+        assert!(!is_acceptable_redirect("http://localhost.example.com/cb"));
+        assert!(!is_acceptable_redirect("http://127.0.0.1.example.com/cb"));
+        assert!(!is_acceptable_redirect("http://user@localhost/cb"));
+        assert!(!is_acceptable_redirect("http://192.168.1.4/cb"));
+        assert!(!is_acceptable_redirect("ftp://localhost/cb"));
+    }
+
+    /// Review 2 minors: registration is bounded, and the consent page shows
+    /// where the code will be sent.
+    #[test]
+    fn registration_is_bounded_and_consent_names_the_redirect_host() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths_in(temp.path());
+        remote::ensure_token(&paths).unwrap();
+
+        // Too many redirect URIs in one registration.
+        let uris: Vec<String> = (0..9)
+            .map(|index| format!("https://client.example/cb{index}"))
+            .collect();
+        let body = serde_json::json!({ "client_name": "Big", "redirect_uris": uris });
+        assert!(register_client(&paths, body.to_string().as_bytes()).is_err());
+
+        // The client count is capped.
+        for index in 0..super::MAX_REGISTERED_CLIENTS {
+            let body = serde_json::json!({
+                "client_name": format!("c{index}"),
+                "redirect_uris": ["https://client.example/cb"],
+            });
+            register_client(&paths, body.to_string().as_bytes()).unwrap();
+        }
+        let body = serde_json::json!({
+            "client_name": "one-too-many",
+            "redirect_uris": ["https://client.example/cb"],
+        });
+        assert!(register_client(&paths, body.to_string().as_bytes()).is_err());
+
+        // The consent page names the redirect host, not just the client.
+        let params = AuthorizeParams {
+            client_id: "x".to_owned(),
+            redirect_uri: "https://client.example/cb".to_owned(),
+            state: None,
+            code_challenge: "c".to_owned(),
+        };
+        let page = authorize_page(&params, "Innocuous Name", None);
+        assert!(page.contains("client.example"), "{page}");
+    }
+
+    /// Review 2, item 11: a grant dies with the credential that approved
+    /// it — revoking the pasted token cuts off the OAuth client it let in,
+    /// and a short-lived pasted token cannot mint a longer-lived one.
+    #[test]
+    fn a_grant_dies_with_the_credential_that_approved_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths_in(temp.path());
+        remote::ensure_token(&paths).unwrap();
+        // The pasted credential expires in 3 days.
+        let pasted =
+            remote::create_named_token(&paths, "short", AccessLevel::Manage, Some(3)).unwrap();
+
+        let registration = serde_json::json!({
+            "client_name": "Client",
+            "redirect_uris": ["https://client.example/cb"],
+        });
+        let client = register_client(&paths, registration.to_string().as_bytes()).unwrap();
+        let client_id = client["client_id"].as_str().unwrap().to_owned();
+        let verifier = "a".repeat(43);
+        let challenge = challenge_for(&verifier);
+
+        let form = format!(
+            "client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&code_challenge={challenge}&token={}&level=manage",
+            pasted.token
+        );
+        let redirect = approve_authorize(&paths, &form).unwrap().unwrap();
+        let code = redirect
+            .split("code=")
+            .nth(1)
+            .unwrap()
+            .split('&')
+            .next()
+            .unwrap()
+            .to_owned();
+        let exchange = format!(
+            "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&code_verifier={verifier}"
+        );
+        let response = token_endpoint(&paths, &exchange).unwrap();
+        let access_token = response["access_token"].as_str().unwrap().to_owned();
+        let refresh_secret = response["refresh_token"].as_str().unwrap().to_owned();
+
+        // The minted token expires no later than the pasted one.
+        let named = remote::load_named_tokens(&paths).unwrap();
+        let minted = named
+            .iter()
+            .find(|token| token.token == access_token)
+            .unwrap()
+            .clone();
+        assert!(
+            minted.expires_ms.unwrap() <= pasted.expires_ms.unwrap(),
+            "minted {:?} outlives pasted {:?}",
+            minted.expires_ms,
+            pasted.expires_ms
+        );
+
+        // Revoking the pasted token severs the grant it approved and
+        // revokes the token it minted.
+        remote::revoke_named_token(&paths, &pasted.id).unwrap();
+        forget_grants_for_token(&paths, &pasted.id).unwrap();
+        let named = remote::load_named_tokens(&paths).unwrap();
+        assert!(
+            !named.iter().any(|token| token.token == access_token),
+            "the minted access token survived its parent's revocation"
+        );
+        assert!(
+            token_endpoint(
+                &paths,
+                &format!(
+                    "grant_type=refresh_token&refresh_token={refresh_secret}&client_id={client_id}"
+                ),
+            )
+            .is_err(),
+            "the grant survived its parent's revocation"
+        );
     }
 
     #[test]

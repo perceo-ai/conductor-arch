@@ -80,9 +80,18 @@ clients that need the flow: RFC 8414/9728 discovery (and a
 clients, PKCE S256 required), an authorize page where the operator pastes an
 existing token and chooses the level to grant (default `read`, capped at the
 pasted credential's level), and a token endpoint with `authorization_code`
-and `refresh_token` grants — refresh never raises the level. The issued
+and `refresh_token` grants — refresh never raises the level, requires the
+grant's `client_id`, and rotates the refresh token as well as the access
+token (OAuth 2.1 public-client rotation). A code is burned by a failed
+exchange, not only a successful one. Each grant is tied to the credential
+that approved it: revoking or expiring that credential severs the grant
+and revokes what it minted. Registration is bounded (64 clients, 8
+redirect URIs of ≤512 bytes), loopback redirects match the host exactly,
+token responses are `Cache-Control: no-store`, and the consent page sends
+anti-framing headers and names the redirect host. The issued
 access token *is* a named token
-(`oauth:<client>:<suffix>`, the chosen level, 30-day expiry;
+(`oauth:<client>:<suffix>`, the chosen level capped by the approving
+credential's remaining lifetime;
 refresh rotates it, and `revoke_access_token` severs the refresh grant), so
 listing, levels, expiry and revocation are the ones above. State lives in
 `archcar.oauth.json` (owner-only) next to the token files;

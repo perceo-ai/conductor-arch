@@ -28,8 +28,14 @@ system.
   so `archductor token list` shows it, `token revoke` kills it, levels are
   enforced by the machinery steps 1–2 already test, and expiry is the
   normal expiry.
-- Refresh grant that rotates: minting a new access token revokes the one it
-  replaces.
+- Refresh grant that rotates both halves (OAuth 2.1 public clients): each
+  refresh revokes the replaced access token and invalidates the used
+  refresh secret, and requires the grant's `client_id`. After the second
+  security review, a grant is also tied to the credential that approved
+  it — `approved_by_id` — so revoking or expiring the pasted token severs
+  the grant, revokes what it minted, and caps every minted token's expiry
+  at the parent's. Codes are burned by failed exchanges too, and the
+  stores are written under a lock, atomically.
 
 ## Non-goals
 
