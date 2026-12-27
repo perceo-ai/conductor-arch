@@ -678,6 +678,7 @@ fn tick_background_tasks(
         let guard = state.lock().unwrap();
         (guard.db_path.clone(), guard.logs_dir.clone())
     };
+    refresh_session_workspace_names(state);
     let busy = busy_agent_workspaces(state);
     let live = workspaces_with_live_sessions(state);
     let store = WorkspaceStore::open_app_with_logs(&db_path, &logs_dir)?;
@@ -7673,6 +7674,48 @@ fn semantic_roles_match(left: &str, right: &str) -> bool {
         )
 }
 
+/// Bring each live session's workspace name up to date.
+///
+/// A session's snapshot holds the name its workspace had when it started, but
+/// agents rename their workspace during the first turn, and the CLI can rename
+/// one without the daemon. Anything that looks a session up by workspace name
+/// calls this first; a miss there starts a second agent beside the live one, or
+/// removes a worktree a live agent is still using.
+fn refresh_session_workspace_names(state: &Arc<Mutex<ServerState>>) {
+    let (db_path, handles) = {
+        let guard = state.lock().unwrap();
+        (
+            guard.db_path.clone(),
+            guard.sessions.values().cloned().collect::<Vec<_>>(),
+        )
+    };
+    if handles.is_empty() || !db_path.exists() {
+        return;
+    }
+    let store = match WorkspaceStore::open_app(&db_path) {
+        Ok(store) => store,
+        Err(err) => {
+            warn!(error = %format!("{err:#}"), "could not refresh the workspace names of live sessions");
+            return;
+        }
+    };
+    for handle in handles {
+        let Ok(thread_id) = handle.snapshot.lock().map(|snapshot| snapshot.thread_id) else {
+            continue;
+        };
+        // A chat never moves between workspaces, so it names the right one.
+        let Ok(name) = store
+            .get_chat_thread_record(thread_id)
+            .and_then(|thread| store.workspace_name_by_id(thread.workspace_id))
+        else {
+            continue;
+        };
+        if let Ok(mut snapshot) = handle.snapshot.lock() {
+            snapshot.workspace = name;
+        }
+    }
+}
+
 fn ensure_default_session(
     state: &Arc<Mutex<ServerState>>,
     workspace: String,
@@ -7689,6 +7732,7 @@ fn ensure_default_session(
             ),
         };
     }
+    refresh_session_workspace_names(state);
     if let Err(message) = stop_failed_sessions(state, |snapshot| {
         snapshot.workspace == workspace && snapshot.kind == kind
     }) {
@@ -7912,6 +7956,7 @@ fn ensure_chat_thread_session(
             ),
         };
     }
+    refresh_session_workspace_names(state);
     if let Err(message) = stop_failed_sessions(state, |snapshot| {
         snapshot.workspace == workspace && snapshot.kind == kind && snapshot.thread_id == thread_id
     }) {
@@ -8888,6 +8933,7 @@ fn shutdown_managed_sessions(state: &Arc<Mutex<ServerState>>, reason: &str) -> R
 /// (not only by the pid in the database) is what guarantees the agent is gone
 /// before its worktree is.
 fn stop_workspace_managed_sessions(state: &Arc<Mutex<ServerState>>, workspace: &str) -> Result<()> {
+    refresh_session_workspace_names(state);
     shutdown_managed_sessions_where(state, "workspace archived or deleted", |snapshot| {
         snapshot.workspace == workspace
     })
@@ -12687,6 +12733,97 @@ exit 1
             }
         );
         assert!(state.lock().unwrap().queued_defaults.is_empty());
+    }
+
+    /// A session keeps the workspace name it started under. Agents name their
+    /// workspace a moment into the first turn, so a send after that looked for
+    /// the new name, found nothing, and started a second session on the chat.
+    #[test]
+    fn a_busy_session_is_still_found_after_its_workspace_is_renamed() {
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("state.db");
+        let logs_dir = temp.path().join("logs");
+        let store = seeded_workspace_store(&db_path, &logs_dir, temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "claude", "New chat", None)
+            .unwrap();
+        let snapshot = crate::archcar::session::SessionSnapshot {
+            session_id: 9,
+            thread_id: thread.id,
+            workspace: "berlin".to_owned(),
+            kind: SessionKind::CLAUDE,
+            pid: 12345,
+            status: ProcessStatus::Running,
+            runtime_state: crate::session_state::AgentSessionState::Running,
+            ready: false,
+            capabilities: None,
+            screen: String::new(),
+            turns: Default::default(),
+        };
+        let (command_tx, command_rx) = mpsc::channel();
+        let state = Arc::new(Mutex::new(ServerState {
+            db_path,
+            logs_dir,
+            shutting_down: false,
+            spawning_pids: HashSet::new(),
+            // Claimed, so a lookup that misses reports a queued spawn here
+            // instead of launching a real agent.
+            queued_defaults: HashSet::from([default_queue_key("lima", SessionKind::CLAUDE)]),
+            queued_threads: HashSet::from([thread.id]),
+            draining_threads: HashSet::new(),
+            drain_reruns: HashSet::new(),
+            sessions: HashMap::from([(
+                9,
+                crate::archcar::session::SessionHandle {
+                    snapshot: Arc::new(Mutex::new(snapshot)),
+                    command_tx,
+                },
+            )]),
+            subscribers: Vec::new(),
+            remote_listen: None,
+            git_facts: Arc::new(GitFactCache::default()),
+            transcript_facts: Arc::default(),
+            attention_cache: None,
+            attention_generation: 0,
+            attention_sweep: None,
+        }));
+        let found = |workspace: &str| ArchcarResponse::SessionSpawned {
+            session_id: 9,
+            thread_id: thread.id,
+            workspace: workspace.to_owned(),
+            kind: SessionKind::CLAUDE,
+            pid: 12345,
+        };
+
+        // Straight to the store, as `archductor workspace rename` does.
+        store.rename("berlin", "oslo").unwrap();
+        assert_eq!(
+            ensure_chat_thread_session(
+                &state,
+                "oslo".to_owned(),
+                thread.id,
+                SessionKind::CLAUDE,
+                Default::default(),
+            ),
+            found("oslo")
+        );
+
+        store.rename("oslo", "lima").unwrap();
+        assert_eq!(
+            ensure_default_session(
+                &state,
+                "lima".to_owned(),
+                SessionKind::CLAUDE,
+                Default::default(),
+            ),
+            found("lima")
+        );
+
+        // Archive and delete must stop it too, not pull the worktree from
+        // under a live agent. The dropped loop makes that stop visible.
+        store.rename("lima", "quito").unwrap();
+        drop(command_rx);
+        assert!(stop_workspace_managed_sessions(&state, "quito").is_err());
     }
 
     #[test]
