@@ -19,6 +19,10 @@ names, and no URLs that can carry credentials. Events not on the guest
 list are not sent. A canary test plants a secret string in every text
 field of a seeded store and asserts no guest reply or event carries it.
 
+Error replies below `full` carry one fixed text — failure detail can name
+files, and a file path carries the account name; the detail stays in the
+daemon log.
+
 Local socket, SSH, and the legacy shared token are always `full`.
 
 ## `read` — see that the daemon is up and what state the work is in
@@ -45,6 +49,11 @@ Everything in `read`, plus exactly two writes. Todos and review comments
 are not fed to agents automatically and have no MCP tool, so writing one
 cannot reach an agent's input. Reading them back stays `full`: their text
 is free text.
+
+One side effect to know about: by default an open todo or an open review
+comment blocks merging that workspace's pull request through Archductor,
+so a `manage` token can hold up merges (it cannot cause one). Hand out
+`manage` only to someone who is allowed to say "not yet".
 
 | Request | Reply below full |
 |---|---|
