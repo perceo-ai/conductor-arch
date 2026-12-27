@@ -51,8 +51,9 @@ or feed an agent. The daemon enforces the level on every request.
   list and inspect; prompting an agent needs `full`.
 - **MCP clients that use OAuth**: give them the same `https://<domain>/mcp`
   URL and pick OAuth; the daemon runs the flow itself. The browser lands on
-  an authorize page where you paste one of your tokens, and the client gets
-  a new revocable token with exactly that token's access level
+  an authorize page where you paste one of your tokens and choose the level
+  to grant (default `read`, never above the pasted token's own), and the
+  client gets a new revocable token at that level
   (`archductor token list` shows it as `oauth:<client>:…`).
 
 ## Give it work

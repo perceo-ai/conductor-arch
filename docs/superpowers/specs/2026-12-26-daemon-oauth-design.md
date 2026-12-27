@@ -20,7 +20,10 @@ system.
   clients, auth method `none`).
 - Authorization-code grant with PKCE S256 only. The authorize page is the
   human step: the owner pastes an **existing** access token (named or
-  legacy); the grant inherits exactly that credential's level.
+  legacy) and chooses the level to grant. After the security review the
+  consent page shows the level explicitly: the grant is the chosen level,
+  default `read`, capped at the pasted credential's own, and refresh never
+  raises it.
 - The issued access token **is** a named token (`oauth:<client>:<suffix>`),
   so `archductor token list` shows it, `token revoke` kills it, levels are
   enforced by the machinery steps 1–2 already test, and expiry is the
@@ -30,7 +33,7 @@ system.
 
 ## Non-goals
 
-- Confidential clients, client secrets, scopes beyond the inherited level,
+- Confidential clients, client secrets, scopes beyond the granted level,
   consent screens with account systems, ID tokens/OIDC.
 - OAuth for the raw TCP transport (HTTP only).
 

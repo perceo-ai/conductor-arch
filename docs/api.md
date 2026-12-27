@@ -78,9 +78,11 @@ The HTTP face also carries a minimal OAuth 2.1 authorization server for MCP
 clients that need the flow: RFC 8414/9728 discovery (and a
 `WWW-Authenticate` pointer on 401), RFC 7591 dynamic registration (public
 clients, PKCE S256 required), an authorize page where the operator pastes an
-existing token, and a token endpoint with `authorization_code` and
-`refresh_token` grants. The issued access token *is* a named token
-(`oauth:<client>:<suffix>`, the pasted credential's level, 30-day expiry;
+existing token and chooses the level to grant (default `read`, capped at the
+pasted credential's level), and a token endpoint with `authorization_code`
+and `refresh_token` grants — refresh never raises the level. The issued
+access token *is* a named token
+(`oauth:<client>:<suffix>`, the chosen level, 30-day expiry;
 refresh rotates it, and `revoke_access_token` severs the refresh grant), so
 listing, levels, expiry and revocation are the ones above. State lives in
 `archcar.oauth.json` (owner-only) next to the token files;

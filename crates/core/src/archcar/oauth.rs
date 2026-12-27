@@ -252,14 +252,20 @@ pub fn authorize_page(params: &AuthorizeParams, client_name: &str, error: Option
          auto;padding:0 1rem}}input[type=password]{{width:100%;padding:.5rem}}button{{margin-top:1rem;padding:.5rem \
          1.5rem}}.error{{color:#b00}}</style></head><body><h1>Authorize {client}</h1><p>This \
          client asks to use your Archductor daemon. Paste one of your access tokens \
-         (<code>archductor token list</code> names them); the client gets <strong>exactly that \
-         token's access level</strong>, as a new revocable token.</p>{error}<form method=\"post\" \
+         (<code>archductor token list</code> names them) and choose the level to grant; the \
+         client gets a new revocable token at <strong>the chosen level, never above the pasted \
+         token's own</strong>.</p>{error}<form method=\"post\" \
          action=\"/oauth/authorize\"><input type=\"hidden\" name=\"client_id\" \
          value=\"{client_id}\"><input type=\"hidden\" name=\"redirect_uri\" \
          value=\"{redirect_uri}\"><input type=\"hidden\" name=\"state\" value=\"{state}\"><input \
          type=\"hidden\" name=\"code_challenge\" value=\"{challenge}\"><input \
          type=\"password\" name=\"token\" placeholder=\"paste an access token\" autofocus \
-         required><button type=\"submit\">Authorize</button></form></body></html>",
+         required><label for=\"level\" style=\"display:block;margin-top:1rem\">Access level to \
+         grant</label><select name=\"level\" id=\"level\"><option value=\"read\" \
+         selected>read &#8212; observe only</option><option value=\"manage\">manage &#8212; \
+         also stop and coordinate</option><option value=\"full\">full &#8212; run code and \
+         feed agents</option></select><button \
+         type=\"submit\">Authorize</button></form></body></html>",
         client = escape_html(client_name),
         client_id = escape_html(&params.client_id),
         redirect_uri = escape_html(&params.redirect_uri),
@@ -302,6 +308,10 @@ pub fn approve_authorize(
             Some("that token did not authenticate; paste a current one"),
         )));
     };
+    // The grant is what the owner chose on the consent page, defaulting to
+    // read, and never above the pasted token's own level.
+    let chosen = AccessLevel::parse(get("level")).unwrap_or(AccessLevel::Read);
+    let level = chosen.min(level);
     let approved_by = named
         .iter()
         .find(|token| token.token == pasted)
@@ -666,9 +676,11 @@ mod tests {
         );
         assert!(approve_authorize(&paths, &form).unwrap().is_err());
 
-        // The real one redirects with a code.
+        // The real one redirects with a code. Asking for `full` with a
+        // `manage` token grants `manage`: the consent choice never raises
+        // the pasted credential's own level.
         let form = format!(
-            "client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&state=xyz&code_challenge={challenge}&token={}",
+            "client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&state=xyz&code_challenge={challenge}&token={}&level=full",
             pasted.token
         );
         let redirect = approve_authorize(&paths, &form).unwrap().unwrap();
@@ -722,6 +734,38 @@ mod tests {
             .find(|token| token.token == access_token)
             .expect("the access token is a named token");
         assert_eq!(minted.level, AccessLevel::Manage);
+
+        // The consent page names the levels it offers, defaulting to read.
+        let page = authorize_page(
+            &validate_authorize(&paths, &query).unwrap(),
+            "Example",
+            None,
+        );
+        assert!(page.contains("name=\"level\""), "{page}");
+        assert!(
+            page.contains("value=\"read\" selected"),
+            "read must be the default: {page}"
+        );
+
+        // Omitting the level grants read, not the pasted token's level.
+        let read_form = format!(
+            "client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&state=xyz&code_challenge={challenge}&token={}",
+            pasted.token
+        );
+        let redirect = approve_authorize(&paths, &read_form).unwrap().unwrap();
+        let code = redirect
+            .split("code=")
+            .nth(1)
+            .unwrap()
+            .split('&')
+            .next()
+            .unwrap()
+            .to_owned();
+        let good = format!(
+            "grant_type=authorization_code&code={code}&client_id={client_id}&redirect_uri=https%3A%2F%2Fclient.example%2Fcb&code_verifier={verifier}"
+        );
+        let response = token_endpoint(&paths, &good).unwrap();
+        assert_eq!(response["scope"], "read");
         assert!(
             minted.name.starts_with("oauth:test-client:"),
             "{}",
@@ -737,9 +781,20 @@ mod tests {
         .unwrap();
         let rotated = response["access_token"].as_str().unwrap().to_owned();
         assert_ne!(rotated, access_token);
+        // Refresh never raises the level: the rotated token carries the
+        // grant's level, unchanged.
+        assert_eq!(response["scope"], "manage");
         let named = remote::load_named_tokens(&paths).unwrap();
         assert!(named.iter().any(|token| token.token == rotated));
         assert!(!named.iter().any(|token| token.token == access_token));
+        assert_eq!(
+            named
+                .iter()
+                .find(|token| token.token == rotated)
+                .unwrap()
+                .level,
+            AccessLevel::Manage
+        );
 
         // Revoking the rotated token severs the refresh grant.
         let rotated_id = named
