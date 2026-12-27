@@ -1,5 +1,36 @@
 # Progress
 
+## Self-Hosting: Docker + Caddy Automatic HTTPS (2026-12-26)
+
+- Step 3 of the remote-access track (design:
+  `docs/superpowers/specs/2026-12-26-selfhost-docker-design.md`).
+  `packaging/docker/` holds a multi-stage Dockerfile (daemon + CLI on
+  debian-slim, non-root, state in three volumes) and a compose file that
+  puts Caddy in front: `ARCHDUCTOR_DOMAIN=… docker compose up -d --build`
+  is the whole deployment, certificates included. Guide:
+  `docs/guides/self-host.md`. A new path-filtered CI lane (`Docker
+  Image`) builds the image on runners and smokes the live container:
+  healthz, 401 without a bearer, read token listing, 403 on a mutation,
+  MCP initialize, level refusal on `send_prompt`, full-token tool call.
+- Not done: image not built on this machine (CI lane is the verification,
+  per the no-heavy-local-builds rule); no registry publishing; agent CLIs
+  not in the base image.
+
+## HTTP Face: /rpc, /mcp, /healthz On One Address (2026-12-26)
+
+- Step 2 of the remote-access track (design:
+  `docs/superpowers/specs/2026-12-26-daemon-http-endpoint-design.md`).
+  `ARCHDUCTOR_ARCHCAR_HTTP=<addr>` makes the daemon serve HTTP: `POST
+  /rpc` (bare request/response; `subscribe` streams NDJSON events), `POST
+  /mcp` (one MCP JSON-RPC message per request), `GET /healthz`. Bearer
+  auth against the same legacy + named tokens, levels enforced before
+  dispatch; MCP tool calls enforce the bearer's level in the MCP layer on
+  the request each call builds. Hand-rolled bounded HTTP/1.1, one request
+  per connection; cleartext, so TLS belongs to the proxy of the
+  self-hosting step.
+- Not done: TLS in the daemon, `GET /mcp` SSE, HTTP clients in
+  CLI/desktop/phone, `service install` flag for the listener (env only).
+
 ## Named Access Tokens With Levels (2026-12-26)
 
 - First step of remote access without the tailnet (design:

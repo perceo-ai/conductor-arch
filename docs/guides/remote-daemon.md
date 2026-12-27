@@ -589,6 +589,33 @@ Your local Claude Code can now read and drive the server-hosted workspaces.
 Prefer the default session profile over `--full` unless you specifically want
 an agent that can create and archive workspaces.
 
+### MCP and RPC over HTTP
+
+For clients that speak HTTP rather than spawning a process — a web MCP
+client, `curl`, your own scripts — the daemon can serve one address with
+both surfaces, authenticated by the same tokens as bearers:
+
+```sh
+ARCHDUCTOR_ARCHCAR_HTTP=7463 archcar     # bare port = loopback only
+```
+
+- `POST /rpc` — a request like `{"type":"list_repositories"}` in, its
+  response out. `{"type":"subscribe"}` streams events as NDJSON.
+- `POST /mcp` — one MCP JSON-RPC message per request
+  (`initialize`, `tools/list`, `tools/call`).
+- `GET /healthz` — no credential needed.
+
+```sh
+curl -s http://server:7463/rpc -H "Authorization: Bearer $TOKEN" \
+  --data '{"type":"list_workspaces"}'
+```
+
+A named token's access level applies here exactly as on the TCP transport,
+including per MCP tool call: a `read` bearer can list and watch, but
+`send_prompt` answers "needs access level `full`". The listener is
+cleartext HTTP: keep it on loopback or put TLS in front (the self-hosting
+guide's proxy does this) before leaving the machine.
+
 ## Protocol details
 
 `docs/api.md` documents the transports, the envelope format, the workflow

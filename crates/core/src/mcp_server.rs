@@ -118,15 +118,39 @@ pub const SESSION_PROFILE_TOOLS: [&str; 7] = [
 ];
 
 /// How the server was started.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct McpOptions {
     pub read_only: bool,
     pub profile: McpProfile,
+    /// The credential's access level, enforced per tool call on the request
+    /// each call builds. `Full` for stdio servers: their caller already holds
+    /// the local socket. The HTTP face sets the bearer token's level.
+    pub access: crate::archcar::access::AccessLevel,
+}
+
+/// `Full` access by default: an MCP server a user spawns over stdio is gated
+/// by the local socket it dials, not by a token.
+impl Default for McpOptions {
+    fn default() -> Self {
+        Self {
+            read_only: false,
+            profile: McpProfile::default(),
+            access: crate::archcar::access::AccessLevel::Full,
+        }
+    }
 }
 
 impl McpOptions {
     pub fn new(read_only: bool, profile: McpProfile) -> Self {
-        Self { read_only, profile }
+        Self {
+            read_only,
+            profile,
+            ..Self::default()
+        }
+    }
+
+    pub fn with_access(self, access: crate::archcar::access::AccessLevel) -> Self {
+        Self { access, ..self }
     }
 
     /// The profile a server started inside an agent session should serve.
@@ -1407,10 +1431,23 @@ pub fn call_tool(
     );
     let args = bind_session_arguments(client, tool, args, options.profile)?;
     let request = (tool.build)(&args)?;
+    // The bearer's level, enforced on the request this call actually builds —
+    // the same classification the daemon applies to its own transports. This
+    // matters because this bridge dials the daemon's local socket, which is
+    // `full`.
+    let needed = crate::archcar::access::required_access(&request);
+    anyhow::ensure!(
+        options.access.allows(needed),
+        "`{name}` needs access level `{needed}` and this connection's token is `{}`",
+        options.access
+    );
     let response = client.send(request)?;
     if let ArchcarResponse::Error { message } = &response {
         anyhow::bail!("{message}");
     }
+    // The bridge dials the local socket (full); the bearer's reply is
+    // rebuilt to the guest shapes just like the daemon's own transports.
+    let response = crate::archcar::guest::guest_response(response, options.access);
     Ok(serde_json::to_value(response)?)
 }
 
@@ -1510,6 +1547,80 @@ fn error_response(id: Value, code: i64, message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Dummy arguments that satisfy a tool's own schema: enum values when the
+    /// schema names them, otherwise a placeholder per declared type.
+    fn synthesized_args(schema: &Value) -> Value {
+        let mut object = serde_json::Map::new();
+        if let Some(properties) = schema.get("properties").and_then(Value::as_object) {
+            for (key, property) in properties {
+                let value = if let Some(first) = property
+                    .get("enum")
+                    .and_then(Value::as_array)
+                    .and_then(|options| options.first())
+                {
+                    first.clone()
+                } else {
+                    match property.get("type").and_then(Value::as_str) {
+                        Some("integer") | Some("number") => Value::from(1),
+                        Some("boolean") => Value::from(true),
+                        Some("array") => Value::Array(Vec::new()),
+                        Some("object") => Value::Object(Default::default()),
+                        _ => Value::from("x"),
+                    }
+                };
+                object.insert(key.clone(), value);
+            }
+        }
+        Value::Object(object)
+    }
+
+    /// Every tool whose built request is classified above `read` must be
+    /// refused for a read bearer — before the daemon is ever dialed. This
+    /// walks the real tool list, so a new tool is covered the day it is
+    /// added. Providing `session_id` directly keeps `bind_session_arguments`
+    /// from dialing the daemon; the access gate runs before `send`.
+    #[test]
+    fn every_tool_above_read_is_refused_for_a_read_bearer() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = crate::paths::AppPaths {
+            config_dir: temp.path().join("config"),
+            data_dir: temp.path().join("data"),
+            state_dir: temp.path().join("state"),
+            cache_dir: temp.path().join("cache"),
+            database_path: temp.path().join("data/archductor.db"),
+            logs_dir: temp.path().join("state/logs"),
+        };
+        let client = ArchcarClient::local(&paths);
+        let options = McpOptions::new(false, McpProfile::Full)
+            .with_access(crate::archcar::access::AccessLevel::Read);
+
+        let mut refused = 0;
+        for tool in tools() {
+            let args = synthesized_args(&(tool.schema)());
+            let request = (tool.build)(&args).unwrap_or_else(|err| {
+                panic!(
+                    "`{}` refused synthesized args, so this test cannot reach \
+                     its access gate — teach synthesized_args its shape: {err}",
+                    tool.name
+                )
+            });
+            let needed = crate::archcar::access::required_access(&request);
+            if needed == crate::archcar::access::AccessLevel::Read {
+                continue;
+            }
+            let err = call_tool(&client, tool.name, &args, options).expect_err(tool.name);
+            assert!(
+                err.to_string().contains("needs access level"),
+                "`{}`: {err}",
+                tool.name
+            );
+            refused += 1;
+        }
+        // The surface is mostly mutating; a shrunken count means the gate
+        // silently stopped covering tools.
+        assert!(refused >= 20, "only {refused} tools were access-gated");
+    }
 
     #[test]
     fn an_archductor_session_gets_the_archductor_profile() {

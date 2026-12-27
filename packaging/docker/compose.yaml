@@ -1,0 +1,49 @@
+# Self-hosted archcar behind automatic HTTPS.
+#
+#   ARCHDUCTOR_DOMAIN=archductor.example.com docker compose up -d --build
+#
+# Caddy answers the ACME challenge and renews certificates on its own; the
+# daemon stays on the internal network and never speaks TLS itself. Mint
+# credentials inside the container:
+#
+#   docker compose exec archcar archductor token create --name phone
+#
+# See docs/guides/self-host.md for the whole walkthrough.
+
+services:
+  archcar:
+    build:
+      context: ../..
+      dockerfile: packaging/docker/Dockerfile
+    restart: unless-stopped
+    # Reachable only through Caddy; no host port on purpose. Uncomment to
+    # also serve the raw TCP transport to a network you trust:
+    # environment:
+    #   ARCHDUCTOR_ARCHCAR_LISTEN: 0.0.0.0:7420
+    # ports:
+    #   - "7420:7420"
+    volumes:
+      - archductor-home:/home/archductor
+      - archductor-data:/data
+      - archductor-state:/state
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      # Required: the DNS name this box answers to. Certificates need it.
+      ARCHDUCTOR_DOMAIN: ${ARCHDUCTOR_DOMAIN:?set ARCHDUCTOR_DOMAIN to the host name Caddy should serve}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  archductor-home:
+  archductor-data:
+  archductor-state:
+  caddy-data:
+  caddy-config:
