@@ -14,6 +14,11 @@
 use super::access::AccessLevel;
 use super::protocol::{ArchcarEvent, ArchcarResponse};
 
+/// The one error text a sub-`full` connection sees in place of a failure's
+/// detail. Details can name files and accounts; they belong in the log.
+pub const GUEST_ERROR_TEXT: &str =
+    "the request failed; details are in the daemon log, readable with full access";
+
 /// Rebuild a reply for a sub-`full` connection. Replies whose shape is not
 /// explicitly rebuilt here answer an error instead — default-deny at the
 /// reply layer, mirroring the request classification.
@@ -23,9 +28,13 @@ pub fn guest_response(response: ArchcarResponse, access: AccessLevel) -> Archcar
     }
     match response {
         ArchcarResponse::Ack => ArchcarResponse::Ack,
-        // Errors pass through: they are daemon-written, and the canary test
-        // holds them to the same no-leak bar as every other guest reply.
-        ArchcarResponse::Error { message } => ArchcarResponse::Error { message },
+        // Errors are daemon-written but can embed filesystem paths (an
+        // unopenable database names its file, and the path carries the
+        // account name), so a guest gets fixed text. The detail stays in
+        // the daemon log, where the operator reads it.
+        ArchcarResponse::Error { .. } => ArchcarResponse::Error {
+            message: GUEST_ERROR_TEXT.to_owned(),
+        },
         ArchcarResponse::Workspaces { workspaces } => ArchcarResponse::Workspaces {
             workspaces: workspaces.into_iter().map(guest_workspace).collect(),
         },
@@ -183,24 +192,54 @@ pub fn guest_event(event: &ArchcarEvent, access: AccessLevel) -> Option<ArchcarE
 }
 
 /// A workspace as a guest sees it: names, branches, status, counts, PR
-/// state. The worktree path is the one field withheld.
+/// state. The worktree path is withheld. Every field is written out — no
+/// `..` update syntax — so a field added to the summary later fails to
+/// compile here until someone decides its guest fate.
 fn guest_workspace(
     workspace: super::protocol::ArchcarWorkspaceSummary,
 ) -> super::protocol::ArchcarWorkspaceSummary {
     super::protocol::ArchcarWorkspaceSummary {
+        id: workspace.id,
+        name: workspace.name,
+        repository_name: workspace.repository_name,
         path: String::new(),
-        ..workspace
+        branch: workspace.branch,
+        base_ref: workspace.base_ref,
+        status: workspace.status,
+        open_todos: workspace.open_todos,
+        open_tasks: workspace.open_tasks,
+        blocked_tasks: workspace.blocked_tasks,
+        active_sessions: workspace.active_sessions,
+        awaiting_input: workspace.awaiting_input,
+        run_running: workspace.run_running,
+        changed_files: workspace.changed_files,
+        diff_additions: workspace.diff_additions,
+        diff_deletions: workspace.diff_deletions,
+        pull_request_number: workspace.pull_request_number,
+        pull_request_state: workspace.pull_request_state,
+        pull_request_checks: workspace.pull_request_checks,
+        pull_request_check_counts: workspace.pull_request_check_counts,
+        pull_request_url: workspace.pull_request_url,
+        branch_ahead: workspace.branch_ahead,
+        branch_behind: workspace.branch_behind,
+        updated_at: workspace.updated_at,
     }
 }
 
 /// A repository as a guest sees it: name, branch names and counts. The
-/// filesystem root is a path; the remote URL can embed credentials.
+/// filesystem root is a path; the remote URL can embed credentials. Fields
+/// written out for the same reason as [`guest_workspace`].
 fn guest_repository(
     repository: super::protocol::ArchcarRepositorySummary,
 ) -> super::protocol::ArchcarRepositorySummary {
     super::protocol::ArchcarRepositorySummary {
+        id: repository.id,
+        name: repository.name,
         root_path: String::new(),
+        default_branch: repository.default_branch,
+        remote_name: repository.remote_name,
         remote_url: None,
-        ..repository
+        active_workspaces: repository.active_workspaces,
+        total_workspaces: repository.total_workspaces,
     }
 }
