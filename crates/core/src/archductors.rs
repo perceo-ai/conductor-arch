@@ -479,8 +479,8 @@ impl WorkspaceStore {
     }
 
     /// The targets, resolved to current names. A target whose workspace or
-    /// chat has since been deleted is dropped from the answer (its row stays,
-    /// harmlessly, until the targets are next set).
+    /// chat has since been deleted is dropped from the answer; deleting a
+    /// workspace deletes the rows that point at it or its chats.
     pub fn archductor_targets(&self, id: i64) -> Result<Vec<ArchductorTarget>> {
         let mut stmt = self.conn.prepare(
             "SELECT
