@@ -70,8 +70,17 @@ final class ShellState {
     func show(_ route: ShellRoute) {
         self.route = route
         if layout == .stacked {
-            sidebarShown = false
+            withAnimation(Motion.page) { sidebarShown = false }
         }
+    }
+
+    /// Starts over for another machine, which may be the first one, as the
+    /// app opens. At once: a page on its way out would show for a moment.
+    func startOver(at place: ShellPlace?) {
+        route = .attention
+        if layout.reopensSidebarOnDaemonSwitch { sidebarShown = true }
+        filter = ""
+        restore(place)
     }
 
     func open(workspace: WorkspaceSummary, threadID: Int64? = nil) {
@@ -115,11 +124,18 @@ final class ShellState {
         }
     }
 
+    func toggleSidebar() {
+        // Beside the pane it resizes the pane; over it, it slides or fades.
+        withAnimation(layout == .split ? Motion.travel : Motion.page) { sidebarShown.toggle() }
+    }
+
     func toggleFold(repositoryID: Int64) {
-        if foldedRepositories.contains(repositoryID) {
-            foldedRepositories.remove(repositoryID)
-        } else {
-            foldedRepositories.insert(repositoryID)
+        withAnimation(Motion.travel) {
+            if foldedRepositories.contains(repositoryID) {
+                foldedRepositories.remove(repositoryID)
+            } else {
+                foldedRepositories.insert(repositoryID)
+            }
         }
     }
 }

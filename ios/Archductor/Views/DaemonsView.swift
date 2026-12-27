@@ -26,6 +26,7 @@ struct DaemonsView: View {
                     VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                         sectionBody
                     }
+                    .fadesIn(on: section)
                     .padding(.horizontal, Metrics.pageInset)
                     .padding(.vertical, ShellMetrics.gap)
                     .keepsScroll("settings-\(section.rawValue)", in: shell.scroll)

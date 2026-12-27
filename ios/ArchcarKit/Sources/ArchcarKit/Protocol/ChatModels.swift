@@ -72,6 +72,8 @@ public struct ProjectionItem: Decodable, Sendable, Identifiable, Hashable {
     public let status: String
     public let streamState: String
     public let timelineSeq: Int64?
+    /// The row this one is nested under, such as a subagent's.
+    public let parentID: String?
 
     /// Still being written by the agent, so the view keeps it pinned and shows
     /// a cursor rather than treating it as settled text.
@@ -123,6 +125,7 @@ public struct ProjectionItem: Decodable, Sendable, Identifiable, Hashable {
         case roleLabel = "role_label"
         case streamState = "stream_state"
         case timelineSeq = "timeline_seq"
+        case parentID = "parent_id"
     }
 }
 

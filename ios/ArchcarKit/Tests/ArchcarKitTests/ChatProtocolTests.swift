@@ -104,7 +104,7 @@ private func payloadObject<Body: ArchcarRequestBody>(_ body: Body) throws -> [St
     {"id":"b","sequence":2,"render_class":"assistant_chat","role_label":"assistant",\
     "title":"","body":"on it","status":"running","stream_state":"streaming"}]}}
     """
-    guard case .chatProjection(let threadID, let items) = try decodeResponse(json) else {
+    guard case .chatProjection(let threadID, let items, _) = try decodeResponse(json) else {
         Issue.record("expected chat_projection")
         return
     }

@@ -39,12 +39,7 @@ struct RootShellView: View {
         }
         // The pane's workspace belongs to the machine being left.
         .onChange(of: model.activeDaemon?.id) { _, _ in
-            shell.show(.attention)
-            if shell.layout.reopensSidebarOnDaemonSwitch {
-                shell.sidebarShown = true
-            }
-            shell.filter = ""
-            shell.restore(model.shellPlace)
+            shell.startOver(at: model.shellPlace)
         }
         // Written down as it changes too: a crash gives no notice.
         .onChange(of: shell.route) { _, _ in model.keepPlaces() }
@@ -82,7 +77,8 @@ struct RootShellView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .padding(.leading, split ? leading + ShellMetrics.border : 0)
-            .shown(split || !shell.sidebarShown)
+            // Still drawn while the sidebar slides over it, which covers it.
+            .inReach(split || !shell.sidebarShown)
 
             if split {
                 Rectangle()
@@ -95,6 +91,11 @@ struct RootShellView: View {
             if shell.sidebarShown {
                 SidebarView()
                     .frame(maxWidth: split ? sidebarWidth : .infinity, maxHeight: .infinity)
+                    // What it slides over does not show through it.
+                    .background(palette.bg)
+                    .slides(from: .leading)
+                    // On its way out, too.
+                    .zIndex(1)
             } else if split {
                 SidebarToggle()
                     .padding(.vertical, ShellMetrics.gap)
@@ -110,9 +111,12 @@ struct RootShellView: View {
 extension View {
     /// Keeps a view alive but out of sight, out of reach and unspoken.
     func shown(_ shown: Bool) -> some View {
-        opacity(shown ? 1 : 0)
-            .allowsHitTesting(shown)
-            .accessibilityHidden(!shown)
+        opacity(shown ? 1 : 0).inReach(shown)
+    }
+
+    /// Whether it can be touched and is spoken, whatever is drawn over it.
+    func inReach(_ inReach: Bool) -> some View {
+        allowsHitTesting(inReach).accessibilityHidden(!inReach)
     }
 }
 
@@ -123,6 +127,11 @@ private struct ShellPane: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
+        ZStack { page }.fadesIn(on: shell.route)
+    }
+
+    @ViewBuilder
+    private var page: some View {
         if shell.route == .settings {
             // Reachable with no machine at all: it is where one is added.
             DaemonsView()
