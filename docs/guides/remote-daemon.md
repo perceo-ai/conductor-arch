@@ -131,11 +131,16 @@ A token to hand to someone else should not be the shared one. Named tokens
 [--expires-days <d>]`, then `token list` / `token revoke`) authenticate the
 same TCP handshake, but each carries its own access level, expires on its
 own schedule, and revokes alone. The daemon enforces the level on every
-request: `read` observes, `manage` coordinates without ever running code or
-feeding an agent, and only `full` can start sessions, send prompts, run
-scripts, or administer the daemon. New tokens are `read` by default. The
-transport is still cleartext — the trusted-network warning below applies to
-named tokens too.
+request, before dispatch: `read` observes listings, statuses and
+conversation (never credentials, raw file contents, diffs or logs), `manage`
+adds stopping things and harmless coordination, and everything else is
+`full` — anything that can run code, start or feed an agent, or return a
+secret. Unclassified requests are refused below `full`, responses to
+sub-`full` connections are redacted, and revoking a token drops its open
+subscriptions. The full per-request table is in
+[docs/access-levels.md](../access-levels.md). New tokens are `read` by
+default. The transport is still cleartext — the trusted-network warning
+below applies to named tokens too.
 
 `ssh://` runs `archductor archcar stdio-proxy` on the far side and pipes the
 protocol through the SSH connection. The destination is handed to `ssh`

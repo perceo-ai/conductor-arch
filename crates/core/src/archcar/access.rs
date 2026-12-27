@@ -2,16 +2,39 @@
 //!
 //! A connection authenticated by a named token carries that token's level;
 //! the local socket, the SSH transport, and the legacy shared token are
-//! `Full` (filesystem permissions and sshd already gate those). Every
-//! request is classified here by an exhaustive match, so adding an RPC
-//! without deciding its level fails to compile.
+//! `Full` (filesystem permissions and sshd already gate those).
 //!
-//! The line between the levels, so it can be argued with rather than
-//! guessed at: `Read` observes. `Manage` coordinates — it may write stored
-//! metadata an agent later reads (a task, a summary) and may *stop* things,
-//! but it cannot execute code, put text into an agent's input path,
-//! authorize an agent's tools, or touch credentials. Everything that can,
-//! plus administration, is `Full`.
+//! Classification is **default-deny**: a request is `Read` or `Manage` only
+//! because its wire tag is on the explicit list below; anything else —
+//! including a request added without classifying it — needs `Full`. A test
+//! cross-checks the lists against the `ArchcarRequest` enum itself and
+//! against the owner-facing table in `docs/access-levels.md`, so adding a
+//! request without classifying and documenting it fails the build.
+//!
+//! The rules, in order (the first that applies wins):
+//!
+//! 1. Anything that returns a credential — or a setting, file, log, screen
+//!    or config whose *contents* may contain one — is `Full` only. That
+//!    includes file reads and diffs (a committed `.env`), run/check logs
+//!    (commands echo their environment), terminal screens, raw provider
+//!    transcripts, settings in any form, and check/script definitions.
+//! 2. Anything that can cause code to run, directly or indirectly, is
+//!    `Full` only: starting or prompting an agent (including seeding or
+//!    storing prompt material a later send references), approving its
+//!    tools or loosening its modes, running scripts and checks, workspace
+//!    lifecycle that triggers setup/archive scripts or git hooks
+//!    (create/archive/restore/duplicate/delete, checkpoints), git and
+//!    GitHub mutations, repository and settings writes, skills and prompt
+//!    packs, MCP registration, service and update administration, and file
+//!    or path attachments that later land in an agent's context.
+//! 3. `Manage` is coordination that does neither: stopping things, spend
+//!    knobs, chat-thread lifecycle without content, todos, tasks,
+//!    summaries, local review comments, layout presets, notification
+//!    devices.
+//! 4. `Read` observes: listings, statuses, and the rendered conversation.
+//!    (Judgment call, documented for the owner: chat messages may quote
+//!    file contents an agent chose to print; the raw artifacts — files,
+//!    diffs, logs, transcripts, screens — are still `Full`.)
 
 use serde::{Deserialize, Serialize};
 
@@ -22,13 +45,13 @@ use super::protocol::ArchcarRequest;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccessLevel {
-    /// Observe: reads and the event stream.
+    /// Observe: listings, statuses, conversation, the event stream.
     #[default]
     Read,
-    /// Coordinate: lifecycle and metadata, stopping things. No code
-    /// execution, no agent input, no credentials.
+    /// Coordinate: stop things, arrange work. No code execution, no agent
+    /// input, no file/log/settings contents, no credentials.
     Manage,
-    /// Everything, including running code and administration.
+    /// Everything.
     Full,
 }
 
@@ -63,211 +86,143 @@ impl std::fmt::Display for AccessLevel {
     }
 }
 
-/// The level a request needs. Exhaustive on purpose: a new request variant
-/// must pick a level here before it compiles.
+/// Requests a `read` credential may make: listings, statuses, the rendered
+/// conversation, and the event stream. Nothing here returns file, log,
+/// settings or screen *contents*, and nothing can cause code to run.
+pub const READ_REQUESTS: &[&str] = &[
+    "get_session_status",
+    "get_chat_snapshot",
+    "get_session_messages",
+    "get_chat_projection",
+    "list_chat_transcripts",
+    "list_queued_chat_inputs",
+    "get_chat_plan",
+    "get_inventory_snapshot",
+    "list_workspaces",
+    "list_repositories",
+    "list_skills",
+    "list_skill_catalog",
+    "list_chat_threads",
+    "list_closed_chat_threads",
+    "list_context_plans",
+    "list_workspace_files",
+    "get_workspace_changes",
+    "list_todos",
+    "list_checkpoints",
+    "get_workspace_processes",
+    "list_workspace_timeline",
+    "list_workspace_conflicts",
+    "list_linked_directories",
+    "get_recent_commits",
+    "get_commit_message_draft",
+    "get_pull_request_readiness",
+    "get_spotlight_status",
+    "list_review_comments",
+    "list_workflow_runs",
+    "get_checks_summary",
+    "get_achievements",
+    "list_layout_presets",
+    "list_repository_branches",
+    "list_agent_providers",
+    "get_provider_usage",
+    "list_prompt_packs",
+    "get_setup_readiness",
+    "get_pull_request_draft",
+    "get_provider_interaction",
+    "list_provider_interactions",
+    "get_mcp_registration",
+    "get_service_status",
+    "get_update_status",
+    "discover_tailscale_peers",
+    "list_background_tasks",
+    "get_background_task",
+    "list_tasks",
+    "list_attention",
+    "list_archductors",
+    "get_archductor",
+    "list_summaries",
+    "get_context_briefing",
+    "list_context_attachments",
+    "list_session_contributions",
+    "list_session_overlaps",
+    "list_session_runs",
+    "list_diff_contributions",
+    "subscribe",
+];
+
+/// Requests a `manage` credential may make on top of `READ_REQUESTS`:
+/// stopping things, spend knobs, chat lifecycle without content, and
+/// metadata (todos, tasks, summaries, local comments, presets).
+pub const MANAGE_REQUESTS: &[&str] = &[
+    "interrupt_turn",
+    "kill_session",
+    "stop_workspace_script",
+    "stop_spotlight",
+    "stop_workspace_run",
+    "cancel_background_task",
+    "remove_queued_chat_input",
+    "move_queued_chat_input",
+    "set_session_model",
+    "set_session_effort",
+    "set_session_fast_mode",
+    "resize_session",
+    "create_chat_thread",
+    "fork_chat_thread",
+    "close_chat_thread",
+    "reopen_chat_thread",
+    "rename_workspace",
+    "apply_agent_context",
+    "add_todo",
+    "add_review_comment",
+    "save_layout_preset",
+    "delete_layout_preset",
+    "set_project_default_preset",
+    "rename_archductor",
+    "delete_archductor",
+    "set_archductor_watch_paused",
+    "create_task",
+    "update_task",
+    "delete_task",
+    "assign_session_task",
+    "set_session_intended_areas",
+    "save_summary",
+    "delete_summary",
+    "sync_chat_tasks",
+    "remove_context_attachment",
+    "snapshot_diff_contribution",
+    "register_notification_device",
+];
+
+/// The wire tag of a request: the serde `type` field, which is what the
+/// lists above name.
+pub fn request_tag(request: &ArchcarRequest) -> String {
+    serde_json::to_value(request)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("type")
+                .and_then(|tag| tag.as_str())
+                .map(str::to_owned)
+        })
+        // An unserializable request has no classification: Full.
+        .unwrap_or_default()
+}
+
+/// The level a request needs. Default-deny: anything not explicitly listed
+/// as `Read` or `Manage` — a credential, a file/log/settings read, code
+/// execution, administration, or a request someone added without
+/// classifying — needs `Full`.
 pub fn required_access(request: &ArchcarRequest) -> AccessLevel {
-    use AccessLevel::{Full, Manage, Read};
-    use ArchcarRequest as R;
-    match request {
-        // ---- Observation --------------------------------------------------
-        R::GetSessionStatus { .. }
-        | R::GetSessionScreen { .. }
-        | R::GetSessionMessages { .. }
-        | R::GetChatSnapshot { .. }
-        | R::ListQueuedChatInputs { .. }
-        | R::GetChatPlan { .. }
-        | R::GetInventorySnapshot
-        | R::ListWorkspaces
-        | R::ListRepositories
-        | R::ListSkills
-        | R::ListSkillCatalog
-        | R::GetSyncPlan { .. }
-        | R::ListChatThreads { .. }
-        | R::ListClosedChatThreads { .. }
-        | R::GetChatProjection { .. }
-        | R::GetChatImage { .. }
-        | R::ListChatTranscripts { .. }
-        | R::GetChatTranscript { .. }
-        | R::ListContextPlans { .. }
-        | R::ListWorkspaceFiles { .. }
-        | R::ReadWorkspaceFile { .. }
-        | R::GetWorkspaceChanges { .. }
-        | R::GetWorkspaceDiff { .. }
-        | R::ListTodos { .. }
-        | R::ListCheckpoints { .. }
-        | R::CompareCheckpoint { .. }
-        | R::GetWorkspaceProcesses { .. }
-        | R::ListWorkspaceTimeline { .. }
-        | R::ListWorkspaceConflicts { .. }
-        | R::ListLinkedDirectories { .. }
-        | R::GetRecentCommits { .. }
-        | R::GetCommitMessageDraft { .. }
-        | R::GetCommitDiff { .. }
-        | R::GetRunLog { .. }
-        | R::ListWorkspaceChecks { .. }
-        | R::GetCheckLog { .. }
-        | R::GetPullRequestReadiness { .. }
-        | R::GetWorkspaceGitActionPrompt { .. }
-        | R::GetSpotlightStatus { .. }
-        | R::GetWorkspaceScriptPrompt { .. }
-        | R::GetWorkspaceRunScripts { .. }
-        | R::ListReviewComments { .. }
-        | R::ListWorkflowRuns { .. }
-        | R::GetChecksSummary { .. }
-        | R::GetSettings { .. }
-        | R::GetAchievements
-        | R::ListLayoutPresets
-        | R::ListRepositoryBranches { .. }
-        | R::ListAgentProviders
-        | R::GetProviderUsage { .. }
-        | R::ListPromptPacks { .. }
-        | R::GetSettingsSource { .. }
-        | R::GetSetupReadiness { .. }
-        | R::GetPullRequestDraft { .. }
-        | R::GetProviderInteraction { .. }
-        | R::ListProviderInteractions { .. }
-        | R::GetMcpRegistration
-        | R::GetServiceStatus
-        | R::GetUpdateStatus
-        | R::ServiceDoctor
-        | R::DiscoverTailscalePeers { .. }
-        | R::ListBackgroundTasks { .. }
-        | R::GetBackgroundTask { .. }
-        | R::ListTasks { .. }
-        | R::ListAttention { .. }
-        | R::ListArchductors { .. }
-        | R::GetArchductor { .. }
-        | R::ListSummaries { .. }
-        | R::GetContextBriefing { .. }
-        | R::ListContextAttachments { .. }
-        | R::ListSessionContributions { .. }
-        | R::ListSessionOverlaps { .. }
-        | R::ListSessionRuns { .. }
-        | R::ListDiffContributions { .. }
-        | R::Subscribe => Read,
+    required_access_for_tag(&request_tag(request))
+}
 
-        // ---- Coordination -------------------------------------------------
-        // Stopping things: disruptive, never code execution.
-        R::InterruptTurn { .. }
-        | R::KillSession { .. }
-        | R::StopWorkspaceScript { .. }
-        | R::StopSpotlight { .. }
-        | R::StopWorkspaceRun { .. }
-        | R::CancelBackgroundTask { .. }
-        | R::RemoveQueuedChatInput { .. }
-        // Session knobs that spend differently but execute nothing new.
-        | R::SetSessionModel { .. }
-        | R::SetSessionEffort { .. }
-        | R::SetSessionFastMode { .. }
-        | R::ResizeSession { .. }
-        | R::SetChatPlanMode { .. }
-        // Stored content an agent may later read; sending it needs `Full`.
-        | R::SaveChatPaste { .. }
-        | R::SaveChatAttachment { .. }
-        | R::MoveQueuedChatInput { .. }
-        // Chat and workspace lifecycle.
-        | R::CreateChatThread { .. }
-        | R::SeedChatThread { .. }
-        | R::ForkChatThread { .. }
-        | R::CloseChatThread { .. }
-        | R::ReopenChatThread { .. }
-        | R::CreateWorkspace { .. }
-        | R::ArchiveWorkspace { .. }
-        | R::RestoreWorkspace { .. }
-        | R::RenameWorkspace { .. }
-        | R::ApplyAgentContext { .. }
-        | R::DuplicateWorkspace { .. }
-        | R::DeleteWorkspace { .. }
-        | R::UnlinkWorkspaceDirectory { .. }
-        // Metadata: todos, tasks, summaries, comments, attachments, presets.
-        | R::AddTodo { .. }
-        | R::CreateCheckpoint { .. }
-        | R::DeleteCheckpoint { .. }
-        | R::RefreshPullRequest { .. }
-        | R::ResolveReviewThread { .. }
-        | R::AddReviewComment { .. }
-        | R::SaveLayoutPreset { .. }
-        | R::DeleteLayoutPreset { .. }
-        | R::SetProjectDefaultPreset { .. }
-        | R::SetDefaultAgentProvider { .. }
-        | R::RenameArchductor { .. }
-        | R::DeleteArchductor { .. }
-        | R::SetArchductorWatchPaused { .. }
-        | R::CreateTask { .. }
-        | R::UpdateTask { .. }
-        | R::DeleteTask { .. }
-        | R::AssignSessionTask { .. }
-        | R::SetSessionIntendedAreas { .. }
-        | R::SaveSummary { .. }
-        | R::DeleteSummary { .. }
-        | R::SyncChatTasks { .. }
-        | R::AddContextAttachment { .. }
-        | R::RemoveContextAttachment { .. }
-        | R::SnapshotDiffContribution { .. }
-        | R::RegisterNotificationDevice { .. } => Manage,
-
-        // ---- Code execution, agent input, credentials, administration -----
-        R::EnsureWorkspaceDefaultSession { .. }
-        | R::EnsureChatThreadSession { .. }
-        | R::SpawnSession { .. }
-        | R::SendInput { .. }
-        | R::QueueChatInput { .. }
-        | R::SetChatApprovalMode { .. }
-        | R::SetSessionPermissionMode { .. }
-        | R::ResolveProviderInteraction { .. }
-        | R::ConsumeProviderInteraction { .. }
-        | R::RegisterProviderInteraction { .. }
-        | R::RunWorkspaceScript { .. }
-        | R::RunWorkspaceCheck { .. }
-        | R::StartSpotlight { .. }
-        | R::StartWorkspaceSetup { .. }
-        | R::StartWorkspaceRun { .. }
-        | R::RecoverWorkspaceLifecycleJobs
-        | R::StartBackgroundTask { .. }
-        | R::TickBackgroundTasks
-        // Agent-driven summaries: they run an agent.
-        | R::DraftSummary { .. }
-        | R::RefreshSummary { .. }
-        // Workspace-created-with-a-prompt: the prompt feeds an agent.
-        | R::CreateWorkspaceFromPrompt { .. }
-        | R::CreateWorkspaceFromIssue { .. }
-        | R::CreateWorkspaceFromPullRequest { .. }
-        | R::CreateWorkspaceFromLinear { .. }
-        | R::CreateArchductor { .. }
-        | R::SetArchductorTargets { .. }
-        // Writes that code paths later execute (files, hooks, skills, prompts).
-        | R::WriteWorkspaceFile { .. }
-        | R::RestoreCheckpoint { .. }
-        | R::InstallCatalogSkill { .. }
-        | R::ApplySync { .. }
-        | R::SaveSettings { .. }
-        | R::SetActivePromptPack { .. }
-        | R::SetMcpRegistration { .. }
-        | R::LinkWorkspaceDirectory { .. }
-        // Git and GitHub mutations: commit runs hooks; push/PR/merge reach out.
-        | R::CommitWorkspaceChanges { .. }
-        | R::CreateBranch { .. }
-        | R::CheckoutBranch { .. }
-        | R::RenameWorkspaceBranch { .. }
-        | R::DeleteBranch { .. }
-        | R::PushBranch { .. }
-        | R::CreatePullRequest { .. }
-        | R::MergePullRequest { .. }
-        // Repositories.
-        | R::AddRepository { .. }
-        | R::ImportWorkspaceFromRemote { .. }
-        | R::CloneRepository { .. }
-        | R::RemoveRepository { .. }
-        // Administration and credentials.
-        | R::ApplyUpdate { .. }
-        | R::SetAutoUpdate { .. }
-        | R::InstallService { .. }
-        | R::UninstallService
-        | R::GetRemoteAccess
-        | R::RotateRemoteToken
-        | R::ListAccessTokens
-        | R::CreateAccessToken { .. }
-        | R::RevokeAccessToken { .. } => Full,
+pub fn required_access_for_tag(tag: &str) -> AccessLevel {
+    if READ_REQUESTS.contains(&tag) {
+        AccessLevel::Read
+    } else if MANAGE_REQUESTS.contains(&tag) {
+        AccessLevel::Manage
+    } else {
+        AccessLevel::Full
     }
 }
 
@@ -299,44 +254,233 @@ mod tests {
     }
 
     #[test]
-    fn agent_input_and_execution_need_full() {
-        use ArchcarRequest as R;
-        for request in [
-            R::SendInput {
-                session_id: 1,
-                input: "rm -rf".into(),
-                visible_input: None,
-                kind: super::super::protocol::ArchcarInputKind::User,
-                delivery: Default::default(),
-            },
-            R::GetRemoteAccess,
-            R::TickBackgroundTasks,
-            R::ListAccessTokens,
+    fn an_unclassified_tag_is_full_by_default() {
+        assert_eq!(
+            required_access_for_tag("some_future_request"),
+            AccessLevel::Full
+        );
+        assert_eq!(required_access_for_tag(""), AccessLevel::Full);
+    }
+
+    /// Everything that can leak a credential or run code must classify as
+    /// `Full`. These are the regression anchors for the reported failures:
+    /// a read token obtaining the full-access token, and a manage token
+    /// causing code to run.
+    #[test]
+    fn credential_and_execution_tags_are_full() {
+        for tag in [
+            // Credential or contents that may hold one.
+            "get_remote_access",
+            "rotate_remote_token",
+            "list_access_tokens",
+            "create_access_token",
+            "revoke_access_token",
+            "get_settings",
+            "get_settings_source",
+            "read_workspace_file",
+            "get_workspace_diff",
+            "get_commit_diff",
+            "compare_checkpoint",
+            "get_run_log",
+            "get_check_log",
+            "get_session_screen",
+            "get_chat_transcript",
+            "get_chat_image",
+            "service_doctor",
+            "get_sync_plan",
+            "list_workspace_checks",
+            "get_workspace_script_prompt",
+            "get_workspace_run_scripts",
+            "get_workspace_git_action_prompt",
+            // Code execution, direct or indirect.
+            "send_input",
+            "queue_chat_input",
+            "seed_chat_thread",
+            "save_chat_paste",
+            "save_chat_attachment",
+            "set_chat_plan_mode",
+            "set_chat_approval_mode",
+            "set_session_permission_mode",
+            "resolve_provider_interaction",
+            "consume_provider_interaction",
+            "register_provider_interaction",
+            "ensure_workspace_default_session",
+            "ensure_chat_thread_session",
+            "spawn_session",
+            "run_workspace_script",
+            "run_workspace_check",
+            "start_spotlight",
+            "start_workspace_setup",
+            "start_workspace_run",
+            "recover_workspace_lifecycle_jobs",
+            "start_background_task",
+            "tick_background_tasks",
+            "draft_summary",
+            "refresh_summary",
+            "create_workspace",
+            "create_workspace_from_prompt",
+            "create_workspace_from_issue",
+            "create_workspace_from_pull_request",
+            "create_workspace_from_linear",
+            "archive_workspace",
+            "restore_workspace",
+            "duplicate_workspace",
+            "delete_workspace",
+            "create_checkpoint",
+            "restore_checkpoint",
+            "delete_checkpoint",
+            "write_workspace_file",
+            "commit_workspace_changes",
+            "create_branch",
+            "checkout_branch",
+            "rename_workspace_branch",
+            "delete_branch",
+            "push_branch",
+            "refresh_pull_request",
+            "create_pull_request",
+            "merge_pull_request",
+            "resolve_review_thread",
+            "add_repository",
+            "import_workspace_from_remote",
+            "clone_repository",
+            "remove_repository",
+            "save_settings",
+            "set_active_prompt_pack",
+            "set_default_agent_provider",
+            "install_catalog_skill",
+            "apply_sync",
+            "set_mcp_registration",
+            "link_workspace_directory",
+            "unlink_workspace_directory",
+            "add_context_attachment",
+            "create_archductor",
+            "set_archductor_targets",
+            "apply_update",
+            "set_auto_update",
+            "install_service",
+            "uninstall_service",
         ] {
-            assert_eq!(required_access(&request), AccessLevel::Full, "{request:?}");
+            assert_eq!(
+                required_access_for_tag(tag),
+                AccessLevel::Full,
+                "`{tag}` must be full-only"
+            );
+            assert!(
+                !READ_REQUESTS.contains(&tag) && !MANAGE_REQUESTS.contains(&tag),
+                "`{tag}` must not be listed below full"
+            );
         }
     }
 
     #[test]
-    fn reads_and_subscribe_are_read_level() {
+    fn representative_requests_classify_through_their_wire_tag() {
+        use ArchcarRequest as R;
+        assert_eq!(required_access(&R::Subscribe), AccessLevel::Read);
+        assert_eq!(required_access(&R::ListRepositories), AccessLevel::Read);
         assert_eq!(
-            required_access(&ArchcarRequest::Subscribe),
-            AccessLevel::Read
-        );
-        assert_eq!(
-            required_access(&ArchcarRequest::ListRepositories),
-            AccessLevel::Read
-        );
-    }
-
-    #[test]
-    fn coordination_without_execution_is_manage() {
-        assert_eq!(
-            required_access(&ArchcarRequest::AddTodo {
+            required_access(&R::AddTodo {
                 workspace: "w".into(),
                 text: "t".into(),
             }),
             AccessLevel::Manage
         );
+        assert_eq!(required_access(&R::GetRemoteAccess), AccessLevel::Full);
+        assert_eq!(
+            required_access(&R::SendInput {
+                session_id: 1,
+                input: "rm -rf".into(),
+                visible_input: None,
+                kind: super::super::protocol::ArchcarInputKind::User,
+                delivery: Default::default(),
+            }),
+            AccessLevel::Full
+        );
+    }
+
+    /// Every variant of `ArchcarRequest`, read from the source itself, must
+    /// be classified on exactly one list (with `Full` as the explicit
+    /// remainder) and documented in `docs/access-levels.md`. Adding a
+    /// request without deciding and documenting its level fails here —
+    /// while the runtime already refuses the new tag below `full`.
+    #[test]
+    fn every_request_is_classified_once_and_documented() {
+        let variants = request_variant_tags();
+        assert!(
+            variants.len() > 150,
+            "the variant scan found only {} variants, so it is broken",
+            variants.len()
+        );
+        let doc = include_str!("../../../../docs/access-levels.md");
+        for tag in &variants {
+            let read = READ_REQUESTS.contains(&tag.as_str());
+            let manage = MANAGE_REQUESTS.contains(&tag.as_str());
+            assert!(
+                !(read && manage),
+                "`{tag}` is on both the read and manage lists"
+            );
+            assert!(
+                doc.contains(&format!("`{tag}`")),
+                "`{tag}` is not documented in docs/access-levels.md"
+            );
+        }
+        // And nothing on the lists is a phantom.
+        for tag in READ_REQUESTS.iter().chain(MANAGE_REQUESTS) {
+            assert!(
+                variants.iter().any(|variant| variant == tag),
+                "`{tag}` is listed but is not an ArchcarRequest variant"
+            );
+        }
+    }
+
+    /// The `ArchcarRequest` variant idents, as their serde snake_case tags,
+    /// scanned from `protocol.rs`.
+    fn request_variant_tags() -> Vec<String> {
+        let source = include_str!("protocol.rs");
+        let start = source
+            .find("pub enum ArchcarRequest {")
+            .expect("protocol.rs declares ArchcarRequest");
+        let body = &source[start..];
+        let end = body.find("\n}\n").expect("the enum ends");
+        let mut tags = Vec::new();
+        for line in body[..end].lines().skip(1) {
+            let trimmed = line.trim_start();
+            // A variant line sits at exactly one indent level and starts
+            // with an uppercase ident; field lines are deeper or lowercase.
+            if !line.starts_with("    ") || line.starts_with("     ") {
+                continue;
+            }
+            let Some(first) = trimmed.chars().next() else {
+                continue;
+            };
+            if !first.is_ascii_uppercase() {
+                continue;
+            }
+            let ident: String = trimmed
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect();
+            if ident.is_empty() {
+                continue;
+            }
+            tags.push(camel_to_snake(&ident));
+        }
+        tags.sort();
+        tags.dedup();
+        tags
+    }
+
+    fn camel_to_snake(ident: &str) -> String {
+        let mut out = String::new();
+        for (index, c) in ident.chars().enumerate() {
+            if c.is_ascii_uppercase() {
+                if index != 0 {
+                    out.push('_');
+                }
+                out.push(c.to_ascii_lowercase());
+            } else {
+                out.push(c);
+            }
+        }
+        out
     }
 }

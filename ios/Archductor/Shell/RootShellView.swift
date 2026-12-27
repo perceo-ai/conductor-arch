@@ -16,6 +16,53 @@ struct RootShellView: View {
     private var palette: Palette { scheme == .light ? Theme.light : Theme.dark }
 
     var body: some View {
+        GeometryReader { geometry in
+            content
+                .onAppear { shell.update(width: geometry.size.width) }
+                .onChange(of: geometry.size.width) { _, width in shell.update(width: width) }
+        }
+        .background(palette.bg.ignoresSafeArea())
+        .environment(shell)
+        // A tapped notification opens its chat in the pane. A chat that no
+        // longer exists gets an alert and the pane stays where it was.
+        .onChange(of: model.chatOpenRequest, initial: true) { _, request in
+            switch request {
+            case .found(let workspace, let threadID):
+                shell.open(workspace: workspace, threadID: threadID)
+                model.clearChatOpenRequest()
+            case .notFound:
+                showMissingChat = true
+                model.clearChatOpenRequest()
+            case nil:
+                break
+            }
+        }
+        // The pane's workspace belongs to the machine being left.
+        .onChange(of: model.activeDaemon?.id) { _, _ in
+            shell.show(.attention)
+            shell.sidebarShown = true
+            shell.filter = ""
+        }
+        .alert("Chat not found", isPresented: $showMissingChat) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("That chat is no longer available. It may have been deleted.")
+        }
+        .environment(\.palette, palette)
+        .tint(palette.accent)
+        .preferredColorScheme(appearance.colorScheme)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if shell.layout == .stacked {
+            stackedContent
+        } else {
+            splitContent
+        }
+    }
+
+    private var splitContent: some View {
         HStack(spacing: 0) {
             if shell.sidebarShown {
                 SidebarView()
@@ -36,35 +83,23 @@ struct RootShellView: View {
             ShellPane()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(palette.bg.ignoresSafeArea())
-        .environment(shell)
-        // A tapped notification opens its chat in the pane. A chat that no
-        // longer exists gets an alert and the pane stays where it was.
-        .onChange(of: model.chatOpenRequest, initial: true) { _, request in
-            switch request {
-            case .found(let workspace, let threadID):
-                shell.open(workspace: workspace, threadID: threadID)
-                model.clearChatOpenRequest()
-            case .notFound:
-                showMissingChat = true
-                model.clearChatOpenRequest()
-            case nil:
-                break
-            }
+    }
+
+    @ViewBuilder
+    private var stackedContent: some View {
+        if shell.sidebarShown {
+            SidebarView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ShellPane()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .top, alignment: .leading, spacing: 0) {
+                    SidebarToggle()
+                        .padding(.horizontal, ShellMetrics.gap)
+                        .padding(.vertical, ShellMetrics.tight)
+                        .background(palette.bg)
+                }
         }
-        // The pane's workspace belongs to the machine being left.
-        .onChange(of: model.activeDaemon?.id) { _, _ in
-            shell.route = .attention
-            shell.filter = ""
-        }
-        .alert("Chat not found", isPresented: $showMissingChat) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("That chat is no longer available. It may have been deleted.")
-        }
-        .environment(\.palette, palette)
-        .tint(palette.accent)
-        .preferredColorScheme(appearance.colorScheme)
     }
 }
 
@@ -83,7 +118,7 @@ private struct ShellPane: View {
                 title: "No machine yet",
                 systemImage: AppIcon.machine.rawValue,
                 detail: "Add the computer that runs Archductor to see its workspaces.",
-                action: (label: "Open Settings", run: { shell.route = .settings }))
+                action: (label: "Open Settings", run: { shell.show(.settings) }))
         } else if let error = model.connectionError {
             EmptyStateView(
                 title: "Not connected",

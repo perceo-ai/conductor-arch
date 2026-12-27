@@ -46,15 +46,20 @@ credential authenticate the same first-line handshake:
   has a name, an access level, an optional expiry, and revokes alone (RPCs
   `list_access_tokens`, `create_access_token`, `revoke_access_token` — all
   `full`-level; CLI `archductor token create|list|revoke`). The daemon
-  enforces the level per request, before dispatch: `read` is reads plus
-  `subscribe`; `manage` adds lifecycle, metadata and stopping things; `full`
-  is everything that can execute code, feed an agent's input, approve its
-  tools, or administer the daemon (the exact classification is
-  `required_access` in `core/src/archcar/access.rs`). A refused request gets
-  the normal `error` envelope naming the needed level. The local socket, the
-  SSH transport, and the shared token are `full`. Credentials are re-read on
-  every accept, so create/revoke/rotate apply from the next connection
-  without a restart (an already-authenticated connection keeps its stream).
+  enforces the level per request, before dispatch: `read` is listings,
+  statuses and conversation plus `subscribe` — never credentials, raw file
+  contents, diffs or logs; `manage` adds stopping things and harmless
+  coordination; everything else is `full`, and so is anything unclassified
+  (default-deny: a new request is refused below `full` until someone lists
+  it, and a test fails if it is not also documented). The classification is
+  explicit name lists in `core/src/archcar/access.rs`; the owner-facing
+  table is `docs/access-levels.md`. A refused request gets the normal
+  `error` envelope naming the needed level. Responses and events to
+  sub-`full` connections pass through secret redaction. The local socket,
+  the SSH transport, and the shared token are `full`. Credentials are
+  re-read on every accept, so create/revoke/rotate apply from the next
+  connection without a restart, and an open subscription re-checks its
+  credential between events, so revocation also ends live streams.
 
 The daemon can also serve HTTP on one address (`ARCHDUCTOR_ARCHCAR_HTTP`,
 bare port = loopback): `POST /rpc` takes a bare request JSON and answers the
