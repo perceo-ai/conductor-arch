@@ -1,3 +1,33 @@
+/// Redact a JSON value in place, keeping it valid JSON: a value under a
+/// sensitive key becomes the string `"[redacted]"` whatever its type, and
+/// every other string runs through [`redact_sensitive_text`]. Used on
+/// responses and events served to connections below full access.
+pub fn redact_json_value(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, entry) in map.iter_mut() {
+                if is_sensitive_key_or_flag(key) {
+                    *entry = serde_json::Value::String("[redacted]".to_owned());
+                } else {
+                    redact_json_value(entry);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                redact_json_value(item);
+            }
+        }
+        serde_json::Value::String(text) => {
+            let redacted = redact_sensitive_text(text);
+            if redacted != *text {
+                *text = redacted;
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn redact_sensitive_text(value: &str) -> String {
     let value = redact_structured_secrets(value);
     let mut redact_next = false;
@@ -275,7 +305,7 @@ fn is_bearer_marker(part: &str) -> bool {
         .eq_ignore_ascii_case("bearer")
 }
 
-fn is_sensitive_key_or_flag(key: &str) -> bool {
+pub(crate) fn is_sensitive_key_or_flag(key: &str) -> bool {
     let normalized = key
         .trim_matches(|ch: char| matches!(ch, '\'' | '"' | ':' | ',' | '{' | '}' | '[' | ']'))
         .trim_start_matches('-')

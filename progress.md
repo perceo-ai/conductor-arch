@@ -38,14 +38,31 @@
   `archductor token create|list|revoke` mints named tokens, each with an
   access level (`read` default, `manage`, `full`), optional expiry, and
   individual revocation. The daemon classifies every RPC
-  (`core/src/archcar/access.rs`, exhaustive) and refuses a request above
-  the connection's level before dispatch. Legacy shared token, local
-  socket, and SSH stay full access; credentials are re-read per accept,
-  so revoke applies from the next connection without a restart.
+  (`core/src/archcar/access.rs`, default-deny name lists after a security
+  review: unclassified means `full`, and a source-scan test fails when a
+  new RPC is added without classifying and documenting it in
+  `docs/access-levels.md`) and refuses a request above the connection's
+  level before dispatch. Credential-bearing reads (settings, raw files,
+  diffs, logs) and script-running lifecycle (create/archive/restore
+  workspace, checkpoints) are `full`-only; responses to sub-`full`
+  connections are redacted; an open subscription re-checks its credential
+  between events, so revoking a token ends its live streams. Legacy
+  shared token, local socket, and SSH stay full access; credentials are
+  re-read per accept, so revoke applies from the next connection without
+  a restart.
 - Not done: desktop (Rune) token-management UI — the daemon side is in,
   so Rune connections are unaffected (they use the shared token or SSH);
   UI lands with a later step. HTTPS/MCP-over-HTTP, Docker self-hosting,
   and OAuth are the next steps in the design doc.
+## iOS Portrait Shell (2026-12-26)
+
+- The phone app is no longer landscape-only. iPhone now supports portrait in
+  the app metadata and switches the shell below phone-portrait widths to one
+  section at a time: the sidebar first, then the selected page, workspace, or
+  Archductor chat full width with a Show sidebar control at the top.
+- Landscape phone widths and iPad-sized widths keep the existing desktop-like
+  split sidebar + pane layout.
+- CLI and Electron desktop are unchanged; this is an iOS layout-only change.
 
 ## iOS Compact Type And Density Everywhere (2026-12-24)
 
