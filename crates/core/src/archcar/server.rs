@@ -493,14 +493,7 @@ impl ArchcarServer {
                 Ok((stream, _)) => {
                     let state = self.state.clone();
                     handlers.push(std::thread::spawn(move || {
-                        // The local socket is gated by filesystem permissions:
-                        // whoever can open it owns the machine.
-                        let _ = handle_connection(
-                            stream,
-                            state,
-                            None,
-                            super::access::AccessLevel::Full,
-                        );
+                        let _ = handle_connection(stream, state, None, ConnectionAuth::local());
                     }));
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -656,19 +649,20 @@ fn spawn_remote_listener(
                 .unwrap_or_else(|| remote.token.clone());
             let named = remote::load_named_tokens(&paths).unwrap_or_default();
             match remote::accept_with_level(&remote.listener, &legacy, &named) {
-                Ok(Some((stream, peer, access))) => {
-                    info!(%peer, %access, listener = %remote.addr, "archcar remote client authenticated");
+                Ok(Some((stream, peer, authed))) => {
+                    info!(%peer, access = %authed.level, listener = %remote.addr, "archcar remote client authenticated");
                     if let Err(err) = stream.set_nonblocking(false) {
                         warn!(error = %err, "archcar remote stream setup failed");
                         continue;
                     }
                     let state = Arc::clone(&state);
+                    let auth = ConnectionAuth::token(&authed);
                     std::thread::spawn(move || {
                         let _ = handle_connection(
                             stream,
                             state,
                             Some(REMOTE_REQUEST_READ_TIMEOUT),
-                            access,
+                            auth,
                         );
                     });
                 }
@@ -785,10 +779,14 @@ fn handle_http_connection(
                 )?;
                 return Ok(());
             };
+            let auth = ConnectionAuth {
+                access,
+                credential: request.bearer.clone(),
+            };
             if request.path == "/rpc" {
-                handle_http_rpc(&request.body, access, &mut writer, state)?;
+                handle_http_rpc(&request.body, auth, &mut writer, state)?;
             } else {
-                handle_http_mcp(&request.body, access, paths, &mut writer)?;
+                handle_http_mcp(&request.body, auth.access, paths, &mut writer)?;
             }
         }
         ("POST", _) | ("GET", _) => http::respond(
@@ -912,11 +910,13 @@ fn try_oauth_routes(
 
 fn handle_http_rpc(
     body: &[u8],
-    access: super::access::AccessLevel,
+    auth: ConnectionAuth,
     writer: &mut std::net::TcpStream,
     state: Arc<Mutex<ServerState>>,
 ) -> Result<()> {
     use super::http;
+
+    let access = auth.access;
 
     let request: ArchcarRequest = match serde_json::from_slice(body) {
         Ok(request) => request,
@@ -954,8 +954,19 @@ fn handle_http_rpc(
         let (tx, rx) = mpsc::channel();
         register_subscriber_with_snapshot(&mut state.lock().unwrap(), tx);
         spawn_queued_input_startup_sweep(&state);
+        let paths = AppPaths::from_env();
+        let mut last_validation = Instant::now();
         while let Ok(event) = rx.recv() {
-            let line = serde_json::to_string(&event)?;
+            if auth.credential.is_some()
+                && last_validation.elapsed() >= SUBSCRIPTION_REVALIDATION_INTERVAL
+            {
+                if !auth.still_valid(&paths) {
+                    info!("archcar http subscription dropped: its credential was revoked");
+                    break;
+                }
+                last_validation = Instant::now();
+            }
+            let line = json_line_for(&event, access)?;
             writer.write_all(line.as_bytes())?;
             writer.write_all(b"\n")?;
             writer.flush()?;
@@ -970,8 +981,8 @@ fn handle_http_rpc(
         archcar_response_summary(&response),
         "",
     );
-    let reply = serde_json::to_vec(&response)?;
-    http::respond(writer, 200, "application/json", &reply)?;
+    let reply = json_line_for(&response, access)?;
+    http::respond(writer, 200, "application/json", reply.as_bytes())?;
     Ok(())
 }
 
@@ -992,7 +1003,19 @@ fn handle_http_mcp(
     let options = crate::mcp_server::McpOptions::new(false, crate::mcp_server::McpProfile::Full)
         .with_access(access);
     match crate::mcp_server::handle_message(&client, &line, options) {
-        Some(reply) => http::respond(writer, 200, "application/json", reply.as_bytes())?,
+        Some(reply) => {
+            // Below full access, tool results pass through the same secret
+            // redaction as RPC responses before they reach the wire.
+            let reply = if access.allows(super::access::AccessLevel::Full) {
+                reply
+            } else if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&reply) {
+                crate::redaction::redact_json_value(&mut value);
+                serde_json::to_string(&value)?
+            } else {
+                reply
+            };
+            http::respond(writer, 200, "application/json", reply.as_bytes())?
+        }
         // A notification gets no body, per JSON-RPC; 202 says "taken".
         None => http::respond(writer, 202, "application/json", b"")?,
     }
@@ -1570,12 +1593,78 @@ fn drain_every_queued_chat_thread(state: &Arc<Mutex<ServerState>>) {
 /// EOF, so they keep the unbounded wait.
 const REMOTE_REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// What a connection authenticated as: its level, and (for token clients)
+/// the credential itself, so a long-lived subscription can notice its own
+/// revocation.
+#[derive(Debug, Clone)]
+struct ConnectionAuth {
+    access: super::access::AccessLevel,
+    credential: Option<String>,
+}
+
+impl ConnectionAuth {
+    /// The local socket: gated by filesystem permissions, no token.
+    fn local() -> Self {
+        Self {
+            access: super::access::AccessLevel::Full,
+            credential: None,
+        }
+    }
+
+    fn token(authed: &remote::AuthedClient) -> Self {
+        Self {
+            access: authed.level,
+            credential: Some(authed.token.clone()),
+        }
+    }
+
+    /// Whether the credential that opened this connection still earns the
+    /// same level. A connection with no credential (the local socket)
+    /// always does.
+    fn still_valid(&self, paths: &AppPaths) -> bool {
+        let Some(credential) = &self.credential else {
+            return true;
+        };
+        let legacy = remote::read_token(&remote::token_path(paths))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let named = remote::load_named_tokens(paths).unwrap_or_default();
+        if legacy.is_empty() && named.is_empty() {
+            return false;
+        }
+        remote::credential_level(credential, &legacy, &named) == Some(self.access)
+    }
+}
+
+/// How often a live subscription re-checks that its credential still
+/// exists. Short enough that revocation reaches open connections promptly,
+/// long enough that a streaming turn does not read the token files per
+/// event.
+const SUBSCRIPTION_REVALIDATION_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Serialize a payload for a connection, redacting values under
+/// credential-shaped keys and secret-shaped strings when the connection is
+/// below full access.
+fn json_line_for<T: serde::Serialize>(
+    payload: &T,
+    access: super::access::AccessLevel,
+) -> Result<String> {
+    if access.allows(super::access::AccessLevel::Full) {
+        return Ok(serde_json::to_string(payload)?);
+    }
+    let mut value = serde_json::to_value(payload)?;
+    crate::redaction::redact_json_value(&mut value);
+    Ok(serde_json::to_string(&value)?)
+}
+
 fn handle_connection<S: DuplexStream>(
     stream: S,
     state: Arc<Mutex<ServerState>>,
     request_read_timeout: Option<Duration>,
-    access: super::access::AccessLevel,
+    auth: ConnectionAuth,
 ) -> Result<()> {
+    let access = auth.access;
     let mut writer = stream.try_clone_stream()?;
     if let Some(timeout) = request_read_timeout {
         stream.set_stream_read_timeout(Some(timeout))?;
@@ -1632,12 +1721,25 @@ fn handle_connection<S: DuplexStream>(
             let (tx, rx) = mpsc::channel();
             register_subscriber_with_snapshot(&mut state.lock().unwrap(), tx);
             spawn_queued_input_startup_sweep(&state);
+            let paths = AppPaths::from_env();
+            let mut last_validation = Instant::now();
             while let Ok(event) = rx.recv() {
+                // Revocation reaches open connections: a subscription whose
+                // credential disappeared is dropped at the next event.
+                if auth.credential.is_some()
+                    && last_validation.elapsed() >= SUBSCRIPTION_REVALIDATION_INTERVAL
+                {
+                    if !auth.still_valid(&paths) {
+                        info!("archcar subscription dropped: its credential was revoked");
+                        break;
+                    }
+                    last_validation = Instant::now();
+                }
                 let envelope = RpcEnvelope {
                     id: Uuid::new_v4().to_string(),
                     payload: event,
                 };
-                let line = serde_json::to_string(&envelope)?;
+                let line = json_line_for(&envelope, access)?;
                 log_archcar_rpc(
                     &envelope.id,
                     "send",
@@ -1656,7 +1758,7 @@ fn handle_connection<S: DuplexStream>(
                 id: envelope.id,
                 payload: response,
             };
-            let line = serde_json::to_string(&envelope)?;
+            let line = json_line_for(&envelope, access)?;
             log_archcar_rpc(
                 &envelope.id,
                 "send",
@@ -9789,7 +9891,7 @@ mod tests {
             accepted,
             empty_state(temp.path()),
             Some(Duration::from_millis(250)),
-            crate::archcar::access::AccessLevel::Full,
+            ConnectionAuth::local(),
         );
 
         let err = result.expect_err("a silent client should not read as a served request");
@@ -9825,7 +9927,7 @@ mod tests {
             accepted,
             empty_state(temp.path()),
             None,
-            crate::archcar::access::AccessLevel::Full,
+            ConnectionAuth::local(),
         )
         .unwrap();
     }
@@ -9916,6 +10018,56 @@ mod tests {
         // An unknown path is a 404, not a hang or a reset.
         let reply = http_exchange(temp.path(), "GET /metrics HTTP/1.1\r\nHost: x\r\n\r\n");
         assert!(reply.starts_with("HTTP/1.1 404"), "{reply}");
+    }
+
+    /// Regression over HTTP, mirroring the TCP tests: a read bearer cannot
+    /// reach credentials and a manage bearer cannot cause code to run.
+    #[test]
+    fn http_rpc_applies_the_same_classification_as_tcp() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+        let reader = remote::create_named_token(
+            &paths,
+            "reader",
+            crate::archcar::access::AccessLevel::Read,
+            None,
+        )
+        .unwrap();
+        let manager = remote::create_named_token(
+            &paths,
+            "manager",
+            crate::archcar::access::AccessLevel::Manage,
+            None,
+        )
+        .unwrap();
+
+        let refused = [
+            (&reader.token, r#"{"type":"get_remote_access"}"#),
+            (&reader.token, r#"{"type":"get_settings"}"#),
+            (
+                &reader.token,
+                r#"{"type":"read_workspace_file","workspace":"w","path":"a"}"#,
+            ),
+            (
+                &manager.token,
+                r#"{"type":"archive_workspace","workspace":"w"}"#,
+            ),
+            (
+                &manager.token,
+                r#"{"type":"create_workspace","repository":"r","name":"n","branch":"b"}"#,
+            ),
+        ];
+        for (token, body) in refused {
+            let reply = http_exchange(
+                temp.path(),
+                &format!(
+                    "POST /rpc HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            );
+            assert!(reply.starts_with("HTTP/1.1 403"), "{body}: {reply}");
+            assert!(reply.contains("needs `full`"), "{body}: {reply}");
+        }
     }
 
     #[test]
@@ -10057,7 +10209,16 @@ mod tests {
             .write_all(format!("{request_line}\n").as_bytes())
             .unwrap();
         client.flush().unwrap();
-        handle_connection(accepted, empty_state(temp), None, access).unwrap();
+        handle_connection(
+            accepted,
+            empty_state(temp),
+            None,
+            ConnectionAuth {
+                access,
+                credential: None,
+            },
+        )
+        .unwrap();
         let mut reply = String::new();
         BufReader::new(client).read_line(&mut reply).unwrap();
         reply
@@ -10099,6 +10260,130 @@ mod tests {
             r#"{"id":"t3","payload":{"type":"list_repositories"}}"#,
         );
         assert!(!reply.contains("access level"), "{reply}");
+    }
+
+    /// Regression: the review found a read-level token could obtain the
+    /// full-access token. Every credential-bearing read is full-only now.
+    #[test]
+    fn a_read_token_cannot_reach_credentials_or_raw_file_contents() {
+        let temp = tempfile::tempdir().unwrap();
+        for (id, line) in [
+            (
+                "r1",
+                r#"{"id":"r1","payload":{"type":"get_remote_access"}}"#,
+            ),
+            (
+                "r2",
+                r#"{"id":"r2","payload":{"type":"get_settings_source"}}"#,
+            ),
+            ("r3", r#"{"id":"r3","payload":{"type":"get_settings"}}"#),
+            (
+                "r4",
+                r#"{"id":"r4","payload":{"type":"read_workspace_file","workspace":"w","path":"a"}}"#,
+            ),
+            (
+                "r5",
+                r#"{"id":"r5","payload":{"type":"list_access_tokens"}}"#,
+            ),
+        ] {
+            let reply =
+                answer_under_access(temp.path(), crate::archcar::access::AccessLevel::Read, line);
+            assert!(
+                reply.contains("access level `read`") && reply.contains("needs `full`"),
+                "{id}: {reply}"
+            );
+        }
+    }
+
+    /// Regression: the review found a manage-level token could cause code to
+    /// run. Lifecycle requests that run setup/archive scripts or hooks are
+    /// full-only now.
+    #[test]
+    fn a_manage_token_cannot_cause_code_to_run() {
+        let temp = tempfile::tempdir().unwrap();
+        for (id, line) in [
+            (
+                "m1",
+                r#"{"id":"m1","payload":{"type":"archive_workspace","workspace":"w"}}"#,
+            ),
+            (
+                "m2",
+                r#"{"id":"m2","payload":{"type":"create_workspace","repository":"r","name":"n","branch":"b"}}"#,
+            ),
+            (
+                "m3",
+                r#"{"id":"m3","payload":{"type":"queue_chat_input","thread_id":1,"input":"hi","kind":"user","session_kind":"claude"}}"#,
+            ),
+            (
+                "m4",
+                r#"{"id":"m4","payload":{"type":"run_workspace_check","workspace":"w","key":"c"}}"#,
+            ),
+        ] {
+            let reply = answer_under_access(
+                temp.path(),
+                crate::archcar::access::AccessLevel::Manage,
+                line,
+            );
+            assert!(
+                reply.contains("access level `manage`") && reply.contains("needs `full`"),
+                "{id}: {reply}"
+            );
+        }
+    }
+
+    /// Revocation reaches open connections: a connection's credential stops
+    /// validating the moment the token is revoked, which the subscribe loop
+    /// checks between events.
+    #[test]
+    fn a_revoked_credential_no_longer_validates_an_open_connection() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = AppPaths {
+            config_dir: temp.path().join("config"),
+            data_dir: temp.path().join("data"),
+            state_dir: temp.path().join("state"),
+            cache_dir: temp.path().join("cache"),
+            database_path: temp.path().join("data/archductor.db"),
+            logs_dir: temp.path().join("state/logs"),
+        };
+        let named = remote::create_named_token(
+            &paths,
+            "phone",
+            crate::archcar::access::AccessLevel::Read,
+            None,
+        )
+        .unwrap();
+        let auth = ConnectionAuth {
+            access: crate::archcar::access::AccessLevel::Read,
+            credential: Some(named.token.clone()),
+        };
+        assert!(auth.still_valid(&paths));
+
+        remote::revoke_named_token(&paths, "phone").unwrap();
+        assert!(!auth.still_valid(&paths));
+
+        // The local socket never re-validates: it has no credential.
+        assert!(ConnectionAuth::local().still_valid(&paths));
+    }
+
+    /// Below full access, response and event envelopes are redacted before
+    /// they reach the wire.
+    #[test]
+    fn envelopes_below_full_access_are_redacted() {
+        let envelope = RpcEnvelope {
+            id: "e1".to_owned(),
+            payload: serde_json::json!({
+                "api_key": "sk-ant-abcdefghijklmnopqrstuvwxyz012345",
+                "note": "plain text stays",
+            }),
+        };
+        let read_line =
+            json_line_for(&envelope, crate::archcar::access::AccessLevel::Read).unwrap();
+        assert!(!read_line.contains("sk-ant-abcdef"), "{read_line}");
+        assert!(read_line.contains("plain text stays"), "{read_line}");
+
+        let full_line =
+            json_line_for(&envelope, crate::archcar::access::AccessLevel::Full).unwrap();
+        assert!(full_line.contains("sk-ant-abcdef"), "{full_line}");
     }
 
     #[test]

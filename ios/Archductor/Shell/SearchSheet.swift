@@ -88,12 +88,12 @@ struct SearchSheet: View {
 
     private func go(_ entry: QuickSearch.Entry) {
         switch entry.target {
-        case .page(.dashboard): shell.route = .dashboard
-        case .page(.attention): shell.route = .attention
-        case .page(.history): shell.route = .history
-        case .page(.settings): shell.route = .settings
-        case .workspace(let id): shell.route = .workspace(id: id)
-        case .archductor(let id): shell.route = .archductor(id: id)
+        case .page(.dashboard): shell.show(.dashboard)
+        case .page(.attention): shell.show(.attention)
+        case .page(.history): shell.show(.history)
+        case .page(.settings): shell.show(.settings)
+        case .workspace(let id): shell.show(.workspace(id: id))
+        case .archductor(let id): shell.show(.archductor(id: id))
         }
         dismiss()
     }
