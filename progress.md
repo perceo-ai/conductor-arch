@@ -1,5 +1,22 @@
 # Progress
 
+## OAuth On Top Of The Named Tokens (2026-12-26)
+
+- Step 4 (last) of the remote-access track (design:
+  `docs/superpowers/specs/2026-12-26-daemon-oauth-design.md`). The HTTP
+  face carries a minimal OAuth 2.1 server for MCP clients that need the
+  flow: discovery (+ `WWW-Authenticate` pointer on 401), dynamic client
+  registration, PKCE-S256 authorization code, refresh with rotation. The
+  human step is an authorize page where the owner pastes an existing
+  token; the client's access token is minted as a named token
+  (`oauth:<client>:<suffix>`) at exactly that credential's level, so
+  listing, enforcement, expiry (30 d) and `token revoke` are the step-1
+  machinery. Revoking it severs the refresh grant. One new dependency:
+  `sha2` (PKCE).
+- Not done: confidential clients, scopes beyond the inherited level,
+  OIDC; desktop/iOS token-management UI is still the reported-incomplete
+  surface of this track.
+
 ## Self-Hosting: Docker + Caddy Automatic HTTPS (2026-12-26)
 
 - Step 3 of the remote-access track (design:

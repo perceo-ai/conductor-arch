@@ -647,6 +647,10 @@ pub fn rotate_token(paths: &AppPaths) -> Result<String> {
     std::fs::create_dir_all(&paths.state_dir)?;
     let token = generate_token();
     write_token(&token_path(paths), &token)?;
+    // Grants the old value approved die with it, their minted access tokens
+    // revoked: rotating the shared token means every client it let in is out.
+    super::oauth::forget_grants_of_rotated_shared_token(paths)
+        .context("end the oauth grants the rotated token approved")?;
     Ok(token)
 }
 
@@ -796,6 +800,20 @@ pub fn create_named_token(
     level: super::access::AccessLevel,
     expires_in_days: Option<u32>,
 ) -> Result<NamedToken> {
+    let expires_ms =
+        expires_in_days.map(|days| now_ms().saturating_add(u64::from(days) * 24 * 60 * 60 * 1000));
+    create_named_token_expiring_at(paths, name, level, expires_ms)
+}
+
+/// Like [`create_named_token`], but with the expiry given as an absolute
+/// millisecond timestamp: OAuth mints must die exactly with the credential
+/// that approved them, which day-granular expiry cannot express.
+pub fn create_named_token_expiring_at(
+    paths: &AppPaths,
+    name: &str,
+    level: super::access::AccessLevel,
+    expires_ms: Option<u64>,
+) -> Result<NamedToken> {
     let name = name.trim();
     anyhow::ensure!(!name.is_empty(), "a token needs a name");
     let _guard = lock_token_store();
@@ -804,15 +822,13 @@ pub fn create_named_token(
         !tokens.iter().any(|existing| existing.name == name),
         "a token named `{name}` already exists; revoke it first or pick another name"
     );
-    let created_ms = now_ms();
     let token = NamedToken {
         id: Uuid::new_v4().simple().to_string(),
         name: name.to_owned(),
         token: generate_token(),
         level,
-        created_ms,
-        expires_ms: expires_in_days
-            .map(|days| created_ms.saturating_add(u64::from(days) * 24 * 60 * 60 * 1000)),
+        created_ms: now_ms(),
+        expires_ms,
     };
     tokens.push(token.clone());
     save_named_tokens(paths, &tokens)?;

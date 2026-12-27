@@ -51,8 +51,14 @@ pub fn configured_http_addr() -> Option<Result<SocketAddr>> {
 pub struct HttpRequest {
     pub method: String,
     pub path: String,
+    /// What followed `?` in the request target, percent-encoded as sent.
+    pub query: String,
     /// The `Authorization: Bearer` credential, when one was sent.
     pub bearer: Option<String>,
+    /// `Host`, as sent; with `forwarded_proto` it reconstructs the public
+    /// origin for the OAuth discovery documents.
+    pub host: Option<String>,
+    pub forwarded_proto: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -127,7 +133,13 @@ pub fn read_request<R: BufRead>(
         )));
     };
 
+    let (path, query) = match path.split_once('?') {
+        Some((path, query)) => (path, query),
+        None => (path, ""),
+    };
     let mut bearer = None;
+    let mut host = None;
+    let mut forwarded_proto = None;
     let mut content_length: Option<usize> = None;
     let mut chunked = false;
     for line in lines {
@@ -142,6 +154,8 @@ pub fn read_request<R: BufRead>(
                     .or_else(|| value.strip_prefix("bearer "))
                     .map(|token| token.trim().to_owned());
             }
+            "host" => host = Some(value.to_owned()),
+            "x-forwarded-proto" => forwarded_proto = Some(value.to_owned()),
             "content-length" => match value.parse::<usize>() {
                 Ok(length) => content_length = Some(length),
                 Err(_) => {
@@ -196,7 +210,10 @@ pub fn read_request<R: BufRead>(
     Ok(Ok(HttpRequest {
         method: method.to_owned(),
         path: path.to_owned(),
+        query: query.to_owned(),
         bearer,
+        host,
+        forwarded_proto,
         body,
     }))
 }
@@ -205,6 +222,7 @@ fn reason_for(status: u16) -> &'static str {
     match status {
         200 => "OK",
         202 => "Accepted",
+        302 => "Found",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
@@ -225,12 +243,27 @@ pub fn respond<W: Write>(
     content_type: &str,
     body: &[u8],
 ) -> io::Result<()> {
+    respond_with_headers(writer, status, content_type, &[], body)
+}
+
+/// [`respond`], with extra headers (`WWW-Authenticate`, `Location`).
+pub fn respond_with_headers<W: Write>(
+    writer: &mut W,
+    status: u16,
+    content_type: &str,
+    extra: &[(&str, &str)],
+    body: &[u8],
+) -> io::Result<()> {
     write!(
         writer,
-        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
         reason_for(status),
         body.len()
     )?;
+    for (name, value) in extra {
+        write!(writer, "{name}: {value}\r\n")?;
+    }
+    writer.write_all(b"\r\n")?;
     writer.write_all(body)?;
     writer.flush()
 }
@@ -250,6 +283,21 @@ pub fn respond_stream_head<W: Write>(writer: &mut W) -> io::Result<()> {
 pub fn respond_refusal<W: Write>(writer: &mut W, refusal: &HttpRefusal) -> io::Result<()> {
     let body = serde_json::json!({ "type": "error", "message": refusal.message }).to_string();
     respond(writer, refusal.status, "application/json", body.as_bytes())
+}
+
+/// The public origin for the OAuth discovery documents: the operator's
+/// override first, else what the request itself says, which behind the
+/// self-hosting proxy is the public name.
+pub fn request_origin(request: &HttpRequest) -> String {
+    if let Ok(origin) = std::env::var(super::oauth::PUBLIC_URL_ENV) {
+        let origin = origin.trim().trim_end_matches('/');
+        if !origin.is_empty() {
+            return origin.to_owned();
+        }
+    }
+    let proto = request.forwarded_proto.as_deref().unwrap_or("http");
+    let host = request.host.as_deref().unwrap_or("127.0.0.1");
+    format!("{proto}://{host}")
 }
 
 #[cfg(test)]
