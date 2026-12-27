@@ -51,8 +51,13 @@ A running Archductor is told when its targets change.
 The daemon compares each target chat's state (the same states `archductor
 status` and the Attention queue use) and, when one **finishes a turn**, starts
 **waiting for input**, **looks stalled** (no progress for 10+ minutes), or
-**fails**, it queues one short *Watch update* into the Archductor's chat. That
+**fails**, it sends one short *Watch update* into the Archductor's chat. That
 wakes the agent; it does not poll.
+
+A busy Archductor does not have to finish first. Claude and Codex take the
+update into the turn they are running, as with `session send --immediate`;
+nothing running is interrupted. Agents that take one prompt at a time get it
+right after the current turn, ahead of anything else queued in the chat.
 
 - At most one update every 30 seconds per Archductor. Changes in between are
   batched into the next one.
@@ -62,19 +67,26 @@ wakes the agent; it does not poll.
   updates**; CLI: `archductor archductor pause|resume <name>`). Nothing is
   replayed on resume.
 
-Every update is a turn for the agent, so a busy board costs tokens. Pause one
-you are not using.
+Every update costs the agent a turn, or adds to the one it is running, so a
+busy board costs tokens. Pause one you are not using.
 
 ## What it can do
 
 It runs in its own folder under the data directory
 (`$XDG_DATA_HOME/archductor/archductors/<id>/`), not in any worktree. That
 folder holds `AGENTS.md` and `CLAUDE.md` with its role and current targets,
-rewritten whenever they change, so every provider reads them.
+rewritten whenever they change and each time its session starts, so every
+provider reads them.
 
-An Archductor is a full manager. Its main tools come from the `archductor` MCP
-server, which serves a dedicated **archductor profile** in its session. The
-tools call the same daemon requests the CLI and desktop app use:
+An Archductor manages; it does not do the work itself. Its role prompt tells it
+not to investigate code, debug, edit files or open pull requests, but to
+delegate that to agents in workspaces and create more workspaces when there is
+work nobody owns. What it does itself is read chats and statuses, brief, nudge
+and unblock agents, manage workspaces and chats, and report.
+
+Its main tools come from the `archductor` MCP server, which serves a dedicated
+**archductor profile** in its session. The tools call the same daemon requests
+the CLI and desktop app use:
 
 | Area | Tools |
 |---|---|
@@ -89,11 +101,11 @@ agent's `PATH` (the daemon puts the CLI's directory first), so `archductor
 status`, `archductor workspace …`, `archductor archcar create-chat|close-chat|kill
 …` and `archductor session send …` work from its shell too.
 
-Its role prompt asks only one thing beyond doing the job: don't push branches
-or open or merge pull requests unless you ask. That is an instruction, not
-enforcement. The one hard limit is the hidden home workspace that holds the
-Archductors' own chats: the daemon refuses to rename, archive, delete or add
-chats to it, whichever client asks.
+Its role prompt also says to have an agent push a branch, or open or merge a
+pull request, only when you ask. These are instructions, not enforcement. The
+one hard limit is the hidden home workspace that holds the Archductors' own
+chats: the daemon refuses to rename, archive, delete or add chats to it,
+whichever client asks.
 
 ## Talk to it
 

@@ -127,9 +127,11 @@ pub enum SessionCommand {
     },
     /// A queued chat input the server's drain took off the thread's queue.
     /// The claimed row travels with the command, so only this command can
-    /// put it back if the handoff fails.
+    /// put it back if the handoff fails. `delivery` is `Auto` for the drain, and
+    /// `Immediate` for a watch update steered into the running turn.
     SendQueuedInput {
         claim: QueuedChatInputRecord,
+        delivery: ArchcarInputDelivery,
     },
     ApplyControl(HarnessControl),
     Resize {
@@ -157,17 +159,17 @@ pub type SessionKillReply = Sender<Result<SessionKillOutcome, String>>;
 pub const SESSION_KILL_GRACE: Duration = Duration::from_secs(2);
 
 impl SessionCommand {
-    /// A queued input is handed over like an automatic send; the claim it
-    /// carries comes apart from it so the loop can requeue it on failure. Every
-    /// other command carries no claim.
+    /// A queued input is handed over like a direct send; the claim it carries
+    /// comes apart from it so the loop can requeue it on failure. Every other
+    /// command carries no claim.
     fn split_queued_claim(self) -> (Self, Option<QueuedChatInputRecord>) {
         match self {
-            Self::SendQueuedInput { claim } => (
+            Self::SendQueuedInput { claim, delivery } => (
                 Self::SendInput {
                     input: claim.input.clone(),
                     visible_input: claim.visible_input.clone(),
                     kind: claim.input_kind.clone(),
-                    delivery: ArchcarInputDelivery::Auto,
+                    delivery,
                     ack: None,
                 },
                 Some(claim),
@@ -7190,6 +7192,7 @@ mod tests {
         command_tx
             .send(SessionCommand::SendQueuedInput {
                 claim: claimed.clone(),
+                delivery: ArchcarInputDelivery::Auto,
             })
             .unwrap();
 
@@ -8000,6 +8003,7 @@ mod tests {
         command_tx
             .send(SessionCommand::SendQueuedInput {
                 claim: claimed.clone(),
+                delivery: ArchcarInputDelivery::Auto,
             })
             .unwrap();
 

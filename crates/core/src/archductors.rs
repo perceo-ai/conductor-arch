@@ -16,9 +16,9 @@
 //!
 //! Watching. [`targets_snapshot`] reduces the shared status report to one
 //! state per monitored chat, and [`transitions`] diffs two snapshots. The
-//! daemon turns transitions into a short digest ([`digest_message`]) queued
-//! into the Archductor's chat, so the agent wakes on what changed instead of
-//! polling. The first snapshot is a baseline and produces nothing.
+//! daemon turns transitions into a short digest ([`digest_message`]) sent
+//! into the Archductor's chat, mid-turn when its agent can be steered, so the
+//! agent wakes on what changed instead of polling. The first snapshot is a baseline and produces nothing.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -44,7 +44,9 @@ pub const ARCHDUCTOR_ENV: &str = "ARCHDUCTOR_ARCHDUCTOR_ID";
 /// provider works: the role and targets reach the agent through instruction
 /// files in its own folder, which every provider reads.
 pub const DEFAULT_PROVIDER: &str = "claude";
-/// Shortest gap between two watch updates queued into one Archductor's chat.
+/// Opens every message the daemon posts about an Archductor's targets.
+pub(crate) const WATCH_PREFIX: &str = "[Archductor watch]";
+/// Shortest gap between two watch updates sent to one Archductor's chat.
 pub const WATCH_UPDATE_MIN_INTERVAL_SECS: u64 = 30;
 
 /// SQL fragment: true for a workspace row that is not the hidden home.
@@ -675,7 +677,11 @@ pub fn archductor_system_prompt(archductor: &Archductor) -> String {
          nudge or unblock it), and when it helps, create, rename, archive or delete \
          workspaces, open, rename or archive chats, start and stop their sessions, and send \
          them prompts. Report back here in short, plain prose to the person who talks to you \
-         in this chat.\n\n",
+         in this chat.\n\n\
+         You do not do the work yourself. Do not investigate code, debug, edit files or open \
+         pull requests; delegate that to agents in workspaces, and create more workspaces when \
+         there is work nobody owns. What you do yourself is read chats and statuses, brief, \
+         nudge and unblock agents, manage workspaces and chats, and report.\n\n",
         name = defang(&archductor.name),
     );
     if archductor.targets.is_empty() {
@@ -693,7 +699,8 @@ pub fn archductor_system_prompt(archductor: &Archductor) -> String {
     prompt.push_str(
         "\nArchductor will post a short status digest into this chat when a monitored chat \
          finishes a turn, starts waiting for input, looks stalled, or fails, and when your \
-         targets change. You do not need to poll on a timer.\n\n\
+         targets change. It can arrive in the middle of your turn: take it in and carry on. \
+         You do not need to poll on a timer.\n\n\
          Tools: the `archductor` MCP server is your main interface. It offers \
          list_workspaces, list_repositories, list_sessions, list_attention, read_chat, \
          get_summary, list_tasks, my_targets, create_workspace, rename_workspace, \
@@ -709,8 +716,8 @@ pub fn archductor_system_prompt(archductor: &Archductor) -> String {
          - `archductor archcar create-chat|close-chat|reopen-chat ...`, \
          `archductor archcar interrupt|kill <session id>`\n\
          - `archductor archductor show \"<your name>\"`: your current targets.\n\n\
-         Do not push branches or open or merge pull requests unless the person asks. Keep \
-         reports brief: what changed, what you did, what needs the person.\n",
+         Have an agent push a branch, or open or merge a pull request, only when the person \
+         asks. Keep reports brief: what changed, what you did, what needs the person.\n",
     );
     prompt
 }
@@ -818,9 +825,9 @@ pub fn transitions(previous: &TargetSnapshot, next: &TargetSnapshot) -> Vec<Targ
     out
 }
 
-/// The message queued into an Archductor's chat for a batch of transitions.
+/// The message sent into an Archductor's chat for a batch of transitions.
 pub fn digest_message(transitions: &[TargetTransition]) -> String {
-    let mut message = String::from("[Archductor watch] Your monitored chats changed:\n");
+    let mut message = format!("{WATCH_PREFIX} Your monitored chats changed:\n");
     for transition in transitions {
         let chat = &transition.chat;
         let what = match chat.state {
@@ -851,12 +858,12 @@ pub fn digest_message(transitions: &[TargetTransition]) -> String {
     message
 }
 
-/// The message queued when the target list itself changed.
+/// The message sent when the target list itself changed.
 pub fn targets_changed_message(archductor: &Archductor) -> String {
     if archductor.targets.is_empty() {
-        return "[Archductor watch] You are no longer monitoring anything.".to_owned();
+        return format!("{WATCH_PREFIX} You are no longer monitoring anything.");
     }
-    let mut message = String::from("[Archductor watch] Your targets changed. You now monitor:\n");
+    let mut message = format!("{WATCH_PREFIX} Your targets changed. You now monitor:\n");
     for target in &archductor.targets {
         message.push_str(&format!("- {}\n", defang(&target.label())));
     }
@@ -866,7 +873,7 @@ pub fn targets_changed_message(archductor: &Archductor) -> String {
     message
 }
 
-/// A digest ready to be queued into one Archductor's chat.
+/// A digest ready to be sent into one Archductor's chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WatchDelivery {
     pub archductor_id: i64,
@@ -1212,6 +1219,21 @@ mod tests {
     }
 
     #[test]
+    fn rewriting_instructions_replaces_text_from_an_older_version() {
+        let (_temp, store) = store();
+        let a = store.create_archductor("Captain", None).unwrap();
+        let dir = store.archductor_directory(a.id);
+        for file in ["AGENTS.md", "CLAUDE.md"] {
+            std::fs::write(dir.join(file), "old prompt").unwrap();
+        }
+        store.write_archductor_instructions(&a).unwrap();
+        for file in ["AGENTS.md", "CLAUDE.md"] {
+            let body = std::fs::read_to_string(dir.join(file)).unwrap();
+            assert_eq!(body, archductor_system_prompt(&a), "{file}");
+        }
+    }
+
+    #[test]
     fn instruction_files_follow_renames_and_target_changes() {
         let (_temp, store) = store();
         let repo_id: i64 = {
@@ -1348,12 +1370,17 @@ mod tests {
         let prompt = archductor_system_prompt(&archductor);
         assert!(prompt.contains("workspace berlin (all chats)"));
         assert!(prompt.contains("chat \"Fix login\" (#4) in workspace paris"));
-        // A full manager: the hands-off rules are gone, only the note about
-        // shipping stays, and the tools it now has are named.
+        // It manages and delegates; it does not do the work itself.
+        assert!(prompt.contains("You do not do the work yourself."));
+        assert!(prompt.contains("Do not investigate code, debug, edit files or open pull requests"));
+        assert!(prompt.contains("delegate that to agents in workspaces"));
+        assert!(prompt.contains("create more workspaces when there is work nobody owns"));
+        // It may still start work and manage every chat and workspace; only
+        // the note about shipping limits it, and its tools are named.
         assert!(!prompt.contains("do not start new work"));
         assert!(!prompt.to_lowercase().contains("archive anything"));
         assert!(prompt.contains(
-            "Do not push branches or open or merge pull requests unless the person asks"
+            "Have an agent push a branch, or open or merge a pull request, only when the person asks"
         ));
         for tool in [
             "create_workspace",
@@ -1365,6 +1392,7 @@ mod tests {
             assert!(prompt.contains(tool), "{tool} missing from the prompt");
         }
         assert!(prompt.contains("`archductor` CLI, which is on your PATH"));
+        assert!(prompt.contains("It can arrive in the middle of your turn"));
     }
 
     fn captain(paused: bool) -> Archductor {
