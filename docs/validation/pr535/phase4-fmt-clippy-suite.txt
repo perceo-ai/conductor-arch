@@ -1,0 +1,42 @@
+### qa run 528 — PHASE 4: fmt / clippy / suite on the restored head tree
+2026-12-27T04:21:55Z
+HEAD=0ffe50e936455a493093daeb85a54d2ea51215f2
+status=[]
+mcp.rs=706309dad6c5cf3f9e0e307195e7338203e1ac36  main.rs=1cc948315f183991cdac7b114eda178ec21826da
+
+--- cargo fmt --all -- --check ---
+fmt exit=0
+
+--- cargo clippy --all-targets -- -D warnings ---
+    Checking signal-hook-mio v0.2.5
+    Checking archductor-core v0.1.0 (/home/kitts/qa535-run528/wt/crates/core)
+    Checking tempfile v3.27.0
+    Checking derive_more v2.1.1
+    Checking clap v4.6.10
+   Compiling document-features v0.2.12
+    Checking crossterm v0.29.0
+    Checking tracing-appender v0.2.5
+    Checking archductor-dev-runner v0.1.0 (/home/kitts/qa535-run528/wt/crates/dev-runner)
+    Checking archcar v0.1.0 (/home/kitts/qa535-run528/wt/crates/archcar)
+    Checking archductor v0.1.0 (/home/kitts/qa535-run528/wt/crates/cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 31.20s
+clippy exit=0
+
+--- cargo test -p archductor-core --lib mcp:: ---
+test mcp::tests::auth_detection_uses_api_keys_without_home_directory ... ok
+test mcp::tests::repair_points_a_stale_registration_at_the_current_cli_and_keeps_its_profile ... ok
+test mcp::tests::repair_leaves_absent_working_disabled_and_foreign_registrations_alone ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 1654 filtered out; finished in 0.01s
+
+
+--- cargo test -p archductor --test daemon_fd_limit ---
+     Running tests/daemon_fd_limit.rs (/home/kitts/qa525/head/target/debug/deps/daemon_fd_limit-ffdf9494035dfb94)
+
+running 2 tests
+test cli_server_mode_raises_the_open_file_soft_limit ... ok
+test every_daemon_entrypoint_raises_the_open_file_limit_before_binding ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+
+2026-12-27T04:23:26Z
