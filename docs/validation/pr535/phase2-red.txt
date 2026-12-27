@@ -1,0 +1,57 @@
+### qa run 528 — PHASE 2: RED (F1 hunk reverted; inline tests kept)
+2026-12-27T04:12:18Z
+
+--- splice ---
+spliced: F1 hunk reverted to the pre-fix `let _ = add_registration(client, &stale);`
+
+--- PROOF the spliced file EQUALS BASE (additions only, 0 deletions) ---
+diff exit=1
+added lines: 88
+removed lines: 1
+--- hunk headers ---
+@@ -868,6 +868,93 @@
+--- every removed line (should be only the --- header) ---
+--- /tmp/mcp_base_528.rs	2026-12-27 04:12:18.652058439 +0000
+--- sentinel: fix construct gone, test present ---
+let restored = : 0
+let _ =       : 1
+warn text     : 1
+test fn       : 1
+
+--- cargo test -p archductor-core --lib mcp:: (expect RED) ---
+   Compiling archductor-core v0.1.0 (/home/kitts/qa535-run528/wt/crates/core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.71s
+     Running unittests src/lib.rs (/home/kitts/qa525/head/target/debug/deps/archductor_core-63ca8f88084ce54b)
+
+running 13 tests
+test mcp::tests::an_archcar_registration_does_not_count_as_registered ... ok
+test mcp::tests::archductor_cli_is_not_guessed_when_no_sibling_exists ... ok
+test mcp::tests::parse_claude_json_extracts_server_names ... ok
+test mcp::tests::archductor_cli_resolves_from_the_daemon_binary_beside_it ... ok
+test mcp::tests::codex_sub_table_sections_name_their_server ... ok
+test mcp::tests::parse_toml_mcp_reads_section_keys ... ok
+test mcp::tests::registered_command_is_read_from_each_client_config ... ok
+test mcp::tests::a_registration_whose_binary_is_gone_does_not_count_as_registered ... ok
+test mcp::tests::a_rollback_that_also_fails_is_reported ... FAILED
+test mcp::tests::a_failed_repair_puts_the_old_registration_back ... ok
+test mcp::tests::auth_detection_uses_api_keys_without_home_directory ... ok
+test mcp::tests::repair_points_a_stale_registration_at_the_current_cli_and_keeps_its_profile ... ok
+test mcp::tests::repair_leaves_absent_working_disabled_and_foreign_registrations_alone ... ok
+
+failures:
+
+---- mcp::tests::a_rollback_that_also_fails_is_reported stdout ----
+
+thread 'mcp::tests::a_rollback_that_also_fails_is_reported' (1509295) panicked at crates/core/src/mcp.rs:954:9:
+assertion `left == right` failed: []
+  left: 0
+ right: 1
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    mcp::tests::a_rollback_that_also_fails_is_reported
+
+test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured; 1654 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p archductor-core --lib`
