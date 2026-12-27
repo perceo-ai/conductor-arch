@@ -25,8 +25,11 @@ struct ArchductorApp: App {
                 }
         }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            Task { await model.handleForeground() }
+            if phase == .active {
+                Task { await model.handleForeground() }
+            } else {
+                model.handleLeavingFront()
+            }
         }
     }
 }

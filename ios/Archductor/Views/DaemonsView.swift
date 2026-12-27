@@ -3,22 +3,24 @@ import SwiftUI
 
 struct DaemonsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(ShellState.self) private var shell
     @Environment(\.palette) private var palette
     @AppStorage(AppearancePreference.storageKey) private var appearance = AppearancePreference.dark
     @State private var pairing = false
-    @State private var section = SettingsSection.machines
-    @State private var machine: MachineSettingsStore?
     @State private var suggestions: [TailscalePeer] = []
     @State private var discoveryNote: String?
     @State private var pairingSuggestion: TailscalePeer?
 
+    private var section: SettingsSection { shell.settingsSection }
+
     var body: some View {
+        @Bindable var shell = shell
         NavigationStack {
             VStack(spacing: 0) {
                 // The page's own header, like Dashboard and History: the
                 // system's bar sat on top of the sections in landscape.
                 PageHeader(title: "Settings", detail: "This phone, and the machine in use")
-                PanelTabStrip(items: SettingsSection.allCases, title: \.rawValue, selection: $section)
+                PanelTabStrip(items: SettingsSection.allCases, title: \.rawValue, selection: $shell.settingsSection)
                 BarRule()
                 ScrollView {
                     VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
@@ -26,6 +28,7 @@ struct DaemonsView: View {
                     }
                     .padding(.horizontal, Metrics.pageInset)
                     .padding(.vertical, ShellMetrics.gap)
+                    .keepsScroll("settings-\(section.rawValue)", in: shell.scroll)
                 }
                 // On this scroll view alone: its bottom margin would reach
                 // the tab strip too, and push the tabs up over the heading.
@@ -39,14 +42,10 @@ struct DaemonsView: View {
             // both decide which peers are worth offering.
             // The connection is part of the key: switching daemons sets the
             // active one before its session connects, and discovery needs it.
-            .task(id: "\(model.activeDaemon?.id ?? "")|\(model.saved.count)|\(model.session != nil)") {
+            .task(id: "\(model.activeDaemon?.id ?? "")|\(model.saved.count)|\(model.isConnected)") {
                 await discover()
             }
             .refreshable { await discover() }
-            // A store per machine: what one reports says nothing of the next.
-            .task(id: model.session.map(ObjectIdentifier.init)) {
-                machine = model.session.map(MachineSettingsStore.init(session:))
-            }
         }
     }
 
@@ -62,7 +61,7 @@ struct DaemonsView: View {
             tailnetSection
             securityNote
         case .agents, .usage, .repository, .advanced:
-            if let machine {
+            if let machine = model.machineSettings {
                 MachineSection(
                     section: section, store: machine, repositories: model.workspaces?.repositories ?? [])
             } else {
@@ -85,10 +84,7 @@ struct DaemonsView: View {
                     .buttonStyle(RowButtonStyle())
                     .contextMenu {
                         Button("Forget", role: .destructive) {
-                            Task {
-                                try? await model.directory.remove(id: daemon.id)
-                                await model.refreshSavedList()
-                            }
+                            Task { await model.forget(daemon) }
                         }
                     }
                     RowDivider()
@@ -139,7 +135,7 @@ struct DaemonsView: View {
     }
 
     private func discover() async {
-        guard model.session != nil else {
+        guard model.isConnected else {
             suggestions = []
             discoveryNote = nil
             return
