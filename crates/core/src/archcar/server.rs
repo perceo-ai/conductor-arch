@@ -11325,6 +11325,31 @@ mod tests {
         }
     }
 
+    /// Pushes carry chat-derived text, so only `full` may enrol a phone. This
+    /// is what bounds an expired token's leftover phones to `full` tokens.
+    #[test]
+    fn only_a_full_token_can_enrol_a_phone_for_pushes() {
+        let temp = tempfile::tempdir().unwrap();
+        let line = r#"{"id":"n1","payload":{"type":"register_notification_device","platform":"ios","token":"feedbeef","app_bundle":"ai.perceo.archductor.ios"}}"#;
+        for (level, name) in [
+            (crate::archcar::access::AccessLevel::Read, "read"),
+            (crate::archcar::access::AccessLevel::Manage, "manage"),
+        ] {
+            let reply = answer_under_access(temp.path(), level, line);
+            assert!(
+                reply.contains(&format!("access level `{name}`"))
+                    && reply.contains("needs `full`"),
+                "{name}: {reply}"
+            );
+        }
+        assert!(
+            NotificationDeviceStore::new(temp.path().join("state.db"))
+                .list()
+                .unwrap_or_default()
+                .is_empty()
+        );
+    }
+
     /// Regression: the review found a manage-level token could cause code to
     /// run. Lifecycle requests that run setup/archive scripts or hooks are
     /// full-only now.
