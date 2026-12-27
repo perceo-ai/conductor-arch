@@ -62,7 +62,7 @@ struct NewWorkspaceSheet: View {
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Done") { hideKeyboard() }
+                    Button("Done") { Keyboard.dismiss() }
                         .accessibilityIdentifier("dismiss-keyboard")
                 }
             }
@@ -191,14 +191,9 @@ struct NewWorkspaceSheet: View {
 
     // MARK: Creating
 
-    private func hideKeyboard() {
-        UIApplication.shared.sendAction(
-            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-    }
-
     private func create() async {
         guard !working, let store = model.workspaces, let request = form.request else { return }
-        hideKeyboard()
+        Keyboard.dismiss()
         working = true
         defer { working = false }
         error = nil

@@ -40,7 +40,9 @@ struct RootShellView: View {
         // The pane's workspace belongs to the machine being left.
         .onChange(of: model.activeDaemon?.id) { _, _ in
             shell.show(.attention)
-            shell.sidebarShown = true
+            if shell.layout.reopensSidebarOnDaemonSwitch {
+                shell.sidebarShown = true
+            }
             shell.filter = ""
         }
         .alert("Chat not found", isPresented: $showMissingChat) {
@@ -91,14 +93,16 @@ struct RootShellView: View {
             SidebarView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ShellPane()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .safeAreaInset(edge: .top, alignment: .leading, spacing: 0) {
-                    SidebarToggle()
-                        .padding(.horizontal, ShellMetrics.gap)
-                        .padding(.vertical, ShellMetrics.tight)
-                        .background(palette.bg)
-                }
+            // Above the pane, not inset over it: a page with its own
+            // navigation stack does not count the inset, and drew its
+            // heading under the toggle.
+            VStack(alignment: .leading, spacing: 0) {
+                SidebarToggle()
+                    .padding(.horizontal, ShellMetrics.gap)
+                    .padding(.vertical, ShellMetrics.tight)
+                ShellPane()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
     }
 }

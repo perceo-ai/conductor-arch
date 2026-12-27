@@ -52,7 +52,7 @@ struct WorkspacePane: View {
         VStack(spacing: 0) {
             if !barsHidden {
                 paneBar
-                Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
+                BarRule()
             }
             // Both stay alive, so a draft in the composer or a place in the
             // file tree survives a look at the other.
@@ -62,6 +62,10 @@ struct WorkspacePane: View {
             }
         }
         .background(palette.bg)
+        // Neither side goes away when the other shows, so a field on the side
+        // being left would keep the keyboard, over a side with no use for it.
+        .onChange(of: sideShown) { _, _ in Keyboard.dismiss() }
+        .onChange(of: panel) { _, _ in Keyboard.dismiss() }
         .confirmationDialog(
             "Transfer \(workspace.name)?",
             isPresented: Binding(get: { transferTarget != nil }, set: { if !$0 { transferTarget = nil } }),
@@ -231,7 +235,7 @@ struct WorkspacePane: View {
                 VStack(spacing: 0) {
                     if !barsHidden {
                         ChatTabStrip(store: store, creating: $creating)
-                        Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
+                        BarRule()
                     }
                     if !store.threads.isEmpty {
                         ChatView(store: store, drafts: paneState.drafts)
@@ -273,9 +277,9 @@ struct WorkspacePane: View {
                         sideShown = false
                         creating = true
                     })
-                Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
+                BarRule()
                 PanelTabStrip(items: SidePanel.allCases, title: \.rawValue, selection: $panel)
-                Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
+                BarRule()
 
                 SidePanelContent(
                     panel: panel, workspace: workspace, shown: sideShown, chat: store, review: review,

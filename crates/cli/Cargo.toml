@@ -15,6 +15,9 @@ base64 = "0.23"
 clap = { version = "4", features = ["derive"] }
 archductor-core = { path = "../core" }
 serde_json = "1"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 [dev-dependencies]
 archductor-core = { path = "../core", features = ["test-handoff-delay"] }

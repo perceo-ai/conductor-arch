@@ -142,8 +142,7 @@ struct FileEditorView: View {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button("Done") {
-                    UIApplication.shared.sendAction(
-                        #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    Keyboard.dismiss()
                 }
             }
         }
@@ -189,21 +188,21 @@ struct TerminalPanel: View {
             // keyboard up, an anchored two-axis ScrollView keeps its full
             // height and parks the output underneath the keyboard.
             ScrollViewReader { proxy in
-                ScrollView([.vertical, .horizontal]) {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                            Text(line.isEmpty ? " " : line)
-                                .font(Typeface.monoSmall)
-                                .foregroundStyle(palette.codeText)
-                                .textSelection(.enabled)
-                                .id(index)
-                        }
+                CodeScroll(
+                    columns: CodeColumns.widest(in: lines),
+                    characterWidth: Typeface.characterWidth(Theme.TypeScale.codeSmall)
+                ) { width in
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                        Text(line.isEmpty ? " " : line)
+                            .font(Typeface.monoSmall)
+                            .foregroundStyle(palette.codeText)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, CodeScroll<EmptyView>.inset)
+                            .frame(width: width, alignment: .leading)
+                            .id(index)
                     }
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .background(palette.codeSurface)
-                .defaultScrollAnchor(.topLeading)
                 .onChange(of: store.screen) { _, _ in
                     guard !lines.isEmpty else { return }
                     // bottomLeading, not bottom: anchoring on the centre drags

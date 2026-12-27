@@ -32,7 +32,7 @@ struct ScriptPanel: View {
             }
             .padding(.horizontal, Metrics.pageInset)
             .frame(height: ShellMetrics.paneBar)
-            Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
+            BarRule()
             ScrollView {
                 VStack(alignment: .leading, spacing: ShellMetrics.gap) {
                     if let notice = store.notice { PanelNote(notice) }

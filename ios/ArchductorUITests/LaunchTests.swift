@@ -1,6 +1,13 @@
 import XCTest
 
 final class LaunchTests: XCTestCase {
+    /// Two tests here rotate the simulator, and the rest of the UI suite
+    /// (ShellDriver's sidebar taps in particular) assumes landscape.
+    override func tearDown() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        super.tearDown()
+    }
+
     /// XCUITest reads a snapshot of the hierarchy, so a SwiftUI state change
     /// made by a tap is not necessarily visible on the very next query.
     private func waitUntilEnabled(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
