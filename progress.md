@@ -17,6 +17,16 @@
 - Not done: the phone takes an issue or pull request by number. The daemon has
   no request that lists them. CLI and desktop are unchanged.
 
+## iOS Portrait Shell (2026-12-26)
+
+- The phone app is no longer landscape-only. iPhone now supports portrait in
+  the app metadata and switches the shell below phone-portrait widths to one
+  section at a time: the sidebar first, then the selected page, workspace, or
+  Archductor chat full width with a Show sidebar control at the top.
+- Landscape phone widths and iPad-sized widths keep the existing desktop-like
+  split sidebar + pane layout.
+- CLI and Electron desktop are unchanged; this is an iOS layout-only change.
+
 ## iOS Compact Type And Density Everywhere (2026-12-24)
 
 - The whole phone app is drawn at the sidebar's scale: the desktop's type
@@ -641,14 +651,15 @@ Its MCP server runs the `archductor` profile, which makes it a full manager:
 it can read state, create, rename, archive, restore, and delete workspaces,
 open, rename, archive, and reopen chats, start and stop sessions, and send
 prompts. These tools use the same daemon RPCs as the CLI. The `archductor` CLI
-is also on its PATH as a fallback. The daemon watches the targets and
-queues a "[Archductor watch]" digest into the chat when a target finishes a
-turn, stalls, errors, or asks for input. It sends at most one digest every
-30 seconds per Archductor, and you can pause them. Deleting an Archductor
-closes its chat and drops its target list; the chats it managed are left
-alone. Surfaces: the desktop section above Workspaces (one Filter box filters
-both lists), `archductor archductor …` in the CLI, and the iOS Chats tab.
-Guide: `docs/guides/archductors.md`.
+is also on its PATH as a fallback. The daemon watches the targets and sends a
+"[Archductor watch]" digest into the chat when a target finishes a turn,
+stalls, errors, or asks for input. The digest steers a running Claude or Codex
+turn, and goes to the head of the queue for other agents. It sends at most one
+digest every 30 seconds per Archductor, and you can pause them. Deleting an
+Archductor closes its chat and drops its target list; the chats it managed are
+left alone. Surfaces: the desktop section above Workspaces (one Filter box
+filters both lists), `archductor archductor …` in the CLI, and the iOS Chats
+tab. Guide: `docs/guides/archductors.md`.
 
 Known gaps:
 - On iOS, chat chips show no state, and a row's "Needs you" for a single

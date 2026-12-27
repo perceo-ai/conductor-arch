@@ -158,7 +158,7 @@ struct WorkspacePane: View {
             defer { state.endTransfer() }
             do {
                 try await model.transfer(workspace: name, to: daemon, force: force)
-                if shell.shows(workspaceID: workspaceID) { shell.route = .attention }
+                if shell.shows(workspaceID: workspaceID) { shell.show(.attention) }
             } catch WorkspaceTransfer.Failure.liveSession(let message) {
                 state.transferError = message
                 state.liveSessionTarget = daemon

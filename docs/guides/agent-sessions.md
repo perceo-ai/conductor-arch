@@ -371,6 +371,10 @@ archductor mcp unregister --client codex
 archductor mcp status <workspace>
 ```
 
+If the app is moved or renamed, an existing registration points at a binary that
+is gone. The daemon repairs it the next time it starts, keeping its profile. It
+never adds a registration you removed or replaces one that works.
+
 Two profiles, for two different jobs:
 
 - **`full`** — an external client driving Archductor: workspaces, tasks,
