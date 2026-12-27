@@ -23,6 +23,7 @@ enum ShellRoute: Hashable {
 final class ShellState {
     var route: ShellRoute = .attention
     var sidebarShown = true
+    var layout: MobileShellLayout = .split
     /// The sidebar's Filter box.
     var filter = ""
     /// Repositories whose workspaces are folded away, by repository id.
@@ -32,11 +33,30 @@ final class ShellState {
     /// keyboard takes half the height, so the pane drops its bars meanwhile.
     var typing = false
 
+    func update(width: CGFloat) {
+        let next = MobileShellLayout.forWidth(Double(width))
+        guard next != layout else { return }
+        layout = next
+        switch next {
+        case .split:
+            sidebarShown = true
+        case .stacked:
+            sidebarShown = route == .attention
+        }
+    }
+
+    func show(_ route: ShellRoute) {
+        self.route = route
+        if layout == .stacked {
+            sidebarShown = false
+        }
+    }
+
     func open(workspace: WorkspaceSummary, threadID: Int64? = nil) {
         if let threadID {
-            route = .chat(workspaceID: workspace.id, threadID: threadID)
+            show(.chat(workspaceID: workspace.id, threadID: threadID))
         } else {
-            route = .workspace(id: workspace.id)
+            show(.workspace(id: workspace.id))
         }
     }
 

@@ -71,7 +71,7 @@ private struct SidebarSheets: ViewModifier {
             .sheet(isPresented: $creatingArchductor) {
                 if let store = model.archductors {
                     NewArchductorSheet(store: store) { created in
-                        shell.route = .archductor(id: created.id)
+                        shell.show(.archductor(id: created.id))
                     }
                 }
             }
@@ -119,19 +119,19 @@ private struct SidebarPages: View {
         @Bindable var shell = shell
         HStack(spacing: ShellMetrics.hair) {
             SidebarPageButton(title: "Dashboard", icon: .dashboard, selected: shell.route == .dashboard) {
-                shell.route = .dashboard
+                shell.show(.dashboard)
             }
             SidebarPageButton(title: "Attention", icon: .attention, selected: shell.route == .attention) {
-                shell.route = .attention
+                shell.show(.attention)
             }
             SidebarPageButton(title: "History", icon: .history, selected: shell.route == .history) {
-                shell.route = .history
+                shell.show(.history)
             }
             SidebarPageButton(title: "Search", icon: .search, selected: false) {
                 searching = true
             }
             SidebarPageButton(title: "Settings", icon: .settings, selected: shell.route == .settings) {
-                shell.route = .settings
+                shell.show(.settings)
             }
         }
         SidebarFilterField(text: $shell.filter)
@@ -236,7 +236,7 @@ private struct SidebarArchductorEntry: View {
             },
             selected: shell.route == .archductor(id: archductor.id)
         ) {
-            shell.route = .archductor(id: archductor.id)
+            shell.show(.archductor(id: archductor.id))
         }
         .contextMenu {
             ArchductorMenuItems(archductor: archductor, store: store, action: $action)
