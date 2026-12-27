@@ -1,0 +1,95 @@
+# Build the self-hosting image and smoke the daemon inside it. Runs only
+# when the image or this workflow changes: the image is a packaging of
+# binaries the main CI already tests.
+name: Docker Image
+
+on:
+  pull_request:
+    paths:
+      - "packaging/docker/**"
+      - ".dockerignore"
+      - ".github/workflows/docker-image.yml"
+      # The image is the daemon: rebuild and re-smoke it when the code it
+      # compiles changes, not only when the packaging does.
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-smoke:
+    name: Build image and smoke the daemon
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        run: docker build -f packaging/docker/Dockerfile -t archductor-selfhost .
+
+      - name: Start the daemon
+        run: |
+          docker run -d --name archcar -p 7462:7462 archductor-selfhost
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:7462/healthz >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "the daemon never answered /healthz" >&2
+          docker logs archcar >&2 || true
+          exit 1
+
+      - name: Smoke HTTP auth and access levels
+        run: |
+          set -u
+          fail() { echo "$1" >&2; docker logs archcar >&2 || true; exit 1; }
+
+          read_token="$(docker exec archcar archductor token create --name reader 2>/dev/null)"
+          full_token="$(docker exec archcar archductor token create --name admin --level full 2>/dev/null)"
+
+          code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:7462/rpc \
+            --data '{"type":"list_repositories"}')"
+          [ "$code" = "401" ] || fail "no bearer should be 401, got $code"
+
+          body="$(curl -s -X POST http://127.0.0.1:7462/rpc \
+            -H "Authorization: Bearer $read_token" \
+            --data '{"type":"list_repositories"}')"
+          echo "$body" | grep -q '"type":"repositories"' || fail "read token could not list: $body"
+
+          code="$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:7462/rpc \
+            -H "Authorization: Bearer $read_token" \
+            --data '{"type":"add_todo","workspace":"w","text":"t"}')"
+          [ "$code" = "403" ] || fail "read token mutating should be 403, got $code"
+
+          body="$(curl -s -X POST http://127.0.0.1:7462/mcp \
+            -H "Authorization: Bearer $read_token" \
+            --data '{"jsonrpc":"2.0","id":1,"method":"initialize"}')"
+          echo "$body" | grep -q 'protocolVersion' || fail "mcp initialize failed: $body"
+
+          body="$(curl -s -X POST http://127.0.0.1:7462/mcp \
+            -H "Authorization: Bearer $read_token" \
+            --data '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send_prompt","arguments":{"thread_id":1,"prompt":"hi"}}}')"
+          echo "$body" | grep -q 'needs access level .full.' || fail "read token should be refused send_prompt: $body"
+
+          body="$(curl -s -X POST http://127.0.0.1:7462/mcp \
+            -H "Authorization: Bearer $full_token" \
+            --data '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}')"
+          echo "$body" | grep -q '"isError":false' || fail "full token tool call failed: $body"
+
+          echo "image smoke passed"
+
+      - name: Compose file parses
+        env:
+          ARCHDUCTOR_DOMAIN: archductor.example.com
+        run: docker compose -f packaging/docker/compose.yaml config -q
