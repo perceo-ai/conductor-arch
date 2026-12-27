@@ -20,3 +20,6 @@ brag-output/composition/snapshots/
 
 # The Rune desktop app is its own Cargo workspace with its own target dir.
 /crates/rune-desktop/target/
+
+# The self-host compose file's local settings; holds the deployment's own values.
+packaging/docker/.env

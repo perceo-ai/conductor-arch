@@ -11,3 +11,17 @@ qa-evidence
 tests/fixtures
 crates/rune-desktop/target
 **/node_modules
+# Credentials never belong in an image layer. `**/` because a bare pattern
+# matches only at the context root, and the self-host guide has the reader
+# write packaging/docker/.env.
+**/.env
+**/.env.*
+**/*.tokens.json
+**/*archcar.token*
+**/*archcar.oauth.json*
+**/remote.json
+**/clients.json
+**/*.p8
+**/.claude
+**/.context
+**/settings.local.*
