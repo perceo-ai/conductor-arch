@@ -418,7 +418,7 @@ pub fn authorize_page(params: &AuthorizeParams, client_name: &str, error: Option
          required><label for=\"level\" style=\"display:block;margin-top:1rem\">Access level to \
          grant</label><select name=\"level\" id=\"level\"><option value=\"read\" \
          selected>read &#8212; observe only</option><option value=\"manage\">manage &#8212; \
-         also stop and coordinate</option><option value=\"full\">full &#8212; run code and \
+         also leave todos and review comments</option><option value=\"full\">full &#8212; run code and \
          feed agents</option></select><button \
          type=\"submit\">Authorize</button></form></body></html>",
         client = escape_html(client_name),
