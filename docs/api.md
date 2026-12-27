@@ -46,16 +46,21 @@ credential authenticate the same first-line handshake:
   has a name, an access level, an optional expiry, and revokes alone (RPCs
   `list_access_tokens`, `create_access_token`, `revoke_access_token` — all
   `full`-level; CLI `archductor token create|list|revoke`). The daemon
-  enforces the level per request, before dispatch: `read` is listings,
-  statuses and conversation plus `subscribe` — never credentials, raw file
-  contents, diffs or logs; `manage` adds stopping things and harmless
-  coordination; everything else is `full`, and so is anything unclassified
-  (default-deny: a new request is refused below `full` until someone lists
-  it, and a test fails if it is not also documented). The classification is
-  explicit name lists in `core/src/archcar/access.rs`; the owner-facing
-  table is `docs/access-levels.md`. A refused request gets the normal
-  `error` envelope naming the needed level. Responses and events to
-  sub-`full` connections pass through secret redaction. The local socket,
+  enforces the level per request, before dispatch: `read` is a short
+  allowlist — daemon version and health, repository and workspace
+  listings, session and check status, plus the filtered event stream;
+  `manage` adds leaving todos and review comments; everything else is
+  `full`, and so is anything unclassified (default-deny: a new request is
+  refused below `full` until someone lists it, and a test fails if it is
+  not also documented). Below `full`, replies and events are rebuilt by
+  `core/src/archcar/guest.rs` from purpose-made shapes holding only ids,
+  names, status, counts and timestamps; events not on the guest list are
+  not sent, and a canary test proves no seeded text reaches a guest. The
+  classification is explicit name lists in `core/src/archcar/access.rs`;
+  the owner-facing table is `docs/access-levels.md`. A refused request
+  gets the normal `error` envelope naming the needed level. Responses and
+  events to sub-`full` connections also pass secret redaction as a second
+  layer. The local socket,
   the SSH transport, and the shared token are `full`. Credentials are
   re-read on every accept, so create/revoke/rotate apply from the next
   connection without a restart, and an open subscription re-checks its

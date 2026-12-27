@@ -1,5 +1,6 @@
 pub mod access;
 pub mod client;
+pub mod guest;
 #[cfg(unix)]
 pub mod handoff;
 pub mod harness;

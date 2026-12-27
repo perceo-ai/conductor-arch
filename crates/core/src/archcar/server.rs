@@ -695,16 +695,19 @@ const MAX_HTTP_CONNECTIONS: usize = 32;
 static HTTP_LIVE_CONNECTIONS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
+/// When every request slot is taken, a few extra threads may still read a
+/// request head so the health check keeps answering. Bounded: beyond this,
+/// connections get a bare 503 without a read.
+const MAX_HTTP_OVERFLOW_PROBES: usize = 8;
+
+static HTTP_OVERFLOW_PROBES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 struct HttpConnectionSlot;
 
 impl HttpConnectionSlot {
     fn claim() -> Option<Self> {
-        let claimed = HTTP_LIVE_CONNECTIONS
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |live| {
-                (live < MAX_HTTP_CONNECTIONS).then_some(live + 1)
-            })
-            .is_ok();
-        claimed.then_some(Self)
+        claim_counter(&HTTP_LIVE_CONNECTIONS, MAX_HTTP_CONNECTIONS).then_some(Self)
     }
 }
 
@@ -712,6 +715,59 @@ impl Drop for HttpConnectionSlot {
     fn drop(&mut self) {
         HTTP_LIVE_CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+struct HttpOverflowProbe;
+
+impl HttpOverflowProbe {
+    fn claim() -> Option<Self> {
+        claim_counter(&HTTP_OVERFLOW_PROBES, MAX_HTTP_OVERFLOW_PROBES).then_some(Self)
+    }
+}
+
+impl Drop for HttpOverflowProbe {
+    fn drop(&mut self) {
+        HTTP_OVERFLOW_PROBES.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn claim_counter(counter: &std::sync::atomic::AtomicUsize, limit: usize) -> bool {
+    counter
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |live| {
+            (live < limit).then_some(live + 1)
+        })
+        .is_ok()
+}
+
+/// Serve a connection that arrived while every request slot was taken: the
+/// health check must stay reachable (that is what a load balancer or
+/// monitor asks when things look wrong), everything else gets a 503.
+fn answer_http_overflow(stream: std::net::TcpStream) -> Result<()> {
+    use super::http;
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(REMOTE_REQUEST_READ_TIMEOUT))?;
+    let mut writer = stream.try_clone()?;
+    let mut reader = BufReader::new(stream);
+    // No credential check here: nothing but /healthz is answered, and an
+    // unauthenticated head is already capped small.
+    let request = match http::read_request(&mut reader, |_| false)? {
+        Ok(request) => request,
+        Err(refusal) => {
+            http::respond_refusal(&mut writer, &refusal)?;
+            return Ok(());
+        }
+    };
+    if request.method == "GET" && request.path == "/healthz" {
+        http::respond(&mut writer, 200, "text/plain", b"ok")?;
+    } else {
+        http::respond(
+            &mut writer,
+            503,
+            "application/json",
+            br#"{"type":"error","message":"the daemon is at its connection limit; try again shortly"}"#,
+        )?;
+    }
+    Ok(())
 }
 
 fn spawn_http_listener(
@@ -725,11 +781,19 @@ fn spawn_http_listener(
             match http.listener.accept() {
                 Ok((mut stream, peer)) => {
                     let Some(slot) = HttpConnectionSlot::claim() else {
-                        use std::io::Write as _;
                         debug!(%peer, "archcar http connection refused: at capacity");
-                        let _ = stream.write_all(
-                            b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
-                        );
+                        if let Some(probe) = HttpOverflowProbe::claim() {
+                            // Keep the health check answering at the cap.
+                            std::thread::spawn(move || {
+                                let _probe = probe;
+                                let _ = answer_http_overflow(stream);
+                            });
+                        } else {
+                            use std::io::Write as _;
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                            );
+                        }
                         continue;
                     };
                     let state = Arc::clone(&state);
@@ -1043,6 +1107,10 @@ fn handle_http_rpc(
                 }
                 last_validation = Instant::now();
             }
+            // Below full, events are the guest allowlist, rebuilt.
+            let Some(event) = super::guest::guest_event(&event, access) else {
+                continue;
+            };
             let line = json_line_for(&event, access)?;
             writer.write_all(line.as_bytes())?;
             writer.write_all(b"\n")?;
@@ -1051,6 +1119,8 @@ fn handle_http_rpc(
         return Ok(());
     }
     let response = dispatch_request_with_auth(request, &state, &auth);
+    // Below full, the reply is rebuilt from the guest shapes.
+    let response = super::guest::guest_response(response, access);
     log_archcar_rpc(
         &id,
         "send",
@@ -1836,6 +1906,11 @@ fn handle_connection<S: DuplexStream>(
                     }
                     last_validation = Instant::now();
                 }
+                // Below full, events are an allowlist rebuilt by guest.rs;
+                // an event not on it is not sent.
+                let Some(event) = super::guest::guest_event(&event, access) else {
+                    continue;
+                };
                 let envelope = RpcEnvelope {
                     id: Uuid::new_v4().to_string(),
                     payload: event,
@@ -1855,6 +1930,9 @@ fn handle_connection<S: DuplexStream>(
         }
         request => {
             let response = dispatch_request_with_auth(request, &state, &auth);
+            // Below full, the reply is rebuilt from the guest shapes: only
+            // ids, names, status, counts and timestamps survive.
+            let response = super::guest::guest_response(response, access);
             let envelope = RpcEnvelope {
                 id: envelope.id,
                 payload: response,
@@ -10247,6 +10325,96 @@ mod tests {
         assert_eq!(intact, reply);
     }
 
+    /// Review 3: the health check stays reachable when the connection cap
+    /// is full — overflow connections answer /healthz and nothing else.
+    #[test]
+    fn healthz_answers_even_at_the_connection_cap() {
+        use std::io::{Read as _, Write as _};
+        for (raw, expected) in [
+            ("GET /healthz HTTP/1.1\r\nHost: x\r\n\r\n", "HTTP/1.1 200"),
+            (
+                "POST /rpc HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}",
+                "HTTP/1.1 503",
+            ),
+        ] {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let mut client = std::net::TcpStream::connect(addr).unwrap();
+            let (accepted, _) = listener.accept().unwrap();
+            client.write_all(raw.as_bytes()).unwrap();
+            client.flush().unwrap();
+            answer_http_overflow(accepted).unwrap();
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).unwrap();
+            assert!(reply.starts_with(expected), "{raw}: {reply}");
+        }
+    }
+
+    /// Review 3: the canary must not reach a guest over HTTP either. Same
+    /// seeded store as the TCP test, served through the real HTTP handler.
+    #[test]
+    fn no_guest_http_reply_carries_the_canary() {
+        use std::io::{Read as _, Write as _};
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+
+        let temp = tempfile::tempdir().unwrap();
+        let paths = test_paths(temp.path());
+        let db_path = temp.path().join("state.db");
+        let repo_path = init_repo(temp.path().join(format!("demo-{CANARY}")));
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo_path,
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join(format!("ws-{CANARY}"))),
+            })
+            .unwrap();
+        let store = WorkspaceStore::open_with_logs(&db_path, temp.path().join("logs")).unwrap();
+        store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "guest-ws".to_owned(),
+                branch: "lc/guest".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        store.add_todo("guest-ws", CANARY).unwrap();
+        let reader = remote::create_named_token(
+            &paths,
+            "reader",
+            crate::archcar::access::AccessLevel::Read,
+            None,
+        )
+        .unwrap();
+
+        let state = empty_state(temp.path());
+        state.lock().unwrap().db_path = db_path;
+        for body in [
+            r#"{"type":"list_repositories"}"#,
+            r#"{"type":"list_workspaces"}"#,
+            r#"{"type":"get_checks_summary","workspace":"guest-ws"}"#,
+        ] {
+            let raw = format!(
+                "POST /rpc HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}",
+                reader.token,
+                body.len()
+            );
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let mut client = std::net::TcpStream::connect(addr).unwrap();
+            let (accepted, _) = listener.accept().unwrap();
+            client.write_all(raw.as_bytes()).unwrap();
+            client.flush().unwrap();
+            handle_http_connection(accepted, Arc::clone(&state), &paths).unwrap();
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).unwrap();
+            assert!(reply.contains("HTTP/1.1 200"), "{body}: {reply}");
+            assert!(!reply.contains(CANARY), "{body} leaked over HTTP: {reply}");
+        }
+    }
+
     /// Regression over HTTP, mirroring the TCP tests: a read bearer cannot
     /// reach credentials and a manage bearer cannot cause code to run.
     #[test]
@@ -10637,6 +10805,191 @@ mod tests {
         assert!(!subscribe_may_drain_queued_inputs(AccessLevel::Read));
         assert!(!subscribe_may_drain_queued_inputs(AccessLevel::Manage));
         assert!(subscribe_may_drain_queued_inputs(AccessLevel::Full));
+    }
+
+    /// Review 3: a canary planted in every reachable text field of a seeded
+    /// store must never appear in any reply below full. The request list
+    /// comes from the code (`READ_REQUESTS`/`MANAGE_REQUESTS`), so an
+    /// allowlist addition without a canary payload fails here.
+    #[test]
+    fn no_guest_reply_carries_the_canary() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("state.db");
+        // The repository root and workspace parent live under a directory
+        // whose name is the canary, so every stored filesystem path carries
+        // it: a path reaching a guest reply fails the test.
+        let repo_path = init_repo(temp.path().join(format!("demo-{CANARY}")));
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo_path,
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join(format!("ws-{CANARY}"))),
+            })
+            .unwrap();
+        let store = WorkspaceStore::open_with_logs(&db_path, temp.path().join("logs")).unwrap();
+        store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "guest-ws".to_owned(),
+                branch: "lc/guest".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        store.add_todo("guest-ws", CANARY).unwrap();
+        store
+            .create_chat_thread("guest-ws", "codex", CANARY, None)
+            .unwrap();
+
+        let state = {
+            let mut guard = empty_state(temp.path());
+            Arc::get_mut(&mut guard); // keep the shape; db_path differs below
+            guard
+        };
+        state.lock().unwrap().db_path = db_path.clone();
+
+        // One payload per allowlisted tag; the loop fails when a tag has no
+        // payload, so widening the allowlist forces a canary check.
+        let payloads: &[(&str, crate::archcar::access::AccessLevel, &str)] = &[
+            (
+                "get_update_status",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_update_status"}"#,
+            ),
+            (
+                "get_service_status",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_service_status"}"#,
+            ),
+            (
+                "list_repositories",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"list_repositories"}"#,
+            ),
+            (
+                "list_workspaces",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"list_workspaces"}"#,
+            ),
+            (
+                "get_session_status",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_session_status","session_id":1}"#,
+            ),
+            (
+                "get_checks_summary",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_checks_summary","workspace":"guest-ws"}"#,
+            ),
+            // `subscribe` is covered by the event canary test below.
+            ("subscribe", crate::archcar::access::AccessLevel::Read, ""),
+            (
+                "add_todo",
+                crate::archcar::access::AccessLevel::Manage,
+                r#"{"type":"add_todo","workspace":"guest-ws","text":"CANARY-9f3a71-SECRET"}"#,
+            ),
+            (
+                "add_review_comment",
+                crate::archcar::access::AccessLevel::Manage,
+                r#"{"type":"add_review_comment","workspace":"guest-ws","file_path":"CANARY-9f3a71-SECRET","body":"CANARY-9f3a71-SECRET"}"#,
+            ),
+        ];
+        for tag in crate::archcar::access::READ_REQUESTS
+            .iter()
+            .chain(crate::archcar::access::MANAGE_REQUESTS)
+        {
+            let (_, level, payload) = payloads
+                .iter()
+                .find(|(name, _, _)| name == tag)
+                .unwrap_or_else(|| {
+                    panic!("`{tag}` was allowlisted without a canary payload in this test")
+                });
+            if payload.is_empty() {
+                continue;
+            }
+            // Dispatched through the real connection path at the lowest
+            // level that may call it.
+            use std::io::Write as _;
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let mut client = std::net::TcpStream::connect(addr).unwrap();
+            let (accepted, _) = listener.accept().unwrap();
+            client
+                .write_all(format!("{{\"id\":\"c\",\"payload\":{payload}}}\n").as_bytes())
+                .unwrap();
+            client.flush().unwrap();
+            handle_connection(
+                accepted,
+                Arc::clone(&state),
+                None,
+                ConnectionAuth {
+                    access: *level,
+                    credential: None,
+                    paths: test_paths(temp.path()),
+                },
+            )
+            .unwrap();
+            let mut reply = String::new();
+            std::io::BufRead::read_line(&mut BufReader::new(client), &mut reply).unwrap();
+            assert!(
+                !reply.contains(CANARY),
+                "`{tag}` leaked the canary below full: {reply}"
+            );
+            assert!(!reply.is_empty(), "`{tag}` answered nothing");
+        }
+    }
+
+    /// Review 3: events below full are an allowlist; a canary in any text
+    /// field of any variant must never reach a guest subscriber.
+    #[test]
+    fn no_guest_event_carries_the_canary() {
+        const CANARY: &str = "CANARY-9f3a71-SECRET";
+        use crate::archcar::access::AccessLevel;
+        use crate::archcar::guest::guest_event;
+
+        let events = vec![
+            ArchcarEvent::SessionError {
+                session_id: Some(1),
+                thread_id: Some(1),
+                message: CANARY.to_owned(),
+            },
+            ArchcarEvent::WorkspaceRenamed {
+                old_name: CANARY.to_owned(),
+                new_name: CANARY.to_owned(),
+            },
+            ArchcarEvent::ChatThreadRenamed {
+                thread_id: 1,
+                title: CANARY.to_owned(),
+            },
+            ArchcarEvent::ChatPlanUpdated {
+                thread_id: 1,
+                plan_mode: true,
+                plan_path: Some(CANARY.to_owned()),
+            },
+            // Allowed variants may carry workspace names, which are allowed
+            // by design; their other fields are ids and status.
+            ArchcarEvent::TurnCompleted {
+                session_id: 1,
+                thread_id: 1,
+                status: Some("completed".to_owned()),
+                duration_ms: Some(5),
+            },
+        ];
+        for event in events {
+            match guest_event(&event, AccessLevel::Read) {
+                None => {}
+                Some(sent) => {
+                    let line = serde_json::to_string(&sent).unwrap();
+                    assert!(!line.contains(CANARY), "{line}");
+                }
+            }
+            // At full everything passes through untouched.
+            assert!(guest_event(&event, AccessLevel::Full).is_some());
+        }
     }
 
     /// Regression: the review found a read-level token could obtain the
