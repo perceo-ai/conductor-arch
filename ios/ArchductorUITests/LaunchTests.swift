@@ -22,15 +22,47 @@ final class LaunchTests: XCTestCase {
         XCTAssertTrue(app.buttons["Attention"].waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Settings"].exists)
         XCTAssertTrue(app.buttons["machine-switcher"].exists)
-        // A fresh install has no machine, and that empty state is the first
-        // screen a new user sees.
-        XCTAssertTrue(app.staticTexts["No machine yet"].waitForExistence(timeout: 10))
-        // The sidebar's toggle hides it and brings it back.
-        app.buttons["Hide sidebar"].tap()
-        XCTAssertTrue(app.buttons["Show sidebar"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Attention"].exists)
+
+        if app.staticTexts["No machine yet"].waitForExistence(timeout: 2) {
+            // Wide layout: the empty pane sits beside the sidebar.
+            app.buttons["Hide sidebar"].tap()
+            XCTAssertTrue(app.buttons["Show sidebar"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Attention"].exists)
+        } else {
+            // Phone portrait: the sidebar is the first screen, then one page
+            // takes the full width until the sidebar is shown again.
+            app.buttons["Settings"].tap()
+            XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["Show sidebar"].exists)
+            XCTAssertFalse(app.buttons["Attention"].exists)
+        }
+
         app.buttons["Show sidebar"].tap()
         XCTAssertTrue(app.buttons["Attention"].waitForExistence(timeout: 5))
+    }
+
+    func testPortraitStacksSidebarAndPane() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchApp()
+
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 20))
+        app.buttons["Settings"].tap()
+
+        XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Show sidebar"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Attention"].exists)
+
+        app.buttons["Show sidebar"].tap()
+        XCTAssertTrue(app.buttons["Attention"].waitForExistence(timeout: 5))
+    }
+
+    func testLandscapeKeepsSidebarBesidePane() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launchApp()
+
+        XCTAssertTrue(app.buttons["Attention"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["No machine yet"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Hide sidebar"].exists)
     }
 
     func testPairingSheetRequiresAcknowledgementForARemoteAddress() {
