@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -340,36 +341,36 @@ pub fn register_archductor_mcp(
                 };
             }
             let _ = remove_registration(*client);
-            let executable = executable.to_string_lossy().to_string();
-            let args: Vec<String> = match client {
-                McpClientKind::Claude => vec![
-                    "mcp".to_owned(),
-                    "add".to_owned(),
-                    "--scope".to_owned(),
-                    "user".to_owned(),
-                    ARCHDUCTOR_MCP_SERVER_NAME.to_owned(),
-                    "--".to_owned(),
-                    executable,
-                    "mcp".to_owned(),
-                    "serve".to_owned(),
-                    "--profile".to_owned(),
-                    profile.to_owned(),
-                ],
-                McpClientKind::Codex => vec![
-                    "mcp".to_owned(),
-                    "add".to_owned(),
-                    ARCHDUCTOR_MCP_SERVER_NAME.to_owned(),
-                    "--".to_owned(),
-                    executable,
-                    "mcp".to_owned(),
-                    "serve".to_owned(),
-                    "--profile".to_owned(),
-                    profile.to_owned(),
-                ],
-            };
-            run_client(*client, &args)
+            add_registration(
+                *client,
+                &Registration {
+                    command: executable.to_string_lossy().to_string(),
+                    args: ["mcp", "serve", "--profile", profile]
+                        .map(str::to_owned)
+                        .to_vec(),
+                    env: BTreeMap::new(),
+                    enabled: true,
+                },
+            )
         })
         .collect()
+}
+
+fn add_registration(client: McpClientKind, registration: &Registration) -> McpRegistrationOutcome {
+    let mut args = vec!["mcp".to_owned(), "add".to_owned()];
+    if matches!(client, McpClientKind::Claude) {
+        args.push("--scope".to_owned());
+        args.push("user".to_owned());
+    }
+    args.push(ARCHDUCTOR_MCP_SERVER_NAME.to_owned());
+    for (key, value) in &registration.env {
+        args.push("--env".to_owned());
+        args.push(format!("{key}={value}"));
+    }
+    args.push("--".to_owned());
+    args.push(registration.command.clone());
+    args.extend(registration.args.iter().cloned());
+    run_client(client, &args)
 }
 
 /// The MCP server is `archductor mcp serve`, so a registration must name the
@@ -434,42 +435,160 @@ pub fn unregister_archductor_mcp(clients: &[McpClientKind]) -> Vec<McpRegistrati
         .collect()
 }
 
+/// Registrations of `archductor mcp serve` whose binary no longer exists: what
+/// renaming or moving the app leaves behind. A client with no registration, a
+/// working one, one the user disabled, or one that runs something else under
+/// our name is not ours to change.
+fn stale_registrations() -> Vec<(McpClientKind, Registration)> {
+    McpClientKind::ALL
+        .into_iter()
+        .filter_map(|client| Some((client, registration(client)?)))
+        .filter(|(_, registration)| {
+            registration.enabled
+                && command_is_missing(&registration.command)
+                && registration
+                    .args
+                    .starts_with(&["mcp".to_owned(), "serve".to_owned()])
+        })
+        .collect()
+}
+
+/// Point every stale registration at `executable`, keeping its arguments (and
+/// so its profile) and environment. Returns one outcome per stale registration.
+pub fn repair_archductor_mcp(executable: &Path) -> Vec<McpRegistrationOutcome> {
+    stale_registrations()
+        .into_iter()
+        .map(|(client, stale)| {
+            if !command_exists(client.executable()) {
+                return McpRegistrationOutcome {
+                    client: client.as_str(),
+                    ok: false,
+                    detail: format!("{} is not installed", client.as_str()),
+                };
+            }
+            let removed = remove_registration(client);
+            if !removed.ok {
+                return removed;
+            }
+            let repaired = add_registration(
+                client,
+                &Registration {
+                    command: executable.to_string_lossy().to_string(),
+                    ..stale.clone()
+                },
+            );
+            if !repaired.ok {
+                // Keep the entry, stale as it is: without it the next start
+                // would read this client as one the user never registered.
+                let _ = add_registration(client, &stale);
+            }
+            repaired
+        })
+        .collect()
+}
+
+/// Run [`repair_archductor_mcp`] off the daemon's startup path. A failure is
+/// only logged; the next start tries again.
+///
+/// Called from the daemon entrypoints rather than `ArchcarServer::serve`, so a
+/// test that serves in-process never touches the developer's own configs.
+pub fn spawn_archductor_mcp_repair() {
+    let spawned = std::thread::Builder::new()
+        .name("mcp-registration-repair".to_owned())
+        .spawn(|| {
+            if stale_registrations().is_empty() {
+                return;
+            }
+            let executable = match resolve_archductor_cli() {
+                Ok(executable) if executable.exists() => executable,
+                Ok(executable) => {
+                    tracing::warn!(executable = %executable.display(), "stale Archductor MCP registration not repaired: the current CLI is missing");
+                    return;
+                }
+                Err(err) => {
+                    tracing::warn!(error = %format!("{err:#}"), "stale Archductor MCP registration not repaired");
+                    return;
+                }
+            };
+            for outcome in repair_archductor_mcp(&executable) {
+                if outcome.ok {
+                    tracing::info!(client = outcome.client, executable = %executable.display(), "repaired a stale Archductor MCP registration");
+                } else {
+                    tracing::warn!(client = outcome.client, detail = %outcome.detail, "could not repair a stale Archductor MCP registration");
+                }
+            }
+        });
+    if let Err(err) = spawned {
+        tracing::warn!(error = %err, "could not start the MCP registration repair");
+    }
+}
+
 /// Whether each client currently lists Archductor among its MCP servers.
 pub fn archductor_mcp_registered() -> Vec<(McpClientKind, bool)> {
     McpClientKind::ALL
         .into_iter()
         .map(|client| {
-            let registered = registered_command(client)
-                .is_some_and(|command| command_is_archductor_cli(&command));
+            let registered = registration(client).is_some_and(|registration| {
+                command_is_archductor_cli(&registration.command)
+                    && !command_is_missing(&registration.command)
+            });
             (client, registered)
         })
         .collect()
 }
 
-/// The command a client currently launches for the Archductor MCP server.
-fn registered_command(client: McpClientKind) -> Option<String> {
-    let home = crate::platform::home_dir()?;
+/// What a client currently launches for the Archductor MCP server.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+struct Registration {
+    command: String,
+    #[serde(default)]
+    args: Vec<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
+    /// Codex's own switch; Claude entries have none.
+    #[serde(default = "enabled_by_default")]
+    enabled: bool,
+}
+
+fn enabled_by_default() -> bool {
+    true
+}
+
+fn registration(client: McpClientKind) -> Option<Registration> {
+    let config = std::fs::read_to_string(client_config_path(client)?).ok()?;
     match client {
-        McpClientKind::Claude => {
-            claude_registered_command(&std::fs::read_to_string(home.join(".claude.json")).ok()?)
-        }
-        McpClientKind::Codex => codex_registered_command(
-            &std::fs::read_to_string(home.join(".codex/config.toml")).ok()?,
-        ),
+        McpClientKind::Claude => claude_registration(&config),
+        McpClientKind::Codex => codex_registration(&config),
     }
 }
 
-fn claude_registered_command(json: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    value
-        .get("mcpServers")?
-        .get(ARCHDUCTOR_MCP_SERVER_NAME)?
-        .get("command")?
-        .as_str()
-        .map(str::to_owned)
+/// The user config the client itself reads and writes, honouring the variable
+/// each one uses to relocate it: the repair runs the client's own commands, so
+/// looking anywhere else could add an entry where there was none.
+fn client_config_path(client: McpClientKind) -> Option<PathBuf> {
+    let relocated = |key: &str| {
+        std::env::var_os(key)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    };
+    let home = crate::platform::home_dir();
+    Some(match client {
+        McpClientKind::Claude => relocated("CLAUDE_CONFIG_DIR")
+            .or(home)?
+            .join(".claude.json"),
+        McpClientKind::Codex => relocated("CODEX_HOME")
+            .or_else(|| Some(home?.join(".codex")))?
+            .join("config.toml"),
+    })
 }
 
-fn codex_registered_command(config: &str) -> Option<String> {
+fn claude_registration(json: &str) -> Option<Registration> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let entry = value.get("mcpServers")?.get(ARCHDUCTOR_MCP_SERVER_NAME)?;
+    serde_json::from_value(entry.clone()).ok()
+}
+
+fn codex_registration(config: &str) -> Option<Registration> {
     // `str::parse::<toml::Value>()` parses a bare value in this crate version;
     // a whole document has to go through `from_str`.
     let value = toml::from_str::<toml::Value>(config).ok()?;
@@ -477,9 +596,17 @@ fn codex_registered_command(config: &str) -> Option<String> {
         .get("mcp_servers")
         .or_else(|| value.get("mcpServers"))?
         .get(ARCHDUCTOR_MCP_SERVER_NAME)?
-        .get("command")?
-        .as_str()
-        .map(str::to_owned)
+        .clone()
+        .try_into()
+        .ok()
+}
+
+/// An absolute command that is known not to exist. A bare one is resolved
+/// through the client's `PATH`, and a path that cannot be checked is given the
+/// benefit of the doubt.
+fn command_is_missing(command: &str) -> bool {
+    let path = Path::new(command);
+    path.is_absolute() && matches!(path.try_exists(), Ok(false))
 }
 
 /// A registration only counts when it launches the `archductor` CLI. An entry
@@ -555,13 +682,13 @@ mod tests {
         let claude =
             r#"{"mcpServers":{"archductor":{"command":"/bin/archductor","args":["mcp"]}}}"#;
         assert_eq!(
-            claude_registered_command(claude).as_deref(),
-            Some("/bin/archductor")
+            claude_registration(claude).unwrap().command,
+            "/bin/archductor"
         );
         let codex = "[mcp_servers.archductor]\ncommand = \"/bin/archductor\"\n";
         assert_eq!(
-            codex_registered_command(codex).as_deref(),
-            Some("/bin/archductor")
+            codex_registration(codex).unwrap().command,
+            "/bin/archductor"
         );
     }
 
@@ -574,6 +701,171 @@ mod tests {
             "/Applications/x.app/Contents/Resources/bin/archcar"
         ));
         assert!(command_is_archductor_cli("archductor.exe"));
+    }
+
+    /// A throwaway home, so no test reads or writes the real client configs.
+    fn temp_home(env: &mut EnvGuard) -> tempfile::TempDir {
+        let home = tempfile::tempdir().unwrap();
+        env.set("HOME", home.path());
+        env.set("USERPROFILE", home.path());
+        env.remove("CLAUDE_CONFIG_DIR");
+        env.remove("CODEX_HOME");
+        std::fs::create_dir_all(home.path().join(".codex")).unwrap();
+        home
+    }
+
+    fn write_claude_entry(home: &Path, entry: serde_json::Value) {
+        let config = serde_json::json!({ "mcpServers": { "archductor": entry } });
+        std::fs::write(home.join(".claude.json"), config.to_string()).unwrap();
+    }
+
+    fn write_codex_entry(home: &Path, body: &str) {
+        let config = format!("[mcp_servers.archductor]\n{body}\n");
+        std::fs::write(home.join(".codex/config.toml"), config).unwrap();
+    }
+
+    #[test]
+    fn a_registration_whose_binary_is_gone_does_not_count_as_registered() {
+        let mut env = EnvGuard::lock();
+        let home = temp_home(&mut env);
+        let cli = home.path().join(archductor_file_name());
+        let register = |command: &str| {
+            write_claude_entry(home.path(), serde_json::json!({ "command": command }));
+            write_codex_entry(home.path(), &format!("command = {command:?}"));
+            archductor_mcp_registered()
+        };
+        let all = |registered| {
+            McpClientKind::ALL
+                .map(|client| (client, registered))
+                .to_vec()
+        };
+
+        assert_eq!(register(cli.to_str().unwrap()), all(false));
+        std::fs::write(&cli, b"").unwrap();
+        assert_eq!(register(cli.to_str().unwrap()), all(true));
+        // Resolved through the client's PATH, which is not ours to judge.
+        assert_eq!(register("archductor"), all(true));
+    }
+
+    /// Fake `claude` and `codex` on an otherwise empty PATH. Each logs its
+    /// arguments, and refuses to add a command containing `refused`.
+    #[cfg(unix)]
+    fn fake_clients(env: &mut EnvGuard, home: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = home.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let log = home.join("calls.log");
+        for client in ["claude", "codex"] {
+            let script = format!(
+                "#!/bin/sh\necho \"{client} $*\" >> '{}'\n\
+                 case \"$*\" in *\" add \"*refused*) echo no >&2; exit 1;; esac\n",
+                log.display()
+            );
+            let path = bin.join(client);
+            std::fs::write(&path, script).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        env.set("PATH", &bin);
+        log
+    }
+
+    #[cfg(unix)]
+    fn calls(log: &Path) -> Vec<String> {
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repair_points_a_stale_registration_at_the_current_cli_and_keeps_its_profile() {
+        let mut env = EnvGuard::lock();
+        let home = temp_home(&mut env);
+        let log = fake_clients(&mut env, home.path());
+        write_claude_entry(
+            home.path(),
+            serde_json::json!({
+                "command": "/gone/archductor",
+                "args": ["mcp", "serve", "--profile", "session"],
+                "env": { "A": "1" },
+            }),
+        );
+        write_codex_entry(
+            home.path(),
+            "command = \"/gone/archductor\"\nargs = [\"mcp\", \"serve\", \"--profile\", \"full\"]",
+        );
+
+        let outcomes = repair_archductor_mcp(Path::new("/new/archductor"));
+
+        assert!(outcomes.iter().all(|outcome| outcome.ok), "{outcomes:?}");
+        assert_eq!(
+            calls(&log),
+            [
+                "claude mcp remove --scope user archductor",
+                "claude mcp add --scope user archductor --env A=1 -- /new/archductor mcp serve --profile session",
+                "codex mcp remove archductor",
+                "codex mcp add archductor -- /new/archductor mcp serve --profile full",
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repair_leaves_absent_working_disabled_and_foreign_registrations_alone() {
+        let mut env = EnvGuard::lock();
+        let home = temp_home(&mut env);
+        let log = fake_clients(&mut env, home.path());
+        let new = Path::new("/new/archductor");
+
+        assert!(repair_archductor_mcp(new).is_empty());
+
+        let working = home.path().join("archductor");
+        std::fs::write(&working, b"").unwrap();
+        write_claude_entry(
+            home.path(),
+            serde_json::json!({ "command": working, "args": ["mcp", "serve"] }),
+        );
+        write_codex_entry(
+            home.path(),
+            "command = \"archductor\"\nargs = [\"mcp\", \"serve\"]",
+        );
+        assert!(repair_archductor_mcp(new).is_empty());
+
+        // Something else under our name, and a server the user switched off.
+        write_claude_entry(
+            home.path(),
+            serde_json::json!({ "command": "/gone/wrapper", "args": ["go"] }),
+        );
+        write_codex_entry(
+            home.path(),
+            "command = \"/gone/archductor\"\nargs = [\"mcp\", \"serve\"]\nenabled = false",
+        );
+        assert!(repair_archductor_mcp(new).is_empty());
+        assert_eq!(calls(&log), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_repair_puts_the_old_registration_back() {
+        let mut env = EnvGuard::lock();
+        let home = temp_home(&mut env);
+        let log = fake_clients(&mut env, home.path());
+        write_codex_entry(
+            home.path(),
+            "command = \"/gone/archductor\"\nargs = [\"mcp\", \"serve\"]",
+        );
+
+        let outcomes = repair_archductor_mcp(Path::new("/refused/archductor"));
+
+        assert_eq!(outcomes.len(), 1);
+        assert!(!outcomes[0].ok, "{outcomes:?}");
+        // Still there, so the next daemon start can try again.
+        assert_eq!(
+            calls(&log).last().unwrap(),
+            "codex mcp add archductor -- /gone/archductor mcp serve"
+        );
     }
 
     #[test]
