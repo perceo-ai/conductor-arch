@@ -98,14 +98,18 @@ public actor DaemonSession {
     /// `daemon_self_id` a fresh APNs push carries.
     public private(set) var remoteDaemonSelfID: String?
 
+    /// Where answers asked for with `keep:` are kept; see `DaemonCache`.
+    private let cache: DaemonCache?
+
     public init(
         address: DaemonAddress, token: String, requestTimeout: Duration = .seconds(20),
-        backoff: Backoff = Backoff()
+        backoff: Backoff = Backoff(), cache: DaemonCache? = nil
     ) {
         self.address = address
         self.token = token
         self.requestTimeout = requestTimeout
         self.backoff = backoff
+        self.cache = cache
     }
 
     deinit {
@@ -308,8 +312,24 @@ public actor DaemonSession {
         }
     }
 
-    /// Sends one request on its own connection and returns its response.
-    public func request<Body: ArchcarRequestBody>(_ body: Body) async throws -> ArchcarResponse {
+    /// Carries on retrying after a first `connect` that failed, for a screen
+    /// that is showing what was kept from last time meanwhile.
+    public func retryInBackground() {
+        guard wantsConnection, connectionState != .connected else { return }
+        startReconnecting(immediately: false)
+    }
+
+    /// The last answer kept under `key`, if there is one this app can read.
+    public func cached(_ key: CacheKey) -> ArchcarResponse? {
+        guard let line = cache?.data(for: key) else { return nil }
+        return try? JSONDecoder().decode(ResponseEnvelope.self, from: line).payload
+    }
+
+    /// Sends one request on its own connection and returns its response. An
+    /// answer that is not an error is kept under `keep` for next time.
+    public func request<Body: ArchcarRequestBody>(
+        _ body: Body, keep: CacheKey? = nil
+    ) async throws -> ArchcarResponse {
         let connection = ArchcarConnection(address: address, token: token)
         defer { Task { await connection.close() } }
         try await connection.open()
@@ -334,6 +354,7 @@ public actor DaemonSession {
         case .error(let message):
             throw DaemonSessionError.daemon(message)
         case let payload:
+            if let keep { cache?.store(line, for: keep) }
             return payload
         }
     }

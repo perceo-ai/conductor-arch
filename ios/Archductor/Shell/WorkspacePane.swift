@@ -12,27 +12,20 @@ struct WorkspacePane: View {
     @Environment(\.palette) private var palette
     @Environment(\.verticalSizeClass) private var verticalSize
     let workspace: WorkspaceSummary
-    /// The chat to show first; the newest one otherwise.
-    var opening: Int64?
+    /// Where the pane was left and what was being typed in it, and the stores
+    /// behind it. Both outlive this view, which is gone whenever another page
+    /// is on show.
+    @Bindable var pane: WorkspacePaneState
+    let stores: PaneStores
 
-    @State private var sideShown = false
-    @State private var panel: SidePanel = .changes
-    @State private var store: ChatStore?
-    @State private var review: ReviewStore?
-    @State private var files: FilesStore?
-    @State private var terminal: TerminalStore?
-    @State private var summary: SummaryStore?
-    @State private var scripts: ScriptsStore?
     @State private var creating = false
     /// Where a confirmed transfer is going, and whether to stop live agents.
     @State private var transferTarget: SavedDaemon?
 
-    /// Drafts and a transfer under way, which outlive this view: it is
-    /// rebuilt whenever another of the workspace's chats is opened, or the
-    /// workspace is left and opened again.
-    private var paneState: WorkspacePaneState {
-        model.paneStates.state(daemon: model.activeDaemon?.id ?? "", workspace: workspace.id)
-    }
+    private var store: ChatStore { stores.chat }
+    private var review: ReviewStore { stores.review }
+    private var sideShown: Bool { pane.sideShown }
+    private var panel: SidePanel { pane.panel.flatMap(SidePanel.init) ?? .changes }
 
     /// In the desktop's order: Summary, Files, Changes, Checks, then the
     /// phone's Todos, then the desktop dock's Setup, Run and Terminal.
@@ -79,33 +72,33 @@ struct WorkspacePane: View {
         .alert(
             "An agent is still running",
             isPresented: Binding(
-                get: { paneState.liveSessionTarget != nil },
-                set: { if !$0 { paneState.liveSessionTarget = nil } }),
-            presenting: paneState.liveSessionTarget
+                get: { pane.liveSessionTarget != nil },
+                set: { if !$0 { pane.liveSessionTarget = nil } }),
+            presenting: pane.liveSessionTarget
         ) { daemon in
             Button("Stop it and transfer", role: .destructive) { startTransfer(to: daemon, force: true) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text(paneState.transferError ?? "")
+            Text(pane.transferError ?? "")
         }
         .alert(
             "Transfer stopped",
             isPresented: Binding(
-                get: { paneState.transferError != nil && paneState.liveSessionTarget == nil },
-                set: { if !$0 { paneState.transferError = nil } })
+                get: { pane.transferError != nil && pane.liveSessionTarget == nil },
+                set: { if !$0 { pane.transferError = nil } })
         ) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(paneState.transferError ?? "")
+            Text(pane.transferError ?? "")
         }
         // While it moves, nothing here may touch the source: a turn sent now
         // would restart its agent after the transcript and branch were taken,
         // and the final archive would strand that work. The lock is the
         // workspace's, not this view's, so opening the workspace again while
         // it moves finds it still locked.
-        .disabled(paneState.isTransferring)
+        .disabled(pane.isTransferring)
         .overlay {
-            if let transferring = paneState.transferringTo {
+            if let transferring = pane.transferringTo {
                 ZStack {
                     Color.black.opacity(0.25).ignoresSafeArea()
                     ProgressView("Moving to \(transferring.label)…")
@@ -115,46 +108,41 @@ struct WorkspacePane: View {
                 .contentShape(Rectangle())
             }
         }
-        .task {
-            guard store == nil, let session = model.session else { return }
-            let store = ChatStore(session: session, workspace: workspace.name)
-            self.store = store
-            let review = ReviewStore(session: session, workspace: workspace.name)
-            self.review = review
-            files = FilesStore(session: session, workspace: workspace.name)
-            // The shell is only spawned when the Terminal panel is opened; a
-            // workspace should not gain a process because someone looked at it.
-            terminal = TerminalStore(session: session, workspace: workspace.name)
-            summary = SummaryStore(session: session, workspace: workspace.name)
-            scripts = ScriptsStore(
-                session: session, workspace: workspace.name, repository: workspace.repositoryName)
-            await store.loadThreads(opening: opening)
+        // What was there is already on screen; this brings it up to date.
+        .task(id: ObjectIdentifier(stores)) {
+            stores.rename(to: workspace.name)
+            async let chat: Void = loadChat()
+            await review.prime()
             await review.refreshAll()
+            await chat
         }
-        // Renamed by the daemon, often after a chat's first message: the
-        // stores carry on under the new name, and nothing on screen is lost.
-        .onChange(of: workspace.name) { _, name in
-            store?.rename(to: name)
-            review?.rename(to: name)
-            files?.rename(to: name)
-            terminal?.rename(to: name)
-            summary?.rename(to: name)
-            scripts?.rename(to: name)
-        }
-        // Keyed on the store, which the task above makes: started alongside
-        // it, this one would find nothing to watch and never run again.
-        .task(id: review.map(ObjectIdentifier.init)) {
+        .onChange(of: shell.requestedChat) { _, _ in Task { await openRequestedChat() } }
+        // Renamed by the daemon, often after a chat's first message.
+        .onChange(of: workspace.name) { _, name in stores.rename(to: name) }
+        .task(id: ObjectIdentifier(stores)) {
             // Keeps the review panels live while the workspace is open, so a
             // turn that writes files updates the changes list without a pull.
-            guard let review else { return }
             await review.observe()
         }
+    }
+
+    private func loadChat() async {
+        if await openRequestedChat() { return }
+        await store.resume(last: pane.lastChat)
+    }
+
+    @discardableResult
+    private func openRequestedChat() async -> Bool {
+        guard let thread = shell.takeRequestedChat(workspaceID: workspace.id) else { return false }
+        pane.sideShown = false
+        await store.open(threadID: thread)
+        return true
     }
 
     private func startTransfer(to daemon: SavedDaemon, force: Bool) {
         // Held by the workspace's state rather than this view, which may be
         // gone before the transfer ends.
-        let state = paneState
+        let state = pane
         guard state.beginTransfer(to: daemon) else { return }
         let name = workspace.name
         let workspaceID = workspace.id
@@ -211,14 +199,14 @@ struct WorkspacePane: View {
                         .frame(width: ShellMetrics.sectionHeader, height: ShellMetrics.paneBar)
                         .contentShape(Rectangle())
                 }
-                .disabled(paneState.isTransferring)
+                .disabled(pane.isTransferring)
                 .accessibilityLabel("Transfer workspace")
             }
             SidebarIconButton(
                 icon: .sidePanel,
                 label: sideShown ? "Collapse side panel" : "Expand side panel"
             ) {
-                sideShown.toggle()
+                pane.sideShown.toggle()
             }
             .accessibilityAddTraits(sideShown ? .isSelected : [])
         }
@@ -228,67 +216,74 @@ struct WorkspacePane: View {
 
     // MARK: Chat
 
-    @ViewBuilder
     private var chatSide: some View {
-        if let store {
-            NavigationStack {
-                VStack(spacing: 0) {
-                    if !barsHidden {
-                        ChatTabStrip(store: store, creating: $creating)
-                        BarRule()
-                    }
-                    if !store.threads.isEmpty {
-                        ChatView(store: store, drafts: paneState.drafts)
-                    } else if case .failed(let reason) = store.threadList {
-                        // Not "No chats yet": there may be chats, unread.
-                        EmptyStateView(
-                            title: "Chats did not load", systemImage: "exclamationmark.bubble",
-                            detail: reason,
-                            action: (label: "Try again", run: {
-                                Task { await store.loadThreads(opening: opening) }
-                            }))
-                    } else if store.threadList == .loading {
-                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        EmptyStateView(
-                            title: "No chats yet", systemImage: AppIcon.chats.rawValue,
-                            detail: "Start one to give an agent something to do.",
-                            action: (label: "New chat", run: { creating = true }))
-                    }
+        NavigationStack {
+            VStack(spacing: 0) {
+                if !barsHidden {
+                    ChatTabStrip(store: store, creating: $creating)
+                    BarRule()
                 }
-                // The pane bar and the tabs are the chrome here.
-                .toolbar(.hidden, for: .navigationBar)
+                if !store.threads.isEmpty {
+                    ChatView(store: store, pane: pane)
+                } else if case .failed(let reason) = store.threadList {
+                    // Not "No chats yet": there may be chats, unread.
+                    EmptyStateView(
+                        title: "Chats did not load", systemImage: "exclamationmark.bubble",
+                        detail: reason,
+                        action: (label: "Try again", run: {
+                            Task { await store.loadThreads(last: pane.lastChat) }
+                        }))
+                } else if store.threadList == .loading {
+                    PatientSpinner()
+                } else {
+                    EmptyStateView(
+                        title: "No chats yet", systemImage: AppIcon.chats.rawValue,
+                        detail: "Start one to give an agent something to do.",
+                        action: (label: "New chat", run: { creating = true }))
+                }
             }
-            .sheet(isPresented: $creating) { NewChatSheet(store: store) }
-        } else {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The pane bar and the tabs are the chrome here.
+            .toolbar(.hidden, for: .navigationBar)
         }
+        .sheet(isPresented: $creating) { NewChatSheet(store: store) }
     }
 
     // MARK: Side panel
 
     private var panelSide: some View {
-        NavigationStack {
+        NavigationStack(path: $pane.path) {
             VStack(spacing: 0) {
                 PullRequestStrip(
                     workspace: workspace, chat: store,
-                    asked: { sideShown = false },
+                    asked: { pane.sideShown = false },
                     needsChat: {
-                        sideShown = false
+                        pane.sideShown = false
                         creating = true
                     })
                 BarRule()
-                PanelTabStrip(items: SidePanel.allCases, title: \.rawValue, selection: $panel)
+                PanelTabStrip(
+                    items: SidePanel.allCases, title: \.rawValue,
+                    selection: Binding(get: { panel }, set: { pane.panel = $0.rawValue }))
                 BarRule()
 
                 SidePanelContent(
-                    panel: panel, workspace: workspace, shown: sideShown, chat: store, review: review,
-                    files: files, terminal: terminal, summary: summary, scripts: scripts,
-                    asked: { sideShown = false })
+                    panel: panel, workspace: workspace, shown: sideShown, stores: stores, pane: pane,
+                    asked: { pane.sideShown = false })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(palette.bg)
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: PanelRoute.self) { route in
+                switch route {
+                case .diff(let path):
+                    DiffView(store: review, path: path, scroll: pane.scroll)
+                case .directory(let prefix):
+                    FilesPanel(store: stores.files, scroll: pane.scroll, prefix: prefix)
+                        .navigationTitle(prefix.split(separator: "/").last.map(String.init) ?? prefix)
+                case .file(let path):
+                    FileEditorView(store: stores.files, pane: pane, path: path)
+                }
+            }
         }
     }
 }
@@ -300,54 +295,33 @@ private struct SidePanelContent: View {
     let workspace: WorkspaceSummary
     /// Whether the side panel is what the pane is showing.
     let shown: Bool
-    let chat: ChatStore?
-    let review: ReviewStore?
-    let files: FilesStore?
-    let terminal: TerminalStore?
-    let summary: SummaryStore?
-    let scripts: ScriptsStore?
+    let stores: PaneStores
+    let pane: WorkspacePaneState
     let asked: () -> Void
 
     var body: some View {
         switch panel {
         case .summary:
-            if let summary {
-                SummaryPanel(store: summary, threadID: chat?.selectedThread?.id)
-            } else {
-                ProgressView()
-            }
+            SummaryPanel(store: stores.summary, pane: pane, threadID: stores.chat.selectedThread?.id)
         case .setup, .run:
-            if let scripts {
-                ScriptPanel(
-                    store: scripts, kind: panel == .setup ? .setup : .run,
-                    running: workspace.runRunning, chat: chat, asked: asked)
-                // One view per script, so each keeps its own polling.
-                .id(panel)
-            } else {
-                ProgressView()
-            }
+            ScriptPanel(
+                store: stores.scripts, kind: panel == .setup ? .setup : .run,
+                running: workspace.runRunning, chat: stores.chat, asked: asked)
+            // One view per script, so each keeps its own polling.
+            .id(panel)
         case .changes:
-            if let review { ChangesPanel(store: review) } else { ProgressView() }
+            ChangesPanel(store: stores.review, scroll: pane.scroll)
         case .checks:
-            if let review { ChecksPanel(store: review) } else { ProgressView() }
+            ChecksPanel(store: stores.review, scroll: pane.scroll)
         case .todos:
-            if let review { TodosPanel(store: review) } else { ProgressView() }
+            TodosPanel(store: stores.review, pane: pane)
         case .files:
-            if let files { FilesPanel(store: files) } else { ProgressView() }
+            FilesPanel(store: stores.files, scroll: pane.scroll)
         case .terminal:
             // Only built once it is the panel on show: a workspace should
             // not gain a shell because someone looked at it.
-            if let terminal, shown { TerminalPanel(store: terminal) } else { ProgressView() }
+            if shown { TerminalPanel(store: stores.terminal, pane: pane) }
         }
-    }
-}
-
-private extension View {
-    /// Keeps a view alive but out of sight, out of reach and unspoken.
-    func shown(_ shown: Bool) -> some View {
-        opacity(shown ? 1 : 0)
-            .allowsHitTesting(shown)
-            .accessibilityHidden(!shown)
     }
 }
 

@@ -7,10 +7,15 @@ import SwiftUI
 struct SummaryPanel: View {
     @Environment(\.palette) private var palette
     let store: SummaryStore
+    let pane: WorkspacePaneState
     /// The chat on show, which "Current chat" is about.
     let threadID: Int64?
-    @State private var editing = false
-    @State private var draft = ""
+
+    /// The text being edited, which outlives this panel; nil when it is not.
+    private var draft: Binding<String> {
+        Binding(get: { pane.summaryDraft ?? "" }, set: { pane.summaryDraft = $0 })
+    }
+    private var editing: Bool { pane.summaryDraft != nil }
 
     var body: some View {
         ScrollView {
@@ -21,10 +26,14 @@ struct SummaryPanel: View {
                 SummaryOverlaps(overlaps: store.overlaps)
             }
             .padding(Metrics.pageInset)
+            .keepsScroll("summary", in: pane.scroll)
         }
         .background(palette.bg)
         .refreshable { await store.refresh(threadID: threadID) }
-        .task(id: threadID) { await store.refresh(threadID: threadID) }
+        .task(id: threadID) {
+            await store.prime()
+            await store.refresh(threadID: threadID)
+        }
         .task { await store.observe() }
     }
 
@@ -47,8 +56,7 @@ struct SummaryPanel: View {
                 Button("Refresh summary") { Task { await store.refreshSummary() } }
                     .disabled(store.busy != nil || editing)
                 Button(editing ? "Stop editing" : "Edit summary") {
-                    if !editing { draft = store.summary?.bodyMarkdown ?? "" }
-                    editing.toggle()
+                    pane.summaryDraft = editing ? nil : store.summary?.bodyMarkdown ?? ""
                 }
                 .disabled(store.busy != nil)
             }
@@ -76,7 +84,7 @@ struct SummaryPanel: View {
         VStack(alignment: .leading, spacing: ShellMetrics.gap) {
             TextField(
                 "What is going on here, for whoever works on this next: the goal, where it stands, decisions made, what is next, open questions.",
-                text: $draft, axis: .vertical
+                text: draft, axis: .vertical
             )
             .lineLimit(4...14)
             .font(Typeface.body)
@@ -87,14 +95,14 @@ struct SummaryPanel: View {
             .accessibilityIdentifier("summary-editor")
             HStack(spacing: ShellMetrics.gap) {
                 Button("Save") {
-                    Task { if await store.save(draft) { editing = false } }
+                    Task { if await store.save(draft.wrappedValue) { pane.summaryDraft = nil } }
                 }
                 .buttonStyle(AccentButtonStyle())
                 Button("Draft for me") {
-                    Task { if let text = await store.draft() { draft = text } }
+                    Task { if let text = await store.draft() { pane.summaryDraft = text } }
                 }
                 .buttonStyle(QuietButtonStyle())
-                Button("Cancel") { editing = false }
+                Button("Cancel") { pane.summaryDraft = nil }
                     .buttonStyle(QuietButtonStyle())
             }
             .disabled(store.busy != nil)

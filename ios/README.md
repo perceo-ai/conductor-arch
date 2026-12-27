@@ -26,6 +26,22 @@ the token, answers it, and closes. `Subscribe` is the exception — that
 connection stays open and carries the event stream. `DaemonSession` is built
 around that split, and the live-daemon test suite is what keeps it honest.
 
+## What is kept
+
+A SwiftUI view's `@State` goes with the view, so nothing worth coming back to
+lives there. Each workspace's stores, open section, scroll positions, drafts
+and unsaved edits are in its `WorkspacePaneState`; the shell's own place is in
+`ShellState`. A view that comes back draws what is there and refreshes behind
+it.
+
+`DaemonCache` keeps the last answers and those places across launches, in one
+directory per paired machine under Application Support. The files use complete
+file protection, so they are unreadable while the phone is locked, and stay out
+of backups. Each directory is capped at 24 MB, least recently used first out,
+and is deleted when its machine is forgotten or its address starts answering as
+another daemon. Tokens stay in the Keychain. Terminal output, commands being
+typed and the settings file are never written.
+
 ## Tests
 
 ```sh
@@ -83,6 +99,11 @@ xcodebuild -project Archductor.xcodeproj -scheme Archductor \
 terminal and Settings sit against the screen's edges, their bars and the
 keyboard, upright and on both sides. Its workspace needs a changed `main.rs`
 whose diff is a few lines long.
+
+`StatePersistenceUITests` takes them too, plus
+`TEST_RUNNER_ARCHDUCTOR_UITEST_OTHER_WORKSPACE`. It leaves screens, turns the
+phone, and ends and reopens the app, and checks that each comes back where it
+was. Its workspace needs a long chat and enough changed files to scroll.
 
 The transcript test needs a seeded conversation. Rather than run a real agent,
 insert `provider_events` rows straight into the daemon's database — the

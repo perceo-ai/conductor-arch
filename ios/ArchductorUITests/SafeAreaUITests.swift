@@ -26,6 +26,9 @@ final class SafeAreaUITests: XCTestCase {
         XCUIDevice.shared.orientation = orientation
         app = XCUIApplication()
         app.launch()
+        // Upright, the app reopens where it was left, over the sidebar.
+        let sidebar = app.buttons["Show sidebar"]
+        if sidebar.waitForExistence(timeout: 5) { sidebar.tap() }
         if !app.workspaceRow(workspace).waitForExistence(timeout: 8) {
             app.startAddingMachine()
             app.enter(address, into: app.textFields["Address (host or host:port)"])

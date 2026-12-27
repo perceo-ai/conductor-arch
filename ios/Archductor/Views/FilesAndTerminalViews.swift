@@ -5,6 +5,7 @@ import SwiftUI
 struct FilesPanel: View {
     @Environment(\.palette) private var palette
     let store: FilesStore
+    let scroll: ScrollMemory
     var prefix: String = ""
 
     private var entries: (directories: [String], files: [String]) {
@@ -16,10 +17,7 @@ struct FilesPanel: View {
             let entries = entries
             LazyVStack(spacing: 0) {
                 ForEach(entries.directories, id: \.self) { directory in
-                    NavigationLink {
-                        FilesPanel(store: store, prefix: joined(directory))
-                            .navigationTitle(directory)
-                    } label: {
+                    NavigationLink(value: PanelRoute.directory(prefix: joined(directory))) {
                         entryRow(directory, systemImage: "folder", isDirectory: true)
                     }
                     .buttonStyle(RowButtonStyle())
@@ -28,9 +26,7 @@ struct FilesPanel: View {
                     }
                 }
                 ForEach(entries.files, id: \.self) { file in
-                    NavigationLink {
-                        FileEditorView(store: store, path: joined(file))
-                    } label: {
+                    NavigationLink(value: PanelRoute.file(path: joined(file))) {
                         entryRow(file, systemImage: "doc.text", isDirectory: false)
                     }
                     .buttonStyle(RowButtonStyle())
@@ -40,20 +36,24 @@ struct FilesPanel: View {
             .rowGroup()
             .padding(.horizontal, Metrics.pageInset)
             .padding(.vertical, 10)
+            .keepsScroll("files-\(prefix)", in: scroll)
         }
         .archductorScreen()
         .refreshable { await store.refresh() }
         .overlay {
-            if store.isLoading && store.paths.isEmpty {
-                ProgressView().tint(palette.textMuted)
+            if !store.isLoaded, store.lastError == nil {
+                PatientSpinner()
             } else if entries.directories.isEmpty && entries.files.isEmpty {
                 EmptyStateView(
-                    title: "No files", systemImage: "folder",
-                    detail: "This directory is empty.")
+                    title: store.isLoaded ? "No files" : "Could not list the files", systemImage: "folder",
+                    detail: store.isLoaded
+                        ? "This directory is empty." : store.lastError ?? "The daemon did not answer.")
             }
         }
         .task {
-            if store.paths.isEmpty { await store.refresh() }
+            await store.prime()
+            // Once per visit to the panel, not at every level of the tree.
+            if prefix.isEmpty || !store.isLoaded { await store.refresh() }
         }
     }
 
@@ -93,28 +93,41 @@ struct FilesPanel: View {
 struct FileEditorView: View {
     @Environment(\.palette) private var palette
     let store: FilesStore
+    let pane: WorkspacePaneState
     let path: String
 
-    @State private var text = ""
-    @State private var original = ""
-    @State private var loading = true
+    @State private var failed = false
     @State private var saving = false
     @State private var saveError: String?
 
-    private var isDirty: Bool { text != original }
+    /// An edit not saved yet, which outlives this screen.
+    private var edit: String? { pane.edit(of: path) }
+
+    private var text: Binding<String> {
+        Binding(
+            get: { edit ?? store.content(of: path) ?? "" },
+            set: { pane.setEdit($0 == store.content(of: path) ? nil : $0, of: path) })
+    }
 
     var body: some View {
         Group {
-            if loading {
-                ProgressView().tint(palette.textMuted)
+            if edit == nil, store.content(of: path) == nil {
+                if failed {
+                    EmptyStateView(
+                        title: "Could not open the file", systemImage: "doc",
+                        detail: store.lastError ?? "The daemon did not answer.", fill: \.codeSurface)
+                } else {
+                    PatientSpinner()
+                }
             } else {
-                TextEditor(text: $text)
+                TextEditor(text: text)
                     .font(Typeface.code)
                     .foregroundStyle(palette.codeText)
                     .scrollContentBackground(.hidden)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
                     .accessibilityIdentifier("file-editor")
+                    .keepsScroll("file-\(path)", in: pane.scroll)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -125,10 +138,12 @@ struct FileEditorView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Save") {
+                    guard let saved = edit else { return }
                     saving = true
                     Task {
-                        if await store.write(path, content: text) {
-                            original = text
+                        if await store.write(path, content: saved) {
+                            // Unless more was typed meanwhile.
+                            if edit == saved { pane.setEdit(nil, of: path) }
                         } else {
                             saveError = store.lastError ?? "The daemon rejected the write."
                         }
@@ -137,7 +152,7 @@ struct FileEditorView: View {
                 }
                 // Saving an unchanged file would still rewrite it on disk and
                 // show up as a change in the review panel.
-                .disabled(!isDirty || saving)
+                .disabled(edit == nil || saving)
             }
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -153,9 +168,7 @@ struct FileEditorView: View {
             Text(saveError ?? "")
         }
         .task {
-            text = await store.read(path) ?? ""
-            original = text
-            loading = false
+            failed = await store.read(path) == nil && !Task.isCancelled
         }
     }
 }
@@ -167,8 +180,9 @@ struct FileEditorView: View {
 /// command, which is what a phone is for.
 struct TerminalPanel: View {
     @Environment(\.palette) private var palette
+    @Environment(\.settling) private var settling
     let store: TerminalStore
-    @State private var command = ""
+    @Bindable var pane: WorkspacePaneState
 
     private var lines: [String] {
         let screen = store.displayScreen
@@ -179,7 +193,7 @@ struct TerminalPanel: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if store.isStale {
+            if store.isStale, !settling {
                 StaleBanner(isDisconnected: store.isDisconnected, cause: store.lastError)
                     .padding(.horizontal, 8)
                     .padding(.top, 6)
@@ -221,7 +235,7 @@ struct TerminalPanel: View {
                     .buttonStyle(QuietButtonStyle())
                     .accessibilityIdentifier("terminal-ctrl-c")
 
-                TextField("Command", text: $command)
+                TextField("Command", text: $pane.commandDraft)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(Typeface.mono)
@@ -236,7 +250,7 @@ struct TerminalPanel: View {
                     .buttonStyle(AccentButtonStyle())
                     // The side panel has a tab of the same name.
                     .accessibilityIdentifier("terminal-run")
-                    .disabled(command.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(pane.commandDraft.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(.horizontal, Metrics.pageInset)
             .padding(.vertical, 8)
@@ -251,8 +265,8 @@ struct TerminalPanel: View {
     }
 
     private func run() {
-        let text = command
-        command = ""
+        let text = pane.commandDraft
+        pane.commandDraft = ""
         Task { await store.send(text) }
     }
 }

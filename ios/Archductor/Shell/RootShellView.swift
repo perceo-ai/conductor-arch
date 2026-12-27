@@ -9,9 +9,9 @@ struct RootShellView: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @AppStorage(AppearancePreference.storageKey) private var appearance = AppearancePreference.dark
 
-    @State private var shell = ShellState()
     @State private var showMissingChat = false
 
+    private var shell: ShellState { model.shell }
     private var scheme: ColorScheme { appearance.colorScheme ?? systemScheme }
     private var palette: Palette { scheme == .light ? Theme.light : Theme.dark }
 
@@ -44,66 +44,75 @@ struct RootShellView: View {
                 shell.sidebarShown = true
             }
             shell.filter = ""
+            shell.restore(model.shellPlace)
         }
+        // Written down as it changes too: a crash gives no notice.
+        .onChange(of: shell.route) { _, _ in model.keepPlaces() }
         .alert("Chat not found", isPresented: $showMissingChat) {
             Button("OK", role: .cancel) {}
         } message: {
             Text("That chat is no longer available. It may have been deleted.")
         }
         .environment(\.palette, palette)
+        .environment(\.settling, model.isSettling)
         .tint(palette.accent)
         .preferredColorScheme(appearance.colorScheme)
     }
 
-    @ViewBuilder
+    /// The sidebar and the pane, side by side or one over the other.
+    ///
+    /// One structure for both, with the pane always there: it holds an open
+    /// diff or a place in a chat, and taking it down to show the sidebar, or
+    /// to turn the phone, would lose them.
     private var content: some View {
-        if shell.layout == .stacked {
-            stackedContent
-        } else {
-            splitContent
-        }
-    }
-
-    private var splitContent: some View {
-        HStack(spacing: 0) {
-            if shell.sidebarShown {
-                SidebarView()
-                    .frame(width: ShellMetrics.sidebarWidth(compact: verticalSizeClass == .compact))
-                    .transition(.move(edge: .leading))
-            } else {
-                VStack {
-                    SidebarToggle()
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, ShellMetrics.gap)
-                .frame(width: ShellMetrics.collapsedRail)
-            }
-            Rectangle()
-                .fill(palette.border)
-                .frame(width: ShellMetrics.border)
-                .ignoresSafeArea()
-            ShellPane()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    @ViewBuilder
-    private var stackedContent: some View {
-        if shell.sidebarShown {
-            SidebarView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
+        let split = shell.layout == .split
+        let sidebarWidth = ShellMetrics.sidebarWidth(compact: verticalSizeClass == .compact)
+        let leading = split ? (shell.sidebarShown ? sidebarWidth : ShellMetrics.collapsedRail) : 0
+        return ZStack(alignment: .topLeading) {
             // Above the pane, not inset over it: a page with its own
             // navigation stack does not count the inset, and drew its
             // heading under the toggle.
             VStack(alignment: .leading, spacing: 0) {
-                SidebarToggle()
-                    .padding(.horizontal, ShellMetrics.gap)
-                    .padding(.vertical, ShellMetrics.tight)
+                if !split {
+                    SidebarToggle()
+                        .padding(.horizontal, ShellMetrics.gap)
+                        .padding(.vertical, ShellMetrics.tight)
+                }
                 ShellPane()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .padding(.leading, split ? leading + ShellMetrics.border : 0)
+            .shown(split || !shell.sidebarShown)
+
+            if split {
+                Rectangle()
+                    .fill(palette.border)
+                    .frame(width: ShellMetrics.border)
+                    .padding(.leading, leading)
+                    // Not past the sides: beside the notch that would move it.
+                    .ignoresSafeArea(edges: .vertical)
+            }
+            if shell.sidebarShown {
+                SidebarView()
+                    .frame(maxWidth: split ? sidebarWidth : .infinity, maxHeight: .infinity)
+            } else if split {
+                SidebarToggle()
+                    .padding(.vertical, ShellMetrics.gap)
+                    .frame(width: ShellMetrics.collapsedRail)
+            }
         }
+        // The pane stays when it is hidden, so a field in it would keep the
+        // keyboard.
+        .onChange(of: shell.sidebarShown) { _, _ in if !split { Keyboard.dismiss() } }
+    }
+}
+
+extension View {
+    /// Keeps a view alive but out of sight, out of reach and unspoken.
+    func shown(_ shown: Bool) -> some View {
+        opacity(shown ? 1 : 0)
+            .allowsHitTesting(shown)
+            .accessibilityHidden(!shown)
     }
 }
 
@@ -117,6 +126,8 @@ private struct ShellPane: View {
         if shell.route == .settings {
             // Reachable with no machine at all: it is where one is added.
             DaemonsView()
+        } else if !model.isLoaded {
+            Color.clear
         } else if model.activeDaemon == nil {
             EmptyStateView(
                 title: "No machine yet",
@@ -135,8 +146,8 @@ private struct ShellPane: View {
                         Task { await model.activate(machine) }
                     }
                 ))
-        } else if let store = model.workspaces {
-            routed(store)
+        } else if let store = model.workspaces, let session = model.session, let machine = model.activeDaemon {
+            routed(store, session: session, machine: machine)
         } else {
             VStack(spacing: ShellMetrics.gap) {
                 ProgressView().tint(palette.textMuted)
@@ -147,7 +158,7 @@ private struct ShellPane: View {
     }
 
     @ViewBuilder
-    private func routed(_ store: WorkspacesStore) -> some View {
+    private func routed(_ store: WorkspacesStore, session: DaemonSession, machine: SavedDaemon) -> some View {
         switch shell.route {
         case .dashboard:
             DashboardPage(store: store)
@@ -157,7 +168,9 @@ private struct ShellPane: View {
             HistoryPage(store: store)
         case .workspace(let id):
             if let workspace = store.workspaces.first(where: { $0.id == id }) {
-                WorkspacePane(workspace: workspace)
+                let pane = model.paneStates.state(daemon: machine.id, workspace: id)
+                WorkspacePane(
+                    workspace: workspace, pane: pane, stores: pane.stores(session: session, workspace: workspace))
                     // Keyed by id alone. A rename (the daemon names a fresh
                     // workspace after its first message) must not rebuild the
                     // pane under someone typing; the pane renames its stores.
@@ -165,15 +178,11 @@ private struct ShellPane: View {
             } else {
                 missingWorkspace
             }
-        case .chat(let workspaceID, let threadID):
-            if let workspace = store.workspaces.first(where: { $0.id == workspaceID }) {
-                WorkspacePane(workspace: workspace, opening: threadID)
-                    .id("\(workspace.id)|\(threadID)")
-            } else {
-                missingWorkspace
-            }
         case .archductor(let id):
-            NavigationStack { ArchductorChatScreen(archductorID: id) }
+            NavigationStack { ArchductorChatScreen(
+                    archductorID: id, session: session,
+                    pane: model.paneStates.state(daemon: machine.id, archductor: id))
+            }
                 .id(id)
         }
     }

@@ -9,9 +9,10 @@ struct AttentionView: View {
     @Environment(AppModel.self) private var model
     @Environment(ShellState.self) private var shell
     @Environment(\.palette) private var palette
-    @State private var queue: AttentionQueue?
-    /// Set when the last fetch failed. A failed fetch is not an empty queue.
-    @State private var loadError: String?
+
+    private var queue: AttentionQueue? { model.attention?.queue }
+    private var loadError: String? { model.attention?.loadError }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -27,45 +28,9 @@ struct AttentionView: View {
             .navigationTitle("Attention")
             .navigationBarTitleDisplayMode(.inline)
         }
-        // Keyed on the session itself: it is set only after the connection is
-        // up, so a task keyed on the daemon id alone can run before it exists
-        // and never run again. A new session also means a new daemon switch,
-        // which resets everything below; a reconnect of the *same* session
-        // (`handleForeground()` reconnects in place rather than replacing
-        // it) is handled by `observeConnections()`, since nothing here would
-        // otherwise notice a drop-and-reconnect.
-        .task(id: model.session.map(ObjectIdentifier.init)) {
-            queue = nil
-            loadError = nil
-            await observeConnections()
-        }
-    }
-
-    /// Reloads once per connection of this session — the very first one and
-    /// every reconnect after it — never per daemon event, which is
-    /// deliberately deferred (see the PR body). `connectedEvents()` only
-    /// returns once the session is connected, so each pass through this loop
-    /// represents exactly one connection; the events themselves are drained
-    /// and discarded, which is what makes a reconnect the only thing that
-    /// triggers another reload.
-    ///
-    /// The first load used to run separately, before this loop started, with
-    /// the loop's own first iteration skipped on the assumption that the
-    /// separate load had already answered for it. That assumption broke if
-    /// the connection dropped *during* that first load: the load failed, but
-    /// the skip still fired, so the reconnect which should have retried it
-    /// was swallowed and the error sat on screen with nothing watching for
-    /// it. Calling `load()` from inside this same loop for every connection,
-    /// including the first, needs no such assumption and so cannot swallow
-    /// that case: a drop mid-load simply means the loop's `connectedEvents()`
-    /// waits, then this reloads once the reconnect completes.
-    private func observeConnections() async {
-        guard let session = model.session else { return }
-        while !Task.isCancelled {
-            guard let subscription = await session.connectedEvents() else { return }
-            await load()
-            for await _ in subscription.events {}
-        }
+        // Keyed on the store, which is new for each daemon switched to; it
+        // follows a reconnect of the same session itself.
+        .task(id: model.attention.map(ObjectIdentifier.init)) { await model.attention?.observeConnections() }
     }
 
     @ViewBuilder
@@ -100,15 +65,16 @@ struct AttentionView: View {
             }
             .padding(.horizontal, Metrics.pageInset)
             .padding(.vertical, 8)
+            .keepsScroll("attention", in: shell.scroll)
         }
-        .refreshable { await load() }
+        .refreshable { await model.attention?.refresh() }
         .overlay {
             if let queue, queue.items.isEmpty, loadError == nil {
                 EmptyStateView(
                     title: "Nothing needs you", systemImage: "checkmark.circle",
                     detail: "Every workspace is quiet.")
             } else if queue == nil, loadError == nil {
-                ProgressView()
+                PatientSpinner()
             }
         }
     }
@@ -180,25 +146,6 @@ struct AttentionView: View {
         case .diffReady: "plusminus.circle"
         case .idle: "circle.dotted"
         case .unknown: "circle"
-        }
-    }
-
-    private func load() async {
-        guard let session = model.session else { return }
-        do {
-            let response = try await session.request(ListAttentionRequest())
-            // A result for a session that is no longer current (daemon switch
-            // while in flight) must not land on the new daemon's screen.
-            guard !Task.isCancelled, model.session === session else { return }
-            guard case .attention(let fetched) = response else {
-                loadError = UserFacingMessage.unexpectedResponse
-                return
-            }
-            queue = fetched
-            loadError = nil
-        } catch {
-            guard !Task.isCancelled, model.session === session else { return }
-            loadError = UserFacingMessage.describing(error)
         }
     }
 }

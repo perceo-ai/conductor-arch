@@ -34,9 +34,24 @@ public final class SummaryStore {
     /// store carries on under the new name, so nothing on screen is lost.
     public func rename(to name: String) { workspace = name }
 
-    public init(session: DaemonSession, workspace: String) {
+    /// The workspace's id, under which its answers are kept for next time.
+    private let workspaceID: Int64?
+
+    public init(session: DaemonSession, workspace: String, workspaceID: Int64? = nil) {
         self.session = session
         self.workspace = workspace
+        self.workspaceID = workspaceID
+    }
+
+    /// Shows what was kept from last time until current answers arrive.
+    public func prime() async {
+        guard !isLoaded, let workspaceID else { return }
+        let summaries = await session.cached(.summaries(workspace: workspaceID))
+        let tasks = await session.cached(.tasks(workspace: workspaceID))
+        guard !isLoaded, case .summaries(_, let all)? = summaries else { return }
+        summary = all.first { $0.scopeType == "workspace" }
+        if case .tasks(_, let kept)? = tasks { self.tasks = kept }
+        isLoaded = true
     }
 
     public var openTasks: [TrackedTask] { tasks.filter(\.isOpen) }
@@ -52,12 +67,13 @@ public final class SummaryStore {
         var failure: String?
         do {
             if case .summaries(_, let all) = try await session.request(
-                ListSummariesRequest(workspace: workspace)) {
+                ListSummariesRequest(workspace: workspace),
+                keep: workspaceID.map { .summaries(workspace: $0) }) {
                 summary = all.first { $0.scopeType == "workspace" }
             }
         } catch { failure = UserFacingMessage.describing(error) }
         if case .tasks(_, let tasks)? = try? await session.request(
-            ListTasksRequest(workspace: workspace)) {
+            ListTasksRequest(workspace: workspace), keep: workspaceID.map { .tasks(workspace: $0) }) {
             self.tasks = tasks
         }
         if case .sessionOverlaps(_, let overlaps)? = try? await session.request(
