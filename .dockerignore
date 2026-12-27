@@ -15,4 +15,13 @@ crates/rune-desktop/target
 # matches only at the context root, and the self-host guide has the reader
 # write packaging/docker/.env.
 **/.env
+**/.env.*
 **/*.tokens.json
+**/*archcar.token*
+**/*archcar.oauth.json*
+**/remote.json
+**/clients.json
+**/*.p8
+**/.claude
+**/.context
+**/settings.local.*
