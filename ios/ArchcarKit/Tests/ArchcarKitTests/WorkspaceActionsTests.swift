@@ -31,7 +31,7 @@ private let responder: @Sendable (String) -> String? = { line in
     switch type {
     case "get_inventory_snapshot":
         return #"{"id":"\#(id)","payload":\#(inventory)}"#
-    case "create_workspace", "create_workspace_from_prompt", "create_workspace_from_issue":
+    case "create_workspace", "create_workspace_from_issue":
         return #"{"id":"\#(id)","payload":{"type":"workspace_created","name":"made-it"}}"#
     case "archive_workspace", "restore_workspace", "rename_workspace":
         return #"{"id":"\#(id)","payload":{"type":"workspace_updated","name":"fix-auth"}}"#
@@ -84,19 +84,6 @@ private func store(_ daemon: MockDaemon) async throws -> (DaemonSession, Workspa
     // branch adjustment shows up immediately.
     #expect(sent.filter { $0 == "get_inventory_snapshot" }.count >= 2)
 
-    await session.disconnect()
-    await daemon.stop()
-}
-
-@MainActor
-@Test func createsAWorkspaceFromAPrompt() async throws {
-    let daemon = try await MockDaemon()
-    let (session, workspaces) = try await store(daemon)
-
-    _ = await workspaces.createWorkspace(in: "demo", .prompt("make login work"))
-
-    let sent = await daemon.receivedLines.compactMap(requestType)
-    #expect(sent.contains("create_workspace_from_prompt"))
     await session.disconnect()
     await daemon.stop()
 }
