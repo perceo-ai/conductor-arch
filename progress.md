@@ -23,6 +23,23 @@
   so Rune connections are unaffected (they use the shared token or SSH);
   UI lands with a later step. HTTPS/MCP-over-HTTP, Docker self-hosting,
   and OAuth are the next steps in the design doc.
+## iOS Starts Agents, And The Desktop's New-Workspace Screen (2026-12-26)
+
+- A task typed while creating a workspace on the phone now reaches an agent.
+  Before, the phone only asked for the worktree: no chat was opened and the
+  task was never sent. It now takes the desktop's steps (create, open a chat,
+  start its agent, queue the first message) and lands in that chat. A message
+  that could not be sent is kept as the chat's draft.
+- New chat no longer shows each agent's sign-in command. That text is a
+  constant of the agent registry, not a check, so it read as "not logged in"
+  for agents that were. The sheet also starts the agent on the chosen model,
+  and stays open with the reason when the daemon refuses.
+- New workspace is the desktop's dialog: four source cards with a readiness
+  pill, one agent-and-model picker, and "What will be created". Upright the
+  cards are two by two; on its side, four in a row.
+- Not done: the phone takes an issue or pull request by number. The daemon has
+  no request that lists them. CLI and desktop are unchanged.
+
 ## iOS Portrait Shell (2026-12-26)
 
 - The phone app is no longer landscape-only. iPhone now supports portrait in
@@ -657,14 +674,15 @@ Its MCP server runs the `archductor` profile, which makes it a full manager:
 it can read state, create, rename, archive, restore, and delete workspaces,
 open, rename, archive, and reopen chats, start and stop sessions, and send
 prompts. These tools use the same daemon RPCs as the CLI. The `archductor` CLI
-is also on its PATH as a fallback. The daemon watches the targets and
-queues a "[Archductor watch]" digest into the chat when a target finishes a
-turn, stalls, errors, or asks for input. It sends at most one digest every
-30 seconds per Archductor, and you can pause them. Deleting an Archductor
-closes its chat and drops its target list; the chats it managed are left
-alone. Surfaces: the desktop section above Workspaces (one Filter box filters
-both lists), `archductor archductor …` in the CLI, and the iOS Chats tab.
-Guide: `docs/guides/archductors.md`.
+is also on its PATH as a fallback. The daemon watches the targets and sends a
+"[Archductor watch]" digest into the chat when a target finishes a turn,
+stalls, errors, or asks for input. The digest steers a running Claude or Codex
+turn, and goes to the head of the queue for other agents. It sends at most one
+digest every 30 seconds per Archductor, and you can pause them. Deleting an
+Archductor closes its chat and drops its target list; the chats it managed are
+left alone. Surfaces: the desktop section above Workspaces (one Filter box
+filters both lists), `archductor archductor …` in the CLI, and the iOS Chats
+tab. Guide: `docs/guides/archductors.md`.
 
 Known gaps:
 - On iOS, chat chips show no state, and a row's "Needs you" for a single

@@ -22,11 +22,6 @@ private func decodeResponse(_ json: String) throws -> ArchcarResponse {
     // own default.
     #expect(create["base_ref"] == nil)
 
-    let prompt = try payloadObject(
-        CreateWorkspaceFromPromptRequest(repository: "demo", prompt: "make login work"))
-    #expect(prompt["type"] as? String == "create_workspace_from_prompt")
-    #expect(prompt["prompt"] as? String == "make login work")
-
     let issue = try payloadObject(
         CreateWorkspaceFromIssueRequest(repository: "demo", issueNumber: 42))
     #expect(issue["type"] as? String == "create_workspace_from_issue")
