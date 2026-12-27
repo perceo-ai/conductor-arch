@@ -3939,33 +3939,29 @@ fn dispatch_request_with_auth(
         }
         ArchcarRequest::GetRemoteAccess => remote_access_response(false, state),
         ArchcarRequest::RotateRemoteToken => remote_access_response(true, state),
-        ArchcarRequest::ListAccessTokens => {
-            match remote::load_named_tokens(&AppPaths::from_env()) {
-                Ok(tokens) => ArchcarResponse::AccessTokens {
-                    tokens: tokens.iter().map(remote::NamedToken::summary).collect(),
-                },
-                Err(err) => ArchcarResponse::Error {
-                    message: err.to_string(),
-                },
-            }
-        }
+        ArchcarRequest::ListAccessTokens => match remote::load_named_tokens(&auth.paths) {
+            Ok(tokens) => ArchcarResponse::AccessTokens {
+                tokens: tokens.iter().map(remote::NamedToken::summary).collect(),
+            },
+            Err(err) => ArchcarResponse::Error {
+                message: err.to_string(),
+            },
+        },
         ArchcarRequest::CreateAccessToken {
             name,
             level,
             expires_in_days,
-        } => {
-            match remote::create_named_token(&AppPaths::from_env(), &name, level, expires_in_days) {
-                Ok(token) => ArchcarResponse::AccessTokenCreated {
-                    summary: token.summary(),
-                    token: token.token,
-                },
-                Err(err) => ArchcarResponse::Error {
-                    message: err.to_string(),
-                },
-            }
-        }
+        } => match remote::create_named_token(&auth.paths, &name, level, expires_in_days) {
+            Ok(token) => ArchcarResponse::AccessTokenCreated {
+                summary: token.summary(),
+                token: token.token,
+            },
+            Err(err) => ArchcarResponse::Error {
+                message: err.to_string(),
+            },
+        },
         ArchcarRequest::RevokeAccessToken { name_or_id } => {
-            match remote::revoke_named_token(&AppPaths::from_env(), &name_or_id) {
+            match remote::revoke_named_token(&auth.paths, &name_or_id) {
                 Ok(Some(token)) => {
                     // A revoked credential's phones go silent with it.
                     let db_path = state.lock().unwrap().db_path.clone();
@@ -9970,8 +9966,24 @@ mod tests {
         let store = NotificationDeviceStore::new(db_path);
         assert_eq!(store.list().unwrap().len(), 2);
 
-        remote::revoke_named_token(&paths, "phone").unwrap();
-        store.remove_registered_by(&named.id).unwrap();
+        // The real revoke RPC does both: removes the token and its devices.
+        let owner = ConnectionAuth {
+            access: crate::archcar::access::AccessLevel::Full,
+            credential: None,
+            paths: paths.clone(),
+        };
+        let response = dispatch_request_with_auth(
+            ArchcarRequest::RevokeAccessToken {
+                name_or_id: "phone".to_owned(),
+            },
+            &state,
+            &owner,
+        );
+        assert!(
+            matches!(response, ArchcarResponse::AccessTokenRevoked { .. }),
+            "{response:?}"
+        );
+        assert!(remote::load_named_tokens(&paths).unwrap().is_empty());
         let left = store.list().unwrap();
         assert_eq!(left.len(), 1, "{left:?}");
         assert_eq!(left[0].token, "device-of-owner");
