@@ -401,7 +401,10 @@ archductor token revoke ci                            # applies from the next co
 The daemon enforces the level before dispatch: a request above it is refused
 with an error naming the level it needs, an unclassified request is refused
 below `full`, and responses to sub-`full` connections are redacted. Revoking
-a token also drops its open subscriptions. The local socket, SSH, and the
+a token also drops its open subscriptions. Revoking it or letting it expire
+also forgets the phones it registered for notifications: an expired token's
+phones stop receiving pushes within about a second, or as soon as the daemon
+starts if it expired while the daemon was down. The local socket, SSH, and the
 shared token stay full access.
 
 `service doctor` answers for **the daemon**, not for your shell — the two differ

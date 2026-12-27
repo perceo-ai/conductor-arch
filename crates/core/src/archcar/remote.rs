@@ -728,6 +728,47 @@ pub fn load_named_tokens(paths: &AppPaths) -> Result<Vec<NamedToken>> {
         .with_context(|| format!("parse archcar tokens {}", path.display()))
 }
 
+/// Silence the phones of every named token that has expired: the expiry
+/// counterpart of the revoke handler's `remove_registered_by`. Pushes carry
+/// chat text, so a phone must not outlive the credential that enrolled it
+/// just because nobody revoked it.
+///
+/// `swept` holds the ids already handled by this caller, so a token that
+/// stays expired (they are listed until revoked) costs no database write
+/// after its first sweep. Returns how many devices were removed.
+pub(crate) fn sweep_expired_token_devices(
+    paths: &AppPaths,
+    db_path: &Path,
+    swept: &mut std::collections::HashSet<String>,
+) -> Result<usize> {
+    let now = now_ms();
+    let tokens = load_named_tokens(paths)?;
+    // `swept` keeps only ids that are still expired: a token revoked (gone
+    // from the list) needs no entry, and one that stops reading as expired —
+    // a clock that jumped forward and was corrected — must be swept again
+    // when it really expires, or a phone it re-enrolled would outlive it.
+    let expired_now: std::collections::HashSet<&str> = tokens
+        .iter()
+        .filter(|token| token.expired(now))
+        .map(|token| token.id.as_str())
+        .collect();
+    swept.retain(|id| expired_now.contains(id.as_str()));
+    let expired: Vec<NamedToken> = tokens
+        .into_iter()
+        .filter(|token| token.expired(now) && !swept.contains(&token.id))
+        .collect();
+    if expired.is_empty() {
+        return Ok(0);
+    }
+    let store = crate::notifications::NotificationDeviceStore::new(db_path);
+    let mut removed = 0;
+    for token in expired {
+        removed += store.remove_registered_by(&token.id)?;
+        swept.insert(token.id);
+    }
+    Ok(removed)
+}
+
 /// Serializes every read-modify-write of the named-token store within this
 /// process, so simultaneous creates, revokes and OAuth refreshes cannot
 /// lose each other's writes. The daemon is the only writer; the CLI goes
@@ -1825,6 +1866,77 @@ mod tests {
         assert_eq!(revoked.id, created.id);
         assert!(load_named_tokens(&paths).unwrap().is_empty());
         assert!(revoke_named_token(&paths, "phone").unwrap().is_none());
+    }
+
+    /// qa F1 on #526: expiry refused the credential but kept its phones.
+    /// The sweep drops exactly the expired token's devices: not a live
+    /// token's, not the owner's.
+    #[test]
+    fn the_expiry_sweep_drops_only_an_expired_tokens_devices() {
+        use crate::archcar::access::AccessLevel;
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths_in(temp.path());
+        let expiring = create_named_token(&paths, "expiring", AccessLevel::Full, None).unwrap();
+        let live = create_named_token(&paths, "live", AccessLevel::Full, Some(30)).unwrap();
+        let devices = crate::notifications::NotificationDeviceStore::new(&paths.database_path);
+        let bundle = "ai.perceo.archductor.ios";
+        devices
+            .register_by("ios", "expiring-phone", bundle, Some(&expiring.id))
+            .unwrap();
+        devices
+            .register_by("ios", "live-phone", bundle, Some(&live.id))
+            .unwrap();
+        devices.register("ios", "owner-phone", bundle).unwrap();
+        let tokens = |devices: &crate::notifications::NotificationDeviceStore| {
+            let mut tokens: Vec<String> = devices
+                .list()
+                .unwrap()
+                .into_iter()
+                .map(|device| device.token)
+                .collect();
+            tokens.sort();
+            tokens
+        };
+
+        // Nothing has expired yet: nothing goes.
+        let mut swept = std::collections::HashSet::new();
+        assert_eq!(
+            sweep_expired_token_devices(&paths, &paths.database_path, &mut swept).unwrap(),
+            0
+        );
+        assert_eq!(tokens(&devices).len(), 3);
+
+        let mut stored = load_named_tokens(&paths).unwrap();
+        stored
+            .iter_mut()
+            .find(|token| token.id == expiring.id)
+            .unwrap()
+            .expires_ms = Some(1);
+        save_named_tokens(&paths, &stored).unwrap();
+
+        assert_eq!(
+            sweep_expired_token_devices(&paths, &paths.database_path, &mut swept).unwrap(),
+            1
+        );
+        assert_eq!(tokens(&devices), vec!["live-phone", "owner-phone"]);
+        assert!(swept.contains(&expiring.id));
+        // Expiry is not revocation: the token is still listed.
+        assert_eq!(load_named_tokens(&paths).unwrap().len(), 2);
+        // Swept once, then left alone; and a fresh sweep is a harmless no-op.
+        assert_eq!(
+            sweep_expired_token_devices(&paths, &paths.database_path, &mut swept).unwrap(),
+            0
+        );
+        assert_eq!(
+            sweep_expired_token_devices(
+                &paths,
+                &paths.database_path,
+                &mut std::collections::HashSet::new()
+            )
+            .unwrap(),
+            0
+        );
+        assert_eq!(tokens(&devices), vec!["live-phone", "owner-phone"]);
     }
 
     #[cfg(unix)]
