@@ -51,8 +51,9 @@ struct WorkspacePane: View {
             // file tree survives a look at the other.
             ZStack {
                 chatSide.shown(!sideShown)
-                panelSide.shown(sideShown)
+                panelSide.shown(sideShown, from: .trailing)
             }
+            .animation(Motion.page, value: sideShown)
         }
         .background(palette.bg)
         // Neither side goes away when the other shows, so a field on the side
@@ -269,6 +270,7 @@ struct WorkspacePane: View {
                 SidePanelContent(
                     panel: panel, workspace: workspace, shown: sideShown, stores: stores, pane: pane,
                     asked: { pane.sideShown = false })
+                .fadesIn(on: panel)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .background(palette.bg)
@@ -438,6 +440,7 @@ private struct ChatTabStrip: View {
     @Environment(\.palette) private var palette
     let store: ChatStore
     @Binding var creating: Bool
+    @Namespace private var marks
 
     var body: some View {
         HStack(spacing: 0) {
@@ -448,7 +451,7 @@ private struct ChatTabStrip: View {
                             ChatTab(
                                 title: thread.title.isEmpty ? "New chat" : thread.title,
                                 selected: thread.id == store.selectedThreadID,
-                                mark: store.mark(for: thread)
+                                mark: store.mark(for: thread), marks: marks
                             ) {
                                 Task { await store.select(threadID: thread.id) }
                             }
@@ -456,10 +459,12 @@ private struct ChatTabStrip: View {
                             .id(thread.id)
                         }
                     }
+                    .animation(Motion.change, value: store.selectedThreadID)
+                    .rowsMove(store.threads.map(\.id))
                 }
                 .onChange(of: store.selectedThreadID) { _, selected in
                     guard let selected else { return }
-                    withAnimation(.easeOut(duration: Theme.Motion.base)) { proxy.scrollTo(selected) }
+                    withAnimation(Motion.travel) { proxy.scrollTo(selected) }
                 }
             }
             SidebarIconButton(icon: .add, label: "New chat") { creating = true }
@@ -475,6 +480,7 @@ private struct ChatTab: View {
     let title: String
     let selected: Bool
     let mark: ChatTabMark
+    let marks: Namespace.ID
     let action: () -> Void
 
     var body: some View {
@@ -505,7 +511,9 @@ private struct ChatTab: View {
                 .frame(height: ShellMetrics.tabBar)
                 .overlay(alignment: .bottom) {
                     if selected {
-                        Rectangle().fill(palette.accent).frame(height: ShellMetrics.tabRule)
+                        SelectionMark(namespace: marks) {
+                            Rectangle().fill(palette.accent).frame(height: ShellMetrics.tabRule)
+                        }
                     }
                 }
                 .contentShape(Rectangle())

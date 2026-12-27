@@ -140,12 +140,13 @@ public final class ReviewStore {
     public func refreshAll() async {
         // A mark landing while any fetch below is in flight must win.
         let revision = staleRevision
-        // Each runs regardless of the others, so no `&&` short-circuit.
-        let gotChanges = await fetchChanges()
-        let gotChecks = await fetchChecks()
-        let gotTodos = await fetchTodos()
+        // Together: each is a round trip, and none needs another's answer.
+        async let gotChanges = fetchChanges()
+        async let gotChecks = fetchChecks()
+        async let gotTodos = fetchTodos()
+        let got = await [gotChanges, gotChecks, gotTodos]
         await clearStale(
-            afterRefetchSucceeded: gotChanges && gotChecks && gotTodos, clearing: .all, unchangedSince: revision)
+            afterRefetchSucceeded: got.allSatisfy { $0 }, clearing: .all, unchangedSince: revision)
     }
 
     public func refreshChanges() async {

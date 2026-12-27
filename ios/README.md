@@ -42,6 +42,17 @@ and is deleted when its machine is forgotten or its address starts answering as
 another daemon. Tokens stay in the Keychain. Terminal output, commands being
 typed and the settings file are never written.
 
+## Speed and motion
+
+Every request is a round trip over a phone's link, so a screen's requests go
+out together, and a reply streaming in is one refetch at a time rather than one
+per event. A chat reads its newest 100 rows (`ChatStore.window`); "Show earlier
+messages" adds the ones before.
+
+Transitions are in `Views/Motion.swift`, with the durations of
+`Theme.Motion`. State changes at once and only the drawing follows, so nothing
+waits for an animation. With Reduce Motion on, what would slide fades instead.
+
 ## Tests
 
 ```sh

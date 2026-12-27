@@ -102,7 +102,7 @@ struct LiveDaemonTests {
         #expect(threads.contains { $0.id == thread.id })
 
         let projected = try await session.request(GetChatProjectionRequest(threadID: thread.id))
-        guard case .chatProjection(let threadID, let items) = projected else {
+        guard case .chatProjection(let threadID, let items, _) = projected else {
             Issue.record("expected chat_projection, got \(projected)")
             return
         }

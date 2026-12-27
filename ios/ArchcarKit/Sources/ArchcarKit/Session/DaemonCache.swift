@@ -14,7 +14,9 @@ public enum CacheKey: Hashable, Sendable {
     case archductors
     case attention
     case chatThreads(workspace: Int64)
+    /// A chat's newest rows, and the older ones asked for after them.
     case projection(thread: Int64)
+    case earlierProjection(thread: Int64)
     case changes(workspace: Int64, scope: String)
     case diff(workspace: Int64, scope: String, path: String)
     case checks(workspace: Int64)
