@@ -66,7 +66,7 @@ struct DashboardPage: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "Dashboard", detail: "Every workspace, by what it is waiting on")
-            Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
+            BarRule()
             if store.repositories.isEmpty {
                 EmptyStateView(
                     title: "No repositories yet", systemImage: AppIcon.dashboard.rawValue,
@@ -238,7 +238,7 @@ struct HistoryPage: View {
                     }
                 }
             }
-            Rectangle().fill(palette.border).frame(height: ShellMetrics.border)
+            BarRule()
             if shown.isEmpty {
                 EmptyStateView(
                     title: filter.emptyTitle, systemImage: AppIcon.history.rawValue,

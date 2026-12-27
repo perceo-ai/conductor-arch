@@ -79,6 +79,11 @@ xcodebuild -project Archductor.xcodeproj -scheme Archductor \
   -only-testing:ArchductorUITests/LiveDaemonUITests test
 ```
 
+`SafeAreaUITests` takes the same variables. It checks where Changes, the
+terminal and Settings sit against the screen's edges, their bars and the
+keyboard, upright and on both sides. Its workspace needs a changed `main.rs`
+whose diff is a few lines long.
+
 The transcript test needs a seeded conversation. Rather than run a real agent,
 insert `provider_events` rows straight into the daemon's database — the
 projection reads them the same way either route — and pass

@@ -120,6 +120,7 @@ struct DiffView: View {
     let path: String
 
     @State private var lines: [DiffLine] = []
+    @State private var columns = 0
     @State private var truncated = false
     @State private var loading = true
 
@@ -130,29 +131,25 @@ struct DiffView: View {
             } else if lines.isEmpty {
                 EmptyStateView(title: "No diff", systemImage: "doc", detail: "Nothing to show for this file.")
             } else {
-                // A two-axis ScrollView centres content smaller than the
-                // viewport, which pushes a short diff into the middle of the
-                // screen under a dead gap. Code reads from the top left.
-                ScrollView([.vertical, .horizontal]) {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(lines) { line in
-                            Text(line.text.isEmpty ? " " : line.text)
-                                .font(Typeface.code)
-                                .foregroundStyle(colour(for: line.kind))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(background(for: line.kind))
-                        }
-                        if truncated {
-                            Text("… diff truncated at \(DiffParser.lineLimit) lines")
-                                .font(Typeface.micro)
-                                .foregroundStyle(palette.textMuted)
-                                .padding(8)
-                        }
+                CodeScroll(
+                    columns: columns, characterWidth: Typeface.characterWidth(Theme.TypeScale.code)
+                ) { width in
+                    ForEach(lines) { line in
+                        Text(line.text.isEmpty ? " " : line.text)
+                            .font(Typeface.code)
+                            .foregroundStyle(colour(for: line.kind))
+                            .padding(.horizontal, CodeScroll<EmptyView>.inset)
+                            .padding(.vertical, 1)
+                            .frame(width: width, alignment: .leading)
+                            .background(background(for: line.kind))
+                    }
+                    if truncated {
+                        Text("… diff truncated at \(DiffParser.lineLimit) lines")
+                            .font(Typeface.micro)
+                            .foregroundStyle(palette.textMuted)
+                            .padding(CodeScroll<EmptyView>.inset)
                     }
                 }
-                .defaultScrollAnchor(.topLeading)
                 .background(palette.codeSurface)
             }
         }
@@ -163,6 +160,7 @@ struct DiffView: View {
             let text = await store.diff(for: path) ?? ""
             let parsed = DiffParser.parse(text)
             lines = parsed.lines
+            columns = CodeColumns.widest(in: parsed.lines.lazy.map(\.text))
             truncated = parsed.truncated
             loading = false
         }

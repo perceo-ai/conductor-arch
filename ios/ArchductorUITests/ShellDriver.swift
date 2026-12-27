@@ -1,7 +1,9 @@
 import XCTest
 
-/// How the tests reach things in the shell: the sidebar is always on screen,
-/// so there is no tab to switch to first.
+/// How the tests reach things in the shell. These helpers assume the split
+/// (landscape) layout, where the sidebar sits beside the pane: `openWorkspace`
+/// and friends tap sidebar rows directly and do not handle the stacked
+/// (portrait) layout, where the sidebar can be hidden behind "Show sidebar".
 extension XCUIApplication {
     /// Opens Settings and its form for adding a machine.
     func startAddingMachine() {
