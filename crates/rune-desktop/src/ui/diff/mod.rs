@@ -25,6 +25,15 @@ use crate::theme::{size, typography};
 
 pub use pane::DiffPane;
 
+/// What rune-kit's names for a diff's rows begin with.
+const ROWS: &str = "df";
+
+/// Drop the rows Rune keeps of diffs drawn before. Those still on screen are
+/// drawn again.
+pub fn forget_rows(tx: &mut Tx) {
+    tx.invalidate_memos_by_prefix(ROWS);
+}
+
 type Fetch = Rc<dyn Fn(&mut AppState, usize)>;
 type Begin = Box<dyn Fn(&mut AppState, LineRange, &mut Tx)>;
 type Draw = Box<dyn Fn(&AppState, &str) -> El>;

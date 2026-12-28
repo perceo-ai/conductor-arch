@@ -12,6 +12,7 @@ use super::super::file_tests::{
 };
 use super::{Mode, Msg, OpenFile, Place};
 use crate::screens::workspace::file_tab;
+use crate::os::Platform;
 use crate::state::Route;
 use crate::update::Msg as ShellMsg;
 use crate::domain::workspace_file::FileRefusal;
@@ -526,4 +527,22 @@ fn a_commits_diff_takes_no_comments() {
         file_tab::update(state, open);
     });
     assert!(app.has("file-comment-1") && !app.has("diff-comment-1"));
+}
+
+#[test]
+fn saving_right_after_reading_the_diff_keeps_the_keyboard_in_the_text() {
+    let (mut app, _) = start();
+    // Its window bar puts enough on screen for the rows kept to matter.
+    app.change(|state| state.os.platform = Platform::Linux);
+    edit(&mut app, RETRY);
+    for _ in 0..3 {
+        app.type_into("file-editor", "// capped\n");
+        app.click("file-save");
+        assert!(!file(&app).editor.dirty);
+        app.press(Key::Text("x".to_owned()), Mods::default());
+        assert!(file(&app).editor.dirty, "typing goes on in the text");
+        app.click("file-save");
+        app.click(DIFF_TAB);
+        app.click(EDIT_TAB);
+    }
 }

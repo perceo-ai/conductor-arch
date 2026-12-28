@@ -4,6 +4,7 @@
 //! The Files work package (PARITY.md WP-16) wraps the file case in its file
 //! tab, beside Edit and Preview.
 
+mod put_away;
 mod state;
 mod update;
 mod view;

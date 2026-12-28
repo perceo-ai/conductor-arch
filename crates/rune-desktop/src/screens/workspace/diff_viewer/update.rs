@@ -3,7 +3,7 @@ use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse, Worksp
 use rune::Tx;
 
 use super::super::{Fetch, file_tab, is_showing};
-use super::Target;
+use super::{Target, put_away};
 use crate::daemon::DaemonError;
 use crate::domain::patch::Patch;
 use crate::expect_response;
@@ -132,8 +132,10 @@ pub fn reveal(app: &mut AppState, workspace: &str, line: u32) {
     app.screens.workspace.diff_viewer.viewer_mut(workspace).reveal = Some(line);
 }
 
-/// Once a frame: scroll to the line asked for. Returns whether it moved.
+/// Once a frame: put away a diff that is no longer shown, and scroll to the
+/// line asked for. Returns whether it moved.
 pub fn on_tick(app: &mut AppState, tx: &mut Tx) -> bool {
+    put_away::on_tick(app, tx);
     let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
         return false;
     };

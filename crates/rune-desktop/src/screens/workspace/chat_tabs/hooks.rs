@@ -3,6 +3,7 @@
 use archductor_core::archcar::protocol::ArchcarEvent;
 use rune::Tx;
 
+use super::super::file_tab::Mode;
 use super::super::update::layout;
 use super::update::{Msg, ensure_one, update};
 use super::{at_work, background, closed, context, fork, model, stopped};
@@ -48,6 +49,17 @@ pub fn chat_covered(app: &AppState, workspace: WorkspaceId) -> bool {
     subagent
         || super::super::review::commit_open(app, &name)
         || model::file_showing(app, workspace, &name)
+}
+
+/// The name of `workspace` while its pane shows a diff: an open commit's, or
+/// the open file's.
+#[must_use]
+pub fn diff_showing(app: &AppState, workspace: WorkspaceId) -> Option<String> {
+    let name = model::name_of(app, workspace)?;
+    let file = app.screens.workspace.file_tab.tab(&name).open.as_ref();
+    let in_file = file.is_some_and(|file| file.mode == Mode::Diff)
+        && model::file_showing(app, workspace, &name);
+    (super::super::review::commit_open(app, &name) || in_file).then_some(name)
 }
 
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {

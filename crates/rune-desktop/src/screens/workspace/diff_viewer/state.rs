@@ -54,6 +54,8 @@ pub struct State {
     viewers: BTreeMap<String, Viewer>,
     /// What a workspace with nothing opened shows.
     blank: Viewer,
+    /// The diffs drawn in the last frame; see `put_away`.
+    pub(super) on_screen: Vec<(String, u64)>,
 }
 
 impl State {
