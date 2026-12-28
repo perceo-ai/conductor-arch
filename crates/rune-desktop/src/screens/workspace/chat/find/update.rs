@@ -207,6 +207,7 @@ fn searched(app: &mut AppState, thread_id: i64, result: Result<Found, DaemonErro
         });
     let on = place.and_then(|at| found.matches.get(at)).copied();
     let moved = on.is_none_or(|on| found.index.path(on) != held);
+    let retyped = find.searched != found.query;
     let index = Arc::clone(&found.index);
     find.index = Some(found.index);
     find.matches = found.matches;
@@ -215,10 +216,12 @@ fn searched(app: &mut AppState, thread_id: i64, result: Result<Found, DaemonErro
     match place {
         // The reader is already on this match: leave the view where it is.
         // What was typed since can be in a part of it that is still hidden.
+        // With nothing typed the chat has only grown, and a card the reader
+        // closed meanwhile stays closed.
         Some(at) if !moved => {
             find.current = Some(at);
             find.current_row = held_row;
-            if let Some(on) = on {
+            if let Some(on) = on.filter(|_| retyped) {
                 reveal(chat, &index, on);
             }
         }

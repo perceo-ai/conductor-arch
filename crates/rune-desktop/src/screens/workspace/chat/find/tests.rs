@@ -309,6 +309,33 @@ fn a_card_opened_for_a_match_stays_open_when_the_bar_closes() {
 }
 
 #[test]
+fn a_card_closed_on_a_match_stays_closed_as_the_chat_grows() {
+    let (chat, _, first) = chat_hiding_a_match(3);
+    let mut harness = open(&chat);
+    harness.keep_scroll();
+    open_find(&mut harness);
+    search(&mut harness, "zygote");
+    harness.advance(0.5);
+    assert!(harness.has(&keys::card_body(&first)), "{:?}", harness.keys());
+    harness.change(|app| {
+        let msg = super::super::cards::Msg::SetOpen {
+            thread_id: THREAD,
+            row: first.clone(),
+            open: false,
+        };
+        super::super::cards::update(app, msg);
+    });
+    assert!(!harness.has(&keys::card_body(&first)));
+
+    chat.agent("One more zygote, further down.");
+    harness.emit(chat.updated());
+    harness.advance(1.5);
+    harness.advance(0.5);
+    assert_eq!(place(&harness), (Some(0), 2), "the chat was searched again");
+    assert!(!harness.has(&keys::card_body(&first)), "the reader closed it");
+}
+
+#[test]
 fn a_match_a_closed_card_already_shows_leaves_the_card_closed() {
     let (chat, _, first) = chat_hiding_a_match(3);
     let mut harness = open(&chat);
