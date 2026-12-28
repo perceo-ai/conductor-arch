@@ -1591,9 +1591,35 @@ fn release_queues_after_reset(
             &mut state.lock().unwrap(),
             ArchcarEvent::ChatStopChanged { thread_id },
         );
-        drain_queued_input_for_thread(state, thread_id);
+        send_released_queue(state, thread_id);
     }
     Ok(())
+}
+
+/// Send what a usage limit held back. A session that failed meanwhile takes
+/// nothing any more, and no event would bring another one, so the chat gets a
+/// fresh session; the queue goes out once that is ready.
+fn send_released_queue(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
+    let db_path = state.lock().unwrap().db_path.clone();
+    let failed = WorkspaceStore::open_app(&db_path).and_then(|store| {
+        let kind = store
+            .peek_next_queued_chat_input(thread_id)?
+            .map(|queued| queued.session_kind)
+            .filter(|kind| only_failed_sessions_for_thread(state, thread_id, *kind));
+        if let Some(kind) = kind {
+            let thread = store.get_chat_thread_record(thread_id)?;
+            let workspace = store.get_workspace_record(thread.workspace_id)?;
+            spawn_session_for_queue(state, &store, workspace.name, thread_id, kind);
+        }
+        Ok(kind.is_some())
+    });
+    match failed {
+        Ok(true) => {}
+        Ok(false) => drain_queued_input_for_thread(state, thread_id),
+        Err(err) => {
+            warn!(thread_id, error = %format!("{err:#}"), "could not send the messages a usage limit held back");
+        }
+    }
 }
 
 /// The person answered the offer to continue a chat stopped at a usage limit.
@@ -1621,7 +1647,7 @@ fn continue_chat(
             broadcast(&mut state, ArchcarEvent::ChatStopChanged { thread_id });
         }
         if send_now {
-            drain_queued_input_for_thread(state, thread_id);
+            send_released_queue(state, thread_id);
         }
     }
     response
@@ -7138,6 +7164,27 @@ fn live_session_handle_for_thread(
     })
 }
 
+/// Whether the thread has running sessions of this kind and all have failed.
+fn only_failed_sessions_for_thread(
+    state: &Arc<Mutex<ServerState>>,
+    thread_id: i64,
+    kind: SessionKind,
+) -> bool {
+    let Ok(guard) = state.lock() else {
+        return false;
+    };
+    let mut failed = guard.sessions.values().filter_map(|handle| {
+        let snapshot = handle.snapshot.lock().ok()?;
+        (snapshot.thread_id == thread_id
+            && snapshot.kind == kind
+            && snapshot.status == crate::workspace::ProcessStatus::Running)
+            .then_some(snapshot.runtime_state == AgentSessionState::Failed)
+    });
+    failed
+        .next()
+        .is_some_and(|first| first && failed.all(|other| other))
+}
+
 /// The workspace whose thread session must be started so a queued input can be
 /// delivered, or `None` when a session already exists (or the kind cannot be
 /// auto-started).
@@ -7158,18 +7205,28 @@ fn workspace_needing_session_for_queue(
     Some(workspace.name)
 }
 
-/// Start the session a queued input needs. Runs off-thread: spawning takes
-/// seconds and `ensure_chat_thread_session` drains the queue itself, which
-/// would re-enter the drain guard if it ran inline.
+/// Start the session a queued input needs, if the thread has none.
 fn start_session_for_queued_thread(
     state: &Arc<Mutex<ServerState>>,
     store: &WorkspaceStore,
     thread_id: i64,
     kind: SessionKind,
 ) {
-    let Some(workspace) = workspace_needing_session_for_queue(state, store, thread_id, kind) else {
-        return;
-    };
+    if let Some(workspace) = workspace_needing_session_for_queue(state, store, thread_id, kind) {
+        spawn_session_for_queue(state, store, workspace, thread_id, kind);
+    }
+}
+
+/// Runs off-thread: spawning takes seconds and `ensure_chat_thread_session`
+/// drains the queue itself, which would re-enter the drain guard if it ran
+/// inline. It also stops the thread's failed sessions first.
+fn spawn_session_for_queue(
+    state: &Arc<Mutex<ServerState>>,
+    store: &WorkspaceStore,
+    workspace: String,
+    thread_id: i64,
+    kind: SessionKind,
+) {
     info!(
         %workspace,
         thread_id,
@@ -14470,6 +14527,53 @@ exit 1
             let left = store.list_queued_chat_inputs(thread_id).unwrap();
             assert_eq!(left.len(), 1);
             assert_eq!(left[0].input, "follow up");
+        }
+    }
+
+    /// Failure this guards: the chat's session had failed while its messages
+    /// waited. After the reset they stayed in the queue until the person sent
+    /// something.
+    #[test]
+    fn a_released_queue_replaces_a_session_that_failed_meanwhile() {
+        let reset = 4_000_000_000;
+        for by_the_person in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let BusySession {
+                state,
+                snapshot,
+                command_rx,
+                store,
+                thread_id,
+            } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+            // With no usable reset time, "Continue" goes out at once.
+            let resets_at = if by_the_person { 1_700_000_000 } else { reset };
+            store
+                .record_turn_stop(thread_id, &refused_until(resets_at))
+                .unwrap();
+            {
+                let mut snapshot = snapshot.lock().unwrap();
+                snapshot.ready = false;
+                snapshot.runtime_state = AgentSessionState::Failed;
+            }
+            // While the limit lasts the failed session is left alone.
+            drain_every_queued_chat_thread(&state);
+            assert!(command_rx.try_recv().is_err());
+
+            if by_the_person {
+                let stop_id = store.list_chat_stops(false).unwrap()[0].id;
+                continue_chat(&state, thread_id, stop_id, false);
+            } else {
+                release_queues_after_reset(&state, &mut HashMap::new(), reset + 60).unwrap();
+            }
+            // Replacing it starts with stopping it. Nothing answers here, so
+            // it ends there too, and no message may be lost by that.
+            let command = command_rx.recv_timeout(Duration::from_secs(10));
+            assert!(
+                matches!(command, Ok(SessionCommand::Kill(_))),
+                "by the person: {by_the_person}"
+            );
+            let left = store.list_queued_chat_inputs(thread_id).unwrap();
+            assert_eq!(left.last().unwrap().input, "follow up");
         }
     }
 

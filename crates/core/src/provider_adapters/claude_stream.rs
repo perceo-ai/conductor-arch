@@ -2322,11 +2322,16 @@ impl PendingRefusal {
     /// The reason a failed turn gives, with this refusal before it.
     ///
     /// Only "too many requests" without a reason of its own can be the refusal
-    /// speaking, and only right after it: a `result` that comes later belongs
-    /// to another turn, whose start we did not see.
+    /// speaking, and only right after it or before the limit resets. Later, a
+    /// `result` may belong to another turn, whose start we did not see; until
+    /// the reset it would be the same limit all the same.
     fn explain(self, failed: TurnStop, is_429: bool, now: Instant) -> TurnStop {
         let fresh = now.duration_since(self.at) < REFUSAL_RESULT_WINDOW;
-        if is_429 && fresh && failed.cause == TurnStopCause::Unclear {
+        let lasts = self
+            .stop
+            .resets_at
+            .is_some_and(|at| crate::turn_stop::epoch_now() < at);
+        if is_429 && (fresh || lasts) && failed.cause == TurnStopCause::Unclear {
             self.stop.confirmed_by(failed)
         } else {
             failed
@@ -5305,8 +5310,21 @@ mod tests {
             .clone()
             .explain(failed(), true, now + Duration::from_secs(2));
         assert_eq!(soon.cause, UsageLimit);
-        let late = refusal.explain(failed(), true, now + Duration::from_secs(60));
+        let late = refusal
+            .clone()
+            .explain(failed(), true, now + Duration::from_secs(60));
         assert_eq!(late.cause, Unclear);
+        // Before the reset it is the same limit, however slow Claude was. The
+        // chat's queue stays held and its session is not marked failed.
+        let lasting = PendingRefusal {
+            stop: TurnStop {
+                resets_at: Some(crate::turn_stop::epoch_now() + 3600),
+                ..refusal.stop
+            },
+            at: now,
+        };
+        let slow = lasting.explain(failed(), true, now + Duration::from_secs(60));
+        assert_eq!(slow.cause, UsageLimit);
 
         // Claude opens each turn with `init`, also one it starts by itself.
         let init =
