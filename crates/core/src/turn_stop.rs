@@ -26,6 +26,11 @@ const RESET_GRACE_SECONDS: i64 = 60;
 /// How late waiting messages may still go out by themselves, for a machine that
 /// slept through the reset. Later than this they wait for the person.
 const LATEST_RELEASE_SECONDS: i64 = 12 * 60 * 60;
+/// What the agent is told when the person accepts the offer to continue. The
+/// refused message is already in the provider's own history. A row in the queue
+/// with this text is how an accepted offer is recognised.
+const CONTINUE_INPUT: &str =
+    "A usage limit stopped your last turn before it finished. Continue where you left off.";
 /// Shapes kept per stop: a provider may describe one stop in several messages.
 const MAX_SHAPES: usize = 4;
 const MAX_SHAPE_DEPTH: usize = 5;
@@ -129,6 +134,13 @@ pub struct ChatStop {
     /// The person stopped the chat, so nothing goes out until they send.
     #[serde(default)]
     pub parked: bool,
+    /// The person accepted the offer to continue, and it has not happened yet.
+    #[serde(default)]
+    pub continuing: bool,
+    /// Whether to offer continuing now: a recognised limit stopped the chat,
+    /// and nothing will continue it unless the person says so.
+    #[serde(default)]
+    pub can_continue: bool,
     #[serde(default)]
     pub shapes: Vec<Value>,
 }
@@ -148,13 +160,17 @@ impl ChatStop {
         if !self.holds_queue || self.waiting_messages == 0 {
             return None;
         }
+        let by_itself = self.releases_itself(now);
+        if self.continuing && by_itself {
+            return Some("continues by itself after the reset".to_owned());
+        }
         let one = self.waiting_messages == 1;
         let messages = if one {
             "1 message waits".to_owned()
         } else {
             format!("{} messages wait", self.waiting_messages)
         };
-        Some(match (self.releases_itself(now), one) {
+        Some(match (by_itself, one) {
             (true, true) => format!("{messages} and will be sent by itself"),
             (true, false) => format!("{messages} and will be sent by themselves"),
             (false, _) => format!("{messages} until you send another"),
@@ -462,10 +478,12 @@ const COLUMNS: &str = "s.id, s.thread_id, w.name, t.title, s.provider, s.cause, 
      s.resets_at, s.stopped_at, s.cleared_at, s.shapes_json, \
      (SELECT COUNT(*) FROM chat_queued_inputs q WHERE q.thread_id = s.thread_id), \
      s.cause = 'usage_limit' AND s.cleared_at IS NULL AND s.released_at IS NULL, \
-     s.parked_at IS NOT NULL";
+     s.parked_at IS NOT NULL, \
+     s.cleared_at IS NULL AND EXISTS (SELECT 1 FROM chat_queued_inputs q \
+       WHERE q.thread_id = s.thread_id AND q.input = ?1)";
 
-fn row_to_chat_stop(row: &Row<'_>) -> rusqlite::Result<ChatStop> {
-    Ok(ChatStop {
+fn row_to_chat_stop(row: &Row<'_>, now: i64) -> rusqlite::Result<ChatStop> {
+    let mut stop = ChatStop {
         id: row.get(0)?,
         thread_id: row.get(1)?,
         workspace: row.get(2)?,
@@ -480,7 +498,11 @@ fn row_to_chat_stop(row: &Row<'_>) -> rusqlite::Result<ChatStop> {
         waiting_messages: row.get(11)?,
         holds_queue: row.get(12)?,
         parked: row.get(13)?,
-    })
+        continuing: row.get(14)?,
+        can_continue: false,
+    };
+    stop.can_continue = stop.holds_queue && !(stop.continuing && stop.releases_itself(now));
+    Ok(stop)
 }
 
 impl WorkspaceStore {
@@ -572,6 +594,56 @@ impl WorkspaceStore {
         )? > 0)
     }
 
+    /// The person accepted the offer to continue. The request goes to the
+    /// front of the chat's queue, so it waits, survives a restart and goes out
+    /// like any other held message. Returns whether to send it now, because
+    /// waiting would not help.
+    pub fn accept_continue(&self, thread_id: i64, now: i64) -> Result<bool> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let stop = self.current_stop(thread_id)?;
+        let Some(stop) = stop.filter(|stop| stop.holds_queue) else {
+            anyhow::bail!("chat {thread_id} is not stopped at a usage limit");
+        };
+        if !stop.continuing {
+            self.queue_first(thread_id, CONTINUE_INPUT, "Continue")?;
+        }
+        self.conn.execute(
+            "UPDATE turn_stops SET parked_at = NULL WHERE id = ?1",
+            [stop.id],
+        )?;
+        tx.commit()?;
+        let unparked = ChatStop {
+            parked: false,
+            ..stop
+        };
+        let waits = unparked.releases_itself(now)
+            && unparked
+                .resets_at
+                .is_some_and(|at| now < at + RESET_GRACE_SECONDS);
+        if waits {
+            return Ok(false);
+        }
+        self.release_held_queue(thread_id)
+    }
+
+    /// Take the acceptance back. Other waiting messages stay as they are.
+    pub fn cancel_continue(&self, thread_id: i64) -> Result<()> {
+        let removed = self.conn.execute(
+            "DELETE FROM chat_queued_inputs WHERE thread_id = ?1 AND input = ?2",
+            params![thread_id, CONTINUE_INPUT],
+        )?;
+        anyhow::ensure!(removed > 0, "chat {thread_id} is not waiting to continue");
+        Ok(())
+    }
+
+    fn current_stop(&self, thread_id: i64) -> Result<Option<ChatStop>> {
+        let stops = self.list_chat_stops(false)?;
+        Ok(stops.into_iter().find(|stop| stop.thread_id == thread_id))
+    }
+
     /// The person stopped this session. Whatever its chat still has queued
     /// stays there until they send something themselves.
     pub fn park_held_queue(&self, session_id: i64) -> Result<bool> {
@@ -634,7 +706,7 @@ impl WorkspaceStore {
               {current} ORDER BY s.id DESC"
         ))?;
         let stops = stmt
-            .query_map([], row_to_chat_stop)?
+            .query_map([CONTINUE_INPUT], |row| row_to_chat_stop(row, epoch_now()))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(stops)
     }

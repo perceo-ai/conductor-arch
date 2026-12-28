@@ -385,7 +385,19 @@ a minute after it wakes. They wait until
 you send another message when it is later than that, when the provider gave no
 usable reset time, or when you stopped the chat yourself. Sending a message always tries at once, starting with
 the oldest one waiting. Any other reason, "Not recognised" included, leaves the
-queue working as usual. The refused turn itself is not repeated.
+queue working as usual.
+
+The refused turn itself is not repeated unless you say so. `stops` marks a chat
+that can continue:
+
+```bash
+archductor archcar continue 12            # after the reset, or now if it has passed
+archductor archcar continue 12 --cancel   # before it has happened
+```
+
+The agent is then told to continue where it left off, ahead of anything else in
+the queue. The offer is made for each limit anew, and never for the other
+reasons. Stopping the chat ends an accepted offer.
 
 `--json` includes the shape of what the provider sent: field names, codes and
 numbers, never message text. The last 200 past stops are kept. The desktop and

@@ -340,6 +340,8 @@ fn a_stop_reads_as_one_sentence() {
         waiting_messages: 2,
         holds_queue: true,
         parked: false,
+        continuing: false,
+        can_continue: true,
         shapes: Vec::new(),
     };
     assert_eq!(
@@ -538,4 +540,73 @@ fn a_limit_from_before_the_update_holds_the_queue_after_it() {
     let store = WorkspaceStore::open(updated).unwrap();
     assert!(store.chat_queue_is_held(thread_id).unwrap());
     assert_eq!(store.held_queues_due(reset + 60).unwrap().len(), 1);
+}
+
+#[test]
+fn the_offer_to_continue_is_made_for_every_recognised_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    let now = epoch_now();
+    let stop = || store.list_chat_stops(false).unwrap().remove(0);
+    let limit = limit_until(Some(now + 1000));
+
+    // Never for a stop that was not recognised, or for other reasons.
+    for error in ["rate_limit", "billing_error", "authentication_failed"] {
+        store
+            .record_turn_stop(thread_id, &claude_failed_result(&json!({"error": error})))
+            .unwrap();
+        assert!(!stop().can_continue, "{error}");
+        assert!(store.accept_continue(thread_id, now).is_err(), "{error}");
+        store.clear_turn_stop(thread_id).unwrap();
+    }
+
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert!(stop().can_continue);
+    assert!(!store.accept_continue(thread_id, now).unwrap());
+    assert!(!store.accept_continue(thread_id, now).unwrap());
+    let accepted = stop();
+    assert!(accepted.continuing && !accepted.can_continue);
+    assert_eq!(accepted.waiting_messages, 1, "accepting twice is once");
+    assert_eq!(
+        accepted.describe_waiting(now).as_deref(),
+        Some("continues by itself after the reset")
+    );
+
+    store.cancel_continue(thread_id).unwrap();
+    assert!(stop().can_continue);
+    assert_eq!(stop().waiting_messages, 0);
+    assert!(store.cancel_continue(thread_id).is_err());
+
+    // It continued and ran into the next limit: the offer is made again, and
+    // nothing was accepted beforehand.
+    store.accept_continue(thread_id, now).unwrap();
+    store.release_held_queue(thread_id).unwrap();
+    store.cancel_continue(thread_id).unwrap();
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert!(stop().can_continue && !stop().continuing);
+}
+
+#[test]
+fn accepting_continues_a_chat_the_person_had_stopped() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    let reset = epoch_now() + 1000;
+    store
+        .record_turn_stop(thread_id, &limit_until(Some(reset)))
+        .unwrap();
+    let park = || {
+        store
+            .conn
+            .execute("UPDATE turn_stops SET parked_at = 1", [])
+            .unwrap()
+    };
+    park();
+    assert!(!store.accept_continue(thread_id, epoch_now()).unwrap());
+    assert_eq!(store.held_queues_due(reset + 60).unwrap().len(), 1);
+    // Stopping it again wins over the acceptance, and the offer comes back.
+    park();
+    assert!(store.held_queues_due(reset + 60).unwrap().is_empty());
+    assert!(store.list_chat_stops(false).unwrap()[0].can_continue);
+    // More than twelve hours late, only the person can say go, and it goes now.
+    assert!(store.accept_continue(thread_id, reset + 13 * 3600).unwrap());
 }

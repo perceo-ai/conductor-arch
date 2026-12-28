@@ -30,6 +30,7 @@ archductor service status            # is the background service installed and r
 archductor archcar providers         # every agent this build knows, and how far it drives each
 archductor archcar usage             # plan quota left per signed-in provider; --refresh to re-probe
 archductor archcar stops             # chats stopped by a usage limit, spending or sign-in; --all for past ones
+archductor archcar continue 12       # continue chat 12 after its usage limit resets; --cancel to take it back
 archductor archcar inventory-snapshot  # repositories, workspaces, and active chats in one request
 ```
 

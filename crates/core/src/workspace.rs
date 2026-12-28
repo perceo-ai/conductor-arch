@@ -9073,6 +9073,29 @@ mutation($threadId: ID!) {{
         Ok(Some(thread_id))
     }
 
+    /// Queue a message in front of the ones that wait already. The caller
+    /// holds a write transaction.
+    pub(crate) fn queue_first(&self, thread_id: i64, input: &str, visible: &str) -> Result<()> {
+        let waiting = self.list_queued_chat_inputs(thread_id)?;
+        let thread = self.get_chat_thread_record(thread_id)?;
+        let mut rows = vec![self.enqueue_chat_input(
+            thread_id,
+            input,
+            Some(visible),
+            ArchcarInputKind::User,
+            SessionKind::new(&thread.provider),
+        )?];
+        rows.extend(waiting);
+        // Rows go out by id, so the messages move one row back each.
+        let mut ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
+        ids.sort_unstable();
+        let now = timestamp();
+        for (id, row) in ids.into_iter().zip(&rows) {
+            self.write_queued_payload(id, row, &now)?;
+        }
+        Ok(())
+    }
+
     fn write_queued_payload(
         &self,
         target_id: i64,

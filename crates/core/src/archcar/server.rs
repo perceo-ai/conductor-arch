@@ -1592,6 +1592,32 @@ fn release_queues_after_reset(
     Ok(())
 }
 
+/// The person answered the offer to continue a chat stopped at a usage limit.
+fn continue_chat(state: &Arc<Mutex<ServerState>>, thread_id: i64, cancel: bool) -> ArchcarResponse {
+    let mut send_now = false;
+    let response = with_store(state, |store| {
+        if cancel {
+            store.cancel_continue(thread_id)?;
+        } else {
+            send_now = store.accept_continue(thread_id, crate::turn_stop::epoch_now())?;
+        }
+        let mut stops = store.list_chat_stops(false)?;
+        stops.retain(|stop| stop.thread_id == thread_id);
+        Ok(ArchcarResponse::ChatStops { stops })
+    });
+    if matches!(response, ArchcarResponse::ChatStops { .. }) {
+        {
+            let mut state = state.lock().unwrap();
+            broadcast(&mut state, ArchcarEvent::ChatQueueUpdated { thread_id });
+            broadcast(&mut state, ArchcarEvent::ChatStopChanged { thread_id });
+        }
+        if send_now {
+            drain_queued_input_for_thread(state, thread_id);
+        }
+    }
+    response
+}
+
 /// The person stopped a session: messages held for a usage limit must not
 /// start its chat again by themselves.
 fn park_held_queue(state: &Arc<Mutex<ServerState>>, session_id: i64) {
@@ -4837,6 +4863,9 @@ fn dispatch_request_with_auth(
                 stops: store.list_chat_stops(include_past)?,
             })
         }),
+        ArchcarRequest::ContinueChat { thread_id, cancel } => {
+            continue_chat(state, thread_id, cancel)
+        }
         ArchcarRequest::ListArchductors {} => with_store(state, |store| {
             Ok(ArchcarResponse::Archductors {
                 archductors: store.list_archductors()?,
@@ -14296,6 +14325,47 @@ exit 1
         assert!(!wake.settled(500));
         assert!(!wake.settled(550));
         assert!(wake.settled(560));
+    }
+
+    /// Accepting the offer continues the chat after the reset, before what
+    /// was queued already; with no usable reset time it tries at once.
+    #[test]
+    fn an_accepted_offer_continues_the_chat_ahead_of_the_queue() {
+        let reset = 4_000_000_000;
+        for reset_known in [true, false] {
+            let temp = tempfile::tempdir().unwrap();
+            let BusySession {
+                state,
+                snapshot,
+                command_rx,
+                store,
+                thread_id,
+            } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+            let resets_at = if reset_known { reset } else { 1_700_000_000 };
+            store
+                .record_turn_stop(thread_id, &refused_until(resets_at))
+                .unwrap();
+            let completed = loop_turn_completed(&snapshot, FinishedTurn::Latest);
+            handle_session_event(&state, completed);
+
+            let response = continue_chat(&state, thread_id, false);
+            assert!(
+                matches!(&response, ArchcarResponse::ChatStops { stops } if stops.len() == 1),
+                "{response:?}"
+            );
+            if reset_known {
+                assert!(command_rx.try_recv().is_err(), "it waits for the reset");
+                release_queues_after_reset(&state, &mut HashMap::new(), reset + 60).unwrap();
+            }
+            assert!(matches!(
+                command_rx.try_recv(),
+                Ok(SessionCommand::SendQueuedInput { claim, .. })
+                    if claim.visible_input.as_deref() == Some("Continue")
+            ));
+            let left = store.list_queued_chat_inputs(thread_id).unwrap();
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].input, "follow up");
+        }
     }
 
     /// The first chat shows whether the limit is gone before the next tries.

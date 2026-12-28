@@ -972,6 +972,14 @@ pub enum ArchcarRequest {
         #[serde(default)]
         include_past: bool,
     },
+    /// Accept the offer to continue a chat that a usage limit stopped, or take
+    /// that back with `cancel`. It continues after the reset, or at once when
+    /// waiting would not help. Answers `chat_stops` with that chat's stop.
+    ContinueChat {
+        thread_id: i64,
+        #[serde(default)]
+        cancel: bool,
+    },
     /// Every open Archductor (a manager chat that belongs to no workspace).
     ListArchductors {},
     GetArchductor {
@@ -2784,6 +2792,9 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ListAttention {} => "list_attention".to_owned(),
         ArchcarRequest::ListChatStops { include_past } => {
             format!("list_chat_stops include_past={include_past}")
+        }
+        ArchcarRequest::ContinueChat { thread_id, cancel } => {
+            format!("continue_chat thread_id={thread_id} cancel={cancel}")
         }
         ArchcarRequest::ListArchductors {} => "list_archductors".to_owned(),
         ArchcarRequest::GetArchductor { id } => format!("get_archductor id={id}"),

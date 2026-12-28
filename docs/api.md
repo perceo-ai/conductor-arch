@@ -249,7 +249,10 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   `chat_stop_changed { thread_id }` says to read it again. Treat `unclear` as
   "do nothing automatically". `holds_queue` says that a usage limit keeps the
   chat's `waiting_messages` back; `parked` that they stay until the person sends
-  something, because the person stopped the chat. CLI: `archductor archcar stops`.
+  something, because the person stopped the chat. `can_continue` says to offer continuing;
+  `continue_chat { thread_id, cancel }` accepts that or takes it back, and
+  `continuing` is set in between. CLI: `archductor archcar stops` and
+  `archductor archcar continue`.
 - Attention: `list_attention` returns `attention { queue }`, one ranked list of
   what needs a human across every workspace on this daemon (read-only; cost
   grows with active workspaces, so the daemon serves one derivation to every
