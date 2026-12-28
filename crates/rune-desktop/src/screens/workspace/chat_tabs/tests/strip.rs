@@ -446,6 +446,45 @@ fn a_finished_turns_menu_copies_its_answer() {
     assert!(!harness.state().overlays.is_open(&menu), "the menu closed");
 }
 
+/// Under an older answer the time and the menu stay out of sight until the
+/// answer is pointed at or the menu has the keyboard. Nothing moves.
+#[test]
+fn an_older_turns_line_shows_when_it_is_wanted() {
+    let (mut harness, _) = open(three());
+    let older = format!("{}-button", menu_key(TALKED, "item-5"));
+    let newest = format!("{}-button", menu_key(TALKED, "item-10"));
+    let rect = |harness: &Harness, key: &str| harness.rect(key).unwrap();
+    let blank = |harness: &mut Harness, key: &str| {
+        let at = rect(harness, key);
+        harness.blank(&[at]) == [true]
+    };
+    let places = [rect(&harness, &older), rect(&harness, &newest)];
+    assert!(blank(&mut harness, &older));
+    assert!(!blank(&mut harness, &newest));
+    // A screen reader finds both all the same.
+    let tree = harness.tree();
+    for key in [&older, &newest] {
+        let button = tree.find(key).unwrap();
+        assert_eq!(button.name.as_deref(), Some(copy::MESSAGE_ACTIONS));
+        assert!(button.can("click"), "{key}");
+    }
+
+    harness.point_at("row-item-5");
+    assert!(!blank(&mut harness, &older), "the answer is pointed at");
+    assert!(harness.snapshot("chat-turn-footer-older-dark").exists());
+    harness.point_at(&tab(TALKED));
+    assert!(blank(&mut harness, &older), "the pointer left");
+
+    harness.focus(&older);
+    assert!(!blank(&mut harness, &older), "the keyboard is on the menu");
+    harness.press(rune::Key::Enter, rune::Mods::default());
+    assert!(harness.state().overlays.is_open(&menu_key(TALKED, "item-5")));
+    assert!(!blank(&mut harness, &older), "the menu is open");
+    harness.press(rune::Key::Escape, rune::Mods::default());
+    assert_eq!([rect(&harness, &older), rect(&harness, &newest)], places);
+    harness.assert_accessible();
+}
+
 /// The menu works from the keyboard, and gives focus back.
 #[test]
 fn a_finished_turns_menu_opens_from_the_keyboard() {

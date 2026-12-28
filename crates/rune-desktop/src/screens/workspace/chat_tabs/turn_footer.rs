@@ -1,6 +1,10 @@
 //! The line under the answer that ends a finished turn: how long the turn
 //! took, then a menu that copies the answer or forks the chat there.
 //!
+//! Under the newest one it always shows. Under an older one it shows while
+//! the pointer is on the answer or the keyboard is in the line. Its room is
+//! there either way, so nothing moves, and a screen reader always finds it.
+//!
 //! An Archductor is one chat and has no second one, so its menu only copies.
 
 use std::rc::Rc;
@@ -39,6 +43,11 @@ fn ending<'a>(app: &AppState, chat: &'a Chat, index: usize) -> Option<&'a Row> {
     ends.then_some(row)
 }
 
+/// Whether no turn of `chat` that ended has a line below row `index`.
+fn is_newest(app: &AppState, chat: &Chat, index: usize) -> bool {
+    !(index + 1..chat.rows.len()).rev().any(|later| ending(app, chat, later).is_some())
+}
+
 /// `drawn` is row `index` of `chat`. When that row ends a finished turn,
 /// the line goes under it. [`menus`] draws the menu it opens.
 #[must_use]
@@ -65,7 +74,11 @@ pub fn attach(
         .pt(space::XS)
         .children(took)
         .child(Menu::trigger(&key, app, kit, button));
-    col().w_full().child(drawn).child(line)
+    // The pointer is on the menu, not on the answer, while that is open.
+    if app.overlays.is_open(&key) || is_newest(app, chat, index) {
+        return col().w_full().child(drawn).child(line);
+    }
+    col().w_full().hover_group().child(drawn).child(line.group_opacity(0.0, 1.0))
 }
 
 /// Draw the open menu of one of `chat`'s turns, if one is open. The rows
