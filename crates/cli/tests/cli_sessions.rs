@@ -4619,8 +4619,11 @@ fn wait_for_session_log_contains(root: &Path, workspace: &str, needle: &str) {
 /// the input's own enqueue. Each may wait up to the daemon's
 /// `SQLITE_BUSY_TIMEOUT` (15s, `crates/core/src/storage.rs`) for another
 /// connection's lock. The old 15s budget left room for one such wait and
-/// nothing else. A queued input also waits behind the session's event pump,
-/// which runs the last turn's metadata and summary refresh before it drains.
+/// nothing else. A queued input also waits on the session's single event pump,
+/// which handles one event at a time: a refresh raised by an earlier event (a
+/// mid-turn SessionMessagesUpdated whose context maintenance is due) delays the
+/// TurnCompleted that claims the input. Within one TurnCompleted the claim runs
+/// ahead of that event's refresh (server.rs:7245 before :7251).
 ///
 /// Measured on an 8-core VM with eight copies of the queue-behind-a-turn test
 /// running at once (85 runs): `result` to next input took a median of 1.6s,
