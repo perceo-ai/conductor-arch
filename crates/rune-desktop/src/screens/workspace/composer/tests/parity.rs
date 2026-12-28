@@ -453,3 +453,71 @@ fn the_menu_of_selected_text_quotes_it() {
     harness.advance(0.1);
     assert!(draft(&harness).contains("> The timer is rebuilt"), "{}", draft(&harness));
 }
+
+/// `@terminal` puts what a terminal shows in the message, as a file.
+#[test]
+fn a_terminal_is_mentioned_as_a_file_of_what_it_shows() {
+    let mut harness = Desk::default().open();
+    harness.change(|app| {
+        let dock = app.screens.workspace.terminal.dock_mut(fixtures::FIRST_WORKSPACE);
+        for screen in ["$ make dev\nready on :3000", "$ cargo test\n2 failed"] {
+            let id = dock.open_terminal(1000).expect("room for a terminal");
+            dock.terminal_mut(id).expect("it").screen.apply(screen);
+        }
+    });
+    type_text(&mut harness, "Why did @termi");
+    assert!(harness.has_text("2 failed"), "{:?}", harness.texts());
+    harness.assert_accessible();
+    assert!(harness.snapshot("composer-mention-terminal-dark").exists());
+    harness.press(Key::Down, Mods::NONE);
+    harness.press(Key::Enter, Mods::NONE);
+    let saved = requests(&harness, |request| matches!(request, ArchcarRequest::SaveChatPaste { .. }));
+    let [ArchcarRequest::SaveChatPaste { text, .. }] = saved.as_slice() else {
+        panic!("one file, not {saved:?}");
+    };
+    assert_eq!(text, "$ cargo test\n2 failed");
+    assert_eq!(draft(&harness), "Why did @.context/archductor/7/paste-1.txt ");
+    assert!(sent(&harness).is_empty(), "Return picked the terminal; it did not send");
+}
+
+/// `#` puts a workspace's pull request in the message, address and all.
+#[test]
+fn a_pull_request_is_mentioned_by_its_number() {
+    let mut harness = Desk::default().open();
+    type_text(&mut harness, "Compare with #31");
+    let tree = harness.tree();
+    let menu = tree.find(&keys::menu(THREAD)).expect("the menu");
+    assert_eq!(menu.name.as_deref(), Some(copy::PULL_REQUESTS_MENU));
+    harness.assert_accessible();
+    assert!(harness.snapshot("composer-mention-pull-request-dark").exists());
+    harness.press(Key::Text("1".to_owned()), Mods::NONE);
+    harness.press(Key::Enter, Mods::NONE);
+    assert_eq!(draft(&harness), "Compare with #311 (https://example.invalid/pull/311) ");
+}
+
+/// A number no pull request has may be an issue's: Return sends it as it
+/// was typed, and the arrow keys still reach what is offered.
+#[test]
+fn a_number_without_a_pull_request_is_sent_as_typed() {
+    let desk = Desk::default();
+    desk.set_session(Some(AgentSessionState::WaitingForInput));
+    let mut harness = desk.open();
+    type_text(&mut harness, "Fix #31");
+    assert!(harness.has(&keys::menu(THREAD)), "it still offers the longer numbers");
+    harness.assert_accessible();
+    harness.press(Key::Enter, Mods::NONE);
+    let messages = sent(&harness);
+    let [ArchcarRequest::QueueChatInput { input, .. } | ArchcarRequest::SendInput { input, .. }] =
+        messages.as_slice()
+    else {
+        panic!("one message, not {messages:?}");
+    };
+    assert_eq!(input, "Fix #31");
+
+    let mut harness = Desk::default().open();
+    type_text(&mut harness, "Fix #31");
+    harness.press(Key::Down, Mods::NONE);
+    harness.press(Key::Enter, Mods::NONE);
+    assert_eq!(draft(&harness), "Fix #318 (https://example.invalid/pull/318) ");
+    assert!(sent(&harness).is_empty());
+}

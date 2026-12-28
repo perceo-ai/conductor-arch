@@ -7,7 +7,7 @@ use crate::domain::chat::Effort;
 
 /// What a screen reader calls the input.
 pub const INPUT_LABEL: &str = "Message";
-pub const PLACEHOLDER: &str = "Ask for a change, @ a file or / a command";
+pub const PLACEHOLDER: &str = "Ask for a change. @ file, # pull request, / command";
 pub const PLACEHOLDER_PLANNING: &str = "Describe what to plan";
 pub const PLACEHOLDER_REVISING: &str = "What should change in the plan?";
 pub const REGION_LABEL: &str = "Write a message";
@@ -22,12 +22,19 @@ pub fn quote_chip(start: &str, cut: bool) -> String {
     format!("“{start}{more}”")
 }
 
+/// A pull request as the agent reads it: it cannot open a chip.
+#[must_use]
+pub fn pull_request_with_address(number: i64, url: &str) -> String {
+    format!("#{number} ({url})")
+}
+
 pub const SEND: &str = "Send";
 pub const STOP: &str = "Stop";
 pub const STOP_FAILED: &str = "The agent could not be stopped";
 
 pub const FILES_MENU: &str = "Files";
 pub const COMMANDS_MENU: &str = "Commands";
+pub const PULL_REQUESTS_MENU: &str = "Pull requests";
 
 pub const AGENT_AND_MODEL: &str = "Agent and model";
 /// The one choice under an agent that has no choice of model.

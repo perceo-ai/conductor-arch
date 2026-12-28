@@ -1,12 +1,13 @@
-//! The mention menu: a list hung above the composer while `@` or `/` is
-//! being typed. Focus stays in the input; the input names the highlighted
+//! The mention menu: a list hung above the composer while `@`, `/` or `#`
+//! is being typed. Focus stays in the input; the input names the highlighted
 //! row to assistive technology.
 
 use rune::{El, Tx, col};
 use rune_kit::{Placement, popover};
 
 use super::keys;
-use super::mention::{Choice, Kind};
+use super::document::Chip;
+use super::mention::{Choice, Kind, Pick};
 use super::model::{Menu, Target};
 use super::update::{Msg, update};
 use crate::state::AppState;
@@ -27,6 +28,7 @@ pub fn view(ui: &mut Ui, target: &Target, menu: &Menu) {
         .label(match menu.kind {
             Kind::File => copy::FILES_MENU,
             Kind::Command => copy::COMMANDS_MENU,
+            Kind::PullRequest => copy::PULL_REQUESTS_MENU,
         })
         .w(size::MENTION_MENU)
         .max_h(size::MENTION_MENU_MAX)
@@ -59,7 +61,7 @@ pub fn view(ui: &mut Ui, target: &Target, menu: &Menu) {
 }
 
 fn row(ui: &Ui, thread_id: i64, menu: &Menu, choice: &Choice, index: usize) -> El {
-    let (count, active) = (menu.choices.len(), index == menu.cursor);
+    let (count, active) = (menu.choices.len(), Some(index) == menu.cursor);
     let theme = &ui.theme;
     let line = ui::pressable(theme, col())
         .key(keys::menu_row(thread_id, index))
@@ -79,10 +81,10 @@ fn row(ui: &Ui, thread_id: i64, menu: &Menu, choice: &Choice, index: usize) -> E
     let line = if choice.detail.is_empty() {
         line
     } else {
-        // A file's detail is its path, a command's is a sentence.
-        let detail = match menu.kind {
-            Kind::File => ui::path,
-            Kind::Command => ui::line,
+        // A file's detail is its path, and the end of a path says most.
+        let detail = match choice.pick {
+            Pick::Chip(Chip::File { .. }) => ui::path,
+            Pick::Chip(_) | Pick::Terminal(_) => ui::line,
         };
         line.child(detail(&choice.detail, typography::CAPTION, theme.text.label))
     };

@@ -7,10 +7,12 @@ use archductor_core::session_kind::SessionKind;
 use rune::Tx;
 
 use super::controls;
-use super::mention::{self, Kind};
+use super::limits::TERMINAL_LINES;
+use super::mention::{self, Kind, Pick};
 use super::model;
-use super::saved;
+use super::paste;
 use super::quote;
+use super::saved;
 use super::send::{self, Delivery};
 use super::sources;
 use super::state::Problem;
@@ -21,6 +23,7 @@ use crate::domain::chat::Effort;
 use crate::screens::workspace::chat::{self, Phase};
 use super::keys;
 use crate::screens::workspace::chats;
+use crate::screens::workspace::terminal::TerminalId;
 use crate::state::AppState;
 use crate::strings::composer as copy;
 use crate::ui::overlay;
@@ -82,22 +85,27 @@ pub fn update(app: &mut AppState, msg: Msg) {
                 return;
             };
             let cursor = mention::step(menu.cursor, step, menu.choices.len());
-            app.screens.workspace.composer.chat_mut(thread_id).menu_cursor = cursor;
+            app.screens.workspace.composer.chat_mut(thread_id).menu_cursor = Some(cursor);
         }
         Msg::MenuPick { thread_id, row } => {
             let Some(menu) = menu(app, thread_id) else {
                 return;
             };
-            let Some(choice) = menu.choices.get(row.unwrap_or(menu.cursor)) else {
+            let Some(choice) = menu.choices.get(row.or(menu.cursor).unwrap_or_default()) else {
                 return;
             };
             let key = model::draft_key(app, thread_id);
             let composer = &mut app.screens.workspace.composer;
-            composer
-                .draft_mut(key)
-                .insert_chip(Some(menu.range), choice.chip.clone());
-            composer.chat_mut(thread_id).menu_cursor = 0;
             composer.touched();
+            composer.chat_mut(thread_id).menu_cursor = None;
+            let draft = composer.draft_mut(key);
+            match choice.pick.clone() {
+                Pick::Chip(chip) => draft.insert_chip(Some(menu.range), chip),
+                Pick::Terminal(terminal) => {
+                    draft.remove(menu.range);
+                    attach_terminal(app, thread_id, terminal);
+                }
+            }
         }
         Msg::MenuDismiss { thread_id } => {
             app.screens.workspace.composer.chat_mut(thread_id).menu_dismissed = true;
@@ -123,6 +131,17 @@ pub fn update(app: &mut AppState, msg: Msg) {
     }
 }
 
+/// Put what `terminal` shows in the message, as a file.
+fn attach_terminal(app: &mut AppState, thread_id: i64, terminal: TerminalId) {
+    let Some(target) = model::target(app, thread_id) else {
+        return;
+    };
+    let terminals = &app.screens.workspace.terminal;
+    if let Some(shown) = terminals.shown(&target.workspace, terminal, TERMINAL_LINES) {
+        paste::save_text(app, thread_id, shown);
+    }
+}
+
 fn menu(app: &AppState, thread_id: i64) -> Option<model::Menu> {
     model::menu(app, &model::target(app, thread_id)?)
 }
@@ -134,7 +153,7 @@ fn edited(app: &mut AppState, thread_id: i64) {
     let key = model::draft_key(app, thread_id);
     let trigger = app.screens.workspace.composer.draft(&key).trigger();
     let state = app.screens.workspace.composer.chat_mut(thread_id);
-    state.menu_cursor = 0;
+    state.menu_cursor = None;
     let Some(trigger) = trigger else {
         state.menu_dismissed = false;
         return;
@@ -143,6 +162,8 @@ fn edited(app: &mut AppState, thread_id: i64) {
     // the mention, and again only if nothing has been read yet.
     let starting = trigger.query.is_empty();
     match trigger.kind {
+        // Known already: the workspaces are always kept current.
+        Kind::PullRequest => {}
         Kind::Command => {
             if starting || !app.screens.workspace.composer.skills.has_answered() {
                 sources::load_skills(app);

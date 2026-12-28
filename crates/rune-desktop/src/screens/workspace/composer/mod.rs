@@ -3,7 +3,7 @@
 //! - `document`, `draft`: what is typed. Text with chips in it, one draft
 //!   per chat and machine.
 //! - `saved`: keeping drafts over a restart, and which chats have one.
-//! - `mention`: what `@` and `/` offer.
+//! - `mention`: what `@`, `/` and `#` offer.
 //! - `send`: the one path a message takes out.
 //! - `controls`: model, effort, fast, plan and ask.
 //! - `recall`: Up and Down through what was sent before.

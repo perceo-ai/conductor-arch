@@ -17,6 +17,8 @@ pub enum Chip {
     Command { name: String },
     /// Something said earlier in the chat.
     Quote { text: String },
+    /// The pull request of a workspace.
+    PullRequest { number: i64, url: String },
 }
 
 impl Chip {
@@ -27,6 +29,7 @@ impl Chip {
             Self::File { path } => file_name(path).to_owned(),
             Self::Command { name } => format!("/{name}"),
             Self::Quote { text } => quote_label(text),
+            Self::PullRequest { number, .. } => format!("#{number}"),
         }
     }
 
@@ -36,6 +39,7 @@ impl Chip {
             Self::File { path } => format!("@{path}"),
             Self::Command { name } => format!("/{name}"),
             Self::Quote { text } => quoted(text),
+            Self::PullRequest { number, url } => copy::pull_request_with_address(*number, url),
         }
     }
 
@@ -45,6 +49,8 @@ impl Chip {
             Self::File { path } => format!("{{{}}}", file_name(path)),
             Self::Command { name } => format!("/{name}"),
             Self::Quote { text } => quoted(text),
+            // A link, which the timeline draws with how it is doing.
+            Self::PullRequest { number, url } => format!("[#{number}]({url})"),
         }
     }
 }
@@ -182,6 +188,19 @@ mod tests {
         assert_eq!(document.for_agent(), written);
         assert_eq!(document.for_reader(), written);
         assert_eq!(Document(vec![quote("a"), text(" ")]).for_agent(), "> a");
+    }
+
+    #[test]
+    fn a_pull_request_goes_with_its_address() {
+        let document = Document(vec![
+            Node::Text("Merge ".to_owned()),
+            Node::Chip(Chip::PullRequest {
+                number: 311,
+                url: "https://example.invalid/pull/311".to_owned(),
+            }),
+        ]);
+        assert_eq!(document.for_agent(), "Merge #311 (https://example.invalid/pull/311)");
+        assert_eq!(document.for_reader(), "Merge [#311](https://example.invalid/pull/311)");
     }
 
     #[test]

@@ -13,6 +13,13 @@ pub const ATTACHMENT_MAX_BYTES: u64 = 25 * 1024 * 1024;
 /// How many rows a mention menu offers.
 pub const MENU_ROWS: usize = 8;
 
+/// `@terminal` is offered once this many of its letters are typed: fewer
+/// are more often the start of a file's name.
+pub const TERMINAL_QUERY_MIN: usize = 3;
+
+/// The most lines of a terminal that go with a message.
+pub const TERMINAL_LINES: usize = 500;
+
 /// A command query this long also searches descriptions.
 pub const DESCRIPTION_QUERY_MIN: usize = 3;
 

@@ -25,7 +25,7 @@ mod view;
 pub(super) mod tests;
 
 pub use scripts::{Availability, Runnable, ScriptKind};
-pub use state::State;
+pub use state::{Output, State, TerminalId};
 pub use session::{on_daemon_event, on_resync};
 pub use update::{Msg, on_tick, update};
 pub use view::view;
