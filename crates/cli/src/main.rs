@@ -26,6 +26,7 @@ use archductor_core::settings::{
     app_shared_settings_to_toml, repository_settings_from_toml, save_app_shared_settings_from_toml,
     save_repository_settings_from_toml, SettingsLayer,
 };
+use archductor_core::text_search::{TextSearchCut, TextSearchQuery};
 use archductor_core::workspace::{
     CreateWorkspace, LinkedDirectory, LocalChatHistoryMessage, LocalChatHistorySummary,
     ProcessRecord, ProcessStatus, SessionHarnessOptions, SessionKind, SessionLaunch, Workspace,
@@ -726,6 +727,24 @@ enum ArchcarCommand {
     /// List plan markdown saved under the workspace's .context/plans/.
     ContextPlans {
         workspace: String,
+    },
+    /// Find text in a workspace's files. Ignored files are left out.
+    SearchFiles {
+        workspace: String,
+        text: String,
+        #[arg(long)]
+        match_case: bool,
+        #[arg(long)]
+        whole_word: bool,
+        /// Read the text as a regular expression, matched within one line.
+        #[arg(long)]
+        regex: bool,
+        /// Only files whose path contains this or matches it as a glob, such
+        /// as '*.rs' or 'src/**/*.ts'.
+        #[arg(long, value_name = "FILTER")]
+        path: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
     /// List files in a workspace checkout (for the file browser).
     WorkspaceFiles {
@@ -2364,6 +2383,34 @@ fn run_cli() -> Result<()> {
                     print_archcar_response(
                         client.send(ArchcarRequest::ListContextPlans { workspace })?,
                     );
+                }
+                ArchcarCommand::SearchFiles {
+                    workspace,
+                    text,
+                    match_case,
+                    whole_word,
+                    regex,
+                    path,
+                    json,
+                } => {
+                    let query = TextSearchQuery {
+                        text,
+                        match_case,
+                        whole_word,
+                        regex,
+                        path_filter: path,
+                    };
+                    let response = client.send(ArchcarRequest::SearchWorkspaceText {
+                        workspace,
+                        query,
+                        place: None,
+                    })?;
+                    match response {
+                        ArchcarResponse::WorkspaceTextSearch { result, .. } if json => {
+                            println!("{}", serde_json::to_string_pretty(&result)?);
+                        }
+                        response => print_archcar_response(response),
+                    }
                 }
                 ArchcarCommand::WorkspaceFiles { workspace } => {
                     print_archcar_response(
@@ -5183,6 +5230,44 @@ fn print_archcar_response(response: ArchcarResponse) {
             // Beside the list, not in it, so the paths can still be piped.
             if truncated {
                 eprintln!("This workspace has more files. Only the first {listed} are listed.");
+            }
+        }
+        ArchcarResponse::WorkspaceTextSearch { result, .. } => {
+            for line in &result.lines {
+                println!(
+                    "{}:{}:{}: {}",
+                    observe::terminal_safe(&line.path),
+                    line.line,
+                    line.column,
+                    observe::terminal_safe(&line.text)
+                );
+            }
+            // Beside the results, not in them, so they can still be piped.
+            match result.cut {
+                Some(TextSearchCut::Lines) => {
+                    eprintln!("There are more matches. Only the first ones are listed.");
+                }
+                Some(TextSearchCut::LinesInFile) => {
+                    eprintln!("Some files have more matches than are listed.");
+                }
+                Some(TextSearchCut::LongLines) => {
+                    eprintln!("Only the start of very long lines was searched.");
+                }
+                Some(TextSearchCut::Replaced) => {
+                    eprintln!("A newer search stopped this one.");
+                }
+                Some(TextSearchCut::Time) => {
+                    eprintln!("The search took too long and stopped. There may be more matches.");
+                }
+                None if result.lines.is_empty() => eprintln!("No matches."),
+                None => {}
+            }
+            match result.skipped {
+                0 => {}
+                1 => eprintln!("1 file was not searched: it is over 2 MB or not UTF-8 text."),
+                files => {
+                    eprintln!("{files} files were not searched: over 2 MB or not UTF-8 text.");
+                }
             }
         }
         ArchcarResponse::WorkspaceFileContent {

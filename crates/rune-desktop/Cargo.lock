@@ -28,6 +28,7 @@ dependencies = [
  "ignore",
  "notify",
  "portable-pty",
+ "regex",
  "rusqlite",
  "rustix",
  "serde",

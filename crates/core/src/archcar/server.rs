@@ -552,6 +552,7 @@ impl ArchcarServer {
         // Stop the background threads too when the loop ended for a restart.
         shutdown.store(true, Ordering::SeqCst);
         begin_shutdown(&self.state);
+        crate::text_search::stop_all();
         for handler in handlers {
             let _ = handler.join();
         }
@@ -2944,6 +2945,25 @@ fn dispatch_request_with_auth(
                     workspace,
                     files: list.files,
                     truncated: list.truncated,
+                },
+                Err(err) => ArchcarResponse::Error {
+                    message: err.to_string(),
+                },
+            }
+        }
+        ArchcarRequest::SearchWorkspaceText {
+            workspace,
+            query,
+            place,
+        } => {
+            let db_path = state.lock().unwrap().db_path.clone();
+            match WorkspaceStore::open_app(&db_path)
+                .and_then(|store| store.search_text(&workspace, &query, place.as_deref()))
+            {
+                Ok(result) => ArchcarResponse::WorkspaceTextSearch {
+                    workspace,
+                    query,
+                    result,
                 },
                 Err(err) => ArchcarResponse::Error {
                     message: err.to_string(),
@@ -7979,6 +7999,7 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::GetChatTranscript { .. }
             | ArchcarRequest::ListContextPlans { .. }
             | ArchcarRequest::ListWorkspaceFiles { .. }
+            | ArchcarRequest::SearchWorkspaceText { .. }
             | ArchcarRequest::ReadWorkspaceFile { .. }
             | ArchcarRequest::GetWorkspaceChanges { .. }
             | ArchcarRequest::GetWorkspaceDiff { .. }
