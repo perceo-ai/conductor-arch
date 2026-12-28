@@ -358,6 +358,29 @@ archductor archcar usage             # one block per provider
 archductor archcar usage --refresh   # skip the cache
 ```
 
+### When a chat stops at a limit
+
+When Claude Code or Codex refuses to go on with a turn, the daemon keeps the
+reason with the chat until its next turn starts:
+
+```bash
+archductor archcar stops             # chats stopped now, and why
+archductor archcar stops --all       # also the ones that have gone on since
+archductor archcar stops --all --json
+```
+
+| Reason | What it means |
+| --- | --- |
+| Usage limit | A plan window is used up. The reset time is shown when the provider gave one. |
+| Spending | Credits or a spending limit ran out. Waiting does not help. |
+| Signed out | The provider no longer accepts this machine's sign-in. |
+| Too many requests | A short rate limit, which the agent's own CLI retries. |
+| Not recognised | Anything else. Archductor does not guess from the wording of a message. |
+
+`--json` includes the shape of what the provider sent: field names, codes and
+numbers, never message text. The last 200 past stops are kept. The desktop and
+iPhone apps do not show the reason yet.
+
 ## MCP
 
 Archductor is an MCP server, so an agent can query and drive Archductor itself.

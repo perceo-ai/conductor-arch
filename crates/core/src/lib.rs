@@ -58,6 +58,7 @@ pub mod skills;
 pub mod storage;
 pub mod terminal_logs;
 pub mod todos;
+pub mod turn_stop;
 pub mod update_check;
 pub mod workflow_actions;
 pub mod workspace;

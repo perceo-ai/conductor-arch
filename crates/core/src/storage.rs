@@ -629,6 +629,23 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           PRIMARY KEY (metric, value)
         );
 
+        -- Why a chat's turn was refused by its provider (see turn_stop.rs).
+        -- At most one row per chat has no cleared_at: the chat's current stop.
+        CREATE TABLE IF NOT EXISTS turn_stops (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          thread_id INTEGER NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+          provider TEXT NOT NULL,
+          cause TEXT NOT NULL,
+          limit_window TEXT,
+          resets_at INTEGER,
+          shapes_json TEXT NOT NULL DEFAULT '[]',
+          stopped_at INTEGER NOT NULL,
+          cleared_at INTEGER
+        );
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_turn_stops_current
+          ON turn_stops(thread_id) WHERE cleared_at IS NULL;
+
         CREATE TABLE IF NOT EXISTS layout_presets (
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,

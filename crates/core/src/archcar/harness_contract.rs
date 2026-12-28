@@ -391,6 +391,10 @@ pub enum HarnessEffect {
         message: String,
         retry_after_ms: Option<u64>,
     },
+    /// The provider refused to go on with the turn. Comes before the
+    /// `TurnCompleted` it explains, so whoever reacts to the turn's end can
+    /// already look up why it ended.
+    TurnStopped(crate::turn_stop::TurnStop),
     Warning(String),
     Fatal(String),
     ResumeRequired,

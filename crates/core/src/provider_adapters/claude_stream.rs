@@ -14,6 +14,7 @@ use crate::provider_events::{
     ProviderEventContext, ProviderEventDraft, ProviderEventKind, ProviderEventPhase,
 };
 use crate::provider_projection::{BACKGROUND_AGENT_LAUNCH_BODY, BACKGROUND_AGENT_TASK_SUBTYPE};
+use crate::turn_stop::{claude_failed_result, claude_refusal, TurnStop};
 use crate::workspace::SessionKind;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -108,6 +109,8 @@ pub(crate) struct ClaudeManagedAdapter {
     /// holding, which decides what of those inputs may be put back. An input
     /// written after the stop is not the stop's to settle.
     pending_interrupts: HashMap<String, Vec<String>>,
+    /// Why the provider refused the running turn, until its `result` arrives.
+    refusal: Option<TurnStop>,
 }
 
 /// What the provider's answer to one stop means, in our own ids.
@@ -341,6 +344,7 @@ impl ClaudeManagedAdapter {
             plan_mode: false,
             interrupt_pending: false,
             pending_interrupts: HashMap::new(),
+            refusal: None,
         }
     }
 
@@ -774,12 +778,24 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                             effects.push(HarnessEffect::Fatal(message));
                         }
                     }
+                    let refusal = self.refusal.take();
+                    let stop = (status == ClaudeResultStatus::Failed).then(|| {
+                        let failed = claude_failed_result(&event.raw_json);
+                        match refusal {
+                            Some(refusal) => refusal.followed_by(failed),
+                            None => failed,
+                        }
+                    });
+                    let before = effects.len();
                     self.tracker.note_terminal_result(
                         terminal_result_id
                             .unwrap_or_else(|| claude_fallback_event_id(&event.raw_json)),
                         status,
                         &mut effects,
                     );
+                    if let Some(stop) = stop {
+                        insert_turn_stop(&mut effects, before, stop);
+                    }
                     if self.tracker.ready() {
                         effects.push(HarnessEffect::Ready);
                     }
@@ -810,11 +826,17 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                     retry_after_ms: limit_retry_after_ms,
                 });
                 if limit_rejects_request {
+                    // The `result` that usually follows says less than this
+                    // event does, so the reason is kept for it.
+                    let refusal = claude_refusal(&event.raw_json);
+                    self.refusal = Some(refusal.clone());
+                    let before = effects.len();
                     self.tracker.note_terminal_result(
                         claude_fallback_event_id(&event.raw_json),
                         ClaudeResultStatus::Failed,
                         &mut effects,
                     );
+                    insert_turn_stop(&mut effects, before, refusal);
                     if self.tracker.ready() {
                         effects.push(HarnessEffect::Ready);
                     }
@@ -2226,6 +2248,16 @@ fn deferred_tool_result(value: &Value) -> Option<&Value> {
     value
         .get("tool_use_result")
         .filter(|result| result.get("type").and_then(Value::as_str) == Some("tool_deferred"))
+}
+
+/// Put the reason in front of the completion it explains, which is among the
+/// effects from `from` on when this message completed a turn.
+fn insert_turn_stop(effects: &mut Vec<HarnessEffect>, from: usize, stop: TurnStop) {
+    let at = effects[from..]
+        .iter()
+        .position(|effect| matches!(effect, HarnessEffect::TurnCompleted { .. }))
+        .map_or(effects.len(), |offset| from + offset);
+    effects.insert(at, HarnessEffect::TurnStopped(stop));
 }
 
 fn rate_limit_message(value: &Value) -> String {
@@ -4948,16 +4980,77 @@ mod tests {
             })
             .unwrap();
 
-        assert!(effects.iter().any(|effect| matches!(
-            effect,
-            HarnessEffect::TurnCompleted {
-                local_input_id,
-                status: HarnessTurnStatus::Failed,
-            } if local_input_id == "limited-input"
-        )));
+        let completed = effects.iter().position(|effect| {
+            matches!(
+                effect,
+                HarnessEffect::TurnCompleted {
+                    local_input_id,
+                    status: HarnessTurnStatus::Failed,
+                } if local_input_id == "limited-input"
+            )
+        });
+        let stopped = effects
+            .iter()
+            .position(|effect| matches!(effect, HarnessEffect::TurnStopped(_)));
+        assert!(stopped.is_some() && stopped < completed);
         assert!(effects
             .iter()
             .any(|effect| matches!(effect, HarnessEffect::Ready)));
+    }
+
+    #[test]
+    fn a_refused_turn_says_why_before_it_completes_and_the_result_adds_nothing_vaguer() {
+        let mut adapter = ClaudeManagedAdapter::new(HarnessAdapterContext {
+            session_id: 7,
+            thread_id: 11,
+            workspace: "fixture-workspace".to_owned(),
+            native_session_id: None,
+            controls: Default::default(),
+        });
+        adapter.tracker.initialized = true;
+        let mut observe = |payload: &str| {
+            adapter
+                .observe_native(NativeRecord {
+                    provider_key: CLAUDE_PROVIDER_NAME,
+                    payload: format!("{payload}\n").into_bytes(),
+                })
+                .unwrap()
+        };
+        let stops = |effects: &[HarnessEffect]| {
+            effects
+                .iter()
+                .filter_map(|effect| match effect {
+                    HarnessEffect::TurnStopped(stop) => Some(stop.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let refused = observe(
+            r#"{"type":"rate_limit_event","session_id":"s1","uuid":"r1","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":1795406400}}"#,
+        );
+        assert_eq!(stops(&refused).len(), 1);
+
+        // A 429 alone would be unclear; after the refusal it is that limit.
+        let result = observe(
+            r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"error":"rate_limit","result":"limit","session_id":"s1","uuid":"r2"}"#,
+        );
+        let stop = stops(&result).remove(0);
+        assert_eq!(stop.cause, crate::turn_stop::TurnStopCause::UsageLimit);
+        assert_eq!(stop.resets_at, Some(1_795_406_400));
+        assert_eq!(stop.shapes.len(), 2);
+
+        // The reason belonged to that turn only.
+        let later = observe(
+            r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"error":"rate_limit","result":"limit","session_id":"s1","uuid":"r3"}"#,
+        );
+        assert_eq!(
+            stops(&later).remove(0).cause,
+            crate::turn_stop::TurnStopCause::Unclear
+        );
+        assert!(stops(&observe(
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"s1","uuid":"r4"}"#,
+        ))
+        .is_empty());
     }
 
     #[test]
