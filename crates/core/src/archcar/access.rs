@@ -217,6 +217,7 @@ mod tests {
             "get_settings",
             "get_settings_source",
             "read_workspace_file",
+            "search_workspace_text",
             "get_workspace_diff",
             "get_commit_diff",
             "compare_checkpoint",

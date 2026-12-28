@@ -2917,6 +2917,21 @@ fn dispatch_request_with_auth(
                 },
             }
         }
+        ArchcarRequest::SearchWorkspaceText { workspace, query } => {
+            let db_path = state.lock().unwrap().db_path.clone();
+            match WorkspaceStore::open_app(&db_path)
+                .and_then(|store| store.search_text(&workspace, &query))
+            {
+                Ok(result) => ArchcarResponse::WorkspaceTextSearch {
+                    workspace,
+                    query,
+                    result,
+                },
+                Err(err) => ArchcarResponse::Error {
+                    message: err.to_string(),
+                },
+            }
+        }
         ArchcarRequest::ReadWorkspaceFile { workspace, path } => {
             let db_path = state.lock().unwrap().db_path.clone();
             match WorkspaceStore::open_app(&db_path).and_then(|s| s.read_file(&workspace, &path)) {
@@ -7775,6 +7790,7 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::GetChatTranscript { .. }
             | ArchcarRequest::ListContextPlans { .. }
             | ArchcarRequest::ListWorkspaceFiles { .. }
+            | ArchcarRequest::SearchWorkspaceText { .. }
             | ArchcarRequest::ReadWorkspaceFile { .. }
             | ArchcarRequest::GetWorkspaceChanges { .. }
             | ArchcarRequest::GetWorkspaceDiff { .. }

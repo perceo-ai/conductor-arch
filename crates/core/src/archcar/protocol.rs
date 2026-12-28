@@ -12,6 +12,7 @@ use crate::provider_interactions::ProviderInteractionRecord;
 use crate::self_update::{AppliedUpdate, UpdateStatus};
 use crate::service::{InstallService, ServiceDoctorReport, ServiceStatus};
 use crate::session_state::AgentSessionState;
+use crate::text_search::{TextSearchQuery, TextSearchResult};
 use crate::workspace::{
     ChatEventRecord, ChatMessageRecord, Checkpoint, DiffFileSummary, ReviewComment,
     SessionHarnessOptions, SessionKind, Todo,
@@ -345,6 +346,11 @@ pub enum ArchcarRequest {
     },
     ListWorkspaceFiles {
         workspace: String,
+    },
+    /// Find text in a workspace's files.
+    SearchWorkspaceText {
+        workspace: String,
+        query: TextSearchQuery,
     },
     ReadWorkspaceFile {
         workspace: String,
@@ -1316,6 +1322,13 @@ pub enum ArchcarResponse {
         /// The workspace has more files than are listed here.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         truncated: bool,
+    },
+    WorkspaceTextSearch {
+        workspace: String,
+        /// The query this answers, so a late reply to an older one can be told
+        /// apart.
+        query: TextSearchQuery,
+        result: TextSearchResult,
     },
     WorkspaceFileContent {
         workspace: String,
@@ -2300,6 +2313,11 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ListWorkspaceFiles { workspace } => {
             format!("list_workspace_files workspace={workspace}")
         }
+        // Summaries reach the log, and people search for secrets.
+        ArchcarRequest::SearchWorkspaceText { workspace, query } => format!(
+            "search_workspace_text workspace={workspace} chars={}",
+            query.text.chars().count()
+        ),
         ArchcarRequest::ReadWorkspaceFile { workspace, path } => {
             format!("read_workspace_file workspace={workspace} path={path}")
         }
@@ -3127,6 +3145,13 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
                 files.len()
             )
         }
+        ArchcarResponse::WorkspaceTextSearch {
+            workspace, result, ..
+        } => format!(
+            "workspace_text_search workspace={workspace} lines={} cut={:?}",
+            result.lines.len(),
+            result.cut
+        ),
         ArchcarResponse::WorkspaceFileContent {
             workspace,
             path,
@@ -4382,6 +4407,17 @@ mod tests {
     #[test]
     fn file_and_settings_requests_round_trip_and_summarize() {
         let cases: Vec<(ArchcarRequest, &str, &str)> = vec![
+            (
+                ArchcarRequest::SearchWorkspaceText {
+                    workspace: "ws".to_owned(),
+                    query: TextSearchQuery {
+                        text: "secret".to_owned(),
+                        ..TextSearchQuery::default()
+                    },
+                },
+                "\"type\":\"search_workspace_text\"",
+                "search_workspace_text workspace=ws chars=6",
+            ),
             (
                 ArchcarRequest::ReadWorkspaceFile {
                     workspace: "ws".to_owned(),
