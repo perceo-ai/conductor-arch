@@ -27,6 +27,7 @@ use crate::archcar::protocol::{
     ArchcarInputKind, SessionHarnessCapabilities,
 };
 use crate::archcar::queue_retry::{database_unavailable, QueueRetries};
+use crate::chat_usage::{codex_context, ContextFill};
 use crate::codex_tui::codex_screen_ready_for_input;
 use crate::harness::{normalize_agent_harness_options, FORCED_APPROVAL_MODE};
 use crate::provider_adapters::acp::AcpAdapter;
@@ -1182,6 +1183,42 @@ fn apply_harness_effect(
             );
             *pending_turn_duration_ms = duration_ms;
         }
+        HarnessEffect::ProviderTurnStarted { turn_id } => {
+            info!(
+                session_id = started.session_id,
+                thread_id = started.thread_id,
+                kind = ?started.kind,
+                turn_id = %turn_id,
+                "provider started a turn by itself"
+            );
+            if let Ok(mut state) = snapshot.lock() {
+                if state.runtime_state == AgentSessionState::Failed {
+                    return;
+                }
+                mark_session_busy_for_input(&mut state);
+                state.turns.note_input(turn_id);
+            }
+            // The turn's first record went out before the busy mark.
+            let _ = event_tx.send(ArchcarEvent::SessionMessagesUpdated {
+                thread_id: started.thread_id,
+            });
+        }
+        HarnessEffect::ProviderTurnCompleted { turn_id } => {
+            info!(
+                session_id = started.session_id,
+                thread_id = started.thread_id,
+                kind = ?started.kind,
+                turn_id = %turn_id,
+                "provider finished the turn it started"
+            );
+            // Only the ledger: `TurnCompleted` answers a message, and nobody
+            // sent one. `Ready` follows if nothing else is outstanding.
+            if let Ok(mut state) = snapshot.lock() {
+                state
+                    .turns
+                    .finish_timed(FinishedTurn::Input(&turn_id), monotonic_millis());
+            }
+        }
         HarnessEffect::TurnSettled { status } => {
             info!(
                 session_id = started.session_id,
@@ -1240,6 +1277,9 @@ fn apply_harness_effect(
                 thread_id: Some(started.thread_id),
                 message,
             });
+        }
+        HarnessEffect::TurnFailed(message) => {
+            report_session_error(runtime_store, event_tx, started, message);
         }
         HarnessEffect::Fatal(message) => {
             mark_provider_session_failed(runtime_store, snapshot, event_tx, started, message);
@@ -1308,7 +1348,10 @@ fn apply_harness_effect(
             clear_turn_stop(runtime_store, event_tx, started.thread_id);
         }
         HarnessEffect::UsageReported(report) => {
-            record_usage(runtime_store, started.thread_id, &report);
+            record_usage(runtime_store, event_tx, started.thread_id, &report);
+        }
+        HarnessEffect::ContextMeasured(fill) => {
+            record_context_fill(runtime_store, event_tx, started.thread_id, fill);
         }
         HarnessEffect::InterruptSettled {
             retained_local_input_ids,
@@ -1547,7 +1590,7 @@ fn build_thread_session_launch(
             provider_port_reservation: None,
         }
     };
-    bind_session_to_workspace(&mut launch.launch, workspace, thread_record.id);
+    bind_session_to_workspace(&mut launch.launch, workspace, thread_record.id, kind);
     bind_session_to_archductor(store, &mut launch.launch, thread_record.id)?;
     persist_thread_launch_options(
         store,
@@ -1684,7 +1727,17 @@ fn prepend_to_path(launch: &mut SessionLaunch, dir: &std::path::Path) {
 /// agent spawns from its own device-wide configuration — which workspace and
 /// chat it is working in. Without this the agent would have to name a workspace
 /// it never chose.
-fn bind_session_to_workspace(launch: &mut SessionLaunch, workspace: &str, thread_id: i64) {
+fn bind_session_to_workspace(
+    launch: &mut SessionLaunch,
+    workspace: &str,
+    thread_id: i64,
+    kind: SessionKind,
+) {
+    // Set either way, so that a terminal does not inherit it.
+    launch.env.push((
+        crate::mcp_server::AGENT_ENV.to_owned(),
+        OsString::from(if kind == SessionKind::SHELL { "0" } else { "1" }),
+    ));
     launch.env.push((
         crate::mcp_server::WORKSPACE_ENV.to_owned(),
         OsString::from(workspace),
@@ -3217,7 +3270,14 @@ fn run_codex_app_server_session_loop(
                         provider_thread_id.as_deref(),
                         connection.model.as_deref(),
                     ) {
-                        record_usage(&runtime_store, started.thread_id, &report);
+                        record_usage(&runtime_store, &event_tx, started.thread_id, &report);
+                    }
+                    if let Some(fill) = codex_context(
+                        &message.value,
+                        provider_thread_id.as_deref(),
+                        connection.model.as_deref(),
+                    ) {
+                        record_context_fill(&runtime_store, &event_tx, started.thread_id, fill);
                     }
                     persist_codex_app_server_message(&runtime_store, &message, &started);
                     // A sub-agent's turns start and end on this connection
@@ -3447,6 +3507,14 @@ fn run_codex_app_server_session_loop(
                                     );
                                 }
                                 CodexInputResponseAction::ReportError => {
+                                    // Before the input counts as failed: the
+                                    // message may go back to the queue.
+                                    record_turn_stop(
+                                        &runtime_store,
+                                        &event_tx,
+                                        &started,
+                                        &turn_stops.refused_start(&message.value),
+                                    );
                                     if let Some(error) = response_error.as_deref() {
                                         let _ = runtime_store.mark_provider_input_failed(
                                             &pending.local_input_id,
@@ -3461,12 +3529,6 @@ fn run_codex_app_server_session_loop(
                                         response_error.unwrap_or_else(|| {
                                             "Codex app-server input request failed".to_owned()
                                         }),
-                                    );
-                                    record_turn_stop(
-                                        &runtime_store,
-                                        &event_tx,
-                                        &started,
-                                        &turn_stops.refused_start(&message.value),
                                     );
                                     // A rejected start, or a refused steer's
                                     // rejected fallback start: no turn has
@@ -4253,6 +4315,7 @@ fn run_claude_stream_session_loop(
                     );
                 }
                 SessionCommand::ApplyControl(control) => {
+                    let answers = matches!(control, HarnessControl::ResolveInteraction { .. });
                     let plan = adapter.plan_control(control);
                     let restart_required = matches!(plan, HarnessControlPlan::RestartRequired(_));
                     apply_provider_control_plan(
@@ -4266,6 +4329,9 @@ fn run_claude_stream_session_loop(
                     );
                     if restart_required {
                         pending_restart = true;
+                    }
+                    if answers {
+                        mark_snapshot_answered(&snapshot, &event_tx, started.thread_id);
                     }
                 }
                 SessionCommand::Resize { .. } => {}
@@ -4852,6 +4918,7 @@ fn run_acp_session_loop(
                     );
                 }
                 SessionCommand::ApplyControl(control) => {
+                    let answers = matches!(control, HarnessControl::ResolveInteraction { .. });
                     let plan = adapter.plan_control(control);
                     apply_provider_control_plan(
                         &runtime_store,
@@ -4862,6 +4929,9 @@ fn run_acp_session_loop(
                         &harness_name,
                         plan,
                     );
+                    if answers {
+                        mark_snapshot_answered(&snapshot, &event_tx, started.thread_id);
+                    }
                 }
                 SessionCommand::Resize { .. } => {}
             }
@@ -5631,6 +5701,26 @@ fn mark_snapshot_awaiting_input(snapshot: &Arc<Mutex<SessionSnapshot>>) {
     }
 }
 
+/// The answer has gone to the provider, which goes on with the turn it held.
+///
+/// Only a session [`mark_snapshot_awaiting_input`] left waiting is working
+/// again: one that is ready has ended that turn meanwhile, and one that failed
+/// stays failed. With another question still open the chat keeps reading as
+/// waiting, because open questions are counted before this state is looked at.
+fn mark_snapshot_answered(
+    snapshot: &Arc<Mutex<SessionSnapshot>>,
+    event_tx: &Sender<ArchcarEvent>,
+    thread_id: i64,
+) {
+    if let Ok(mut state) = snapshot.lock() {
+        if state.ready || state.runtime_state != AgentSessionState::WaitingForInput {
+            return;
+        }
+        state.runtime_state = AgentSessionState::Running;
+    }
+    let _ = event_tx.send(ArchcarEvent::SessionMessagesUpdated { thread_id });
+}
+
 /// Same guard as [`mark_snapshot_awaiting_input`], and for the same reason:
 /// a stray "ready" from the provider must not revive a session this loop has
 /// already given up on.
@@ -6098,29 +6188,27 @@ fn try_reclaim_unsettled_session_inputs(
         let replayable = input.input_kind == input_kind_storage_label(&ArchcarInputKind::User);
         let recovered = store.in_transaction(|store| {
             store.mark_provider_input_failed(&input.id, reason)?;
-            if replayable {
-                // `provider_input` is the exact text `enqueue_provider_input`
-                // was given for this turn -- Composer's file chips and picked
-                // context included. It is NOT the wire text a provider
-                // connection sends (that is composed separately, with any
-                // first-turn/recovery preamble layered on afterward, and never
-                // persisted here). Falling back to `visible_input`'s shortened
-                // display text -- as this once did -- hands the replacement
-                // session a message stripped of that context, the same bug
-                // `recover_undelivered_input` and `requeue_failed_direct_input`
-                // fix at their own sites.
-                store.enqueue_chat_input_front(
-                    started.thread_id,
-                    &input.provider_input,
-                    input.visible_input.as_deref(),
-                    ArchcarInputKind::User,
-                    started.kind,
-                )?;
+            if !replayable {
+                return Ok(false);
             }
-            Ok(())
+            // `provider_input` is the exact text `enqueue_provider_input` was
+            // given for this turn -- Composer's file chips and picked context
+            // included. It is NOT the wire text a provider connection sends
+            // (that is composed separately, with any first-turn/recovery
+            // preamble layered on afterward, and never persisted here). Falling
+            // back to `visible_input`'s shortened display text -- as this once
+            // did -- hands the replacement session a message stripped of that
+            // context, the same bug `recover_undelivered_input` and
+            // `requeue_failed_direct_input` fix at their own sites.
+            store.put_back_chat_input(
+                started.thread_id,
+                &input.provider_input,
+                input.visible_input.as_deref(),
+                started.kind,
+            )
         });
         match recovered {
-            Ok(()) => requeued += usize::from(replayable),
+            Ok(put_back) => requeued += usize::from(put_back),
             Err(err) if database_unavailable(&err) => return Err(err),
             // The queue will never accept this one. Settle it alone, so it
             // does not keep the ones before it from coming back.
@@ -6364,10 +6452,13 @@ fn record_turn_stop(
         "provider refused to go on with the turn"
     );
     match runtime_store.record_turn_stop(started.thread_id, stop) {
-        Ok(()) => {
-            let _ = event_tx.send(ArchcarEvent::ChatStopChanged {
-                thread_id: started.thread_id,
-            });
+        Ok(put_back) => {
+            let thread_id = started.thread_id;
+            let _ = event_tx.send(ArchcarEvent::ChatStopChanged { thread_id });
+            if put_back {
+                info!(thread_id, "the refused message waits in the queue again");
+                let _ = event_tx.send(ArchcarEvent::ChatQueueUpdated { thread_id });
+            }
         }
         Err(err) => warn!(
             thread_id = started.thread_id,
@@ -6379,13 +6470,43 @@ fn record_turn_stop(
 
 /// Best effort too: a figure that cannot be stored must not disturb the chat.
 /// The totals come again with the next turn, which then records both.
-fn record_usage(runtime_store: &RuntimeSessionStore, thread_id: i64, report: &UsageReport) {
-    if let Err(err) = runtime_store.record_usage(thread_id, report) {
-        warn!(
+fn record_usage(
+    runtime_store: &RuntimeSessionStore,
+    event_tx: &Sender<ArchcarEvent>,
+    thread_id: i64,
+    report: &UsageReport,
+) {
+    announce_usage(
+        runtime_store.record_usage(thread_id, report),
+        event_tx,
+        thread_id,
+    );
+}
+
+fn record_context_fill(
+    runtime_store: &RuntimeSessionStore,
+    event_tx: &Sender<ArchcarEvent>,
+    thread_id: i64,
+    fill: ContextFill,
+) {
+    announce_usage(
+        runtime_store.record_context_fill(thread_id, fill),
+        event_tx,
+        thread_id,
+    );
+}
+
+fn announce_usage(changed: anyhow::Result<bool>, event_tx: &Sender<ArchcarEvent>, thread_id: i64) {
+    match changed {
+        Ok(true) => {
+            let _ = event_tx.send(ArchcarEvent::ChatUsageChanged { thread_id });
+        }
+        Ok(false) => {}
+        Err(err) => warn!(
             thread_id,
             error = %format!("{err:#}"),
             "could not record what the turn used"
-        );
+        ),
     }
 }
 
@@ -6414,7 +6535,17 @@ fn mark_provider_session_failed(
     started: &SessionSnapshot,
     err: impl std::fmt::Display,
 ) {
-    let error_body = err.to_string();
+    mark_snapshot_failed_now(snapshot);
+    report_session_error(runtime_store, event_tx, started, err.to_string());
+}
+
+/// Keep the error with the chat and tell every client.
+fn report_session_error(
+    runtime_store: &RuntimeSessionStore,
+    event_tx: &Sender<ArchcarEvent>,
+    started: &SessionSnapshot,
+    error_body: String,
+) {
     append_runtime_provider_event(
         runtime_store,
         runtime_provider_event(RuntimeProviderEventInput {
@@ -6431,10 +6562,6 @@ fn mark_provider_session_failed(
         }),
         "provider_native_session_error",
     );
-    if let Ok(mut state) = snapshot.lock() {
-        state.ready = false;
-        state.runtime_state = AgentSessionState::Failed;
-    }
     let _ = event_tx.send(ArchcarEvent::SessionError {
         session_id: Some(started.session_id),
         thread_id: Some(started.thread_id),
@@ -6992,6 +7119,379 @@ mod tests {
             .unsettled_provider_inputs(process.id)
             .unwrap()
             .is_empty());
+    }
+
+    /// Claude starts turns on its own: a background task finished, or another
+    /// session wrote to it. The session works then as much as in any turn, and
+    /// a message sent meanwhile is not answered by that turn's end.
+    #[test]
+    fn a_turn_claude_starts_by_itself_is_work_in_progress() {
+        use crate::agent_status::{derive_activity, AgentActivity};
+        use crate::chat_transcript::TurnOutcome;
+
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let process = record_running_thread_session_with_port(&store, &thread, 43995);
+        let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+        let started = running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            process.pid,
+            false,
+        );
+        let snapshot = Arc::new(Mutex::new(started.clone()));
+        let (event_tx, event_rx) = mpsc::channel();
+        let mut adapter = managed_harness_for_kind(SessionKind::CLAUDE)
+            .unwrap()
+            .create_adapter(HarnessAdapterContext {
+                session_id: started.session_id,
+                thread_id: started.thread_id,
+                workspace: "berlin".to_owned(),
+                native_session_id: None,
+                controls: Default::default(),
+            })
+            .unwrap();
+
+        const INIT: &str =
+            r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-fixture"}"#;
+        let result = |id: &str| {
+            format!(
+                r#"{{"type":"result","subtype":"success","uuid":"{id}","session_id":"s1","result":"done","duration_ms":1}}"#
+            )
+        };
+        let echo = |text: &str| {
+            format!(
+                r#"{{"type":"user","isReplay":true,"uuid":"echo-{text}","session_id":"s1","message":{{"role":"user","content":[{{"type":"text","text":"{text}"}}]}}}}"#
+            )
+        };
+        let mut native_id = None;
+        let mut say = |adapter: &mut Box<dyn ManagedHarnessAdapter>, line: &str| {
+            let effects = adapter
+                .observe_native(NativeRecord {
+                    provider_key: "claude",
+                    payload: line.as_bytes().to_vec(),
+                })
+                .unwrap();
+            for effect in effects {
+                apply_harness_effect(
+                    &runtime_store,
+                    &snapshot,
+                    &event_tx,
+                    &started,
+                    &mut native_id,
+                    &mut None,
+                    effect,
+                );
+            }
+        };
+        let send = |adapter: &mut Box<dyn ManagedHarnessAdapter>, id: &str| {
+            enqueue_provider_input(
+                &runtime_store,
+                &started,
+                id,
+                id,
+                None,
+                &ArchcarInputKind::User,
+                ArchcarInputDelivery::Immediate,
+                None,
+            )
+            .unwrap();
+            {
+                let mut state = snapshot.lock().unwrap();
+                mark_session_busy_for_input(&mut state);
+                state.turns.note_input(id.to_owned());
+            }
+            adapter
+                .encode_input(HarnessInput {
+                    local_input_id: id.to_owned(),
+                    content: id.to_owned(),
+                    visible_content: None,
+                    kind: ArchcarInputKind::User,
+                    delivery: ArchcarInputDelivery::Immediate,
+                })
+                .unwrap();
+            runtime_store.mark_provider_input_written(id).unwrap();
+        };
+        let activity = |last_turn| {
+            let state = snapshot.lock().unwrap();
+            let activity = derive_activity(true, Some(state.runtime_state), 0, Some(last_turn));
+            assert_eq!(state.ready, activity != AgentActivity::Working);
+            assert_eq!(state.turns.latest_turn_completed(), state.ready);
+            activity
+        };
+        let finished = |event_rx: &Receiver<ArchcarEvent>| {
+            event_rx
+                .try_iter()
+                .filter(|event| matches!(event, ArchcarEvent::TurnCompleted { .. }))
+                .count()
+        };
+
+        // A turn for a message of ours, as ever.
+        send(&mut adapter, "one");
+        say(&mut adapter, INIT);
+        say(&mut adapter, &echo("one"));
+        assert_eq!(activity(TurnOutcome::Running), AgentActivity::Working);
+        say(&mut adapter, &result("r1"));
+        assert_eq!(activity(TurnOutcome::Success), AgentActivity::Finished);
+        assert_eq!(finished(&event_rx), 1);
+
+        // A turn nobody asked us for.
+        say(&mut adapter, INIT);
+        assert_eq!(activity(TurnOutcome::Running), AgentActivity::Working);
+        say(&mut adapter, &result("r2"));
+        assert_eq!(activity(TurnOutcome::Success), AgentActivity::Finished);
+
+        // Another one, and a message Claude has not read when it ends. That
+        // message gets a turn of its own, which is still to come.
+        say(&mut adapter, INIT);
+        send(&mut adapter, "two");
+        say(
+            &mut adapter,
+            r#"{"type":"stream_event","session_id":"s1","event":{"type":"message_start","message":{"id":"m1","role":"assistant"}}}"#,
+        );
+        say(&mut adapter, &result("r3"));
+        assert_eq!(activity(TurnOutcome::Success), AgentActivity::Working);
+        assert_eq!(finished(&event_rx), 0);
+        say(&mut adapter, INIT);
+        say(&mut adapter, &echo("two"));
+        say(&mut adapter, &result("r4"));
+        assert_eq!(activity(TurnOutcome::Success), AgentActivity::Finished);
+        assert_eq!(finished(&event_rx), 1);
+
+        // And one that takes a message in on the way: its end answers both.
+        say(&mut adapter, INIT);
+        send(&mut adapter, "three");
+        say(&mut adapter, &echo("three"));
+        assert_eq!(activity(TurnOutcome::Running), AgentActivity::Working);
+        say(&mut adapter, &result("r5"));
+        assert_eq!(activity(TurnOutcome::Success), AgentActivity::Finished);
+        assert_eq!(finished(&event_rx), 1);
+        assert!(runtime_store
+            .unsettled_provider_inputs(process.id)
+            .unwrap()
+            .is_empty());
+    }
+
+    /// A chat whose messages were let out after a usage limit, with `text`
+    /// written to its agent, which has not taken it in.
+    fn released_and_written(
+        store: &WorkspaceStore,
+        runtime_store: &RuntimeSessionStore,
+        text: &str,
+    ) -> SessionSnapshot {
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let process = record_running_thread_session_with_port(store, &thread, 43994);
+        let started = running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            process.pid,
+            false,
+        );
+        store.record_turn_stop(thread.id, &refused_turn()).unwrap();
+        store.release_held_queue(thread.id).unwrap();
+        enqueue_provider_input(
+            runtime_store,
+            &started,
+            "held",
+            text,
+            None,
+            &ArchcarInputKind::User,
+            ArchcarInputDelivery::Auto,
+            None,
+        )
+        .unwrap();
+        runtime_store.mark_provider_input_written("held").unwrap();
+        started
+    }
+
+    fn refused_turn() -> crate::turn_stop::TurnStop {
+        crate::turn_stop::TurnStop {
+            nothing_done: true,
+            ..crate::turn_stop::claude_refusal(&json!({
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "rejected", "rateLimitType": "five_hour", "resetsAt": 4_000_000_000_i64,
+                },
+            }))
+        }
+    }
+
+    /// Failure this guards: the refused message was put back in one write and
+    /// settled in a later one. When that one never came, the exit sweep put the
+    /// message back a second time.
+    #[test]
+    fn a_refused_message_is_put_back_once_even_if_the_session_dies_then() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+        let started = released_and_written(&store, &runtime_store, "do it");
+        store.clear_turn_stop(started.thread_id).unwrap();
+        assert!(store
+            .record_turn_stop(started.thread_id, &refused_turn())
+            .unwrap());
+
+        let (event_tx, _event_rx) = mpsc::channel();
+        reclaim_unsettled_session_inputs(&runtime_store, &event_tx, &started, "exited", &[], None);
+        assert_eq!(queued_texts(&store, started.thread_id), ["do it"]);
+        // The turn's own end, when it does come, finds it settled.
+        runtime_store.mark_provider_input_terminal("held").unwrap();
+    }
+
+    /// Failure this guards: "Continue" had been written to the agent when the
+    /// person stopped the chat. The sweep for messages the agent never read put
+    /// it back, which counted as accepting the offer, and the chat ran again.
+    #[test]
+    fn a_stopped_chat_does_not_get_its_request_to_continue_back() {
+        const CONTINUE: &str = crate::turn_stop::CONTINUE_INPUT;
+        // A crash is not the person's doing: there it goes on.
+        for (how, comes_back) in [("kill", false), ("stop button", false), ("crash", true)] {
+            for claimed in [false, true] {
+                let temp = tempfile::tempdir().unwrap();
+                let store = seeded_workspace_store(temp.path());
+                let db_path = temp.path().join("state.db");
+                let runtime_store = RuntimeSessionStore::new(db_path.clone());
+                let started = released_and_written(&store, &runtime_store, CONTINUE);
+                let thread_id = started.thread_id;
+                store
+                    .enqueue_chat_input(
+                        thread_id,
+                        "next",
+                        None,
+                        ArchcarInputKind::User,
+                        SessionKind::CLAUDE,
+                    )
+                    .unwrap();
+                if !comes_back {
+                    store.park_held_queue(started.session_id).unwrap();
+                }
+                let (event_tx, _event_rx) = mpsc::channel();
+                if claimed {
+                    // The write itself failed: the queue row it came from returns.
+                    let row = store
+                        .enqueue_chat_input_front(
+                            thread_id,
+                            CONTINUE,
+                            None,
+                            ArchcarInputKind::User,
+                            SessionKind::CLAUDE,
+                        )
+                        .unwrap();
+                    store.claim_next_queued_chat_input(thread_id).unwrap();
+                    requeue_failed_queued_handoff(&db_path, &event_tx, Some(row));
+                } else if how == "stop button" {
+                    apply_harness_effect(
+                        &runtime_store,
+                        &Arc::new(Mutex::new(started.clone())),
+                        &event_tx,
+                        &started,
+                        &mut None,
+                        &mut None,
+                        HarnessEffect::InterruptSettled {
+                            retained_local_input_ids: Vec::new(),
+                            dropped_local_input_ids: vec!["held".to_owned()],
+                            covered_local_input_ids: vec!["held".to_owned()],
+                        },
+                    );
+                } else {
+                    reclaim_unsettled_session_inputs(
+                        &runtime_store,
+                        &event_tx,
+                        &started,
+                        "exited",
+                        &[],
+                        None,
+                    );
+                }
+                let texts = queued_texts(&store, thread_id);
+                let label = format!("{how}, claimed: {claimed}");
+                if comes_back {
+                    assert_eq!(texts, [CONTINUE, "next"], "{label}");
+                    continue;
+                }
+                assert_eq!(texts, ["next"], "{label}");
+                assert!(store.held_queues_due(4_000_000_060).unwrap().is_empty());
+                let stop = store.list_chat_stops(false).unwrap().remove(0);
+                assert!(
+                    stop.parked && stop.can_continue && !stop.continuing,
+                    "{label}"
+                );
+            }
+        }
+    }
+
+    /// Failure this guards: Claude reports a used-up limit and then a failed
+    /// result, and the result marked the running session as broken. Unless the
+    /// server happened to mark it ready after that, nothing could be sent to it
+    /// any more, and the messages that waited for the reset never went out.
+    #[test]
+    fn a_usage_limit_leaves_the_session_ready_for_what_waits() {
+        const LIMIT: &str = r#"{"type":"rate_limit_event","session_id":"s1","uuid":"l1","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":4000000000}}"#;
+        const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"error":"rate_limit","result":"limit reached","session_id":"s1","uuid":"r1"}"#;
+        // Without the limit, the same result still ends the session.
+        for (lines, usable) in [(&[LIMIT, RESULT][..], true), (&[RESULT][..], false)] {
+            let temp = tempfile::tempdir().unwrap();
+            let store = seeded_workspace_store(temp.path());
+            let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+            let started = released_and_written(&store, &runtime_store, "do it");
+            store.clear_turn_stop(started.thread_id).unwrap();
+            let snapshot = Arc::new(Mutex::new(started.clone()));
+            let mut adapter = ClaudeManagedAdapter::new(HarnessAdapterContext {
+                session_id: started.session_id,
+                thread_id: started.thread_id,
+                workspace: started.workspace.clone(),
+                native_session_id: Some("s1".to_owned()),
+                controls: Default::default(),
+            });
+            adapter.note_transport_started();
+            adapter
+                .encode_input(HarnessInput {
+                    local_input_id: "held".to_owned(),
+                    content: "do it".to_owned(),
+                    visible_content: None,
+                    kind: ArchcarInputKind::User,
+                    delivery: ArchcarInputDelivery::Auto,
+                })
+                .unwrap();
+            let (event_tx, event_rx) = mpsc::channel();
+            for line in lines {
+                let effects = adapter.observe_native(NativeRecord {
+                    provider_key: "claude",
+                    payload: line.as_bytes().to_vec(),
+                });
+                for effect in effects.unwrap() {
+                    apply_harness_effect(
+                        &runtime_store,
+                        &snapshot,
+                        &event_tx,
+                        &started,
+                        &mut None,
+                        &mut None,
+                        effect,
+                    );
+                }
+            }
+            let state = snapshot.lock().unwrap().clone();
+            assert_eq!(state.ready, usable, "{lines:?}");
+            assert_eq!(
+                state.runtime_state == AgentSessionState::Failed,
+                !usable,
+                "{lines:?}"
+            );
+            // The person is told either way.
+            assert!(event_rx.try_iter().any(|event| matches!(
+                event,
+                ArchcarEvent::SessionError { message, .. } if message == "limit reached"
+            )));
+        }
     }
 
     /// An ACP agent never says how long a turn took, so the turn's record
@@ -10276,6 +10776,126 @@ mod tests {
         );
     }
 
+    /// The provider holds its turn while a question is open. Once it is
+    /// answered the turn goes on, so the agent is working and not waiting.
+    #[test]
+    fn an_answered_question_leaves_the_agent_working() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let mut child = ProcessCommand::new("bash")
+            .args(["-lc", "cat >/dev/null"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let stdin = child.stdin.take().unwrap();
+        let process = record_thread_session_with_port_and_pid(&store, &thread, 43996, pid);
+        let (native_tx, native_rx) = mpsc::channel();
+        let connection = ProviderProcessConnection {
+            child,
+            stdin,
+            stdout_rx: native_rx,
+            next_read_line: 0,
+            native_thread_id: None,
+            program: PathBuf::from("bash"),
+            env: Vec::new(),
+            cwd: PathBuf::from("/tmp/workspace"),
+            model: Some("claude-sonnet-fixture".to_owned()),
+            approval_policy: None,
+            reasoning_mode: None,
+            effort_mode: None,
+            personality: None,
+            fast_mode: false,
+            pending_recovery_context: None,
+        };
+        let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            pid,
+            false,
+        )));
+        let snapshot_for_loop = Arc::clone(&snapshot);
+        let (command_tx, command_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
+        let db_path = temp.path().join("state.db");
+        let loop_thread = thread::spawn(move || {
+            run_claude_stream_session_loop(
+                db_path,
+                snapshot_for_loop,
+                connection,
+                command_rx,
+                event_tx,
+            )
+        });
+
+        recv_archcar_event_until(
+            &event_rx,
+            |event| matches!(event, ArchcarEvent::SessionReady { session_id, .. } if *session_id == process.id),
+        );
+        command_tx
+            .send(SessionCommand::SendInput {
+                input: "do it".to_owned(),
+                visible_input: None,
+                kind: ArchcarInputKind::User,
+                delivery: ArchcarInputDelivery::Auto,
+                ack: None,
+            })
+            .unwrap();
+        wait_for_snapshot_readiness(&snapshot, false);
+        let wait_for_state = |expected: AgentSessionState| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while snapshot.lock().unwrap().runtime_state != expected {
+                assert!(Instant::now() < deadline, "never became {expected:?}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        native_tx
+            .send(
+                r#"{"type":"system","subtype":"init","session_id":"s1","model":"fixture"}"#
+                    .to_owned(),
+            )
+            .unwrap();
+        native_tx
+            .send(r#"{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which language?","header":"Language","options":[{"label":"Rust","description":"Memory safe"},{"label":"Go","description":"Simple"}],"multiSelect":false}]},"tool_use_id":"toolu_1"}}"#.to_owned())
+            .unwrap();
+        wait_for_state(AgentSessionState::WaitingForInput);
+        assert!(!snapshot.lock().unwrap().ready);
+        command_tx
+            .send(SessionCommand::ApplyControl(
+                HarnessControl::ResolveInteraction {
+                    native_id: "req-1".to_owned(),
+                    resolution:
+                        crate::archcar::harness_contract::ProviderInteractionResolution::Answer {
+                            answers: Vec::new(),
+                        },
+                },
+            ))
+            .unwrap();
+        wait_for_state(AgentSessionState::Running);
+        assert!(!snapshot.lock().unwrap().ready);
+
+        native_tx
+            .send(r#"{"type":"result","subtype":"success","uuid":"r1","session_id":"s1","result":"done","duration_ms":1}"#.to_owned())
+            .unwrap();
+        wait_for_snapshot_readiness(&snapshot, true);
+        // An answer that comes after the turn's end starts nothing.
+        let (late_tx, late_rx) = mpsc::channel();
+        mark_snapshot_answered(&snapshot, &late_tx, thread.id);
+        assert!(snapshot.lock().unwrap().ready);
+        assert!(late_rx.try_recv().is_err());
+
+        command_tx.send(SessionCommand::Kill(None)).unwrap();
+        drop(native_tx);
+        loop_thread.join().unwrap();
+    }
+
     #[test]
     fn managed_claude_delivers_the_first_input_before_init_and_completes_turn_once() {
         let temp = tempfile::tempdir().unwrap();
@@ -11686,6 +12306,17 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"fake-session",
         );
         // Fields the caller left out still come from the record.
         assert_eq!(arg_pair(&launch.args, "--effort").as_deref(), Some("high"));
+        // What an agent sends with the CLI is told from what the person sends.
+        let by_agent = |launch: &SessionLaunch| {
+            let set = launch.env.iter().rev();
+            set.into_iter()
+                .find(|(key, _)| key == crate::mcp_server::AGENT_ENV)
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(by_agent(&launch), Some(OsString::from("1")));
+        let mut terminal = launch.clone();
+        bind_session_to_workspace(&mut terminal, "berlin", thread.id, SessionKind::SHELL);
+        assert_eq!(by_agent(&terminal), Some(OsString::from("0")));
         assert_eq!(
             store
                 .get_chat_thread_record(thread.id)

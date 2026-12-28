@@ -13,6 +13,7 @@ use super::super::chat_tabs::turn_footer;
 use super::state::Chat;
 use super::rows::{self, Ctx, transcript};
 use super::{estimate, find, frame, keys, loader, prompts};
+use crate::screens::workspace::composer::handoff;
 use crate::state::AppState;
 use crate::strings::chat as copy;
 use crate::theme::{size, space};
@@ -68,7 +69,7 @@ fn show_earlier(ui: &Ui, chat: &Chat) -> El {
         .items_center()
         .pb(space::LG)
         .no_scroll_anchor()
-        .child(button)
+        .child(handoff::to_message_field(thread_id, button))
 }
 
 fn rows(ui: &Ui, chat: &Chat) -> El {

@@ -59,6 +59,15 @@ if (maxAgeDays !== null) {
     );
     process.exit(1);
   }
+  const prices = corpus.prices;
+  if (prices && !(Date.now() - Date.parse(`${prices.checked_on}T00:00:00Z`) <= maxAgeDays * 86_400_000)) {
+    console.error(
+      `model-corpus.json: the prices were last checked on ${prices.checked_on} (limit ${maxAgeDays} days).\n` +
+        `Re-read ${prices.source}, update prices.models, set prices.checked_on to today, and run:\n` +
+        "node scripts/generate-model-corpus.mjs",
+    );
+    process.exit(1);
+  }
   console.log(`model corpus was checked against the vendors ${ageDays} day(s) ago`);
 }
 
@@ -115,6 +124,24 @@ for (const [name, provider] of Object.entries(providers)) {
         "The default must head the list.",
     );
     process.exit(1);
+  }
+}
+
+/** Prices in whole millionths of a dollar per million tokens. */
+const priceRows = Object.entries(corpus.prices?.models ?? {}).map(([id, price]) => {
+  const { input, cached_input, cache_write = input, output } = price;
+  const micros = [input, cached_input, cache_write, output].map((usd) => Math.round(usd * 1e6));
+  if (!micros.every((value) => Number.isSafeInteger(value) && value > 0)) {
+    console.error(`model-corpus.json: ${id} needs input, cached_input and output prices above zero`);
+    process.exit(1);
+  }
+  return [id, micros];
+});
+// Not an error: a new model may be offered before its price is published, and
+// usage then says "no price" instead of a wrong sum.
+for (const model of providers.codex?.models ?? []) {
+  if (corpus.prices && !priceRows.some(([id]) => id === model.id)) {
+    console.warn(`model-corpus.json: no price for ${model.id}; its usage will show no cost`);
   }
 }
 
@@ -176,6 +203,16 @@ const rustRegistry = () => {
   return lines.join("\n").trimEnd();
 };
 
+const rustPrices = () =>
+  [
+    `const PRICE_SOURCE: &str = ${quoted(corpus.prices?.source ?? "")};`,
+    `const PRICES_CHECKED_ON: &str = ${quoted(corpus.prices?.checked_on ?? "")};`,
+    "#[rustfmt::skip]",
+    "const MODEL_PRICES: &[(&str, [i64; 4])] = &[",
+    ...priceRows.map(([id, micros]) => `    (${quoted(id)}, [${micros.join(", ")}]),`),
+    "];",
+  ].join("\n");
+
 const rustLabels = () =>
   explicit
     .map((m) => `        ${quoted(m.id)} => return ${quoted(m.label)}.to_owned(),`)
@@ -211,6 +248,7 @@ const regions = [
     render: swiftLabels,
   },
   { file: "crates/core/src/model_registry.rs", id: "models", render: rustRegistry },
+  { file: "crates/core/src/usage_prices.rs", id: "prices", render: rustPrices },
   { file: "crates/core/src/notifications.rs", id: "labels", render: rustLabels },
 ];
 

@@ -699,6 +699,15 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           PRIMARY KEY (thread_id, conversation, counter)
         );
 
+        -- How full a chat's context was when its agent last said (chat_usage.rs).
+        CREATE TABLE IF NOT EXISTS chat_context (
+          thread_id INTEGER PRIMARY KEY REFERENCES chat_threads(id) ON DELETE CASCADE,
+          used_tokens INTEGER,
+          window_tokens INTEGER,
+          model TEXT,
+          measured_at INTEGER NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS layout_presets (
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,
@@ -713,6 +722,20 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
     // Discovery is a toy; it does not get to fail opening the database. A miss
     // here is retried on the next open.
     remove_chat_events_exact_unique_constraint(conn)?;
+    // When the messages waiting behind a usage limit were let go, and when the
+    // person stopped the chat, which means they are not let go by themselves.
+    ensure_column(
+        conn,
+        "turn_stops",
+        "released_at",
+        "ALTER TABLE turn_stops ADD COLUMN released_at INTEGER",
+    )?;
+    ensure_column(
+        conn,
+        "turn_stops",
+        "parked_at",
+        "ALTER TABLE turn_stops ADD COLUMN parked_at INTEGER",
+    )?;
     ensure_column(
         conn,
         "processes",

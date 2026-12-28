@@ -7,6 +7,7 @@ use super::super::chat_tabs::turn_footer;
 use super::state::{Chat, Load};
 use super::update::{Msg, update};
 use super::{find, list, prompts, rail};
+use crate::screens::workspace::composer::handoff;
 use crate::state::AppState;
 use crate::strings::chat as copy;
 use crate::theme::{space, typography};
@@ -86,5 +87,5 @@ fn failed(ui: &Ui, thread_id: i64, reason: &str) -> El {
             ui::label(&copy::load_failed_detail(reason), typography::SMALL, ui.theme.text.label)
                 .wrap(),
         )
-        .child(retry)
+        .child(handoff::to_message_field(thread_id, retry))
 }

@@ -31,6 +31,8 @@ pub const SERVER_NAME: &str = "archductor";
 pub const WORKSPACE_ENV: &str = "ARCHDUCTOR_WORKSPACE";
 /// Same idea for the chat thread, which only a chat title needs.
 pub const THREAD_ENV: &str = "ARCHDUCTOR_THREAD_ID";
+/// `1` where an agent runs the commands, `0` in the person's own terminal.
+pub const AGENT_ENV: &str = "ARCHDUCTOR_AGENT";
 
 /// How much of the tool surface to expose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -715,6 +717,7 @@ pub fn tools() -> Vec<ToolSpec> {
                         _ => crate::workspace::SessionKind::CODEX,
                     },
                     verbatim: false,
+                    from_agent: true,
                 })
             },
         },

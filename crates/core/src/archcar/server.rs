@@ -218,6 +218,39 @@ fn event_changes_attention(event: &ArchcarEvent) -> bool {
 
 /// How often the daemon advances background development tasks.
 const BACKGROUND_TASK_TICK: Duration = Duration::from_secs(10);
+/// Pause between two chats of one provider when a usage limit has reset.
+const HELD_QUEUE_SPACING: Duration = Duration::from_secs(20);
+/// How long the machine must have been awake before waiting messages go out.
+const SETTLE_SECONDS: i64 = 60;
+
+/// Tells when the machine, or the daemon, has only just come back. A message
+/// sent then would find no network and be lost to a failed turn.
+struct WakeWatch {
+    /// The clock on the wall and the one that stands still during sleep. They
+    /// drift apart by the time slept, however long a tick took.
+    last_tick: (i64, Instant),
+    awake_since: Instant,
+}
+
+impl WakeWatch {
+    fn new(now: i64, awake: Instant) -> Self {
+        Self {
+            last_tick: (now, awake),
+            awake_since: awake,
+        }
+    }
+
+    /// Call on every tick.
+    fn settled(&mut self, now: i64, awake: Instant) -> bool {
+        let (last_now, last_awake) = self.last_tick;
+        let ticked = awake.duration_since(last_awake).as_secs() as i64;
+        if (now - last_now - ticked).abs() > SETTLE_SECONDS {
+            self.awake_since = awake;
+        }
+        self.last_tick = (now, awake);
+        awake.duration_since(self.awake_since).as_secs() as i64 >= SETTLE_SECONDS
+    }
+}
 /// How often the update-check refresher wakes. The refresh itself is rate
 /// limited to `update_check::REFRESH_INTERVAL`; this only bounds how fast the
 /// thread notices shutdown.
@@ -497,6 +530,8 @@ impl ArchcarServer {
         prime_git_facts(&self.state);
         spawn_attention_prewarm(&self.state);
         spawn_update_check_refresher(&self.state, Arc::clone(&shutdown));
+        let working = Arc::clone(&self.state);
+        crate::keep_awake::watch(move || agents_working(&working));
         spawn_chat_projection_backfill(&self.state);
         spawn_expired_token_device_sweeper(&self.state, Arc::clone(&shutdown));
         // Kept for an in-place restart: the listener thread drops its own
@@ -558,6 +593,7 @@ impl ArchcarServer {
         }
         let shutdown_result = shutdown_managed_sessions(&self.state, "Archcar is shutting down.");
         put_back_held_inputs_at_shutdown(&self.state);
+        crate::keep_awake::stop();
         if serve_error.is_none()
             && RESTART_REQUESTED.load(Ordering::SeqCst)
             && !SIGNALLED.load(Ordering::SeqCst)
@@ -1275,6 +1311,11 @@ fn busy_agent_workspaces(state: &Arc<Mutex<ServerState>>) -> HashSet<String> {
         .collect()
 }
 
+/// The same, in the order they are shown.
+fn agents_working(state: &Arc<Mutex<ServerState>>) -> std::collections::BTreeSet<String> {
+    busy_agent_workspaces(state).into_iter().collect()
+}
+
 /// Workspaces that have a live session handle at all, busy or not. If a
 /// workspace has one, its runtime state is authoritative and the database's
 /// process rows must not be consulted.
@@ -1564,18 +1605,105 @@ fn spawn_git_fact_refresher(state: &Arc<Mutex<ServerState>>, shutdown: Arc<Atomi
     });
 }
 
+/// Send what waited behind usage limits that have reset since: one chat per
+/// provider at a time, so the first shows whether the limit is really gone
+/// before the next one tries. `released` holds when each provider last did.
+fn release_queues_after_reset(
+    state: &Arc<Mutex<ServerState>>,
+    released: &mut HashMap<String, Instant>,
+    now: i64,
+) -> Result<()> {
+    let db_path = state.lock().unwrap().db_path.clone();
+    let store = WorkspaceStore::open_app(&db_path)?;
+    for (thread_id, provider) in store.held_queues_due(now)? {
+        if released
+            .get(&provider)
+            .is_some_and(|at| at.elapsed() < HELD_QUEUE_SPACING)
+        {
+            continue;
+        }
+        if !store.release_held_queue(thread_id)? {
+            continue;
+        }
+        info!(thread_id, %provider, "usage limit has reset; sending the messages that waited");
+        released.insert(provider, Instant::now());
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::ChatStopChanged { thread_id },
+        );
+        drain_queued_input_for_thread(state, thread_id);
+    }
+    Ok(())
+}
+
+/// The person answered the offer to continue a chat stopped at a usage limit.
+fn continue_chat(
+    state: &Arc<Mutex<ServerState>>,
+    thread_id: i64,
+    stop_id: i64,
+    cancel: bool,
+) -> ArchcarResponse {
+    let mut send_now = false;
+    let response = with_store(state, |store| {
+        if cancel {
+            store.cancel_continue(thread_id, stop_id)?;
+        } else {
+            send_now = store.accept_continue(thread_id, stop_id, crate::turn_stop::epoch_now())?;
+        }
+        let mut stops = store.list_chat_stops(false)?;
+        stops.retain(|stop| stop.thread_id == thread_id);
+        Ok(ArchcarResponse::ChatStops { stops })
+    });
+    if matches!(response, ArchcarResponse::ChatStops { .. }) {
+        {
+            let mut state = state.lock().unwrap();
+            broadcast(&mut state, ArchcarEvent::ChatQueueUpdated { thread_id });
+            broadcast(&mut state, ArchcarEvent::ChatStopChanged { thread_id });
+        }
+        if send_now {
+            drain_queued_input_for_thread(state, thread_id);
+        }
+    }
+    response
+}
+
+/// The person stopped a session: messages held for a usage limit must not
+/// start its chat again by themselves.
+fn park_held_queue(state: &Arc<Mutex<ServerState>>, session_id: i64) {
+    let db_path = state.lock().unwrap().db_path.clone();
+    match WorkspaceStore::open_app(&db_path).and_then(|store| store.park_held_queue(session_id)) {
+        Ok(Some(thread_id)) => {
+            let mut state = state.lock().unwrap();
+            broadcast(&mut state, ArchcarEvent::ChatQueueUpdated { thread_id });
+            broadcast(&mut state, ArchcarEvent::ChatStopChanged { thread_id });
+        }
+        Ok(None) => {}
+        Err(err) => {
+            warn!(session_id, error = %format!("{err:#}"), "could not park the messages held for a usage limit");
+        }
+    }
+}
+
 /// Periodically advance background development tasks: once an agent goes idle,
 /// checks run, the summary is written, and (when asked) a pull request opens —
 /// without a human at the keyboard.
 fn spawn_background_task_supervisor(state: &Arc<Mutex<ServerState>>, shutdown: Arc<AtomicBool>) {
     let state = Arc::clone(state);
     std::thread::spawn(move || {
+        let mut released = HashMap::new();
+        let mut wake = WakeWatch::new(crate::turn_stop::epoch_now(), Instant::now());
         while !shutdown.load(Ordering::SeqCst) {
             std::thread::sleep(BACKGROUND_TASK_TICK);
             if shutdown.load(Ordering::SeqCst) || state.lock().unwrap().shutting_down {
                 break;
             }
             let _in_flight = InFlight::enter();
+            let now = crate::turn_stop::epoch_now();
+            if wake.settled(now, Instant::now()) {
+                if let Err(err) = release_queues_after_reset(&state, &mut released, now) {
+                    warn!(error = %format!("{err:#}"), "could not release queues after a usage limit");
+                }
+            }
             match tick_background_tasks(&state) {
                 Ok(tasks) if !tasks.is_empty() => {
                     for task in tasks {
@@ -2366,6 +2494,7 @@ fn dispatch_request_with_auth(
             },
         },
         ArchcarRequest::InterruptTurn { session_id } => {
+            park_held_queue(state, session_id);
             match load_or_restore_session_handle(state, session_id) {
                 Ok(Some(handle)) => {
                     let kind = handle.snapshot.lock().ok().map(|snapshot| snapshot.kind);
@@ -2542,6 +2671,7 @@ fn dispatch_request_with_auth(
             kind,
             session_kind,
             verbatim,
+            from_agent,
         } => queue_chat_input(
             state,
             thread_id,
@@ -2550,6 +2680,7 @@ fn dispatch_request_with_auth(
             kind,
             session_kind,
             verbatim,
+            from_agent,
         ),
         ArchcarRequest::ListQueuedChatInputs { thread_id } => {
             let db_path = state.lock().unwrap().db_path.clone();
@@ -2672,7 +2803,10 @@ fn dispatch_request_with_auth(
                 },
             }
         }
-        ArchcarRequest::KillSession { session_id } => kill_session(state, session_id),
+        ArchcarRequest::KillSession { session_id } => {
+            park_held_queue(state, session_id);
+            kill_session(state, session_id)
+        }
         ArchcarRequest::GetInventorySnapshot => {
             let db_path = state.lock().unwrap().db_path.clone();
             let git_facts = state.lock().unwrap().git_facts.clone();
@@ -4561,6 +4695,24 @@ fn dispatch_request_with_auth(
                 },
             }
         }
+        ArchcarRequest::GetKeepAwake => ArchcarResponse::KeepAwakeStatus {
+            status: crate::keep_awake::shared().status(),
+        },
+        ArchcarRequest::SetKeepAwake { enabled } => {
+            let keep_awake = crate::keep_awake::shared();
+            match keep_awake.set_enabled(enabled) {
+                Ok(()) => {
+                    // Now, so the answer already says what came of it.
+                    keep_awake.refresh(agents_working(state), Instant::now());
+                    ArchcarResponse::KeepAwakeStatus {
+                        status: keep_awake.status(),
+                    }
+                }
+                Err(err) => ArchcarResponse::Error {
+                    message: format!("{err:#}"),
+                },
+            }
+        }
         ArchcarRequest::GetServiceStatus => match crate::service::status(&AppPaths::from_env()) {
             Ok(status) => ArchcarResponse::ServiceStatus { status },
             Err(err) => ArchcarResponse::Error {
@@ -4808,11 +4960,26 @@ fn dispatch_request_with_auth(
         }),
         // ---- Workspace intelligence -------------------------------------
         ArchcarRequest::ListAttention {} => list_attention(state),
+        ArchcarRequest::GetChatUsage { thread_id } => with_store(state, |store| {
+            Ok(ArchcarResponse::ChatUsage {
+                usage: store.chat_usage(thread_id)?,
+            })
+        }),
+        ArchcarRequest::GetUsageSummary { days, by } => with_store(state, |store| {
+            Ok(ArchcarResponse::UsageSummary {
+                summary: store.usage_summary(days, by)?,
+            })
+        }),
         ArchcarRequest::ListChatStops { include_past } => with_store(state, |store| {
             Ok(ArchcarResponse::ChatStops {
                 stops: store.list_chat_stops(include_past)?,
             })
         }),
+        ArchcarRequest::ContinueChat {
+            thread_id,
+            stop_id,
+            cancel,
+        } => continue_chat(state, thread_id, stop_id, cancel),
         ArchcarRequest::ListArchductors {} => with_store(state, |store| {
             Ok(ArchcarResponse::Archductors {
                 archductors: store.list_archductors()?,
@@ -5299,6 +5466,7 @@ fn start_background_task(
                 kind: crate::archcar::protocol::ArchcarInputKind::User,
                 session_kind: kind,
                 verbatim: false,
+                from_agent: false,
             },
             state,
         );
@@ -5852,6 +6020,7 @@ fn create_archductor(
                 crate::archcar::protocol::ArchcarInputKind::User,
                 kind,
                 true,
+                false,
             ) {
                 warn!(archductor = archductor.id, error = %message, "could not send an Archductor's first message");
             }
@@ -6465,9 +6634,11 @@ fn queue_behind_waiting_chat_input(
         kind.clone(),
         session_kind,
         true,
+        false,
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn queue_chat_input(
     state: &Arc<Mutex<ServerState>>,
     thread_id: i64,
@@ -6476,6 +6647,7 @@ fn queue_chat_input(
     kind: crate::archcar::protocol::ArchcarInputKind,
     session_kind: SessionKind,
     verbatim: bool,
+    from_agent: bool,
 ) -> ArchcarResponse {
     let db_path = state.lock().unwrap().db_path.clone();
     let is_user_input = kind == crate::archcar::protocol::ArchcarInputKind::User;
@@ -6514,6 +6686,11 @@ fn queue_chat_input(
             }
             _ => (input.clone(), visible_input.clone()),
         };
+        // The person sending is asking to try now: the plan may have been topped
+        // up. What the daemon or another agent writes waits with the rest.
+        if !from_agent && kind != crate::archcar::protocol::ArchcarInputKind::WatchUpdate {
+            store.resume_held_queue(thread_id)?;
+        }
         store.enqueue_chat_input(
             thread_id,
             &input,
@@ -6694,6 +6871,11 @@ fn drain_queued_input_once(state: &Arc<Mutex<ServerState>>, thread_id: i64) -> R
             queue_id = queued.id,
             "archcar rejected raw terminal input from managed chat queue"
         );
+        return Ok(());
+    }
+    // Sent into a used-up plan window, each message would be refused in turn
+    // and lost to the chat's history. They stay queued instead.
+    if store.chat_queue_is_held(thread_id)? {
         return Ok(());
     }
     let session_kind = queued.session_kind;
@@ -7064,6 +7246,9 @@ fn start_building_approved_plan(
         return;
     };
     let input = format!("Implement the plan at {plan_path}.");
+    if let Err(err) = store.resume_held_queue(interaction.thread_id) {
+        warn!(error = %format!("{err:#}"), "archcar could not release the queue for the approved plan");
+    }
     if let Err(err) = store.enqueue_chat_input(
         interaction.thread_id,
         &input,
@@ -8037,6 +8222,7 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::GetPullRequestDraft { .. }
             | ArchcarRequest::GetServiceStatus
             | ArchcarRequest::GetUpdateStatus
+            | ArchcarRequest::GetKeepAwake
             | ArchcarRequest::ServiceDoctor
             | ArchcarRequest::GetRemoteAccess
             | ArchcarRequest::DiscoverTailscalePeers { .. }
@@ -8045,6 +8231,8 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::ListTasks { .. }
             | ArchcarRequest::ListAttention {}
             | ArchcarRequest::ListChatStops { .. }
+            | ArchcarRequest::GetChatUsage { .. }
+            | ArchcarRequest::GetUsageSummary { .. }
             | ArchcarRequest::ListArchductors {}
             | ArchcarRequest::GetArchductor { .. }
             | ArchcarRequest::ListSummaries { .. }
@@ -9851,6 +10039,7 @@ fn broadcast(state: &mut ServerState, event: ArchcarEvent) {
         let notification_event = event.clone();
         std::thread::spawn(move || crate::notifications::notify_event(db_path, notification_event));
     }
+    crate::keep_awake::poke();
     state
         .subscribers
         .retain(|subscriber| subscriber.send(event.clone()).is_ok());
@@ -11508,6 +11697,11 @@ mod tests {
                 r#"{"type":"get_service_status"}"#,
             ),
             (
+                "get_keep_awake",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_keep_awake"}"#,
+            ),
+            (
                 "list_repositories",
                 crate::archcar::access::AccessLevel::Read,
                 r#"{"type":"list_repositories"}"#,
@@ -12721,6 +12915,7 @@ mod tests {
                 kind: ArchcarInputKind::User,
                 session_kind: SessionKind::CODEX,
                 verbatim: false,
+                from_agent: false,
             },
             &state,
         );
@@ -12759,6 +12954,7 @@ mod tests {
                 kind: ArchcarInputKind::User,
                 session_kind: SessionKind::CODEX,
                 verbatim: false,
+                from_agent: false,
             },
             &state,
         );
@@ -12843,6 +13039,7 @@ mod tests {
                 kind: ArchcarInputKind::User,
                 session_kind: SessionKind::CODEX,
                 verbatim: true,
+                from_agent: false,
             },
             &state,
         );
@@ -13163,6 +13360,7 @@ mod tests {
                 kind: ArchcarInputKind::User,
                 session_kind: SessionKind::CODEX,
                 verbatim: true,
+                from_agent: false,
             },
             &state,
         );
@@ -13181,6 +13379,7 @@ mod tests {
                 kind: ArchcarInputKind::User,
                 session_kind: SessionKind::CODEX,
                 verbatim: false,
+                from_agent: false,
             },
             &state,
         );
@@ -14322,6 +14521,287 @@ exit 1
         assert!(store.list_queued_chat_inputs(thread_id).unwrap().is_empty());
     }
 
+    fn refused_until(resets_at: i64) -> crate::turn_stop::TurnStop {
+        crate::turn_stop::claude_refusal(&serde_json::json!({
+            "type": "rate_limit_event",
+            "rate_limit_info": {
+                "status": "rejected", "rateLimitType": "five_hour", "resetsAt": resets_at,
+            },
+        }))
+    }
+
+    /// Failure this guards: the refused turn completes like any other, so
+    /// every waiting message used to be sent into the used-up plan window and
+    /// refused in turn.
+    #[test]
+    fn a_usage_limit_holds_the_queue_until_the_person_sends() {
+        let temp = tempfile::tempdir().unwrap();
+        let BusySession {
+            state,
+            snapshot,
+            command_rx,
+            store,
+            thread_id,
+        } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        store
+            .record_turn_stop(thread_id, &refused_until(4_000_000_000))
+            .unwrap();
+
+        let completed = loop_turn_completed(&snapshot, FinishedTurn::Latest);
+        handle_session_event(&state, completed);
+        // A restarted daemon sweeps every queue.
+        drain_every_queued_chat_thread(&state);
+        assert!(command_rx.try_recv().is_err());
+        assert_eq!(store.list_queued_chat_inputs(thread_id).unwrap().len(), 1);
+
+        // Sending is asking to try now, and the order is kept.
+        queue_chat_input(
+            &state,
+            thread_id,
+            "try now".to_owned(),
+            None,
+            ArchcarInputKind::User,
+            SessionKind::CLAUDE,
+            true,
+            false,
+        );
+        assert!(matches!(
+            command_rx.try_recv(),
+            Ok(SessionCommand::SendQueuedInput { claim, .. }) if claim.input == "follow up"
+        ));
+    }
+
+    /// After the reset the waiting message goes out by itself, once, unless
+    /// the person stopped the chat meanwhile.
+    #[test]
+    fn held_messages_go_out_after_the_reset_unless_the_person_stopped_the_chat() {
+        let reset = 4_000_000_000;
+        for stopped_by_person in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let BusySession {
+                state,
+                snapshot,
+                command_rx,
+                store,
+                thread_id,
+            } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+            store
+                .record_turn_stop(thread_id, &refused_until(reset))
+                .unwrap();
+            let completed = loop_turn_completed(&snapshot, FinishedTurn::Latest);
+            handle_session_event(&state, completed);
+            if stopped_by_person {
+                store
+                    .conn
+                    .execute(
+                        "INSERT INTO processes (id, workspace_id, chat_thread_id, kind, command, pid, log_path, status, started_at)
+                         SELECT 9, workspace_id, id, 'claude', 'claude', 1, '', 'running', '0'
+                           FROM chat_threads WHERE id = ?1",
+                        [thread_id],
+                    )
+                    .unwrap();
+                park_held_queue(&state, 9);
+            }
+
+            let mut released = HashMap::new();
+            release_queues_after_reset(&state, &mut released, reset).unwrap();
+            assert!(command_rx.try_recv().is_err(), "the reset needs a margin");
+            release_queues_after_reset(&state, &mut released, reset + 60).unwrap();
+            assert_eq!(command_rx.try_recv().is_ok(), !stopped_by_person);
+            release_queues_after_reset(&state, &mut released, reset + 120).unwrap();
+            assert!(command_rx.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn waiting_messages_give_a_machine_that_woke_up_a_minute() {
+        let start = Instant::now();
+        // The clock on the wall, and how long the machine has been awake.
+        let at = |awake: u64| start + Duration::from_secs(awake);
+        let mut wake = WakeWatch::new(1000, start);
+        assert!(!wake.settled(1010, at(10)), "the daemon has just started");
+        assert!(wake.settled(1060, at(60)));
+        // Checks that kept the loop busy for minutes are not sleep.
+        assert!(wake.settled(1500, at(500)));
+        // Eleven hours asleep.
+        let woke = 1500 + 11 * 3600;
+        assert!(!wake.settled(woke, at(510)));
+        assert!(!wake.settled(woke + 50, at(560)));
+        assert!(wake.settled(woke + 60, at(570)));
+        // The clock was set back.
+        assert!(!wake.settled(500, at(580)));
+        assert!(!wake.settled(550, at(630)));
+        assert!(wake.settled(560, at(640)));
+    }
+
+    /// Failure this guards: an Archductor's nudge woke a chat the person had
+    /// stopped. Another agent's message waits with the rest; the person's own
+    /// still asks to try now.
+    #[test]
+    fn only_the_persons_own_message_wakes_a_chat_that_waits_for_its_limit() {
+        let temp = tempfile::tempdir().unwrap();
+        let BusySession {
+            state,
+            snapshot,
+            command_rx,
+            store,
+            thread_id,
+        } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        store
+            .record_turn_stop(thread_id, &refused_until(4_000_000_000))
+            .unwrap();
+        let completed = loop_turn_completed(&snapshot, FinishedTurn::Latest);
+        handle_session_event(&state, completed);
+        let send = |from_agent: bool| {
+            queue_chat_input(
+                &state,
+                thread_id,
+                "how is it going?".to_owned(),
+                None,
+                ArchcarInputKind::User,
+                SessionKind::CLAUDE,
+                true,
+                from_agent,
+            )
+        };
+        send(true);
+        assert!(command_rx.try_recv().is_err());
+        assert_eq!(store.list_queued_chat_inputs(thread_id).unwrap().len(), 2);
+        send(false);
+        assert!(command_rx.try_recv().is_ok());
+    }
+
+    /// Failure this guards: a hold that could not be read counted as none, and
+    /// the message went into the used-up limit.
+    #[test]
+    fn a_hold_that_cannot_be_read_sends_nothing() {
+        let temp = tempfile::tempdir().unwrap();
+        let BusySession {
+            state,
+            snapshot,
+            command_rx,
+            store,
+            thread_id,
+        } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        store
+            .conn
+            .execute_batch("ALTER TABLE turn_stops RENAME TO unreadable")
+            .unwrap();
+        let completed = loop_turn_completed(&snapshot, FinishedTurn::Latest);
+        handle_session_event(&state, completed);
+        assert!(command_rx.try_recv().is_err());
+        assert_eq!(store.list_queued_chat_inputs(thread_id).unwrap().len(), 1);
+    }
+
+    /// Accepting the offer continues the chat after the reset, before what
+    /// was queued already; with no usable reset time it tries at once.
+    #[test]
+    fn an_accepted_offer_continues_the_chat_ahead_of_the_queue() {
+        let reset = 4_000_000_000;
+        for reset_known in [true, false] {
+            let temp = tempfile::tempdir().unwrap();
+            let BusySession {
+                state,
+                snapshot,
+                command_rx,
+                store,
+                thread_id,
+            } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+            let resets_at = if reset_known { reset } else { 1_700_000_000 };
+            store
+                .record_turn_stop(thread_id, &refused_until(resets_at))
+                .unwrap();
+            let completed = loop_turn_completed(&snapshot, FinishedTurn::Latest);
+            handle_session_event(&state, completed);
+
+            let stop_id = store.list_chat_stops(false).unwrap()[0].id;
+            let response = continue_chat(&state, thread_id, stop_id, false);
+            assert!(
+                matches!(&response, ArchcarResponse::ChatStops { stops } if stops.len() == 1),
+                "{response:?}"
+            );
+            if reset_known {
+                assert!(command_rx.try_recv().is_err(), "it waits for the reset");
+                release_queues_after_reset(&state, &mut HashMap::new(), reset + 60).unwrap();
+            }
+            assert!(matches!(
+                command_rx.try_recv(),
+                Ok(SessionCommand::SendQueuedInput { claim, .. })
+                    if claim.visible_input.as_deref() == Some("Continue")
+            ));
+            let left = store.list_queued_chat_inputs(thread_id).unwrap();
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].input, "follow up");
+        }
+    }
+
+    /// The first chat shows whether the limit is gone before the next tries.
+    #[test]
+    fn chats_of_one_provider_are_released_one_at_a_time() {
+        let reset = 4_000_000_000;
+        let temp = tempfile::tempdir().unwrap();
+        let BusySession {
+            state,
+            store,
+            thread_id,
+            ..
+        } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        let second = store
+            .create_chat_thread("berlin", "claude", "Second", None)
+            .unwrap()
+            .id;
+        store
+            .enqueue_chat_input(
+                second,
+                "later",
+                None,
+                ArchcarInputKind::User,
+                SessionKind::CLAUDE,
+            )
+            .unwrap();
+        for thread in [thread_id, second] {
+            store
+                .record_turn_stop(thread, &refused_until(reset))
+                .unwrap();
+        }
+        let mut released = HashMap::new();
+        for _ in 0..2 {
+            release_queues_after_reset(&state, &mut released, reset + 60).unwrap();
+        }
+        assert!(!store.chat_queue_is_held(thread_id).unwrap());
+        assert!(store.chat_queue_is_held(second).unwrap());
+        // The pause is over: the second chat has its turn.
+        released.clear();
+        release_queues_after_reset(&state, &mut released, reset + 80).unwrap();
+        assert!(!store.chat_queue_is_held(second).unwrap());
+    }
+
+    /// Only a recognised usage limit holds messages. An unrecognised stop
+    /// changes nothing about the queue.
+    #[test]
+    fn a_stop_not_recognised_leaves_the_queue_as_it_was() {
+        let temp = tempfile::tempdir().unwrap();
+        let BusySession {
+            state,
+            snapshot,
+            command_rx,
+            store,
+            thread_id,
+        } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        let unclear = crate::turn_stop::claude_failed_result(&serde_json::json!({
+            "error": "rate_limit", "api_error_status": 429,
+        }));
+        store.record_turn_stop(thread_id, &unclear).unwrap();
+
+        let completed = loop_turn_completed(&snapshot, FinishedTurn::Latest);
+        handle_session_event(&state, completed);
+
+        assert!(matches!(
+            command_rx.try_recv(),
+            Ok(SessionCommand::SendQueuedInput { .. })
+        ));
+    }
+
     /// Failure this guards: the daemon's mark for a turn's `TurnCompleted`
     /// runs after the loop has already marked the session ready, and a send
     /// can open the next turn in between. The late mark used to set
@@ -14581,6 +15061,48 @@ exit 1
                 "{kind} accepted an automatic send mid-turn"
             );
             assert!(note_session_not_ready_for_queue(&handle).is_some());
+        }
+    }
+
+    /// The machine is kept awake for the agents that hold back an update, and
+    /// for no others: an agent waiting for a person, or for a background
+    /// command after its turn has ended, is not working by that rule.
+    #[test]
+    fn the_machine_is_kept_awake_for_agents_mid_turn_only() {
+        use crate::session_state::AgentSessionState as Runtime;
+        let temp = tempfile::tempdir().unwrap();
+        let state = empty_state(temp.path());
+        let (command_tx, _command_rx) = mpsc::channel();
+        let snapshot = Arc::new(Mutex::new(crate::archcar::session::SessionSnapshot {
+            session_id: 9,
+            thread_id: 1,
+            workspace: "berlin".to_owned(),
+            kind: SessionKind::CLAUDE,
+            pid: 12345,
+            status: ProcessStatus::Running,
+            runtime_state: Runtime::Running,
+            ready: false,
+            capabilities: None,
+            screen: String::new(),
+            turns: Default::default(),
+        }));
+        state.lock().unwrap().sessions.insert(
+            9,
+            crate::archcar::session::SessionHandle {
+                snapshot: Arc::clone(&snapshot),
+                command_tx,
+            },
+        );
+        for (runtime, works) in [
+            (Runtime::Running, true),
+            // A command the turn itself waits for.
+            (Runtime::ToolRunning, true),
+            // The turn is over and its background command goes on.
+            (Runtime::WaitingForInput, false),
+        ] {
+            snapshot.lock().unwrap().runtime_state = runtime;
+            assert_eq!(agents_working(&state).contains("berlin"), works);
+            assert_eq!(busy_agent_workspaces(&state).contains("berlin"), works);
         }
     }
 
@@ -14960,6 +15482,7 @@ exit 1
                     kind: ArchcarInputKind::User,
                     session_kind: SessionKind::CLAUDE,
                     verbatim: false,
+                    from_agent: false,
                 },
                 &state,
             );
@@ -17716,6 +18239,7 @@ default = true
                 kind: ArchcarInputKind::User,
                 session_kind: SessionKind::CODEX,
                 verbatim: false,
+                from_agent: false,
             },
             &state,
         );

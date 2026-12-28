@@ -365,6 +365,36 @@ archductor archcar usage             # one block per provider
 archductor archcar usage --refresh   # skip the cache
 ```
 
+### What a chat has used
+
+The daemon records what each Claude Code and Codex turn used:
+
+```bash
+archductor archcar chat-usage 12          # chat 12: context, tokens, cost
+archductor archcar chat-usage 12 --json
+```
+
+The context is what the agent sent with its last request, against the size of
+the model's window. It goes down when a conversation is compacted. The tokens
+and the cost are for the whole chat, counted from the first turn after the
+update that added this. Figures an agent does not report are shown as not
+reported, not as zero.
+
+For everything over a time, by day, agent, model, workspace or chat:
+
+```bash
+archductor archcar usage-summary                      # last 30 days, by day
+archductor archcar usage-summary --days 7 --by model
+archductor archcar usage-summary --days 90 --by workspace --json
+```
+
+The cost is an estimate at pay-per-use prices. On a subscription it is not what
+you pay. Claude Code states its own estimate. For Codex it is the tokens times
+the prices in `model-corpus.json`, at the standard rates; Codex does not say
+which requests were charged at another rate. Tokens of a model without a price
+are counted, and the cost says that it is incomplete. A deleted workspace keeps
+its name and figures. Agents run outside Archductor are not counted.
+
 ### When a chat stops at a limit
 
 When Claude Code or Codex refuses to go on with a turn, the daemon keeps the
@@ -383,6 +413,39 @@ archductor archcar stops --all --json
 | Signed out | The provider no longer accepts this machine's sign-in. |
 | Too many requests | A short rate limit, which the agent's own CLI retries. |
 | Not recognised | Anything else. Archductor does not guess from the wording of a message. |
+
+At a usage limit, messages waiting in the chat's queue stay there instead of
+being sent and refused one after another. About a minute after the reset they go
+out by themselves, one chat at a time for each provider. A chat also waits for a
+limit that another chat of the same provider ran into: a used-up weekly limit
+holds the chats that ran into the 5-hour one. (A weekly limit of a single model
+holds only the chats that ran into that one.) If the provider refuses again after
+the reset without naming a new time, the other chats pause for an hour.
+
+If the computer slept through the reset, the messages still go out up to twelve
+hours late, a minute after it wakes. They wait until you send another message
+when it is later than that, when the provider gave no usable reset time, when you
+stopped the chat yourself, or when you closed the chat or archived its workspace.
+
+Sending a message always tries at once, starting with the oldest one waiting.
+That counts for your own messages only: what another agent sends, with the
+`send_prompt` tool or `archductor session send`, waits with the rest. A message
+let out of the queue that the provider refuses before the agent has begun goes
+back to the front of the queue. Any other reason, "Not recognised" included,
+leaves the queue working as usual.
+
+The refused turn itself is not repeated unless you say so. `stops` marks a chat
+that can continue:
+
+```bash
+archductor archcar continue 12            # after the reset, or now if it has passed
+archductor archcar continue 12 --cancel   # before it has happened
+```
+
+The agent is then told to continue where it left off, ahead of anything else in
+the queue. The offer is made for each limit anew, and never for the other
+reasons. Stopping or closing the chat ends an accepted offer. Taking it back
+leaves the chat as it was: one you had stopped stays stopped.
 
 `--json` includes the shape of what the provider sent: field names, codes and
 numbers, never message text. The last 200 past stops are kept. The desktop and

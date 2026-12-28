@@ -424,6 +424,63 @@ impl Harness {
         self.settle();
     }
 
+    /// Rest the pointer on the element with this key and draw the next
+    /// frame. Nothing is settled, so motion is caught as it happens.
+    pub fn point_at(&mut self, key: &str) {
+        let (left, top) = self.middle_of(key);
+        self.runtime.pointer_move(left, top);
+        self.play(FRAME);
+    }
+
+    /// [`Self::point_at`], then hold the button down until
+    /// [`Self::let_go`].
+    pub fn hold(&mut self, key: &str) {
+        self.point_at(key);
+        let (left, top) = self.middle_of(key);
+        self.runtime.pointer_down(left, top);
+        self.held = Some((left, top));
+        self.play(FRAME);
+    }
+
+    /// Let go of what [`Self::hold`] holds, and draw the next frame.
+    pub fn let_go(&mut self) {
+        let (left, top) = self.held.take().expect("nothing is held down");
+        self.runtime.pointer_up(left, top);
+        self.play(FRAME);
+    }
+
+    /// Draw frames for `seconds` without landing motion.
+    pub fn play(&mut self, seconds: f64) {
+        let mut left = seconds;
+        while left > FRAME / 2.0 {
+            self.runtime.frame(FRAME);
+            left -= FRAME;
+        }
+    }
+
+    /// The whole window as it stands, with nothing settled first.
+    #[must_use]
+    pub fn frame_pixels(&mut self) -> Vec<u8> {
+        snapshot::paint(&mut self.runtime).0
+    }
+
+    /// The colour at a point of the frame as it stands.
+    #[must_use]
+    pub fn pixel_now(&mut self, left: f32, top: f32) -> Rgba {
+        let (pixels, (width, _)) = snapshot::paint(&mut self.runtime);
+        let scale = self.runtime.env().scale;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let start = ((top * scale) as usize * width as usize + (left * scale) as usize) * 4;
+        let pixel = pixels.get(start..).and_then(<[u8]>::first_chunk::<3>);
+        Rgba::from(*pixel.expect("the point is inside the window"))
+    }
+
+    /// Turn the computer's Reduce Motion setting on or off.
+    pub fn set_system_reduced_motion(&mut self, reduced: bool) {
+        self.runtime.set_system_reduced_motion(reduced);
+        self.settle();
+    }
+
     /// Give the window the focus, or take it away.
     pub fn set_window_focused(&mut self, focused: bool) {
         self.runtime.window_focus(focused);

@@ -492,6 +492,31 @@ enum ArchcarCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Continue a chat that a usage limit stopped: after the reset, or now if it has passed.
+    Continue {
+        /// The chat's number, as `stops` prints it.
+        thread_id: i64,
+        /// Take it back before it has happened.
+        #[arg(long)]
+        cancel: bool,
+    },
+    /// How full a chat's context is, and what the chat has used in all.
+    ChatUsage {
+        /// The chat's id, as `archductor chat` and `archcar stops` show it.
+        thread_id: i64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// What was used over the last days: tokens and estimated cost.
+    UsageSummary {
+        /// Days to cover, today included.
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=366))]
+        days: u32,
+        #[arg(long, value_enum, default_value_t = UsageBy::Day)]
+        by: UsageBy,
+        #[arg(long)]
+        json: bool,
+    },
     /// Everything that needs you across every workspace, most urgent first.
     Attention {
         /// Print the queue as JSON instead of one line per item.
@@ -623,6 +648,12 @@ enum ArchcarCommand {
     AutoUpdate {
         #[arg(value_parser = ["on", "off"])]
         state: String,
+    },
+    /// Show whether the daemon's machine is kept awake while agents work, or
+    /// turn that on or off.
+    KeepAwake {
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
     },
     /// List repositories, workspaces, and active chat strips in one request.
     InventorySnapshot,
@@ -2066,6 +2097,7 @@ fn run_cli() -> Result<()> {
                         kind: kind.into(),
                         session_kind,
                         verbatim: false,
+                        from_agent: sent_by_agent(),
                     })? {
                         ArchcarResponse::Error { message } => anyhow::bail!(message),
                         response => print_archcar_response(response),
@@ -2241,6 +2273,14 @@ fn run_cli() -> Result<()> {
                 ArchcarCommand::AutoUpdate { state } => {
                     print_archcar_response(client.send(ArchcarRequest::SetAutoUpdate {
                         enabled: state == "on",
+                    })?);
+                }
+                ArchcarCommand::KeepAwake { state } => {
+                    print_archcar_response(client.send(match state {
+                        Some(state) => ArchcarRequest::SetKeepAwake {
+                            enabled: state == "on",
+                        },
+                        None => ArchcarRequest::GetKeepAwake,
                     })?);
                 }
                 ArchcarCommand::Achievements { locked, names } => {
@@ -2723,6 +2763,46 @@ fn run_cli() -> Result<()> {
                     match response {
                         ArchcarResponse::ChatStops { stops } if json => {
                             println!("{}", serde_json::to_string_pretty(&stops)?);
+                        }
+                        other => print_archcar_response(other),
+                    }
+                }
+                ArchcarCommand::Continue { thread_id, cancel } => {
+                    let stops = match client.send(ArchcarRequest::ListChatStops {
+                        include_past: false,
+                    })? {
+                        ArchcarResponse::ChatStops { stops } => stops,
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                    };
+                    let stop = stops.iter().find(|stop| stop.thread_id == thread_id);
+                    let stop_id = stop
+                        .with_context(|| format!("chat {thread_id} is not stopped"))?
+                        .id;
+                    match client.send(ArchcarRequest::ContinueChat {
+                        thread_id,
+                        stop_id,
+                        cancel,
+                    })? {
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        response => print_archcar_response(response),
+                    }
+                }
+                ArchcarCommand::ChatUsage { thread_id, json } => {
+                    let response = client.send(ArchcarRequest::GetChatUsage { thread_id })?;
+                    match response {
+                        ArchcarResponse::ChatUsage { usage } if json => {
+                            println!("{}", serde_json::to_string_pretty(&usage)?);
+                        }
+                        other => print_archcar_response(other),
+                    }
+                }
+                ArchcarCommand::UsageSummary { days, by, json } => {
+                    let by = by.into();
+                    let response = client.send(ArchcarRequest::GetUsageSummary { days, by })?;
+                    match response {
+                        ArchcarResponse::UsageSummary { summary } if json => {
+                            println!("{}", serde_json::to_string_pretty(&summary)?);
                         }
                         other => print_archcar_response(other),
                     }
@@ -3718,7 +3798,16 @@ fn run_cli() -> Result<()> {
                     )?;
                     let readiness = archcar_session_readiness(&client, session_id, deadline)?;
                     let input_kind: ArchcarInputKind = input_kind.into();
-                    match session_send_route(&readiness, immediate, &input_kind) {
+                    let mut route = session_send_route(&readiness, immediate, &input_kind);
+                    // An agent's message does not wake a chat that waits, not
+                    // even to steer: no turn is running there.
+                    let waits_for_limit = sent_by_agent()
+                        && input_kind == ArchcarInputKind::User
+                        && chat_waits_for_limit(&client, resolved_thread_id);
+                    if waits_for_limit {
+                        route = SessionSendRoute::Queue;
+                    }
+                    match route {
                         SessionSendRoute::Now => {}
                         SessionSendRoute::WaitForReady => {
                             wait_for_archcar_session_ready(&client, session_id, deadline)?
@@ -3731,6 +3820,7 @@ fn run_cli() -> Result<()> {
                                 kind: input_kind,
                                 session_kind: kind,
                                 verbatim: true,
+                                from_agent: sent_by_agent(),
                             })? {
                                 ArchcarResponse::QueuedChatInput { input } => input,
                                 ArchcarResponse::Error { message } => anyhow::bail!(message),
@@ -3749,6 +3839,12 @@ fn run_cli() -> Result<()> {
                                     _ => None,
                                 };
                             match waiting {
+                                Some((position, total)) if waits_for_limit => println!(
+                                    "queued {} message #{} for thread {resolved_thread_id}: the chat waits for \
+                                     its usage limit (position {position} of {total})",
+                                    session_kind_label(kind),
+                                    queued.id,
+                                ),
                                 Some((position, total)) => println!(
                                     "queued {} message #{} for session {} thread {}: session is busy ({}); \
                                      delivers at the next turn boundary (position {position} of {total})",
@@ -4962,6 +5058,145 @@ fn confirmed_session_stop(response: ArchcarResponse) -> Result<ArchcarResponse> 
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum UsageBy {
+    Day,
+    Agent,
+    Model,
+    Workspace,
+    Chat,
+}
+
+impl From<UsageBy> for archductor_core::usage_summary::UsageGroup {
+    fn from(by: UsageBy) -> Self {
+        match by {
+            UsageBy::Day => Self::Day,
+            UsageBy::Agent => Self::Agent,
+            UsageBy::Model => Self::Model,
+            UsageBy::Workspace => Self::Workspace,
+            UsageBy::Chat => Self::Chat,
+        }
+    }
+}
+
+fn usage_summary_text(summary: &archductor_core::usage_summary::UsageSummary) -> String {
+    use archductor_core::usage_summary::{UsageGroup, UsageSum};
+    let line = |name: &str, sum: &UsageSum| {
+        let cost = match sum.estimated_cost_micros {
+            Some(micros) => format!(
+                "${:.2}{}",
+                micros as f64 / 1_000_000.0,
+                if sum.cost_complete { "" } else { "+" }
+            ),
+            None if sum.tokens.total() == 0 => "-".to_owned(),
+            None => "no price".to_owned(),
+        };
+        let cache_write = match sum.tokens.cache_write {
+            Some(written) => written.to_string(),
+            None if sum.tokens.total() == 0 => "-".to_owned(),
+            None => "not reported".to_owned(),
+        };
+        format!(
+            "{name:<40} {:>14} {:>14} {:>14} {:>12} {cost:>12}\n",
+            sum.tokens.input, sum.tokens.cache_read, cache_write, sum.tokens.output
+        )
+    };
+    let mut text = format!(
+        "{:<40} {:>14} {:>14} {:>14} {:>12} {:>12}\n",
+        format!("since {}", summary.since),
+        "input",
+        "cache read",
+        "cache write",
+        "output",
+        "est. cost"
+    );
+    for row in &summary.rows {
+        let name = match (&row.name, summary.by) {
+            (Some(name), _) => name.clone(),
+            (None, UsageGroup::Chat) => "deleted chats".to_owned(),
+            (None, _) => "model not stated".to_owned(),
+        };
+        let name = match (&row.parent, row.thread_id) {
+            (Some(parent), Some(id)) => format!("{id} {parent}: {name}"),
+            (Some(parent), None) => format!("{parent}/{name}"),
+            _ => name,
+        };
+        let name = if row.deleted && summary.by == UsageGroup::Workspace {
+            format!("{name} (deleted)")
+        } else {
+            name
+        };
+        text.push_str(&line(&name, &row.sum));
+    }
+    if summary.rows_left_out > 0 {
+        text.push_str(&format!("and {} more\n", summary.rows_left_out));
+    }
+    text.push_str(&line("total", &summary.total));
+    text.push_str("Estimated at pay-per-use prices. On a subscription this is not what you pay.\n");
+    text.push_str(&format!(
+        "Prices for {}: {} (checked {})\n",
+        summary.prices.agents.join(", "),
+        summary.prices.source,
+        summary.prices.checked_on
+    ));
+    if !summary.total.cost_complete {
+        text.push_str("A cost with + leaves out tokens without a known price.\n");
+    }
+    if !summary.not_reported.is_empty() {
+        text.push_str(&format!(
+            "Not reported by: {}\n",
+            summary.not_reported.join(", ")
+        ));
+    }
+    text
+}
+
+fn chat_usage_text(usage: &archductor_core::chat_usage::ChatUsage) -> String {
+    const MISSING: &str = "not reported";
+    let context = match &usage.context {
+        Some(context) => match (context.window_tokens, context.percent) {
+            (Some(window), Some(percent)) => {
+                format!("{} of {window} tokens ({percent}%)", context.used_tokens)
+            }
+            _ => format!("{} tokens; window size {MISSING}", context.used_tokens),
+        },
+        None => MISSING.to_owned(),
+    };
+    let tokens = match &usage.tokens {
+        Some(tokens) => format!(
+            "{} input, {} cache read, {}, {} output{}",
+            tokens.input,
+            tokens.cache_read,
+            match tokens.cache_write {
+                Some(written) => format!("{written} cache write"),
+                None => format!("cache write {MISSING}"),
+            },
+            tokens.output,
+            tokens
+                .thinking
+                .map(|thinking| format!(" ({thinking} thinking)"))
+                .unwrap_or_default()
+        ),
+        None => MISSING.to_owned(),
+    };
+    let cost = match usage.estimated_cost_micros {
+        Some(micros) => format!(
+            "${:.2} estimated at pay-per-use prices{}",
+            micros as f64 / 1_000_000.0,
+            if usage.cost_complete {
+                ""
+            } else {
+                "; some of the tokens have no price"
+            }
+        ),
+        None => MISSING.to_owned(),
+    };
+    format!(
+        "chat {}\n  context  {context}\n  tokens   {tokens}\n  cost     {cost}\n",
+        usage.thread_id
+    )
+}
+
 fn print_archcar_response(response: ArchcarResponse) {
     match response {
         ArchcarResponse::Ack => println!("ok"),
@@ -5756,6 +5991,12 @@ fn print_archcar_response(response: ArchcarResponse) {
         }
         ArchcarResponse::ServiceStatus { status } => print_service_status(&status),
         ArchcarResponse::UpdateStatus { status } => print_update_status(&status),
+        ArchcarResponse::KeepAwakeStatus { status } => {
+            println!(
+                "{}",
+                describe_keep_awake(&status, archductor_core::update_check::now_epoch_seconds())
+            );
+        }
         ArchcarResponse::UpdateApplied { update } => {
             if update.downloaded {
                 println!(
@@ -5843,21 +6084,33 @@ fn print_archcar_response(response: ArchcarResponse) {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs() as i64);
             println!("chat_stops {}", stops.len());
+            let offer = stops.iter().find(|stop| stop.can_continue);
+            let offer = offer.map(|stop| stop.thread_id);
             for stop in stops {
                 println!(
                     "chat {:<5} {:<24} {:<8} {}{}",
                     stop.thread_id,
                     stop.workspace,
                     stop.provider,
-                    stop.describe(now),
+                    stop.describe_waiting(now).map_or_else(
+                        || stop.describe(now),
+                        |waiting| format!("{}; {waiting}", stop.describe(now))
+                    ),
                     if stop.cleared_at.is_some() {
                         " (went on since)"
+                    } else if stop.can_continue {
+                        "; can continue"
                     } else {
                         ""
                     }
                 );
             }
+            if let Some(thread_id) = offer {
+                println!("continue one with `archductor archcar continue <chat>`, for example {thread_id}");
+            }
         }
+        ArchcarResponse::ChatUsage { usage } => print!("{}", chat_usage_text(&usage)),
+        ArchcarResponse::UsageSummary { summary } => print!("{}", usage_summary_text(&summary)),
         ArchcarResponse::BackgroundTasks { tasks } => {
             println!("background_tasks count={}", tasks.len());
             for task in tasks {
@@ -7095,6 +7348,37 @@ fn transfer_failure_state(
     Some(lines.join("\n"))
 }
 
+/// One line saying whether the machine is kept awake, and why.
+fn describe_keep_awake(status: &archductor_core::keep_awake::KeepAwakeStatus, now: u64) -> String {
+    use archductor_core::keep_awake::KeepAwakeReason;
+    match status.reason {
+        KeepAwakeReason::Unsupported => "Awake: not available on this system".to_owned(),
+        KeepAwakeReason::Off => "Awake: off in settings".to_owned(),
+        KeepAwakeReason::Idle => "Awake: not held, no agent is working".to_owned(),
+        KeepAwakeReason::LowBattery => match status.battery_percent {
+            Some(percent) => format!("Awake: not held, battery at {percent}%"),
+            None => "Awake: not held, battery is low".to_owned(),
+        },
+        KeepAwakeReason::Working if !status.held => {
+            "Awake: not held yet, though agents are working; the daemon log says more".to_owned()
+        }
+        KeepAwakeReason::Working => {
+            let minutes = status
+                .since
+                .map_or(0, |since| now.saturating_sub(since) / 60);
+            let since = match minutes {
+                0 => "less than a minute".to_owned(),
+                1 => "1 minute".to_owned(),
+                minutes => format!("{minutes} minutes"),
+            };
+            format!(
+                "Awake: held for {since}, agents working in {}",
+                status.workspaces.join(", ")
+            )
+        }
+    }
+}
+
 fn print_update_status(status: &archductor_core::self_update::UpdateStatus) {
     println!(
         "version v{} ({} install, {})",
@@ -7914,6 +8198,25 @@ fn archcar_session_readiness(
     }
 }
 
+/// Whether an agent runs this command, rather than the person.
+pub(crate) fn sent_by_agent() -> bool {
+    std::env::var(archductor_core::mcp_server::AGENT_ENV).is_ok_and(|value| value == "1")
+}
+
+/// Whether a usage limit keeps the chat's messages back. A daemon that cannot
+/// tell does not hold any.
+fn chat_waits_for_limit(client: &ArchcarClient, thread_id: i64) -> bool {
+    let request = ArchcarRequest::ListChatStops {
+        include_past: false,
+    };
+    match client.send(request) {
+        Ok(ArchcarResponse::ChatStops { stops }) => stops
+            .iter()
+            .any(|stop| stop.thread_id == thread_id && stop.holds_queue),
+        _ => false,
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum SessionSendRoute {
     /// Write the input to the session now.
@@ -8676,6 +8979,132 @@ mod tests {
     }
 
     #[test]
+    fn continue_takes_a_chat_and_can_be_cancelled() {
+        assert!(matches!(
+            command_of(&["archductor", "archcar", "continue", "7", "--cancel"]),
+            Command::Archcar {
+                command: ArchcarCommand::Continue {
+                    thread_id: 7,
+                    cancel: true
+                }
+            }
+        ));
+    }
+
+    #[test]
+    fn chat_usage_shows_what_is_missing_as_not_reported() {
+        use archductor_core::chat_usage::{ChatUsage, ContextUsage, UsageTokens};
+        assert!(matches!(
+            command_of(&["archductor", "archcar", "chat-usage", "12", "--json"]),
+            Command::Archcar {
+                command: ArchcarCommand::ChatUsage {
+                    thread_id: 12,
+                    json: true
+                }
+            }
+        ));
+        let mut usage = ChatUsage {
+            thread_id: 12,
+            context: None,
+            tokens: None,
+            estimated_cost_micros: None,
+            cost_complete: false,
+        };
+        assert_eq!(
+            chat_usage_text(&usage),
+            "chat 12\n  context  not reported\n  tokens   not reported\n  cost     not reported\n"
+        );
+        usage.context = Some(ContextUsage {
+            used_tokens: 500,
+            window_tokens: Some(1_000),
+            percent: Some(50),
+            measured_at: 1,
+        });
+        usage.tokens = Some(UsageTokens {
+            input: 1,
+            cache_read: 2,
+            cache_write: Some(3),
+            output: 4,
+            thinking: Some(2),
+        });
+        usage.estimated_cost_micros = Some(500_000);
+        assert_eq!(
+            chat_usage_text(&usage),
+            "chat 12\n  context  500 of 1000 tokens (50%)\n  tokens   1 input, 2 cache read, \
+             3 cache write, 4 output (2 thinking)\n  cost     $0.50 estimated at pay-per-use \
+             prices; some of the tokens have no price\n"
+        );
+        if let Some(tokens) = usage.tokens.as_mut() {
+            tokens.cache_write = None;
+        }
+        assert!(
+            chat_usage_text(&usage).contains("2 cache read, cache write not reported, 4 output")
+        );
+    }
+
+    #[test]
+    fn usage_summary_marks_costs_that_miss_a_part() {
+        use archductor_core::chat_usage::UsageTokens;
+        use archductor_core::usage_summary::{UsageGroup, UsageRow, UsageSum, UsageSummary};
+        assert!(matches!(
+            command_of(&["archductor", "archcar", "usage-summary"]),
+            Command::Archcar {
+                command: ArchcarCommand::UsageSummary {
+                    days: 30,
+                    by: UsageBy::Day,
+                    json: false
+                }
+            }
+        ));
+        let sum = |input, cost, complete| UsageSum {
+            tokens: UsageTokens {
+                input,
+                ..UsageTokens::default()
+            },
+            estimated_cost_micros: cost,
+            cost_complete: complete,
+        };
+        let row = |name: Option<&str>, sum| UsageRow {
+            name: name.map(str::to_owned),
+            parent: Some("demo".to_owned()),
+            thread_id: None,
+            deleted: true,
+            sum,
+        };
+        let text = usage_summary_text(&UsageSummary {
+            days: 7,
+            by: UsageGroup::Workspace,
+            since: "2026-12-21".to_owned(),
+            total: sum(30, Some(1_500_000), false),
+            rows: vec![
+                row(Some("berlin"), sum(10, Some(1_500_000), true)),
+                row(Some("oslo"), sum(20, None, false)),
+            ],
+            rows_left_out: 3,
+            not_reported: vec!["devin".to_owned()],
+            prices: archductor_core::usage_prices::PriceList {
+                source: "https://example.com/prices".to_owned(),
+                checked_on: "2026-12-01".to_owned(),
+                agents: vec!["codex".to_owned()],
+            },
+        });
+        let line = |start: &str| {
+            text.lines()
+                .find(|line| line.starts_with(start))
+                .unwrap_or_else(|| panic!("{start} is missing from\n{text}"))
+        };
+        assert!(line("demo/berlin (deleted)").ends_with("$1.50"));
+        assert!(line("demo/oslo (deleted)").ends_with("no price"));
+        assert!(line("demo/oslo (deleted)").contains(" not reported "));
+        assert!(line("total").ends_with("$1.50+"));
+        line("since 2026-12-21");
+        line("and 3 more");
+        line("A cost with + leaves out");
+        line("Not reported by: devin");
+        line("Prices for codex: https://example.com/prices (checked 2026-12-01)");
+    }
+
+    #[test]
     fn stops_lists_current_stops_unless_asked_for_all() {
         assert!(matches!(
             command_of(&["archductor", "archcar", "stops"]),
@@ -8706,6 +9135,65 @@ mod tests {
             }
         ));
         assert!(try_parse(["archductor", "archcar", "auto-update", "maybe"]).is_err());
+    }
+
+    #[test]
+    fn keep_awake_shows_or_takes_on_or_off() {
+        for (arguments, expected) in [
+            (vec!["archductor", "archcar", "keep-awake"], None),
+            (
+                vec!["archductor", "archcar", "keep-awake", "off"],
+                Some("off"),
+            ),
+        ] {
+            let Command::Archcar {
+                command: ArchcarCommand::KeepAwake { state },
+            } = command_of(&arguments)
+            else {
+                panic!("{arguments:?} is the keep-awake command");
+            };
+            assert_eq!(state.as_deref(), expected);
+        }
+        assert!(try_parse(["archductor", "archcar", "keep-awake", "maybe"]).is_err());
+    }
+
+    #[test]
+    fn keep_awake_is_told_in_one_line() {
+        use archductor_core::keep_awake::{KeepAwakeReason, KeepAwakeStatus};
+        let status = |reason, held| KeepAwakeStatus {
+            enabled: reason != KeepAwakeReason::Off,
+            supported: reason != KeepAwakeReason::Unsupported,
+            held,
+            since: held.then_some(1_000),
+            workspaces: vec!["docs-site".to_owned(), "payments-retry".to_owned()],
+            reason,
+            battery_percent: (reason == KeepAwakeReason::LowBattery).then_some(8),
+        };
+        for (reason, held, line) in [
+            (
+                KeepAwakeReason::Working,
+                true,
+                "Awake: held for 2 minutes, agents working in docs-site, payments-retry",
+            ),
+            (
+                KeepAwakeReason::Idle,
+                false,
+                "Awake: not held, no agent is working",
+            ),
+            (
+                KeepAwakeReason::LowBattery,
+                false,
+                "Awake: not held, battery at 8%",
+            ),
+            (KeepAwakeReason::Off, false, "Awake: off in settings"),
+            (
+                KeepAwakeReason::Unsupported,
+                false,
+                "Awake: not available on this system",
+            ),
+        ] {
+            assert_eq!(describe_keep_awake(&status(reason, held), 1_130), line);
+        }
     }
 
     #[test]

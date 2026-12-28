@@ -281,7 +281,7 @@ impl RuntimeSessionStore {
         &self,
         thread_id: i64,
         stop: &crate::turn_stop::TurnStop,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         self.open()?.record_turn_stop(thread_id, stop)
     }
 
@@ -291,6 +291,14 @@ impl RuntimeSessionStore {
         report: &crate::usage_records::UsageReport,
     ) -> Result<bool> {
         self.open()?.record_usage(thread_id, report)
+    }
+
+    pub fn record_context_fill(
+        &self,
+        thread_id: i64,
+        fill: crate::chat_usage::ContextFill,
+    ) -> Result<bool> {
+        self.open()?.record_context_fill(thread_id, fill)
     }
 
     pub fn clear_turn_stop(&self, thread_id: i64) -> Result<bool> {

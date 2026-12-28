@@ -458,3 +458,92 @@ fn a_mention_nothing_matches_has_no_menu_and_a_click_picks_a_row() {
     assert!(!harness.has(&keys::menu(THREAD)));
     assert!(sent(&harness).is_empty(), "a click picked the file; it did not send");
 }
+
+fn modes_set(harness: &Harness) -> usize {
+    let set = |request: &ArchcarRequest| {
+        matches!(
+            request,
+            ArchcarRequest::SetChatApprovalMode { .. } | ArchcarRequest::SetChatPlanMode { .. }
+        )
+    };
+    harness.daemon.requests().into_iter().filter(set).count()
+}
+
+#[test]
+fn after_send_is_clicked_the_message_field_has_the_keyboard() {
+    for session in [None, Some(AgentSessionState::Running)] {
+        let desk = Desk::default();
+        desk.set_session(session);
+        let mut harness = desk.open();
+        harness.click(&control(keys::ASK));
+        let before = modes_set(&harness);
+        type_text(&mut harness, "Fix the retry timer");
+        harness.click(&control(keys::SEND));
+        assert_eq!(sent(&harness).len(), 1);
+        assert_eq!(harness.focused(), Some(input()), "session {session:?}");
+        harness.press(Key::Enter, Mods::NONE);
+        assert_eq!(modes_set(&harness), before, "Return changed no mode");
+        assert_eq!(sent(&harness).len(), 1, "and sent nothing more");
+    }
+}
+
+#[test]
+fn return_never_presses_a_mode() {
+    for toggle in [keys::FAST, keys::PLAN, keys::ASK] {
+        let mut harness = Desk::default().open();
+        type_text(&mut harness, "Fix the retry timer");
+        let on = |harness: &Harness| harness.tree().find(&control(toggle)).unwrap().has_state("checked");
+        let before = on(&harness);
+        harness.click(&control(toggle));
+        assert_ne!(on(&harness), before, "{toggle}: a click presses it");
+        harness.press(Key::Enter, Mods::NONE);
+        assert_ne!(on(&harness), before, "{toggle}: Return leaves it as it was put");
+        harness.press(Key::Text(" ".to_owned()), Mods::NONE);
+        assert_eq!(on(&harness), before, "{toggle}: Space still does");
+    }
+}
+
+#[test]
+fn stopping_a_turn_gives_the_keyboard_to_the_message_field() {
+    let desk = Desk::default();
+    desk.set_session(Some(AgentSessionState::Running));
+    let mut harness = desk.open();
+    harness.click(&control(keys::STOP));
+    desk.set_session(Some(AgentSessionState::WaitingForInput));
+    refresh(&mut harness);
+    assert!(harness.has(&control(keys::SEND)));
+    assert_eq!(harness.focused(), Some(input()));
+}
+
+#[test]
+fn a_queue_button_that_goes_away_gives_the_keyboard_to_the_message_field() {
+    let desk = Desk::default();
+    desk.queue(&["First", "Second", "Third"]);
+    let mut harness = desk.open();
+    harness.click(&keys::queued_action(1, keys::REMOVE));
+    refresh(&mut harness);
+    assert_eq!(harness.focused(), Some(input()), "the message is gone");
+    harness.press(Key::Enter, Mods::NONE);
+    refresh(&mut harness);
+    assert_eq!(desk.queued(), ["Second", "Third"], "Return moved nothing");
+
+    harness.click(&keys::queued_action(3, keys::MOVE_UP));
+    refresh(&mut harness);
+    assert_eq!(desk.queued(), ["Third", "Second"]);
+    assert_eq!(harness.focused(), Some(input()), "Move up is switched off at the top");
+    harness.press(Key::Enter, Mods::NONE);
+    refresh(&mut harness);
+    assert_eq!(desk.queued(), ["Third", "Second"]);
+}
+
+#[test]
+fn a_notice_that_is_dismissed_gives_the_keyboard_to_the_message_field() {
+    let desk = Desk::default();
+    desk.refuse(true);
+    let mut harness = desk.open();
+    harness.click(&control(keys::FAST));
+    harness.click(&control(keys::PLAN));
+    harness.click(&control(keys::DISMISS));
+    assert!(!harness.has(&control(keys::BANNER)));
+    assert_eq!(harness.focused(), Some(input()));
+}

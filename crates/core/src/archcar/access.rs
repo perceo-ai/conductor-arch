@@ -103,6 +103,9 @@ pub const READ_REQUESTS: &[&str] = &[
     // Daemon health: whether the service is installed and running (paths,
     // warnings and detail text stripped below full).
     "get_service_status",
+    // Whether the machine is kept awake, why, and the names of the
+    // workspaces with an agent mid-turn (`list_workspaces` names them too).
+    "get_keep_awake",
     // Repository names and workspace counts (filesystem roots and remote
     // URLs stripped below full: a remote URL can embed credentials).
     "list_repositories",
@@ -252,6 +255,7 @@ mod tests {
             "interrupt_turn",
             "set_project_default_preset",
             "queue_chat_input",
+            "continue_chat",
             "seed_chat_thread",
             "save_chat_paste",
             "save_chat_attachment",
