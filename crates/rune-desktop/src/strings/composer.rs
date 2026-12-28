@@ -42,6 +42,11 @@ pub const SEND_NOW: &str = "Send now";
 pub const REMOVE: &str = "Remove";
 pub const QUEUE_FAILED: &str = "The queue could not be changed";
 
+pub const TASKS_LABEL: &str = "Background work";
+pub const TASKS_HEADING: &str = "In the background";
+pub const TASK_STOPPING: &str = "Stopping…";
+pub const TASK_STOP_FAILED: &str = "That could not be stopped";
+
 pub const SEND_FAILED: &str = "Your message was not sent";
 pub const SEND_FAILED_HINT: &str = "It is back in the box. Send it again, or restart the agent.";
 pub const SESSION_FAILED: &str = "The agent stopped";
@@ -102,6 +107,18 @@ pub fn queued_label(position: usize, text: &str) -> String {
 #[must_use]
 pub fn queued_action(action: &str, position: usize) -> String {
     format!("{action}, queued message {position}")
+}
+
+/// The button that stops one thing in the background.
+#[must_use]
+pub fn stop_task(what: &str) -> String {
+    format!("Stop {what}")
+}
+
+/// The button that shows one thing in the background.
+#[must_use]
+pub fn show_task(what: &str) -> String {
+    format!("Show {what}")
 }
 
 /// The toast for pasted files that were too big or unreadable.

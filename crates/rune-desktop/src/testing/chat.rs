@@ -46,6 +46,7 @@ pub fn item(id: &str, class: &str, body: &str) -> ArchcarProjectionItem {
         images: Vec::new(),
         origin: None,
         exit_code: None,
+        background_task: None,
     }
 }
 
@@ -218,6 +219,13 @@ impl FakeChat {
         let mut inner = self.lock();
         let sequence = u64::try_from(inner.items.len() + 1).unwrap_or(u64::MAX);
         inner.items.push(ArchcarProjectionItem { sequence, ..item });
+    }
+
+    /// Row `id` now stands at `status`.
+    pub fn set_status(&self, id: &str, status: &str) {
+        for item in self.lock().items.iter_mut().filter(|item| item.id == id) {
+            status.clone_into(&mut item.status);
+        }
     }
 
     /// The reader says `text`.

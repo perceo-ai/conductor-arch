@@ -3,7 +3,7 @@
 use rune::{El, col};
 
 use super::model::{self, Target};
-use super::{banner, input, keys, menu, queue, toolbar};
+use super::{banner, input, keys, menu, queue, tasks, toolbar};
 use crate::state::AppState;
 use crate::strings::composer as copy;
 use crate::theme::{radius, size, space};
@@ -31,6 +31,7 @@ pub fn view(app: &AppState, ui: &mut Ui, thread_id: i64) -> El {
         Some(banner) => composer.child(banner),
         None => composer,
     };
+    let composer = composer.children(tasks::view(app, ui, &target));
     let composer = match queue::view(app, ui, &target) {
         Some(queue) => composer.child(queue),
         None => composer,

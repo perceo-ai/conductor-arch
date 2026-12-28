@@ -9,6 +9,7 @@
 //! - `sources`: what is read from the daemon.
 //! - `model`: what one composer shows, worked out from state.
 //! - `update`: every change, by what a person did.
+//! - `tasks`: what runs in the background, above the box.
 //! - `view` and the files beside it: drawing.
 //! - `handoff`: where the keyboard goes when the button it is on goes away.
 //! - `seams`: where this meets packages that have not landed.
@@ -32,6 +33,7 @@ mod seams;
 mod send;
 mod sources;
 mod state;
+mod tasks;
 mod toolbar;
 mod update;
 mod view;
@@ -41,5 +43,6 @@ mod tests;
 
 pub use send::Delivery;
 pub use state::State;
+pub use tasks::on_tick;
 pub use update::{Msg, QueueAction, can_run, on_daemon_event, on_resync, run_command, showing, update};
 pub use view::view;

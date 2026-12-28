@@ -1,6 +1,6 @@
 //! What the composer holds. Lives at `app.screens.workspace.composer`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use archductor_core::session_kind::SessionKind;
 use archductor_core::skills::Skill;
@@ -72,6 +72,8 @@ pub struct ChatState {
     pub menu_dismissed: bool,
     /// How much of the agent's context window is used, in percent.
     pub context_used: Resource<Option<u8>>,
+    /// Background work that was asked to stop, by the agent's id for it.
+    pub stopping: HashSet<String>,
 }
 
 /// An agent a chat can run, as the daemon lists it.
@@ -95,6 +97,8 @@ pub struct State {
     pub files: HashMap<String, Resource<Mentionable>>,
     /// The chats whose composer was drawn last frame.
     pub(super) on_screen: Vec<i64>,
+    /// When the times of the background work were last drawn.
+    pub(super) tasks_drawn: Option<f64>,
 }
 
 impl State {

@@ -556,6 +556,12 @@ enum ArchcarCommand {
     Interrupt {
         session_id: i64,
     },
+    /// Stop one background command or sub-agent of a chat. `chat-projection`
+    /// shows the id of each one still running.
+    StopTask {
+        thread_id: i64,
+        task_id: String,
+    },
     Resize {
         session_id: i64,
         rows: u16,
@@ -2224,6 +2230,13 @@ fn run_cli() -> Result<()> {
                     match client
                         .send(ArchcarRequest::SetSessionPermissionMode { session_id, mode })?
                     {
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        response => print_archcar_response(response),
+                    }
+                }
+                ArchcarCommand::StopTask { thread_id, task_id } => {
+                    let request = ArchcarRequest::StopBackgroundTask { thread_id, task_id };
+                    match client.send(request)? {
                         ArchcarResponse::Error { message } => anyhow::bail!(message),
                         response => print_archcar_response(response),
                     }
@@ -4909,6 +4922,13 @@ fn format_chat_projection_item(item: &ArchcarProjectionItem, depth: usize, full:
     }
     if let Some(code) = item.exit_code.filter(|code| *code != 0) {
         line.push_str(&format!(" (exit code {code})"));
+    }
+    if let Some(task) = item
+        .background_task
+        .as_ref()
+        .filter(|_| item.status == "running")
+    {
+        line.push_str(&format!(" (background task {})", task.id));
     }
     // A terminal cannot draw the image, so say it is there and how big it is.
     // The desktop timeline renders the same bytes inline.
@@ -8605,6 +8625,7 @@ mod tests {
             images: Vec::new(),
             origin: None,
             exit_code: None,
+            background_task: None,
         }
     }
 

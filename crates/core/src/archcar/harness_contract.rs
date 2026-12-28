@@ -439,6 +439,8 @@ pub enum HarnessEffect {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HarnessControl {
     Interrupt,
+    /// Stop one background task by the provider's own id for it.
+    StopTask(String),
     Kill,
     SetModel(Option<String>),
     SetEffort(Option<String>),

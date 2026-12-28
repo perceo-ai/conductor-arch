@@ -2529,6 +2529,9 @@ fn dispatch_request_with_auth(
                 },
             }
         }
+        ArchcarRequest::StopBackgroundTask { thread_id, task_id } => {
+            stop_background_task(state, thread_id, task_id)
+        }
         ArchcarRequest::SetSessionModel { session_id, model } => {
             send_session_control(state, session_id, HarnessControl::SetModel(model))
         }
@@ -7862,6 +7865,42 @@ fn send_session_control(
         Ok(None) => ArchcarResponse::Error {
             message: format!("unknown session {session_id}"),
         },
+        Err(err) => ArchcarResponse::Error {
+            message: err.to_string(),
+        },
+    }
+}
+
+/// Stop one command or sub-agent a chat left running, and nothing else.
+///
+/// The task lives and dies with the agent process that started it, so this
+/// never starts a session to deliver the request to.
+fn stop_background_task(
+    state: &Arc<Mutex<ServerState>>,
+    thread_id: i64,
+    task_id: String,
+) -> ArchcarResponse {
+    let live = state.lock().ok().and_then(|state| {
+        state.sessions.values().find_map(|handle| {
+            let snapshot = handle.snapshot.lock().ok()?;
+            (snapshot.thread_id == thread_id
+                && snapshot.status == crate::workspace::ProcessStatus::Running)
+                .then(|| (snapshot.kind, handle.clone()))
+        })
+    });
+    let Some((kind, handle)) = live else {
+        return ArchcarResponse::Error {
+            message: "The chat's agent is not running, so nothing it started is either".to_owned(),
+        };
+    };
+    if kind != SessionKind::CLAUDE {
+        return ArchcarResponse::Error {
+            message: format!("{} cannot stop one background task", kind.display_name()),
+        };
+    }
+    let control = SessionCommand::ApplyControl(HarnessControl::StopTask(task_id));
+    match handle.command_tx.send(control) {
+        Ok(()) => ArchcarResponse::Ack,
         Err(err) => ArchcarResponse::Error {
             message: err.to_string(),
         },
@@ -21060,6 +21099,7 @@ default = true
                 inspectable: true,
                 origin: None,
                 exit_code: None,
+                background_task: None,
                 images: vec![ProjectionImage {
                     media_type: "image/png".to_owned(),
                     bytes: 4,
@@ -21113,6 +21153,7 @@ default = true
                     background_agent: item.background_agent,
                     origin: item.origin,
                     exit_code: item.exit_code,
+                    background_task: item.background_task,
                     images: item
                         .images
                         .into_iter()

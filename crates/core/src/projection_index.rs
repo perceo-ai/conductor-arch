@@ -243,6 +243,7 @@ pub(crate) fn archcar_projection_item(item: ProviderProjectionItem) -> ArchcarPr
             .collect(),
         origin: item.origin,
         exit_code: item.exit_code,
+        background_task: item.background_task,
     }
 }
 

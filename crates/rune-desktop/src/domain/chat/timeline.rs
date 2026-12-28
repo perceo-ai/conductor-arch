@@ -196,6 +196,35 @@ pub fn find<'a>(rows: &'a [Row], id: &str) -> Option<&'a Row> {
     })
 }
 
+/// The top-level row that `id` is in or under: what the list can scroll to.
+#[must_use]
+pub fn top_level<'a>(rows: &'a [Row], id: &str) -> Option<&'a Row> {
+    rows.iter()
+        .find(|row| row.id == id || find(&row.children, id).is_some())
+}
+
+/// What the agent left running behind its turn, in the order of the chat:
+/// commands, and subagents, wherever they were started.
+#[must_use]
+pub fn background_work<'a>(rows: &'a [Row], session: Option<&SessionFacts>) -> Vec<&'a Row> {
+    let mut work = Vec::new();
+    collect_background(rows, session, &mut work);
+    work
+}
+
+fn collect_background<'a>(
+    rows: &'a [Row],
+    session: Option<&SessionFacts>,
+    work: &mut Vec<&'a Row>,
+) {
+    for row in rows {
+        if (row.kind == RowKind::Background || row.background_agent) && is_running(row, session) {
+            work.push(row);
+        }
+        collect_background(&row.children, session, work);
+    }
+}
+
 /// Indexes of the rows that end a finished turn: the last whole answer
 /// before the reader's next message. A chat can be forked at these.
 ///

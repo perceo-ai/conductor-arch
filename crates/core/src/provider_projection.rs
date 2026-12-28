@@ -3,6 +3,7 @@ use std::hash::{Hash, Hasher};
 
 use serde_json::Value;
 
+use crate::archcar::protocol::ArchcarBackgroundTask;
 use crate::provider_events::{ProviderEventKind, ProviderEventPhase, ProviderEventRecord};
 use crate::redaction::redact_sensitive_text;
 
@@ -296,6 +297,8 @@ pub struct ProviderProjectionEvent {
     pub background_agent_card_for: Option<String>,
     /// How a command ended, when the provider says.
     pub exit_code: Option<i32>,
+    /// The background work this card stands for, when it is that.
+    pub background_task: Option<ArchcarBackgroundTask>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,6 +325,8 @@ pub struct ProviderProjectionItem {
     pub origin: Option<String>,
     /// How a command ended, when the provider says.
     pub exit_code: Option<i32>,
+    /// The background work this card stands for, when it is that.
+    pub background_task: Option<ArchcarBackgroundTask>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -469,6 +474,8 @@ pub(crate) fn merge_projection_events(events: Vec<ProviderProjectionEvent>) -> M
                 background_agent: items[index].background_agent || item.background_agent,
                 origin: items[index].origin.take().or(item.origin),
                 exit_code: item.exit_code.or(items[index].exit_code),
+                // The first record is the one from when it started.
+                background_task: items[index].background_task.take().or(item.background_task),
                 ..item
             };
         } else {
@@ -616,6 +623,7 @@ pub(crate) fn apply_background_fold(
     .then(|| task.body.trim().to_owned())
     .filter(|report| !report.is_empty());
     agent.background_agent = true;
+    agent.background_task = task.background_task.clone();
     agent.status = status;
     agent.stream_state = stream_state;
     if let Some(report) = report {
@@ -785,6 +793,7 @@ fn provider_projection_event_from_record(
         body,
         status: command_status(record).unwrap_or_else(|| provider_projection_status(record.phase)),
         exit_code: provider_projection_exit_code(record),
+        background_task: background_task(record),
         stream_state: provider_projection_stream_state(record.phase),
         parent_id: provider_projection_parent_id(record),
         nested_thread_id: record.parent_provider_thread_id.clone(),
@@ -814,6 +823,21 @@ fn command_status(record: &ProviderEventRecord) -> Option<ProviderProjectionStat
         "declined" => Some(ProviderProjectionStatus::Canceled),
         _ => None,
     }
+}
+
+/// The background work a record is about. Only Claude names its own, with a
+/// `task_id` that [`HarnessControl::StopTask`] takes.
+///
+/// [`HarnessControl::StopTask`]: crate::archcar::harness_contract::HarnessControl::StopTask
+fn background_task(record: &ProviderEventRecord) -> Option<ArchcarBackgroundTask> {
+    let subtype = record.provider_subtype.as_deref()?;
+    if record.kind != ProviderEventKind::GoalTask || !subtype.contains("background_task") {
+        return None;
+    }
+    Some(ArchcarBackgroundTask {
+        id: record.raw_json.get("task_id")?.as_str()?.to_owned(),
+        started_at_ms: record.occurred_at_ms,
+    })
 }
 
 /// The exit code of the command a record is about.
@@ -1283,6 +1307,7 @@ fn projection_item_from_event(
         background_agent: event.background_agent,
         origin: event.origin,
         exit_code: event.exit_code,
+        background_task: event.background_task,
     }
 }
 
@@ -1582,6 +1607,20 @@ mod tests {
             notice(r#"Background command "echo exit code 3" was stopped"#),
             None
         );
+    }
+
+    #[test]
+    fn background_work_keeps_its_id_and_the_time_it_started() {
+        let items = chat_items_for_claude_fixture(BACKGROUND_AGENT_AND_COMMAND);
+        let tasks: Vec<_> = items
+            .iter()
+            .filter_map(|item| item.background_task.as_ref())
+            .collect();
+        let ids: Vec<_> = tasks.iter().map(|task| task.id.as_str()).collect();
+        assert_eq!(ids, ["agent_task", "bash_task"]);
+        // The sub-agent reported progress later; it still started when it did.
+        let started: Vec<_> = tasks.iter().map(|task| task.started_at_ms).collect();
+        assert!(started[0] < started[1], "{started:?}");
     }
 
     #[test]

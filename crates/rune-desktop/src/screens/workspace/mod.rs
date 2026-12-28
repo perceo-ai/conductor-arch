@@ -191,6 +191,7 @@ impl Screen for Registration {
         composer::showing(app);
         let chat = chat::on_tick(app, now, tx);
         let chat = chat_tabs::on_tick(app, tx) || chat;
+        let chat = composer::on_tick(app, now, tx) || chat;
         let alerts = alerts::on_tick(app);
         let pull_request = pull_request::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);

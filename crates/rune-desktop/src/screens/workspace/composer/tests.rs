@@ -2,6 +2,7 @@
 
 mod desk;
 mod parity;
+mod tasks;
 
 use std::path::Path;
 

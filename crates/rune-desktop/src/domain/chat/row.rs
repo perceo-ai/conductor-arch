@@ -8,7 +8,7 @@
 use std::hash::{Hash, Hasher};
 
 use archductor_core::archcar::protocol::{
-    ArchcarProjectionImage, ArchcarProjectionItem, ORIGIN_ARCHDUCTOR_WATCH,
+    ArchcarBackgroundTask, ArchcarProjectionImage, ArchcarProjectionItem, ORIGIN_ARCHDUCTOR_WATCH,
 };
 use archductor_core::provider_projection::{
     ProjectionRenderClass, ProviderProjectionStatus, ProviderProjectionStreamState,
@@ -301,6 +301,8 @@ pub struct Row {
     pub background_agent: bool,
     /// How a command ended, when the agent said.
     pub exit_code: Option<i32>,
+    /// The background work this row stands for, which can be stopped by id.
+    pub task: Option<ArchcarBackgroundTask>,
     pub images: Vec<RowImage>,
     /// A user message the person did not write: an Archductor's watch update.
     pub automatic: bool,
@@ -330,6 +332,7 @@ impl Row {
             took_ms: None,
             background_agent: item.background_agent,
             exit_code: item.exit_code,
+            task: item.background_task,
             images: item.images.into_iter().map(RowImage::from).collect(),
             children: Vec::new(),
             revision: 0,
@@ -353,6 +356,7 @@ impl Row {
             took_ms: None,
             background_agent: false,
             exit_code: None,
+            task: None,
             images: Vec::new(),
             automatic: false,
             children: Vec::new(),
@@ -386,6 +390,9 @@ impl Row {
         self.took_ms.hash(&mut hasher);
         self.background_agent.hash(&mut hasher);
         self.exit_code.hash(&mut hasher);
+        if let Some(task) = &self.task {
+            (&task.id, task.started_at_ms).hash(&mut hasher);
+        }
         self.images.hash(&mut hasher);
         self.automatic.hash(&mut hasher);
         for child in &self.children {

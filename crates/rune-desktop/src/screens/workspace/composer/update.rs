@@ -12,6 +12,7 @@ use super::model;
 use super::send::{self, Delivery};
 use super::sources;
 use super::state::Problem;
+use super::tasks;
 use crate::commands::CommandId;
 use crate::daemon::DaemonError;
 use crate::domain::chat::Effort;
@@ -60,6 +61,10 @@ pub enum Msg {
         queue_id: i64,
         action: QueueAction,
     },
+    /// Stop one thing the agent left running in the background.
+    StopTask { thread_id: i64, task_id: String },
+    /// Show one of them, by the id of its row.
+    ShowTask { thread_id: i64, row: String },
     RestartAgent { thread_id: i64 },
     DismissProblem { thread_id: i64 },
 }
@@ -102,6 +107,8 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::TogglePlan { thread_id } => controls::toggle_plan(app, thread_id),
         Msg::ToggleAsk { thread_id } => controls::toggle_ask(app, thread_id),
         Msg::Queue { thread_id, queue_id, action } => queue(app, thread_id, queue_id, action),
+        Msg::StopTask { thread_id, task_id } => tasks::stop(app, thread_id, task_id),
+        Msg::ShowTask { thread_id, row } => tasks::show(app, thread_id, row),
         Msg::RestartAgent { thread_id } => restart(app, thread_id),
         Msg::DismissProblem { thread_id } => {
             app.screens.workspace.composer.chat_mut(thread_id).problem = None;

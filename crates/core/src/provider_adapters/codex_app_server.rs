@@ -395,6 +395,9 @@ impl ManagedHarnessAdapter for CodexManagedAdapter {
                     payload,
                 })
             }
+            HarnessControl::StopTask(_) => HarnessControlPlan::Unsupported {
+                reason: "Codex does not name its background tasks".to_owned(),
+            },
             HarnessControl::Kill => {
                 HarnessControlPlan::Signal(HarnessSignal::TerminateProcessGroup)
             }
