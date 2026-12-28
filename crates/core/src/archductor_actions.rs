@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::archcar::protocol::{ArchcarInputKind, ArchcarRequest, ArchcarResponse};
 use crate::archductors::is_home_workspace;
+use crate::ship::run::ShipState;
 use crate::workspace::{timestamp, WorkspaceStore};
 
 /// How many actions are told when nobody says how many.
@@ -58,6 +59,7 @@ pub enum ArchductorActionKind {
     StoppedAgent,
     InterruptedAgent,
     AnsweredQuestion,
+    StoppedShipping,
     /// One this version does not know, from a newer daemon.
     #[serde(other)]
     Other,
@@ -80,6 +82,7 @@ impl ArchductorActionKind {
             Self::StoppedAgent => "stopped_agent",
             Self::InterruptedAgent => "interrupted_agent",
             Self::AnsweredQuestion => "answered_question",
+            Self::StoppedShipping => "stopped_shipping",
             Self::Other => "other",
         }
     }
@@ -105,6 +108,7 @@ impl ArchductorActionKind {
             Self::StoppedAgent => "Stopped the agent",
             Self::InterruptedAgent => "Interrupted the agent",
             Self::AnsweredQuestion => "Answered the agent",
+            Self::StoppedShipping => "Stopped shipping",
             Self::Other => "Did something else",
         }
     }
@@ -218,6 +222,12 @@ impl WorkspaceStore {
                 self.interaction_place(interaction_id)?,
                 None,
             ),
+            // Stopping is also accepted when nothing is being shipped.
+            ArchcarRequest::StopShipping { workspace } if self.is_shipping(workspace)? => (
+                Kind::StoppedShipping,
+                self.workspace_place(workspace)?,
+                None,
+            ),
             ArchcarRequest::CreateWorkspace { .. }
             | ArchcarRequest::StartWorkspace { .. }
             | ArchcarRequest::CreateWorkspaceFromPrompt { .. }
@@ -286,6 +296,10 @@ impl WorkspaceStore {
     ) -> Result<()> {
         match response {
             ArchcarResponse::Error { .. } => return Ok(()),
+            // It ended by itself just before it could be stopped.
+            ArchcarResponse::ShipRun { run: Some(run), .. } if run.state != ShipState::Stopped => {
+                return Ok(());
+            }
             ArchcarResponse::WorkspaceCreated { name, .. }
             | ArchcarResponse::WorkspaceStarted { name, .. } => {
                 pending.place = self.workspace_place(name)?;
@@ -448,6 +462,11 @@ impl WorkspaceStore {
             })
             .optional()?;
         Ok(found.unwrap_or_default())
+    }
+
+    fn is_shipping(&self, workspace: &str) -> Result<bool> {
+        let run = self.latest_ship_run(workspace)?;
+        Ok(run.is_some_and(|run| run.state == ShipState::Working))
     }
 
     fn chat_has_running_agent(&self, thread_id: i64) -> Result<bool> {
