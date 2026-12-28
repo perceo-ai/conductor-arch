@@ -100,7 +100,7 @@ fn redact_secret_shaped_repeatedly(part: &str) -> Option<String> {
         return None;
     }
     let mut current: Option<String> = None;
-    loop {
+    for _ in 0..MAX_ROUNDS {
         let text = current.as_deref().unwrap_or(part);
         let next = redact_secret_shaped(text)
             .filter(|next| next != text)
@@ -110,6 +110,53 @@ fn redact_secret_shaped_repeatedly(part: &str) -> Option<String> {
             None => return current,
         }
     }
+    Some(redact_every_secret(current.as_deref().unwrap_or(part)))
+}
+
+/// Each round starts at the front of the word. A word with more finds than this
+/// is finished in one go, or a very long one would take minutes.
+const MAX_ROUNDS: usize = 32;
+
+/// Takes out every URL userinfo and every token in one pass. Where tokens
+/// overlap it starts at the first one, so it hides at least as much as the
+/// rounds would.
+fn redact_every_secret(part: &str) -> String {
+    let mut urls = String::with_capacity(part.len());
+    let mut cursor = 0;
+    while let Some(offset) = part[cursor..].find("://") {
+        let start = cursor + offset + 3;
+        urls.push_str(&part[cursor..start]);
+        cursor = start;
+        let rest = &part[start..];
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        if let Some(at) = rest[..authority_end].rfind('@') {
+            urls.push_str("[redacted]");
+            cursor += at;
+        }
+    }
+    urls.push_str(&part[cursor..]);
+
+    let mut output = String::with_capacity(urls.len());
+    let bytes = urls.as_bytes();
+    let (mut copied, mut index) = (0, 0);
+    while index < bytes.len() {
+        let run = SECRET_PREFIXES
+            .iter()
+            .filter(|_| STARTS_SECRET_PREFIX[usize::from(bytes[index])])
+            .find(|prefix| bytes[index..].starts_with(prefix.as_bytes()))
+            .map(|prefix| (prefix.len(), secret_run(&urls[index + prefix.len()..])));
+        match run {
+            Some((prefix, run)) if run >= SECRET_RUN => {
+                output.push_str(&urls[copied..index]);
+                output.push_str("[redacted]");
+                index += prefix + run;
+                copied = index;
+            }
+            _ => index += 1,
+        }
+    }
+    output.push_str(&urls[copied..]);
+    output
 }
 
 /// A credential behind another match of its kind: the userinfo of a later URL,
@@ -387,13 +434,14 @@ fn redact_embedded_assignment_secret(part: &str) -> Option<String> {
     let mut output = String::with_capacity(part.len());
     let mut cursor = 0;
     let mut changed = false;
+    let mut quotes = QuoteCounts::default();
 
     while let Some((_key_start, _separator_index, value_start)) =
         find_embedded_assignment_secret(part, cursor)
     {
         output.push_str(&part[cursor..value_start]);
         output.push_str("[redacted]");
-        cursor = embedded_assignment_value_end(part, value_start);
+        cursor = embedded_assignment_value_end(part, value_start, &mut quotes);
         changed = true;
     }
 
@@ -428,7 +476,11 @@ fn find_embedded_assignment_secret(part: &str, start: usize) -> Option<(usize, u
     None
 }
 
-fn embedded_assignment_value_end(part: &str, value_start: usize) -> usize {
+fn embedded_assignment_value_end(
+    part: &str,
+    value_start: usize,
+    quotes: &mut QuoteCounts,
+) -> usize {
     let next_assignment_start =
         find_embedded_assignment_secret(part, value_start).map(|(key_start, _, _)| {
             // Only from the value on: a separator before it would send the
@@ -438,7 +490,7 @@ fn embedded_assignment_value_end(part: &str, value_start: usize) -> usize {
                 .map_or(key_start, |offset| value_start + offset)
         });
 
-    if let Some((inside, end)) = quoted_value(part, value_start) {
+    if let Some((inside, end)) = quoted_value(part, value_start, quotes) {
         let end = next_assignment_start.map_or(end, |next| next.min(end));
         if end > inside {
             return end;
@@ -459,7 +511,11 @@ fn embedded_assignment_value_end(part: &str, value_start: usize) -> usize {
 /// Where a value that opens with a quote starts and ends inside its quotes.
 /// The quotes can be escaped, once or more, when the text is stored in JSON.
 /// `None` when the quote closes something the assignment is in instead.
-fn quoted_value(part: &str, value_start: usize) -> Option<(usize, usize)> {
+fn quoted_value(
+    part: &str,
+    value_start: usize,
+    quotes: &mut QuoteCounts,
+) -> Option<(usize, usize)> {
     let value = &part[value_start..];
     let escapes = value.bytes().take_while(|byte| *byte == b'\\').count();
     let quote = value[escapes..]
@@ -478,7 +534,7 @@ fn quoted_value(part: &str, value_start: usize) -> Option<(usize, usize)> {
     // when an odd number of its kind comes before it in the word. An apostrophe
     // can make the number odd as well, so only these characters count.
     if matches!(first, '+' | '.' | '>' | '<' | '|' | '/' | '$' | '`')
-        && quotes_like(&part[..value_start], quote, escapes) % 2 == 1
+        && quotes.before(part, value_start, quote, escapes) % 2 == 1
     {
         return None;
     }
@@ -498,14 +554,38 @@ fn quoted_value(part: &str, value_start: usize) -> Option<(usize, usize)> {
     Some((inside, end))
 }
 
-/// How many of this quote a text has with exactly so many backslashes before it.
-fn quotes_like(text: &str, quote: char, escapes: usize) -> usize {
-    text.match_indices(quote)
-        .filter(|(at, _)| {
-            let before = text[..*at].bytes().rev();
-            before.take_while(|byte| *byte == b'\\').count() == escapes
-        })
-        .count()
+/// Counts the quotes of a word while its assignments are gone through from
+/// front to back, so every byte is looked at once.
+#[derive(Default)]
+struct QuoteCounts {
+    upto: usize,
+    backslashes: usize,
+    /// Per number of backslashes before the quote: how many `"` and `'`.
+    seen: Vec<[usize; 2]>,
+}
+
+impl QuoteCounts {
+    /// How many of this quote come before `end` with exactly so many
+    /// backslashes before them. `end` never goes back.
+    fn before(&mut self, part: &str, end: usize, quote: char, escapes: usize) -> usize {
+        for byte in &part.as_bytes()[self.upto..end] {
+            if *byte == b'\\' {
+                self.backslashes += 1;
+                continue;
+            }
+            if matches!(byte, b'"' | b'\'') {
+                if self.seen.len() <= self.backslashes {
+                    self.seen.resize(self.backslashes + 1, [0; 2]);
+                }
+                self.seen[self.backslashes][usize::from(*byte == b'\'')] += 1;
+            }
+            self.backslashes = 0;
+        }
+        self.upto = end;
+        self.seen
+            .get(escapes)
+            .map_or(0, |seen| seen[usize::from(quote == '\'')])
+    }
 }
 
 fn is_sensitive_key_marker(part: &str) -> bool {
@@ -992,6 +1072,43 @@ mod tests {
         }
     }
 
+    /// More secrets in one word than there are rounds, of each kind and mixed.
+    #[test]
+    fn a_word_full_of_secrets_is_redacted_to_its_end() {
+        let hidden = "Zq8Wv3Lm5Rt7";
+        for count in [1, 31, 32, 33, 34, 200] {
+            let word = format!("https://me:{hidden}@host/ghp_{hidden},ghp_x,sk-ant-{hidden};");
+            let expected = "https://[redacted]@host/[redacted],ghp_x,[redacted];";
+            assert!(redact_sensitive_text(&word.repeat(count)) == expected.repeat(count));
+        }
+    }
+
+    /// The last pass hides whatever the rounds hide.
+    #[test]
+    fn one_pass_leaves_nothing_the_rounds_would_find() {
+        let mut picks = Picks(0x9E37_79B9_7F4A_7C15);
+        for case in 0..30_000 {
+            let word = picks.word(12);
+            let once = super::redact_every_secret(&word);
+            assert!(
+                super::redact_secret_shaped(&once).is_none_or(|next| next == once),
+                "case {case}"
+            );
+            assert!(super::redact_later_secret(&once).is_none(), "case {case}");
+        }
+    }
+
+    /// Each took seconds at this length when every find started at the front.
+    #[test]
+    fn long_words_full_of_secrets_finish() {
+        let hidden = "Zq8Wv3Lm5Rt7";
+        assert_all_finish(vec![
+            format!("https://me:{hidden}@h/,").repeat(20_000),
+            format!("ghp_{hidden},").repeat(20_000),
+            r#"("?token="+a+"&x=1")"#.repeat(20_000),
+        ]);
+    }
+
     /// A quote after `=` can also close what the assignment is in.
     #[test]
     fn a_quote_that_closes_something_else_hides_nothing_more() {
@@ -1280,11 +1397,16 @@ mod tests {
             let part = picks.word(12);
             for (value_start, _) in part.char_indices() {
                 let before = value_end_before(&part, value_start);
-                let now = super::embedded_assignment_value_end(&part, value_start);
+                let now = super::embedded_assignment_value_end(
+                    &part,
+                    value_start,
+                    &mut Default::default(),
+                );
                 assert!(now >= value_start, "case {case} at {value_start}");
                 if before < value_start {
                     went_back += 1;
-                } else if super::quoted_value(&part, value_start).is_none() {
+                } else if super::quoted_value(&part, value_start, &mut Default::default()).is_none()
+                {
                     assert!(now == before, "case {case} at {value_start}");
                 }
             }
