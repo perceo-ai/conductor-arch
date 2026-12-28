@@ -50,6 +50,7 @@ use std::time::{Duration, Instant};
 
 mod archductor_cmd;
 mod observe;
+mod schedule_cmd;
 
 #[derive(Debug, Parser)]
 #[command(name = "archductor")]
@@ -235,6 +236,12 @@ enum Command {
     Archductor {
         #[command(subcommand)]
         command: archductor_cmd::ArchductorCommand,
+    },
+    /// Schedules: prompts that run at set times, on this machine.
+    #[command(visible_alias = "schedules")]
+    Schedule {
+        #[command(subcommand)]
+        command: schedule_cmd::ScheduleCommand,
     },
     /// Manage the archcar background service (launchd / systemd).
     Service {
@@ -2103,6 +2110,7 @@ fn run_cli() -> Result<()> {
             }
         }
         Command::Archductor { command } => archductor_cmd::run(&paths, command)?,
+        Command::Schedule { command } => schedule_cmd::run(&paths, command)?,
         Command::Archcar { command } => {
             // The stdio proxy is the far side of the ssh transport: it must
             // reach *this* machine's daemon even when this machine also has a
@@ -6055,6 +6063,10 @@ fn print_archcar_response(response: ArchcarResponse) {
                 }
             }
         },
+        // Only `archductor schedule` asks for these, and prints them itself.
+        response @ (ArchcarResponse::Schedules { .. }
+        | ArchcarResponse::Schedule { .. }
+        | ArchcarResponse::ScheduleRuns { .. }) => println!("{response:?}"),
         ArchcarResponse::NextShipStep {
             workspace, text, ..
         } => println!("next_ship_step {workspace} {text}"),

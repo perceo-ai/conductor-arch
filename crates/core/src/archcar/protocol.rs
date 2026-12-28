@@ -59,6 +59,10 @@ pub struct McpClientRegistration {
     pub detail: String,
 }
 
+const fn default_schedule_runs() -> usize {
+    20
+}
+
 fn default_true() -> bool {
     true
 }
@@ -553,6 +557,38 @@ pub enum ArchcarRequest {
     /// The workspace's latest run, at work or ended.
     GetShipRun {
         workspace: String,
+    },
+    /// Every schedule, the one that runs next first.
+    ListSchedules,
+    /// The newest runs of a schedule, the newest first.
+    GetScheduleRuns {
+        schedule_id: i64,
+        #[serde(default = "default_schedule_runs")]
+        limit: usize,
+    },
+    /// Run a prompt at set times. An agent is refused, here and in the next
+    /// three.
+    CreateSchedule {
+        spec: crate::schedules::ScheduleSpec,
+    },
+    EditSchedule {
+        schedule_id: i64,
+        spec: crate::schedules::ScheduleSpec,
+    },
+    /// Remove a schedule and its history. What its runs made stays.
+    DeleteSchedule {
+        schedule_id: i64,
+    },
+    /// Begin a run now, also of a paused schedule.
+    RunScheduleNow {
+        schedule_id: i64,
+    },
+    /// Pause or resume one schedule, or everything without an id. An agent may
+    /// pause, but not resume.
+    SetSchedulePaused {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        schedule_id: Option<i64>,
+        paused: bool,
     },
     GetWorkspaceGitActionPrompt {
         workspace: String,
@@ -1668,6 +1704,16 @@ pub enum ArchcarResponse {
         /// The step in words for a person.
         text: String,
     },
+    Schedules {
+        schedules: crate::schedules::Schedules,
+    },
+    Schedule {
+        schedule: crate::schedules::Schedule,
+    },
+    ScheduleRuns {
+        schedule_id: i64,
+        runs: Vec<crate::schedules::ScheduleRun>,
+    },
     WorkspaceGitActionPrompt {
         workspace: String,
         action: WorkspaceGitAction,
@@ -2781,6 +2827,26 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::GetNextShipStep { workspace } => {
             format!("get_next_ship_step workspace={workspace}")
         }
+        ArchcarRequest::ListSchedules => "list_schedules".to_owned(),
+        ArchcarRequest::GetScheduleRuns { schedule_id, limit } => {
+            format!("get_schedule_runs schedule_id={schedule_id} limit={limit}")
+        }
+        ArchcarRequest::CreateSchedule { spec } => {
+            format!("create_schedule when={:?}", spec.when)
+        }
+        ArchcarRequest::EditSchedule { schedule_id, spec } => {
+            format!("edit_schedule schedule_id={schedule_id} when={:?}", spec.when)
+        }
+        ArchcarRequest::DeleteSchedule { schedule_id } => {
+            format!("delete_schedule schedule_id={schedule_id}")
+        }
+        ArchcarRequest::RunScheduleNow { schedule_id } => {
+            format!("run_schedule_now schedule_id={schedule_id}")
+        }
+        ArchcarRequest::SetSchedulePaused {
+            schedule_id,
+            paused,
+        } => format!("set_schedule_paused schedule_id={schedule_id:?} paused={paused}"),
         ArchcarRequest::GetWorkspaceGitActionPrompt {
             workspace,
             action,
@@ -3689,6 +3755,16 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         } => {
             format!("next_ship_step workspace={workspace} bytes={}", text.len())
         }
+        ArchcarResponse::Schedules { schedules } => {
+            format!("schedules count={}", schedules.schedules.len())
+        }
+        ArchcarResponse::Schedule { schedule } => format!(
+            "schedule id={} next_at={:?}",
+            schedule.id, schedule.next_at
+        ),
+        ArchcarResponse::ScheduleRuns { schedule_id, runs } => {
+            format!("schedule_runs schedule_id={schedule_id} count={}", runs.len())
+        }
         ArchcarResponse::WorkspaceGitActionPrompt {
             workspace,
             action,
@@ -4120,6 +4196,10 @@ pub fn archcar_event_summary(event: &ArchcarEvent) -> String {
             "provider_interaction_resolved id={} kind={:?} status={:?}",
             interaction.id, interaction.kind, interaction.status
         ),
+        ArchcarEvent::SchedulesChanged {} => "schedules_changed".to_owned(),
+        ArchcarEvent::SchedulePausedItself { schedule } => {
+            format!("schedule_paused_itself id={}", schedule.id)
+        }
         ArchcarEvent::ShipRunChanged { run } => format!(
             "ship_run_changed workspace={} state={:?}",
             run.workspace, run.state
@@ -4282,6 +4362,12 @@ pub enum ArchcarEvent {
     },
     ProviderInteractionResolved {
         interaction: ProviderInteractionRecord,
+    },
+    /// A schedule or one of its runs changed; read them again.
+    SchedulesChanged {},
+    /// A schedule cannot go on without the person. `paused_because` says why.
+    SchedulePausedItself {
+        schedule: crate::schedules::Schedule,
     },
     /// A branch being shipped moved on, or its run ended.
     ShipRunChanged {

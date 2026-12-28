@@ -1,6 +1,7 @@
 mod start_workspace;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+mod schedules;
 mod shipping;
 
 use std::fs;
@@ -531,6 +532,7 @@ impl ArchcarServer {
         spawn_queued_input_startup_sweep(&self.state);
         spawn_background_task_supervisor(&self.state, Arc::clone(&shutdown));
         shipping::spawn_supervisor(&self.state, Arc::clone(&shutdown));
+        schedules::spawn_supervisor(&self.state, Arc::clone(&shutdown));
         spawn_archductor_watcher(&self.state, Arc::clone(&shutdown));
         spawn_queue_retrier(&self.state, Arc::clone(&shutdown));
         spawn_git_fact_refresher(&self.state, Arc::clone(&shutdown));
@@ -2681,7 +2683,7 @@ fn refuse_agent(
     if !sender.from_agent {
         return None;
     }
-    if let Some(refusal) = approves_a_merge(request) {
+    if let Some(refusal) = approves_a_merge(request).or(schedules::needs_the_person(request)) {
         return Some(refusal.to_owned());
     }
     let refusal = match request {
@@ -3835,6 +3837,13 @@ fn dispatch_request_with_auth(
             without_review_bot,
             started_by,
         } => shipping::start(state, &workspace, thread_id, without_review_bot, started_by),
+        ArchcarRequest::ListSchedules
+        | ArchcarRequest::GetScheduleRuns { .. }
+        | ArchcarRequest::CreateSchedule { .. }
+        | ArchcarRequest::EditSchedule { .. }
+        | ArchcarRequest::DeleteSchedule { .. }
+        | ArchcarRequest::RunScheduleNow { .. }
+        | ArchcarRequest::SetSchedulePaused { .. } => schedules::answer(state, &request),
         ArchcarRequest::StopShipping { workspace } => shipping::stop(state, &workspace),
         ArchcarRequest::GetShipRun { workspace } => {
             with_store(state, |store| shipping::latest(store, &workspace))
@@ -9044,6 +9053,8 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::GetPullRequestReadiness { .. }
             | ArchcarRequest::GetNextShipStep { .. }
             | ArchcarRequest::GetShipRun { .. }
+            | ArchcarRequest::ListSchedules
+            | ArchcarRequest::GetScheduleRuns { .. }
             | ArchcarRequest::GetWorkspaceGitActionPrompt { .. }
             | ArchcarRequest::GetRecentCommits { .. }
             | ArchcarRequest::GetCommitMessageDraft { .. }
@@ -11894,6 +11905,60 @@ mod tests {
         }
     }
 
+    /// A schedule spends usage again and again, so only a person decides on it.
+    /// The web entrance does not say who asks, so it gets what an agent gets.
+    #[test]
+    fn agents_and_the_web_entrance_only_look_at_schedules_and_pause_them() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = empty_state(temp.path());
+        let token = remote::ensure_token(&test_paths(temp.path())).unwrap();
+        let spec = r#"{"name":"n","prompt":"p","when":{"every":"day","hour":9,"minute":0},"target":{"kind":"new_workspace","repository":"r","provider":"claude"}}"#;
+        let post = |body: &str| {
+            http_exchange(
+                temp.path(),
+                &format!(
+                    "POST /rpc HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            )
+        };
+        let line = |sender: &str, body: &str| {
+            serve_line(
+                &state,
+                &format!(r#"{{"id":"1","payload":{body}{sender}}}"#),
+                AccessLevel::Full,
+            )
+        };
+        let refused = "only the person can create, change, delete, run or resume a schedule";
+        for body in [
+            format!(r#"{{"type":"create_schedule","spec":{spec}}}"#),
+            format!(r#"{{"type":"edit_schedule","schedule_id":1,"spec":{spec}}}"#),
+            r#"{"type":"delete_schedule","schedule_id":1}"#.to_owned(),
+            r#"{"type":"run_schedule_now","schedule_id":1}"#.to_owned(),
+            r#"{"type":"set_schedule_paused","schedule_id":1,"paused":false}"#.to_owned(),
+            r#"{"type":"set_schedule_paused","paused":false}"#.to_owned(),
+        ] {
+            let reply = post(&body);
+            assert!(reply.starts_with("HTTP/1.1 403"), "{body}: {reply}");
+            assert!(reply.contains(refused), "{body}: {reply}");
+            for agent in [r#","from_agent":true"#, r#","archductor_id":1"#] {
+                let reply = line(agent, &body);
+                assert!(reply.contains(refused), "{body}: {reply}");
+            }
+            let reply = line("", &body);
+            assert!(!reply.contains(refused), "{body}: {reply}");
+        }
+        for body in [
+            r#"{"type":"list_schedules"}"#,
+            r#"{"type":"set_schedule_paused","paused":true}"#,
+        ] {
+            let reply = post(body);
+            assert!(reply.contains(r#""type":"schedules""#), "{body}: {reply}");
+            let reply = line(r#","from_agent":true"#, body);
+            assert!(reply.contains(r#""type":"schedules""#), "{body}: {reply}");
+        }
+    }
+
     #[test]
     fn a_decision_is_announced_and_only_a_person_answers_it() {
         use crate::archductor_decisions::DecisionReply;
@@ -13486,6 +13551,23 @@ mod tests {
             },
             ArchcarEvent::ProviderInteractionResolved { interaction },
             ArchcarEvent::BackgroundTaskUpdated { task },
+            ArchcarEvent::SchedulesChanged {},
+            ArchcarEvent::SchedulePausedItself {
+                schedule: crate::schedules::Schedule {
+                    id: 1,
+                    spec: crate::schedules::ScheduleSpec {
+                        name: CANARY.to_owned(),
+                        prompt: CANARY.to_owned(),
+                        when: crate::schedules::When::Hour { minute: 0 },
+                        target: crate::schedules::Target::Chat { thread_id: 1 },
+                    },
+                    place: CANARY.to_owned(),
+                    paused: true,
+                    paused_because: Some(CANARY.to_owned()),
+                    next_at: None,
+                    last_run: None,
+                },
+            },
             ArchcarEvent::ShipRunChanged {
                 run: crate::ship::run::ShipRun {
                     id: 1,

@@ -295,6 +295,20 @@ pub fn event_notification_in(
         }),
         ArchcarEvent::BackgroundTaskUpdated { task } => background_task_notification(task),
         ArchcarEvent::ShipRunChanged { run } => ship_run_notification(context, run),
+        ArchcarEvent::SchedulePausedItself { schedule } => {
+            let run = schedule.last_run.as_ref();
+            let why = schedule.paused_because.as_deref().unwrap_or_default();
+            Some(EventNotification {
+                id: format!(
+                    "schedule-paused-{}-{}",
+                    schedule.id,
+                    run.map_or(0, |run| run.id)
+                ),
+                title: truncated(&schedule.spec.name, CHAT_TITLE_MAX),
+                body: truncated(&prefixed_detail("Schedule paused", why), BODY_MAX),
+                thread_id: run.and_then(|run| run.thread_id),
+            })
+        }
         ArchcarEvent::DecisionAsked {
             thread_id,
             decision,
