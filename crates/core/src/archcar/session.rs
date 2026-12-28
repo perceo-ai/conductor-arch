@@ -49,6 +49,7 @@ use crate::pty::PtySession;
 use crate::runtime_session_store::RuntimeSessionStore;
 use crate::session_state::{AgentSessionState, SessionStateMachine};
 use crate::settings::PromptKind;
+use crate::turn_stop::{CodexStopSignal, CodexStopTracker};
 use crate::workspace::{
     ChatThreadRecord, ProcessStatus, QueuedChatInputRecord, SessionHarnessOptions, SessionKind,
     SessionLaunch, WorkspaceStore,
@@ -1265,6 +1266,7 @@ fn apply_harness_effect(
             }
         }
         HarnessEffect::TurnStarted { local_input_id } => {
+            clear_turn_stop(runtime_store, event_tx, started.thread_id);
             info!(
                 session_id = started.session_id,
                 thread_id = started.thread_id,
@@ -1297,6 +1299,12 @@ fn apply_harness_effect(
                 provider_message = %message,
                 "managed harness rate limited"
             );
+        }
+        HarnessEffect::TurnStopped(stop) => {
+            record_turn_stop(runtime_store, event_tx, started, &stop);
+        }
+        HarnessEffect::TurnStopLifted => {
+            clear_turn_stop(runtime_store, event_tx, started.thread_id);
         }
         HarnessEffect::InterruptSettled {
             retained_local_input_ids,
@@ -3167,6 +3175,7 @@ fn run_codex_app_server_session_loop(
     // Each acknowledged input, with the turn it joined.
     let mut active_inputs = Vec::<(Option<String>, String)>::new();
     let mut pending_input_requests = HashMap::<u64, PendingCodexInputRequest>::new();
+    let mut turn_stops = CodexStopTracker::default();
     let mut control_adapter = CodexManagedAdapter::new(HarnessAdapterContext {
         session_id: started.session_id,
         thread_id: started.thread_id,
@@ -3439,6 +3448,12 @@ fn run_codex_app_server_session_loop(
                                             "Codex app-server input request failed".to_owned()
                                         }),
                                     );
+                                    record_turn_stop(
+                                        &runtime_store,
+                                        &event_tx,
+                                        &started,
+                                        &turn_stops.refused_start(&message.value),
+                                    );
                                     // A rejected start, or a refused steer's
                                     // rejected fallback start: no turn has
                                     // the input, so no completion will finish
@@ -3454,6 +3469,15 @@ fn run_codex_app_server_session_loop(
                                 }
                             }
                         }
+                    }
+                    match turn_stops.observe(&message.value, provider_thread_id.as_deref()) {
+                        Some(CodexStopSignal::TurnStarted) => {
+                            clear_turn_stop(&runtime_store, &event_tx, started.thread_id);
+                        }
+                        Some(CodexStopSignal::Stopped(stop)) => {
+                            record_turn_stop(&runtime_store, &event_tx, &started, &stop);
+                        }
+                        None => {}
                     }
                     if message.method.as_deref() == Some("turn/completed") {
                         let completed_turn_id = codex_turn_id_from_message(&message);
@@ -6306,6 +6330,54 @@ fn mark_snapshot_failed_now(snapshot: &Arc<Mutex<SessionSnapshot>>) {
     if let Ok(mut state) = snapshot.lock() {
         state.ready = false;
         state.runtime_state = AgentSessionState::Failed;
+    }
+}
+
+/// Best effort, both of these: they explain a turn, they do not run it.
+fn record_turn_stop(
+    runtime_store: &RuntimeSessionStore,
+    event_tx: &Sender<ArchcarEvent>,
+    started: &SessionSnapshot,
+    stop: &crate::turn_stop::TurnStop,
+) {
+    info!(
+        session_id = started.session_id,
+        thread_id = started.thread_id,
+        kind = ?started.kind,
+        cause = stop.cause.as_str(),
+        window = ?stop.window,
+        resets_at = ?stop.resets_at,
+        "provider refused to go on with the turn"
+    );
+    match runtime_store.record_turn_stop(started.thread_id, stop) {
+        Ok(()) => {
+            let _ = event_tx.send(ArchcarEvent::ChatStopChanged {
+                thread_id: started.thread_id,
+            });
+        }
+        Err(err) => warn!(
+            thread_id = started.thread_id,
+            error = %format!("{err:#}"),
+            "could not record why the turn stopped"
+        ),
+    }
+}
+
+fn clear_turn_stop(
+    runtime_store: &RuntimeSessionStore,
+    event_tx: &Sender<ArchcarEvent>,
+    thread_id: i64,
+) {
+    match runtime_store.clear_turn_stop(thread_id) {
+        Ok(true) => {
+            let _ = event_tx.send(ArchcarEvent::ChatStopChanged { thread_id });
+        }
+        Ok(false) => {}
+        Err(err) => warn!(
+            thread_id,
+            error = %format!("{err:#}"),
+            "could not clear why the last turn stopped"
+        ),
     }
 }
 

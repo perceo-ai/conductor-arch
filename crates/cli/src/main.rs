@@ -483,6 +483,15 @@ enum ArchcarCommand {
         #[command(subcommand)]
         command: ArchcarInteractionsCommand,
     },
+    /// Chats whose provider refused to go on: usage limit, spending, sign-in.
+    Stops {
+        /// Include the stops of chats that have since gone on.
+        #[arg(long)]
+        all: bool,
+        /// Print JSON, including the redacted shape of what the provider sent.
+        #[arg(long)]
+        json: bool,
+    },
     /// Everything that needs you across every workspace, most urgent first.
     Attention {
         /// Print the queue as JSON instead of one line per item.
@@ -2707,6 +2716,16 @@ fn run_cli() -> Result<()> {
                     print_archcar_response(
                         client.send(ArchcarRequest::GetPullRequestDraft { workspace })?,
                     );
+                }
+                ArchcarCommand::Stops { all, json } => {
+                    let response =
+                        client.send(ArchcarRequest::ListChatStops { include_past: all })?;
+                    match response {
+                        ArchcarResponse::ChatStops { stops } if json => {
+                            println!("{}", serde_json::to_string_pretty(&stops)?);
+                        }
+                        other => print_archcar_response(other),
+                    }
                 }
                 ArchcarCommand::Attention { json } => {
                     let response = client.send(ArchcarRequest::ListAttention {})?;
@@ -5819,6 +5838,26 @@ fn print_archcar_response(response: ArchcarResponse) {
                 eprintln!("error: {error}");
             }
         }
+        ArchcarResponse::ChatStops { stops } => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs() as i64);
+            println!("chat_stops {}", stops.len());
+            for stop in stops {
+                println!(
+                    "chat {:<5} {:<24} {:<8} {}{}",
+                    stop.thread_id,
+                    stop.workspace,
+                    stop.provider,
+                    stop.describe(now),
+                    if stop.cleared_at.is_some() {
+                        " (went on since)"
+                    } else {
+                        ""
+                    }
+                );
+            }
+        }
         ArchcarResponse::BackgroundTasks { tasks } => {
             println!("background_tasks count={}", tasks.len());
             for task in tasks {
@@ -8632,6 +8671,28 @@ mod tests {
             command_of(&["archductor", "archcar", "attention", "--json"]),
             Command::Archcar {
                 command: ArchcarCommand::Attention { json: true }
+            }
+        ));
+    }
+
+    #[test]
+    fn stops_lists_current_stops_unless_asked_for_all() {
+        assert!(matches!(
+            command_of(&["archductor", "archcar", "stops"]),
+            Command::Archcar {
+                command: ArchcarCommand::Stops {
+                    all: false,
+                    json: false
+                }
+            }
+        ));
+        assert!(matches!(
+            command_of(&["archductor", "archcar", "stops", "--all", "--json"]),
+            Command::Archcar {
+                command: ArchcarCommand::Stops {
+                    all: true,
+                    json: true
+                }
             }
         ));
     }

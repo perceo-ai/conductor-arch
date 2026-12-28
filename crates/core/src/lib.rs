@@ -61,6 +61,7 @@ pub mod terminal_logs;
 pub mod text_search;
 mod timed_output;
 pub mod todos;
+pub mod turn_stop;
 pub mod turn_timing;
 pub mod update_check;
 pub mod workflow_actions;
