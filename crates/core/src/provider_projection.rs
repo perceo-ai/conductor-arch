@@ -813,22 +813,28 @@ fn provider_projection_record_body(
     record: &ProviderEventRecord,
     turn_duration_ms: Option<u64>,
 ) -> String {
-    if record.kind == ProviderEventKind::Turn && provider_event_phase_is_terminal(record.phase) {
-        if let Some(duration_ms) = turn_duration_ms {
-            return format!(
-                "{} in {}",
-                provider_turn_terminal_label(record.phase),
-                format_provider_turn_duration(duration_ms)
-            );
-        }
-    }
-    record
+    let body = record
         .normalized_payload
         .get("body")
         .or_else(|| record.normalized_payload.get("text"))
         .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+        .unwrap_or_default();
+    if record.kind == ProviderEventKind::Turn && provider_event_phase_is_terminal(record.phase) {
+        if let Some(duration_ms) = turn_duration_ms {
+            let ended = format!(
+                "{} in {}",
+                provider_turn_terminal_label(record.phase),
+                format_provider_turn_duration(duration_ms)
+            );
+            // How long a failed turn took must not hide why it failed.
+            return if record.phase == ProviderEventPhase::Failed && !body.trim().is_empty() {
+                format!("{ended}: {}", body.trim())
+            } else {
+                ended
+            };
+        }
+    }
+    body.to_owned()
 }
 
 fn provider_turn_durations<'a>(

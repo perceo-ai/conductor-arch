@@ -394,7 +394,8 @@ impl Row {
 /// Whether the background service wrote `item` to say what an Archductor's
 /// chats did. It says so on the item; one stored before it did is known by
 /// how it starts.
-fn is_watch_update(item: &ArchcarProjectionItem) -> bool {
+#[must_use]
+pub fn is_watch_update(item: &ArchcarProjectionItem) -> bool {
     match item.origin.as_deref() {
         Some(origin) => origin == ORIGIN_ARCHDUCTOR_WATCH,
         None => item.body.trim_start().starts_with(watch::PREFIX),

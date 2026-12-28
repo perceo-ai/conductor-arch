@@ -212,6 +212,9 @@ impl Chat {
     /// has the failure after it.
     fn retire_failure(&mut self, last_said: Option<LastSaid>) {
         let Some(last_said) = last_said else {
+            // Nobody had said anything when it failed, so the first message
+            // is a newer one. One on its way from here is the one that failed.
+            self.failure_unread &= !self.pending.is_empty();
             return;
         };
         let stale = std::mem::take(&mut self.failure_unread);
