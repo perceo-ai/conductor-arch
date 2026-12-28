@@ -4939,6 +4939,11 @@ fn dispatch_request_with_auth(
                 usage: store.chat_usage(thread_id)?,
             })
         }),
+        ArchcarRequest::GetUsageSummary { days, by } => with_store(state, |store| {
+            Ok(ArchcarResponse::UsageSummary {
+                summary: store.usage_summary(days, by)?,
+            })
+        }),
         ArchcarRequest::ListChatStops { include_past } => with_store(state, |store| {
             Ok(ArchcarResponse::ChatStops {
                 stops: store.list_chat_stops(include_past)?,
@@ -8200,6 +8205,7 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::ListAttention {}
             | ArchcarRequest::ListChatStops { .. }
             | ArchcarRequest::GetChatUsage { .. }
+            | ArchcarRequest::GetUsageSummary { .. }
             | ArchcarRequest::ListArchductors {}
             | ArchcarRequest::GetArchductor { .. }
             | ArchcarRequest::ListSummaries { .. }
