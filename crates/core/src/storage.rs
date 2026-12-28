@@ -739,6 +739,20 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
     )?;
     ensure_column(
         conn,
+        "review_comments",
+        "end_line",
+        "ALTER TABLE review_comments ADD COLUMN end_line INTEGER",
+    )?;
+    // Written over a connection with less than full access. Agents are
+    // never handed those.
+    ensure_column(
+        conn,
+        "review_comments",
+        "from_guest",
+        "ALTER TABLE review_comments ADD COLUMN from_guest INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(
+        conn,
         "turn_stops",
         "parked_at",
         "ALTER TABLE turn_stops ADD COLUMN parked_at INTEGER",

@@ -206,6 +206,11 @@ itself when the file changes. The button beside it hides changes that are only
 in spaces, and "Next comment" goes from one open review comment to the next,
 across files.
 
+Drag over the line numbers of a diff and press "+" to comment on those lines.
+Open comments stand under their lines, and "Resolve" settles one. Agents have
+tools for this too: they can read the open comments, leave their own, and mark
+one as resolved once it is done.
+
 The panel, an open diff, the PR strip and the sidebar's +/- badge keep
 themselves current. The daemon watches each active workspace's files and git
 state, skips anything `.gitignore` excludes (so a build writing to `target/` or

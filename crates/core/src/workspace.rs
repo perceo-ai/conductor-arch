@@ -1418,11 +1418,26 @@ pub struct ReviewComment {
     pub workspace_id: i64,
     pub file_path: String,
     pub line_number: Option<i64>,
+    /// The last line it is about, when it is about more than one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<i64>,
     pub body: String,
     pub status: String,
     pub github_thread_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+impl ReviewComment {
+    /// Where it points, to follow the path: `:12`, `:12-15`, or nothing for
+    /// the whole file.
+    pub fn lines(&self) -> String {
+        match (self.line_number, self.end_line) {
+            (Some(start), Some(end)) => format!(":{start}-{end}"),
+            (Some(line), None) => format!(":{line}"),
+            (None, _) => String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -6491,21 +6506,68 @@ mutation($threadId: ID!) {{
         line_number: Option<i64>,
         body: &str,
     ) -> Result<ReviewComment> {
+        self.add_review_comment_on(name, file_path, line_number, None, body, false)
+    }
+
+    /// Comment on `file_path`, on `line_number` alone or up to `end_line`.
+    /// `from_guest` keeps the comment from being handed to an agent.
+    pub fn add_review_comment_on(
+        &self,
+        name: &str,
+        file_path: &str,
+        line_number: Option<i64>,
+        end_line: Option<i64>,
+        body: &str,
+        from_guest: bool,
+    ) -> Result<ReviewComment> {
         let workspace = self.get_by_name(name)?;
+        if let Some(end) = end_line {
+            anyhow::ensure!(
+                line_number.is_some_and(|start| start <= end),
+                "a comment's last line comes after its first"
+            );
+        }
+        // One line has no end of its own.
+        let end_line = end_line.filter(|end| line_number != Some(*end));
         let now = timestamp();
         self.conn.execute(
             "INSERT INTO review_comments
-                (workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, 'open', NULL, ?5, ?6)",
-            params![workspace.id, file_path, line_number, body, now, now],
+                (workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at, end_line, from_guest)
+             VALUES (?1, ?2, ?3, ?4, 'open', NULL, ?5, ?6, ?7, ?8)",
+            params![workspace.id, file_path, line_number, body, now, now, end_line, from_guest],
         )?;
         self.get_review_comment(self.conn.last_insert_rowid())
+    }
+
+    /// The open comments an agent may read: not those left by someone who
+    /// may not give agents input.
+    pub fn review_comments_for_agent(&self, name: &str) -> Result<Vec<ReviewComment>> {
+        let workspace = self.get_by_name(name)?;
+        let guests = self
+            .conn
+            .prepare("SELECT id FROM review_comments WHERE workspace_id = ?1 AND from_guest != 0")?
+            .query_map([workspace.id], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        let mut comments = self.list_review_comments(name)?;
+        comments.retain(|comment| comment.status == "open" && !guests.contains(&comment.id));
+        Ok(comments)
+    }
+
+    /// Resolve a comment of the workspace called `name`, and of no other.
+    pub fn resolve_review_comment_in(&self, name: &str, id: i64) -> Result<ReviewComment> {
+        let workspace = self.get_by_name(name)?;
+        let comment = self.get_review_comment(id)?;
+        anyhow::ensure!(
+            comment.workspace_id == workspace.id,
+            "review comment {id} not found in workspace {name}"
+        );
+        self.resolve_review_comment(id)
     }
 
     pub fn list_review_comments(&self, name: &str) -> Result<Vec<ReviewComment>> {
         let workspace = self.get_by_name(name)?;
         let mut stmt = self.conn.prepare(
-            "SELECT id, workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at
+            "SELECT id, workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at, end_line
              FROM review_comments WHERE workspace_id = ?1 ORDER BY file_path, line_number",
         )?;
         let comments = stmt
@@ -6515,11 +6577,7 @@ mutation($threadId: ID!) {{
     }
 
     pub fn review_comments_agent_prompt(&self, name: &str) -> Result<String> {
-        let comments = self
-            .list_review_comments(name)?
-            .into_iter()
-            .filter(|comment| comment.status == "open")
-            .collect::<Vec<_>>();
+        let comments = self.review_comments_for_agent(name)?;
         self.append_resolved_prompt(
             name,
             PromptKind::ReviewComments,
@@ -6676,7 +6734,7 @@ mutation($threadId: ID!) {{
     fn get_review_comment(&self, id: i64) -> Result<ReviewComment> {
         self.conn
             .query_row(
-                "SELECT id, workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at
+                "SELECT id, workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at, end_line
                  FROM review_comments WHERE id = ?1",
                 [id],
                 row_to_review_comment,
@@ -12576,6 +12634,7 @@ fn row_to_review_comment(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReviewComm
         github_thread_id: row.get(6)?,
         created_at: row.get(7)?,
         updated_at: row.get(8)?,
+        end_line: row.get(9)?,
     })
 }
 
@@ -13217,13 +13276,12 @@ fn format_review_comments_agent_prompt(name: &str, comments: &[ReviewComment]) -
     }
     prompt.push_str("Make the smallest safe changes, then run relevant tests.\n\n");
     for comment in comments {
-        let line = comment
-            .line_number
-            .map(|line| format!(":{line}"))
-            .unwrap_or_default();
         prompt.push_str(&format!(
             "- #{} {}{}: {}\n",
-            comment.id, comment.file_path, line, comment.body
+            comment.id,
+            comment.file_path,
+            comment.lines(),
+            comment.body
         ));
     }
     prompt
@@ -27899,6 +27957,40 @@ exit 1
             .unwrap();
         assert!(!reopened.resolved);
         assert_eq!(reopened.id.as_deref(), Some("PRRT_fake"));
+    }
+
+    #[test]
+    fn a_review_comment_can_cover_lines_and_belongs_to_its_workspace() {
+        let (_temp, store) = test_workspace_store();
+        let add = |from, to, guest| {
+            store.add_review_comment_on("berlin", "src/lib.rs", from, to, "why?", guest)
+        };
+        let range = add(Some(3), Some(7), false).unwrap();
+        assert_eq!((range.line_number, range.end_line), (Some(3), Some(7)));
+        assert_eq!(range.lines(), ":3-7");
+        assert_eq!(add(Some(3), Some(3), false).unwrap().lines(), ":3");
+        assert!(add(Some(7), Some(3), false).is_err());
+        assert!(add(None, Some(3), false).is_err());
+        assert_eq!(store.list_review_comments("berlin").unwrap().len(), 2);
+
+        // Someone who may not give agents input cannot do it this way.
+        let guest = add(Some(1), None, true).unwrap();
+        assert!(store
+            .list_review_comments("berlin")
+            .unwrap()
+            .contains(&guest));
+        let for_agent = store.review_comments_for_agent("berlin").unwrap();
+        assert_eq!(for_agent.len(), 2);
+        assert!(!for_agent.contains(&guest));
+        let prompt = store.review_comments_agent_prompt("berlin").unwrap();
+        assert!(prompt.contains(&format!("- #{} ", range.id)));
+        assert!(!prompt.contains(&format!("- #{} ", guest.id)));
+
+        store.duplicate("berlin", "oslo", Some("lc/oslo")).unwrap();
+        assert!(store.resolve_review_comment_in("oslo", range.id).is_err());
+        let resolved = store.resolve_review_comment_in("berlin", range.id).unwrap();
+        assert_eq!(resolved.status, "resolved");
+        assert_eq!(store.review_comments_for_agent("berlin").unwrap().len(), 1);
     }
 
     #[test]

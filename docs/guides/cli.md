@@ -345,6 +345,7 @@ archductor archcar commit-draft fix-auth        # suggested commit message
 archductor archcar commit fix-auth "fix: token expiry" --stage-all
 
 archductor review add fix-auth src/auth.rs --line 42 needs a test
+archductor review add fix-auth src/auth.rs --line 42 --end-line 47 split this up
 archductor review list fix-auth
 archductor review resolve <id>
 

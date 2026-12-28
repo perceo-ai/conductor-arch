@@ -7,7 +7,7 @@
 
 use rune::El;
 
-use super::{changes, diff_viewer};
+use super::{changes, diff_viewer, file_tab};
 use crate::state::AppState;
 use crate::ui::Ui;
 
@@ -41,7 +41,8 @@ pub fn is_showing(app: &AppState, workspace: &str) -> bool {
 pub fn enter(app: &mut AppState) {
     if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
         changes::update(app, changes::Msg::Show(workspace.clone()));
-        diff_viewer::update(app, diff_viewer::Msg::GitChanged(workspace));
+        diff_viewer::update(app, diff_viewer::Msg::GitChanged(workspace.clone()));
+        file_tab::update(app, file_tab::Msg::CommentsChanged(workspace));
     }
 }
 
@@ -50,7 +51,8 @@ pub fn enter(app: &mut AppState) {
 pub fn resync(app: &mut AppState) {
     if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
         changes::update(app, changes::Msg::GitChanged(workspace.clone()));
-        diff_viewer::update(app, diff_viewer::Msg::GitChanged(workspace));
+        diff_viewer::update(app, diff_viewer::Msg::GitChanged(workspace.clone()));
+        file_tab::update(app, file_tab::Msg::CommentsChanged(workspace));
     }
 }
 
@@ -63,6 +65,11 @@ pub fn on_daemon_event(
         ArchcarEvent::WorkspaceGitChanged { workspace } => {
             changes::update(app, changes::Msg::GitChanged(workspace.clone()));
             diff_viewer::update(app, diff_viewer::Msg::GitChanged(workspace.clone()));
+        }
+        // An agent left or settled one, or someone did on another screen.
+        ArchcarEvent::ReviewCommentsChanged { workspace } if is_showing(app, workspace) => {
+            changes::update(app, changes::Msg::CommentsMoved(workspace.clone()));
+            file_tab::update(app, file_tab::Msg::CommentsChanged(workspace.clone()));
         }
         ArchcarEvent::WorkspaceRenamed {
             old_name, new_name, ..

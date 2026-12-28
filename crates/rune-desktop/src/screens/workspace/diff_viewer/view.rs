@@ -1,7 +1,7 @@
 use rune::{El, col, el, icon, row};
 use rune_kit::{Button, ButtonVariant};
 
-use super::super::Fetch;
+use super::super::{Fetch, file_tab};
 use super::{Msg, Target, Viewer, update};
 use crate::state::AppState;
 use crate::strings::{self, diff_viewer as copy};
@@ -111,6 +111,7 @@ fn content(app: &AppState, ui: &Ui, workspace: &str, viewer: &Viewer) -> El {
 }
 
 fn pane(app: &AppState, ui: &Ui, workspace: &str) -> El {
+    let viewer = app.screens.workspace.diff_viewer.viewer(workspace);
     let (reader, writer, fetcher) = (
         workspace.to_owned(),
         workspace.to_owned(),
@@ -136,13 +137,23 @@ fn pane(app: &AppState, ui: &Ui, workspace: &str) -> El {
                 file,
             },
         );
-    })
-    .build(app, ui);
+    });
+    let file = app.screens.workspace.file_tab.tab(workspace).open.as_ref();
+    let pane = if viewer.open_file().is_some() && file.is_some_and(file_tab::commentable) {
+        let (begins, draws, own) = (workspace.to_owned(), workspace.to_owned(), Ui::new(ui.theme));
+        pane.comments(
+            move |app, lines, tx| file_tab::begin(app, &begins, lines, tx),
+            move |app, id| file_tab::draw(app, &own, &draws, id),
+        )
+    } else {
+        pane
+    };
+    let pane = pane.build(app, ui);
     // Each workspace keeps its own diff, and the kit remembers drawn rows
     // by where they sit in the tree and a revision each diff counts for
     // itself. A place per workspace and per diff shown keeps one's rows
     // out of another's.
-    let shown = app.screens.workspace.diff_viewer.viewer(workspace).shown;
+    let shown = viewer.shown;
     col()
         .w_full()
         .grow(1.0)

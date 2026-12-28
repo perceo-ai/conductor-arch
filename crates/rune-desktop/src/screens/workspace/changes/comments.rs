@@ -78,6 +78,7 @@ pub(super) fn go_to_next(app: &mut AppState, workspace: &str) {
 pub(super) fn read(app: &mut AppState, workspace: &str) {
     let request = ArchcarRequest::ListReviewComments {
         workspace: workspace.to_owned(),
+        for_agent: false,
     };
     let workspace = workspace.to_owned();
     app.daemon.request(request, move |app, response| {

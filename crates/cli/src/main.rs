@@ -1452,6 +1452,9 @@ enum ReviewCommand {
         file: String,
         #[arg(long)]
         line: Option<i64>,
+        /// The last line, to comment on several.
+        #[arg(long, requires = "line")]
+        end_line: Option<i64>,
         body: Vec<String>,
     },
     List {
@@ -3184,9 +3187,10 @@ fn run_cli() -> Result<()> {
                     );
                 }
                 ArchcarCommand::Review { workspace } => {
-                    print_archcar_response(
-                        client.send(ArchcarRequest::ListReviewComments { workspace })?,
-                    );
+                    print_archcar_response(client.send(ArchcarRequest::ListReviewComments {
+                        workspace,
+                        for_agent: false,
+                    })?);
                 }
                 ArchcarCommand::Checks { workspace } => {
                     print_archcar_response(
@@ -4465,26 +4469,33 @@ fn run_cli() -> Result<()> {
                     workspace,
                     file,
                     line,
+                    end_line,
                     body,
                 } => {
-                    let comment =
-                        store.add_review_comment(&workspace, &file, line, &body.join(" "))?;
+                    let comment = store.add_review_comment_on(
+                        &workspace,
+                        &file,
+                        line,
+                        end_line,
+                        &body.join(" "),
+                        false,
+                    )?;
                     println!(
                         "Added review comment #{} on {}{}",
                         comment.id,
                         file,
-                        line.map(|l| format!(":{l}")).unwrap_or_default()
+                        comment.lines()
                     );
                 }
                 ReviewCommand::List { workspace } => {
                     for comment in store.list_review_comments(&workspace)? {
-                        let line = comment
-                            .line_number
-                            .map(|l| format!(":{l}"))
-                            .unwrap_or_default();
                         println!(
                             "#{}\t{}\t{}{}\t{}",
-                            comment.id, comment.status, comment.file_path, line, comment.body
+                            comment.id,
+                            comment.status,
+                            comment.file_path,
+                            comment.lines(),
+                            comment.body
                         );
                     }
                 }
@@ -5903,7 +5914,7 @@ fn print_archcar_response(response: ArchcarResponse) {
         } => {
             println!("review_comments {} {}", workspace, comments.len());
             for c in comments {
-                let loc = c.line_number.map(|n| format!(":{n}")).unwrap_or_default();
+                let loc = c.lines();
                 println!("#{} [{}] {}{} {}", c.id, c.status, c.file_path, loc, c.body);
             }
         }

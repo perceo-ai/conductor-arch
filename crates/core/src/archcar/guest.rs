@@ -211,7 +211,8 @@ pub fn guest_event(event: &ArchcarEvent, access: AccessLevel) -> Option<ArchcarE
         | ArchcarEvent::TaskUpdated { .. }
         | ArchcarEvent::WorkspaceRenamed { .. }
         | ArchcarEvent::ChatThreadRenamed { .. }
-        | ArchcarEvent::ArchductorsChanged {} => None,
+        | ArchcarEvent::ArchductorsChanged {}
+        | ArchcarEvent::ReviewCommentsChanged { .. } => None,
     }
 }
 

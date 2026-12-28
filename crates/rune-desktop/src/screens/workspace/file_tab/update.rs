@@ -2,7 +2,7 @@ use archductor_core::archcar::protocol::WorkspaceChangeScope;
 use archductor_core::workspace::ReviewComment;
 
 use super::super::diff_viewer;
-use super::{disk, review};
+use super::{disk, in_diff, review};
 use super::state::{Mode, Place, SaveState, TextLoad};
 use super::super::workbench::{self, model::PanelId};
 use crate::daemon::DaemonError;
@@ -76,6 +76,12 @@ pub enum Msg {
         result: Result<Vec<ReviewComment>, DaemonError>,
     },
     AddComment(String),
+    ResolveComment {
+        workspace: String,
+        id: i64,
+    },
+    /// Someone added or resolved a comment: read the open file's again.
+    CommentsChanged(String),
     CommentAdded {
         workspace: String,
         path: String,
@@ -246,9 +252,17 @@ pub fn update(app: &mut AppState, msg: Msg) {
                     .map(|records| comments_on(&records, &path))
                     .map_err(|error| error.to_string());
                 file.comments.load.settle(result);
+                in_diff::place(app, &workspace);
             }
         }
         Msg::AddComment(workspace) => review::add_comment(app, &workspace),
+        Msg::ResolveComment { workspace, id } => review::resolve_comment(app, &workspace, id),
+        Msg::CommentsChanged(workspace) => {
+            let open = &app.screens.workspace.file_tab.tab(&workspace).open;
+            if let Some(path) = open.as_ref().map(|file| file.path.clone()) {
+                review::read_comments(app, &workspace, &path);
+            }
+        }
         Msg::CommentAdded {
             workspace,
             path,

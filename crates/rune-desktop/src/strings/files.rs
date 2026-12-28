@@ -71,7 +71,10 @@ pub const BODY_PLACEHOLDER: &str = "Add a comment on this file";
 pub const ADD_COMMENT: &str = "Add comment";
 pub const COMMENT_NEEDS_WORDS: &str = "Write a comment first";
 pub const LINE_INVALID: &str =
-    "Enter a line number, or leave the line empty to comment on the whole file.";
+    "Enter a line like 12 or lines like 12-15, or leave it empty to comment on the whole file.";
+pub const COMMENT: &str = "Review comment";
+pub const RESOLVE: &str = "Resolve";
+pub const NOT_RESOLVED: &str = "The comment was not resolved";
 pub const COMMENT_NOT_ADDED: &str = "The comment was not added";
 
 /// What a screen reader calls the editor: "Edit src/main.rs".
@@ -84,6 +87,26 @@ pub fn editor(path: &str) -> String {
 #[must_use]
 pub fn line(number: u32) -> String {
     format!("Line {number}")
+}
+
+/// Where a comment points: the whole file, "Line 12" or "Lines 12\u{2013}15".
+#[must_use]
+pub fn place(first: Option<u32>, last: Option<u32>) -> String {
+    match (first, last) {
+        (None, _) => WHOLE_FILE.to_owned(),
+        (Some(first), None) => line(first),
+        (Some(first), Some(last)) => format!("Lines {first}\u{2013}{last}"),
+    }
+}
+
+/// Lines as someone would type them in the line box.
+#[must_use]
+pub fn entry(first: u32, last: u32) -> String {
+    if first == last {
+        first.to_string()
+    } else {
+        format!("{first}-{last}")
+    }
 }
 
 /// The footer's status after a failed save.

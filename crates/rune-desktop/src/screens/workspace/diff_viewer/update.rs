@@ -97,6 +97,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
             }
             let result = result.map(|text| viewer.pane.show(Patch::parse(&text)));
             viewer.load.settle(result.map_err(|error| error.to_string()));
+            file_tab::place(app, &workspace);
         }
         Msg::FetchText { workspace, file } => fetch_text(app, &workspace, file),
         Msg::TextLoaded {

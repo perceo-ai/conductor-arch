@@ -139,7 +139,7 @@ fn the_next_comment_opens_its_file_at_its_line() {
     let mut app = start(false);
     assert!(!app.has("changes-next-comment"), "no comments, no button");
     app.daemon.respond(|request| match request {
-        ArchcarRequest::ListReviewComments { workspace } => Some(ArchcarResponse::ReviewComments {
+        ArchcarRequest::ListReviewComments { workspace, .. } => Some(ArchcarResponse::ReviewComments {
             workspace: workspace.clone(),
             comments: vec![
                 comment(1, RETRY, Some(44), "Off by one?", "open"),

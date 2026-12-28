@@ -3943,20 +3943,20 @@ fn dispatch_request_with_auth(
                 },
             }
         }
-        ArchcarRequest::ListReviewComments { workspace } => {
-            let db_path = state.lock().unwrap().db_path.clone();
-            match WorkspaceStore::open_app(&db_path)
-                .and_then(|s| s.list_review_comments(&workspace))
-            {
-                Ok(comments) => ArchcarResponse::ReviewComments {
-                    workspace,
-                    comments,
-                },
-                Err(err) => ArchcarResponse::Error {
-                    message: err.to_string(),
-                },
-            }
-        }
+        ArchcarRequest::ListReviewComments {
+            workspace,
+            for_agent,
+        } => with_store(state, |store| {
+            let comments = if for_agent {
+                store.review_comments_for_agent(&workspace)?
+            } else {
+                store.list_review_comments(&workspace)?
+            };
+            Ok(ArchcarResponse::ReviewComments {
+                workspace,
+                comments,
+            })
+        }),
         ArchcarRequest::GetChecksSummary { workspace } => {
             let db_path = note_workspace_viewed(state, &workspace);
             match WorkspaceStore::open_app(&db_path).and_then(|s| s.checks_summary(&workspace)) {
@@ -4730,18 +4730,31 @@ fn dispatch_request_with_auth(
             workspace,
             file_path,
             line_number,
+            end_line,
             body,
         } => {
-            let db_path = state.lock().unwrap().db_path.clone();
-            match WorkspaceStore::open_app(&db_path)
-                .and_then(|s| s.add_review_comment(&workspace, &file_path, line_number, &body))
-            {
-                Ok(comment) => ArchcarResponse::ReviewCommentAdded { comment },
-                Err(err) => ArchcarResponse::Error {
-                    message: err.to_string(),
-                },
-            }
+            // An agent can read comments, and someone with less than full
+            // access may not give agents input.
+            let from_guest = !auth.access.allows(super::access::AccessLevel::Full);
+            review_comments_changed(state, workspace, |store, workspace| {
+                let comment = store.add_review_comment_on(
+                    workspace,
+                    &file_path,
+                    line_number,
+                    end_line,
+                    &body,
+                    from_guest,
+                )?;
+                Ok(ArchcarResponse::ReviewCommentAdded { comment })
+            })
         }
+        ArchcarRequest::ResolveReviewComment {
+            workspace,
+            comment_id,
+        } => review_comments_changed(state, workspace, |store, workspace| {
+            store.resolve_review_comment_in(workspace, comment_id)?;
+            Ok(ArchcarResponse::Ack)
+        }),
         ArchcarRequest::DeleteCheckpoint {
             workspace,
             checkpoint_id,
@@ -5566,6 +5579,22 @@ fn dispatch_request_with_auth(
         invalidate_attention_cache(&mut state.lock().unwrap());
     }
     broadcast_inventory_change_for_response(state, &response);
+    response
+}
+
+/// Change a workspace's review comments and tell clients to read them again.
+fn review_comments_changed(
+    state: &Arc<Mutex<ServerState>>,
+    workspace: String,
+    change: impl FnOnce(&WorkspaceStore, &str) -> Result<ArchcarResponse>,
+) -> ArchcarResponse {
+    let response = with_store(state, |store| change(store, &workspace));
+    if !matches!(response, ArchcarResponse::Error { .. }) {
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::ReviewCommentsChanged { workspace },
+        );
+    }
     response
 }
 
@@ -12277,6 +12306,55 @@ mod tests {
         assert!(!reply.contains("access level"), "{reply}");
     }
 
+    /// `add_review_comment` is `manage`, and agents can read comments. What
+    /// a `manage` token writes must not get to one that way.
+    #[test]
+    fn a_comment_left_below_full_access_is_not_handed_to_agents() {
+        use crate::archcar::access::AccessLevel;
+        let temp = tempfile::tempdir().unwrap();
+        let db_path = temp.path().join("state.db");
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: init_repo(temp.path().join("demo")),
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join("ws")),
+            })
+            .unwrap();
+        WorkspaceStore::open_with_logs(&db_path, temp.path().join("logs"))
+            .unwrap()
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        let ask = |access, request: &str| {
+            answer_under_access(
+                temp.path(),
+                access,
+                &format!(r#"{{"id":"c","payload":{request}}}"#),
+            )
+        };
+        let add = r#"{"type":"add_review_comment","workspace":"berlin","file_path":"a.rs","body":"BODY"}"#;
+        let guest = ask(AccessLevel::Manage, &add.replace("BODY", "from a guest"));
+        assert!(guest.contains("review_comment_added"), "{guest}");
+        ask(AccessLevel::Full, &add.replace("BODY", "from the owner"));
+
+        let list = r#"{"type":"list_review_comments","workspace":"berlin"}"#;
+        let all = ask(AccessLevel::Full, list);
+        assert!(all.contains("from a guest") && all.contains("from the owner"));
+        let for_agent = ask(
+            AccessLevel::Full,
+            &list.replace(r#"berlin""#, r#"berlin","for_agent":true"#),
+        );
+        assert!(for_agent.contains("from the owner"), "{for_agent}");
+        assert!(!for_agent.contains("from a guest"), "{for_agent}");
+    }
+
     /// Regression (review 2, item 1): `subscribe` is `read`, but draining
     /// the queued-input backlog starts and prompts agents. Only a full
     /// subscriber may trigger the sweep.
@@ -12615,6 +12693,7 @@ mod tests {
                     workspace_id: 1,
                     file_path: CANARY.to_owned(),
                     line_number: None,
+                    end_line: None,
                     body: CANARY.to_owned(),
                     status: "open".to_owned(),
                     github_thread_id: None,
