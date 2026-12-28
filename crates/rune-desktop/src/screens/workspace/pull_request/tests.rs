@@ -628,3 +628,22 @@ fn asking_shows_in_the_button_until_the_request_lands() {
         harness.assert_accessible();
     }
 }
+
+#[test]
+fn return_after_the_action_opens_nothing() {
+    let bench = Bench::new().pull_request("open", "failing", counts(10, 2, 0));
+    let mut harness = bench.open();
+    harness.focus("pull-request-action");
+    harness.change(|app| {
+        let state = &mut app.screens.workspace.pull_request;
+        state.ensure(WORKSPACE).asking =
+            Some(super::Asking::Strip(crate::domain::pull_request::Action::FixChecks));
+    });
+    assert_eq!(harness.focused().as_deref(), Some("pull-request-action"));
+    harness.press(rune::Key::Enter, rune::Mods::NONE);
+    assert_eq!(
+        bench.asked(|request| matches!(request, ArchcarRequest::QueueChatInput { .. })),
+        0,
+        "a second press asks for nothing"
+    );
+}

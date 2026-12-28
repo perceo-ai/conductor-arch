@@ -9,6 +9,7 @@ use super::update::{Msg, armed, update};
 use super::{permission, questions};
 use crate::domain::chat::ask;
 use crate::domain::chat::AskKind;
+use crate::screens::workspace::composer::handoff;
 use crate::state::AppState;
 use crate::strings::prompts as copy;
 use crate::theme::{radius, size, space, typography};
@@ -87,7 +88,8 @@ pub fn view(ui: &Ui, chat: &Chat) -> Option<El> {
             .items_center()
             .px(space::PAGE)
             .pb(space::LG)
-            .child(card),
+            // Answered, it leaves, and the keyboard goes back to writing.
+            .child(handoff::to_message_field(thread_id, card)),
     )
 }
 

@@ -4,10 +4,10 @@
 use rune::{El, row};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant};
 
-use super::keys;
 use super::model::{self, Target};
 use super::send::Delivery;
 use super::update::{Msg, update};
+use super::{handoff, keys};
 use crate::domain::chat::{Approval, Effort};
 use crate::domain::models;
 use crate::state::AppState;
@@ -50,7 +50,10 @@ pub fn view(app: &AppState, ui: &mut Ui, target: &Target) -> El {
             copy::ASK_HELP,
             chat.is_some_and(|chat| chat.approval == Approval::Ask),
             |thread_id| Msg::ToggleAsk { thread_id },
-        ))
+        )
+        // Off, the agent works unattended. Return, which sends a message
+        // everywhere else in the composer, must not be what turns it off.
+        .no_press_on_return())
     } else {
         bar
     };
@@ -95,13 +98,14 @@ fn toggle(
     msg: fn(i64) -> Msg,
 ) -> El {
     let thread_id = target.thread_id;
-    Button::new(label)
+    let toggle = Button::new(label)
         .variant(ButtonVariant::Ghost)
         .pressed(on)
         .help(help)
         .on_press(move |app: &mut AppState| update(app, msg(thread_id)))
         .build(&ui.kit)
-        .key(keys::control(thread_id, control))
+        .key(keys::control(thread_id, control));
+    handoff::to_message_field(thread_id, toggle)
 }
 
 fn model_select(app: &AppState, ui: &mut Ui, target: &Target) -> El {
@@ -164,27 +168,29 @@ fn effort_select(app: &AppState, ui: &mut Ui, target: &Target) -> El {
 /// Stop the turn. Stands where Send does, while a turn runs and nothing is
 /// typed.
 fn stop(ui: &Ui, thread_id: i64) -> El {
-    IconButton::new(&icons::SQUARE)
+    let stop = IconButton::new(&icons::SQUARE)
         .variant(IconButtonVariant::Neutral)
         .label(copy::STOP)
         .help(copy::STOP)
         .on_press(move |app: &mut AppState| update(app, Msg::Stop { thread_id }))
         .build(&ui.kit)
-        .key(keys::control(thread_id, keys::STOP))
+        .key(keys::control(thread_id, keys::STOP));
+    handoff::to_message_field(thread_id, stop)
 }
 
 /// Send what is typed, the way Return does. While a turn runs it queues,
 /// so typing is what turns Stop back into Send.
 fn send(app: &AppState, ui: &Ui, thread_id: i64) -> El {
-    IconButton::new(&icons::ARROW_UP)
+    let ready = model::can_send(app, thread_id);
+    let send = IconButton::new(&icons::ARROW_UP)
         .variant(IconButtonVariant::Contrast)
         .label(copy::SEND)
         .help(copy::SEND)
-        .disabled(!model::can_send(app, thread_id))
+        .disabled(!ready)
         .on_press(move |app: &mut AppState| {
             let delivery = Delivery::Queue;
             update(app, Msg::Send { thread_id, delivery });
         })
-        .build(&ui.kit)
-        .key(keys::control(thread_id, keys::SEND))
+        .build(&ui.kit);
+    handoff::while_on(send, keys::control(thread_id, keys::SEND), ready, keys::input(thread_id))
 }

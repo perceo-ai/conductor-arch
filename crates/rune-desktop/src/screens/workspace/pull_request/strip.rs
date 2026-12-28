@@ -147,5 +147,10 @@ fn button(ui: &Ui, workspace: &str, strip: &Strip, asking: Option<Asking>) -> El
                 .on_press(move |app: &mut AppState| update(app, Msg::Act(name.clone())))
         }
     };
-    built.build(&ui.kit).key("pull-request-action")
+    // It keeps the keyboard while the agent is asked, with nothing to press.
+    // Switched off (as the kit's loading look is) it would hand it to the
+    // link beside it, and Return would open the browser.
+    let off = asking.is_some() || strip.action().is_none();
+    let button = built.build(&ui.kit).disabled(false).aria_disabled(off);
+    button.focusable(true).key("pull-request-action")
 }

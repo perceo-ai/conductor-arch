@@ -10,6 +10,7 @@
 //! - `model`: what one composer shows, worked out from state.
 //! - `update`: every change, by what a person did.
 //! - `view` and the files beside it: drawing.
+//! - `handoff`: where the keyboard goes when the button it is on goes away.
 //! - `seams`: where this meets packages that have not landed.
 //!
 //! The workbench draws one with [`view`] under each chat's timeline.
@@ -18,8 +19,9 @@ mod banner;
 mod controls;
 mod document;
 mod draft;
+pub mod handoff;
 mod input;
-mod keys;
+pub mod keys;
 mod limits;
 mod mention;
 mod menu;

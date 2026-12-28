@@ -9,6 +9,7 @@ use super::super::keys;
 use super::super::state::Chat;
 use super::super::update::chats;
 use super::update::{Msg, update};
+use crate::screens::workspace::composer::handoff;
 use crate::state::AppState;
 use crate::strings::prompts as copy;
 use crate::theme::{space, typography};
@@ -48,25 +49,29 @@ fn head(ui: &Ui, chat: &Chat, question: &InteractionQuestion, index: usize, tota
             move |app: &mut AppState| update(app, Msg::GoToQuestion { thread_id, forward })
         };
         line = line
-            .child(
+            .child(handoff::while_on(
                 ui::icon_button(&icons::CHEVRON_LEFT, copy::PREVIOUS_QUESTION)
                     .disabled(index == 0)
                     .on_press(page(false))
-                    .build(&ui.kit)
-                    .key(keys::prompt_previous(thread_id)),
-            )
+                    .build(&ui.kit),
+                keys::prompt_previous(thread_id),
+                index > 0,
+                keys::prompt(thread_id),
+            ))
             .child(
                 ui::label(&copy::question_count(index, total), typography::SMALL, theme.text.label)
                     .role("status")
                     .key(format!("chat-prompt-{thread_id}-count")),
             )
-            .child(
+            .child(handoff::while_on(
                 ui::icon_button(&icons::CHEVRON_RIGHT, copy::NEXT_QUESTION)
                     .disabled(index + 1 >= total)
                     .on_press(page(true))
-                    .build(&ui.kit)
-                    .key(format!("chat-prompt-{thread_id}-next")),
-            );
+                    .build(&ui.kit),
+                format!("chat-prompt-{thread_id}-next"),
+                index + 1 < total,
+                keys::prompt(thread_id),
+            ));
     }
     line
 }
@@ -83,8 +88,9 @@ fn options(ui: &Ui, chat: &Chat, question: &InteractionQuestion, index: usize) -
             .on_press(move |app: &mut AppState| {
                 update(app, Msg::PickOption { thread_id, option });
             })
-            .build(&ui.kit)
-            .key(format!("chat-prompt-{thread_id}-option-{option}"));
+            .build(&ui.kit);
+        let key = format!("chat-prompt-{thread_id}-option-{option}");
+        let button = handoff::while_on(button, key, !busy, keys::prompt(thread_id));
         let mut line = row().w_full().items_center().gap(space::MD).child(button);
         if !choice.description.is_empty() {
             line = line.child(
@@ -153,11 +159,10 @@ fn foot(
         };
         ui::label(hint, typography::SMALL, theme.text.faint).grow(1.0)
     };
+    let ready = chat.prompt.sending.is_none() && !blocked && wizard.is_answered(questions, index);
     let mut go = Button::new(if last { copy::SUBMIT } else { copy::NEXT })
         .variant(ButtonVariant::Contrast)
-        .disabled(
-            chat.prompt.sending.is_some() || blocked || !wizard.is_answered(questions, index),
-        )
+        .disabled(!ready)
         .on_press(move |app: &mut AppState| advance(app, thread_id));
     if blocked && wizard.is_answered(questions, index) {
         go = go.help(copy::SUBMIT_BLOCKED);
@@ -171,7 +176,12 @@ fn foot(
                 .items_center()
                 .gap(space::MD)
                 .child(own)
-                .child(go.build(&ui.kit).key(format!("chat-prompt-{thread_id}-advance"))),
+                .child(handoff::while_on(
+                    go.build(&ui.kit),
+                    format!("chat-prompt-{thread_id}-advance"),
+                    ready,
+                    keys::prompt(thread_id),
+                )),
         )
         .child(ui::label(copy::QUESTION_KEYS, typography::CAPTION, theme.text.faint))
 }

@@ -5,8 +5,10 @@ use archductor_core::provider_interactions::ProviderInteractionRecord;
 use rune::{El, ScrollSpec, col, row};
 use rune_kit::{Button, ButtonVariant};
 
+use super::super::keys;
 use super::super::state::Chat;
 use super::update::{Msg, update};
+use crate::screens::workspace::composer::handoff;
 use crate::state::AppState;
 use crate::strings::prompts as copy;
 use crate::theme::{radius, size, space, typography};
@@ -18,7 +20,7 @@ pub fn view(ui: &Ui, chat: &Chat, record: &ProviderInteractionRecord) -> El {
     let busy = chat.prompt.sending.is_some();
     let answer = |label: &str, variant: ButtonVariant, key: &str, resolution: ProviderInteractionResolution| {
         let interaction = record.id.clone();
-        Button::new(label)
+        let button = Button::new(label)
             .variant(variant)
             .disabled(busy)
             .on_press(move |app: &mut AppState| {
@@ -31,8 +33,14 @@ pub fn view(ui: &Ui, chat: &Chat, record: &ProviderInteractionRecord) -> El {
                     },
                 );
             })
-            .build(&ui.kit)
-            .key(format!("chat-prompt-{thread_id}-{key}"))
+            .build(&ui.kit);
+        // The banner keeps the keyboard until the answer has landed.
+        handoff::while_on(
+            button,
+            format!("chat-prompt-{thread_id}-{key}"),
+            !busy,
+            keys::prompt(thread_id),
+        )
     };
     let actions = row()
         .w_full()
@@ -45,7 +53,7 @@ pub fn view(ui: &Ui, chat: &Chat, record: &ProviderInteractionRecord) -> El {
             "allow",
             ProviderInteractionResolution::Approve,
         ))
-        .child(
+        .child(handoff::while_on(
             Button::new(copy::ALLOW_SESSION)
                 .help(copy::ALLOW_SESSION_HELP)
                 .disabled(busy)
@@ -62,9 +70,11 @@ pub fn view(ui: &Ui, chat: &Chat, record: &ProviderInteractionRecord) -> El {
                         );
                     }
                 })
-                .build(&ui.kit)
-                .key(format!("chat-prompt-{thread_id}-allow-session")),
-        )
+                .build(&ui.kit),
+            format!("chat-prompt-{thread_id}-allow-session"),
+            !busy,
+            keys::prompt(thread_id),
+        ))
         .child(answer(
             copy::DENY,
             ButtonVariant::Danger,
