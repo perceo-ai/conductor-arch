@@ -139,6 +139,10 @@ pub(crate) struct ClaudeTurnTracker {
     written_inputs: VecDeque<TrackedClaudeInput>,
     active_turn: Option<TrackedClaudeInput>,
     completed_result_ids: HashSet<(u64, String)>,
+    /// The open turn claude started by itself: a background task finished, or
+    /// another session wrote to it. No input of ours stands for it.
+    provider_turn: Option<String>,
+    next_provider_turn: u64,
 }
 
 impl ClaudeTurnTracker {
@@ -146,10 +150,22 @@ impl ClaudeTurnTracker {
         (self.initialized || self.transport_started)
             && self.written_inputs.is_empty()
             && self.active_turn.is_none()
+            && self.provider_turn.is_none()
     }
 
-    fn note_initialized(&mut self) {
-        self.initialized = true;
+    /// Claude sends `system/init` as every turn begins. With no input of ours
+    /// outstanding, the turn is one it started by itself.
+    ///
+    /// The first `init` is not taken as one: it may only say that the session
+    /// is up, and a turn that never ends would leave the chat busy for good.
+    fn note_initialized(&mut self, effects: &mut Vec<HarnessEffect>) {
+        let begins_a_turn = std::mem::replace(&mut self.initialized, true);
+        if begins_a_turn && self.ready() {
+            self.next_provider_turn += 1;
+            let turn_id = format!("provider-turn-{}", self.next_provider_turn);
+            self.provider_turn = Some(turn_id.clone());
+            effects.push(HarnessEffect::ProviderTurnStarted { turn_id });
+        }
     }
 
     fn note_transport_started(&mut self) {
@@ -271,6 +287,11 @@ impl ClaudeTurnTracker {
     }
 
     fn note_provider_turn_started(&mut self, effects: &mut Vec<HarnessEffect>) {
+        // Claude's own turn is under way. It takes a written input in only
+        // when it echoes it.
+        if self.active_turn.is_none() && self.provider_turn.is_some() {
+            return;
+        }
         if self.active_turn.is_none() {
             self.active_turn = self.written_inputs.pop_front();
         }
@@ -283,6 +304,10 @@ impl ClaudeTurnTracker {
     }
 
     fn result_completed(&self, result_id: &str) -> bool {
+        // Whatever its id, a result ends claude's own turn if one is open.
+        if self.active_turn.is_none() && self.provider_turn.is_some() {
+            return false;
+        }
         if let Some(turn_id) = self
             .active_turn
             .as_ref()
@@ -305,6 +330,14 @@ impl ClaudeTurnTracker {
         status: ClaudeResultStatus,
         effects: &mut Vec<HarnessEffect>,
     ) {
+        if let Some(turn_id) = self.provider_turn.take() {
+            // This ends claude's own turn. An input it did not take in gets a
+            // turn of its own; one it did is completed below, for both.
+            if self.active_turn.is_none() {
+                effects.push(HarnessEffect::ProviderTurnCompleted { turn_id });
+                return;
+            }
+        }
         if self.active_turn.is_none() {
             self.active_turn = self.written_inputs.pop_front();
             if let Some(active) = self.active_turn.as_mut().filter(|active| !active.started) {
@@ -744,7 +777,7 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
 
             match lifecycle_signal {
                 Some(ClaudeLifecycleSignal::Initialized(init)) => {
-                    self.tracker.note_initialized();
+                    self.tracker.note_initialized(&mut effects);
                     self.context.native_session_id = Some(init.session_id.clone());
                     effects.push(HarnessEffect::Initialized {
                         native_session_id: init.session_id,

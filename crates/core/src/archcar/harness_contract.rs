@@ -374,6 +374,15 @@ pub enum HarnessEffect {
         local_input_id: String,
         status: HarnessTurnStatus,
     },
+    /// The provider began a turn that answers no input of ours. It ends with
+    /// `ProviderTurnCompleted`, or with the `TurnCompleted` of an input it
+    /// took in on the way.
+    ProviderTurnStarted {
+        turn_id: String,
+    },
+    ProviderTurnCompleted {
+        turn_id: String,
+    },
     TurnSettled {
         status: HarnessTurnStatus,
     },

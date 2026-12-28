@@ -1141,6 +1141,42 @@ fn apply_harness_effect(
             );
             *pending_turn_duration_ms = duration_ms;
         }
+        HarnessEffect::ProviderTurnStarted { turn_id } => {
+            info!(
+                session_id = started.session_id,
+                thread_id = started.thread_id,
+                kind = ?started.kind,
+                turn_id = %turn_id,
+                "provider started a turn by itself"
+            );
+            if let Ok(mut state) = snapshot.lock() {
+                if state.runtime_state == AgentSessionState::Failed {
+                    return;
+                }
+                mark_session_busy_for_input(&mut state);
+                state.turns.note_input(turn_id);
+            }
+            // The turn's first record went out before the busy mark.
+            let _ = event_tx.send(ArchcarEvent::SessionMessagesUpdated {
+                thread_id: started.thread_id,
+            });
+        }
+        HarnessEffect::ProviderTurnCompleted { turn_id } => {
+            info!(
+                session_id = started.session_id,
+                thread_id = started.thread_id,
+                kind = ?started.kind,
+                turn_id = %turn_id,
+                "provider finished the turn it started"
+            );
+            // Only the ledger: `TurnCompleted` answers a message, and nobody
+            // sent one. `Ready` follows if nothing else is outstanding.
+            if let Ok(mut state) = snapshot.lock() {
+                state
+                    .turns
+                    .finish_timed(FinishedTurn::Input(&turn_id), monotonic_millis());
+            }
+        }
         HarnessEffect::TurnSettled { status } => {
             info!(
                 session_id = started.session_id,
@@ -6635,6 +6671,162 @@ mod tests {
             .map(|item| (item.body.as_str(), item.origin.as_deref()))
             .collect();
         assert_eq!(said, [("typed", None), (DIGEST, Some("archductor_watch"))]);
+    }
+
+    /// Claude starts turns on its own: a background task finished, or another
+    /// session wrote to it. The session works then as much as in any turn, and
+    /// a message sent meanwhile is not answered by that turn's end.
+    #[test]
+    fn a_turn_claude_starts_by_itself_is_work_in_progress() {
+        use crate::agent_status::{derive_activity, AgentActivity};
+        use crate::chat_transcript::TurnOutcome;
+
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let process = record_running_thread_session_with_port(&store, &thread, 43995);
+        let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+        let started = running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            process.pid,
+            false,
+        );
+        let snapshot = Arc::new(Mutex::new(started.clone()));
+        let (event_tx, event_rx) = mpsc::channel();
+        let mut adapter = managed_harness_for_kind(SessionKind::CLAUDE)
+            .unwrap()
+            .create_adapter(HarnessAdapterContext {
+                session_id: started.session_id,
+                thread_id: started.thread_id,
+                workspace: "berlin".to_owned(),
+                native_session_id: None,
+                controls: Default::default(),
+            })
+            .unwrap();
+
+        const INIT: &str =
+            r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-fixture"}"#;
+        let result = |id: &str| {
+            format!(
+                r#"{{"type":"result","subtype":"success","uuid":"{id}","session_id":"s1","result":"done","duration_ms":1}}"#
+            )
+        };
+        let echo = |text: &str| {
+            format!(
+                r#"{{"type":"user","isReplay":true,"uuid":"echo-{text}","session_id":"s1","message":{{"role":"user","content":[{{"type":"text","text":"{text}"}}]}}}}"#
+            )
+        };
+        let mut native_id = None;
+        let mut say = |adapter: &mut Box<dyn ManagedHarnessAdapter>, line: &str| {
+            let effects = adapter
+                .observe_native(NativeRecord {
+                    provider_key: "claude",
+                    payload: line.as_bytes().to_vec(),
+                })
+                .unwrap();
+            for effect in effects {
+                apply_harness_effect(
+                    &runtime_store,
+                    &snapshot,
+                    &event_tx,
+                    &started,
+                    &mut native_id,
+                    &mut None,
+                    effect,
+                );
+            }
+        };
+        let send = |adapter: &mut Box<dyn ManagedHarnessAdapter>, id: &str| {
+            enqueue_provider_input(
+                &runtime_store,
+                &started,
+                id,
+                id,
+                None,
+                &ArchcarInputKind::User,
+                ArchcarInputDelivery::Immediate,
+                None,
+            )
+            .unwrap();
+            {
+                let mut state = snapshot.lock().unwrap();
+                mark_session_busy_for_input(&mut state);
+                state.turns.note_input(id.to_owned());
+            }
+            adapter
+                .encode_input(HarnessInput {
+                    local_input_id: id.to_owned(),
+                    content: id.to_owned(),
+                    visible_content: None,
+                    kind: ArchcarInputKind::User,
+                    delivery: ArchcarInputDelivery::Immediate,
+                })
+                .unwrap();
+            runtime_store.mark_provider_input_written(id).unwrap();
+        };
+        let activity = |last_turn| {
+            let state = snapshot.lock().unwrap();
+            let activity = derive_activity(true, Some(state.runtime_state), 0, Some(last_turn));
+            assert_eq!(state.ready, activity != AgentActivity::Working);
+            assert_eq!(state.turns.latest_turn_completed(), state.ready);
+            activity
+        };
+        let finished = |event_rx: &Receiver<ArchcarEvent>| {
+            event_rx
+                .try_iter()
+                .filter(|event| matches!(event, ArchcarEvent::TurnCompleted { .. }))
+                .count()
+        };
+
+        // A turn for a message of ours, as ever.
+        send(&mut adapter, "one");
+        say(&mut adapter, INIT);
+        say(&mut adapter, &echo("one"));
+        assert_eq!(activity(TurnOutcome::Running), AgentActivity::Working);
+        say(&mut adapter, &result("r1"));
+        assert_eq!(activity(TurnOutcome::Success), AgentActivity::Finished);
+        assert_eq!(finished(&event_rx), 1);
+
+        // A turn nobody asked us for.
+        say(&mut adapter, INIT);
+        assert_eq!(activity(TurnOutcome::Running), AgentActivity::Working);
+        say(&mut adapter, &result("r2"));
+        assert_eq!(activity(TurnOutcome::Success), AgentActivity::Finished);
+
+        // Another one, and a message Claude has not read when it ends. That
+        // message gets a turn of its own, which is still to come.
+        say(&mut adapter, INIT);
+        send(&mut adapter, "two");
+        say(
+            &mut adapter,
+            r#"{"type":"stream_event","session_id":"s1","event":{"type":"message_start","message":{"id":"m1","role":"assistant"}}}"#,
+        );
+        say(&mut adapter, &result("r3"));
+        assert_eq!(activity(TurnOutcome::Success), AgentActivity::Working);
+        assert_eq!(finished(&event_rx), 0);
+        say(&mut adapter, INIT);
+        say(&mut adapter, &echo("two"));
+        say(&mut adapter, &result("r4"));
+        assert_eq!(activity(TurnOutcome::Success), AgentActivity::Finished);
+        assert_eq!(finished(&event_rx), 1);
+
+        // And one that takes a message in on the way: its end answers both.
+        say(&mut adapter, INIT);
+        send(&mut adapter, "three");
+        say(&mut adapter, &echo("three"));
+        assert_eq!(activity(TurnOutcome::Running), AgentActivity::Working);
+        say(&mut adapter, &result("r5"));
+        assert_eq!(activity(TurnOutcome::Success), AgentActivity::Finished);
+        assert_eq!(finished(&event_rx), 1);
+        assert!(runtime_store
+            .unsettled_provider_inputs(process.id)
+            .unwrap()
+            .is_empty());
     }
 
     /// An ACP agent never says how long a turn took, so the turn's record
