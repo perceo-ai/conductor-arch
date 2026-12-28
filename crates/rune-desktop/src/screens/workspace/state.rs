@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use archductor_core::session_kind::SessionKind;
 
-use super::{changes, chat_tabs, diff_viewer, file_tab, files, panels, terminal, workbench};
+use super::{changes, chat_tabs, diff_viewer, file_tab, files, panels, search, terminal, workbench};
 use super::update::Msg;
 use crate::domain::chat::Effort;
 use crate::domain::{ChatId, WorkspaceId};
@@ -109,6 +109,8 @@ pub struct State {
     pub terminal: terminal::State,
     /// The Files panel's lists, by workspace.
     pub files: files::State,
+    /// The search in the files of each workspace, by name.
+    pub search: search::State,
     /// The file each workspace has open, and its drafts.
     pub file_tab: file_tab::State,
     /// Layout presets, edit mode and the panel drag of the pane with focus.

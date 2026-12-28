@@ -72,24 +72,24 @@ fn the_shortcut_list_names_every_command_and_its_keys() {
 #[test]
 fn holding_alt_shows_hints_and_letting_go_hides_them() {
     let mut harness = Harness::new();
-    assert!(!harness.has("hint-view-filter-sidebar"));
+    assert!(!harness.has("hint-palette-open"));
     hold_alt(&mut harness, true);
     assert!(harness.snapshot("hints-dark").exists());
     let tree = harness.dump_tree("hints");
-    let filter = tree.find("hint-view-filter-sidebar").unwrap();
+    let filter = tree.find("hint-palette-open").unwrap();
     assert!(
         filter
             .name
             .as_deref()
             .unwrap()
-            .starts_with(command_copy::SEARCH_WORKSPACES),
+            .starts_with(command_copy::OPEN_PALETTE),
         "{filter:?}"
     );
     assert!(tree.find("hint-workspace-switch-1").is_some());
     assert!(tree.find("hint-go-back").is_some());
     harness.assert_accessible();
     hold_alt(&mut harness, false);
-    assert!(!harness.has("hint-view-filter-sidebar"));
+    assert!(!harness.has("hint-palette-open"));
 }
 
 #[test]

@@ -71,7 +71,7 @@ const ELECTRON: &[(&str, &str, Now)] = &[
     ("focus-composer", "mod+l", Now::Is(Id::FocusComposer)),
     ("focus-workspace", "mod+alt+l", Now::Is(Id::FocusWorkspace)),
     ("find-in-chat", "mod+f", Now::Is(Id::FindInChat)),
-    ("focus-search", "mod+shift+f", Now::Is(Id::FilterSidebar)),
+    ("focus-search", "mod+shift+f", Now::Is(Id::ShowSearch)),
     ("next-panel", "mod+shift+]", Now::Is(Id::NextPanel)),
     ("next-panel", "mod+alt+right", Now::Is(Id::NextPanel)),
     ("prev-panel", "mod+shift+[", Now::Is(Id::PreviousPanel)),

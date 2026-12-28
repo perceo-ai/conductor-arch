@@ -34,6 +34,7 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
             let state = &mut app.screens.workspace;
             state.files.rename(old_name, new_name);
             state.file_tab.rename(old_name, new_name);
+            state.search.rename(old_name, new_name);
         }
         _ => {}
     }

@@ -22,6 +22,7 @@ pub mod processes;
 pub mod pull_request;
 pub mod stage;
 pub mod text;
+pub mod text_search;
 pub mod time;
 pub mod updates;
 pub mod work_items;
