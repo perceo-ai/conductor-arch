@@ -5974,14 +5974,13 @@ fn reclaim_unsettled_session_inputs(
         // context, the same bug `recover_unrecorded_input_write` and
         // `requeue_failed_direct_input` fix at their own sites.
         let text = input.provider_input.as_str();
-        match store.enqueue_chat_input_front(
+        match store.put_back_chat_input(
             started.thread_id,
             text,
             input.visible_input.as_deref(),
-            ArchcarInputKind::User,
             started.kind,
         ) {
-            Ok(_) => requeued += 1,
+            Ok(put_back) => requeued += usize::from(put_back),
             Err(err) => warn!(
                 thread_id = started.thread_id,
                 local_input_id = %input.id,
@@ -6722,6 +6721,157 @@ mod tests {
             .map(|item| (item.body.as_str(), item.origin.as_deref()))
             .collect();
         assert_eq!(said, [("typed", None), (DIGEST, Some("archductor_watch"))]);
+    }
+
+    /// A chat whose messages were let out after a usage limit, with `text`
+    /// written to its agent, which has not taken it in.
+    fn released_and_written(
+        store: &WorkspaceStore,
+        runtime_store: &RuntimeSessionStore,
+        text: &str,
+    ) -> SessionSnapshot {
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let process = record_running_thread_session_with_port(store, &thread, 43994);
+        let started = running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            process.pid,
+            false,
+        );
+        store.record_turn_stop(thread.id, &refused_turn()).unwrap();
+        store.release_held_queue(thread.id).unwrap();
+        enqueue_provider_input(
+            runtime_store,
+            &started,
+            "held",
+            text,
+            None,
+            &ArchcarInputKind::User,
+            ArchcarInputDelivery::Auto,
+            None,
+        )
+        .unwrap();
+        runtime_store.mark_provider_input_written("held").unwrap();
+        started
+    }
+
+    fn refused_turn() -> crate::turn_stop::TurnStop {
+        crate::turn_stop::TurnStop {
+            nothing_done: true,
+            ..crate::turn_stop::claude_refusal(&json!({
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "rejected", "rateLimitType": "five_hour", "resetsAt": 4_000_000_000_i64,
+                },
+            }))
+        }
+    }
+
+    /// Failure this guards: the refused message was put back in one write and
+    /// settled in a later one. When that one never came, the exit sweep put the
+    /// message back a second time.
+    #[test]
+    fn a_refused_message_is_put_back_once_even_if_the_session_dies_then() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+        let started = released_and_written(&store, &runtime_store, "do it");
+        store.clear_turn_stop(started.thread_id).unwrap();
+        assert!(store
+            .record_turn_stop(started.thread_id, &refused_turn())
+            .unwrap());
+
+        let (event_tx, _event_rx) = mpsc::channel();
+        reclaim_unsettled_session_inputs(&runtime_store, &event_tx, &started, "exited", &[], None);
+        assert_eq!(queued_texts(&store, started.thread_id), ["do it"]);
+        // The turn's own end, when it does come, finds it settled.
+        runtime_store.mark_provider_input_terminal("held").unwrap();
+    }
+
+    /// Failure this guards: "Continue" had been written to the agent when the
+    /// person stopped the chat. The sweep for messages the agent never read put
+    /// it back, which counted as accepting the offer, and the chat ran again.
+    #[test]
+    fn a_stopped_chat_does_not_get_its_request_to_continue_back() {
+        const CONTINUE: &str = crate::turn_stop::CONTINUE_INPUT;
+        // A crash is not the person's doing: there it goes on.
+        for (how, comes_back) in [("kill", false), ("stop button", false), ("crash", true)] {
+            for claimed in [false, true] {
+                let temp = tempfile::tempdir().unwrap();
+                let store = seeded_workspace_store(temp.path());
+                let db_path = temp.path().join("state.db");
+                let runtime_store = RuntimeSessionStore::new(db_path.clone());
+                let started = released_and_written(&store, &runtime_store, CONTINUE);
+                let thread_id = started.thread_id;
+                store
+                    .enqueue_chat_input(
+                        thread_id,
+                        "next",
+                        None,
+                        ArchcarInputKind::User,
+                        SessionKind::CLAUDE,
+                    )
+                    .unwrap();
+                if !comes_back {
+                    store.park_held_queue(started.session_id).unwrap();
+                }
+                let (event_tx, _event_rx) = mpsc::channel();
+                if claimed {
+                    // The write itself failed: the queue row it came from returns.
+                    let row = store
+                        .enqueue_chat_input_front(
+                            thread_id,
+                            CONTINUE,
+                            None,
+                            ArchcarInputKind::User,
+                            SessionKind::CLAUDE,
+                        )
+                        .unwrap();
+                    store.claim_next_queued_chat_input(thread_id).unwrap();
+                    requeue_failed_queued_handoff(&db_path, &event_tx, Some(row));
+                } else if how == "stop button" {
+                    apply_harness_effect(
+                        &runtime_store,
+                        &Arc::new(Mutex::new(started.clone())),
+                        &event_tx,
+                        &started,
+                        &mut None,
+                        &mut None,
+                        HarnessEffect::InterruptSettled {
+                            retained_local_input_ids: Vec::new(),
+                            dropped_local_input_ids: vec!["held".to_owned()],
+                            covered_local_input_ids: vec!["held".to_owned()],
+                        },
+                    );
+                } else {
+                    reclaim_unsettled_session_inputs(
+                        &runtime_store,
+                        &event_tx,
+                        &started,
+                        "exited",
+                        &[],
+                        None,
+                    );
+                }
+                let texts = queued_texts(&store, thread_id);
+                let label = format!("{how}, claimed: {claimed}");
+                if comes_back {
+                    assert_eq!(texts, [CONTINUE, "next"], "{label}");
+                    continue;
+                }
+                assert_eq!(texts, ["next"], "{label}");
+                assert!(store.held_queues_due(4_000_000_060).unwrap().is_empty());
+                let stop = store.list_chat_stops(false).unwrap().remove(0);
+                assert!(
+                    stop.parked && stop.can_continue && !stop.continuing,
+                    "{label}"
+                );
+            }
+        }
     }
 
     /// An ACP agent never says how long a turn took, so the turn's record
