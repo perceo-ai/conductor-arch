@@ -62,6 +62,8 @@ pub enum Msg {
     DismissTop,
     /// Show a menu at a point.
     OpenContextMenu(ContextMenu),
+    /// Show the submenu of this item of the open context menu, or none.
+    Submenu(Option<String>),
     /// Ask the person to confirm something, or to type a value.
     Ask(Box<Prompt>),
     /// The person accepted the open prompt.
@@ -86,6 +88,11 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::OpenContextMenu(menu) => {
             if !menu.is_empty() {
                 overlays.stack.open(Layer::ContextMenu(menu));
+            }
+        }
+        Msg::Submenu(item) => {
+            if let Some(menu) = overlays.stack.context_menu_mut() {
+                menu.show_submenu(item);
             }
         }
         Msg::Ask(prompt) => overlays.stack.open(Layer::Prompt(prompt)),

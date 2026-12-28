@@ -10,6 +10,8 @@ use std::collections::BTreeSet;
 
 use rune::{El, SurfaceFit, el, row};
 
+use super::arrange::Landing;
+use super::drag;
 use super::handoff::{self, Handoff};
 use super::heading::{self, Heading, Level};
 use super::model::RepositoryGroup;
@@ -64,8 +66,10 @@ fn heading(app: &AppState, ui: &mut Ui, group: &RepositoryGroup, key: &str, fold
     let header = header.action(actions(app, ui, group, key, folded));
     let heading_key = format!("{key}-heading");
     let (name, section) = (group.name.clone(), key.to_owned());
+    let landing = Landing::Repository(group.name.clone());
+    let built = drag::heading(app, ui, header.build(ui), landing);
     let built = context(
-        header.build(ui),
+        built,
         &format!("{key}-menu-button"),
         sidebar_menus::REPOSITORY_MENU,
         move |app| menus::repository(app, &name, &section, folded),

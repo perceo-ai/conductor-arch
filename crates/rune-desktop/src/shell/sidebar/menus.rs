@@ -4,9 +4,9 @@
 
 use std::path::PathBuf;
 
-use super::ask;
 use super::handoff::{self, Handoff};
 use super::update::{Msg, send};
+use super::{arrange, ask, selection, several};
 use crate::daemon::DaemonId;
 use crate::os::open::{self, PathKind};
 use crate::settings::SplitDirection;
@@ -16,12 +16,17 @@ use crate::ui::icons;
 use crate::ui::menu::{Entry, Item};
 use crate::update as shell;
 
-/// Everything that can be done to a workspace from its row.
+/// Everything that can be done to a workspace from its row, or to every
+/// selected one when the row is among several.
 #[must_use]
 pub fn workspace(app: &AppState, name: &str) -> Vec<Entry> {
     let Some(facts) = app.inventory.workspace(name) else {
         return Vec::new();
     };
+    if let Some(several) = selection::several_with(app, name) {
+        return several::menu(app, &several);
+    }
+    let id = facts.id;
     let pinned = app
         .prefs
         .view(&app.daemon.identity())
@@ -51,6 +56,7 @@ pub fn workspace(app: &AppState, name: &str) -> Vec<Entry> {
         )
         .icon(&icons::PENCIL)
         .into(),
+        arrange::item(app, id),
     ]);
     entries.extend(places(app, name, &opener));
     entries.extend([

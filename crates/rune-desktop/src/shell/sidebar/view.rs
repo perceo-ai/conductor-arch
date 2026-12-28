@@ -9,6 +9,7 @@ use super::handoff::{self, Handoff};
 use super::heading::{self, Heading, Level};
 use super::model::{Empty, SidebarInput, SidebarModel};
 use super::{machine, repository, rows};
+use super::{section, selection, several};
 use crate::commands::{self, CommandId};
 use crate::state::{AppState, Connection, Route};
 use crate::strings::{self, sidebar as copy};
@@ -20,11 +21,7 @@ const ARCHDUCTORS_KEY: &str = "archductors";
 
 pub fn view(app: &AppState, ui: &mut Ui) -> El {
     let remembered = app.prefs.view(&app.daemon.identity());
-    let model = SidebarModel::build(SidebarInput {
-        inventory: &app.inventory,
-        route: app.nav.current(),
-        pinned: &remembered.pinned_workspaces,
-    });
+    let model = SidebarModel::build(SidebarInput::of(app));
     let collapsed = &remembered.collapsed_sections;
     let route = app.nav.current();
     let sidebar = Sidebar::new()
@@ -68,9 +65,16 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
         Some(reason) => sidebar.child(rows::note(ui, workspaces_note(reason), "workspaces-empty")),
         None => sidebar,
     };
+    let sidebar = model.sections.iter().fold(sidebar, |sidebar, group| {
+        sidebar.child(section::view(app, ui, group, collapsed))
+    });
     let sidebar = model.groups.iter().fold(sidebar, |sidebar, group| {
         sidebar.child(repository::section(app, ui, group, collapsed))
     });
+    let sidebar = match several::bar(app, ui) {
+        Some(bar) => sidebar.footer(bar),
+        None => sidebar,
+    };
     let sidebar = match notice(app) {
         Some(text) => sidebar.footer(
             ui::label(&text, typography::CAPTION, ui.theme.status.warning)
@@ -103,6 +107,7 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
             &icons::SETTINGS,
         ))
         .build(&ui.kit)
+        .on_key(selection::key)
 }
 
 /// The row that opens the search: a field in the middle of the window over
