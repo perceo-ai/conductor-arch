@@ -13,7 +13,7 @@ use super::sync::Sync;
 use crate::domain::chat::rail::Mark;
 use crate::domain::chat::tunables::WINDOW_SIZE;
 use crate::domain::chat::{
-    Approval, Generation, Plan, Row, SessionFacts, busy, generation, text,
+    Approval, Generation, Plan, Row, RowKind, SessionFacts, busy, generation, text,
 };
 
 /// How many chats keep their rows in memory. Older ones keep their place
@@ -96,6 +96,9 @@ pub struct Chat {
     pub find: super::find::State,
     newest_message: i64,
     next_local_id: u64,
+    /// The person's newest message when the session failed, as first read
+    /// after the failure. A different one means the chat has moved on.
+    failed_on: Option<String>,
 }
 
 impl Chat {
@@ -190,6 +193,31 @@ impl Chat {
         self.note_rows();
     }
 
+    /// The agent session failed, with the daemon's message. It stays said
+    /// until the next message, a restart, or the person dismisses it.
+    pub(super) fn fail(&mut self, message: String) {
+        self.phase = Phase::Failed(message);
+        self.failed_on = None;
+    }
+
+    /// Take the failure down once a message has been sent after it, from
+    /// here, the queue or another device. Being ready for the next message
+    /// is not that: an agent whose turn failed reports ready at once.
+    fn retire_failure(&mut self) {
+        if !matches!(self.phase, Phase::Failed(_)) {
+            return;
+        }
+        let newest = self.rows.iter().rev().find(|row| row.kind == RowKind::User);
+        let Some(newest) = newest.map(|row| row.id.clone()) else {
+            return;
+        };
+        match &self.failed_on {
+            Some(failed_on) if *failed_on != newest => self.phase = Phase::Ready,
+            Some(_) => {}
+            None => self.failed_on = Some(newest),
+        }
+    }
+
     /// The rows changed: tell what is kept beside them.
     fn note_rows(&mut self) {
         let rows = self.rows.iter().chain(self.pending.iter().map(|pending| &pending.row));
@@ -221,6 +249,7 @@ impl Chat {
         if self.session.is_some() && self.phase == Phase::Launching {
             self.phase = Phase::Ready;
         }
+        self.retire_failure();
         self.load = Load::Ready;
 
         let appended_only = {

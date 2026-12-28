@@ -22,6 +22,9 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
     let (title, hint, detail) = match (problem, model::session_failure(app, thread_id)) {
         (Some(Problem::Send(why)), _) => (copy::SEND_FAILED, copy::SEND_FAILED_HINT, why.as_str()),
         (Some(Problem::Change(why)), _) => (copy::CHANGE_FAILED, "", why.as_str()),
+        (None, Some(why)) if target.session.is_some_and(|session| session.ready) => {
+            (copy::TURN_FAILED, copy::TURN_FAILED_HINT, why)
+        }
         (None, Some(why)) => (copy::SESSION_FAILED, copy::SESSION_FAILED_HINT, why),
         (None, None) => return None,
     };

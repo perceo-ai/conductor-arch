@@ -8408,11 +8408,13 @@ fn session_messages_for_thread(db_path: &Path, thread_id: i64) -> Result<Vec<Arc
     let projection = provider_projection_from_records(&provider_records);
     let mut messages = Vec::new();
     let mut next_provider_message_id = -1;
-    let provider_items = projection
-        .items
-        .into_iter()
-        .filter(provider_projection_item_is_relevant_chat_event)
-        .collect::<Vec<_>>();
+    let provider_items = crate::provider_projection::drop_settled_retries(
+        projection
+            .items
+            .into_iter()
+            .filter(provider_projection_item_is_relevant_chat_event)
+            .collect(),
+    );
     let has_provider_user_anchors = provider_items.iter().any(|item| {
         item.render_class.role_label() == "user"
             && !provider_projection_item_text(item).trim().is_empty()

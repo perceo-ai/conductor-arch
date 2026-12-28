@@ -55,6 +55,7 @@ const fn default_verb(kind: RowKind) -> Verb {
         RowKind::Command | RowKind::Process => Verb::Ran,
         RowKind::Background => Verb::Background,
         RowKind::Error => Verb::Error,
+        RowKind::Retry => Verb::Retrying,
         RowKind::File => Verb::Read,
         RowKind::Diff => Verb::Edited,
         RowKind::HookFeedback => Verb::Hook,
@@ -112,6 +113,10 @@ fn file_target(kind: RowKind, target: &str) -> String {
 /// What a card of `kind` titled `title` did, and to what.
 #[must_use]
 pub fn verb_and_target(kind: RowKind, title: &str) -> (Verb, String) {
+    // The daemon's title only says what the verb does. Why is in the body.
+    if kind == RowKind::Retry {
+        return (Verb::Retrying, String::new());
+    }
     let title = title.trim();
     let (head, rest) = split_head(title);
     let tool = tool_verb(head);

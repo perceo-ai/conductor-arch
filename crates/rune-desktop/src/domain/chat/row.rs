@@ -16,7 +16,7 @@ use super::text;
 
 /// Every class the daemon can send. Decoding compares against core's own
 /// spelling, so the strings are written once, in core.
-const CLASSES: [ProjectionRenderClass; 24] = [
+const CLASSES: [ProjectionRenderClass; 25] = [
     ProjectionRenderClass::UserChat,
     ProjectionRenderClass::AssistantChat,
     ProjectionRenderClass::PlanCard,
@@ -38,6 +38,7 @@ const CLASSES: [ProjectionRenderClass; 24] = [
     ProjectionRenderClass::ImageCard,
     ProjectionRenderClass::UsageCard,
     ProjectionRenderClass::WarningCard,
+    ProjectionRenderClass::RetryCard,
     ProjectionRenderClass::ErrorCard,
     ProjectionRenderClass::StatusCard,
     ProjectionRenderClass::FallbackCard,
@@ -73,6 +74,9 @@ pub enum RowKind {
     /// A task running behind the turn: a command or a subagent.
     Background,
     Error,
+    /// The agent is waiting to ask its API again. The daemon sends this
+    /// only while nothing newer has arrived.
+    Retry,
     /// A file the agent read.
     File,
     /// A change the agent made to a file.
@@ -144,6 +148,7 @@ impl RowKind {
             ProjectionRenderClass::ImageCard => Self::Image,
             ProjectionRenderClass::UsageCard => Self::Usage,
             ProjectionRenderClass::WarningCard => Self::Warning,
+            ProjectionRenderClass::RetryCard => Self::Retry,
             ProjectionRenderClass::ErrorCard => Self::Error,
             ProjectionRenderClass::StatusCard => Self::Status,
             ProjectionRenderClass::FallbackCard => Self::Fallback,
@@ -171,6 +176,7 @@ impl RowKind {
             | Self::Process
             | Self::Background
             | Self::Error
+            | Self::Retry
             | Self::File
             | Self::Diff
             | Self::Skill

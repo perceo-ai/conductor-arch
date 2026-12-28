@@ -392,7 +392,8 @@ fn transcript_entry(
                 false,
             )
         }),
-        ProjectionRenderClass::UsageCard => None,
+        // A wait that is over by the time anyone reads the record of it.
+        ProjectionRenderClass::UsageCard | ProjectionRenderClass::RetryCard => None,
         ProjectionRenderClass::HookCard if !failed => None,
         ProjectionRenderClass::StatusCard if !failed => None,
         ProjectionRenderClass::PromptCard => {

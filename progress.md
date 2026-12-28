@@ -1,5 +1,19 @@
 # Progress
 
+## Failures Stay Visible In A Chat (2026-12-27)
+
+- A failed turn's error stays above the composer until the next message (from
+  this window, the queue or another device), an agent restart, or a dismissal.
+  Before, the agent reporting ready straight after the failure cleared it.
+  When the agent is still alive the banner says a new message is enough.
+- An API retry is a row kind of its own (`retry_card`), shown only while
+  nothing newer has arrived. Before, it stayed in the chat as an error. The
+  daemon applies the rule, in the live projection and in the saved index, so
+  the CLI and the phone follow it.
+- Not done: the banner is kept in the window's memory, so an error in a chat
+  this window has not opened is not shown there. Phone builds before this one
+  do not know the new row kind and show no retry notice.
+
 ## OAuth On Top Of The Named Tokens (2026-12-26)
 
 - Step 4 (last) of the remote-access track (design:

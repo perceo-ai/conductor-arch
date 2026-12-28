@@ -67,6 +67,7 @@ fn the_tool_supplies_the_verb_and_drops_out_of_the_target() {
             "sleep 30",
         ),
         (RowKind::Error, "Rate limited", Verb::Error, "Rate limited"),
+        (RowKind::Retry, "API retry", Verb::Retrying, ""),
         (RowKind::HookFeedback, "Stop hook", Verb::Hook, "Stop hook"),
     ];
     for (kind, title, verb, target) in cases {
