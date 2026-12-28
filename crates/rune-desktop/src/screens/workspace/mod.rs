@@ -195,8 +195,9 @@ impl Screen for Registration {
         let terminal = terminal::on_tick(app, now, tx);
         let panels = panels::sync(app);
         let files = files::sync(app);
+        let file = file_tab::on_tick(app, tx);
         // Draws nothing itself: a retried read lands as a change of its own.
         workbench::on_tick(app, now, tx);
-        chat || alerts || pull_request || terminal || panels || files
+        chat || alerts || pull_request || terminal || panels || files || file
     }
 }
