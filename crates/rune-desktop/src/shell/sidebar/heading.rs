@@ -10,7 +10,7 @@
 //! focus: the arrow keys step through the list's rows, and would fold every
 //! group they passed.
 
-use rune::{Anim, El, Tx, col, el, icon, row};
+use rune::{El, Tx, col, el, icon, row};
 
 use crate::state::AppState;
 use crate::theme::{radius, sidebar, size, space, typography};
@@ -131,7 +131,6 @@ impl Heading {
                 }))
                 .role("button")
                 .expanded(!folded)
-                .hover_motion(Anim::INSTANT, Anim::INSTANT)
                 .focusable(false),
             None => heading.role("heading"),
         }

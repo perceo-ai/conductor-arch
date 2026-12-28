@@ -10,6 +10,7 @@ use super::update::{Msg, update};
 use crate::commands::{CommandId, keymap};
 use crate::domain::chat::ask;
 use crate::os;
+use crate::screens::workspace::composer::{self, handoff};
 use crate::screens::workspace::file_tab;
 use crate::state::AppState;
 use crate::strings::prompts as copy;
@@ -84,7 +85,12 @@ pub fn view(ui: &Ui, chat: &Chat, approve_keys: Option<&str>) -> Option<El> {
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(approve.build(&ui.kit).key(format!("chat-plan-{thread_id}-approve")));
+        .child(handoff::while_on(
+            approve.build(&ui.kit),
+            format!("chat-plan-{thread_id}-approve"),
+            !busy,
+            composer::keys::input(thread_id),
+        ));
 
     let mut card = col()
         .key(keys::plan(thread_id))
@@ -114,7 +120,7 @@ pub fn view(ui: &Ui, chat: &Chat, approve_keys: Option<&str>) -> Option<El> {
         );
     }
     // Room above, as a message has.
-    Some(col().w_full().pt(space::XL).no_scroll_anchor().child(card))
+    Some(col().w_full().pt(space::XL).no_scroll_anchor().child(handoff::to_message_field(thread_id, card)))
 }
 
 /// The keys that approve a plan, for the button's hint.

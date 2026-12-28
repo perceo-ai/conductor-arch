@@ -142,7 +142,8 @@ fn ask_archive(app: &mut AppState, name: &str) {
                 copy::ARCHIVE_FAILED,
             );
         },
-    );
+    )
+    .start_on_cancel();
     overlay::ask(app, prompt);
 }
 

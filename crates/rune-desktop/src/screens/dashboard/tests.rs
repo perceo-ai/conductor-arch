@@ -313,6 +313,7 @@ fn workspace_actions_are_reachable_without_a_right_click() {
         "archiving asks first"
     );
     assert!(!archived(&harness, "payments-retry"));
+    assert_eq!(harness.focused().as_deref(), Some("prompt-cancel"));
     harness.click("prompt-confirm");
     assert!(archived(&harness, "payments-retry"));
 

@@ -5,10 +5,10 @@
 use archductor_core::archcar::protocol::QueuedArchcarInput;
 use rune::{El, col, row};
 
-use super::keys;
 use super::limits::QUEUED_LINES;
 use super::model::Target;
 use super::update::{Msg, QueueAction, update};
+use super::{handoff, keys};
 use crate::state::AppState;
 use crate::strings::composer as copy;
 use crate::theme::{radius, size, space, typography};
@@ -48,13 +48,13 @@ fn item(ui: &Ui, target: &Target, queued: &QueuedArchcarInput, index: usize, las
     let position = index + 1;
     let button = |glyph, word: &str, label: &str, action: QueueAction, enabled: bool| {
         let (thread_id, queue_id) = (target.thread_id, queued.id);
-        ui::icon_button(glyph, &copy::queued_action(label, position))
+        let button = ui::icon_button(glyph, &copy::queued_action(label, position))
             .disabled(!enabled)
             .on_press(move |app: &mut AppState| {
                 update(app, Msg::Queue { thread_id, queue_id, action });
             })
-            .build(&ui.kit)
-            .key(keys::queued_action(queue_id, word))
+            .build(&ui.kit);
+        handoff::while_on(button, keys::queued_action(queue_id, word), enabled, keys::input(thread_id))
     };
     row()
         .key(keys::queued(queued.id))
@@ -90,7 +90,8 @@ fn item(ui: &Ui, target: &Target, queued: &QueuedArchcarInput, index: usize, las
             QueueAction::SendNow,
             target.session.is_some(),
         ))
-        .child(
+        .child(handoff::to_message_field(
+            target.thread_id,
             ui::danger_icon_button(&icons::CIRCLE_X, &copy::queued_action(copy::REMOVE, position))
                 .on_press({
                     let (thread_id, queue_id) = (target.thread_id, queued.id);
@@ -101,5 +102,5 @@ fn item(ui: &Ui, target: &Target, queued: &QueuedArchcarInput, index: usize, las
                 })
                 .build(&ui.kit)
                 .key(keys::queued_action(queued.id, keys::REMOVE)),
-        )
+        ))
 }

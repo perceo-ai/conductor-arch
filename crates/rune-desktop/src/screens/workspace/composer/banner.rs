@@ -6,10 +6,10 @@
 use rune::{El, col, icon, row};
 use rune_kit::{Button, ButtonVariant};
 
-use super::keys;
 use super::model::{self, Target};
 use super::state::Problem;
 use super::update::{Msg, update};
+use super::{handoff, keys};
 use crate::state::AppState;
 use crate::strings::composer as copy;
 use crate::theme::{radius, size, space, typography};
@@ -51,7 +51,8 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
         .on_press(move |app: &mut AppState| update(app, Msg::DismissProblem { thread_id }))
         .build(&ui.kit)
         .key(keys::control(thread_id, keys::DISMISS));
-    Some(
+    Some(handoff::to_message_field(
+        thread_id,
         row()
             .key(keys::control(thread_id, keys::BANNER))
             .role("alert")
@@ -66,5 +67,5 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
             .child(words)
             .child(restart)
             .child(dismiss),
-    )
+    ))
 }

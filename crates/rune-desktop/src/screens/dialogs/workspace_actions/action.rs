@@ -142,12 +142,15 @@ impl Action {
             update(app, Msg::Confirmed(action.clone()));
         };
         match self {
-            Self::Archive => Some(Prompt::confirm(
-                &copy::archive_title(&form.workspace),
-                copy::ARCHIVE_DETAIL,
-                copy::ARCHIVE_CONFIRM,
-                confirmed,
-            )),
+            Self::Archive => Some(
+                Prompt::confirm(
+                    &copy::archive_title(&form.workspace),
+                    copy::ARCHIVE_DETAIL,
+                    copy::ARCHIVE_CONFIRM,
+                    confirmed,
+                )
+                .start_on_cancel(),
+            ),
             Self::Delete => Some(
                 Prompt::confirm(
                     &copy::delete_title(&form.workspace),
