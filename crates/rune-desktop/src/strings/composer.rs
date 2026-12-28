@@ -65,6 +65,10 @@ pub const EDIT_FAILED: &str = "The queued message was not changed";
 pub const EDIT_FAILED_HINT: &str = "Your text is still in the box. Save it again, or cancel.";
 pub const EDIT_LATE: &str = "That message is no longer in the queue";
 pub const EDIT_LATE_HINT: &str = "It was sent or removed. Your text is in the box.";
+pub const SIGNED_OUT: &str = "The agent is signed out";
+pub const SIGNED_OUT_HINT: &str = "Sign in, then send your message again.";
+pub const SIGN_IN: &str = "Sign in";
+pub const SIGN_IN_HELP: &str = "Run the agent's own sign-in in a terminal";
 pub const RESTART_AGENT: &str = "Restart agent";
 pub const DISMISS: &str = "Dismiss";
 

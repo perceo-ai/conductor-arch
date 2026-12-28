@@ -19,6 +19,7 @@ use crate::domain::chat::Effort;
 use crate::screens::workspace::chat::{self, Phase};
 use super::keys;
 use crate::screens::workspace::chats;
+use crate::screens::workspace::terminal;
 use crate::state::AppState;
 use crate::strings::composer as copy;
 use crate::ui::overlay;
@@ -71,6 +72,8 @@ pub enum Msg {
     /// Go on with the turn that was cut off, or with `all` of them.
     Resume { thread_id: i64, stop_id: i64, all: bool },
     RestartAgent { thread_id: i64 },
+    /// Run the agent's own sign-in in a terminal of the workspace.
+    SignIn { thread_id: i64 },
     DismissProblem { thread_id: i64 },
 }
 
@@ -118,6 +121,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
         }
         Msg::Resume { thread_id, stop_id, all } => cut_off::resume(app, thread_id, stop_id, all),
         Msg::RestartAgent { thread_id } => restart(app, thread_id),
+        Msg::SignIn { thread_id } => sign_in(app, thread_id),
         Msg::DismissProblem { thread_id } => {
             app.screens.workspace.composer.chat_mut(thread_id).problem = None;
             if model::session_failure(app, thread_id).is_some() {
@@ -239,6 +243,16 @@ fn send_queued_now(app: &mut AppState, thread_id: i64, queue_id: i64) {
             chat::update(app, chat::Msg::Refresh { thread_id });
         },
     );
+}
+
+fn sign_in(app: &mut AppState, thread_id: i64) {
+    let Some(target) = model::target(app, thread_id) else {
+        return;
+    };
+    if let Some(command) = model::sign_in(app, &target) {
+        let (workspace, command) = (target.workspace, command.to_owned());
+        terminal::update(app, terminal::Msg::RunInTerminal { workspace, command });
+    }
 }
 
 fn restart(app: &mut AppState, thread_id: i64) {

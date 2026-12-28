@@ -1,7 +1,9 @@
 //! What the composer of one chat shows, worked out from state.
 
 use archductor_core::archcar::harness_contract::ProviderInteractionKind;
+use archductor_core::agent_tools::login_command;
 use archductor_core::session_kind::SessionKind;
+use archductor_core::turn_stop::TurnStopCause;
 
 use super::mention::{self, Choice, Kind};
 use super::state::{Agent, DraftKey};
@@ -10,6 +12,7 @@ use crate::domain::models;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::screens::workspace::chat::{Limit, Phase};
 use crate::screens::workspace::ChatSummary;
+use crate::screens::workspace::chat_tabs::stopped;
 use crate::state::AppState;
 
 /// The chat a composer writes to, and where it stands.
@@ -140,6 +143,15 @@ pub fn shown_failure(app: &AppState, thread_id: i64) -> Option<&str> {
         return None;
     }
     session_failure(app, thread_id)
+}
+
+/// The command that signs in to the chat's agent, when the chat stopped
+/// because that is needed and its workspace has a terminal to run it in.
+#[must_use]
+pub fn sign_in(app: &AppState, target: &Target) -> Option<&'static str> {
+    target.workspace_id?;
+    let cause = stopped::cause(app, ChatId(target.thread_id))?;
+    (cause == TurnStopCause::SignIn).then(|| login_command(target.agent.as_str()))?
 }
 
 /// An open mention menu.

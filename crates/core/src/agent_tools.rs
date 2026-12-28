@@ -227,6 +227,17 @@ pub fn launchable_agent_tools() -> impl Iterator<Item = &'static ToolSpec> {
         .filter(|tool| tool.chat_launchable && tool.launch_owner != LaunchOwner::NotSupported)
 }
 
+/// The command that signs a person in to this agent. None when it takes more
+/// than running one, as an API key does.
+pub fn login_command(provider: &str) -> Option<&'static str> {
+    match tool_by_provider(provider)?.id {
+        ToolId::Codex => Some("codex login"),
+        ToolId::Claude => Some("claude auth login"),
+        ToolId::Devin => Some("devin auth login"),
+        _ => None,
+    }
+}
+
 pub fn tool_by_provider(provider: &str) -> Option<&'static ToolSpec> {
     let normalized = normalize_provider_key(provider);
     TOOL_SPECS.iter().find(|tool| {
@@ -309,5 +320,16 @@ mod tests {
     fn registry_normalizes_claude_code_aliases() {
         assert_eq!(canonical_provider_key("Claude Code"), Some("claude"));
         assert_eq!(launchable_provider_key("claude-code"), Some("claude"));
+    }
+
+    #[test]
+    fn a_login_command_is_the_one_the_guidance_names() {
+        for tool in TOOL_SPECS {
+            if let Some(command) = login_command(tool.provider_key) {
+                assert_eq!(tool.auth_guidance, format!("Run `{command}`."));
+            }
+        }
+        assert_eq!(login_command("claude"), Some("claude auth login"));
+        assert_eq!(login_command("shell"), None);
     }
 }

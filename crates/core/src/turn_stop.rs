@@ -58,7 +58,7 @@ const MAX_SHAPES: usize = 4;
 const MAX_SHAPE_DEPTH: usize = 5;
 const MAX_SHAPE_FIELDS: usize = 40;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnStopCause {
     /// A plan window is used up. It opens again by itself.

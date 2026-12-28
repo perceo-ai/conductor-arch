@@ -4,6 +4,8 @@
 //! The tab strip, the closed-chats menu and the new-chat intro all ask the
 //! same two questions, so they are answered once, here.
 
+use archductor_core::turn_stop::TurnStopCause;
+
 use super::generation::Generation;
 
 /// The name a chat goes by, or `None` while it has none of its own.
@@ -27,6 +29,8 @@ pub enum TabMark {
     Working,
     /// The agent asked something and waits for the answer.
     NeedsInput,
+    /// The agent stopped, and only a person makes it go on.
+    Stopped(TurnStopCause),
     /// A turn ended that nobody has looked at yet.
     Finished,
 }
@@ -38,6 +42,8 @@ pub struct TabFacts {
     pub showing: bool,
     pub needs_input: bool,
     pub finished: bool,
+    /// Why the chat stopped, if it did.
+    pub stopped: Option<TurnStopCause>,
     pub generation: Generation,
 }
 
@@ -57,16 +63,21 @@ impl TabFacts {
         if !matches!(self.generation, Generation::Idle) {
             return TabMark::Working;
         }
-        if self.finished && !self.showing {
-            TabMark::Finished
-        } else {
-            TabMark::None
+        if self.showing {
+            return TabMark::None;
+        }
+        match self.stopped {
+            Some(cause) => TabMark::Stopped(cause),
+            None if self.finished => TabMark::Finished,
+            None => TabMark::None,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use archductor_core::turn_stop::TurnStopCause;
+
     use super::{TabFacts, TabMark, own_title};
     use crate::domain::chat::Generation;
 
@@ -86,6 +97,7 @@ mod tests {
         let facts = TabFacts {
             needs_input: true,
             finished: true,
+            stopped: Some(TurnStopCause::SignIn),
             generation: Generation::Generating,
             showing: false,
         };
@@ -98,6 +110,7 @@ mod tests {
             showing: true,
             needs_input: true,
             finished: true,
+            stopped: Some(TurnStopCause::SignIn),
             generation: Generation::Idle,
         };
         assert_eq!(seen.mark(), TabMark::None);
@@ -113,6 +126,21 @@ mod tests {
             .mark(),
             TabMark::Working
         );
+    }
+
+    #[test]
+    fn a_stopped_chat_says_why_until_it_goes_on() {
+        let facts = TabFacts {
+            finished: true,
+            stopped: Some(TurnStopCause::SignIn),
+            ..TabFacts::default()
+        };
+        assert_eq!(facts.mark(), TabMark::Stopped(TurnStopCause::SignIn));
+        let working = TabFacts {
+            generation: Generation::Generating,
+            ..facts
+        };
+        assert_eq!(working.mark(), TabMark::Working);
     }
 
     #[test]

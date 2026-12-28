@@ -5,6 +5,7 @@ mod desk;
 mod editing;
 mod limit;
 mod parity;
+mod signed_out;
 
 use std::path::Path;
 

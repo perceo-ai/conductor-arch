@@ -5,7 +5,7 @@ use rune::Tx;
 
 use super::super::update::layout;
 use super::update::{Msg, ensure_one, update};
-use super::{at_work, background, closed, context, fork, model};
+use super::{at_work, background, closed, context, fork, model, stopped};
 use crate::commands::CommandId;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::state::AppState;
@@ -21,6 +21,7 @@ pub fn on_listed(app: &mut AppState, workspace: WorkspaceId) {
 /// The inventory was read afresh: a workspace a fork made may be in it.
 pub fn on_inventory(app: &mut AppState) {
     fork::land(app);
+    stopped::read(app);
     let open = layout(app).workspaces.clone();
     let tabs = &mut app.screens.workspace.chat_tabs;
     tabs.closed.retain(|workspace, _| open.contains(workspace));
@@ -57,6 +58,7 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
             let asked = &mut app.screens.workspace.chat_tabs.asked;
             asked.remove(&ChatId(interaction.thread_id));
         }
+        ArchcarEvent::ChatStopChanged { .. } => stopped::read(app),
         _ => {}
     }
 }

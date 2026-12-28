@@ -373,6 +373,9 @@ impl Desk {
             | ArchcarRequest::SetSessionFastMode { .. }
             | ArchcarRequest::EnsureChatThreadSession { .. }
             | ArchcarRequest::ResolveProviderInteraction { .. } => Some(ArchcarResponse::Ack),
+            ArchcarRequest::SpawnSession { workspace, kind, .. } => {
+                Some(ArchcarResponse::SessionSpawnQueued { workspace: workspace.clone(), kind: *kind })
+            }
             ArchcarRequest::SaveChatPaste { .. } => Some(ArchcarResponse::ChatPasteSaved {
                 relative_path: ".context/archductor/7/paste-1.txt".to_owned(),
                 label: "paste-1.txt".to_owned(),

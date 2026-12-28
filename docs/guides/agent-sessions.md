@@ -58,6 +58,14 @@ the accepted values are the provider's, not Archductor's.
 `session open` prints or runs the equivalent command for an external terminal
 instead of a managed session — useful when you want the agent's own TUI.
 
+## When an agent stops
+
+A chat that stopped and will not go on by itself has a red mark on its tab. Rest
+on the tab to see why: signed out, a usage limit, out of credits, or cut off.
+When the agent is signed out, its chat offers **Sign in**, which runs the
+agent's own sign-in command in a terminal of the workspace, on the machine the
+agent runs on. `archductor archcar stops` lists the same chats.
+
 ## Queueing versus steering
 
 This is the part worth internalising.
