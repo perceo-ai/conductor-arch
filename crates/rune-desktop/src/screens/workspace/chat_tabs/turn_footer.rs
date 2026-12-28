@@ -5,6 +5,9 @@
 //! the pointer is on the answer or the keyboard is in the line. Its room is
 //! there either way, so nothing moves, and a screen reader always finds it.
 //!
+//! Pointing at the time says when the turn ran and on which model. The menu
+//! says it too, for whoever has no pointer.
+//!
 //! An Archductor is one chat and has no second one, so its menu only copies.
 
 use std::rc::Rc;
@@ -15,13 +18,15 @@ use rune_kit::Kit;
 
 use super::super::chat::Chat;
 use super::fork::{can_fork, fork};
-use crate::domain::ChatId;
+use crate::domain::{ChatId, models};
 use crate::domain::chat::timeline::ends_turn;
+use crate::domain::chat::row::LocalMoment;
 use crate::domain::chat::{Generation, Row};
 use crate::state::AppState;
 use crate::strings::chat_tabs as copy;
+use crate::strings::time;
 use crate::theme::{Theme, space, typography};
-use crate::ui::menu::{Item, Menu};
+use crate::ui::menu::{Entry, Item, Menu};
 use crate::ui::toast::Toast;
 use crate::ui::{self, Ui, icons, label, overlay};
 
@@ -66,7 +71,13 @@ pub fn attach(
     let key = menu_key(chat.thread_id, &this.id);
     let took = this.took_ms.map(|took| {
         let took = format_provider_turn_duration(took);
-        label(&took, typography::CAPTION, theme.text.faint).label(copy::took(&took))
+        let shown = label(&took, typography::CAPTION, theme.text.faint).key(took_key(&key));
+        match details(this) {
+            Some(details) => shown
+                .label(copy::took_with(&took, &details))
+                .help(details),
+            None => shown.label(copy::took(&took)),
+        }
     });
     let line = row()
         .items_center()
@@ -79,6 +90,21 @@ pub fn attach(
         return col().w_full().child(drawn).child(line);
     }
     col().w_full().hover_group().child(drawn).child(line.group_opacity(0.0, 1.0))
+}
+
+/// The key of the time beside the menu `menu_key`.
+#[must_use]
+pub fn took_key(menu_key: &str) -> String {
+    format!("{menu_key}-took")
+}
+
+/// When the turn that `row` ends ran, and on which model.
+fn details(row: &Row) -> Option<String> {
+    let worked = row.worked.as_ref()?;
+    let moment = |moment: LocalMoment| (moment.at, moment.utc_offset);
+    let period = time::period(moment(worked.started), moment(worked.ended), ui::now());
+    let model = worked.model.as_deref().map(models::name);
+    Some(copy::turn_details(&period, model.as_deref()))
 }
 
 /// Draw the open menu of one of `chat`'s turns, if one is open. The rows
@@ -96,7 +122,9 @@ pub fn menus(app: &AppState, ui: &mut Ui, chat: &Chat) {
     };
     let thread = ChatId(chat.thread_id);
     let answer = row.body.clone();
-    let menu = Menu::new(&menu_key(chat.thread_id, &row.id), copy::MESSAGE_ACTIONS).entry(
+    let heading = details(row).map(Entry::Heading);
+    let menu = Menu::new(&menu_key(chat.thread_id, &row.id), copy::MESSAGE_ACTIONS);
+    let menu = menu.entries(heading).entry(
         Item::new("copy", copy::COPY_MESSAGE, |app| {
             overlay::toast(app, Toast::success(copy::MESSAGE_COPIED));
         })

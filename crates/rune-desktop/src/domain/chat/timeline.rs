@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use archductor_core::archcar::protocol::{ArchcarProjectionItem, ArchcarTurnTiming};
 
 use super::generation::SessionFacts;
-use super::row::{Row, RowKind, RowShape, RowStatus, StreamState};
+use super::row::{LocalMoment, Row, RowKind, RowShape, RowStatus, StreamState, Worked};
 
 /// The rows to show, and what was counted on the way.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -75,8 +75,16 @@ impl Timeline {
     ///
     /// The agent can work more than once on one message: it answers, and
     /// again when something it left in the background is done. The answer
-    /// the reader is left with says how long all of it took.
-    pub fn time_turns(&mut self, turns: &[ArchcarTurnTiming]) {
+    /// the reader is left with says how long all of it took, from when the
+    /// first began to when the last ended, and the model if all used one.
+    ///
+    /// `utc_offset` says how far the reader's time is ahead of UTC at a
+    /// moment, both in seconds.
+    pub fn time_turns(
+        &mut self,
+        turns: &[ArchcarTurnTiming],
+        mut utc_offset: impl FnMut(i64) -> Option<i64>,
+    ) {
         let is_user = |row: &Row| row.kind == RowKind::User;
         for turn in turns {
             let reached = |row: &Row| row.timeline_seq.is_some_and(|seq| seq <= turn.ended_seq);
@@ -93,12 +101,41 @@ impl Timeline {
                 .filter(|row| is_answer(row))
                 .last();
             if let Some(answer) = answer {
+                let earlier = answer.took_ms.is_some().then(|| answer.worked.take());
+                answer.worked = worked(turn, &mut utc_offset).and_then(|own| match earlier {
+                    None => Some(own),
+                    // One that is not known leaves the whole unknown.
+                    Some(earlier) => earlier.map(|earlier| Worked {
+                        started: earlier.started,
+                        ended: own.ended,
+                        model: own
+                            .model
+                            .filter(|model| earlier.model.as_ref() == Some(model)),
+                    }),
+                });
                 let took = answer.took_ms.unwrap_or_default();
                 answer.took_ms = Some(took.saturating_add(turn.duration_ms));
                 answer.seal();
             }
         }
     }
+}
+
+fn worked(
+    turn: &ArchcarTurnTiming,
+    utc_offset: &mut impl FnMut(i64) -> Option<i64>,
+) -> Option<Worked> {
+    let ended_ms = turn.ended_at_ms?;
+    let started_ms = ended_ms.checked_sub_unsigned(turn.duration_ms)?;
+    let mut local = |at_ms: i64| {
+        let at = at_ms.div_euclid(1_000);
+        utc_offset(at).map(|utc_offset| LocalMoment { at, utc_offset })
+    };
+    Some(Worked {
+        started: local(started_ms)?,
+        ended: local(ended_ms)?,
+        model: turn.model.clone(),
+    })
 }
 
 /// A whole answer of the agent's own, which a chat can be forked at.

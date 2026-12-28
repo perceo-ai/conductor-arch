@@ -4922,21 +4922,26 @@ fn format_chat_projection(
     full: bool,
     total_top_level: usize,
 ) -> String {
-    // How long each turn took, under its last row. Codex's own turn row says
-    // so already.
+    // How long each turn took, when, and on which model, under its last row.
+    // Codex's own turn row says how long already.
     let mut times = turns
         .iter()
         .map(|turn| {
             let took = archductor_core::provider_projection::format_provider_turn_duration(
                 turn.duration_ms,
             );
-            (turn.ended_seq, took)
-        })
-        .filter(|(_, took)| {
-            !items.iter().any(|item| {
+            let said = items.iter().any(|item| {
                 item.render_class == "status_card" && item.body.ends_with(&format!(" in {took}"))
-            })
+            });
+            let mut parts = Vec::new();
+            if !said {
+                parts.push(format!("took {took}"));
+            }
+            parts.extend(turn_period(turn));
+            parts.extend(turn.model.clone());
+            (turn.ended_seq, parts.join(", "))
         })
+        .filter(|(_, line)| !line.is_empty())
         .peekable();
     let ids = items
         .iter()
@@ -4968,8 +4973,8 @@ fn format_chat_projection(
         .collect::<Vec<_>>();
     while let Some((item, depth)) = stack.pop() {
         if let Some(seq) = item.timeline_seq.filter(|_| depth == 0) {
-            while let Some((_, took)) = times.next_if(|(ended, _)| *ended < seq) {
-                out.push_str(&format!("[turn] took {took}\n"));
+            while let Some((_, line)) = times.next_if(|(ended, _)| *ended < seq) {
+                out.push_str(&format!("[turn] {line}\n"));
             }
         }
         out.push_str(&format_chat_projection_item(item, depth, full));
@@ -4977,10 +4982,19 @@ fn format_chat_projection(
             stack.extend(nested.iter().rev().map(|child| (*child, depth + 1)));
         }
     }
-    for (_, took) in times {
-        out.push_str(&format!("[turn] took {took}\n"));
+    for (_, line) in times {
+        out.push_str(&format!("[turn] {line}\n"));
     }
     out
+}
+
+/// `from 2026-03-04 15:40 to 2026-03-04 15:44`, in this machine's own time.
+fn turn_period(turn: &archductor_core::archcar::protocol::ArchcarTurnTiming) -> Option<String> {
+    use archductor_core::turn_timing::local_time;
+    let ended = turn.ended_at_ms?;
+    let started = ended.checked_sub(i64::try_from(turn.duration_ms).ok()?)?;
+    let (from, to) = (local_time(started)?, local_time(ended)?);
+    Some(format!("from {from} to {to}"))
 }
 
 /// Human-readable size of an image the terminal is only naming.
@@ -8876,6 +8890,8 @@ mod tests {
             archductor_core::archcar::protocol::ArchcarTurnTiming {
                 ended_seq,
                 duration_ms,
+                ended_at_ms: None,
+                model: None,
             }
         });
         assert_eq!(
@@ -8888,6 +8904,29 @@ mod tests {
              [assistant_chat] complete text\n\
              [turn] took 1.5s\n"
         );
+
+        // A service that knows more says so. A codex turn row has the time.
+        let items = [at("a", "assistant_chat", 2), {
+            let mut row = at("t", "status_card", 3);
+            row.body = "Turn completed in 1m 00s".to_owned();
+            row
+        }];
+        let turn = |duration_ms| archductor_core::archcar::protocol::ArchcarTurnTiming {
+            ended_seq: 3,
+            duration_ms,
+            ended_at_ms: Some(1_772_638_800_000),
+            model: Some("gpt-5.6-terra".to_owned()),
+        };
+        let time = |at| archductor_core::turn_timing::local_time(at).unwrap();
+        let (from, to) = (time(1_772_638_740_000), time(1_772_638_800_000));
+        let details = format!("from {from} to {to}, gpt-5.6-terra\n");
+        let out = format_chat_projection(7, &items[..1], &[turn(60_000)], false, 1);
+        assert!(
+            out.ends_with(&format!("[turn] took 1m 00s, {details}")),
+            "{out}"
+        );
+        let out = format_chat_projection(7, &items, &[turn(60_000)], false, 2);
+        assert!(out.ends_with(&format!("[turn] {details}")), "{out}");
     }
 
     #[test]

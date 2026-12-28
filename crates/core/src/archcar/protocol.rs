@@ -2024,13 +2024,22 @@ pub struct ArchcarWaiting {
     pub kind: ProviderInteractionKind,
 }
 
-/// How long one finished turn took.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// How long one finished turn took, and what is known about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchcarTurnTiming {
     /// Where in the timeline the turn ended: its rows have a `timeline_seq`
     /// at or below this.
     pub ended_seq: i64,
     pub duration_ms: u64,
+    /// When it ended, in milliseconds since 1970. A service that predates
+    /// this does not say, and nothing does for a turn that `duration_ms`
+    /// leaves a part of out: the two would not say when it began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at_ms: Option<i64>,
+    /// The model that wrote its last answer, by the agent's own name for it
+    /// and leaving sub-agents aside. Absent when the agent did not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// Render-ready projected timeline item (flat projection of
