@@ -6,6 +6,7 @@ use archductor_core::archcar::protocol::{
     ArchcarInputDelivery, ArchcarInputKind, ArchcarRequest, ArchcarResponse,
 };
 
+use super::edit;
 use super::model::{self, Target};
 use super::state::Problem;
 use crate::daemon::DaemonError;
@@ -33,9 +34,14 @@ enum Route {
 }
 
 /// Send what is in the input of chat `thread_id`. Nothing happens when it
-/// is blank. The input empties at once; if the daemon refuses the message
+/// is blank. A queued message being edited is saved instead, whichever way it
+/// was asked for. The input empties at once; if the daemon refuses the message
 /// it comes back, with the reason in the banner.
 pub fn send(app: &mut AppState, thread_id: i64, delivery: Delivery) {
+    if app.screens.workspace.composer.editing(thread_id).is_some() {
+        edit::save(app, thread_id);
+        return;
+    }
     let Some(target) = model::target(app, thread_id) else {
         return;
     };

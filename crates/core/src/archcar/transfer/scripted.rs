@@ -251,6 +251,7 @@ impl ScriptedDaemon {
                             session_kind,
                             created_at: "1".into(),
                             updated_at: "1".into(),
+                            editing_until: None,
                         },
                     },
                 )

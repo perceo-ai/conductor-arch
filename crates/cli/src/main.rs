@@ -1265,6 +1265,12 @@ enum ArchcarQueueCommand {
     List {
         thread_id: i64,
     },
+    /// Replace the text of a queued message; its place in the queue stays.
+    Edit {
+        queue_id: i64,
+        #[arg(required = true)]
+        input: Vec<String>,
+    },
     Remove {
         queue_id: i64,
     },
@@ -2116,7 +2122,20 @@ fn run_cli() -> Result<()> {
                             ArchcarResponse::Error { message } => anyhow::bail!(message),
                             ArchcarResponse::QueuedChatInputs { inputs, .. } => {
                                 print!("{}", render_queued_archcar_inputs(&inputs));
+                                if !inputs.is_empty() && chat_waits_for_limit(&client, thread_id) {
+                                    println!("waiting for the usage limit");
+                                }
                             }
+                            response => print_archcar_response(response),
+                        }
+                    }
+                    ArchcarQueueCommand::Edit { queue_id, input } => {
+                        match client.send(ArchcarRequest::SaveQueuedChatInput {
+                            queue_id,
+                            input: input.join(" "),
+                            visible_input: None,
+                        })? {
+                            ArchcarResponse::Error { message } => anyhow::bail!(message),
                             response => print_archcar_response(response),
                         }
                     }
@@ -6479,12 +6498,18 @@ fn render_queued_archcar_inputs(inputs: &[QueuedArchcarInput]) -> String {
             .unwrap_or(&input.input)
             .replace('\n', " ");
         output.push_str(&format!(
-            "{} thread={} kind={:?} session_kind={:?} chars={} {}\n",
+            "{} thread={} kind={:?} session_kind={:?} chars={}{} {}\n",
             input.id,
             input.thread_id,
             input.kind,
             input.session_kind,
             input.input.chars().count(),
+            // It and what is behind it wait until the edit ends.
+            if input.editing_until.is_some() {
+                " being-edited"
+            } else {
+                ""
+            },
             preview
         ));
     }
@@ -10120,6 +10145,27 @@ text = "#f0f0f0"
             panic!("expected archcar queue remove");
         };
         assert_eq!(queue_id, 99);
+
+        let edit = try_parse([
+            "archductor",
+            "archcar",
+            "queue",
+            "edit",
+            "99",
+            "fix",
+            "both",
+        ]);
+        let Command::Archcar {
+            command:
+                ArchcarCommand::Queue {
+                    command: ArchcarQueueCommand::Edit { queue_id, input },
+                },
+        } = edit.unwrap().command
+        else {
+            panic!("expected archcar queue edit");
+        };
+        assert_eq!((queue_id, input.join(" ").as_str()), (99, "fix both"));
+        assert!(try_parse(["archductor", "archcar", "queue", "edit", "99"]).is_err());
     }
 
     #[test]

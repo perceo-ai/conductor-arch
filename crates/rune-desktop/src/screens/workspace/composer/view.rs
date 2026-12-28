@@ -4,7 +4,7 @@
 use rune::{El, col};
 
 use super::model::{self, Target};
-use super::{banner, cut_off, input, keys, menu, queue, toolbar, usage_limit};
+use super::{banner, cut_off, edit, input, keys, menu, queue, toolbar, usage_limit};
 use crate::state::AppState;
 use crate::strings::composer as copy;
 use crate::theme::{radius, size, space};
@@ -62,6 +62,7 @@ fn frame(app: &AppState, ui: &mut Ui, target: &Target, open_menu: Option<&model:
         .radius(radius::LG)
         .padding(space::MD)
         .gap(space::SM)
+        .children(edit::view(app, ui, target.thread_id))
         .child(input::view(app, ui, target, open_menu))
         .child(toolbar::view(app, ui, target))
 }

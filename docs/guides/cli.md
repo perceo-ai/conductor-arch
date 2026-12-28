@@ -271,6 +271,7 @@ archductor archcar reopen-chat <thread-id>              # bring one back with it
 archductor archcar fork-chat <thread-id> --through-message-id <id>
 
 archductor archcar queue list <thread-id>
+archductor archcar queue edit <queue-id> <text>
 archductor archcar queue remove <queue-id>
 archductor archcar interactions list --all
 archductor archcar interactions allow <id> --always

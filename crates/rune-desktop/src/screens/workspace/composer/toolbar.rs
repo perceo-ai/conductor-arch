@@ -183,10 +183,12 @@ fn stop(ui: &Ui, thread_id: i64) -> El {
 /// so typing is what turns Stop back into Send.
 fn send(app: &AppState, ui: &Ui, thread_id: i64) -> El {
     let ready = model::can_send(app, thread_id);
+    let editing = app.screens.workspace.composer.editing(thread_id).is_some();
+    let label = if editing { copy::SAVE_EDIT } else { copy::SEND };
     let send = IconButton::new(&icons::ARROW_UP)
         .variant(IconButtonVariant::Contrast)
-        .label(copy::SEND)
-        .help(copy::SEND)
+        .label(label)
+        .help(label)
         .disabled(!ready)
         .on_press(move |app: &mut AppState| {
             let delivery = Delivery::Queue;

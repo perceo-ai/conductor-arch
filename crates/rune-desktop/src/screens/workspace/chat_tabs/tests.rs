@@ -260,6 +260,7 @@ pub fn set_working(harness: &Harness, id: i64, queued: i64) {
                             session_kind: SessionKind::new("claude"),
                             created_at: WHEN.to_owned(),
                             updated_at: WHEN.to_owned(),
+                            editing_until: None,
                         })
                         .collect(),
                     live_session: Some(ArchcarChatLiveSession {

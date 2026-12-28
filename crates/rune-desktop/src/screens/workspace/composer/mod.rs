@@ -4,6 +4,7 @@
 //!   per chat and machine, kept while the app runs.
 //! - `mention`: what `@` and `/` offer.
 //! - `send`: the one path a message takes out.
+//! - `edit`: a queued message, back in the input.
 //! - `controls`: model, effort, fast, plan and ask.
 //! - `paste`: long text, images and files become chips.
 //! - `sources`: what is read from the daemon.
@@ -20,6 +21,7 @@ mod controls;
 mod cut_off;
 mod document;
 mod draft;
+mod edit;
 pub mod handoff;
 mod input;
 pub mod keys;

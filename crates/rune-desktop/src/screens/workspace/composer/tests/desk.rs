@@ -55,6 +55,7 @@ fn queued(id: i64, text: &str) -> QueuedArchcarInput {
         session_kind: SessionKind::CLAUDE,
         created_at: WHEN.to_owned(),
         updated_at: WHEN.to_owned(),
+        editing_until: None,
     }
 }
 
@@ -160,6 +161,19 @@ impl Desk {
         }
     }
 
+    /// Queue a message that says one thing to the agent and another to people.
+    pub fn queue_as(&self, input: &str, visible: &str) {
+        self.queue(&[input]);
+        let mut inner = self.lock();
+        let queued = inner.queue.last_mut().expect("just queued");
+        queued.visible_input = Some(visible.to_owned());
+    }
+
+    /// The first message leaves the queue.
+    pub fn send_first(&self) {
+        self.lock().queue.remove(0);
+    }
+
     pub fn queued(&self) -> Vec<String> {
         self.lock().queue.iter().map(|queued| queued.input.clone()).collect()
     }
@@ -251,6 +265,7 @@ impl Desk {
                 | ArchcarRequest::SaveChatPaste { .. }
                 | ArchcarRequest::ContinueChat { .. }
                 | ArchcarRequest::ResumeInterruptedChats
+                | ArchcarRequest::SaveQueuedChatInput { .. }
         );
         if changes && inner.refuse {
             return Some(Self::refused());
@@ -333,6 +348,18 @@ impl Desk {
                     thread_id: THREAD,
                     inputs: inner.queue.clone(),
                 })
+            }
+            ArchcarRequest::EditQueuedChatInput { queue_id, editing } => {
+                let queued = inner.queue.iter_mut().find(|queued| queued.id == *queue_id)?;
+                queued.editing_until = editing.then_some(1);
+                Some(ArchcarResponse::QueuedChatInput { input: queued.clone() })
+            }
+            ArchcarRequest::SaveQueuedChatInput { queue_id, input, visible_input } => {
+                let queued = inner.queue.iter_mut().find(|queued| queued.id == *queue_id)?;
+                queued.editing_until = None;
+                queued.input.clone_from(input);
+                queued.visible_input.clone_from(visible_input);
+                Some(ArchcarResponse::QueuedChatInput { input: queued.clone() })
             }
             ArchcarRequest::RemoveQueuedChatInput { queue_id } => {
                 let at = inner.queue.iter().position(|queued| queued.id == *queue_id)?;

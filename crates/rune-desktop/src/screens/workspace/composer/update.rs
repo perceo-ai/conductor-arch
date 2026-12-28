@@ -12,7 +12,7 @@ use super::model;
 use super::send::{self, Delivery};
 use super::sources;
 use super::state::Problem;
-use super::{cut_off, usage_limit};
+use super::{cut_off, edit, usage_limit};
 use crate::commands::CommandId;
 use crate::daemon::DaemonError;
 use crate::domain::chat::Effort;
@@ -31,6 +31,8 @@ pub enum QueueAction {
     MoveDown,
     /// Send it into the running turn instead of waiting.
     SendNow,
+    /// Put it in the input to change it. It is not sent meanwhile.
+    Edit,
     Remove,
 }
 
@@ -61,6 +63,8 @@ pub enum Msg {
         queue_id: i64,
         action: QueueAction,
     },
+    /// Leave the queued message being edited as it was.
+    CancelEdit { thread_id: i64 },
     /// Continue after the usage limit that stopped the chat, or take that
     /// back.
     Continue { thread_id: i64, stop_id: i64, cancel: bool },
@@ -76,6 +80,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::Edited { thread_id } => edited(app, thread_id),
         Msg::Send { thread_id, delivery } => send::send(app, thread_id, delivery),
         Msg::Stop { thread_id } => stop(app, thread_id),
+        Msg::CancelEdit { thread_id } => edit::cancel(app, thread_id),
         Msg::MenuStep { thread_id, step } => {
             let Some(menu) = menu(app, thread_id) else {
                 return;
@@ -196,6 +201,10 @@ fn queue(app: &mut AppState, thread_id: i64, queue_id: i64, action: QueueAction)
             send_queued_now(app, thread_id, queue_id);
             return;
         }
+        QueueAction::Edit => {
+            edit::begin(app, thread_id, queue_id);
+            return;
+        }
     };
     app.daemon.request(request, move |app, response| refresh(app, response.err()));
 }
@@ -258,6 +267,9 @@ fn restart(app: &mut AppState, thread_id: i64) {
 /// screen reads what its composer shows.
 pub fn showing(app: &mut AppState) {
     let on_screen = chats::drawn(app);
+    for thread_id in &on_screen {
+        edit::settle(app, *thread_id);
+    }
     if app.screens.workspace.composer.on_screen == on_screen {
         return;
     }

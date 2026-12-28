@@ -194,6 +194,7 @@ pub fn answer(request: &ArchcarRequest, screen: &str) -> Option<ArchcarResponse>
                 session_kind: *session_kind,
                 created_at: String::new(),
                 updated_at: String::new(),
+                editing_until: None,
             },
         },
         _ => return None,

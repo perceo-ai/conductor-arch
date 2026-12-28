@@ -54,6 +54,7 @@ pub const MOVE_UP: &str = "up";
 pub const MOVE_DOWN: &str = "down";
 pub const SEND_NOW: &str = "now";
 pub const REMOVE: &str = "remove";
+pub const EDIT: &str = "edit";
 
 /// A control in the toolbar. `control` is a word from this module.
 #[must_use]
@@ -80,3 +81,5 @@ pub const RESUME_ALL: &str = "resume-all";
 pub const RESTART: &str = "restart";
 pub const DISMISS: &str = "dismiss";
 pub const QUEUE: &str = "queue";
+pub const EDITING: &str = "editing";
+pub const CANCEL_EDIT: &str = "cancel-edit";

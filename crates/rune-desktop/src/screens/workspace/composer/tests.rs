@@ -2,6 +2,7 @@
 
 mod cut_off;
 mod desk;
+mod editing;
 mod limit;
 mod parity;
 
@@ -395,7 +396,7 @@ fn a_draft_stays_with_its_chat_and_its_machine() {
     harness.daemon.set_identity(DaemonId::Local);
     harness.dispatch(ShellMsg::SwitchMachine(DaemonId::Local));
     assert_eq!(composer(&harness), "Half a thought");
-    let other = (DaemonId::Local, OTHER_THREAD);
+    let other = (DaemonId::Local, OTHER_THREAD, None);
     assert!(harness.state().screens.workspace.composer.draft(&other).is_blank());
 }
 

@@ -257,6 +257,8 @@ mod tests {
             "queue_chat_input",
             "continue_chat",
             "resume_interrupted_chats",
+            "edit_queued_chat_input",
+            "save_queued_chat_input",
             "get_always_continue",
             "set_always_continue",
             "seed_chat_thread",

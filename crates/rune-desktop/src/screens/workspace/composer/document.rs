@@ -3,6 +3,8 @@
 //! The agent reads one form (`@path` for a file) and people read the other
 //! (`{name}`), which is also what the timeline turns back into a chip.
 
+use archductor_core::workspace::split_context_request;
+
 /// Something in a draft that is not text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Chip {
@@ -74,6 +76,19 @@ impl Document {
         self.written(Chip::for_reader)
     }
 
+    /// Read a message back from the two forms it was sent in. None when the
+    /// agent's says something else than the reader's.
+    #[must_use]
+    pub fn sent(agent: &str, reader: Option<&str>) -> Option<Self> {
+        let (agent, _) = split_context_request(agent);
+        let mut document = Self::default();
+        if align(agent, reader.unwrap_or(agent), &mut document.0) {
+            Some(document)
+        } else {
+            None
+        }
+    }
+
     /// Nothing worth sending: no chip, and no text but white space.
     #[must_use]
     pub fn is_blank(&self) -> bool {
@@ -82,6 +97,48 @@ impl Document {
             Node::Chip(_) => false,
         })
     }
+}
+
+/// Read `reader` along `agent`, each `{name}` against the `@path` it stands
+/// for. A name can occur in its own path, so every place it could end is
+/// tried.
+fn align(agent: &str, reader: &str, nodes: &mut Vec<Node>) -> bool {
+    let same = agent
+        .char_indices()
+        .zip(reader.chars())
+        .find(|((_, a), b)| a != b)
+        .map_or(agent.len().min(reader.len()), |((at, _), _)| at);
+    let kept = nodes.len();
+    if same > 0 {
+        nodes.push(Node::Text(agent[..same].to_owned()));
+    }
+    let (agent, reader) = (&agent[same..], &reader[same..]);
+    if agent.is_empty() && reader.is_empty() {
+        return true;
+    }
+    let chip = agent.strip_prefix('@').zip(reader.strip_prefix('{'));
+    if let Some((agent, (name, reader))) =
+        chip.and_then(|(agent, reader)| Some((agent, reader.split_once('}')?)))
+    {
+        for (at, _) in agent.match_indices(name).filter(|_| !name.is_empty()) {
+            let end = at + name.len();
+            let path = &agent[..end];
+            if path.contains('\n') {
+                break;
+            }
+            if file_name(path) != name {
+                continue;
+            }
+            let before = nodes.len();
+            nodes.push(Node::Chip(Chip::File { path: path.to_owned() }));
+            if align(&agent[end..], reader, nodes) {
+                return true;
+            }
+            nodes.truncate(before);
+        }
+    }
+    nodes.truncate(kept);
+    false
 }
 
 /// The last part of a path, whichever way its separators lean.
@@ -114,6 +171,25 @@ mod tests {
             "Look at @crates/core/src/retry.rs then /review"
         );
         assert_eq!(document().for_reader(), "Look at {retry.rs} then /review");
+    }
+
+    #[test]
+    fn a_sent_message_reads_back_with_its_files() {
+        let file = |path: &str| Node::Chip(Chip::File { path: path.to_owned() });
+        let text = |text: &str| Node::Text(text.to_owned());
+        for nodes in [
+            vec![text("plain, with {braces} and @names")],
+            vec![text("see "), file("a b/retry.rs"), text(" and "), file("retry.rs/retry.rs")],
+            vec![file("x.rs"), text("\nthen "), file("dir\\x.rs"), text(" {x.rs}")],
+        ] {
+            let document = Document(nodes);
+            let read = Document::sent(&document.for_agent(), Some(&document.for_reader()));
+            assert_eq!(read, Some(document));
+        }
+        let plain = Document(vec![text("typed @a/b.rs")]);
+        assert_eq!(Document::sent("typed @a/b.rs", None), Some(plain));
+        assert_eq!(Document::sent("A long hidden prompt", Some("Create a pull request")), None);
+        assert_eq!(Document::sent("Fix it, and more", Some("Fix it")), None);
     }
 
     #[test]

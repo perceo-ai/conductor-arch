@@ -1774,6 +1774,9 @@ fn spawn_background_task_supervisor(state: &Arc<Mutex<ServerState>>, shutdown: A
                     warn!(error = %format!("{err:#}"), "could not release queues after a usage limit");
                 }
             }
+            if let Err(err) = end_overdue_queued_edits(&state, now) {
+                warn!(error = %format!("{err:#}"), "could not end overdue edits of queued messages");
+            }
             match tick_background_tasks(&state) {
                 Ok(tasks) if !tasks.is_empty() => {
                     for task in tasks {
@@ -2793,6 +2796,22 @@ fn dispatch_request_with_auth(
                 },
             }
         }
+        ArchcarRequest::EditQueuedChatInput { queue_id, editing } => {
+            change_queued_input(state, |store| {
+                if editing {
+                    store.begin_queued_edit(queue_id, crate::turn_stop::epoch_now())
+                } else {
+                    store.cancel_queued_edit(queue_id)
+                }
+            })
+        }
+        ArchcarRequest::SaveQueuedChatInput {
+            queue_id,
+            input,
+            visible_input,
+        } => change_queued_input(state, |store| {
+            store.save_queued_edit(queue_id, &input, visible_input.as_deref())
+        }),
         ArchcarRequest::MoveQueuedChatInput { queue_id, up } => {
             let db_path = state.lock().unwrap().db_path.clone();
             let result = WorkspaceStore::open_app(&db_path).and_then(|store| {
@@ -6947,6 +6966,10 @@ fn drain_queued_input_once(state: &Arc<Mutex<ServerState>>, thread_id: i64) -> R
     else {
         return Ok(());
     };
+    // A person is editing it. It goes out once they are done.
+    if queued.editing_until.is_some() {
+        return Ok(());
+    }
     if queued.input_kind == crate::archcar::protocol::ArchcarInputKind::RawTerminal {
         warn!(
             thread_id,
@@ -7851,6 +7874,47 @@ fn pull_request_changed_event(
     })
 }
 
+/// Change one queued message, tell the clients, and send what may go now.
+fn change_queued_input(
+    state: &Arc<Mutex<ServerState>>,
+    change: impl FnOnce(&WorkspaceStore) -> Result<crate::workspace::QueuedChatInputRecord>,
+) -> ArchcarResponse {
+    let db_path = state.lock().unwrap().db_path.clone();
+    match WorkspaceStore::open_app(&db_path).and_then(|store| change(&store)) {
+        Ok(queued) => {
+            let thread_id = queued.thread_id;
+            broadcast(
+                &mut state.lock().unwrap(),
+                ArchcarEvent::ChatQueueUpdated { thread_id },
+            );
+            drain_queued_input_for_thread(state, thread_id);
+            ArchcarResponse::QueuedChatInput {
+                input: queued_archcar_input_from_record(queued),
+            }
+        }
+        Err(err) => ArchcarResponse::Error {
+            message: err.to_string(),
+        },
+    }
+}
+
+/// Send the messages whose edit nobody finished, as they were.
+fn end_overdue_queued_edits(state: &Arc<Mutex<ServerState>>, now: i64) -> Result<()> {
+    let db_path = state.lock().unwrap().db_path.clone();
+    for thread_id in WorkspaceStore::open_app(&db_path)?.end_overdue_queued_edits(now)? {
+        info!(
+            thread_id,
+            "an edit of a queued message was not finished in time"
+        );
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::ChatQueueUpdated { thread_id },
+        );
+        drain_queued_input_for_thread(state, thread_id);
+    }
+    Ok(())
+}
+
 fn queued_archcar_input_from_record(
     input: crate::workspace::QueuedChatInputRecord,
 ) -> QueuedArchcarInput {
@@ -7863,6 +7927,7 @@ fn queued_archcar_input_from_record(
         session_kind: input.session_kind,
         created_at: input.created_at,
         updated_at: input.updated_at,
+        editing_until: input.editing_until,
     }
 }
 
@@ -14677,6 +14742,68 @@ exit 1
                 "status": "rejected", "rateLimitType": "five_hour", "resetsAt": resets_at,
             },
         }))
+    }
+
+    #[test]
+    fn a_message_being_edited_waits_and_goes_out_as_saved() {
+        for ending in ["saved", "cancelled", "forgotten"] {
+            let temp = tempfile::tempdir().unwrap();
+            let BusySession {
+                state,
+                snapshot,
+                command_rx,
+                store,
+                thread_id,
+            } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+            let queue_id = store.list_queued_chat_inputs(thread_id).unwrap()[0].id;
+            let until = store
+                .begin_queued_edit(queue_id, crate::turn_stop::epoch_now())
+                .unwrap()
+                .editing_until
+                .unwrap();
+
+            let completed = loop_turn_completed(&snapshot, FinishedTurn::Latest);
+            handle_session_event(&state, completed);
+            drain_every_queued_chat_thread(&state);
+            end_overdue_queued_edits(&state, until - 1).unwrap();
+            assert!(command_rx.try_recv().is_err(), "{ending}");
+            assert!(store
+                .claim_next_queued_chat_input(thread_id)
+                .unwrap()
+                .is_none());
+
+            match ending {
+                "saved" => {
+                    change_queued_input(&state, |store| {
+                        store.save_queued_edit(queue_id, "follow up, please", None)
+                    });
+                }
+                "cancelled" => {
+                    change_queued_input(&state, |store| store.cancel_queued_edit(queue_id));
+                }
+                _ => end_overdue_queued_edits(&state, until).unwrap(),
+            }
+            let expected = if ending == "saved" {
+                "follow up, please"
+            } else {
+                "follow up"
+            };
+            assert!(
+                matches!(
+                    command_rx.try_recv(),
+                    Ok(SessionCommand::SendQueuedInput { claim, .. }) if claim.input == expected
+                ),
+                "{ending}"
+            );
+            // It is gone, and says so.
+            let late = change_queued_input(&state, |store| {
+                store.save_queued_edit(queue_id, "too late", None)
+            });
+            assert!(
+                matches!(&late, ArchcarResponse::Error { message } if message.contains("already sent")),
+                "{late:?}"
+            );
+        }
     }
 
     /// Failure this guards: the refused turn completes like any other, so

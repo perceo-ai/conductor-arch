@@ -227,6 +227,21 @@ pub enum ArchcarRequest {
     RemoveQueuedChatInput {
         queue_id: i64,
     },
+    /// A person starts editing a queued message, or (`editing: false`) leaves
+    /// it as it was. Meanwhile it and everything behind it stay queued, for
+    /// half an hour at most.
+    EditQueuedChatInput {
+        queue_id: i64,
+        editing: bool,
+    },
+    /// Replace the text of a queued message, which ends its edit. Its place in
+    /// the queue stays.
+    SaveQueuedChatInput {
+        queue_id: i64,
+        input: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visible_input: Option<String>,
+    },
     /// Put a chat into (or out of) plan mode. Both providers switch mid-session,
     /// so this takes effect on the live session as well as future ones.
     SetChatPlanMode {
@@ -1901,6 +1916,10 @@ pub struct QueuedArchcarInput {
     pub session_kind: SessionKind,
     pub created_at: String,
     pub updated_at: String,
+    /// Set while a person edits the message, which keeps it and everything
+    /// behind it in the queue: when that ends by itself, in epoch seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editing_until: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -2311,6 +2330,15 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::RemoveQueuedChatInput { queue_id } => {
             format!("remove_queued_chat_input queue_id={queue_id}")
         }
+        ArchcarRequest::EditQueuedChatInput { queue_id, editing } => {
+            format!("edit_queued_chat_input queue_id={queue_id} editing={editing}")
+        }
+        ArchcarRequest::SaveQueuedChatInput {
+            queue_id, input, ..
+        } => format!(
+            "save_queued_chat_input queue_id={queue_id} chars={}",
+            input.chars().count()
+        ),
         ArchcarRequest::SetChatPlanMode {
             thread_id,
             plan_mode,
@@ -4142,6 +4170,7 @@ mod tests {
                 session_kind: SessionKind::CODEX,
                 created_at: "2026-07-23T12:00:00Z".to_owned(),
                 updated_at: "2026-07-23T12:00:01Z".to_owned(),
+                editing_until: None,
             };
             let json = serde_json::to_string(&queued).unwrap();
             assert_eq!(

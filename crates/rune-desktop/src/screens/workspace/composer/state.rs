@@ -14,8 +14,8 @@ use crate::domain::fuzzy::Memo;
 use crate::state::Resource;
 
 /// Whose draft: chat ids repeat across machines, so the machine is part of
-/// the name.
-pub type DraftKey = (DaemonId, i64);
+/// the name. The last part is the queued message being edited, if one is.
+pub type DraftKey = (DaemonId, i64, Option<i64>);
 
 /// Every unsent message: the drafts by chat, and the messages on their way
 /// to the daemon, which come back as drafts if it refuses them. Kept in
@@ -43,6 +43,19 @@ pub enum Problem {
     Send(String),
     /// Plan mode, ask mode or a restart was refused, with why.
     Change(String),
+    /// A queued message could not be saved, with why. It is still in the input.
+    Edit(String),
+    /// The message being edited left the queue. What was written is in the
+    /// input.
+    Late,
+}
+
+/// The queued message that is in a chat's input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Editing {
+    pub queue_id: i64,
+    /// It is on its way to the daemon.
+    pub saving: bool,
 }
 
 /// How the chat should run, as chosen here while it had no agent session
@@ -66,6 +79,7 @@ impl Choices {
 pub struct ChatState {
     pub owed: Choices,
     pub problem: Option<Problem>,
+    pub editing: Option<Editing>,
     /// The highlighted row of the mention menu.
     pub menu_cursor: usize,
     /// The person closed the menu for the mention being typed.
@@ -142,6 +156,12 @@ impl State {
     #[must_use]
     pub fn chat(&self, thread_id: i64) -> Option<&ChatState> {
         self.chats.get(&thread_id)
+    }
+
+    /// The queued message in the input of chat `thread_id`.
+    #[must_use]
+    pub fn editing(&self, thread_id: i64) -> Option<&Editing> {
+        self.chat(thread_id)?.editing.as_ref()
     }
 
     pub fn chat_mut(&mut self, thread_id: i64) -> &mut ChatState {

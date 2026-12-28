@@ -77,6 +77,7 @@ fn queued_input(n: i64) -> QueuedArchcarInput {
         session_kind: SessionKind::new("claude"),
         created_at: "1766400000".to_owned(),
         updated_at: "1766400000".to_owned(),
+        editing_until: None,
     }
 }
 
@@ -517,5 +518,6 @@ fn queued_input_for(thread_id: i64, n: i64) -> QueuedArchcarInput {
         session_kind: SessionKind::new("claude"),
         created_at: "1766400000".to_owned(),
         updated_at: "1766400000".to_owned(),
+        editing_until: None,
     }
 }

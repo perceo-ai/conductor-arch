@@ -74,8 +74,15 @@ typed into a terminal. Consequences:
 ```bash
 archductor session send fix-auth --kind codex "Also add a regression test"
 archductor archcar queue list <thread-id>
+archductor archcar queue edit <queue-id> "Also add two regression tests"
 archductor archcar queue remove <queue-id>
 ```
+
+You can change a message while it waits. In the app, press the pencil on it:
+its text opens in the message box, and your own draft comes back once you save
+or cancel. Until then that message and the ones behind it are not sent, for
+half an hour at most. After that they go out as they were. The line above the
+queue says what it waits for: the running turn, a usage limit, or your edit.
 
 `session send` to an agent that is mid-turn does not wait for it: the message
 goes into that queue and the command says so (`queued claude message #7 ...
