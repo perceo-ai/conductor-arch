@@ -7,7 +7,7 @@ use super::limits::INPUT_ROWS;
 use super::model::{self, Menu, Target};
 use super::send::Delivery;
 use super::update::{Msg, update};
-use super::{keys, paste, seams};
+use super::{keys, paste, recall, seams};
 use crate::state::AppState;
 use crate::strings::composer as copy;
 use crate::theme::{size, typography};
@@ -41,7 +41,7 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target, open_menu: Option<&Menu>) 
             update(app, Msg::Edited { thread_id });
         })
         .on_key_preview(move |app: &mut AppState, event: &KeyEvent, _: &mut Tx| {
-            menu_key(app, thread_id, event)
+            menu_key(app, thread_id, event) || recall::key(app, thread_id, event)
         })
         // Return while an input method is composing never gets here: Rune
         // keeps it for the input method.

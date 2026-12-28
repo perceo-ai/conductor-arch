@@ -1,7 +1,8 @@
 //! The banner under the timeline: a permission or a batch of questions.
 
 use archductor_core::archcar::harness_contract::ProviderInteractionResolution;
-use rune::{El, Key, KeyEvent, Mods, Tx, col, row};
+use archductor_core::provider_interactions::ProviderInteractionRecord;
+use rune::{El, Key, KeyEvent, Mods, Tx, col, el, row};
 
 use super::super::keys;
 use super::super::state::Chat;
@@ -13,7 +14,7 @@ use crate::screens::workspace::composer::handoff;
 use crate::state::AppState;
 use crate::strings::prompts as copy;
 use crate::theme::{radius, size, space, typography};
-use crate::ui::{self, StatusTone, Ui};
+use crate::ui::{self, StatusTone, Ui, icons};
 
 /// The banner for the ask at the head of the chat's queue, or `None` when
 /// nothing but a plan is waiting.
@@ -24,12 +25,24 @@ pub fn view(ui: &Ui, chat: &Chat) -> Option<El> {
     let thread_id = chat.thread_id;
     let kind = AskKind::of(record);
 
+    let folded = chat.prompt.is_folded(&record.id);
     let head = row()
         .w_full()
         .items_center()
         .gap(space::MD)
         .child(ui::status_pill(ui, StatusTone::Warning, copy::WAITING))
-        .child(ui::label(copy::kind(kind), typography::OVERLINE, theme.text.label));
+        .child(ui::label(copy::kind(kind), typography::OVERLINE, theme.text.label))
+        // Folded, the one line still says what is asked.
+        .child(if folded {
+            ui::label(asked(record), typography::SMALL, theme.text.body)
+                .truncate()
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+        } else {
+            el().grow(1.0)
+        })
+        .child(fold_button(ui, thread_id, folded));
     let mut card = col()
         .key(keys::prompt(thread_id))
         // An alert that is answered where it stands: it takes the keyboard,
@@ -44,10 +57,16 @@ pub fn view(ui: &Ui, chat: &Chat) -> Option<El> {
         .radius(radius::LG)
         .fill(theme.surface.raised.into())
         .border(size::BORDER, theme.accent.edge.into())
+        .on_key_preview(move |app: &mut AppState, event: &KeyEvent, tx: &mut Tx| {
+            on_escape(app, thread_id, event, tx)
+        })
         .on_key(move |app: &mut AppState, event: &KeyEvent, tx: &mut Tx| {
             on_key(app, thread_id, event, tx)
         })
         .child(head);
+    if folded {
+        return Some(placed(thread_id, card));
+    }
     if !record.title.is_empty() {
         card = card.child(
             ui::label(&record.title, typography::BODY_STRONG, theme.text.heading)
@@ -82,23 +101,81 @@ pub fn view(ui: &Ui, chat: &Chat) -> Option<El> {
                 .key(format!("chat-prompt-{thread_id}-queued")),
         );
     }
-    Some(
-        col()
-            .w_full()
-            .items_center()
-            .px(space::PAGE)
-            .pb(space::LG)
-            // Answered, it leaves, and the keyboard goes back to writing.
-            .child(handoff::to_message_field(thread_id, card)),
-    )
+    Some(placed(thread_id, card))
+}
+
+/// The card in its place: centred under the timeline. Answered, it leaves,
+/// and the keyboard goes back to writing.
+fn placed(thread_id: i64, card: El) -> El {
+    col()
+        .w_full()
+        .items_center()
+        .px(space::PAGE)
+        .pb(space::LG)
+        .child(handoff::to_message_field(thread_id, card))
+}
+
+/// What is asked, in one line.
+fn asked(record: &ProviderInteractionRecord) -> &str {
+    if record.title.is_empty() {
+        record.questions.first().map_or("", |question| &question.question)
+    } else {
+        &record.title
+    }
+}
+
+/// Folds the banner, so the chat behind it can be read, and opens it again.
+fn fold_button(ui: &Ui, thread_id: i64, folded: bool) -> El {
+    let (glyph, label) = if folded {
+        (&icons::CHEVRON_UP, copy::UNFOLD)
+    } else {
+        (&icons::CHEVRON_DOWN, copy::FOLD)
+    };
+    ui::icon_button(glyph, label)
+        .on_press(move |app: &mut AppState| update(app, Msg::Fold { thread_id }))
+        .build(&ui.kit)
+        .expanded(!folded)
+        .key(keys::prompt_fold(thread_id))
+}
+
+fn is_folded(app: &AppState, thread_id: i64) -> bool {
+    let Some(chat) = app.screens.workspace.chat.chat(thread_id) else {
+        return false;
+    };
+    ask::banner(&chat.interactions).is_some_and(|record| chat.prompt.is_folded(&record.id))
+}
+
+/// Escape folds the banner from anywhere in it, and opens it again. It is
+/// seen before the reader's own answer sees it: a text field that has the
+/// keyboard keeps its keys from [`on_key`]. An input method that is composing
+/// is asked before either.
+fn on_escape(app: &mut AppState, thread_id: i64, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.key != Key::Escape || event.mods != Mods::default() {
+        return false;
+    }
+    if !tx.key_repeat() {
+        update(app, Msg::Fold { thread_id });
+        tx.focus(keys::prompt(thread_id), true);
+    }
+    true
 }
 
 /// The banner's own keys. They work as soon as it has focus, which it
 /// takes when it appears: numbers answer a permission or pick an option,
-/// the arrows page between questions, Return goes on.
+/// the arrows page between questions, and Return goes on.
 fn on_key(app: &mut AppState, thread_id: i64, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.mods != Mods::default() {
         return false;
+    }
+    // Folded, only what opens it works: nothing answers an ask that cannot
+    // be read.
+    if is_folded(app, thread_id) {
+        if event.key != Key::Enter {
+            return false;
+        }
+        update(app, Msg::Fold { thread_id });
+        tx.focus(keys::prompt(thread_id), true);
+        return true;
     }
     // In the reader's own answer the same keys are text.
     let typing = keys::prompt_other(thread_id);
@@ -118,8 +195,12 @@ fn on_key(app: &mut AppState, thread_id: i64, event: &KeyEvent, tx: &mut Tx) -> 
         Key::Text(text) => text.parse::<usize>().ok().filter(|digit| *digit > 0),
         _ => None,
     };
-    let previous = keys::prompt_previous(thread_id);
-    let on_previous = tx.focused().is_some_and(|focused| focused.ends_with(&previous));
+    // These two do something other than going on, so Return on them is a
+    // press of the button.
+    let own_return = [keys::prompt_previous(thread_id), keys::prompt_fold(thread_id)];
+    let on_own_return = tx
+        .focused()
+        .is_some_and(|focused| own_return.iter().any(|key| focused.ends_with(key)));
     let msg = match (AskKind::of(record), &event.key, digit) {
         (AskKind::Permission, _, Some(digit)) => {
             let resolution = match digit {
@@ -146,8 +227,7 @@ fn on_key(app: &mut AppState, thread_id: i64, event: &KeyEvent, tx: &mut Tx) -> 
             thread_id,
             forward: true,
         },
-        // Return on the back arrow presses it instead of going on.
-        (AskKind::Questions, Key::Enter, _) if !on_previous => Msg::Advance { thread_id },
+        (AskKind::Questions, Key::Enter, _) if !on_own_return => Msg::Advance { thread_id },
         _ => return false,
     };
     update(app, msg);

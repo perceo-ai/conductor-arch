@@ -3,6 +3,7 @@
 mod desk;
 mod limit;
 mod parity;
+mod saved;
 
 use std::path::Path;
 
@@ -547,4 +548,122 @@ fn a_notice_that_is_dismissed_gives_the_keyboard_to_the_message_field() {
     harness.click(&control(keys::DISMISS));
     assert!(!harness.has(&control(keys::BANNER)));
     assert_eq!(harness.focused(), Some(input()));
+}
+
+const UP: Key = Key::Up;
+const DOWN: Key = Key::Down;
+
+/// Type `texts` one by one, sending each.
+fn send_each(harness: &mut Harness, texts: &[&str]) {
+    for text in texts {
+        type_text(harness, text);
+        harness.press(Key::Enter, Mods::NONE);
+    }
+    harness.focus(&input());
+}
+
+#[test]
+fn up_and_down_in_an_empty_input_step_through_sent_messages() {
+    let desk = Desk::default();
+    let mut harness = desk.open();
+    harness.focus(&input());
+    harness.press(UP, Mods::NONE);
+    assert_eq!(draft(&harness), "", "nothing has been sent");
+    send_each(&mut harness, &["First", "Second\nwith two lines", "Third", "Third"]);
+    let mut step = |key: Key, shows: &str| {
+        harness.press(key, Mods::NONE);
+        assert_eq!(draft(&harness), shows);
+    };
+    step(DOWN, "");
+    step(UP, "Third");
+    step(UP, "Second\nwith two lines");
+    step(UP, "First");
+    step(UP, "First");
+    step(DOWN, "Second\nwith two lines");
+    step(DOWN, "Third");
+    step(DOWN, "");
+    step(UP, "Third");
+    harness.press(Key::Enter, Mods::NONE);
+    assert_eq!(desk.queued().last().map(String::as_str), Some("Third"));
+    assert_eq!(desk.queued().len(), 5, "a message brought back is sent like any other");
+}
+
+#[test]
+fn a_message_brought_back_and_changed_is_a_draft() {
+    let mut harness = Desk::default().open();
+    send_each(&mut harness, &["First", "Second"]);
+    harness.press(UP, Mods::NONE);
+    type_text(&mut harness, " again");
+    harness.press(UP, Mods::NONE);
+    assert_eq!(draft(&harness), "Second again", "Up is the editor's again");
+    harness.press(DOWN, Mods::NONE);
+    assert_eq!(draft(&harness), "Second again");
+}
+
+#[test]
+fn up_leaves_typed_text_alone() {
+    let mut harness = Desk::default().open();
+    send_each(&mut harness, &["First"]);
+    type_text(&mut harness, "Not sent yet");
+    harness.press(UP, Mods::NONE);
+    assert_eq!(draft(&harness), "Not sent yet");
+}
+
+#[test]
+fn a_mention_comes_back_as_the_file_it_was() {
+    let desk = Desk::default();
+    let mut harness = desk.open();
+    type_text(&mut harness, "See @retq");
+    harness.press(Key::Enter, Mods::NONE);
+    harness.press(Key::Enter, Mods::NONE);
+    assert_eq!(sent(&harness).len(), 1);
+    harness.press(UP, Mods::NONE);
+    assert_eq!(draft(&harness), "See @crates/payments/src/retry_queue.rs ");
+    // What ends in a mention does not open the mention menu.
+    send_each(&mut harness, &["Older"]);
+    harness.press(UP, Mods::NONE);
+    harness.press(UP, Mods::NONE);
+    assert!(!harness.has(&keys::menu(THREAD)));
+}
+
+/// Move the keyboard to a control that is no text field.
+fn leave_the_input(harness: &mut Harness) {
+    harness.focus(&control(keys::PLAN));
+}
+
+fn press_text(harness: &mut Harness, text: &str) {
+    harness.press(Key::Text(text.to_owned()), Mods::NONE);
+}
+
+#[test]
+fn typing_anywhere_writes_the_message() {
+    let mut harness = Desk::default().open();
+    leave_the_input(&mut harness);
+    press_text(&mut harness, "F");
+    assert_eq!(harness.focused(), Some(input()));
+    press_text(&mut harness, "ix it");
+    assert_eq!(draft(&harness), "Fix it", "nothing typed is lost or doubled");
+}
+
+#[test]
+fn keys_that_are_not_typing_stay_where_they_are() {
+    let mut harness = Desk::default().open();
+    leave_the_input(&mut harness);
+    press_text(&mut harness, " ");
+    harness.press(Key::Text("j".to_owned()), PRIMARY);
+    harness.press(Key::Down, Mods::NONE);
+    assert_eq!(draft(&harness), "");
+    assert_ne!(harness.focused(), Some(input()));
+}
+
+#[test]
+fn typing_with_a_menu_open_does_not_write_a_message() {
+    let mut harness = Desk::default().open();
+    leave_the_input(&mut harness);
+    harness.change(|app| {
+        use crate::ui::overlay::{Msg, update};
+        update(app, Msg::OpenDialog("some-dialog".to_owned()));
+    });
+    press_text(&mut harness, "F");
+    assert_eq!(draft(&harness), "");
 }

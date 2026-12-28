@@ -18,7 +18,7 @@
 use rune::{El, FocusGroupAxis, FocusGroupMove, Tx, col, el, icon, row};
 use rune_kit::ControlSize;
 
-use super::super::ChatSummary;
+use super::super::{ChatSummary, composer};
 use super::super::model::Pane;
 use super::update::{Msg, update};
 use super::{closed_menu, model};
@@ -142,7 +142,7 @@ fn file_tab(ui: &Ui, workspace: WorkspaceId, path: &str, showing: bool) -> El {
     };
     shell.build(
         ui,
-        (Some(glyph), None),
+        (Some(glyph), Vec::new()),
         send(Msg::ShowFile(workspace)),
         send(Msg::CloseFile(workspace)),
     )
@@ -166,6 +166,14 @@ fn chat_tab(
             .fill(color.into())
             .key(format!("chat-tab-mark-{}", id.0))
     });
+    // The chat on show has its message right under it.
+    let unsent = !showing && composer::has_draft(app, workspace, id);
+    let pencil = unsent.then(|| {
+        icon(&icons::PENCIL, size::ICON_SM)
+            .color(theme.text.faint.into())
+            .a11y_hidden()
+            .key(format!("chat-tab-unsent-{}", id.0))
+    });
     let badge = (queue > 0).then(|| {
         row()
             .px(space::SM)
@@ -177,8 +185,8 @@ fn chat_tab(
     let shell = Shell {
         key: model::shell_key(id),
         tab: model::tab_key(id),
-        name: copy::tab_label(title, mark, queue),
-        help: copy::tab_help(title, chat.agent.display_name(), mark),
+        name: copy::tab_label(title, mark, queue, unsent),
+        help: copy::tab_help(title, chat.agent.display_name(), mark, unsent),
         text: title,
         selected: showing,
         close: Close {
@@ -194,7 +202,8 @@ fn chat_tab(
         workspace,
         chat: id,
     });
-    shell.build(ui, (dot, badge), select, close)
+    let ends = pencil.into_iter().chain(badge).collect();
+    shell.build(ui, (dot, ends), select, close)
 }
 
 /// A mark is a colour and, in the tab's name, a word. Work under way has
@@ -233,7 +242,7 @@ impl Shell<'_> {
     fn build(
         self,
         ui: &Ui,
-        ends: (Option<El>, Option<El>),
+        ends: (Option<El>, Vec<El>),
         on_press: impl Fn(&mut AppState) + 'static,
         on_close: impl Fn(&mut AppState) + 'static,
     ) -> El {

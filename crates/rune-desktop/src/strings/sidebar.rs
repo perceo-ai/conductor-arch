@@ -71,6 +71,13 @@ pub fn workspace_summary(
     parts.join(" \u{b7} ")
 }
 
+/// A workspace row's description when one of its chats has a message that
+/// was typed and not sent.
+#[must_use]
+pub fn with_unsent(summary: &str) -> String {
+    format!("{summary} \u{b7} {}", super::chat_tabs::UNSENT)
+}
+
 /// What an Archductor row's badge says.
 #[must_use]
 pub fn archductor_summary(paused: bool, targets: usize, needs_input: bool) -> String {

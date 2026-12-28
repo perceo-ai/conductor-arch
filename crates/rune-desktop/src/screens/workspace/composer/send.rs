@@ -6,7 +6,9 @@ use archductor_core::archcar::protocol::{
     ArchcarInputDelivery, ArchcarInputKind, ArchcarRequest, ArchcarResponse,
 };
 
+use super::document::Document;
 use super::model::{self, Target};
+use super::recall;
 use super::state::Problem;
 use crate::daemon::DaemonError;
 use crate::screens::workspace::chat::{self, Phase};
@@ -55,9 +57,8 @@ pub fn send(app: &mut AppState, thread_id: i64, delivery: Delivery) {
     } else if model::session_failure(app, thread_id).is_some() {
         set_phase(app, thread_id, Phase::Ready);
     }
-    let shown = document.for_reader();
     app.daemon.request(request, move |app, response| {
-        sent(app, thread_id, ticket, route, launching, &shown, response);
+        sent(app, thread_id, ticket, route, launching, document, response);
     });
 }
 
@@ -110,7 +111,7 @@ fn sent(
     ticket: u64,
     route: Route,
     launching: bool,
-    shown: &str,
+    document: Document,
     response: Result<ArchcarResponse, DaemonError>,
 ) {
     let composer = &mut app.screens.workspace.composer;
@@ -119,9 +120,10 @@ fn sent(
             composer.delivered(ticket);
             composer.prune();
             if route == Route::Direct {
-                let text = shown.to_owned();
+                let text = document.for_reader();
                 chat::update(app, chat::Msg::Sent { thread_id, text });
             }
+            recall::remember(app, thread_id, document);
             chat::update(app, chat::Msg::Refresh { thread_id });
         }
         Err(error) => {

@@ -132,6 +132,7 @@ fn machine_changed(state: &mut AppState, daemon: DaemonId, label: String) {
     state.inventory = Inventory::default();
     state.sync = InventorySync::default();
     // Unsent messages are kept per machine and outlive the switch.
+    screens::workspace::composer::collect(state);
     let drafts = state.screens.workspace.composer.take_drafts();
     // So are unsaved edits to files.
     let edits = state.screens.workspace.file_tab.park(leaving);
@@ -185,12 +186,14 @@ pub fn flush_prefs(state: &mut AppState) {
 }
 
 /// What is saved but not tracked message by message. The sidebar pane is
-/// read here because its grip and toggle change it without a message. And
+/// read here because its grip and toggle change it without a message. So are
+/// unsent messages, which change with every key. And
 /// each workspace something was just remembered about gets its folder noted,
 /// so its id can be told from the same id on a later workspace.
 fn read_prefs_from_the_window(state: &mut AppState) {
     state.prefs.window.sidebar_open = state.shell.sidebar.is_open();
     state.prefs.window.sidebar_width = state.shell.sidebar.width();
+    screens::workspace::composer::collect(state);
     let listed = state.inventory.workspaces();
     state
         .prefs
@@ -463,8 +466,16 @@ fn reconcile_prefs(state: &mut AppState) -> bool {
             .collect(),
     );
     let daemon = state.daemon.identity();
+    // What is typed is checked with the rest.
+    screens::workspace::composer::collect(state);
+    let before = state.prefs.view(&daemon).instance().map(str::to_owned);
     let changed = state.prefs.daemons.reconcile(&daemon, &seen);
     if changed {
+        // Another daemon behind the connection keeps what was typed since:
+        // see `start_over`.
+        if state.prefs.view(&daemon).instance() == before.as_deref() {
+            screens::workspace::composer::drop_forgotten(state);
+        }
         save_prefs(state);
     }
     changed
