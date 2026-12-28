@@ -24,6 +24,7 @@ pub const GO_TO_HISTORY: &str = "Go to history";
 pub const GO_TO_ACHIEVEMENTS: &str = "Go to achievements";
 pub const NEXT_WORKSPACE: &str = "Next workspace";
 pub const PREVIOUS_WORKSPACE: &str = "Previous workspace";
+pub const NEXT_WAITING_CHAT: &str = "Go to the next chat that needs you";
 pub const SWITCH_TO_WORKSPACE_1: &str = "Switch to workspace 1";
 pub const SWITCH_TO_WORKSPACE_2: &str = "Switch to workspace 2";
 pub const SWITCH_TO_WORKSPACE_3: &str = "Switch to workspace 3";

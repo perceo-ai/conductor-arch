@@ -3,6 +3,7 @@
 //! in `domain::chat::busy` and `domain::alerts`.
 
 mod clicks;
+mod next;
 mod parity;
 
 use archductor_core::archcar::harness_contract::ProviderInteractionKind;

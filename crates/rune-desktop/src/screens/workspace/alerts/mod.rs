@@ -10,6 +10,7 @@
 //!   each chat, and what a finished edge sets off.
 //! - `notify`: the four events that become system notifications.
 //! - `open`: a click on one of them leads to its chat.
+//! - `next`: going to the next chat that needs the person.
 //! - `find`: whose a chat is, which both of those need.
 //! - `model`: what views ask: is this chat on screen, what does its tab or
 //!   its workspace's row say.
@@ -20,6 +21,7 @@
 
 mod find;
 mod model;
+mod next;
 mod notify;
 mod open;
 mod state;
@@ -29,6 +31,7 @@ mod update;
 mod tests;
 
 pub use model::{mark, on_screen, viewing, workspace_finished};
+pub use next::{go_to_next, go_to_unread_in};
 pub use open::{advance, open};
 pub use state::State;
 pub use update::{on_daemon_event, on_tick};

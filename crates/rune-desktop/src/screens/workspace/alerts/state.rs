@@ -2,7 +2,7 @@
 //! `app.screens.workspace.alerts`, so it starts empty on another machine:
 //! chat ids are per machine.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use super::open::Opening;
 use crate::domain::chat::busy::Edges;
@@ -10,8 +10,9 @@ use crate::domain::chat::busy::Edges;
 #[derive(Debug, Default)]
 pub struct State {
     pub(super) edges: Edges,
-    /// Chats that finished and have not been looked at since.
-    pub(super) unseen: BTreeSet<i64>,
+    /// Chats that finished and have not been looked at since, the one that
+    /// has waited longest first.
+    pub(super) unseen: Vec<i64>,
     /// The workspace each chat is in, by name, as events have said. Chats
     /// in an open pane are found in that pane's list instead.
     pub(super) places: HashMap<i64, String>,

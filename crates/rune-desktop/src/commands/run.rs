@@ -116,6 +116,7 @@ pub fn available(app: &AppState, id: CommandId) -> bool {
         | Id::ToggleSidebar
         | Id::FilterSidebar
         | Id::NewArchductor
+        | Id::NextWaitingChat
         | Id::SwitchTheme
         | Id::NextAccent => true,
         Id::NavigateBack => app.nav.can_go_back(),
@@ -155,6 +156,7 @@ fn perform(app: &mut AppState, tx: &mut Tx, id: CommandId) {
         Id::GoToSettings => update(app, Msg::Navigate(Route::Settings)),
         Id::NextWorkspace => step_workspace(app, 1),
         Id::PreviousWorkspace => step_workspace(app, -1),
+        Id::NextWaitingChat => screens::workspace::alerts::go_to_next(app),
         Id::ToggleSidebar => update(app, Msg::ToggleSidebar),
         Id::NewArchductor => {
             // No opener: the palette or the menu bar asked, and both are gone.

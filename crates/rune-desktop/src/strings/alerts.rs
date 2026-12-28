@@ -16,6 +16,11 @@ pub const OTHER_MACHINE_HELP: &str = "Switch to that machine to open it.";
 pub const CHAT_GONE: &str = "That chat is no longer open";
 pub const NOT_OPENED: &str = "The chat could not be opened";
 
+/// Asked for the next chat that needs someone, and there is none, or only
+/// the one on show.
+pub const NOTHING_WAITING: &str = "No other chat needs you";
+pub const NEXT_FAILED: &str = "Couldn't look for the next chat that needs you";
+
 /// A workspace row's summary, with the news that a chat in it finished.
 #[must_use]
 pub fn with_finished(summary: &str) -> String {

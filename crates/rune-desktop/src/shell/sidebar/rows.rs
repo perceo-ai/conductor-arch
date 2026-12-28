@@ -19,6 +19,19 @@ fn go(route: Route) -> impl Fn(&mut AppState, &mut Tx) + 'static {
     move |state, _| update(state, Msg::Navigate(route.clone()))
 }
 
+/// A click on a workspace opens it. On the one already open, it goes to the
+/// chat there that has waited longest for the person.
+fn select(row: &WorkspaceRow) -> impl Fn(&mut AppState, &mut Tx) + 'static {
+    let (name, open) = (row.name.clone(), row.selected);
+    move |app, _| {
+        if open {
+            alerts::go_to_unread_in(app, &name);
+        } else {
+            update(app, Msg::Navigate(Route::Workspace { name: name.clone() }));
+        }
+    }
+}
+
 /// A top-level page: Dashboard, Settings and the like.
 pub fn page(ui: &Ui, current: &Route, route: Route, label: &str, icon: &'static Icon) -> El {
     let key = match route {
@@ -104,9 +117,7 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
         .avatar(lead)
         .height(ui.theme.density.row)
         .selected(row.selected)
-        .on_select(go(Route::Workspace {
-            name: row.name.clone(),
-        }));
+        .on_select(select(row));
     let built = match marks(ui, row) {
         Some(marks) => built.trailing(marks),
         None => built,

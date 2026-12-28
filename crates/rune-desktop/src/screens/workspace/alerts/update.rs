@@ -191,16 +191,18 @@ pub fn on_tick(app: &mut AppState) -> bool {
     } else {
         Vec::new()
     };
-    for thread_id in &seen {
-        state(app).unseen.remove(thread_id);
-    }
+    state(app).unseen.retain(|thread_id| !seen.contains(thread_id));
     !done.is_empty() || !seen.is_empty()
 }
 
 /// Chat `thread_id` just stopped working. Marked even when it is on screen:
 /// the frame clears the mark the moment the person can see the chat.
 fn finished(app: &mut AppState, thread_id: i64) {
-    state(app).unseen.insert(thread_id);
+    let unseen = &mut state(app).unseen;
+    // One that finishes again keeps the place it has waited in.
+    if !unseen.contains(&thread_id) {
+        unseen.push(thread_id);
+    }
     let gate = SoundGate {
         enabled: app.prefs.sounds.turn_finished,
         quiet_when_viewing: app.prefs.sounds.quiet_when_viewing,

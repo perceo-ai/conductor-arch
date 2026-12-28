@@ -174,6 +174,9 @@ const ELECTRON: &[(&str, &str, Now)] = &[
     ("send-immediate", "mod+enter", Now::Is(Id::SendImmediately)),
 ];
 
+/// Default keys the Electron app never had, added since.
+const NEW: &[(CommandId, &str)] = &[(Id::NextWaitingChat, "mod+shift+u")];
+
 fn label(keys: &str) -> String {
     let chord: Chord = keys.parse().unwrap();
     KeySequence::single(chord).label()
@@ -233,14 +236,15 @@ fn every_electron_shortcut_row_is_a_command_with_the_same_keys_or_a_reason() {
         }
     }
     assert_eq!(dropped, 3, "only the three rows the cleanup list names");
-    // And nothing here has keys the Electron table did not: a new default
-    // would be a difference to tell people about.
+    // And nothing here has keys the Electron table did not, unless it is
+    // written down as new.
     for &id in CommandId::ALL {
         for have in default_labels(id) {
             let known = ELECTRON.iter().any(|(_, keys, now)| {
                 matches!(now, Now::Is(is) if *is == id) && label(keys) == have
             });
-            assert!(known, "{id:?} has {have}, which the Electron table lacks");
+            let new = NEW.iter().any(|(is, keys)| *is == id && label(keys) == have);
+            assert!(known || new, "{id:?} has {have}, which neither table lists");
         }
     }
 }

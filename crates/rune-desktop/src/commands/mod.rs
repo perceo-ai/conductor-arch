@@ -81,6 +81,7 @@ command_ids! {
 
     NextWorkspace => "workspace-next",
     PreviousWorkspace => "workspace-previous",
+    NextWaitingChat => "chat-next-waiting",
     SwitchToWorkspace1 => "workspace-switch-1",
     SwitchToWorkspace2 => "workspace-switch-2",
     SwitchToWorkspace3 => "workspace-switch-3",
