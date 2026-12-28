@@ -44,6 +44,7 @@ pub fn item(id: &str, class: &str, body: &str) -> ArchcarProjectionItem {
         parent_id: None,
         background_agent: false,
         images: Vec::new(),
+        origin: None,
     }
 }
 
