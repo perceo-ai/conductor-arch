@@ -131,7 +131,8 @@ struct AgentsSettings: View {
     }
 }
 
-/// Usage: how much of each agent's plan the machine has used.
+/// Usage: how much of each agent's plan the machine has used, and what happens
+/// when it runs out.
 struct UsageSettings: View {
     @Environment(\.palette) private var palette
     let store: MachineSettingsStore
@@ -174,7 +175,24 @@ struct UsageSettings: View {
             }
             Button("Check again") { Task { await store.loadUsage(refresh: true) } }
                 .buttonStyle(QuietButtonStyle())
+            if let alwaysContinue = store.alwaysContinue {
+                SettingsCard(
+                    title: "When a limit is reached",
+                    detail: "When a limit stops a chat, let the agent continue after the reset without asking you. You can still stop each chat from continuing."
+                ) {
+                    Toggle(
+                        "Continue chats after a usage limit",
+                        isOn: Binding(
+                            get: { alwaysContinue },
+                            set: { enabled in Task { await store.setAlwaysContinue(enabled) } }))
+                        .font(Typeface.body)
+                        .foregroundStyle(palette.text)
+                        .tint(palette.accent)
+                    if let error = store.errors["continue"] { PanelNote(error) }
+                }
+            }
         }
+        .task { await store.loadAlwaysContinue() }
         .task { await store.loadUsage() }
     }
 }

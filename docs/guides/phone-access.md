@@ -61,6 +61,17 @@ out. Tap one to open the pairing sheet with its name and address filled in,
 then scan its pairing code or paste its token. The paired daemon needs this
 release or later to answer.
 
+## Chats that stopped
+
+A chat that a usage limit stopped, or whose turn was cut off by a crash or a
+restart, shows a card above the message field. It says when the limit resets
+and what is waiting, and offers the same as the desktop: continue after the
+reset, take that back, resume the chat, or resume all that were cut off. The
+tab of every stopped chat has a red dot. **Settings → Usage** has the switch
+that continues chats after a limit without asking. Cut-off chats
+and the switch need a paired daemon of this release or later. With 1.1.4 the
+phone shows only chats that a usage limit stopped, and the red dots.
+
 ## Move a workspace to another daemon
 
 With two or more daemons paired, a workspace's toolbar has a **Transfer**

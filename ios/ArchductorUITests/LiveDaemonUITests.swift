@@ -92,6 +92,57 @@ final class LiveDaemonUITests: XCTestCase {
         add(shot)
     }
 
+    /// Accepts the offer on a chat at a usage limit and takes it back, then
+    /// looks at a chat that was cut off. Needs a daemon with chats that
+    /// stopped, named by the environment: no agent runs for this.
+    func testAStoppedChatOffersToGoOn() throws {
+        let config = try liveConfig()
+        let environment = ProcessInfo.processInfo.environment
+        guard let limited = environment["ARCHDUCTOR_UITEST_LIMITED_CHAT"],
+              let cutOff = environment["ARCHDUCTOR_UITEST_CUT_OFF_CHAT"] else {
+            throw XCTSkip("No stopped chats configured for this run.")
+        }
+        // The helpers need the sidebar beside the pane.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = pair(XCUIApplication(), with: config)
+        app.openWorkspace(config.workspace)
+
+        XCUIDevice.shared.orientation = .portrait
+        app.openChat(titled: limited)
+        let proceed = app.buttons["Continue after the reset"]
+        XCTAssertTrue(proceed.waitForExistence(timeout: 10), "the limited chat has no card")
+        // The tab of the chat that is not on show says why it stopped.
+        XCTAssertEqual(app.buttons[cutOff].firstMatch.value as? String, "Cut off")
+        attach(app, "usage-limit")
+        proceed.tap()
+        let takeBack = app.buttons["Don't continue"]
+        XCTAssertTrue(takeBack.waitForExistence(timeout: 10), "the answer did not arrive")
+        attach(app, "usage-limit-continuing")
+        takeBack.tap()
+        XCTAssertTrue(proceed.waitForExistence(timeout: 10), "it could not be taken back")
+
+        // Touched by place: the side panel, out of sight and out of reach over
+        // the tabs, is still in the element tree, and XCTest finds no point to
+        // tap on this tab because of it.
+        app.buttons[cutOff].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 10), "the cut off chat has no card")
+        XCTAssertFalse(proceed.exists)
+        attach(app, "cut-off")
+
+        app.buttons["Show sidebar"].firstMatch.tap()
+        app.buttons["Settings"].firstMatch.tap()
+        let hide = app.buttons["Hide sidebar"].firstMatch
+        if hide.waitForExistence(timeout: 3), hide.isHittable { hide.tap() }
+        app.buttons["Usage"].firstMatch.tap()
+        let always = app.switches["Continue chats after a usage limit"]
+        XCTAssertTrue(always.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !always.isHittable { app.swipeUp() }
+        XCTAssertTrue(always.isHittable, "the switch cannot be reached")
+        XCTAssertEqual(always.value as? String, "0", "it starts off")
+        attach(app, "always-continue")
+    }
+
     /// Renders a transcript that already exists on the daemon.
     ///
     /// Seeded provider events stand in for an agent run, which keeps the test

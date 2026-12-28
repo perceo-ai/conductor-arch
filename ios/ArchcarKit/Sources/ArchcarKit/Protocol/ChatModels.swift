@@ -144,6 +144,13 @@ public struct QueuedChatInput: Decodable, Sendable, Identifiable, Hashable {
     /// the user typed, and the typed version is the honest one to display.
     public var displayText: String { visibleInput ?? input }
 
+    /// An accepted offer to continue waits in the queue as a row with this
+    /// text (`turn_stop::CONTINUE_INPUT`). The card about the stop speaks for
+    /// it, so it is not shown as something the person wrote.
+    static let continueInput =
+        "Your last turn was stopped before it finished. Continue where you left off."
+    public var isContinue: Bool { input == Self.continueInput }
+
     private enum CodingKeys: String, CodingKey {
         case id, input, kind
         case threadID = "thread_id"
