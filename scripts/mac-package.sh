@@ -13,10 +13,18 @@ workflow=rune-mac-package.yml
 title="Mac package $VERSION for run $RELEASE_RUN"
 reruns_left="${MAX_RERUNS:-20}"
 pause="${POLL_SECONDS:-30}"
+# So many failed looks at GitHub in a row are no hiccup, but a missing right.
+max_unread="${MAX_UNREAD:-20}"
 
 fail() {
   echo "::error title=No Mac package::$1" >&2
   exit 1
+}
+
+could_not_read() { # what, how often in a row
+  [ "$2" -lt "$max_unread" ] || fail "could not read $1, $2 times in a row, see run $run"
+  echo "could not read $1, trying again"
+  sleep "$pause"
 }
 
 find_run() {
@@ -64,14 +72,17 @@ else
 fi
 
 seen_attempt=0
+no_state=0
+no_reason=0
 while :; do
   # One failed look at GitHub is not a failed package.
   if ! state="$(gh run view "$run" --json status,conclusion,attempt \
     --jq '[.status, .conclusion, (.attempt | tostring)] | join(" ")')"; then
-    echo "could not read the run, trying again"
-    sleep "$pause"
+    no_state=$((no_state + 1))
+    could_not_read "the run" "$no_state"
     continue
   fi
+  no_state=0
   status="${state%% *}"
   attempt="${state##* }"
   conclusion="${state#* }"
@@ -85,10 +96,11 @@ while :; do
       exit 0
     fi
     if ! reason="$(real_failure "$run")"; then
-      echo "could not read why it ended, trying again"
-      sleep "$pause"
+      no_reason=$((no_reason + 1))
+      could_not_read "why it ended" "$no_reason"
       continue
     fi
+    no_reason=0
     # Whoever reruns a failed release wants the Mac package tried again.
     if [ -n "$reason" ] && [ "$found" = false ]; then
       fail "$reason, see run $run"

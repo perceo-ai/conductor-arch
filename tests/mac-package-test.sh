@@ -6,7 +6,8 @@ set -euo pipefail
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/bin"
-# Each line of $work/plan is how one attempt ends: ok, nomac, broken, stopped.
+# Each line of $work/plan is how one attempt ends: ok, nomac, broken, stopped,
+# refused (GitHub does not say why).
 cat > "$work/bin/gh" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -32,11 +33,12 @@ case "$1 $2" in
       exit 1
     fi
     case "$result" in
-      nomac) printf '5\tcancelled\t0\t0\tPackage\n' ;;
+      nomac | refused) printf '5\tcancelled\t0\t0\tPackage\n' ;;
       stopped) printf '5\tcancelled\t0\t0\tPackage\n' ;;
       broken) printf '5\tfailure\t9\t12\tPackage\n' ;;
     esac ;;
   "api repos/o/r/check-runs/5/annotations")
+    [ "$result" != refused ] || exit 1
     if [ "$result" = nomac ]; then
       echo "The job was not acquired by Runner of type hosted even after multiple attempts"
     fi ;;
@@ -55,7 +57,7 @@ check() { # name, wanted exit code, wanted reruns, already started?, attempts...
   touch "$work/output" "$work/calls"
   [ "$started" = no ] || touch "$work/started"
   W="$work" PATH="$work/bin:$PATH" GITHUB_OUTPUT="$work/output" GH_REPO=o/r VERSION=1.2.3 \
-    REF=v1.2.3 SHA=abc RELEASE_RUN=5 MAX_RERUNS=3 POLL_SECONDS=0 \
+    REF=v1.2.3 SHA=abc RELEASE_RUN=5 MAX_RERUNS=3 MAX_UNREAD=3 POLL_SECONDS=0 \
     scripts/mac-package.sh > "$work/log" 2>&1 || got=$?
   count="$(grep -c '^run rerun 77 --failed$' "$work/calls" || true)"
   if [ "$got" != "$code" ] || [ "$count" != "$reruns" ] ||
@@ -69,6 +71,7 @@ check() { # name, wanted exit code, wanted reruns, already started?, attempts...
 
 check "works at once" 0 0 no ok
 check "no machine twice, then works" 0 2 no nomac nomac ok
+check "GitHub never says why" 1 0 no refused ok
 check "never a machine" 1 3 no nomac nomac nomac nomac
 check "a real failure is not rerun" 1 0 no broken ok
 check "nor one after a missing machine" 1 1 no nomac broken ok

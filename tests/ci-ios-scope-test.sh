@@ -27,6 +27,12 @@ check true "$core/archcar/harness_contract.rs"
 check true "$core/archcar/access.rs"
 check true "$core/workspace/anything.rs"
 
+# The service the live tests run.
+check true "$core/archcar/server.rs"
+check true "$core/archcar/session.rs"
+check true crates/archcar/src/main.rs
+check true Cargo.lock
+
 check false ios/README.md docs/api.md
 check false "$core/redaction.rs" crates/cli/src/main.rs
 check false crates/rune-desktop/src/main.rs

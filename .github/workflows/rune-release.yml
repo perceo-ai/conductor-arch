@@ -160,6 +160,7 @@ jobs:
     permissions:
       contents: read
       actions: write # start the Mac workflow and rerun it
+      checks: read # why a job was cancelled
     outputs:
       run_id: ${{ steps.wait.outputs.run_id }}
     steps:

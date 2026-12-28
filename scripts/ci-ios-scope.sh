@@ -21,6 +21,9 @@ wanted=(
   # How the app connects and what it is then allowed to do.
   "$src/archcar/transport"
   "$src/archcar/remote"
+  # The app's live tests run the real service.
+  "$src/archcar/server"
+  "$src/archcar/session"
 )
 while IFS= read -r module; do
   module="${module/#super::/archcar::}"
@@ -32,8 +35,10 @@ while IFS= read -r path; do
   case "$path" in
     *.md) continue ;;
     # The app, the model list it is partly generated from, a file its tests
-    # read, and the job itself.
-    ios/* | model-corpus.json | scripts/generate-model-corpus.mjs | \
+    # read, the service its live tests run, and the job itself. The command line
+    # tool and the rest of the core are left out: a break there that only the
+    # live tests notice shows on main.
+    ios/* | crates/archcar/* | Cargo.lock | model-corpus.json | scripts/generate-model-corpus.mjs | \
       crates/core/tests/fixtures/model_labels.json | \
       .github/workflows/ci.yml | scripts/ci-ios-scope.sh)
       echo true
