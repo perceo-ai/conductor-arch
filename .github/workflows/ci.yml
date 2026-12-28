@@ -966,13 +966,17 @@ jobs:
     needs: [preflight]
     if: needs.preflight.outputs.run_rune == 'true'
     runs-on: ubuntu-24.04
-    # 45m: the 1500+-test suite alone runs ~26-29m; 30m left under a minute of headroom
+    # Without a cache the toolkit alone takes about 11 minutes to build
     timeout-minutes: 45
     defaults:
       run:
         working-directory: crates/rune-desktop
     env:
       RUNE_CPU_FIRST: only
+      # The tests spend their time in the Rune toolkit, and most of it was the
+      # toolkit being built without any optimisation: with this they run about
+      # ten times faster. The app's own crate and all debug checks stay as they are.
+      OPTIMISE_DEPENDENCIES: profile.dev.package."*".opt-level=1
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -996,9 +1000,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             crates/rune-desktop/target
-          key: ${{ runner.os }}-rune-desktop-${{ hashFiles('crates/rune-desktop/Cargo.lock', 'crates/rune-desktop/rust-toolchain.toml') }}
+          key: ${{ runner.os }}-rune-optimised-${{ hashFiles('crates/rune-desktop/Cargo.lock', 'crates/rune-desktop/rust-toolchain.toml') }}
           restore-keys: |
-            ${{ runner.os }}-rune-desktop-
+            ${{ runner.os }}-rune-optimised-
 
       - name: Check formatting
         run: cargo fmt -- --check
@@ -1007,11 +1011,11 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test --locked
+        run: cargo test --locked --config "$OPTIMISE_DEPENDENCIES"
 
       - name: Render the app headless
         run: |
-          cargo run --locked -- --settle \
+          cargo run --locked --config "$OPTIMISE_DEPENDENCIES" -- --settle \
             --snap target/rune-snapshots/app.png \
             --tree target/rune-snapshots/app.tree.json
 
