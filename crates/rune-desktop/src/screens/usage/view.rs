@@ -142,7 +142,12 @@ fn totals(app: &AppState, ui: &Ui, state: &State, summary: &UsageSummary) -> El 
             .key(format!("usage-total-{key}"))
     };
     let tokens = |key: &str, name: &str, count: i64| {
-        stat(key, name, copy::tokens(count), copy::exact(count))
+        stat(
+            key,
+            name,
+            copy::marked(copy::tokens(count), total.tokens_complete),
+            copy::marked_aloud(copy::exact(count), total.tokens_complete),
+        )
     };
     let cost = copy::cost(total);
     let mut numbers = vec![
@@ -152,8 +157,12 @@ fn totals(app: &AppState, ui: &Ui, state: &State, summary: &UsageSummary) -> El 
         stat(
             "cache-write",
             copy::CACHE_WRITE,
-            copy::reported(total.tokens.cache_write),
-            copy::exact_reported(total.tokens.cache_write),
+            copy::cache_write(total),
+            copy::marked_aloud(
+                copy::exact_reported(total.tokens.cache_write),
+                total.tokens.cache_write.is_none()
+                    || (total.tokens_complete && total.cache_write_complete),
+            ),
         ),
         tokens("output", copy::OUTPUT, total.tokens.output),
     ];
@@ -193,6 +202,11 @@ fn totals(app: &AppState, ui: &Ui, state: &State, summary: &UsageSummary) -> El 
         note("usage-estimate", copy::ESTIMATE),
     ])
     .children((!total.cost_complete).then(|| note("usage-incomplete", copy::INCOMPLETE)))
+    .children((!total.tokens_complete).then(|| note("usage-partial", copy::PARTIAL)))
+    .children(
+        (total.tokens.cache_write.is_some() && !total.cache_write_complete)
+            .then(|| note("usage-partial-cache-write", copy::PARTIAL_CACHE_WRITE)),
+    )
     .children([
         note(
             "usage-prices",
@@ -201,6 +215,12 @@ fn totals(app: &AppState, ui: &Ui, state: &State, summary: &UsageSummary) -> El 
         prices,
     ])
     .children(silent(app, ui, summary))
+    .children(
+        summary
+            .counted_since
+            .as_deref()
+            .map(|day| note("usage-counting-began", &copy::counting_began(day))),
+    )
     .children([note("usage-outside", copy::OUTSIDE)])
     .build(ui)
 }

@@ -28,6 +28,7 @@ fn sum(scale: i64, cents: Option<i64>, complete: bool) -> UsageSum {
         },
         estimated_cost_micros: cents.map(|cents| cents * 10_000),
         cost_complete: complete,
+        ..UsageSum::default()
     }
 }
 
@@ -55,7 +56,7 @@ fn rows(by: UsageGroup) -> Vec<UsageRow> {
             .map(|day| {
                 let mut used = match day {
                     // A weekend, and a day on a model without a price.
-                    8 | 9 => UsageSum { cost_complete: true, ..UsageSum::default() },
+                    8 | 9 => UsageSum::default(),
                     12 => sum(2, None, false),
                     _ => sum(4, Some(40 + (day * 37) % 230), true),
                 };
@@ -96,7 +97,12 @@ fn summary(days: u32, by: UsageGroup) -> UsageSummary {
         days,
         by,
         since: "2026-11-28".to_owned(),
-        total: sum(121, Some(4_825), false),
+        counted_since: Some("2026-11-20".to_owned()),
+        total: UsageSum {
+            tokens_complete: false,
+            cache_write_complete: false,
+            ..sum(121, Some(4_825), false)
+        },
         rows: rows(by),
         rows_left_out: if by == UsageGroup::Chat { 12 } else { 0 },
         not_reported: vec!["devin".to_owned()],
@@ -174,6 +180,11 @@ fn says_what_the_cost_is_and_where_prices_come_from() {
         copy::ESTIMATE,
         copy::INCOMPLETE,
         copy::OUTSIDE,
+        copy::PARTIAL,
+        copy::PARTIAL_CACHE_WRITE,
+        "Counting began on 2026-11-20. What was used before is not known.",
+        "121K+",
+        "254K+",
         "The cost for Codex is worked out from the prices at example.com, checked on 2026-12-27.",
         "Not reported by: Devin.",
         "$48.25+",

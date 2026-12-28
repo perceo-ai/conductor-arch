@@ -72,6 +72,7 @@ fn line(app: &AppState, ui: &Ui, by: UsageGroup, one: &UsageRow) -> El {
     let theme = &ui.theme;
     let (name, under) = words(app, by, one);
     let UsageSum { tokens, .. } = &one.sum;
+    let whole = one.sum.tokens_complete;
     let count = |text: String| {
         cell(
             &text,
@@ -96,10 +97,10 @@ fn line(app: &AppState, ui: &Ui, by: UsageGroup, one: &UsageRow) -> El {
                         .map(|text| label(text, typography::CAPTION, theme.text.faint).truncate()),
                 ),
         )
-        .child(count(copy::tokens(tokens.input)))
-        .child(count(copy::tokens(tokens.cache_read)))
-        .child(count(copy::reported(tokens.cache_write)))
-        .child(count(copy::tokens(tokens.output)))
+        .child(count(copy::marked(copy::tokens(tokens.input), whole)))
+        .child(count(copy::marked(copy::tokens(tokens.cache_read), whole)))
+        .child(count(copy::cache_write(&one.sum)))
+        .child(count(copy::marked(copy::tokens(tokens.output), whole)))
         .child(cell(
             &copy::cost(&one.sum),
             size::USAGE_COST,

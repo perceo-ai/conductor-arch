@@ -389,6 +389,8 @@ impl Desk {
                     }),
                     estimated_cost_micros: Some(1_840_000),
                     cost_complete: true,
+                    tokens_complete: true,
+                    cache_write_complete: true,
                 },
             }),
             _ => None,

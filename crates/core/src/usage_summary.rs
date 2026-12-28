@@ -33,6 +33,10 @@ pub struct UsageSummary {
     /// The first day covered (`YYYY-MM-DD`), in the time zone of the machine
     /// the service runs on. The last one is today.
     pub since: String,
+    /// The day of the oldest record (`YYYY-MM-DD`), in the same time zone.
+    /// What agents used before it is not known. `None` with no records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counted_since: Option<String>,
     pub total: UsageSum,
     /// By day: every day, oldest first. Otherwise the most expensive first.
     pub rows: Vec<UsageRow>,
@@ -63,7 +67,7 @@ pub struct UsageRow {
     pub sum: UsageSum,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageSum {
     pub tokens: UsageTokens,
     /// Millionths of a US dollar at pay-per-use prices: the agent's own
@@ -73,6 +77,31 @@ pub struct UsageSum {
     pub estimated_cost_micros: Option<i64>,
     /// Whether the cost covers all of `tokens`.
     pub cost_complete: bool,
+    /// Whether every turn counted here is counted in full. The first turn of
+    /// a Claude chat after its agent was killed leaves out its sub-agents.
+    #[serde(default = "yes")]
+    pub tokens_complete: bool,
+    /// Whether every agent counted here reports its cache writes.
+    #[serde(default = "yes")]
+    pub cache_write_complete: bool,
+}
+
+/// What an older service, which does not say, is taken to mean.
+pub(crate) const fn yes() -> bool {
+    true
+}
+
+/// Nothing used, and nothing missing from that.
+impl Default for UsageSum {
+    fn default() -> Self {
+        Self {
+            tokens: UsageTokens::default(),
+            estimated_cost_micros: None,
+            cost_complete: true,
+            tokens_complete: true,
+            cache_write_complete: true,
+        }
+    }
 }
 
 /// Missing only when it is missing on both sides.
@@ -99,18 +128,13 @@ impl UsageTokens {
 }
 
 impl UsageSum {
-    fn nothing() -> Self {
-        Self {
-            cost_complete: true,
-            ..Self::default()
-        }
-    }
-
     fn add(&mut self, part: &Self) {
         self.tokens.add(&part.tokens);
         self.estimated_cost_micros =
             add_known(self.estimated_cost_micros, part.estimated_cost_micros);
         self.cost_complete &= part.cost_complete;
+        self.tokens_complete &= part.tokens_complete;
+        self.cache_write_complete &= part.cache_write_complete;
     }
 }
 
@@ -118,7 +142,8 @@ impl UsageSum {
 /// `usage_records` goes by the name `u`.
 pub(crate) const SUM_COLUMNS: &str = "u.model, cost_usd IS NOT NULL,
     SUM(input_tokens), SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(output_tokens),
-    SUM(thinking_tokens), SUM(cost_usd)";
+    SUM(thinking_tokens), SUM(cost_usd),
+    COUNT(cache_write_tokens) = COUNT(*), SUM(u.agent = 'claude' AND cost_usd IS NULL) = 0";
 /// Records with and without a stated cost are added up apart, because only the
 /// latter need the price list.
 pub(crate) const SUM_GROUP: &str = "u.model, cost_usd IS NOT NULL";
@@ -143,13 +168,17 @@ pub(crate) fn sum_from(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Resul
         tokens,
         estimated_cost_micros: cost,
         cost_complete: cost.is_some(),
+        // Claude's running totals come with a cost. Without one, only the
+        // turn's own figures were known (see `usage_records.rs`).
+        tokens_complete: row.get(first + 9)?,
+        cache_write_complete: row.get(first + 8)?,
     })
 }
 
 pub(crate) fn sum_up(parts: impl IntoIterator<Item = UsageSum>) -> UsageSum {
     parts
         .into_iter()
-        .fold(UsageSum::nothing(), |mut sum, part| {
+        .fold(UsageSum::default(), |mut sum, part| {
             sum.add(&part);
             sum
         })
@@ -172,7 +201,9 @@ impl WorkspaceStore {
             "days must be between 1 and {MAX_DAYS}"
         );
         // Days begin at midnight here, also across a change of the clocks, so
-        // SQLite works them out rather than counting 86,400 seconds.
+        // SQLite works them out rather than counting 86,400 seconds. Where the
+        // clocks skip midnight itself (Cairo, Beirut), `from` is an hour
+        // early, so the query compares the day as well.
         let back = format!("-{} days", days - 1);
         let (since, from): (String, i64) = self.conn.query_row(
             "SELECT date('now', 'localtime', ?1),
@@ -201,9 +232,10 @@ impl WorkspaceStore {
                LEFT JOIN workspaces w ON w.id = u.workspace_id
                LEFT JOIN chat_threads t ON t.id = u.thread_id
               WHERE u.recorded_at >= ?1
+                AND date(u.recorded_at, 'unixepoch', 'localtime') >= ?2
               GROUP BY 1, 2, 3, 4, 5, {SUM_GROUP}"
         ))?;
-        let mut found = statement.query(params![from])?;
+        let mut found = statement.query(params![from, since])?;
         while let Some(row) = found.next()? {
             let key = RowKey {
                 name: row.get(0)?,
@@ -213,10 +245,7 @@ impl WorkspaceStore {
                 deleted: row.get(4)?,
             };
             let part = sum_from(row, 5)?;
-            groups
-                .entry(key)
-                .or_insert_with(UsageSum::nothing)
-                .add(&part);
+            groups.entry(key).or_default().add(&part);
         }
 
         let total = sum_up(groups.values().cloned());
@@ -236,7 +265,7 @@ impl WorkspaceStore {
                         parent: None,
                         thread_id: None,
                         deleted: false,
-                        sum: groups.remove(&key).unwrap_or_else(UsageSum::nothing),
+                        sum: groups.remove(&key).unwrap_or_default(),
                     }
                 })
                 .collect()
@@ -266,12 +295,21 @@ impl WorkspaceStore {
             days,
             by,
             since,
+            counted_since: self.usage_counted_since()?,
             total,
             rows,
             rows_left_out,
             not_reported: self.agents_without_figures(from)?,
             prices: price_list(),
         })
+    }
+
+    fn usage_counted_since(&self) -> Result<Option<String>> {
+        Ok(self.conn.query_row(
+            "SELECT date(MIN(recorded_at), 'unixepoch', 'localtime') FROM usage_records",
+            [],
+            |row| row.get(0),
+        )?)
     }
 
     fn days_since(&self, since: &str) -> Result<Vec<String>> {

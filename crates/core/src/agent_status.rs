@@ -615,6 +615,8 @@ fn failure(turns: &[TranscriptTurn]) -> Option<String> {
         .rev()
         .find(|entry| entry.kind == EntryKind::Error)?;
     let line = error.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // How a turn's own result is titled says nothing about what went wrong.
+    let line = line.strip_prefix("Turn result: ").unwrap_or(&line);
     let mut short: String = line.chars().take(FAILURE_CHARS).collect();
     if short.len() < line.len() {
         short.push('\u{2026}');

@@ -111,12 +111,14 @@ fn card(
             tokens,
             estimated_cost_micros: usage.estimated_cost_micros,
             cost_complete: usage.cost_complete,
+            tokens_complete: usage.tokens_complete,
+            cache_write_complete: usage.cache_write_complete,
         };
         parts.push(
             part()
                 .child(heading(copy::CHAT_USED))
                 .child(line(&copy::chat_cost(&words::cost(&sum))))
-                .child(line(&words::counts(&tokens)))
+                .child(line(&words::counts(&sum)))
                 .child(quiet(words::ESTIMATE)),
         );
     }

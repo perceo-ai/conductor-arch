@@ -139,7 +139,7 @@ fn days_begin_at_local_midnight_and_none_is_left_out() {
 
     let week = store.usage_summary(7, UsageGroup::Day).unwrap();
     assert_eq!(week.rows.len(), 7);
-    assert_eq!(week.rows[0].sum, UsageSum::nothing());
+    assert_eq!(week.rows[0].sum, UsageSum::default());
     assert_eq!(week.total.tokens.input, 1_111);
 }
 
@@ -207,6 +207,13 @@ fn every_grouping_adds_up_to_the_same_total() {
         .map(|row| row.sum.tokens.cache_write)
         .collect();
     assert_eq!(written, [None, Some(6)]);
+    let whole = |by| {
+        let sums = summary(by).rows.into_iter().map(|row| row.sum);
+        sums.map(|sum| sum.cache_write_complete).collect::<Vec<_>>()
+    };
+    assert_eq!(whole(UsageGroup::Agent), [false, true]);
+    assert!(!summary(UsageGroup::Agent).total.cache_write_complete);
+    assert!(summary(UsageGroup::Agent).total.tokens_complete);
     // One chat's own figures come from the same sums and the same prices.
     let chat = store.chat_usage(2).unwrap();
     assert_eq!(chat.estimated_cost_micros, Some(2_000_000));
@@ -238,6 +245,27 @@ fn a_renamed_workspace_is_one_row_and_a_deleted_one_keeps_its_name() {
 }
 
 #[test]
+fn it_says_since_when_it_counts_and_which_totals_miss_something() {
+    let temp = tempfile::tempdir().unwrap();
+    let killed = Used {
+        cost: None,
+        ..claude("+1 hour", 5, 0.0)
+    };
+    let store = store(&temp, &[claude("-3 days", 5, 0.5), killed]);
+    let today = store.usage_summary(1, UsageGroup::Agent).unwrap();
+    let days = store.usage_summary(4, UsageGroup::Day).unwrap();
+    assert_eq!(today.counted_since.as_deref(), Some(days.since.as_str()));
+    let whole: Vec<_> = days
+        .rows
+        .iter()
+        .map(|day| day.sum.tokens_complete)
+        .collect();
+    assert_eq!(whole, [true, true, true, false]);
+    assert!(!today.total.tokens_complete && !days.total.tokens_complete);
+    assert!(!store.chat_usage(1).unwrap().tokens_complete);
+}
+
+#[test]
 fn agents_that_state_nothing_are_named() {
     let temp = tempfile::tempdir().unwrap();
     let store = store(&temp, &[]);
@@ -254,8 +282,9 @@ fn agents_that_state_nothing_are_named() {
         .unwrap();
     let summary = store.usage_summary(30, UsageGroup::Agent).unwrap();
     assert_eq!(summary.not_reported, ["devin"]);
+    assert_eq!(summary.counted_since, None);
     assert_eq!(summary.rows, []);
-    assert_eq!(summary.total, UsageSum::nothing());
+    assert_eq!(summary.total, UsageSum::default());
 }
 
 #[test]

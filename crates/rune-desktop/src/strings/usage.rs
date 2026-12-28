@@ -1,6 +1,5 @@
 //! The usage page.
 
-use archductor_core::chat_usage::UsageTokens;
 use archductor_core::usage_summary::UsageSum;
 
 use super::achievements::number;
@@ -27,8 +26,12 @@ pub const THINKING: &str = "Thinking, part of output";
 pub const ESTIMATE: &str =
     "Estimated at pay-per-use prices. On a subscription this is not what you pay.";
 pub const INCOMPLETE: &str = "Some tokens have no known price, so the cost is higher than shown.";
-pub const OUTSIDE: &str =
-    "Agents you run outside Archductor are not counted here, but they do use up your plan.";
+pub const PARTIAL: &str = "Tokens with a + are more than shown: the first Claude turn after one that was cut off leaves out \
+                           its sub-agents.";
+pub const PARTIAL_CACHE_WRITE: &str =
+    "Cache write is more than shown, because not every agent reports it.";
+pub const OUTSIDE: &str = "Not counted: a Claude turn that was cut off, and agents you run outside Archductor. Both use up \
+                           your plan.";
 pub const OPEN_PRICES: &str = "Open the price list";
 
 pub const NOTHING_TITLE: &str = "Nothing recorded yet";
@@ -62,6 +65,12 @@ pub const fn period(period: Period) -> &'static str {
 #[must_use]
 pub fn since(day: &str) -> String {
     format!("Since {day}")
+}
+
+/// Before the first record nothing is known, which is not the same as zero.
+#[must_use]
+pub fn counting_began(day: &str) -> String {
+    format!("Counting began on {day}. What was used before is not known.")
 }
 
 /// Where the costs of agents that state none come from.
@@ -150,6 +159,34 @@ pub fn exact_reported(count: Option<i64>) -> String {
     count.map_or_else(|| NOT_REPORTED.to_owned(), exact)
 }
 
+/// A figure that leaves something out is marked: `12.3K+`.
+#[must_use]
+pub fn marked(figure: String, complete: bool) -> String {
+    if complete {
+        figure
+    } else {
+        format!("{figure}+")
+    }
+}
+
+/// The same, read aloud.
+#[must_use]
+pub fn marked_aloud(figure: String, complete: bool) -> String {
+    if complete {
+        figure
+    } else {
+        format!("at least {figure}")
+    }
+}
+
+/// The cache writes of `sum`, as shown.
+#[must_use]
+pub fn cache_write(sum: &UsageSum) -> String {
+    let complete =
+        sum.tokens.cache_write.is_none() || (sum.tokens_complete && sum.cache_write_complete);
+    marked(reported(sum.tokens.cache_write), complete)
+}
+
 /// `$1.50`, `$1.50+` when a part has no price, or that there is none.
 #[must_use]
 pub fn cost(sum: &UsageSum) -> String {
@@ -174,29 +211,34 @@ fn dollars(micros: i64) -> String {
 
 /// Every kind of token in full, on one line.
 #[must_use]
-pub fn counts(tokens: &UsageTokens) -> String {
+pub fn counts(sum: &UsageSum) -> String {
+    let tokens = &sum.tokens;
     let cache_write = tokens.cache_write.map_or_else(
         || "cache write not reported".to_owned(),
-        |written| format!("{} cache write", number(written)),
+        |written| {
+            let written = format!("{} cache write", number(written));
+            marked_aloud(written, sum.cache_write_complete)
+        },
     );
-    format!(
+    let all = format!(
         "{} input, {} cache read, {cache_write}, {} output",
         number(tokens.input),
         number(tokens.cache_read),
         number(tokens.output),
-    )
+    );
+    marked_aloud(all, sum.tokens_complete)
 }
 
 /// A row, read aloud: numbers in full, because there is no column to see.
 #[must_use]
 pub fn row(name: &str, under: Option<&str>, sum: &UsageSum) -> String {
     let under = under.map(|text| format!(", {text}")).unwrap_or_default();
-    format!("{name}{under}: {}, {}", cost(sum), counts(&sum.tokens))
+    format!("{name}{under}: {}, {}", cost(sum), counts(sum))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{cost, prices, tokens};
+    use super::{cache_write, cost, counts, prices, tokens};
     use archductor_core::chat_usage::UsageTokens;
     use archductor_core::usage_summary::UsageSum;
 
@@ -224,12 +266,33 @@ mod tests {
             },
             estimated_cost_micros: micros,
             cost_complete: complete,
+            ..UsageSum::default()
         };
         assert_eq!(cost(&sum(Some(1_234_567_890), true)), "$1,234.57");
         assert_eq!(cost(&sum(Some(1_500_000), false)), "$1.50+");
         assert_eq!(cost(&sum(Some(9_999), true)), "<$0.01");
         assert_eq!(cost(&sum(None, false)), "No price");
         assert_eq!(cost(&UsageSum::default()), "$0.00");
+    }
+
+    #[test]
+    fn figures_that_leave_something_out_are_marked() {
+        let mut sum = UsageSum {
+            tokens: UsageTokens {
+                input: 1,
+                cache_write: Some(12_345),
+                ..UsageTokens::default()
+            },
+            ..UsageSum::default()
+        };
+        assert_eq!(cache_write(&sum), "12.3K");
+        sum.cache_write_complete = false;
+        assert_eq!(cache_write(&sum), "12.3K+");
+        assert!(counts(&sum).starts_with("1 input, 0 cache read, at least 12,345 cache write"));
+        sum.tokens_complete = false;
+        assert!(counts(&sum).starts_with("at least 1 input"));
+        sum.tokens.cache_write = None;
+        assert_eq!(cache_write(&sum), "Not reported");
     }
 
     #[test]

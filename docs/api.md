@@ -273,7 +273,11 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   otherwise the most expensive first, at most 200, with `rows_left_out`.
   `not_reported` names agents that had a chat and report no figures. `prices`
   says where the price list was read (`source`), when (`checked_on`), and for
-  which `agents` it is used.
+  which `agents` it is used. `counted_since` is the day of the oldest record;
+  nothing is known about the time before it. In a sum and in chat usage,
+  `tokens_complete` is false when the first Claude turn after a cut-off one left
+  out its sub-agents, and `cache_write_complete` is false when an agent did not
+  report its cache writes. A Claude turn that is cut off is not recorded at all.
   CLI: `archductor archcar usage-summary --days 30 --by model`.
 - Attention: `list_attention` returns `attention { queue }`, one ranked list of
   what needs a human across every workspace on this daemon (read-only; cost
