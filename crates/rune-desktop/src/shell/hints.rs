@@ -46,7 +46,7 @@ pub fn view(app: &AppState, ui: &mut Ui) {
     if app.shell.sidebar.is_open() {
         targets.push((
             "sidebar-search".to_owned(),
-            CommandId::FilterSidebar,
+            CommandId::OpenPalette,
             Side::Right,
         ));
         targets.push((

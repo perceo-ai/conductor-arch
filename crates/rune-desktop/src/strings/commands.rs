@@ -47,6 +47,7 @@ pub const NEXT_PANEL: &str = "Next panel";
 pub const PREVIOUS_PANEL: &str = "Previous panel";
 pub const SHOW_CHANGES: &str = "Show changes";
 pub const SHOW_FILES: &str = "Show files";
+pub const SHOW_SEARCH: &str = "Search in files";
 pub const SHOW_CHECKS: &str = "Show checks";
 pub const SHOW_SUMMARY: &str = "Show summary";
 pub const SHOW_TODOS: &str = "Show todos";

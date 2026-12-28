@@ -106,9 +106,9 @@ fn search(app: &AppState, ui: &Ui) -> El {
         .icon(&icons::SEARCH)
         .height(ui.theme.density.nav_row)
         .on_select(|app: &mut AppState, tx: &mut Tx| {
-            commands::invoke(app, tx, CommandId::FilterSidebar);
+            commands::invoke(app, tx, CommandId::OpenPalette);
         });
-    let row = match commands::keymap::label(&app.prefs.keymap, CommandId::FilterSidebar) {
+    let row = match commands::keymap::label(&app.prefs.keymap, CommandId::OpenPalette) {
         Some(keys) => row.detail(keys),
         None => row,
     };
