@@ -1,5 +1,5 @@
-//! The commands that ask the daemon to change something: archive a
-//! workspace, push its branch, and create, refresh or merge its pull request.
+//! The commands that ask the daemon to change something: push a
+//! workspace's branch, and create, refresh or merge its pull request.
 
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 
@@ -27,13 +27,6 @@ pub(super) fn run(app: &mut AppState, id: CommandId, workspace: String) {
 /// The request for a command, and how to name the attempt if it fails.
 fn request(id: CommandId, workspace: String) -> Option<(ArchcarRequest, &'static str)> {
     Some(match id {
-        CommandId::ArchiveWorkspace => (
-            ArchcarRequest::ArchiveWorkspace {
-                workspace,
-                remove_worktree: false,
-            },
-            copy::ARCHIVE_FAILED,
-        ),
         CommandId::PushBranch => (
             ArchcarRequest::PushBranch {
                 workspace,

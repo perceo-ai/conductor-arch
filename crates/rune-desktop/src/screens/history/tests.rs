@@ -176,6 +176,23 @@ fn restoring_is_one_press_and_the_row_leaves_the_archived_list() {
 }
 
 #[test]
+fn restoring_waits_until_the_archive_is_done() {
+    let mut harness = history(fixture_daemon(), true);
+    harness.change(|app| app.inventory.put_away("payments-retry"));
+    harness.click("history-filter-2");
+    harness.click("history-restore-payments-retry");
+    let asked = harness.daemon.requests();
+    assert!(
+        !asked
+            .iter()
+            .any(|request| matches!(request, ArchcarRequest::RestoreWorkspace { .. })),
+        "the service would refuse it"
+    );
+    let title = crate::strings::workspaces::still_archiving("Payments Retry");
+    assert_eq!(harness.state().overlays.toasts.messages(), [title.as_str()]);
+}
+
+#[test]
 fn a_refused_restore_says_why() {
     let daemon = FakeDaemon::with_inventory(fixtures::inventory());
     daemon.respond(|request| match request {

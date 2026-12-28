@@ -163,7 +163,7 @@ pub const COMMANDS: &[Command] = &[
         ARCHIVE_WORKSPACE,
         "mod+shift+a"
     )
-    .confirms(),
+    .not_while_typing(),
     row!(
         OpenWorkspaceFolder,
         Workspace,

@@ -20,7 +20,7 @@ use crate::daemon::DaemonError;
 use crate::expect_response;
 use crate::state::AppState;
 use crate::strings::dialogs::workspace_actions as copy;
-use crate::ui::overlay;
+use crate::ui::{archive, overlay};
 use crate::ui::toast::Toast;
 use crate::update;
 
@@ -153,6 +153,15 @@ pub fn update(app: &mut AppState, msg: Msg) {
             };
         }
         Msg::Answered(asked, action, outcome) => answered(app, asked, &action, outcome),
+    }
+}
+
+/// Archive the workspace the dialog is about, the way every other place
+/// does, and be done with the dialog.
+fn put_away(app: &mut AppState) {
+    if let Some(workspace) = form_mut(app).map(|form| form.workspace.clone()) {
+        super::close(app);
+        archive::archive(app, &workspace, None);
     }
 }
 

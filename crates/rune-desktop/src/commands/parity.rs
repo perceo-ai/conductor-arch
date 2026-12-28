@@ -243,7 +243,9 @@ fn every_electron_shortcut_row_is_a_command_with_the_same_keys_or_a_reason() {
             let known = ELECTRON.iter().any(|(_, keys, now)| {
                 matches!(now, Now::Is(is) if *is == id) && label(keys) == have
             });
-            let new = NEW.iter().any(|(is, keys)| *is == id && label(keys) == have);
+            let new = NEW
+                .iter()
+                .any(|(is, keys)| *is == id && label(keys) == have);
             assert!(known || new, "{id:?} has {have}, which neither table lists");
         }
     }

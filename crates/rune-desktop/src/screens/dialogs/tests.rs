@@ -932,12 +932,12 @@ fn the_default_agent_comes_from_the_daemons_list() {
 }
 
 #[test]
-fn archive_and_delete_ask_first() {
+fn archive_asks_only_about_a_waiting_agent_and_delete_always() {
     let mut harness = actions();
     harness.click("workspace-actions-archive");
     assert_eq!(sent(&harness, is_change), None);
-    assert_eq!(harness.focused().as_deref(), Some("prompt-cancel"));
-    harness.click_role("button", copy::workspace_actions::ARCHIVE_CONFIRM);
+    // Its agent waits for an answer, which archiving would cut off.
+    harness.click("prompt-confirm");
     assert_eq!(
         sent(&harness, is_change),
         Some(ArchcarRequest::ArchiveWorkspace {

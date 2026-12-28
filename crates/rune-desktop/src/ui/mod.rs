@@ -6,6 +6,7 @@
 
 mod agent_model;
 pub mod ansi;
+pub mod archive;
 mod async_action;
 pub mod dialog;
 pub mod diff;
