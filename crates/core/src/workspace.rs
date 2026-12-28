@@ -8980,6 +8980,8 @@ mutation($threadId: ID!) {{
         crate::provider_inputs::mark_failed_on(&self.conn, id, error)
     }
 
+    /// A request to continue after a usage limit only comes back while that
+    /// still counts: see [`WorkspaceStore::put_back_chat_input`].
     pub fn requeue_claimed_chat_input_front(&self, input: &QueuedChatInputRecord) -> Result<()> {
         let now = timestamp();
         before_front_queue_insert();
@@ -8994,7 +8996,11 @@ mutation($threadId: ID!) {{
                         WHEN NOT EXISTS (SELECT 1 FROM chat_queued_inputs WHERE id = ?1) THEN ?1
                         ELSE COALESCE((SELECT MIN(id) FROM chat_queued_inputs), ?1) - 1
                     END,
-                    ?2, ?3, ?4, ?5, ?6, ?7, ?8",
+                    ?2, ?3, ?4, ?5, ?6, ?7, ?8
+              WHERE ?3 != ?9 OR EXISTS (
+                SELECT 1 FROM turn_stops
+                 WHERE thread_id = ?2 AND cause = 'usage_limit'
+                   AND cleared_at IS NULL AND parked_at IS NULL)",
             params![
                 input.id,
                 input.thread_id,
@@ -9003,7 +9009,8 @@ mutation($threadId: ID!) {{
                 archcar_input_kind_as_str(input.input_kind.clone()),
                 session_kind_as_str(input.session_kind),
                 &input.created_at,
-                now
+                now,
+                crate::turn_stop::CONTINUE_INPUT
             ],
         )?;
         self.touch_chat_thread(input.thread_id, &now)?;

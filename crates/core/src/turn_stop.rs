@@ -33,7 +33,7 @@ const REFUSED_AGAIN_SECONDS: i64 = 60 * 60;
 /// What the agent is told when the person accepts the offer to continue. The
 /// refused message is already in the provider's own history. A row in the queue
 /// with this text is how an accepted offer is recognised.
-pub(crate) const CONTINUE_INPUT: &str =
+pub const CONTINUE_INPUT: &str =
     "A usage limit stopped your last turn before it finished. Continue where you left off.";
 /// Shapes kept per stop: a provider may describe one stop in several messages.
 const MAX_SHAPES: usize = 4;
@@ -642,7 +642,10 @@ impl WorkspaceStore {
                SELECT id FROM turn_stops WHERE cleared_at IS NOT NULL ORDER BY id DESC LIMIT ?1)",
             [KEPT_CLEARED_STOPS],
         )?;
-        if let Some((input, visible_input, provider)) = &refused {
+        if let Some((input_id, input, visible_input, provider)) = &refused {
+            // Together with the new row: a session that dies in between would
+            // otherwise put back what it still counts as undelivered.
+            crate::provider_inputs::settle_on(&tx, input_id)?;
             self.enqueue_chat_input_front(
                 thread_id,
                 input,
@@ -655,14 +658,19 @@ impl WorkspaceStore {
         Ok(refused.is_some())
     }
 
-    /// The chat's last message as `(text, visible text, provider)`, if it was
-    /// sent while the queue was released from a usage limit. A request to
-    /// continue does not count: the person is asked again for the new stop.
-    fn released_message(&self, thread_id: i64) -> Result<Option<(String, Option<String>, String)>> {
+    /// The chat's last message as `(input id, text, visible text, provider)`,
+    /// if it was sent while the queue was released from a usage limit. A
+    /// request to continue does not count: the person is asked again for the
+    /// new stop.
+    #[allow(clippy::type_complexity)]
+    fn released_message(
+        &self,
+        thread_id: i64,
+    ) -> Result<Option<(String, String, Option<String>, String)>> {
         Ok(self
             .conn
             .query_row(
-                "SELECT i.provider_input, i.visible_input, t.provider
+                "SELECT i.id, i.provider_input, i.visible_input, t.provider
                    FROM provider_inputs i JOIN chat_threads t ON t.id = i.thread_id
                   WHERE i.rowid = (SELECT MAX(rowid) FROM provider_inputs WHERE thread_id = ?1)
                     AND i.input_kind = 'user' AND i.state != 'failed'
@@ -674,7 +682,7 @@ impl WorkspaceStore {
                          AND (s.cleared_at IS NULL
                               OR s.cleared_at >= CAST(i.created_at AS INTEGER)))",
                 params![thread_id, CONTINUE_INPUT],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?)
     }
@@ -788,6 +796,43 @@ impl WorkspaceStore {
         Ok(())
     }
 
+    /// Put a message the agent never read back at the front of the queue.
+    /// Returns whether it did: a request to continue is dropped when the person
+    /// has stopped the chat since, or the chat has gone on. In the queue it
+    /// would count as the answer to an offer that is open again.
+    pub(crate) fn put_back_chat_input(
+        &self,
+        thread_id: i64,
+        input: &str,
+        visible_input: Option<&str>,
+        session_kind: SessionKind,
+    ) -> Result<bool> {
+        // One write transaction, so that a stop cannot come in between.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let wanted = input != CONTINUE_INPUT
+            || tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM turn_stops
+                  WHERE thread_id = ?1 AND cause = 'usage_limit'
+                    AND cleared_at IS NULL AND parked_at IS NULL)",
+                [thread_id],
+                |row| row.get(0),
+            )?;
+        if wanted {
+            self.enqueue_chat_input_front(
+                thread_id,
+                input,
+                visible_input,
+                ArchcarInputKind::User,
+                session_kind,
+            )?;
+        }
+        tx.commit()?;
+        Ok(wanted)
+    }
+
     /// The chat's current stop, which has to be the one the person was shown.
     fn offered_stop(&self, thread_id: i64, stop_id: i64) -> Result<ChatStop> {
         let stops = self.list_chat_stops(false)?;
@@ -827,13 +872,21 @@ impl WorkspaceStore {
     /// The person stopped the chat or put it away. Its messages wait for them,
     /// however long that takes.
     pub(crate) fn park_chat(&self, thread_id: i64) -> Result<()> {
-        // In this order, so that no moment has the request without the hold.
+        // Together, so that a request to continue that is being put back meets
+        // either the delete or the mark.
+        let alone = self.conn.is_autocommit();
+        let tx = alone
+            .then(|| self.conn.unchecked_transaction())
+            .transpose()?;
         self.drop_acceptance(thread_id)?;
         self.conn.execute(
             "UPDATE turn_stops SET parked_at = ?1
               WHERE thread_id = ?2 AND cleared_at IS NULL AND parked_at IS NULL",
             params![epoch_now(), thread_id],
         )?;
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
         Ok(())
     }
 
