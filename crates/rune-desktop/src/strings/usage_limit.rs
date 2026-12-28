@@ -2,7 +2,7 @@
 
 use archductor_core::turn_stop::ChatStop;
 
-use crate::domain::Date;
+use super::time::moment;
 
 pub const LABEL: &str = "Usage limit";
 pub const CONTINUE_LATER: &str = "Continue after the reset";
@@ -12,24 +12,8 @@ pub const FAILED: &str = "That could not be changed";
 pub const QUEUE_HEADING: &str = "Waiting for the usage limit";
 pub const UNKNOWN_RESET: &str = "When it resets is not known.";
 
-const DAY: i64 = 86_400;
 /// The pause after a reset, and a little more.
 const SOON: i64 = 120;
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
 /// `5-hour usage limit reached`.
 #[must_use]
 pub fn title(stop: &ChatStop) -> String {
@@ -42,35 +26,6 @@ pub fn title(stop: &ChatStop) -> String {
 pub fn resets(at: i64, utc_offset: i64, now: i64) -> String {
     let verb = if at <= now { "It reset" } else { "Resets" };
     format!("{verb} {}.", moment(at, utc_offset, now))
-}
-
-/// `today at 3:40 PM`.
-fn moment(at: i64, utc_offset: i64, now: i64) -> String {
-    let (at, now) = (at + utc_offset, now + utc_offset);
-    let time = time_of_day(at);
-    match at.div_euclid(DAY) - now.div_euclid(DAY) {
-        0 => format!("today at {time}"),
-        1 => format!("tomorrow at {time}"),
-        -1 => format!("yesterday at {time}"),
-        _ => {
-            let date = Date::from_seconds(at);
-            let month = usize::from(date.month).checked_sub(1);
-            let month = month.and_then(|month| MONTHS.get(month)).unwrap_or(&"");
-            format!("on {month} {} at {time}", date.day)
-        }
-    }
-}
-
-/// `3:40 PM`.
-fn time_of_day(local: i64) -> String {
-    let minutes = local.rem_euclid(DAY) / 60;
-    let (hour, minute) = (minutes / 60, minutes % 60);
-    let half = if hour < 12 { "AM" } else { "PM" };
-    let hour = match hour % 12 {
-        0 => 12,
-        hour => hour,
-    };
-    format!("{hour}:{minute:02} {half}")
 }
 
 /// When what waits goes out. A limit that another chat ran into can last

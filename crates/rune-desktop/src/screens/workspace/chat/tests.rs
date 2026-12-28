@@ -18,11 +18,13 @@ use super::keys;
 use super::scroll::Follow;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::screens::workspace::Msg as PaneMsg;
+use crate::settings::PrefsStore;
 use crate::state::Route;
 use crate::strings::chat as copy;
 use crate::testing::chat::FakeChat;
+use crate::testing::scratch::Scratch;
 use crate::testing::{FakeDaemon, Harness, fixtures};
-use crate::update::Msg as ShellMsg;
+use crate::update::{Msg as ShellMsg, flush_prefs};
 
 pub const THREAD: i64 = 7;
 /// Scroll positions are compared to the nearest point.
@@ -286,6 +288,38 @@ fn each_chat_remembers_where_it_was_read() {
     select(&mut harness, other);
     let (back, _) = position(&harness, other);
     assert!((back - second_at).abs() <= NEAR, "{second_at} -> {back}");
+}
+
+#[test]
+fn a_chat_is_where_it_was_read_after_a_restart() {
+    let scratch = Scratch::new("places");
+    let path = scratch.root().join("prefs.json");
+    let chat = conversation(30);
+    let start = || {
+        let store = PrefsStore::file_without_timer(path.clone());
+        open_in(&chat, Harness::builder().prefs(store))
+    };
+    let mut harness = start();
+    harness.wheel(&keys::scroll(THREAD), -900.0);
+    let (row, y) = first_row_on_screen(&harness, THREAD);
+    harness.change(flush_prefs);
+    drop(harness);
+
+    // What the agent said meanwhile does not move the reader.
+    chat.agent("Said while the app was closed");
+    let mut harness = start();
+    assert_eq!(follow(&harness, THREAD), Follow::Reading);
+    let (row_now, y_now) = first_row_on_screen(&harness, THREAD);
+    assert_eq!(row_now, row);
+    assert!((y_now - y).abs() <= 1.5, "{row} moved from {y} to {y_now}");
+
+    // Left at its end, it opens at its end.
+    harness.click(&keys::to_end(THREAD));
+    assert!(at_end(&harness, THREAD), "{:?}", position(&harness, THREAD));
+    harness.change(flush_prefs);
+    drop(harness);
+    chat.agent("And said once more");
+    assert!(at_end(&start(), THREAD));
 }
 
 /// PARITY.md, WP-09 "Done when": fifty updates inside the 250 ms window are

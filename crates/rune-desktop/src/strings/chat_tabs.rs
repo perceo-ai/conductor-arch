@@ -56,6 +56,25 @@ pub fn took(duration: &str) -> String {
     format!("Took {duration}")
 }
 
+/// What a screen reader says for a turn there is more to say about.
+#[must_use]
+pub fn took_with(duration: &str, details: &str) -> String {
+    format!("Took {duration}. {details}")
+}
+
+/// When a turn ran and on which model: `Today at 3:40 PM to 3:41 PM · Claude
+/// Opus 5`.
+#[must_use]
+pub fn turn_details(period: &str, model: Option<&str>) -> String {
+    let mut letters = period.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    let period: String = first.into_iter().chain(letters).collect();
+    match model {
+        Some(model) => format!("{period} · {model}"),
+        None => period,
+    }
+}
+
 /// What a tab says a chat is called.
 #[must_use]
 pub fn close_label(chat: &str) -> String {

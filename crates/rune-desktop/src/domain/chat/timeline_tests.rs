@@ -244,9 +244,11 @@ fn an_answer_says_how_long_its_turn_took() {
     let turns = turns.map(|(ended_seq, duration_ms)| ArchcarTurnTiming {
         ended_seq,
         duration_ms,
+        ended_at_ms: Some(ended_seq * 60_000),
+        model: Some(if ended_seq == 10 { "small" } else { "large" }.to_owned()),
     });
     let before = timeline.rows.clone();
-    timeline.time_turns(&turns);
+    timeline.time_turns(&turns, |at| Some(at + 1));
     let took: Vec<_> = timeline
         .rows
         .iter()
@@ -254,6 +256,14 @@ fn an_answer_says_how_long_its_turn_took() {
         .collect();
     // The last turn ended without an answer to put it under.
     assert_eq!(took, [("a2", 1_000), ("a4", 230)]);
+    let worked: Vec<_> = timeline
+        .rows
+        .iter()
+        .filter_map(|row| row.worked.as_ref())
+        .map(|worked| (worked.started.at, worked.ended.at, worked.model.as_deref()))
+        .collect();
+    // Two turns under one answer, on two models: which one is not certain.
+    assert_eq!(worked, [(299, 300, Some("large")), (479, 600, None)]);
     let changed = before
         .iter()
         .zip(&timeline.rows)

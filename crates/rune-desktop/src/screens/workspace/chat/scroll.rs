@@ -7,7 +7,7 @@
 //!
 //! | # | When | Then |
 //! |---|------|------|
-//! | 1 | The chat comes on screen | Put the reader back where they were: the end, or the row they were reading. A row that is gone means the end. |
+//! | 1 | The chat comes on screen | Put the reader back where they were: the end, or the row they were reading. A row that is gone means the end. A new viewport opens at its end and may go back there once more as its rows are measured: put the row back again. |
 //! | 2 | The reader scrolls towards the start, by more than [`SCROLL_SLOP`] | They are reading. Nothing moves the view until they return. |
 //! | 3 | The reader's scroll comes within [`NEAR_END`] of the end | They are following. Close the gap. |
 //! | 4 | The reader scrolls anywhere else | They are reading. |
@@ -92,6 +92,8 @@ pub struct Scroll {
     away: bool,
     /// Rule 1 is owed: the next report is the viewport appearing.
     restore: bool,
+    /// Rule 1 put this row back, and the reader has not scrolled since.
+    landing: Option<Anchor>,
     /// Rule 7 is owed: the row to hold while older rows arrive.
     held: Option<Anchor>,
     /// Rule 8: the row last jumped to, until the reader scrolls.
@@ -132,6 +134,12 @@ impl Scroll {
         self.last_offset = None;
     }
 
+    /// Rule 1 for a chat an earlier run of the app was reading at `anchor`.
+    pub fn left_at(&mut self, anchor: Anchor) {
+        self.follow = Follow::Reading;
+        self.saved = Position::At(anchor);
+    }
+
     /// The viewport reported. Returns the moves to make now, and whether to
     /// read the row at the top (rule 10; answer with [`Scroll::anchored`]).
     /// `has_row` says whether a row is still in the chat.
@@ -158,6 +166,12 @@ impl Scroll {
             // The reader has taken over: a pending hold would fight them.
             self.held = None;
             self.jumped = None;
+            self.landing = None;
+        } else if report.max - report.offset <= SCROLL_SLOP
+            && self.follow == Follow::Reading
+            && let Some(anchor) = self.landing.take()
+        {
+            return (vec![Move::ToAnchor(anchor)], false);
         }
         if self.follow == Follow::End {
             self.saved = Position::End;
@@ -169,6 +183,7 @@ impl Scroll {
         match &self.saved {
             Position::At(anchor) if has_row(&anchor.row) => {
                 self.follow = Follow::Reading;
+                self.landing = Some(anchor.clone());
                 Move::ToAnchor(anchor.clone())
             }
             Position::At(_) | Position::End => {
@@ -216,6 +231,7 @@ impl Scroll {
     pub fn jump_to(&mut self, row: String) {
         self.follow = Follow::Reading;
         self.held = None;
+        self.landing = None;
         self.jumped = Some(row.clone());
         // An anchor, not a key to scroll to: the row may be far off screen,
         // where a virtual list has not built it.
@@ -229,6 +245,7 @@ impl Scroll {
         self.follow = Follow::End;
         self.saved = Position::End;
         self.held = None;
+        self.landing = None;
         self.jumped = None;
         self.moves.push(Move::ToEnd);
     }

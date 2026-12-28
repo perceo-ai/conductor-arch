@@ -32,5 +32,6 @@ pub use keymap::{CommandId, Keymap};
 pub use source::{SettingKey, SettingValue, SettingsSource, SourceError, Stored};
 pub use store::{LoadReport, Loaded, PrefsError, PrefsStore, SaveOutcome};
 pub use view::{
-    DaemonView, DaemonViews, DraftRun, PaneLayout, Section, SectionId, Sighting, SplitDirection,
+    DaemonView, DaemonViews, DraftRun, PaneLayout, Place, Section, SectionId, Sighting,
+    SplitDirection,
 };

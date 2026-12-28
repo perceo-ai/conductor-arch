@@ -477,6 +477,25 @@ fn text_selected_in_the_chat_is_quoted_into_the_message() {
     assert_eq!(draft(&harness), written);
 }
 
+/// A table, a list and code are still that in the message they are quoted
+/// into.
+#[test]
+fn a_quote_keeps_tables_lists_and_code() {
+    const ANSWER: &str = "Two **ways**:\n\n1. Wait\n   - or `retry`\n2. Stop\n\n\
+        | Way | Cost |\n| --- | ---: |\n| Wait | 1 |\n| Stop | 2 |\n\n\
+        ```rust\nfn wait() {\n    retry();\n}\n```";
+    let chat = FakeChat::new(fixtures::FIRST_WORKSPACE, THREAD);
+    chat.user("How do I fix it?");
+    chat.agent(ANSWER);
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    let mut harness = Harness::builder().daemon(chat.daemon()).route(Route::Workspace { name }).start();
+    select_the_chat(&mut harness);
+    harness.press(Key::Command('l'), Mods { cmd: true, ..Mods::NONE });
+    let quoted: Vec<String> = ANSWER.lines().map(|line| format!("> {line}").trim_end().to_owned()).collect();
+    let written = draft(&harness);
+    assert!(written.contains(&quoted.join("\n")), "{written}");
+}
+
 #[test]
 fn the_menu_of_selected_text_quotes_it() {
     let mut harness = quoting();

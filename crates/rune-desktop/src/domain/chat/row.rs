@@ -279,6 +279,24 @@ pub struct RowImage {
     pub bytes: usize,
 }
 
+/// What is known about the work an answer ends, beyond how long it took.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Worked {
+    pub started: LocalMoment,
+    pub ended: LocalMoment,
+    /// By the agent's own name for it. `None` when it is not certain.
+    pub model: Option<String>,
+}
+
+/// A moment, and what the reader's clocks said then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LocalMoment {
+    /// Seconds since 1970.
+    pub at: i64,
+    /// How far the reader's time was ahead of UTC, in seconds.
+    pub utc_offset: i64,
+}
+
 /// One row of the timeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -297,6 +315,8 @@ pub struct Row {
     /// On the answer that ends a turn, how long the agent worked on it.
     /// Set by [`Timeline::time_turns`](super::Timeline::time_turns).
     pub took_ms: Option<u64>,
+    /// With `took_ms`, when the daemon says when the turn ended.
+    pub worked: Option<Worked>,
     /// A background task that is a subagent, not a shell command.
     pub background_agent: bool,
     /// How a command ended, when the agent said.
@@ -333,6 +353,7 @@ impl Row {
             stream: StreamState::from_wire(&item.stream_state),
             timeline_seq: item.timeline_seq,
             took_ms: None,
+            worked: None,
             background_agent: item.background_agent,
             exit_code: item.exit_code,
             task: item.background_task,
@@ -357,6 +378,7 @@ impl Row {
             stream: StreamState::Complete,
             timeline_seq: None,
             took_ms: None,
+            worked: None,
             background_agent: false,
             exit_code: None,
             task: None,
@@ -392,6 +414,7 @@ impl Row {
         self.stream.hash(&mut hasher);
         self.timeline_seq.hash(&mut hasher);
         self.took_ms.hash(&mut hasher);
+        self.worked.hash(&mut hasher);
         self.background_agent.hash(&mut hasher);
         self.exit_code.hash(&mut hasher);
         if let Some(task) = &self.task {

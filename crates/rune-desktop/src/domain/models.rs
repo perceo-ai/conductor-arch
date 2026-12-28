@@ -78,6 +78,18 @@ pub fn label(agent: &str, model: &str) -> String {
         .map_or_else(|| readable(model), |known| known.label.clone())
 }
 
+/// What to call `model` when it is not said whose it is: the catalogue
+/// knows.
+#[must_use]
+pub fn name(model: &str) -> String {
+    corpus()
+        .providers
+        .values()
+        .flat_map(|offer| &offer.models)
+        .find(|known| known.id == model)
+        .map_or_else(|| readable(model), |known| known.label.clone())
+}
+
 /// A name made from a model id nobody named: `claude-fable-5-2` is
 /// "Claude Fable 5.2" and `claude-opus-6[1m]` is "Claude Opus 6 1M".
 ///

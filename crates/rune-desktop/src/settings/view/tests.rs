@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use super::{DaemonView, DaemonViews, PaneLayout, Sighting, SplitDirection};
+use super::{DaemonView, DaemonViews, PaneLayout, Place, Sighting, SplitDirection};
 use crate::daemon::DaemonId;
 use crate::domain::{ChatId, LayoutPresetId, WorkspaceId};
 
@@ -51,6 +51,22 @@ fn forgetting_a_workspace_takes_it_out_of_everything() {
     assert_eq!(view.panes.workspaces, [WorkspaceId(3)]);
     assert_eq!(view.panes.focused, 0, "focus stays on the pane that had it");
     assert_eq!(view.remembered(), ids(&[3, 7]));
+}
+
+#[test]
+fn the_places_in_a_forgotten_workspace_go_with_it() {
+    let mut view = DaemonView::default();
+    let place = |workspace| Place {
+        workspace,
+        row: "row-1".to_owned(),
+        offset: -4,
+    };
+    view.places.insert(ChatId(1), place(Some(WorkspaceId(8))));
+    view.places.insert(ChatId(2), place(None));
+    assert_eq!(view.remembered(), ids(&[8]));
+    view.forget_workspace(WorkspaceId(8));
+    assert_eq!(view.places.keys().copied().collect::<Vec<_>>(), [ChatId(2)]);
+    assert!(!view.is_empty());
 }
 
 #[test]

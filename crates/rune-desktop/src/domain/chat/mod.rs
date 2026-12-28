@@ -10,6 +10,7 @@
 //! - [`card`]: what an event row says, read out of its title and body.
 //! - [`generation`]: whether the agent is producing output.
 //! - [`busy`]: whether the chat as a whole is working, and when it stops.
+//! - [`quote`]: the markdown of what is selected in a message.
 //! - [`rail`]: the index of the reader's own messages.
 //! - [`text`]: what part of a message body a person should see.
 //! - [`ask`]: what a pending question, permission or plan is.
@@ -25,6 +26,7 @@ pub mod card;
 pub mod context;
 pub mod effort;
 pub mod generation;
+pub mod quote;
 pub mod rail;
 pub mod row;
 pub mod search;
