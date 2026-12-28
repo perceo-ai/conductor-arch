@@ -270,7 +270,8 @@ const EXPIRED_TOKEN_SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 /// How many of a workspace's files one listing holds. Large enough for any
 /// repository a person works in, and still a small message.
 const WORKSPACE_FILES_LISTED: usize = 20_000;
-/// How often mid-turn metadata/summary maintenance may run for one thread.
+/// How long mid-turn metadata/summary maintenance pauses between two runs for
+/// one thread.
 const MID_TURN_CONTEXT_INTERVAL: Duration = Duration::from_secs(2);
 
 /// How often the daemon checks whether a chat's queue is due another look.
@@ -7522,24 +7523,74 @@ fn name_chat_deterministically(db_path: &Path, thread_id: i64, request: &str) ->
     store.apply_deterministic_names(thread_id, &context, &names)
 }
 
-/// Rate limit for mid-turn context maintenance, keyed by chat thread.
+/// Spaces out mid-turn context maintenance, per chat: the next run may start
+/// [`MID_TURN_CONTEXT_INTERVAL`] after the last one *ended*. Counted from its
+/// start, a run that took longer was followed by the next at once, and the
+/// chat's maintenance never paused.
 ///
 /// Turn boundaries bypass this entirely; it only throttles the per-token
 /// `SessionMessagesUpdated` stream.
-fn context_maintenance_is_due(thread_id: i64) -> bool {
-    static LAST_RUN: std::sync::OnceLock<Mutex<HashMap<i64, Instant>>> = std::sync::OnceLock::new();
-    let cell = LAST_RUN.get_or_init(|| Mutex::new(HashMap::new()));
-    let Ok(mut last_run) = cell.lock() else {
-        return false;
-    };
-    let now = Instant::now();
-    match last_run.get(&thread_id) {
-        Some(previous) if now.duration_since(*previous) < MID_TURN_CONTEXT_INTERVAL => false,
-        _ => {
-            last_run.insert(thread_id, now);
-            true
+#[derive(Default)]
+struct MidTurnThrottle {
+    /// When each chat's last run ended. `None` while one is asked for or going.
+    last_end: BTreeMap<(usize, i64), Option<Instant>>,
+}
+
+impl MidTurnThrottle {
+    /// Whether a run may start. The caller then starts one.
+    fn claim(&mut self, chat: (usize, i64), now: Instant) -> bool {
+        let due = match self.last_end.get(&chat) {
+            None => true,
+            Some(None) => false,
+            Some(Some(end)) => now.duration_since(*end) >= MID_TURN_CONTEXT_INTERVAL,
+        };
+        if due {
+            self.last_end.insert(chat, None);
         }
+        due
     }
+}
+
+static MID_TURN_THROTTLE: Mutex<MidTurnThrottle> = Mutex::new(MidTurnThrottle {
+    last_end: BTreeMap::new(),
+});
+
+/// Marks a chat's context maintenance as going until dropped, so that a panic
+/// in it cannot hold back the later ones.
+struct ContextRun((usize, i64));
+
+impl ContextRun {
+    fn start(chat: (usize, i64)) -> Self {
+        Self::note(chat, None);
+        Self(chat)
+    }
+
+    fn note(chat: (usize, i64), end: Option<Instant>) {
+        MID_TURN_THROTTLE
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .last_end
+            .insert(chat, end);
+    }
+}
+
+impl Drop for ContextRun {
+    fn drop(&mut self) {
+        Self::note(self.0, Some(Instant::now()));
+    }
+}
+
+/// Names a chat for the context maintenance. By daemon state as well, because
+/// unit tests hold several in one process.
+fn context_key(state: &Arc<Mutex<ServerState>>, thread_id: i64) -> (usize, i64) {
+    (Arc::as_ptr(state) as usize, thread_id)
+}
+
+fn context_maintenance_is_due(state: &Arc<Mutex<ServerState>>, thread_id: i64) -> bool {
+    MID_TURN_THROTTLE
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .claim(context_key(state, thread_id), Instant::now())
 }
 
 /// Run slow work an event asked for without holding the event pump.
@@ -7561,10 +7612,10 @@ fn run_off_the_event_pump(work: impl FnOnce() + Send + 'static) {
 /// event pump that held back everything behind it, including the turn boundary
 /// that sends the next queued message.
 fn maintain_context_in_background(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
-    // Keyed by daemon state as well: unit tests hold several in one process.
-    let key = (Arc::as_ptr(state) as usize, thread_id);
+    let key = context_key(state, thread_id);
     let state = Arc::clone(state);
     run_once_at_a_time(key, move || {
+        let _run = ContextRun::start(key);
         apply_agent_metadata_for_thread(&state, thread_id);
         if let Some(workspace) = workspace_name_for_thread(&state, thread_id) {
             refresh_workspace_context_after_change(&state, &workspace, Some(thread_id));
@@ -7641,16 +7692,14 @@ fn handle_session_event(state: &Arc<Mutex<ServerState>>, event: ArchcarEvent) {
     // the evidence streams behind workspace/current-chat summaries.
     //
     // A turn boundary is rare and authoritative, so it always runs. A message
-    // update is emitted once per provider event — per streamed token — and both
-    // passes below re-read the whole thread (the metadata scan rebuilds the full
-    // projection), so running them per token made the daemon's cost quadratic in
-    // the length of the chat whether or not any client was attached. Mid-turn
-    // application only exists to apply names a little sooner, which a couple of
-    // seconds of delay does not harm.
+    // update is emitted once per provider event — per streamed token — and the
+    // summary runs git, so those runs are spaced out. Mid-turn application only
+    // exists to apply names a little sooner, which a couple of seconds of delay
+    // does not harm.
     let refresh_thread_id = match &event {
         ArchcarEvent::TurnCompleted { thread_id, .. } => Some(*thread_id),
         ArchcarEvent::SessionMessagesUpdated { thread_id } => {
-            context_maintenance_is_due(*thread_id).then_some(*thread_id)
+            context_maintenance_is_due(state, *thread_id).then_some(*thread_id)
         }
         _ => None,
     };
@@ -10732,7 +10781,7 @@ mod tests {
     use serde_json::json;
 
     fn empty_state(temp: &Path) -> Arc<Mutex<ServerState>> {
-        Arc::new(Mutex::new(ServerState {
+        let state = Arc::new(Mutex::new(ServerState {
             db_path: temp.join("state.db"),
             logs_dir: temp.join("logs"),
             shutting_down: false,
@@ -10749,7 +10798,16 @@ mod tests {
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
-        }))
+        }));
+        // The pause is kept per state by its address, which can be one that a
+        // finished test gave back.
+        let address = Arc::as_ptr(&state) as usize;
+        MID_TURN_THROTTLE
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .last_end
+            .retain(|(of, _), _| *of != address);
+        state
     }
 
     /// A remote client that authenticates and then goes silent — a phone that
@@ -14468,6 +14526,39 @@ exit 1
         assert_eq!(title_of(&store, thread_id), "New Chat");
         handle_session_event(&state, turn_completed(thread_id));
         assert_eq!(title_of(&store, thread_id), "Webhook Retries");
+    }
+
+    /// A run that takes longer than the pause used to be followed by the next
+    /// one at once, for as long as the chat streamed.
+    #[test]
+    fn mid_turn_maintenance_pauses_after_a_run_ends() {
+        let chat = (0, 1);
+        let start = Instant::now();
+        let mut throttle = MidTurnThrottle::default();
+        assert!(throttle.claim(chat, start));
+        // Still going, for longer than the pause.
+        assert!(!throttle.claim(chat, start + MID_TURN_CONTEXT_INTERVAL * 3));
+        assert!(throttle.claim((0, 2), start), "chats do not share a pause");
+
+        let end = start + MID_TURN_CONTEXT_INTERVAL * 3;
+        throttle.last_end.insert(chat, Some(end));
+        let almost = Duration::from_millis(1);
+        assert!(!throttle.claim(chat, end + MID_TURN_CONTEXT_INTERVAL - almost));
+        assert!(throttle.claim(chat, end + MID_TURN_CONTEXT_INTERVAL));
+    }
+
+    #[test]
+    fn a_panic_in_a_context_run_does_not_hold_back_the_next() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = empty_state(temp.path());
+        let chat = context_key(&state, 1);
+        assert!(context_maintenance_is_due(&state, 1));
+        let _ = std::panic::catch_unwind(|| {
+            let _run = ContextRun::start(chat);
+            panic!("expected by this test");
+        });
+        let last_end = MID_TURN_THROTTLE.lock().unwrap().last_end[&chat];
+        assert!(last_end.is_some(), "the run still counts as going");
     }
 
     /// A codex session busy for one input, with a follow-up waiting in its
