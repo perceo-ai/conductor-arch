@@ -3101,6 +3101,14 @@ impl WorkspaceStore {
         )?;
         self.conn
             .execute("DELETE FROM tasks WHERE workspace_id = ?1", [workspace_id])?;
+        // Disk care deletes logs by these dates. A path is given out again when
+        // a name and a process number are, so the last deletion counts.
+        self.conn.execute(
+            "INSERT INTO deleted_workspace_logs (log_path, deleted_at)
+             SELECT DISTINCT log_path, ?2 FROM processes WHERE workspace_id = ?1
+             ON CONFLICT(log_path) DO UPDATE SET deleted_at = excluded.deleted_at",
+            params![workspace_id, timestamp()],
+        )?;
         self.conn.execute(
             "DELETE FROM processes WHERE workspace_id = ?1",
             [workspace_id],
@@ -3113,6 +3121,13 @@ impl WorkspaceStore {
         )?;
         self.conn.execute(
             "DELETE FROM chat_messages
+             WHERE thread_id IN (SELECT id FROM chat_threads WHERE workspace_id = ?1)",
+            [workspace_id],
+        )?;
+        // Thread ids are reused, so a question left behind would turn up in
+        // whichever new chat inherits the id.
+        self.conn.execute(
+            "DELETE FROM provider_interactions
              WHERE thread_id IN (SELECT id FROM chat_threads WHERE workspace_id = ?1)",
             [workspace_id],
         )?;
@@ -19578,8 +19593,28 @@ CUSTOM_VALUE = "from-settings"
             )
             .unwrap();
 
+        store
+            .conn
+            .execute(
+                "INSERT INTO provider_interactions (
+                    id, provider_key, workspace, thread_id, session_id, native_id, kind,
+                    title, detail, choices_json, native_request_json, request_fingerprint,
+                    status, created_at
+                 ) VALUES ('ask-1', 'claude', 'berlin', ?1, ?2, 'n', '\"question\"',
+                    't', 'd', '[]', '{}', 'f', 'pending', '1')",
+                params![thread.id, process.id],
+            )
+            .unwrap();
+
         let deleted = store.delete("berlin", false, false).unwrap();
 
+        let orphan_questions: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM provider_interactions", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(orphan_questions, 0);
         assert_eq!(deleted.name, "berlin");
         assert!(workspace.path.exists());
         assert!(store.get_by_name("berlin").is_err());

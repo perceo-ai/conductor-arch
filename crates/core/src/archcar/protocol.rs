@@ -8,6 +8,7 @@ use crate::archcar::harness_contract::{
 };
 use crate::background_tasks::{BackgroundTask, StartBackgroundTask};
 use crate::codex_tui::{CodexContextUsage, CodexInlineEvent};
+use crate::disk_care::{DiskCarePlan, DiskCareStatus};
 use crate::doctor::SetupReport;
 use crate::keep_awake::KeepAwakeStatus;
 use crate::provider_events::ProviderEventRecord;
@@ -961,6 +962,13 @@ pub enum ArchcarRequest {
     SetKeepAwake {
         enabled: bool,
     },
+    /// How much the daemon stores on its disk, and whether it is tidying up.
+    GetDiskCare,
+    /// What `FreeUpDisk` would drop. Show it to the person before sending that.
+    PlanFreeUpDisk,
+    /// Drop what is no longer needed and shrink the database file. Answers at
+    /// once; `GetDiskCare` follows the work.
+    FreeUpDisk,
     /// Resolve the tools the daemon needs against the *service's* PATH rather
     /// than the caller's, which is the difference that makes a service-hosted
     /// daemon fail where the shell succeeds.
@@ -1677,6 +1685,12 @@ pub enum ArchcarResponse {
     },
     KeepAwakeStatus {
         status: KeepAwakeStatus,
+    },
+    DiskCareStatus {
+        status: DiskCareStatus,
+    },
+    DiskCarePlan {
+        plan: DiskCarePlan,
     },
     /// The update is in place and the daemon restarts right after answering;
     /// the service manager (or the desktop app) starts the new binary.
@@ -2907,6 +2921,9 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ),
         ArchcarRequest::SetAutoUpdate { enabled } => format!("set_auto_update enabled={enabled}"),
         ArchcarRequest::GetKeepAwake => "get_keep_awake".to_owned(),
+        ArchcarRequest::GetDiskCare => "get_disk_care".to_owned(),
+        ArchcarRequest::PlanFreeUpDisk => "plan_free_up_disk".to_owned(),
+        ArchcarRequest::FreeUpDisk => "free_up_disk".to_owned(),
         ArchcarRequest::SetKeepAwake { enabled } => format!("set_keep_awake enabled={enabled}"),
         ArchcarRequest::ServiceDoctor => "service_doctor".to_owned(),
         ArchcarRequest::InstallService { input } => format!(
@@ -3575,6 +3592,14 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             status.restart_pending,
             status.can_self_update,
             status.auto_update
+        ),
+        ArchcarResponse::DiskCarePlan { plan } => format!(
+            "disk_care_plan logs={} log_bytes={} questions={} raw_copies={}",
+            plan.logs, plan.log_bytes, plan.questions, plan.raw_copies
+        ),
+        ArchcarResponse::DiskCareStatus { status } => format!(
+            "disk_care_status database_bytes={} log_bytes={} activity={:?}",
+            status.database_bytes, status.log_bytes, status.activity
         ),
         ArchcarResponse::KeepAwakeStatus { status } => format!(
             "keep_awake_status enabled={} held={} reason={:?}",

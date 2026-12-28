@@ -12,6 +12,7 @@ pub mod chat_transcript;
 pub mod chat_usage;
 mod checkout_files;
 pub mod codex_tui;
+pub mod disk_care;
 pub mod doctor;
 pub mod env_flags;
 pub mod fd_limit;

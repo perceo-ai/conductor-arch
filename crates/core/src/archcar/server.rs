@@ -536,6 +536,8 @@ impl ArchcarServer {
         spawn_update_check_refresher(&self.state, Arc::clone(&shutdown));
         let working = Arc::clone(&self.state);
         crate::keep_awake::watch(move || agents_working(&working));
+        let working = Arc::clone(&self.state);
+        crate::disk_care::watch(move || agents_working(&working));
         spawn_chat_projection_backfill(&self.state);
         spawn_expired_token_device_sweeper(&self.state, Arc::clone(&shutdown));
         // Kept for an in-place restart: the listener thread drops its own
@@ -596,6 +598,7 @@ impl ArchcarServer {
         let shutdown_result = shutdown_managed_sessions(&self.state, "Archcar is shutting down.");
         put_back_held_inputs_at_shutdown(&self.state);
         crate::keep_awake::stop();
+        crate::disk_care::stop();
         if serve_error.is_none()
             && RESTART_REQUESTED.load(Ordering::SeqCst)
             && !SIGNALLED.load(Ordering::SeqCst)
@@ -4950,6 +4953,22 @@ fn dispatch_request_with_auth(
         ArchcarRequest::GetKeepAwake => ArchcarResponse::KeepAwakeStatus {
             status: crate::keep_awake::shared().status(),
         },
+        ArchcarRequest::GetDiskCare => ArchcarResponse::DiskCareStatus {
+            status: crate::disk_care::shared().status(),
+        },
+        ArchcarRequest::PlanFreeUpDisk => match crate::disk_care::shared().plan() {
+            Ok(plan) => ArchcarResponse::DiskCarePlan { plan },
+            Err(err) => ArchcarResponse::Error {
+                message: format!("{err:#}"),
+            },
+        },
+        ArchcarRequest::FreeUpDisk => {
+            let care = crate::disk_care::shared();
+            care.free_up();
+            ArchcarResponse::DiskCareStatus {
+                status: care.status(),
+            }
+        }
         ArchcarRequest::SetKeepAwake { enabled } => {
             let keep_awake = crate::keep_awake::shared();
             match keep_awake.set_enabled(enabled) {
@@ -8735,6 +8754,8 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::GetServiceStatus
             | ArchcarRequest::GetUpdateStatus
             | ArchcarRequest::GetKeepAwake
+            | ArchcarRequest::GetDiskCare
+            | ArchcarRequest::PlanFreeUpDisk
             | ArchcarRequest::ServiceDoctor
             | ArchcarRequest::GetRemoteAccess
             | ArchcarRequest::DiscoverTailscalePeers { .. }

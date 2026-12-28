@@ -136,6 +136,13 @@ pub(crate) fn migrate_workspace_db(conn: &Connection) -> Result<bool> {
 }
 
 fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
+    // Lets a new file give back free pages in small steps (see `disk_care`).
+    // SQLite takes this only before the first page is written; an existing
+    // file gets it when it is compacted.
+    let pages: i64 = conn.pragma_query_value(None, "page_count", |row| row.get(0))?;
+    if pages == 0 {
+        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+    }
     let journal_mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
     if journal_mode != "wal" {
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -493,6 +500,11 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           workspace_id INTEGER PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
           changes_scope TEXT,
           updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS deleted_workspace_logs (
+          log_path TEXT PRIMARY KEY,
+          deleted_at TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS workspace_lifecycle_jobs (

@@ -1,11 +1,13 @@
-//! The Advanced section: the app's updates, and finishing work that was
-//! interrupted.
+//! The Advanced section: the app's updates, disk space, and finishing work
+//! that was interrupted.
 //!
 //! The update row shows where `app.os.updater` stands and is the way to an
 //! update the person closed the prompt for. A copy of the app that does
 //! not update itself (a build from source) can still ask Archductor's
 //! background service which version is the latest, and says whether it is
 //! behind.
+
+pub mod disk;
 
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use rune::{El, col};
@@ -33,6 +35,7 @@ pub struct State {
     /// copy of the app that does not update itself.
     pub update: AsyncAction,
     pub recovery: AsyncAction,
+    pub disk: disk::State,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -41,12 +44,15 @@ pub enum Msg {
     /// Install the update that is ready, or open its download.
     InstallUpdate,
     Recover,
+    ReadDisk,
+    FreeUpDisk,
 }
 
 /// The rows search can find.
 pub fn entries() -> Vec<Entry> {
     vec![
         Entry::row(Section::Advanced, UPDATE_ROW, copy::APP_UPDATES, copy::CHECK),
+        Entry::row(Section::Advanced, disk::ROW, copy::DISK, copy::DISK_FREE_UP),
         Entry::row(Section::Advanced, RECOVERY_ROW, copy::RECOVERY, copy::RECOVERY_DETAIL),
     ]
 }
@@ -109,6 +115,8 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::CheckForUpdates => ask_the_service(app),
         Msg::InstallUpdate => prompt::update(app, prompt::Msg::Install),
         Msg::Recover => recover(app),
+        Msg::ReadDisk => disk::load(app),
+        Msg::FreeUpDisk => disk::ask_first(app),
     }
 }
 
@@ -199,5 +207,6 @@ pub fn view(app: &AppState, ui: &Ui) -> El {
                 .build(ui),
         )
         .child(group(ui, copy::UPDATES, vec![padded(updates, UPDATE_ROW)]))
+        .child(group(ui, copy::STORAGE, vec![padded(disk::view(app, ui), disk::ROW)]))
         .child(group(ui, copy::REPAIR, vec![padded(recovery, RECOVERY_ROW)]))
 }

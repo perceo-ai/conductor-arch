@@ -92,15 +92,17 @@ pub fn save_failed(reason: &str) -> String {
     format!("{NOT_SAVED}: {reason}")
 }
 
-/// A size for people: "3.0 MB", "640 KB".
+/// A size for people: "2.5 GB", "3.0 MB", "640 KB".
 #[must_use]
 pub fn size(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = KB * KB;
+    const GB: u64 = MB * KB;
     if bytes >= MB {
         // One decimal place, by integer arithmetic: no lossy casts.
-        let tenths = bytes.saturating_mul(10) / MB;
-        format!("{}.{} MB", tenths / 10, tenths % 10)
+        let (unit, name) = if bytes >= GB { (GB, "GB") } else { (MB, "MB") };
+        let tenths = bytes.saturating_mul(10) / unit;
+        format!("{}.{} {name}", tenths / 10, tenths % 10)
     } else if bytes >= KB {
         format!("{} KB", bytes / KB)
     } else {
