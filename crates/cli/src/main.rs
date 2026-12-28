@@ -649,6 +649,12 @@ enum ArchcarCommand {
         #[arg(value_parser = ["on", "off"])]
         state: String,
     },
+    /// Show whether the daemon's machine is kept awake while agents work, or
+    /// turn that on or off.
+    KeepAwake {
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
+    },
     /// List repositories, workspaces, and active chat strips in one request.
     InventorySnapshot,
     /// List repositories with workspace counts.
@@ -2267,6 +2273,14 @@ fn run_cli() -> Result<()> {
                 ArchcarCommand::AutoUpdate { state } => {
                     print_archcar_response(client.send(ArchcarRequest::SetAutoUpdate {
                         enabled: state == "on",
+                    })?);
+                }
+                ArchcarCommand::KeepAwake { state } => {
+                    print_archcar_response(client.send(match state {
+                        Some(state) => ArchcarRequest::SetKeepAwake {
+                            enabled: state == "on",
+                        },
+                        None => ArchcarRequest::GetKeepAwake,
                     })?);
                 }
                 ArchcarCommand::Achievements { locked, names } => {
@@ -5977,6 +5991,12 @@ fn print_archcar_response(response: ArchcarResponse) {
         }
         ArchcarResponse::ServiceStatus { status } => print_service_status(&status),
         ArchcarResponse::UpdateStatus { status } => print_update_status(&status),
+        ArchcarResponse::KeepAwakeStatus { status } => {
+            println!(
+                "{}",
+                describe_keep_awake(&status, archductor_core::update_check::now_epoch_seconds())
+            );
+        }
         ArchcarResponse::UpdateApplied { update } => {
             if update.downloaded {
                 println!(
@@ -7326,6 +7346,37 @@ fn transfer_failure_state(
         "Re-run the same command to continue; finished steps are detected and skipped.".to_owned(),
     );
     Some(lines.join("\n"))
+}
+
+/// One line saying whether the machine is kept awake, and why.
+fn describe_keep_awake(status: &archductor_core::keep_awake::KeepAwakeStatus, now: u64) -> String {
+    use archductor_core::keep_awake::KeepAwakeReason;
+    match status.reason {
+        KeepAwakeReason::Unsupported => "Awake: not available on this system".to_owned(),
+        KeepAwakeReason::Off => "Awake: off in settings".to_owned(),
+        KeepAwakeReason::Idle => "Awake: not held, no agent is working".to_owned(),
+        KeepAwakeReason::LowBattery => match status.battery_percent {
+            Some(percent) => format!("Awake: not held, battery at {percent}%"),
+            None => "Awake: not held, battery is low".to_owned(),
+        },
+        KeepAwakeReason::Working if !status.held => {
+            "Awake: not held yet, though agents are working; the daemon log says more".to_owned()
+        }
+        KeepAwakeReason::Working => {
+            let minutes = status
+                .since
+                .map_or(0, |since| now.saturating_sub(since) / 60);
+            let since = match minutes {
+                0 => "less than a minute".to_owned(),
+                1 => "1 minute".to_owned(),
+                minutes => format!("{minutes} minutes"),
+            };
+            format!(
+                "Awake: held for {since}, agents working in {}",
+                status.workspaces.join(", ")
+            )
+        }
+    }
 }
 
 fn print_update_status(status: &archductor_core::self_update::UpdateStatus) {
@@ -9084,6 +9135,65 @@ mod tests {
             }
         ));
         assert!(try_parse(["archductor", "archcar", "auto-update", "maybe"]).is_err());
+    }
+
+    #[test]
+    fn keep_awake_shows_or_takes_on_or_off() {
+        for (arguments, expected) in [
+            (vec!["archductor", "archcar", "keep-awake"], None),
+            (
+                vec!["archductor", "archcar", "keep-awake", "off"],
+                Some("off"),
+            ),
+        ] {
+            let Command::Archcar {
+                command: ArchcarCommand::KeepAwake { state },
+            } = command_of(&arguments)
+            else {
+                panic!("{arguments:?} is the keep-awake command");
+            };
+            assert_eq!(state.as_deref(), expected);
+        }
+        assert!(try_parse(["archductor", "archcar", "keep-awake", "maybe"]).is_err());
+    }
+
+    #[test]
+    fn keep_awake_is_told_in_one_line() {
+        use archductor_core::keep_awake::{KeepAwakeReason, KeepAwakeStatus};
+        let status = |reason, held| KeepAwakeStatus {
+            enabled: reason != KeepAwakeReason::Off,
+            supported: reason != KeepAwakeReason::Unsupported,
+            held,
+            since: held.then_some(1_000),
+            workspaces: vec!["docs-site".to_owned(), "payments-retry".to_owned()],
+            reason,
+            battery_percent: (reason == KeepAwakeReason::LowBattery).then_some(8),
+        };
+        for (reason, held, line) in [
+            (
+                KeepAwakeReason::Working,
+                true,
+                "Awake: held for 2 minutes, agents working in docs-site, payments-retry",
+            ),
+            (
+                KeepAwakeReason::Idle,
+                false,
+                "Awake: not held, no agent is working",
+            ),
+            (
+                KeepAwakeReason::LowBattery,
+                false,
+                "Awake: not held, battery at 8%",
+            ),
+            (KeepAwakeReason::Off, false, "Awake: off in settings"),
+            (
+                KeepAwakeReason::Unsupported,
+                false,
+                "Awake: not available on this system",
+            ),
+        ] {
+            assert_eq!(describe_keep_awake(&status(reason, held), 1_130), line);
+        }
     }
 
     #[test]

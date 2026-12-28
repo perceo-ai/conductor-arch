@@ -7,6 +7,7 @@ use crate::archcar::harness_contract::{ProviderInteractionDraft, ProviderInterac
 use crate::background_tasks::{BackgroundTask, StartBackgroundTask};
 use crate::codex_tui::{CodexContextUsage, CodexInlineEvent};
 use crate::doctor::SetupReport;
+use crate::keep_awake::KeepAwakeStatus;
 use crate::provider_events::ProviderEventRecord;
 use crate::provider_interactions::ProviderInteractionRecord;
 use crate::self_update::{AppliedUpdate, UpdateStatus};
@@ -921,6 +922,13 @@ pub enum ArchcarRequest {
     SetAutoUpdate {
         enabled: bool,
     },
+    /// Whether the daemon keeps its machine awake while agents work, and
+    /// whether it is doing so now.
+    GetKeepAwake,
+    /// Turn that on or off. It is on until someone turns it off.
+    SetKeepAwake {
+        enabled: bool,
+    },
     /// Resolve the tools the daemon needs against the *service's* PATH rather
     /// than the caller's, which is the difference that makes a service-hosted
     /// daemon fail where the shell succeeds.
@@ -1623,6 +1631,9 @@ pub enum ArchcarResponse {
     },
     UpdateStatus {
         status: UpdateStatus,
+    },
+    KeepAwakeStatus {
+        status: KeepAwakeStatus,
     },
     /// The update is in place and the daemon restarts right after answering;
     /// the service manager (or the desktop app) starts the new binary.
@@ -2780,6 +2791,8 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
             version.as_deref().unwrap_or("latest")
         ),
         ArchcarRequest::SetAutoUpdate { enabled } => format!("set_auto_update enabled={enabled}"),
+        ArchcarRequest::GetKeepAwake => "get_keep_awake".to_owned(),
+        ArchcarRequest::SetKeepAwake { enabled } => format!("set_keep_awake enabled={enabled}"),
         ArchcarRequest::ServiceDoctor => "service_doctor".to_owned(),
         ArchcarRequest::InstallService { input } => format!(
             "install_service listen={}",
@@ -3442,6 +3455,10 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             status.restart_pending,
             status.can_self_update,
             status.auto_update
+        ),
+        ArchcarResponse::KeepAwakeStatus { status } => format!(
+            "keep_awake_status enabled={} held={} reason={:?}",
+            status.enabled, status.held, status.reason
         ),
         ArchcarResponse::UpdateApplied { update } => format!(
             "update_applied from={} to={} downloaded={}",
