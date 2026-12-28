@@ -296,3 +296,63 @@ fn a_period_that_makes_no_sense_is_refused() {
     let longest = store.usage_summary(MAX_DAYS, UsageGroup::Day).unwrap();
     assert_eq!(longest.rows.len(), MAX_DAYS as usize);
 }
+
+/// Where the clocks go forward at midnight, that day begins at 01:00, and
+/// the hour before it still belongs to the day before.
+#[cfg(unix)]
+#[test]
+fn a_day_without_a_midnight_leaves_out_the_hour_before_it() {
+    // Such a zone every year on day 115, spelled out so that no change of a
+    // country's rules can break this. It holds for a whole process, so this
+    // test runs itself again in one of its own.
+    const ZONE: &str = "AAA-2BBB,J115/0,J300/24";
+    if std::env::var("TZ").as_deref() != Ok(ZONE) {
+        let name = "usage_summary::tests::a_day_without_a_midnight_leaves_out_the_hour_before_it";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env("TZ", ZONE)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && said.contains("1 passed"),
+            "{said}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(&temp, &[]);
+    let (back, day, from): (u32, String, i64) = store
+        .conn
+        .query_row(
+            "WITH RECURSIVE days(back, day) AS (
+               SELECT 0, date('now', 'localtime') UNION ALL
+               SELECT back + 1, date(day, '-1 day') FROM days WHERE back < 365)
+             SELECT back, day, CAST(strftime('%s', day, 'utc') AS INTEGER) FROM days
+              WHERE datetime(day, 'utc', 'localtime') != datetime(day)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    for (after, input) in [(30 * 60, 7), (61 * 60, 5)] {
+        store
+            .conn
+            .execute(
+                "INSERT INTO usage_records
+                   (recorded_at, thread_id, workspace_id, workspace, repository, agent, model,
+                    input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, cost_usd)
+                 VALUES (?1, 1, 1, 'berlin', 'demo', 'claude', 'claude-fixture', ?2, 0, 0, 0, 1)",
+                params![from + after, input],
+            )
+            .unwrap();
+    }
+    let summary = store.usage_summary(back + 1, UsageGroup::Day).unwrap();
+    assert_eq!(summary.total.tokens.input, 5);
+    let on_the_day = summary
+        .rows
+        .iter()
+        .find(|row| row.name.as_deref() == Some(day.as_str()))
+        .unwrap();
+    assert_eq!(on_the_day.sum.tokens.input, 5);
+}
