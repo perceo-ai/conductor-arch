@@ -5023,7 +5023,7 @@ fn usage_summary_text(summary: &archductor_core::usage_summary::UsageSummary) ->
         summary.prices.checked_on
     ));
     if !summary.total.cost_complete {
-        text.push_str("A cost with + misses tokens of a model that has no price.\n");
+        text.push_str("A cost with + leaves out tokens without a known price.\n");
     }
     if !summary.not_reported.is_empty() {
         text.push_str(&format!(
@@ -8856,7 +8856,7 @@ mod tests {
         assert!(line("total").ends_with("$1.50+"));
         line("since 2026-12-21");
         line("and 3 more");
-        line("A cost with + misses");
+        line("A cost with + leaves out");
         line("Not reported by: devin");
         line("Prices for codex: https://example.com/prices (checked 2026-12-01)");
     }
