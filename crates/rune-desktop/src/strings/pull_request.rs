@@ -83,6 +83,7 @@ pub const fn action(action: Action) -> &'static str {
         Action::ResolveConflicts => "Resolve conflicts",
         Action::FixChecks => "Fix checks",
         Action::UpdateBranch => "Update branch",
+        Action::AnswerReview => "Fix comments",
         Action::Review => "Review",
         Action::Merge => "Merge",
     }
@@ -101,6 +102,7 @@ pub const fn action_help(action: Action) -> &'static str {
         }
         Action::FixChecks => "Asks the agent in chat to fix the failing checks",
         Action::UpdateBranch => "Asks the agent in chat to bring this branch up to date",
+        Action::AnswerReview => "Asks the agent in chat to deal with the open review comments",
         Action::Review => "Asks the agent in chat to look over this pull request",
         Action::Merge => "Asks the agent in chat to merge this pull request",
     }
@@ -115,12 +117,84 @@ pub const fn asked(action: Action) -> &'static str {
         Action::ResolveConflicts => "Asked the agent to resolve the conflicts",
         Action::FixChecks => "Asked the agent to fix the checks",
         Action::UpdateBranch => "Asked the agent to update this branch",
+        Action::AnswerReview => "Asked the agent to deal with the review comments",
         Action::Review => "Asked the agent to look over the pull request",
         Action::Merge => "Asked the agent to merge the pull request",
     }
 }
 
 pub const ASKED_REVIEW: &str = "Asked the agent to review this branch";
+
+/// The next step where the service does it, and "Ship it".
+pub mod ship {
+    use archductor_core::ship::NextStep;
+    use archductor_core::ship::run::StartedBy;
+
+    use crate::domain::pull_request::Notice;
+
+    pub const SHIP: &str = "Ship it";
+    pub const SHIP_HELP: &str = "Ship it: takes this branch all the way. The agent repairs what is in the way, and Archductor merges once checks and reviews are done.";
+    pub const STOP: &str = "Stop";
+    pub const STOP_HELP: &str = "Stops shipping. The agent finishes what it is at. A merge GitHub has already accepted can still happen.";
+    pub const WITHOUT_REVIEW: &str = "Skip review";
+    pub const WITHOUT_REVIEW_HELP: &str = "Ships this pull request without the automatic review. Failed checks and open comments still stop the merge.";
+    pub const WORKING: &str = "Working…";
+    pub const WORKING_HELP: &str = "Waiting for the last request to be done";
+
+    /// Who started what the strip shows. Only a person can, so far.
+    pub const BY_YOU: &str = "by you";
+    #[must_use]
+    pub fn started_by(who: StartedBy) -> String {
+        format!("Started by {}", who.describe())
+    }
+
+    pub const NOT_STARTED: &str = "The branch is not being shipped";
+    pub const NOT_STOPPED: &str = "Shipping could not be stopped";
+    pub const NOT_DONE: &str = "That was not done";
+
+    /// The button for a step the service does.
+    #[must_use]
+    pub const fn take(step: &NextStep) -> &'static str {
+        match step {
+            NextStep::RerunChecks { .. } => "Run again",
+            NextStep::MarkReady => "Mark as ready",
+            NextStep::Merge { .. } => "Merge",
+            _ => "Go on",
+        }
+    }
+
+    #[must_use]
+    pub fn take_help(step: &NextStep) -> String {
+        match step {
+            NextStep::Merge { head, base } => format!(
+                "Merges commit {} into {base}, the one that was checked. Refused if anything has changed since.",
+                head.get(..8).unwrap_or(head)
+            ),
+            _ => step.describe(),
+        }
+    }
+
+    /// What stands in the way, in a few words.
+    #[must_use]
+    pub fn notice(notice: &Notice) -> String {
+        match notice {
+            Notice::BaseConflicts => "Conflicts",
+            Notice::ReviewComments => "Comments",
+            Notice::LostChecks => "Checks did not run",
+            Notice::Draft => "Still a draft",
+            Notice::WaitingForReview => "Waiting for the review",
+            Notice::MergeQueued => "Waiting to be merged",
+            Notice::NewerOnGitHub => "GitHub has newer commits",
+            Notice::Approval => "Needs an approval",
+            Notice::ReviewBotLate => "Review is late",
+            Notice::UnknownCheck => "A check needs a look",
+            Notice::Blocked => "GitHub blocks the merge",
+            Notice::Shipping(note) => return note.clone(),
+            Notice::NeedsYou(why) => return format!("Needs you: {why}"),
+        }
+        .to_owned()
+    }
+}
 
 /// The Checks panel.
 pub mod checks {
@@ -305,6 +379,7 @@ mod tests {
                 "Resolve conflicts",
                 "Fix checks",
                 "Update branch",
+                "Fix comments",
                 "Review",
                 "Merge",
             ]

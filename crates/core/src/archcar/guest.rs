@@ -208,6 +208,7 @@ pub fn guest_event(event: &ArchcarEvent, access: AccessLevel) -> Option<ArchcarE
         | ArchcarEvent::ProviderInteractionRequested { .. }
         | ArchcarEvent::ProviderInteractionResolved { .. }
         | ArchcarEvent::BackgroundTaskUpdated { .. }
+        | ArchcarEvent::ShipRunChanged { .. }
         | ArchcarEvent::SummaryUpdated { .. }
         | ArchcarEvent::TaskUpdated { .. }
         | ArchcarEvent::WorkspaceRenamed { .. }

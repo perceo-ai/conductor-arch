@@ -10,9 +10,9 @@ use rune::Tx;
 
 use super::agent::{self, Queued};
 use super::state::{Asking, Entry, State};
-use super::{failure, model, next_branch, panel, seams};
+use super::{failure, model, next_branch, panel, seams, ship};
 use crate::daemon::DaemonError;
-use crate::domain::pull_request::ChecksSummary;
+use crate::domain::pull_request::{ChecksSummary, NextButton};
 use crate::expect_response;
 use crate::os;
 use crate::state::AppState;
@@ -25,6 +25,8 @@ pub enum Msg {
     Show(String),
     /// The strip's button was pressed.
     Act(String),
+    /// Take every step up to the merge.
+    Ship(String),
     /// Go on in this workspace on a new branch, after a merge.
     Continue(String),
     /// The review button was pressed.
@@ -41,12 +43,21 @@ pub fn update(app: &mut AppState, msg: Msg) {
     match msg {
         Msg::Show(workspace) => {
             read_summary(app, &workspace);
+            ship::read(app, &workspace);
             panel::load(app, &workspace);
         }
         Msg::Act(workspace) => {
-            let action = model::strip(app, &workspace).and_then(|strip| strip.action());
-            if let Some(action) = action {
-                ask(app, workspace, Asking::Strip(action));
+            match model::offer(app, &workspace).and_then(|offer| offer.next) {
+                Some(NextButton::Ask(action)) => ask(app, workspace, Asking::Strip(action)),
+                Some(NextButton::Take(step)) => ship::take(app, workspace, step),
+                Some(NextButton::GoWithoutBot) => ship::start(app, workspace, true),
+                Some(NextButton::StopShipping) => ship::stop(app, workspace),
+                None => {}
+            }
+        }
+        Msg::Ship(workspace) => {
+            if model::offer(app, &workspace).is_some_and(|offer| offer.ship) {
+                ship::start(app, workspace, false);
             }
         }
         Msg::Continue(workspace) => next_branch::start(app, workspace),
@@ -72,6 +83,7 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         ArchcarEvent::WorkspaceRenamed { old_name, new_name } => {
             state(app).rename(old_name, new_name);
         }
+        ArchcarEvent::ShipRunChanged { run } => ship::changed(app, run),
         _ => {}
     }
 }
@@ -91,6 +103,10 @@ fn changed(app: &mut AppState, workspace: Option<&str>) {
     };
     if workspace.is_none_or(|workspace| workspace == shown) {
         read_summary(app, &shown);
+    }
+    // Announcements were missed: a run may have moved among them.
+    if workspace.is_none() {
+        ship::read(app, &shown);
     }
 }
 
@@ -163,6 +179,7 @@ pub(super) fn sync_with_github(app: &mut AppState, workspace: &str) {
         // No GitHub sign-in, no network: keep showing the last sync.
         if response.is_ok() {
             read_summary(app, &name);
+            ship::read_step(app, &name);
         }
     });
 }
@@ -180,7 +197,7 @@ fn ask(app: &mut AppState, workspace: String, asking: Asking) {
             copy::GIT_CHAT,
         ),
         // Not a request to the agent.
-        Asking::NewBranch => return,
+        Asking::NewBranch | Asking::Step | Asking::Ship => return,
         Asking::Review => (
             WorkspaceGitAction::OpenPr,
             ArchcarInputKind::ReviewPrompt,
@@ -223,7 +240,7 @@ fn asked(
             let said = match asking {
                 Asking::Strip(action) => copy::asked(action),
                 Asking::Review => copy::ASKED_REVIEW,
-                Asking::NewBranch => return,
+                Asking::NewBranch | Asking::Step | Asking::Ship => return,
             };
             overlay::toast(app, Toast::success(said));
         }

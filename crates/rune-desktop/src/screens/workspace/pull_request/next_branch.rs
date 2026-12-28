@@ -23,7 +23,7 @@ pub(super) fn button(ui: &Ui, workspace: &str, asking: Option<Asking>) -> El {
             .variant(ButtonVariant::Loading)
             .aria_disabled(true)
             .help(copy::CONTINUE_HELP),
-        Some(Asking::Strip(_) | Asking::Review) => Button::new(copy::CONTINUE)
+        Some(Asking::Strip(_) | Asking::Review | Asking::Step | Asking::Ship) => Button::new(copy::CONTINUE)
             .variant(ButtonVariant::Neutral)
             .aria_disabled(true)
             .help(copy::ALREADY_ASKING),

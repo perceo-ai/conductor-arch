@@ -294,6 +294,7 @@ pub fn event_notification_in(
             thread_id: *thread_id,
         }),
         ArchcarEvent::BackgroundTaskUpdated { task } => background_task_notification(task),
+        ArchcarEvent::ShipRunChanged { run } => ship_run_notification(context, run),
         ArchcarEvent::DecisionAsked {
             thread_id,
             decision,
@@ -704,6 +705,36 @@ fn joined_detail(title: &str, detail: &str) -> String {
         return title;
     }
     format!("{title} \u{2014} {detail}")
+}
+
+/// When the branch is merged, and when shipping it needs the person.
+fn ship_run_notification(
+    context: NotificationContext<'_>,
+    run: &crate::ship::run::ShipRun,
+) -> Option<EventNotification> {
+    use crate::ship::run::ShipState;
+    let what = match run.state {
+        ShipState::Merged => "Merged",
+        ShipState::NeedsPerson => "Shipping needs you",
+        ShipState::Working | ShipState::Stopped => return None,
+    };
+    let detail = if run.state == ShipState::Merged {
+        format!("Started by {}", run.started_by.describe())
+    } else {
+        run.note.clone()
+    };
+    Some(EventNotification {
+        id: format!("ship-run-{}-{:?}", run.id, run.state),
+        title: chat_headline(
+            NotificationContext {
+                workspace: nonempty(Some(run.workspace.as_str())),
+                ..context
+            },
+            Some(run.thread_id),
+        ),
+        body: truncated(&prefixed_detail(what, &detail), BODY_MAX),
+        thread_id: Some(run.thread_id),
+    })
 }
 
 fn background_task_notification(task: &BackgroundTask) -> Option<EventNotification> {
@@ -1457,5 +1488,29 @@ mod tests {
         } else {
             assert_eq!(result.unwrap(), 0);
         }
+    }
+
+    #[test]
+    fn a_finished_shipment_says_who_started_it() {
+        let run = |state: &str| {
+            serde_json::from_value(json!({
+                "id": 1, "workspace": "berlin", "repository_id": 1, "thread_id": 7,
+                "started_by": "person_in_app", "state": state, "note": "Approve it",
+                "tried": {}, "started_at": 0, "updated_at": 0,
+            }))
+            .unwrap()
+        };
+        let body = |state| {
+            ship_run_notification(NotificationContext::default(), &run(state)).map(|note| note.body)
+        };
+        assert_eq!(
+            body("merged").as_deref(),
+            Some("Merged: Started by you, in the app")
+        );
+        assert_eq!(
+            body("needs_person").as_deref(),
+            Some("Shipping needs you: Approve it")
+        );
+        assert_eq!(body("stopped"), None);
     }
 }

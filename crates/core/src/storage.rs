@@ -681,6 +681,29 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_turn_stops_current
           ON turn_stops(thread_id) WHERE cleared_at IS NULL;
 
+        -- Branches on their way to being merged (see ship/run.rs), with what
+        -- each has tried. One at a time per workspace.
+        CREATE TABLE IF NOT EXISTS ship_runs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+          thread_id INTEGER NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+          state TEXT NOT NULL,
+          step_json TEXT,
+          note TEXT NOT NULL,
+          head TEXT,
+          head_since INTEGER,
+          base TEXT,
+          started_by TEXT NOT NULL,
+          tried_json TEXT NOT NULL DEFAULT '{}',
+          -- The pull request the person lets go on without the review bot.
+          without_bot INTEGER,
+          started_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_ship_runs_working
+          ON ship_runs(workspace_id) WHERE state = 'working';
+
         -- What each turn used (see usage_records.rs): numbers and names only.
         -- The names are copies, because the rows outlive chat and workspace.
         CREATE TABLE IF NOT EXISTS usage_records (

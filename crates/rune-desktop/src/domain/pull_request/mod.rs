@@ -10,6 +10,7 @@ mod checks;
 mod links;
 mod outcome;
 mod readiness;
+mod ship;
 mod standing;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -19,4 +20,7 @@ pub use checks::ChecksSummary;
 pub use links::PullRequestLinks;
 pub use outcome::{Outcome, SHOWN_RUNS, run_outcome};
 pub use readiness::{Readiness, ReadinessCheck, ReviewDecision};
+#[cfg(test)]
+pub(crate) use ship::tests::run as ship_run;
+pub use ship::{NextButton, Notice, Offer, Said};
 pub use standing::{Action, Standing, Strip};

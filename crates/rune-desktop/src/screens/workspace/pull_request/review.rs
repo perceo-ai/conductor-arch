@@ -19,7 +19,7 @@ pub fn button(app: &AppState, ui: &Ui, workspace: &str) -> El {
             .variant(ButtonVariant::Loading)
             .aria_disabled(true)
             .help(copy::ALREADY_ASKING),
-        Some(Asking::Strip(_) | Asking::NewBranch) => Button::new(copy::REVIEW)
+        Some(Asking::Strip(_) | Asking::NewBranch | Asking::Step | Asking::Ship) => Button::new(copy::REVIEW)
             .icon(&icons::EYE)
             .aria_disabled(true)
             .help(copy::ALREADY_ASKING),

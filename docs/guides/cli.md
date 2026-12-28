@@ -28,6 +28,10 @@ archductor status                    # workspaces at a glance: run script, agent
 archductor remote status             # which daemon this machine talks to
 archductor service status            # is the background service installed and running
 archductor archcar providers         # every agent this build knows, and how far it drives each
+archductor archcar ship fix-auth     # take the branch to its merge; starting it approves the merge, so agents are refused
+archductor archcar ship fix-auth --status    # where it stands or why it ended, and who started it
+archductor archcar ship fix-auth --without-review-bot  # the automatic review did not come: go on without it, for this pull request
+archductor archcar ship fix-auth --stop       # agents may do this too; a merge GitHub has accepted can still happen
 archductor archcar usage             # plan quota left per signed-in provider; --refresh to re-probe
 archductor archcar chat-usage 12     # how full chat 12's context is, and what it has used; --json
 archductor archcar usage-summary --by model  # tokens and estimated cost; --days 30, --by day/agent/workspace/chat, --json
@@ -368,6 +372,8 @@ archductor pr create fix-auth --title "Fix auth" --draft
 archductor pr create fix-auth --from-context         # title and body from the generated draft
 archductor pr view fix-auth                          # re-reads GitHub: "checks: failing (19/20 passed, 1 failed)"
 archductor pr checks fix-auth
+archductor pr next fix-auth                          # the one step towards the merge, such as "Wait for the checks: build"
+archductor pr next fix-auth --take                   # do it too, where no agent is needed: lost checks, a draft, the merge
 archductor pr check-log fix-auth <check-url>         # why a GitHub Actions check stopped, and the end of its log
 archductor pr rerun fix-auth <check-url>             # run that job again
 archductor pr summary fix-auth --agent-prompt

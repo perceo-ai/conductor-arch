@@ -28,6 +28,7 @@ use archductor_core::settings::{
     app_shared_settings_to_toml, repository_settings_from_toml, save_app_shared_settings_from_toml,
     save_repository_settings_from_toml, SettingsLayer,
 };
+use archductor_core::ship::run::{ShipState, StartedBy};
 use archductor_core::text_search::{TextSearchCut, TextSearchQuery};
 use archductor_core::workspace::{
     CreateWorkspace, LinkedDirectory, LocalChatHistoryMessage, LocalChatHistorySummary,
@@ -1122,6 +1123,25 @@ enum ArchcarCommand {
     },
     /// Advance every active background task once, without waiting for the tick.
     TickBackgroundTasks,
+    /// Take a branch all the way to its merge: pull request, checks, comments,
+    /// merge. Starting it approves the merge, so only a person can; an agent
+    /// can use --status and --stop.
+    Ship {
+        workspace: String,
+        /// The chat whose agent does the work; the one used last without it
+        #[arg(long, value_name = "CHAT_ID")]
+        thread: Option<i64>,
+        /// Say where it stands, and start nothing
+        #[arg(long, conflicts_with_all = ["thread", "stop"])]
+        status: bool,
+        /// End it. A merge that GitHub has already accepted can still happen
+        #[arg(long, conflicts_with = "thread")]
+        stop: bool,
+        /// Do not wait for the automatic review of this pull request, for
+        /// example because it did not come. Open comments still count
+        #[arg(long, conflicts_with_all = ["status", "stop"])]
+        without_review_bot: bool,
+    },
     /// Create a GitHub pull request for a workspace (uses local `gh` auth).
     CreatePr {
         workspace: String,
@@ -1762,6 +1782,14 @@ enum PrCommand {
     },
     Checks {
         workspace: String,
+    },
+    /// Say what has to happen next before the branch can be merged
+    Next {
+        workspace: String,
+        /// Do it as well, where no agent is needed: run lost checks again, mark
+        /// a draft as ready, or merge the commit that was looked at
+        #[arg(long)]
+        take: bool,
     },
     /// Why a check did not pass: its step, what the runner said, and the end
     /// of its log.
@@ -2880,6 +2908,26 @@ fn run_cli() -> Result<()> {
                 ArchcarCommand::TickBackgroundTasks => {
                     print_archcar_response(client.send(ArchcarRequest::TickBackgroundTasks)?);
                 }
+                ArchcarCommand::Ship {
+                    workspace,
+                    thread,
+                    status,
+                    stop,
+                    without_review_bot,
+                } => {
+                    print_archcar_response(client.send(if status {
+                        ArchcarRequest::GetShipRun { workspace }
+                    } else if stop {
+                        ArchcarRequest::StopShipping { workspace }
+                    } else {
+                        ArchcarRequest::StartShipping {
+                            workspace,
+                            thread_id: thread,
+                            without_review_bot,
+                            started_by: StartedBy::PersonOnCommandLine,
+                        }
+                    })?);
+                }
                 ArchcarCommand::CreatePr {
                     workspace,
                     title,
@@ -3810,6 +3858,18 @@ fn run_cli() -> Result<()> {
                             draft
                         )?
                     );
+                }
+                PrCommand::Next { workspace, take } => {
+                    anyhow::ensure!(
+                        !(take && sent_by_agent()),
+                        "only the person can take a step towards the merge with --take"
+                    );
+                    let step = store.next_ship_step(&workspace)?;
+                    println!("{}", step.describe());
+                    if take {
+                        let next = store.take_ship_step(&workspace, &step)?;
+                        println!("Done. Next: {}", next.describe());
+                    }
                 }
                 PrCommand::Checks { workspace } => {
                     print!("{}", store.pull_request_checks(&workspace)?);
@@ -5976,6 +6036,28 @@ fn print_archcar_response(response: ArchcarResponse) {
             println!("pull_request_readiness {workspace}");
             print!("{text}");
         }
+        ArchcarResponse::ShipRun { workspace, run } => match run {
+            None => println!("{workspace} has not been shipped"),
+            Some(run) => {
+                let state = match run.state {
+                    ShipState::Working => "shipping",
+                    ShipState::NeedsPerson => "needs you",
+                    ShipState::Stopped => "stopped",
+                    ShipState::Merged => "merged",
+                };
+                println!(
+                    "{} (chat {}): {state}: {}",
+                    run.workspace, run.thread_id, run.note
+                );
+                println!("  started by {}", run.started_by.describe());
+                if let Some(number) = run.without_bot {
+                    println!("  goes without the automatic review of #{number}");
+                }
+            }
+        },
+        ArchcarResponse::NextShipStep {
+            workspace, text, ..
+        } => println!("next_ship_step {workspace} {text}"),
         ArchcarResponse::SpotlightStatus {
             workspace,
             active,

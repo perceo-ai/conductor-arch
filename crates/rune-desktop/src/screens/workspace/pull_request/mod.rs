@@ -16,6 +16,7 @@ mod panel;
 pub mod review;
 mod rows;
 mod seams;
+mod ship;
 mod state;
 pub mod strip;
 mod tick;
