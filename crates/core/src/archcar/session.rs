@@ -1278,8 +1278,8 @@ fn apply_harness_effect(
                 message,
             });
         }
-        HarnessEffect::TurnFailed(message) => {
-            report_session_error(runtime_store, event_tx, started, message);
+        HarnessEffect::TurnFailed { id, message } => {
+            report_session_error(runtime_store, event_tx, started, Some(&id), message);
         }
         HarnessEffect::Fatal(message) => {
             mark_provider_session_failed(runtime_store, snapshot, event_tx, started, message);
@@ -6536,14 +6536,17 @@ fn mark_provider_session_failed(
     err: impl std::fmt::Display,
 ) {
     mark_snapshot_failed_now(snapshot);
-    report_session_error(runtime_store, event_tx, started, err.to_string());
+    report_session_error(runtime_store, event_tx, started, None, err.to_string());
 }
 
-/// Keep the error with the chat and tell every client.
+/// Keep the error with the chat and tell every client. An error the session
+/// outlives needs a `failure` of its own: without one the next error would
+/// take its row, and its place in the chat.
 fn report_session_error(
     runtime_store: &RuntimeSessionStore,
     event_tx: &Sender<ArchcarEvent>,
     started: &SessionSnapshot,
+    failure: Option<&str>,
     error_body: String,
 ) {
     append_runtime_provider_event(
@@ -6552,7 +6555,7 @@ fn report_session_error(
             kind: started.kind,
             session_id: started.session_id,
             thread_id: started.thread_id,
-            identity_suffix: None,
+            identity_suffix: failure,
             provider_sequence: None,
             phase: ProviderEventPhase::Failed,
             event_kind: ProviderEventKind::ThreadSession,
@@ -7492,6 +7495,45 @@ mod tests {
                 ArchcarEvent::SessionError { message, .. } if message == "limit reached"
             )));
         }
+    }
+
+    /// Failure this guards: the session goes on after a limit, but the error of
+    /// its second one took over the row of the first, and showed up there.
+    #[test]
+    fn each_usage_limit_of_a_session_leaves_an_error_of_its_own() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+        let started = released_and_written(&store, &runtime_store, "do it");
+        let snapshot = Arc::new(Mutex::new(started.clone()));
+        let (event_tx, _event_rx) = mpsc::channel();
+        // Claude repeating itself about one failure is still one error.
+        for (id, message) in [("r1", "first"), ("r1", "first"), ("r2", "second")] {
+            apply_harness_effect(
+                &runtime_store,
+                &snapshot,
+                &event_tx,
+                &started,
+                &mut None,
+                &mut None,
+                HarnessEffect::TurnFailed {
+                    id: id.to_owned(),
+                    message: message.to_owned(),
+                },
+            );
+        }
+        let conn = rusqlite::Connection::open(temp.path().join("state.db")).unwrap();
+        let bodies = conn
+            .prepare(
+                "SELECT json_extract(normalized_payload_json, '$.body') FROM provider_events
+                  WHERE provider_subtype = 'session_error' ORDER BY timeline_seq",
+            )
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(bodies, ["first", "second"]);
     }
 
     /// An ACP agent never says how long a turn took, so the turn's record
