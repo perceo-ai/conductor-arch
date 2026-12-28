@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use archductor_core::archcar::handoff;
 #[cfg(unix)]
 use archductor_core::archcar::server::wait_for_endpoint_release;
-use archductor_core::archcar::server::{reconcile_managed_sessions_on_startup, ArchcarServer};
+use archductor_core::archcar::server::ArchcarServer;
 use archductor_core::log_rotation::{self, RotatingLogFile};
 use archductor_core::paths::AppPaths;
 use tracing_appender::non_blocking::WorkerGuard;
@@ -42,8 +42,7 @@ fn main() -> Result<()> {
     log_fd_limit(fd_limit);
     #[cfg(unix)]
     wait_for_endpoint_if_service_managed(&paths);
-    reconcile_managed_sessions_on_startup(&paths)?;
-    let server = ArchcarServer::bind(paths)?;
+    let server = ArchcarServer::start(paths)?;
     archductor_core::mcp::spawn_archductor_mcp_repair();
     server.serve()
 }

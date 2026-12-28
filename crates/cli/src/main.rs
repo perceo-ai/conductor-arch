@@ -11,7 +11,7 @@ use archductor_core::archcar::protocol::{
     WorkspaceGitAction,
 };
 use archductor_core::archcar::remote;
-use archductor_core::archcar::server::{reconcile_managed_sessions_on_startup, ArchcarServer};
+use archductor_core::archcar::server::ArchcarServer;
 use archductor_core::archcar::transfer;
 use archductor_core::archductor_actions::ArchductorActionKind;
 use archductor_core::attention::AttentionKind;
@@ -1969,8 +1969,7 @@ fn run_cli() -> Result<()> {
         // needs the same raised open-file limit as the `archcar` binary.
         archductor_core::fd_limit::raise_for_daemon();
         let paths = AppPaths::from_env();
-        reconcile_managed_sessions_on_startup(&paths)?;
-        let server = ArchcarServer::bind(paths)?;
+        let server = ArchcarServer::start(paths)?;
         archductor_core::mcp::spawn_archductor_mcp_repair();
         return server.serve();
     }

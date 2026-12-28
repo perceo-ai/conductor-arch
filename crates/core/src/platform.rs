@@ -180,18 +180,163 @@ pub fn process_alive(pid: u32) -> bool {
 ///
 /// The kernel hands a dead process's pid to the next one it starts, but never
 /// its start time, so a recorded (pid, start time) pair names one process: a
-/// live pid whose start time differs is a different process. `None` when the
-/// pid is gone, and always on platforms without procfs (macOS, Windows).
+/// live pid whose start time differs is a different process. On macOS it is in
+/// microseconds since 1970, on Windows in steps of 100 nanoseconds since 1601.
+/// `None` when the pid is gone or belongs to another user, and on Windows for
+/// this process itself.
 pub fn process_start_time(pid: u32) -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
         stat_start_time(&std::fs::read(format!("/proc/{pid}/stat")).ok()?)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        macos_start_time(pid)
+    }
+    #[cfg(windows)]
+    {
+        Some(WindowsTreeProcess::open(pid, 0).ok()?.created)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = pid;
         None
     }
+}
+
+/// Whether the process at `pid` was started with `name=value` in its
+/// environment. `None` where that cannot be read, which includes processes of
+/// other users and some of the system's own.
+pub fn process_has_env(pid: u32, name: &str, value: &str) -> Option<bool> {
+    let wanted = format!("{name}={value}");
+    let has = |block: &[u8]| {
+        block
+            .split(|&byte| byte == 0)
+            .any(|entry| entry == wanted.as_bytes())
+    };
+    #[cfg(target_os = "linux")]
+    {
+        Some(has(&std::fs::read(format!("/proc/{pid}/environ")).ok()?))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Some(has(macos_environment(&macos_arguments(pid)?)?))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (pid, has);
+        None
+    }
+}
+
+/// When `pid` started, in microseconds since 1970, from `proc_pidinfo`.
+#[cfg(target_os = "macos")]
+fn macos_start_time(pid: u32) -> Option<u64> {
+    const PROC_PIDTBSDINFO: i32 = 3;
+    /// `struct proc_bsdinfo`: 120 bytes of other fields, then the start in
+    /// seconds and microseconds.
+    #[repr(C)]
+    struct BsdInfo {
+        other: [u32; 30],
+        start_seconds: u64,
+        start_microseconds: u64,
+    }
+    unsafe extern "C" {
+        fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut BsdInfo, size: i32) -> i32;
+    }
+    let mut info = BsdInfo {
+        other: [0; 30],
+        start_seconds: 0,
+        start_microseconds: 0,
+    };
+    let size = std::mem::size_of::<BsdInfo>() as i32;
+    // SAFETY: the buffer is valid for `size` bytes, and any bytes make a valid
+    // `BsdInfo`.
+    let read = unsafe {
+        proc_pidinfo(
+            i32::try_from(pid).ok()?,
+            PROC_PIDTBSDINFO,
+            0,
+            &mut info,
+            size,
+        )
+    };
+    // The fourth field is the process id.
+    (read == size && info.other[3] == pid)
+        .then(|| info.start_seconds * 1_000_000 + info.start_microseconds)
+}
+
+/// When the computer was started, in seconds since 1970; only known on macOS.
+pub fn booted_at() -> Option<i64> {
+    #[cfg(target_os = "macos")]
+    {
+        const KERN_BOOTTIME: i32 = 21;
+        // A `struct timeval`, which begins with the seconds.
+        let time = macos_kernel_value(&mut [CTL_KERN, KERN_BOOTTIME], 16)?;
+        Some(i64::from_ne_bytes(*time.first_chunk()?))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// The arguments and environment of `pid` as the kernel keeps them.
+#[cfg(target_os = "macos")]
+fn macos_arguments(pid: u32) -> Option<Vec<u8>> {
+    const KERN_PROCARGS2: i32 = 49;
+    let pid = i32::try_from(pid).ok()?;
+    // The most that a process can be started with.
+    macos_kernel_value(&mut [CTL_KERN, KERN_PROCARGS2, pid], 1 << 20)
+}
+
+#[cfg(target_os = "macos")]
+const CTL_KERN: i32 = 1;
+
+/// What the kernel answers to `name`, up to `size` bytes.
+#[cfg(target_os = "macos")]
+fn macos_kernel_value(name: &mut [i32], size: usize) -> Option<Vec<u8>> {
+    unsafe extern "C" {
+        fn sysctl(
+            name: *mut i32,
+            name_len: u32,
+            old: *mut u8,
+            old_len: *mut usize,
+            new: *mut u8,
+            new_len: usize,
+        ) -> i32;
+    }
+    let mut buffer = vec![0u8; size];
+    let mut length = size;
+    let parts = u32::try_from(name.len()).ok()?;
+    // SAFETY: `name` holds `parts` numbers and `buffer` holds `length` bytes.
+    let failed = unsafe {
+        sysctl(
+            name.as_mut_ptr(),
+            parts,
+            buffer.as_mut_ptr(),
+            &mut length,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    buffer.truncate(length);
+    (failed == 0).then_some(buffer)
+}
+
+/// The part of [`macos_arguments`] behind the arguments: their number comes
+/// first, then the program's path and padding, then each of them.
+#[cfg(any(target_os = "macos", test))]
+fn macos_environment(block: &[u8]) -> Option<&[u8]> {
+    let (count, rest) = block.split_first_chunk::<4>()?;
+    let path_end = rest.iter().position(|&byte| byte == 0)?;
+    let mut rest = &rest[path_end..];
+    rest = &rest[rest.iter().position(|&byte| byte != 0)?..];
+    for _ in 0..u32::from_ne_bytes(*count) {
+        rest = &rest[rest.iter().position(|&byte| byte == 0)? + 1..];
+    }
+    // Left out altogether for a process that may not be looked into.
+    (!rest.is_empty()).then_some(rest)
 }
 
 /// Field 22 (starttime) of a `/proc/<pid>/stat` line.
@@ -557,7 +702,13 @@ fn wait_for_tree(
     }
 }
 
-/// Stop `root` and its discovered descendants, rechecking their identities
+/// [`kill_process_tree_if`] for a `root` the caller holds itself.
+pub fn kill_process_tree(root: u32, grace: std::time::Duration) -> TreeKillReport {
+    kill_process_tree_if(root, grace, &|| true)
+}
+
+/// Stop `root` and its discovered descendants, if `sure` says so once they are
+/// known. From there on each is followed by its identity, which is checked
 /// before each signal. Fail closed if discovery or verification fails.
 ///
 /// The tree is read before anything is signalled: once `root` dies its
@@ -565,7 +716,11 @@ fn wait_for_tree(
 /// as gone, so an unreaped `root` does not read as a survivor; the caller still
 /// has to reap it.
 #[cfg(unix)]
-pub fn kill_process_tree(root: u32, grace: std::time::Duration) -> TreeKillReport {
+pub fn kill_process_tree_if(
+    root: u32,
+    grace: std::time::Duration,
+    sure: &dyn Fn() -> bool,
+) -> TreeKillReport {
     let mut report = TreeKillReport::default();
     let result = (|| -> Result<(), String> {
         if root <= 1 || root == std::process::id() {
@@ -595,6 +750,9 @@ pub fn kill_process_tree(root: u32, grace: std::time::Duration) -> TreeKillRepor
                 .find(|process| process.pid == pid)
                 .ok_or_else(|| format!("process {pid} not found during discovery"))?;
             processes.push(capture_tree_process(process.clone())?);
+        }
+        if !sure() {
+            return Err(format!("process {root} is not the one to stop"));
         }
         for process in &processes {
             if signal_tree_process(process, "-TERM")? {
@@ -1016,10 +1174,17 @@ fn windows_capture_tree(root: u32) -> Result<Vec<WindowsTreeProcess>, String> {
 }
 
 #[cfg(windows)]
-pub fn kill_process_tree(root: u32, grace: std::time::Duration) -> TreeKillReport {
+pub fn kill_process_tree_if(
+    root: u32,
+    grace: std::time::Duration,
+    sure: &dyn Fn() -> bool,
+) -> TreeKillReport {
     let mut report = TreeKillReport::default();
     let result = (|| -> Result<(), String> {
         let processes = windows_capture_tree(root)?;
+        if !sure() {
+            return Err(format!("process {root} is not the one to stop"));
+        }
         for process in &processes {
             if process.terminate()? {
                 report.signalled.push(process.pid);
@@ -1066,7 +1231,11 @@ pub fn kill_process_tree(root: u32, grace: std::time::Duration) -> TreeKillRepor
 }
 
 #[cfg(not(any(unix, windows)))]
-pub fn kill_process_tree(root: u32, _grace: std::time::Duration) -> TreeKillReport {
+pub fn kill_process_tree_if(
+    root: u32,
+    _grace: std::time::Duration,
+    _sure: &dyn Fn() -> bool,
+) -> TreeKillReport {
     TreeKillReport {
         signalled: Vec::new(),
         survivors: vec![root],
@@ -2012,7 +2181,46 @@ mod tests {
         assert_eq!(stat_start_time(b""), None);
     }
 
-    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_environment_is_told_from_the_arguments() {
+        let block = |rest: &[u8]| [&2u32.to_ne_bytes(), rest].concat();
+        let whole = block(b"/bin/a\0\0\0a\0M=arg\0M=env\0X=\0");
+        assert_eq!(macos_environment(&whole), Some(&b"M=env\0X=\0"[..]));
+        for cut in [
+            &b"/bin/a\0\0\0a\0M=arg\0"[..],
+            b"/bin/a\0\0a",
+            b"/bin/a",
+            b"",
+        ] {
+            assert_eq!(macos_environment(&block(cut)), None, "{cut:?}");
+        }
+        assert_eq!(macos_environment(b"12"), None);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn process_has_env_reads_this_process() {
+        let pid = std::process::id();
+        let home = std::env::var("HOME").unwrap();
+        assert_eq!(process_has_env(pid, "HOME", &home), Some(true));
+        assert_eq!(process_has_env(pid, "HOME", "elsewhere"), Some(false));
+        assert_eq!(process_has_env(0, "HOME", &home), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_start_time_is_a_time_here() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let began = (process_start_time(std::process::id()).unwrap() / 1_000_000) as i64;
+        assert!((now - 24 * 3600..=now).contains(&began), "{began} {now}");
+        let booted = booted_at().unwrap();
+        assert!(0 < booted && booted <= began, "{booted} {began}");
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn process_start_time_reads_this_process() {
         let pid = std::process::id();

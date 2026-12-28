@@ -466,6 +466,13 @@ archductor archcar continue 12            # after the reset, or now if it has pa
 archductor archcar continue 12 --cancel   # before it has happened
 ```
 
+If Archductor itself was killed, an agent can go on working without it. The
+next start ends such an agent, but only when it is certain which process it is.
+Otherwise it is left alone, the chat names the process, and the chat gets no new
+agent until that process has ended.
+On Windows that is never certain, so there such an agent is always left alone.
+End the process yourself, or restart the computer.
+
 A turn that was cut off can be continued the same way, at once. This continues
 all of them, for example after a restart:
 
