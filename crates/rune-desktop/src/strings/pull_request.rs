@@ -22,6 +22,20 @@ pub const REVIEW_CHAT: &str = "Pull request review";
 pub const REVIEW: &str = "Review";
 pub const REVIEW_HELP: &str = "Asks the agent in chat to review this branch and say what it needs";
 
+/// After a merge: the same workspace and chats, on a new branch. Short, as
+/// the word "Merged" stands beside it in a narrow column.
+pub const CONTINUE: &str = "New branch";
+pub const CONTINUE_HELP: &str = "Continue in this workspace on a new branch from the latest base. The chats and the old branch stay.";
+pub const CONTINUING: &str = "Starting…";
+pub const CONTINUED: &str = "Ready on a new branch";
+pub const NOT_CONTINUED: &str = "No new branch was started";
+
+/// Where the finished work went.
+#[must_use]
+pub fn old_branch_kept(branch: &str) -> String {
+    format!("{branch} is still there")
+}
+
 pub const NOT_ASKED: &str = "The agent could not be asked";
 
 /// The number on the strip's link: `#42`.

@@ -131,7 +131,8 @@ fn branch(
     }
 }
 
-/// The fourteen branches of `workspacePrAction.ts`, in its order.
+/// The branches of `workspacePrAction.ts`, in its order. The fourteenth,
+/// merged, offers a new branch here instead of a review: see `next_branch`.
 fn branches() -> Vec<Branch> {
     let open = |checks: &str, tally| Bench::new().pull_request("open", checks, tally);
     let create = Some(("Create pull request", WorkspaceGitAction::CreatePr));
@@ -161,14 +162,6 @@ fn branches() -> Vec<Branch> {
             Bench::new(),
             "No changes",
             None,
-        ),
-        branch(
-            "merged",
-            Bench::new()
-                .pull_request("merged", "failing", counts(10, 2, 0))
-                .record(|workspace| workspace.changed_files = 3),
-            "Merged",
-            review,
         ),
         branch(
             "closed",
@@ -232,9 +225,9 @@ fn branches() -> Vec<Branch> {
 /// The whole table, through the strip: the title the glyph carries, the
 /// button's label, and the prompt a press asks the daemon to write.
 #[test]
-fn each_of_the_fourteen_branches_shows_its_title_and_asks_for_its_prompt() {
+fn each_branch_shows_its_title_and_asks_for_its_prompt() {
     let branches = branches();
-    assert_eq!(branches.len(), 14);
+    assert_eq!(branches.len(), 13);
     for Branch {
         name,
         bench,

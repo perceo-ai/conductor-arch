@@ -43,5 +43,6 @@ pub use hooks::{
     can_run, chat_covered, file_opened, on_daemon_event, on_inventory, on_listed, on_resync, on_tick,
     run_command,
 };
+pub use model::asking_in;
 pub use state::State;
 pub use update::{Msg, go_to, update};

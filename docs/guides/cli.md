@@ -212,6 +212,7 @@ archductor workspace branch fix-auth create feature/x
 archductor workspace branch fix-auth checkout feature/x
 archductor workspace branch fix-auth rename feature/y
 archductor workspace branch fix-auth delete feature/x
+archductor workspace branch fix-auth continue               # after its pull request is merged: a new branch from the latest base
 
 archductor workspace link-dir frontend backend-api
 archductor workspace linked-dirs frontend
@@ -247,6 +248,14 @@ desktop app's delete is different: the daemon answers as soon as the workspace
 has left the listings and does the disk work in the background, so the
 workspace disappears immediately; if that background work fails before
 anything is removed, the workspace comes back where it was.
+
+`archductor workspace branch <workspace> continue [branch]` starts the next piece
+of work in the same workspace once its pull request is merged. It makes a new
+branch from the latest base and keeps the chats and the old branch. Without a
+name, the new branch is the old one with a number: `fix/auth-2`. It refuses while
+the pull request is not merged or the worktree has uncommitted changes. In the
+app it is **New branch**, beside a merged pull request; the app also
+refuses while an agent works, which this command does not check.
 
 ## Sessions
 

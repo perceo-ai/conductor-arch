@@ -280,7 +280,6 @@ pub mod workspace_actions {
     pub const REMOVE_SECTION: &str = "Archive or delete";
     pub const ARCHIVE: &str = "Archive";
     pub const ARCHIVE_DETAIL: &str = "Hides the workspace. Its chats, branch and files stay, and you can restore it from the history page.";
-    pub const ARCHIVED: &str = "Workspace archived";
     pub const RESTORE: &str = "Restore";
     pub const RESTORE_DETAIL: &str = "Brings the workspace back to the sidebar.";
     pub const RESTORED: &str = "Workspace restored";
@@ -288,7 +287,6 @@ pub mod workspace_actions {
     pub const DELETE_DETAIL: &str = "Removes the workspace's files from disk, with any changes not yet committed, and deletes its branch.";
     pub const DELETED: &str = "Workspace deleted";
     pub const DELETE_CONFIRM: &str = "Delete workspace";
-    pub const ARCHIVE_CONFIRM: &str = "Archive workspace";
     pub const WHAT: &str = "Changing the workspace";
 
     #[must_use]
@@ -304,11 +302,6 @@ pub mod workspace_actions {
     #[must_use]
     pub fn unlink(target: &str) -> String {
         format!("Unlink {target}")
-    }
-
-    #[must_use]
-    pub fn archive_title(workspace: &str) -> String {
-        format!("Archive {workspace}?")
     }
 
     #[must_use]

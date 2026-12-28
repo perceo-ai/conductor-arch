@@ -29,7 +29,6 @@ pub enum Action {
     /// Unlink the folder of the named workspace.
     Unlink(String),
     SetAgent,
-    Archive,
     Restore,
     Delete,
 }
@@ -65,7 +64,7 @@ impl Action {
             }
             Self::Link | Self::Unlink(_) => Section::Links,
             Self::SetAgent => Section::Agent,
-            Self::Archive | Self::Restore | Self::Delete => Section::Remove,
+            Self::Restore | Self::Delete => Section::Remove,
         }
     }
 
@@ -117,10 +116,6 @@ impl Action {
                 workspace,
                 provider: form.agent.clone().ok_or(Invalid::NothingPicked)?,
             },
-            Self::Archive => ArchcarRequest::ArchiveWorkspace {
-                workspace,
-                remove_worktree: false,
-            },
             Self::Restore => ArchcarRequest::RestoreWorkspace { workspace },
             // Delete means the files and the branch go too. A record-only
             // delete would leave a worktree nothing points at.
@@ -132,9 +127,9 @@ impl Action {
         })
     }
 
-    /// The question to ask before sending, for actions that hide or discard
-    /// something. Electron's dialog archived and deleted on one click while
-    /// the context menu asked first.
+    /// The question to ask before sending, for actions that discard
+    /// something. Electron's dialog deleted on one click while the context
+    /// menu asked first.
     #[must_use]
     pub fn confirmation(&self, form: &Form) -> Option<Prompt> {
         let action = self.clone();
@@ -142,15 +137,6 @@ impl Action {
             update(app, Msg::Confirmed(action.clone()));
         };
         match self {
-            Self::Archive => Some(
-                Prompt::confirm(
-                    &copy::archive_title(&form.workspace),
-                    copy::ARCHIVE_DETAIL,
-                    copy::ARCHIVE_CONFIRM,
-                    confirmed,
-                )
-                .start_on_cancel(),
-            ),
             Self::Delete => Some(
                 Prompt::confirm(
                     &copy::delete_title(&form.workspace),
@@ -179,7 +165,7 @@ impl Action {
     pub const fn closes(&self) -> bool {
         matches!(
             self,
-            Self::Rename | Self::Duplicate | Self::Archive | Self::Restore | Self::Delete
+            Self::Rename | Self::Duplicate | Self::Restore | Self::Delete
         )
     }
 
@@ -196,7 +182,6 @@ impl Action {
             Self::Link => copy::LINKED,
             Self::Unlink(_) => copy::UNLINKED,
             Self::SetAgent => copy::AGENT_SET,
-            Self::Archive => copy::ARCHIVED,
             Self::Restore => copy::RESTORED,
             Self::Delete => copy::DELETED,
         }

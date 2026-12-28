@@ -3,9 +3,9 @@
 //! cache that is replaced whole whenever the daemon says it changed.
 
 use archductor_core::archcar::protocol::{ArchcarRepositorySummary, ArchcarWorkspaceSummary};
-use archductor_core::archductors::{Archductor, ArchductorTarget};
+use archductor_core::archductors::{Archductor, ArchductorTarget, watched};
 
-use crate::domain::WorkspaceFacts;
+use crate::domain::{Lifecycle, WorkspaceFacts};
 
 /// Whether a list has been read from the daemon yet.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -44,6 +44,9 @@ pub struct Inventory {
     workspaces: Vec<ArchcarWorkspaceSummary>,
     facts: Vec<WorkspaceFacts>,
     archductors: Vec<Archductor>,
+    /// Workspaces the person archived that the daemon still lists as open:
+    /// it is on its way, and the lists here do not wait for it.
+    put_away: Vec<String>,
 }
 
 impl Inventory {
@@ -110,6 +113,13 @@ impl Inventory {
             .find(|archductor| archductor.id == id)
     }
 
+    /// Whether an Archductor has chat `thread_id` of `workspace` among its
+    /// targets. This list does not say whether it is running at the moment.
+    #[must_use]
+    pub fn watched(&self, workspace: &str, thread_id: i64) -> bool {
+        watched(&self.archductors, workspace, thread_id)
+    }
+
     /// Whether anything an Archductor watches is waiting on a person.
     #[must_use]
     pub fn archductor_needs_input(&self, archductor: &Archductor) -> bool {
@@ -133,7 +143,37 @@ impl Inventory {
             .map(WorkspaceFacts::from_summary)
             .collect();
         self.workspaces = workspaces;
+        let facts = &mut self.facts;
+        self.put_away.retain(|name| {
+            let open = facts
+                .iter_mut()
+                .find(|facts| facts.name == *name && facts.lifecycle.in_sidebar());
+            open.map(|facts| facts.lifecycle = Lifecycle::Archived)
+                .is_some()
+        });
         self.arrived(List::Workspaces);
+    }
+
+    /// Show `name` as archived ahead of the daemon.
+    pub fn put_away(&mut self, name: &str) {
+        if let Some(facts) = self.facts.iter_mut().find(|facts| facts.name == name) {
+            facts.lifecycle = Lifecycle::Archived;
+            self.put_away.push(name.to_owned());
+        }
+    }
+
+    /// Whether the daemon has yet to say that `name`, archived here, is.
+    #[must_use]
+    pub fn archiving(&self, name: &str) -> bool {
+        self.put_away.iter().any(|away| away == name)
+    }
+
+    /// Show `name` as open: archiving it failed, or was undone.
+    pub fn bring_back(&mut self, name: &str) {
+        self.put_away.retain(|away| away != name);
+        if let Some(facts) = self.facts.iter_mut().find(|facts| facts.name == name) {
+            facts.lifecycle = Lifecycle::Active;
+        }
     }
 
     /// Say how many agents are at work in each workspace: `at_work` is asked

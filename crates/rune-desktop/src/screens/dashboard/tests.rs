@@ -308,14 +308,9 @@ fn workspace_actions_are_reachable_without_a_right_click() {
     assert!(harness.has("dashboard-menu-payments-retry-delete"));
     assert!(!harness.has("dashboard-menu-payments-retry-restore"));
     harness.click("dashboard-menu-payments-retry-archive");
-    assert!(
-        harness.has_text(&workspaces::archive_title("Payments Retry")),
-        "archiving asks first"
-    );
-    assert!(!archived(&harness, "payments-retry"));
-    assert_eq!(harness.focused().as_deref(), Some("prompt-cancel"));
-    harness.click("prompt-confirm");
     assert!(archived(&harness, "payments-retry"));
+    let said = harness.state().overlays.toasts.messages().join("|");
+    assert!(said.contains(&workspaces::archived("Payments Retry")), "{said}");
 
     // The Menu key on the focused card opens the same menu.
     focus(&mut harness, "dashboard-card-shelved-idea");

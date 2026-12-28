@@ -114,6 +114,7 @@ Keyboard, in the app. These are the ones worth learning:
 | --- | --- |
 | `mod+1` … `mod+9` | Jump to workspace 1–9 |
 | `mod+alt+↑` / `mod+alt+↓` | Previous / next workspace |
+| `mod+shift+u` | Next chat that needs you: agents that asked, failed or got stuck, then replies you have not read |
 | `mod+k` | Command palette |
 | `mod+n` | New workspace |
 | `mod+l` | Focus the chat input |

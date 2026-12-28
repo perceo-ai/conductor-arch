@@ -156,27 +156,29 @@ fn merging_asks_first_and_only_then_asks_the_daemon() {
 }
 
 #[test]
-fn archiving_and_pushing_ask_first_too() {
+fn pushing_asks_first_too_and_archiving_does_not() {
     let mut harness = on_workspace("daemon-logs");
-    harness.press(Key::Command('a'), PRIMARY_SHIFT);
+    let sent = |harness: &Harness, wanted: fn(&ArchcarRequest) -> bool| {
+        harness.daemon.requests().iter().any(wanted)
+    };
+    let pushed = |request: &ArchcarRequest| matches!(request, ArchcarRequest::PushBranch { workspace, force: false } if workspace == "daemon-logs");
+    harness.press(Key::Command('y'), PRIMARY_SHIFT);
     assert_eq!(
         harness.state().shell.confirming,
-        Some(CommandId::ArchiveWorkspace)
+        Some(CommandId::PushBranch)
     );
     harness.press(Key::Escape, Mods::NONE);
     assert_eq!(harness.state().shell.confirming, None);
+    assert!(!sent(&harness, pushed), "the cancelled push was never sent");
     harness.press(Key::Command('y'), PRIMARY_SHIFT);
     harness.click("confirm-go");
-    let pushed = harness.daemon.requests().into_iter().any(|request| {
-        matches!(request, ArchcarRequest::PushBranch { workspace, force: false } if workspace == "daemon-logs")
-    });
-    assert!(pushed);
-    let archived = harness
-        .daemon
-        .requests()
-        .iter()
-        .any(|request| matches!(request, ArchcarRequest::ArchiveWorkspace { .. }));
-    assert!(!archived, "the cancelled archive was never sent");
+    assert!(sent(&harness, pushed));
+
+    harness.press(Key::Command('a'), PRIMARY_SHIFT);
+    assert_eq!(harness.state().shell.confirming, None);
+    assert!(sent(&harness, |request| {
+        matches!(request, ArchcarRequest::ArchiveWorkspace { .. })
+    }));
 }
 
 #[test]

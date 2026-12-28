@@ -47,10 +47,15 @@ pub fn open(app: &mut AppState, clicked: &Clicked) {
         let toast = Toast::info(copy::OTHER_MACHINE).detail(copy::OTHER_MACHINE_HELP);
         return overlay::toast(app, toast);
     }
-    // The newest click is the one that counts.
+    go(app, thread_id, None);
+}
+
+/// Go to chat `thread_id`. `home` is whose it is, when the caller knows.
+pub(super) fn go(app: &mut AppState, thread_id: i64, home: Option<Home>) {
+    // The newest wish is the one that counts.
     *wish(app) = Some(Opening {
         thread_id,
-        home: None,
+        home,
         asking: false,
         read_again: false,
     });

@@ -164,3 +164,32 @@ fn the_rail_is_walked_from_the_keyboard() {
     harness.wheel(&keys::scroll(THREAD), -40.0);
     assert_eq!(jumped(&harness), None);
 }
+
+/// The button that goes back to the newest message: there while the reader
+/// is further up, and gone once they are back.
+#[test]
+fn a_reader_further_up_can_go_back_to_the_newest_message() {
+    let chat = super::conversation(12);
+    let mut harness = open(&chat);
+    harness.keep_scroll();
+    let button = keys::to_end(THREAD);
+    assert!(!harness.has(&button), "the chat opens at its end");
+
+    harness.wheel(&keys::scroll(THREAD), -900.0);
+    harness.advance(0.5);
+    assert!(harness.has(&button), "{:?}", harness.keys());
+    // Not the whole audit: a chat this long has the message rail, whose
+    // narrow ticks do not pass it.
+    let [x, _, width, height] = harness.rect(&button).unwrap();
+    assert!(width >= 24.0 && height >= 24.0, "{width} by {height}");
+    assert!(harness.tree().walk().any(|node| node.can("click") && node.name.as_deref() == Some(copy::TO_END)));
+    let [rail, ..] = harness.rect(&keys::rail(THREAD)).unwrap();
+    assert!(x + width <= rail, "it leaves the message rail alone");
+    assert!(harness.snapshot("chat-to-end-dark").exists());
+
+    harness.click(&button);
+    harness.advance(0.5);
+    let (at, max) = harness.scroll_position(&keys::scroll(THREAD)).unwrap();
+    assert!(max - at < 1.0, "at {at} of {max}");
+    assert!(!harness.has(&button));
+}

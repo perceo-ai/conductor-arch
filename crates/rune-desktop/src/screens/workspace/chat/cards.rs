@@ -5,7 +5,7 @@
 //! is as it was left. Electron kept this in the mounted component and lost
 //! it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -73,6 +73,12 @@ impl Default for Decoder {
 #[derive(Debug, Default)]
 pub struct Cards {
     open: HashMap<String, bool>,
+    /// Cards open because they hide the match find in chat is on, whatever
+    /// the reader chose. They close again when find moves on.
+    revealed: HashSet<String>,
+    /// The rows that lead to that match, itself included. A card's older
+    /// rows are shown as far back as these.
+    leading: HashSet<String>,
     /// How many of a subagent's rows an open card shows, when more than one
     /// window.
     nested: HashMap<String, usize>,
@@ -91,14 +97,36 @@ impl Cards {
     /// for a card that delegates and closed for any other.
     #[must_use]
     pub fn is_open(&self, row: &Row, card: &Card) -> bool {
-        self.open.get(&row.id).copied().unwrap_or(card.delegation)
+        self.revealed.contains(&row.id)
+            || self.open.get(&row.id).copied().unwrap_or(card.delegation)
     }
 
     /// How many of `row`'s nested rows to draw, counted from the newest.
     #[must_use]
     pub fn nested_shown(&self, row: &Row) -> usize {
         let wanted = self.nested.get(&row.id).copied().unwrap_or(NESTED_WINDOW);
-        wanted.min(row.children.len())
+        // Far enough back to hold the row that has to be seen.
+        let needed = row
+            .children
+            .iter()
+            .position(|child| self.leading.contains(&child.id))
+            .map_or(0, |at| row.children.len() - at);
+        wanted.max(needed).min(row.children.len())
+    }
+
+    /// Open the cards of `hiding` and show the rows of `path`, in place of
+    /// the last ones asked for.
+    pub(super) fn reveal(&mut self, hiding: &[String], path: &[String]) {
+        self.revealed = hiding.iter().cloned().collect();
+        self.leading = path.iter().cloned().collect();
+        self.unseen = true;
+    }
+
+    /// Find in chat is done: what it opened last is now the reader's.
+    pub(super) fn keep_revealed(&mut self) {
+        for row in self.revealed.drain() {
+            self.open.insert(row, true);
+        }
     }
 
     #[must_use]
@@ -169,6 +197,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
     match msg {
         Msg::SetOpen { thread_id, row, open } => {
             if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
+                chat.cards.revealed.remove(&row);
                 chat.cards.open.insert(row, open);
                 chat.cards.unseen = true;
             }

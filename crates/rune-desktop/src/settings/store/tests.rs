@@ -267,3 +267,18 @@ fn a_failed_save_is_reported_and_so_is_the_recovery() {
     assert!(matches!(outcome.try_recv(), Ok(SaveOutcome::Recovered)));
     assert!(matches!(store.save_now(&prefs), SaveOutcome::Saved));
 }
+
+#[cfg(unix)]
+#[test]
+fn only_this_account_can_read_the_file_even_when_it_was_open_to_others() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = scratch("private");
+    std::fs::write(&path, "{}").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let store = PrefsStore::file(path.clone());
+    let outcome = store.save_now(&changed_everywhere());
+    assert!(matches!(outcome, SaveOutcome::Saved), "{outcome:?}");
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}

@@ -7,7 +7,7 @@ use rune::{Key, Mods};
 use super::{CONTEXT_MENU_KEY, PROMPT_KEY};
 use crate::screens::gallery::{self, Page, SAMPLE_BRANCH, Toggle};
 use crate::state::Route;
-use crate::strings::gallery as copy;
+use crate::strings::{copied, gallery as copy};
 use crate::testing::{Harness, Node};
 use crate::theme::{size, space, timing};
 use crate::ui::toast::Toast;
@@ -302,6 +302,33 @@ fn an_error_toast_is_an_alert_and_goes_away_on_its_own() {
     );
     harness.advance(9.0);
     assert!(harness.state().overlays.toasts.is_empty());
+}
+
+#[test]
+fn an_error_toast_can_be_copied_whole_and_says_it_was() {
+    let mut harness = gallery(Page::Feedback);
+    harness.click("toast-error");
+    harness.advance(0.1);
+    let toast = harness
+        .keys()
+        .into_iter()
+        .find(|key| key.starts_with("toast-") && key.ends_with("-copy"))
+        .expect("a copy button");
+    let _ = harness.announcements();
+    harness.click(&toast);
+    let whole = format!("{}\n{}", copy::TOAST_ERROR, copy::TOAST_ERROR_DETAIL);
+    assert_eq!(harness.take_copied(), Some(whole));
+    let named = |harness: &Harness| {
+        let tree = harness.tree();
+        tree.find(&toast).and_then(|button| button.name.clone())
+    };
+    assert_eq!(named(&harness).as_deref(), Some(copied::COPIED));
+    assert_eq!(harness.announcements(), [copied::COPIED]);
+    harness.assert_accessible();
+    // The check mark goes away by itself, and the toast is still there: the
+    // pointer is on it.
+    harness.advance(3.0);
+    assert_eq!(named(&harness).as_deref(), Some(copied::COPY_ERROR));
 }
 
 #[test]

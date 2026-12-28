@@ -465,7 +465,8 @@ pub(super) fn changes(harness: &Harness) -> Vec<ArchcarRequest> {
                     | ArchcarRequest::ListWorkspaces
                     | ArchcarRequest::ListArchductors {}
                     | ArchcarRequest::GetSettingsSource { .. }
-                    // Read at startup by the dashboard and the setup gate.
+                    // Read at startup for the marks on tabs, the dashboard and the setup gate.
+                    | ArchcarRequest::ListChatStops { .. }
                     | ArchcarRequest::ListBackgroundTasks { .. }
                     | ArchcarRequest::GetSetupReadiness { .. }
             )

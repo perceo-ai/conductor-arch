@@ -6,7 +6,7 @@ use rune_kit::{Button, ButtonVariant};
 
 use super::state::Asking;
 use super::update::{Msg, open_in_browser, update};
-use super::model;
+use super::{model, next_branch};
 use crate::domain::Tone;
 use crate::domain::pull_request::{Action, Standing, Strip};
 use crate::state::AppState;
@@ -59,7 +59,11 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> Option<El> {
             .gap(space::SM)
             .px(space::RAIL)
             .child(words)
-            .child(button(ui, workspace, &strip, asking))
+            .child(if strip.standing.is_merged() {
+                next_branch::button(ui, workspace, asking)
+            } else {
+                button(ui, workspace, &strip, asking)
+            })
             .role("group")
             .label(copy::STRIP)
             .key("pull-request-strip"),
@@ -130,7 +134,7 @@ fn button(ui: &Ui, workspace: &str, strip: &Strip, asking: Option<Asking>) -> El
             .variant(ButtonVariant::Loading)
             .aria_disabled(true)
             .help(copy::ALREADY_ASKING),
-        (Some(Asking::Review), Some(action)) => Button::new(copy::action(action))
+        (Some(Asking::Review | Asking::NewBranch), Some(action)) => Button::new(copy::action(action))
             .variant(QUIET)
             .aria_disabled(true)
             .help(copy::ALREADY_ASKING),

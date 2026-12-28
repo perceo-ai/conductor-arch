@@ -8,6 +8,7 @@ mod covered;
 mod intro;
 mod parity;
 mod strip;
+mod unread;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 

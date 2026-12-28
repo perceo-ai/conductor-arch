@@ -1,7 +1,8 @@
 //! The workspace screen: its panes and the bar across the top of each.
 
 pub const LOADING: &str = "Loading workspace…";
-pub const ARCHIVED_DETAIL: &str = "Restore it from history to open it again.";
+pub const ARCHIVED_DETAIL: &str =
+    "Its files, branch and chats are still here. Restore it to open it again.";
 
 pub const MOVE_TO_OTHER_SIDE: &str = "Move to the other side";
 pub const STACK_PANES: &str = "Stack the panes";

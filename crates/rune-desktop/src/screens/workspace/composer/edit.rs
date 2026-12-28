@@ -193,5 +193,6 @@ pub fn settle(app: &mut AppState, thread_id: i64) {
     let key = model::draft_key(app, thread_id);
     let composer = &mut app.screens.workspace.composer;
     composer.draft_mut(key).restore(edited);
+    composer.touched();
     composer.chat_mut(thread_id).problem = Some(Problem::Late);
 }

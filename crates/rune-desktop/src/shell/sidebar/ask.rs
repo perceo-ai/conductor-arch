@@ -60,19 +60,6 @@ pub fn duplicate(app: &mut AppState, workspace: &str, opener: &str) {
     overlay::ask(app, prompt);
 }
 
-pub fn archive(app: &mut AppState, workspace: &str) {
-    let name = workspace.to_owned();
-    let prompt = Prompt::confirm(
-        &copy::archive_title(workspace),
-        copy::ARCHIVE_DETAIL,
-        copy::ARCHIVE_CONFIRM,
-        move |app| update(app, Msg::Archive(name.clone())),
-    )
-    .start_on_cancel()
-    .opener(&workspace_key(workspace));
-    overlay::ask(app, prompt);
-}
-
 pub fn delete(app: &mut AppState, workspace: &str) {
     let branch = app
         .inventory

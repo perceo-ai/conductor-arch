@@ -37,6 +37,7 @@ pub fn repository(name: &str) -> ArchcarRepositorySummary {
         default_branch: "main".into(),
         remote_name: "origin".into(),
         remote_url: Some("git@github.com:perceo/app.git".into()),
+        github_repository: Some("perceo/app".into()),
         active_workspaces: 0,
         total_workspaces: 0,
     }

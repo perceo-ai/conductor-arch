@@ -4,22 +4,28 @@ use std::collections::HashMap;
 
 use archductor_core::session_kind::SessionKind;
 use archductor_core::skills::Skill;
+use rune::Tx;
 
 use super::super::files::Files;
+use super::document::Document;
 use super::draft::Draft;
+use super::limits::{DRAFT_SAVED_AFTER, WRITING_FOR};
 use super::mention::Choice;
+use super::recall::Recall;
 use crate::daemon::DaemonId;
+use crate::domain::WorkspaceId;
 use crate::domain::chat::Effort;
 use crate::domain::fuzzy::Memo;
-use crate::state::Resource;
+use crate::state::{Deadline, Resource};
 
 /// Whose draft: chat ids repeat across machines, so the machine is part of
 /// the name. The last part is the queued message being edited, if one is.
 pub type DraftKey = (DaemonId, i64, Option<i64>);
 
-/// Every unsent message: the drafts by chat, and the messages on their way
-/// to the daemon, which come back as drafts if it refuses them. Kept in
-/// memory only.
+/// A chat on a machine, whose own draft is kept over a restart. A queued
+/// message being edited is not: it is still in the queue.
+pub type ChatKey = (DaemonId, i64);
+
 /// A workspace's files, as mentions search them.
 #[derive(Debug, Clone)]
 pub struct Mentionable {
@@ -28,6 +34,9 @@ pub struct Mentionable {
     pub offered: Memo<Vec<Choice>>,
 }
 
+/// Every unsent message: the drafts by chat, and the messages on their way
+/// to the daemon, which come back as drafts if it refuses them. `saved`
+/// copies the drafts into the preferences.
 #[derive(Default)]
 pub struct Drafts {
     by_chat: HashMap<DraftKey, Draft>,
@@ -35,7 +44,14 @@ pub struct Drafts {
     next_ticket: u64,
     /// The queued message each chat was editing when the screens were built
     /// anew. Its text is among the drafts.
-    edits: HashMap<(DaemonId, i64), Editing>,
+    edits: HashMap<ChatKey, Editing>,
+    /// The chats whose saved draft has been read back, and the workspace
+    /// each is in: `None` for an Archductor's.
+    homes: HashMap<ChatKey, Option<WorkspaceId>>,
+    /// Counting down to the next save.
+    save: Deadline,
+    /// Running since a draft last changed.
+    changed: Deadline,
 }
 
 impl Drafts {
@@ -96,6 +112,10 @@ pub struct ChatState {
     pub menu_cursor: usize,
     /// The person closed the menu for the mention being typed.
     pub menu_dismissed: bool,
+    /// What was sent from here since the app started, oldest first.
+    pub sent: Vec<Document>,
+    /// The sent message the input holds, while it is stepping through them.
+    pub recall: Option<Recall>,
     /// How much of the agent's context window is used, in percent.
     pub context_used: Resource<Option<u8>>,
 }
@@ -144,6 +164,7 @@ impl State {
         self.drafts.next_ticket += 1;
         let ticket = self.drafts.next_ticket;
         self.drafts.sending.insert(ticket, (key.clone(), taken));
+        self.touched();
         ticket
     }
 
@@ -156,7 +177,60 @@ impl State {
     pub fn unsent(&mut self, ticket: u64) {
         if let Some((key, draft)) = self.drafts.sending.remove(&ticket) {
             self.draft_mut(key).restore(draft);
+            self.touched();
         }
+    }
+
+    /// A draft changed: save it soon.
+    pub fn touched(&mut self) {
+        self.drafts.save.set_once(DRAFT_SAVED_AFTER);
+        self.drafts.changed.set(WRITING_FOR);
+    }
+
+    /// The frame hook's step. Returns whether it is time to save.
+    pub fn save_is_due(&mut self, now: f64, tx: &mut Tx) -> bool {
+        self.drafts.changed.poll(now, tx);
+        self.drafts.save.poll(now, tx)
+    }
+
+    /// Whether a draft changed a short while ago.
+    #[must_use]
+    pub const fn changed_lately(&self) -> bool {
+        self.drafts.changed.is_set()
+    }
+
+    /// The workspace of a chat whose saved draft has been read back.
+    #[must_use]
+    pub fn home(&self, key: &ChatKey) -> Option<Option<WorkspaceId>> {
+        self.drafts.homes.get(key).copied()
+    }
+
+    pub fn set_home(&mut self, key: ChatKey, home: Option<WorkspaceId>) {
+        self.drafts.homes.insert(key, home);
+    }
+
+    /// Every chat whose saved draft has been read back.
+    pub fn homes(&self) -> impl Iterator<Item = (&ChatKey, &Option<WorkspaceId>)> {
+        self.drafts.homes.iter()
+    }
+
+    /// Drop the draft of a chat that is gone.
+    pub fn forget_draft(&mut self, key: &ChatKey) {
+        self.drafts.homes.remove(key);
+        self.drafts.edits.remove(key);
+        self.drafts.by_chat.retain(|(on, chat, _), _| (on, chat) != (&key.0, &key.1));
+    }
+
+    /// The chat's own unsent message, whatever is in its input now.
+    #[must_use]
+    pub fn own_draft(&self, key: &ChatKey) -> &Draft {
+        self.draft(&(key.0.clone(), key.1, None))
+    }
+
+    /// Whether a queued message is being edited in any chat.
+    #[must_use]
+    pub fn is_editing(&self) -> bool {
+        self.chats.values().any(|chat| chat.editing.is_some())
     }
 
     /// Forget drafts with nothing in them.

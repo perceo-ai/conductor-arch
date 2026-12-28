@@ -202,6 +202,9 @@ pub struct Offer<'a> {
     /// first read would put the prompt up ahead of a running agent.
     pub inventory_loaded: bool,
     pub agents_idle: bool,
+    /// A person is in the middle of a message. It is kept over a restart,
+    /// but nobody wants to be asked for one while typing.
+    pub writing: bool,
     /// The version the person said no to, on this run or an earlier one.
     pub dismissed: Option<&'a Version>,
     /// The version already offered this run.
@@ -220,6 +223,7 @@ impl Offer<'_> {
             |seen: Option<&Version>| seen.is_some_and(|seen| seen.same_as(&ready.version));
         self.inventory_loaded
             && self.agents_idle
+            && !self.writing
             && !answered(self.dismissed)
             && !answered(self.offered)
     }
@@ -296,9 +300,20 @@ mod tests {
             ready: Some(ready),
             inventory_loaded: true,
             agents_idle: true,
+            writing: false,
             dismissed: None,
             offered: None,
         }
+    }
+
+    #[test]
+    fn an_update_waits_for_a_message_being_written() {
+        let ready = ready("1.1.0");
+        let writing = Offer {
+            writing: true,
+            ..offer(&ready)
+        };
+        assert!(!writing.due());
     }
 
     #[test]

@@ -10,6 +10,7 @@
 
 use std::path::Path;
 
+use archductor_core::github_remote;
 use serde::Deserialize;
 
 use super::host::{Host, Invocation, RunError};
@@ -234,46 +235,53 @@ pub fn owner_avatar(host: &Host, root: &Path, remote: &str) -> Option<String> {
 /// The most an avatar may weigh. GitHub's are a few kilobytes at this size.
 const AVATAR_LIMIT: u64 = 512 * 1024;
 
-/// Where the avatar of the account that owns a repository is, from the
-/// repository's remote as the daemon reports it. `None` when the remote is
-/// not on GitHub.
+/// Where the avatar of the account that owns `repository` (`owner/name`) is.
 #[must_use]
-pub fn avatar_url(remote_url: &str) -> Option<String> {
-    github_owner(remote_url.trim())
-        .map(|owner| sized_avatar(&format!("https://github.com/{owner}.png")))
+pub fn avatar_url(repository: &str) -> Option<String> {
+    repository
+        .split_once('/')
+        .map(|(owner, _)| sized_avatar(&format!("https://github.com/{owner}.png")))
 }
 
-/// The picture at an address [`avatar_url`] gave, as the bytes of an image
-/// file. `None` when it could not be fetched; the caller draws a letter.
+/// The picture at the address [`avatar_url`] gave for `repository`, as the
+/// bytes of an image file. `None` when it could not be fetched; the caller
+/// draws a letter.
+///
+/// GitHub forwards a repository's address after its account is renamed, but
+/// not the address of the account's picture. Then `gh` says who owns the
+/// repository now.
 #[must_use]
-pub fn fetch_avatar(host: &Host, url: &str) -> Option<Vec<u8>> {
-    host.download(url, AVATAR_LIMIT).ok()
-}
-
-/// The account in a GitHub remote: `git@github.com:owner/name.git`,
-/// `https://github.com/owner/name`, `ssh://git@github.com/owner/name`,
-/// `ssh://git@github.com:22/owner/name`.
-fn github_owner(remote_url: &str) -> Option<&str> {
-    const HOST: &str = "github.com";
-    let at = remote_url.to_ascii_lowercase().find(HOST)?;
-    let after = remote_url.get(at + HOST.len()..)?;
-    let path = match after.strip_prefix(':') {
-        // In a URL (`ssh://`), digits and a slash after the colon are a
-        // port. The scp-like `host:owner/name` has no port, so there the
-        // digits are the owner.
-        Some(rest) if remote_url.contains("://") => {
-            let port = rest.trim_start_matches(|c: char| c.is_ascii_digit());
-            match port.strip_prefix('/') {
-                Some(path) if port.len() < rest.len() => path,
-                _ => rest,
-            }
-        }
-        Some(rest) => rest,
-        None => after.strip_prefix('/')?,
+pub fn fetch_avatar(host: &Host, url: &str, repository: &str) -> Option<Vec<u8>> {
+    if let Ok(bytes) = host.download(url, AVATAR_LIMIT) {
+        return Some(bytes);
     }
-    .trim_start_matches('/');
-    let (owner, name) = path.split_once('/')?;
-    (!owner.is_empty() && !name.is_empty()).then_some(owner)
+    let printed = host
+        .run(&Invocation::new(
+            "gh",
+            &[
+                "api",
+                // Whatever server `gh` is set up to use otherwise.
+                "--hostname",
+                "github.com",
+                &format!("repos/{repository}"),
+                "--jq",
+                ".owner.avatar_url",
+            ],
+        ))
+        .ok()?;
+    let current = printed.trim();
+    if !current.starts_with("https://") {
+        return None;
+    }
+    host.download(&sized_avatar(current), AVATAR_LIMIT).ok()
+}
+
+/// The account in a GitHub remote.
+fn github_owner(remote_url: &str) -> Option<String> {
+    let repository = github_remote::parse(remote_url)?;
+    repository
+        .split_once('/')
+        .map(|(owner, _)| owner.to_owned())
 }
 
 /// `url` asking for an image of [`AVATAR_PIXELS`]. One spelling of the size
@@ -383,50 +391,76 @@ mod tests {
     #[test]
     fn the_owner_is_read_from_every_remote_spelling() {
         assert_eq!(
-            github_owner("git@github.com:perceo-ai/conductor-arch.git"),
+            github_owner("git@github.com:perceo-ai/conductor-arch.git").as_deref(),
             Some("perceo-ai")
         );
-        assert_eq!(github_owner("https://github.com/ada/tokyo"), Some("ada"));
         assert_eq!(
-            github_owner("ssh://git@GitHub.com/ada/tokyo.git"),
+            github_owner("https://github.com/ada/tokyo").as_deref(),
             Some("ada")
         );
-        assert_eq!(github_owner("https://gitlab.com/ada/tokyo"), None);
-        assert_eq!(github_owner("https://github.com/ada"), None);
+        assert_eq!(
+            github_owner("ssh://git@GitHub.com/ada/tokyo.git").as_deref(),
+            Some("ada")
+        );
+        assert_eq!(
+            github_owner("https://gitlab.com/ada/tokyo").as_deref(),
+            None
+        );
+        assert_eq!(github_owner("https://github.com/ada").as_deref(), None);
         // A port in an `ssh://` address is not the account.
         assert_eq!(
-            github_owner("ssh://git@github.com:22/perceo-ai/conductor-arch.git"),
+            github_owner("ssh://git@github.com:22/perceo-ai/conductor-arch.git").as_deref(),
             Some("perceo-ai")
         );
         assert_eq!(
-            github_owner("https://github.com:443/ada/tokyo"),
+            github_owner("https://github.com:443/ada/tokyo").as_deref(),
             Some("ada")
         );
         // scp-like remotes have no port: digits after the colon are an owner.
         assert_eq!(
-            github_owner("git@github.com:1234/some-repo.git"),
+            github_owner("git@github.com:1234/some-repo.git").as_deref(),
             Some("1234")
         );
     }
 
     #[test]
-    fn the_avatar_address_comes_from_the_remote_the_daemon_reports() {
+    fn an_avatar_is_fetched_from_its_owners_address() {
         let host = Host::scripted();
-        assert_eq!(
-            super::avatar_url("git@github.com:ada/engine.git\n").as_deref(),
-            Some("https://github.com/ada.png?size=64")
-        );
-        assert_eq!(super::avatar_url("https://gitlab.com/ada/engine"), None);
+        let url = "https://github.com/ada.png?size=64";
+        assert_eq!(super::avatar_url("ada/engine").as_deref(), Some(url));
 
-        host.serve("https://github.com/ada.png?size=64", &[7; 16]);
+        host.serve(url, &[7; 16]);
         assert_eq!(
-            super::fetch_avatar(&host, "https://github.com/ada.png?size=64"),
+            super::fetch_avatar(&host, url, "ada/engine"),
             Some(vec![7; 16])
         );
-        assert_eq!(
-            super::fetch_avatar(&host, "https://github.com/bob.png?size=64"),
-            None
+        assert_eq!(host.calls(), [HostCall::Download(url.to_owned())]);
+    }
+
+    #[test]
+    fn the_avatar_of_a_renamed_account_is_found_through_the_repository() {
+        let host = Host::scripted();
+        let old = "https://github.com/ada.png?size=64";
+        // Nothing at the old address, and `gh` is not installed.
+        assert_eq!(super::fetch_avatar(&host, old, "ada/engine"), None);
+
+        host.answer(
+            "gh",
+            "api",
+            Ok("https://avatars.githubusercontent.com/u/1?v=4\n"),
         );
+        host.serve(
+            "https://avatars.githubusercontent.com/u/1?v=4&size=64",
+            &[7; 16],
+        );
+        assert_eq!(
+            super::fetch_avatar(&host, old, "ada/engine"),
+            Some(vec![7; 16])
+        );
+
+        // What `gh` prints for a repository with no owner is no address.
+        host.answer("gh", "api", Ok("null\n"));
+        assert_eq!(super::fetch_avatar(&host, old, "ada/engine"), None);
     }
 
     #[test]

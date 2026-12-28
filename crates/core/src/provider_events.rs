@@ -358,21 +358,36 @@ pub struct ProviderEventDraft {
     pub adapter_version: String,
 }
 
+/// Stands for every phase in which an item is still being written: they all
+/// go into one record.
+const STREAM_PHASE_KEY: &str = "stream";
+
+fn item_identity_key(
+    provider: &str,
+    provider_thread_id: Option<&str>,
+    item_id: &str,
+    phase_key: &str,
+) -> String {
+    format!(
+        "{provider}:{}:{item_id}:{phase_key}",
+        provider_thread_id.unwrap_or("-")
+    )
+}
+
 impl ProviderEventDraft {
     pub fn identity_key(&self) -> String {
         if let Some(item_id) = &self.provider_item_id {
             let phase_key = match self.phase {
                 ProviderEventPhase::Started
                 | ProviderEventPhase::Delta
-                | ProviderEventPhase::Progress => "stream",
+                | ProviderEventPhase::Progress => STREAM_PHASE_KEY,
                 _ => self.phase.as_str(),
             };
-            return format!(
-                "{}:{}:{}:{}",
-                self.provider,
-                self.provider_thread_id.as_deref().unwrap_or("-"),
+            return item_identity_key(
+                &self.provider,
+                self.provider_thread_id.as_deref(),
                 item_id,
-                phase_key
+                phase_key,
             );
         }
         if let Some(event_id) = &self.provider_event_id {
@@ -492,6 +507,61 @@ impl ProviderEventStore {
             .query_map([chat_thread_id], row_to_provider_event)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// The assistant messages and turn records of a chat that came after
+    /// `timeline_seq`, oldest first.
+    ///
+    /// Walks back from the newest event and stops at the first one not wanted,
+    /// so it costs what is new, however long the chat is. That works because an
+    /// event gets both its sequences when it is first stored and keeps them.
+    pub(crate) fn messages_and_turns_after(
+        &self,
+        chat_thread_id: i64,
+        timeline_seq: i64,
+    ) -> Result<Vec<ProviderEventRecord>> {
+        let conn = self.open()?;
+        let mut stmt = conn.prepare(
+            provider_event_select_sql(
+                "WHERE chat_thread_id = ?1 ORDER BY received_sequence DESC, id DESC",
+            )
+            .as_str(),
+        )?;
+        let mut rows = stmt.query([chat_thread_id])?;
+        let mut events = Vec::new();
+        while let Some(row) = rows.next()? {
+            #[cfg(test)]
+            count_event_read_for_test();
+            if row.get::<_, Option<i64>>("timeline_seq")?.unwrap_or(0) <= timeline_seq {
+                break;
+            }
+            let kind = ProviderEventKind::from_str(&row.get::<_, String>("kind")?);
+            if matches!(
+                kind,
+                ProviderEventKind::AssistantOutput | ProviderEventKind::Turn
+            ) {
+                events.push(row_to_provider_event(row)?);
+            }
+        }
+        events.reverse();
+        Ok(events)
+    }
+
+    /// The record an item's text was streamed into. Its finished record is a
+    /// second one, which may have no text of its own.
+    pub(crate) fn streamed_record_of(
+        &self,
+        record: &ProviderEventRecord,
+    ) -> Result<Option<ProviderEventRecord>> {
+        let Some(item_id) = record.provider_item_id.as_deref() else {
+            return Ok(None);
+        };
+        self.get_by_identity_key(&item_identity_key(
+            &record.provider,
+            record.provider_thread_id.as_deref(),
+            item_id,
+            STREAM_PHASE_KEY,
+        ))
     }
 
     /// When the chat thread last streamed anything, in Unix milliseconds.
@@ -924,9 +994,30 @@ pub(crate) fn provider_event_select_sql(where_clause: &str) -> String {
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    static EVENTS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn count_event_read_for_test() {
+    EVENTS_READ.set(EVENTS_READ.get() + 1);
+}
+
+/// How many stored events `work` read on this thread, so a test can show that
+/// something does not read a whole chat.
+#[cfg(test)]
+pub(crate) fn events_read_during(work: impl FnOnce()) -> usize {
+    let before = EVENTS_READ.get();
+    work();
+    EVENTS_READ.get() - before
+}
+
 pub(crate) fn row_to_provider_event(
     row: &rusqlite::Row<'_>,
 ) -> rusqlite::Result<ProviderEventRecord> {
+    #[cfg(test)]
+    count_event_read_for_test();
     let normalized_payload_json: String = row.get(19)?;
     let raw_json: String = row.get(20)?;
     let phase: String = row.get(12)?;

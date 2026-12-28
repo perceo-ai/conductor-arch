@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use rune::{Key, Mods};
 
-use archductor_core::archcar::protocol::ArchcarRequest;
+use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 
 use crate::daemon::DaemonId;
 use crate::domain::WorkspaceId;
@@ -13,8 +13,8 @@ use crate::settings::PrefsStore;
 use crate::settings::SplitDirection;
 use crate::shell::sidebar::tests::{agreeable, changes, rows_of};
 use crate::state::Route;
-use crate::strings::sidebar_menus as copy;
-use crate::testing::{FakeDaemon, Harness};
+use crate::strings::{sidebar_menus as copy, workspaces};
+use crate::testing::{FakeDaemon, Harness, fixtures};
 use crate::update::flush_prefs;
 
 fn scratch(name: &str) -> PathBuf {
@@ -110,47 +110,87 @@ fn renaming_updates_the_row_and_keeps_its_pin() {
     );
 }
 
-#[test]
-fn archiving_asks_first() {
-    let daemon = agreeable();
-    let mut app = Harness::builder().daemon(daemon.clone()).start();
-    choose(&mut app, "workspace-daemon-logs", "archive");
-    assert!(app.has("prompt-confirm"));
-    assert!(app.has_text(&copy::archive_title("daemon-logs")));
-    assert_eq!(app.focused().as_deref(), Some("prompt-cancel"));
-    assert!(
-        changes(&app).is_empty(),
-        "nothing is sent before the answer"
-    );
-    app.click("prompt-cancel");
-    assert!(changes(&app).is_empty(), "and nothing after a no");
-    assert!(app.has("workspace-daemon-logs"));
-
-    choose(&mut app, "workspace-daemon-logs", "archive");
+fn set_status(daemon: &FakeDaemon, name: &str, status: &str) {
     daemon.update_inventory(|inventory| {
         for workspace in &mut inventory.workspaces {
-            if workspace.name == "daemon-logs" {
-                workspace.status = "archived".into();
+            if workspace.name == name {
+                workspace.status = status.into();
             }
         }
     });
-    app.click("prompt-confirm");
-    assert_eq!(
-        changes(&app),
-        [ArchcarRequest::ArchiveWorkspace {
-            workspace: "daemon-logs".into(),
-            remove_worktree: false,
-        }]
-    );
+}
+
+fn archive_request(name: &str) -> ArchcarRequest {
+    ArchcarRequest::ArchiveWorkspace {
+        workspace: name.into(),
+        remove_worktree: false,
+    }
+}
+
+#[test]
+fn archiving_happens_at_once_and_can_be_undone() {
+    let daemon = agreeable();
+    let mut app = Harness::builder().daemon(daemon.clone()).start();
+    app.dispatch(crate::update::Msg::Navigate(Route::Workspace {
+        name: "daemon-logs".into(),
+    }));
+    choose(&mut app, "workspace-daemon-logs", "archive");
+    assert!(!app.has("prompt-confirm"), "nothing would be lost");
+    assert_eq!(changes(&app).last(), Some(&archive_request("daemon-logs")));
+    // The daemon still lists it as open here: the row does not wait.
     assert!(!app.has("workspace-daemon-logs"));
-    let archived = copy::archived("daemon-logs");
-    assert!(
-        app.state()
-            .overlays
-            .toasts
-            .messages()
-            .contains(&archived.as_str())
-    );
+    let archived = workspaces::archived("Daemon Logs");
+    let said = app.state().overlays.toasts.messages().join("|");
+    assert!(said.contains(&archived), "{said}");
+    app.snapshot("sidebar-archived-undo-dark");
+
+    set_status(&daemon, "daemon-logs", "archived");
+    app.dispatch(crate::update::Msg::Refresh);
+    set_status(&daemon, "daemon-logs", "active");
+    app.click_role("button", workspaces::UNDO);
+    // Opening it again reads it again, so the restore is not the last request.
+    let restore = ArchcarRequest::RestoreWorkspace {
+        workspace: "daemon-logs".into(),
+    };
+    assert!(changes(&app).contains(&restore));
+    assert!(app.has("workspace-daemon-logs"));
+    assert_eq!(app.state().nav.workspace(), Some("daemon-logs"));
+}
+
+#[test]
+fn archiving_asks_first_when_an_agent_would_be_stopped() {
+    let mut app = Harness::builder().daemon(agreeable()).start();
+    for event in fixtures::agents_at_work(fixtures::FIRST_WORKSPACE, 1) {
+        app.emit(event);
+    }
+    // One at work, and one that waits for an answer.
+    for name in [fixtures::FIRST_WORKSPACE, fixtures::SECOND_WORKSPACE] {
+        choose(&mut app, &format!("workspace-{name}"), "archive");
+        assert!(app.has_text(workspaces::ARCHIVE_DETAIL), "{name}");
+        assert_eq!(app.focused().as_deref(), Some("prompt-cancel"));
+        app.click("prompt-cancel");
+        assert!(changes(&app).is_empty(), "nothing after a no");
+        assert!(app.has(&format!("workspace-{name}")));
+    }
+    choose(&mut app, "workspace-payments-retry", "archive");
+    app.click("prompt-confirm");
+    assert_eq!(changes(&app), [archive_request("payments-retry")]);
+}
+
+#[test]
+fn a_refused_archive_puts_the_row_back() {
+    let daemon = agreeable();
+    daemon.respond(|request| {
+        matches!(request, ArchcarRequest::ArchiveWorkspace { .. }).then(|| ArchcarResponse::Error {
+            message: "the archive script failed".to_owned(),
+        })
+    });
+    let mut app = Harness::builder().daemon(daemon).start();
+    choose(&mut app, "workspace-daemon-logs", "archive");
+    app.settle();
+    assert!(app.has("workspace-daemon-logs"));
+    let said = app.state().overlays.toasts.messages().join("|");
+    assert!(said.contains(workspaces::ARCHIVE_FAILED), "{said}");
 }
 
 #[test]

@@ -9,7 +9,7 @@ use rune::Tx;
 
 use super::agent::{self, Queued};
 use super::state::{Asking, Entry, State};
-use super::{model, panel, seams};
+use super::{model, next_branch, panel, seams};
 use crate::daemon::DaemonError;
 use crate::domain::pull_request::ChecksSummary;
 use crate::expect_response;
@@ -24,6 +24,8 @@ pub enum Msg {
     Show(String),
     /// The strip's button was pressed.
     Act(String),
+    /// Go on in this workspace on a new branch, after a merge.
+    Continue(String),
     /// The review button was pressed.
     Review(String),
     /// Read the Checks panel's lists again.
@@ -42,6 +44,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
                 ask(app, workspace, Asking::Strip(action));
             }
         }
+        Msg::Continue(workspace) => next_branch::start(app, workspace),
         Msg::Review(workspace) => ask(app, workspace, Asking::Review),
         Msg::ReloadPanel(workspace) => panel::load(app, &workspace),
     }
@@ -169,6 +172,8 @@ fn ask(app: &mut AppState, workspace: String, asking: Asking) {
             ArchcarInputKind::ControlCommand,
             copy::GIT_CHAT,
         ),
+        // Not a request to the agent.
+        Asking::NewBranch => return,
         Asking::Review => (
             WorkspaceGitAction::OpenPr,
             ArchcarInputKind::ReviewPrompt,
@@ -211,6 +216,7 @@ fn asked(
             let said = match asking {
                 Asking::Strip(action) => copy::asked(action),
                 Asking::Review => copy::ASKED_REVIEW,
+                Asking::NewBranch => return,
             };
             overlay::toast(app, Toast::success(said));
         }

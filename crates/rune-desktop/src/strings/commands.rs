@@ -24,6 +24,7 @@ pub const GO_TO_HISTORY: &str = "Go to history";
 pub const GO_TO_ACHIEVEMENTS: &str = "Go to achievements";
 pub const NEXT_WORKSPACE: &str = "Next workspace";
 pub const PREVIOUS_WORKSPACE: &str = "Previous workspace";
+pub const NEXT_WAITING_CHAT: &str = "Go to the next chat that needs you";
 pub const SWITCH_TO_WORKSPACE_1: &str = "Switch to workspace 1";
 pub const SWITCH_TO_WORKSPACE_2: &str = "Switch to workspace 2";
 pub const SWITCH_TO_WORKSPACE_3: &str = "Switch to workspace 3";
@@ -83,8 +84,6 @@ pub const TOGGLE_PLAN_MODE: &str = "Toggle plan mode";
 pub const APPROVE_PLAN: &str = "Approve plan";
 
 pub const CANCEL: &str = "Cancel";
-pub const ARCHIVE_DETAIL: &str = "It leaves the sidebar. Its chats, branch and files stay, and you can restore it from the history page.";
-pub const ARCHIVE_ACTION: &str = "Archive";
 pub const MERGE_DETAIL: &str =
     "This merges the pull request on GitHub. It cannot be undone from here.";
 pub const MERGE_ACTION: &str = "Merge";
@@ -94,16 +93,10 @@ pub const PUSH_ACTION: &str = "Push";
 pub const PULL_REQUEST_LINK_COPIED: &str = "Pull request link copied";
 pub const WORKSPACE_PATH_COPIED: &str = "Workspace path copied";
 
-pub const ARCHIVE_FAILED: &str = "The workspace could not be archived";
 pub const PUSH_FAILED: &str = "The branch could not be pushed";
 pub const CREATE_FAILED: &str = "The pull request could not be created";
 pub const REFRESH_FAILED: &str = "The pull request could not be refreshed";
 pub const MERGE_FAILED: &str = "The pull request could not be merged";
-
-#[must_use]
-pub fn archive_title(workspace: &str) -> String {
-    format!("Archive {workspace}?")
-}
 
 #[must_use]
 pub fn merge_title(number: i64) -> String {

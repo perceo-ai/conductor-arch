@@ -99,6 +99,7 @@ pub fn repository(id: i64, name: &str) -> ArchcarRepositorySummary {
         default_branch: "main".to_owned(),
         remote_name: "origin".to_owned(),
         remote_url: None,
+        github_repository: None,
         active_workspaces: 0,
         total_workspaces: 0,
     }
@@ -121,6 +122,7 @@ pub fn workspace(id: i64, name: &str, repository: &str) -> ArchcarWorkspaceSumma
         blocked_tasks: 0,
         active_sessions: 0,
         awaiting_input: false,
+        waiting: None,
         run_running: false,
         changed_files: 0,
         diff_additions: 0,
@@ -175,6 +177,7 @@ pub fn archductor(id: i64, name: &str, targets: Vec<ArchductorTarget>) -> Archdu
         workspace: format!("archductor-{id}"),
         targets,
         watch_paused: false,
+        running: Some(true),
         directory: format!("/archductors/{id}"),
         created_at: WHEN.to_owned(),
         updated_at: WHEN.to_owned(),

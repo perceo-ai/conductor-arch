@@ -58,7 +58,7 @@ pub fn workspace(app: &AppState, name: &str) -> Vec<Entry> {
         Item::new(
             "archive",
             copy::ARCHIVE,
-            send(Msg::AskArchive(name.to_owned())),
+            send(Msg::Archive(name.to_owned())),
         )
         .into(),
         Item::new(

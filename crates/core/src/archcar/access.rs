@@ -300,6 +300,7 @@ mod tests {
             "create_branch",
             "checkout_branch",
             "rename_workspace_branch",
+            "continue_on_new_branch",
             "delete_branch",
             "push_branch",
             "refresh_pull_request",

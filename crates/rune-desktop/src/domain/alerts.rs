@@ -82,9 +82,29 @@ pub enum Mark {
     Finished,
 }
 
+/// The chat after `current` in `waiting`, going round at the end; the first
+/// when `current` is not one of them.
+#[must_use]
+pub fn next_after(waiting: &[i64], current: Option<i64>) -> Option<i64> {
+    let at = current.and_then(|current| waiting.iter().position(|chat| *chat == current));
+    at.and_then(|at| waiting.get(at + 1))
+        .or_else(|| waiting.first())
+        .copied()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Disturb, Sight, SoundGate, notifies};
+    use super::{Disturb, Sight, SoundGate, next_after, notifies};
+
+    #[test]
+    fn the_next_chat_goes_round() {
+        assert_eq!(next_after(&[], Some(1)), None);
+        assert_eq!(next_after(&[4, 2, 9], None), Some(4));
+        assert_eq!(next_after(&[4, 2, 9], Some(7)), Some(4));
+        assert_eq!(next_after(&[4, 2, 9], Some(4)), Some(2));
+        assert_eq!(next_after(&[4, 2, 9], Some(9)), Some(4));
+        assert_eq!(next_after(&[4], Some(4)), Some(4));
+    }
 
     #[test]
     fn the_notification_policy_table() {

@@ -81,6 +81,7 @@ pub const RESUME_ALL: &str = "resume-all";
 pub const RESTART: &str = "restart";
 pub const SIGN_IN: &str = "sign-in";
 pub const DISMISS: &str = "dismiss";
+pub const COPY_PROBLEM: &str = "copy-problem";
 pub const QUEUE: &str = "queue";
 pub const EDITING: &str = "editing";
 pub const CANCEL_EDIT: &str = "cancel-edit";

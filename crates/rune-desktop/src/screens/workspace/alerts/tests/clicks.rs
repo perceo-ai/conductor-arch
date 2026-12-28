@@ -161,14 +161,14 @@ fn a_click_opens_the_archductors_chat() {
 fn a_click_opens_an_ordinary_chat_from_another_page() {
     let chat = chat();
     let mut app = open(&chat);
-    let elsewhere = FakeChat::conversation(fixtures::SECOND_WORKSPACE, ELSEWHERE, 1);
+    let elsewhere = FakeChat::conversation(super::QUIET_WORKSPACE, ELSEWHERE, 1);
     elsewhere.serve(&app.daemon);
     app.dispatch(ShellMsg::Navigate(Route::Settings));
 
     // Known from an event the app heard.
-    app.emit(super::session_started(ELSEWHERE, fixtures::SECOND_WORKSPACE));
+    app.emit(super::session_started(ELSEWHERE, super::QUIET_WORKSPACE));
     click(&mut app, ELSEWHERE);
-    assert_eq!(route(&app), workspace(fixtures::SECOND_WORKSPACE));
+    assert_eq!(route(&app), workspace(super::QUIET_WORKSPACE));
     assert!(alerts::on_screen(app.state(), ELSEWHERE));
 
     // And one the app has to ask about.

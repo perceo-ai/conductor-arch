@@ -66,7 +66,7 @@ use walkdir::WalkDir;
 
 use crate::archcar::protocol::ArchcarInputKind;
 
-const ARCHDUCTOR_METADATA_OPEN: &str = "<archductor_metadata>";
+pub(crate) const ARCHDUCTOR_METADATA_OPEN: &str = "<archductor_metadata>";
 const ARCHDUCTOR_METADATA_CLOSE: &str = "</archductor_metadata>";
 const ARCHDUCTOR_HIDDEN_INSTRUCTION_OPEN: &str = "<archductor_hidden_instruction>";
 const ARCHDUCTOR_HIDDEN_INSTRUCTION_CLOSE: &str = "</archductor_hidden_instruction>";
@@ -1746,6 +1746,7 @@ impl WorkspaceStore {
         let ResolvedBase {
             base_ref,
             warning: base_warning,
+            ..
         } = match resolved_base {
             Some(resolved) => resolved,
             None => {
@@ -2685,6 +2686,7 @@ impl WorkspaceStore {
             let resolved_base = payload.base_resolved.then(|| ResolvedBase {
                 base_ref: payload.input.base_ref.clone().unwrap_or_default(),
                 warning: payload.base_warning.clone(),
+                missing_on_remote: false,
             });
             self.create_recording_branch_origin(
                 payload.input,
@@ -6918,6 +6920,76 @@ mutation($threadId: ID!) {{
             "branch.checked_out",
             &format!("Checked out branch {branch}"),
         )?;
+        Ok(updated)
+    }
+
+    /// Go on in the same workspace after its pull request was merged: check
+    /// out a new branch from the latest base. The chats, the folder and the
+    /// old branch all stay; the merged pull request is no longer this
+    /// workspace's, so the next one starts clean.
+    ///
+    /// Without a `branch` the name follows from the old one.
+    pub fn continue_on_new_branch(&self, name: &str, branch: Option<&str>) -> Result<Workspace> {
+        let workspace = self.get_by_name(name)?;
+        let merged = self
+            .pull_request_by_workspace_id(workspace.id)?
+            .filter(|pull_request| pull_request.state.eq_ignore_ascii_case("merged"))
+            .with_context(|| {
+                format!("workspace {name} has no merged pull request to continue from")
+            })?;
+        ensure_clean_git_tree(&workspace.path, "continue on a new branch")?;
+        let repository = self.load_repository_by_id(workspace.repository_id)?;
+        let new_branch = match branch.map(str::trim).filter(|branch| !branch.is_empty()) {
+            Some(branch) => branch.to_owned(),
+            None => next_branch_name(
+                &repository.root_path,
+                &repository.remote_name,
+                &workspace.branch,
+            )?,
+        };
+        validate_branch_name(&new_branch)?;
+        anyhow::ensure!(
+            !local_branch_exists(&repository.root_path, &new_branch)?,
+            "branch {new_branch} already exists"
+        );
+        let settings = self.repository_settings(&repository.root_path)?;
+        let resolve = |requested| resolve_workspace_create_base(&repository, &settings, requested);
+        // The branch this one was made from may be gone, when it was itself
+        // merged. Then the work goes on from the default branch, also when an
+        // old copy of the gone branch is still here.
+        let mut base = resolve(Some(workspace.base_ref.as_str()));
+        if base.missing_on_remote || !git_ref_exists(&workspace.path, &base.base_ref) {
+            base = resolve(None);
+        }
+        git_dynamic(
+            &workspace.path,
+            &["checkout", "--no-track", "-b", &new_branch, &base.base_ref],
+        )?;
+        let transaction = self.conn.unchecked_transaction()?;
+        transaction.execute(
+            "UPDATE workspaces
+                SET branch = ?1, base_ref = ?2, branch_generated = 0, updated_at = ?3
+              WHERE id = ?4",
+            params![new_branch, base.base_ref, timestamp(), workspace.id],
+        )?;
+        transaction.execute(
+            "DELETE FROM pull_requests WHERE workspace_id = ?1",
+            [workspace.id],
+        )?;
+        transaction.commit()?;
+        let updated = self.get_by_name(name)?;
+        self.record_workspace_event(
+            updated.id,
+            &updated.name,
+            "branch.continued",
+            &format!(
+                "Continued on {new_branch} after pull request #{} was merged from {}",
+                merged.number, workspace.branch
+            ),
+        )?;
+        if let Some(warning) = base.warning {
+            self.record_workspace_event(updated.id, &updated.name, BASE_FALLBACK_EVENT, &warning)?;
+        }
         Ok(updated)
     }
 
@@ -13746,6 +13818,27 @@ fn unique_message_branch_name(
         }
     }
 
+    unreachable!("branch name generation should always return")
+}
+
+/// The first free name after `branch`: `fix-login` gives `fix-login-2`, and
+/// `fix-login-2` gives `fix-login-3`. A name last seen on the remote is taken.
+fn next_branch_name(repository_root: &Path, remote_name: &str, branch: &str) -> Result<String> {
+    let (stem, last) = branch
+        .rsplit_once('-')
+        .and_then(|(stem, number)| Some((stem, number.parse::<u32>().ok()?)))
+        // `fix-1234` more likely names an issue than a turn.
+        .filter(|(stem, number)| !stem.is_empty() && (2..100).contains(number))
+        .unwrap_or((branch, 1));
+    for number in last.saturating_add(1).. {
+        let candidate = format!("{stem}-{number}");
+        let on_remote = format!("refs/remotes/{remote_name}/{candidate}");
+        if !local_branch_exists(repository_root, &candidate)?
+            && !git_ref_exists(repository_root, &on_remote)
+        {
+            return Ok(candidate);
+        }
+    }
     unreachable!("branch name generation should always return")
 }
 
@@ -33665,6 +33758,117 @@ spotlight_testing = true
         assert!(events
             .iter()
             .any(|event| event.kind == "workspace.duplicated"));
+    }
+
+    #[test]
+    fn a_merged_workspace_continues_on_a_new_branch_with_its_chats() {
+        let (_temp, store) = test_workspace_store();
+        let before = store.get_by_name("berlin").unwrap();
+        let chat = store
+            .create_chat_thread("berlin", "claude", "Fix login", None)
+            .unwrap();
+
+        let err = store.continue_on_new_branch("berlin", None).unwrap_err();
+        assert!(err.to_string().contains("no merged pull request"));
+        let url = "https://github.com/example/demo/pull/42";
+        store.record_pull_request(before.id, url).unwrap();
+        let err = store.continue_on_new_branch("berlin", None).unwrap_err();
+        assert!(err.to_string().contains("no merged pull request"));
+        store
+            .record_pull_request_with_state(before.id, url, "merged")
+            .unwrap();
+
+        fs::write(before.path.join("left-over.txt"), "not committed").unwrap();
+        let err = store.continue_on_new_branch("berlin", None).unwrap_err();
+        assert!(err.to_string().contains("clean working tree"));
+        fs::remove_file(before.path.join("left-over.txt")).unwrap();
+        assert_eq!(store.get_by_name("berlin").unwrap().branch, before.branch);
+
+        let after = store.continue_on_new_branch("berlin", None).unwrap();
+        assert_eq!(after.branch, format!("{}-2", before.branch));
+        assert_eq!(after.path, before.path);
+        assert_eq!(
+            git_output(&after.path, ["branch", "--show-current"]).trim(),
+            after.branch
+        );
+        assert_eq!(
+            git_output(&after.path, ["rev-parse", "HEAD"]),
+            git_output(&after.path, ["rev-parse", after.base_ref.as_str()])
+        );
+        assert!(store
+            .pull_request_by_workspace_id(after.id)
+            .unwrap()
+            .is_none());
+        let old = git_output(&after.path, ["branch", "--list", before.branch.as_str()]);
+        assert!(!old.trim().is_empty(), "the old branch stays");
+        let chats = store.list_chat_threads("berlin").unwrap();
+        assert!(chats.iter().any(|kept| kept.id == chat.id));
+
+        // And again, after the next merge, by a name of one's own.
+        store
+            .record_pull_request_with_state(after.id, url, "merged")
+            .unwrap();
+        let taken = Some(before.branch.as_str());
+        let err = store.continue_on_new_branch("berlin", taken).unwrap_err();
+        assert!(err.to_string().contains("already exists"));
+        let named = store
+            .continue_on_new_branch("berlin", Some("lc/next-thing"))
+            .unwrap();
+        assert_eq!(named.branch, "lc/next-thing");
+    }
+
+    #[test]
+    fn a_workspace_whose_base_was_merged_and_deleted_continues_from_the_default_branch() {
+        let fixture = stale_main_clone();
+        let store = WorkspaceStore::open(&fixture.db_path).unwrap();
+        let seed = &fixture.seed;
+        git_output(seed, ["checkout", "-q", "-b", "parent"]);
+        fs::write(seed.join("PARENT.md"), "the parent's work\n").unwrap();
+        commit_all(seed, "parent work");
+        git_output(seed, ["push", "-q", "origin", "parent"]);
+        let before = store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("origin/parent".to_owned()),
+            })
+            .unwrap();
+        assert_eq!(before.base_ref, "origin/parent");
+        store
+            .record_pull_request_with_state(
+                before.id,
+                "https://github.com/example/demo/pull/42",
+                "merged",
+            )
+            .unwrap();
+
+        // The parent is squashed into main and deleted on the remote. The
+        // clone keeps its old copy of it.
+        git_output(seed, ["checkout", "-q", "main"]);
+        git_output(seed, ["merge", "-q", "--squash", "parent"]);
+        commit_all(seed, "parent, merged");
+        git_output(seed, ["push", "-q", "origin", "main", ":parent"]);
+        assert!(git_ref_exists(&fixture.repo, "refs/remotes/origin/parent"));
+
+        let after = store.continue_on_new_branch("berlin", None).unwrap();
+        assert_eq!(after.base_ref, "origin/main");
+        assert_eq!(head_of(&after.path), head_of(seed));
+    }
+
+    #[test]
+    fn the_next_branch_name_counts_up() {
+        let (_temp, store) = test_workspace_store();
+        let path = store.get_by_name("berlin").unwrap().path;
+        let next = |branch| next_branch_name(&path, "origin", branch).unwrap();
+        assert_eq!(next("me/fix-login"), "me/fix-login-2");
+        assert_eq!(next("me/fix-login-2"), "me/fix-login-3");
+        assert_eq!(next("me/fix-1234"), "me/fix-1234-2");
+        git(&path, ["branch", "me/fix-login-2"]).unwrap();
+        assert_eq!(next("me/fix-login"), "me/fix-login-3");
+        let on_remote = "refs/remotes/origin/me/fix-login-3";
+        git(&path, ["update-ref", on_remote, "HEAD"]).unwrap();
+        assert_eq!(next("me/fix-login"), "me/fix-login-4");
     }
 
     #[test]

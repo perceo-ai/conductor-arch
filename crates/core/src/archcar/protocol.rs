@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::archcar::harness_contract::HarnessDescriptor;
-use crate::archcar::harness_contract::{ProviderInteractionDraft, ProviderInteractionResolution};
+use crate::archcar::harness_contract::{
+    ProviderInteractionDraft, ProviderInteractionKind, ProviderInteractionResolution,
+};
 use crate::background_tasks::{BackgroundTask, StartBackgroundTask};
 use crate::codex_tui::{CodexContextUsage, CodexInlineEvent};
 use crate::doctor::SetupReport;
@@ -824,6 +826,14 @@ pub enum ArchcarRequest {
     RenameWorkspaceBranch {
         workspace: String,
         new_branch: String,
+    },
+    /// After the workspace's pull request was merged: a new branch from the
+    /// latest base, in the same workspace, with its chats. Without a
+    /// `branch` the daemon names it after the old one.
+    ContinueOnNewBranch {
+        workspace: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
     },
     DeleteBranch {
         workspace: String,
@@ -1969,6 +1979,10 @@ pub struct ArchcarWorkspaceSummary {
     /// unless it is called out.
     #[serde(default)]
     pub awaiting_input: bool,
+    /// What that agent asked for. The one that has waited longest, when
+    /// several do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<ArchcarWaiting>,
     pub run_running: bool,
     pub changed_files: usize,
     pub diff_additions: usize,
@@ -1990,6 +2004,17 @@ pub struct ArchcarWorkspaceSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_behind: Option<usize>,
     pub updated_at: String,
+}
+
+/// An agent's unanswered ask: which chat, and what sort of answer it needs.
+///
+/// Never the words of it. A workspace list goes to clients that may not read
+/// chats (see `docs/access-levels.md`); one that may reads the ask itself
+/// with `ListProviderInteractions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchcarWaiting {
+    pub thread_id: i64,
+    pub kind: ProviderInteractionKind,
 }
 
 /// How long one finished turn took.
@@ -2219,6 +2244,11 @@ pub struct ArchcarRepositorySummary {
     /// matches on. Absent when the repository has no remote configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_url: Option<String>,
+    /// `owner/name` when that remote is on GitHub, worked out on the
+    /// service's machine: `remote_url` may use an `ssh` host nickname that
+    /// means nothing elsewhere. Absent otherwise, and from older services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_repository: Option<String>,
     pub active_workspaces: usize,
     pub total_workspaces: usize,
 }
@@ -2724,6 +2754,10 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
             workspace,
             new_branch,
         } => format!("rename_workspace_branch workspace={workspace} new_branch={new_branch}"),
+        ArchcarRequest::ContinueOnNewBranch { workspace, branch } => format!(
+            "continue_on_new_branch workspace={workspace} branch={}",
+            branch.as_deref().unwrap_or("-")
+        ),
         ArchcarRequest::DeleteBranch { workspace, branch } => {
             format!("delete_branch workspace={workspace} branch={branch}")
         }
@@ -5282,6 +5316,14 @@ mod tests {
                 "create_branch workspace=ws branch=feat",
             ),
             (
+                ArchcarRequest::ContinueOnNewBranch {
+                    workspace: "ws".to_owned(),
+                    branch: None,
+                },
+                "\"type\":\"continue_on_new_branch\"",
+                "continue_on_new_branch workspace=ws branch=-",
+            ),
+            (
                 ArchcarRequest::CheckoutBranch {
                     workspace: "ws".to_owned(),
                     branch: "feat".to_owned(),
@@ -6050,6 +6092,7 @@ mod tests {
                     title: Some("Fix login".into()),
                 }],
                 watch_paused: false,
+                running: None,
                 directory: "/d/1".into(),
                 created_at: "0".into(),
                 updated_at: "0".into(),

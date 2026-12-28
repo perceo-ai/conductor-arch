@@ -226,3 +226,121 @@ fn a_match_in_a_nested_row_lands_on_the_card_that_holds_it() {
     assert_eq!(place(&harness).1, 1, "one row matches");
     assert_eq!(current_row(&harness).as_deref(), Some(parent.as_str()));
 }
+
+/// A chat whose first card is a subagent's with `actions` rows. The first of
+/// them ran a command whose output, and only that, says "zygote".
+fn chat_hiding_a_match(actions: usize) -> (FakeChat, String, String) {
+    use archductor_core::archcar::protocol::ArchcarProjectionItem;
+
+    use crate::testing::chat::item;
+
+    let chat = chat(2, 0);
+    let parent = format!("item-{}", chat.len() + 1);
+    chat.push_item(ArchcarProjectionItem {
+        title: "Agent Audit the retry path".to_owned(),
+        ..item(&parent, "tool_card", "")
+    });
+    let first = format!("item-{}", chat.len() + 1);
+    for step in 0..actions {
+        let output = if step == 0 { "src/zygote.rs:12" } else { "nothing" };
+        let id = format!("item-{}", chat.len() + 1);
+        chat.push_item(ArchcarProjectionItem {
+            title: format!("rg -n step_{step} crates/"),
+            parent_id: Some(parent.clone()),
+            ..item(&id, "command_card", output)
+        });
+    }
+    chat.agent("Done. The last word is heisenbug.");
+    (chat, parent, first)
+}
+
+#[test]
+fn a_match_inside_closed_cards_is_opened_and_brought_into_view() {
+    // More rows than an open card shows at first: the match is before them.
+    let (chat, parent, first) = chat_hiding_a_match(70);
+    let mut harness = open(&chat);
+    harness.keep_scroll();
+    harness.advance(0.5);
+    // The reader had closed the subagent's card.
+    let [_, top, _, height] = harness.rect(&keys::scroll(THREAD)).unwrap();
+    harness.change(|app| {
+        let msg = super::super::cards::Msg::SetOpen {
+            thread_id: THREAD,
+            row: parent.clone(),
+            open: false,
+        };
+        super::super::cards::update(app, msg);
+    });
+    assert!(!harness.has(&keys::card_body(&parent)));
+    open_find(&mut harness);
+    search(&mut harness, "zygote");
+    harness.advance(0.5);
+    harness.advance(0.5);
+    assert_eq!(place(&harness), (Some(0), 1));
+    assert!(harness.has(&keys::card_body(&first)), "{:?}", harness.keys());
+    let [_, y, _, _] = harness.rect(&keys::row(&first)).unwrap();
+    assert!(y >= top && y < top + height, "the row is at {y}, the view is {top} to {}", top + height);
+    assert!(harness.snapshot("find-hidden-match-dark").exists());
+
+    // Moving on closes them again, as the reader had them.
+    for _ in 0.."zygote".len() {
+        harness.press(Key::Backspace, Mods::default());
+    }
+    search(&mut harness, "heisenbug");
+    assert_eq!(place(&harness).1, 1);
+    let chats = &harness.state().screens.workspace.chat;
+    let held = chats.chat(THREAD).unwrap();
+    let row = held.rows.iter().find(|row| row.id == parent).unwrap();
+    assert!(!held.cards.is_open(row, &crate::domain::chat::card::Card::of(row)));
+}
+
+#[test]
+fn a_card_opened_for_a_match_stays_open_when_the_bar_closes() {
+    let (chat, _, first) = chat_hiding_a_match(3);
+    let mut harness = open(&chat);
+    harness.keep_scroll();
+    open_find(&mut harness);
+    search(&mut harness, "zygote");
+    harness.advance(0.5);
+    assert!(harness.has(&keys::card_body(&first)), "{:?}", harness.keys());
+    harness.press(Key::Escape, Mods::default());
+    assert!(!harness.has(&keys::find(THREAD)));
+    assert!(harness.has(&keys::card_body(&first)), "the reader is reading it");
+}
+
+#[test]
+fn a_card_closed_on_a_match_stays_closed_as_the_chat_grows() {
+    let (chat, _, first) = chat_hiding_a_match(3);
+    let mut harness = open(&chat);
+    harness.keep_scroll();
+    open_find(&mut harness);
+    search(&mut harness, "zygote");
+    harness.advance(0.5);
+    assert!(harness.has(&keys::card_body(&first)), "{:?}", harness.keys());
+    harness.change(|app| {
+        let msg = super::super::cards::Msg::SetOpen {
+            thread_id: THREAD,
+            row: first.clone(),
+            open: false,
+        };
+        super::super::cards::update(app, msg);
+    });
+    assert!(!harness.has(&keys::card_body(&first)));
+
+    chat.agent("One more zygote, further down.");
+    harness.emit(chat.updated());
+    harness.advance(1.5);
+    harness.advance(0.5);
+    assert_eq!(place(&harness), (Some(0), 2), "the chat was searched again");
+    assert!(!harness.has(&keys::card_body(&first)), "the reader closed it");
+}
+
+#[test]
+fn a_match_a_closed_card_already_shows_leaves_the_card_closed() {
+    let (chat, _, first) = chat_hiding_a_match(3);
+    let mut harness = open(&chat);
+    open_find(&mut harness);
+    search(&mut harness, "step_0");
+    assert_eq!(place(&harness), (Some(0), 1));
+    assert!(!harness.has(&keys::card_body(&first)), "its line says it");
+}

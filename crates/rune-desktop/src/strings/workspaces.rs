@@ -35,14 +35,23 @@ pub const RENAME: &str = "Rename…";
 pub const ARCHIVE: &str = "Archive";
 pub const RESTORE: &str = "Restore";
 pub const DELETE: &str = "Delete";
-/// The menu items: each asks before it acts, so each ends in an ellipsis.
-pub const ARCHIVE_ITEM: &str = "Archive…";
+pub const UNDO: &str = "Undo";
+/// The menu item: it asks before it acts, so it ends in an ellipsis.
 pub const DELETE_ITEM: &str = "Delete…";
 
 pub const NEW_NAME: &str = "New name";
 pub const RENAME_CONFIRM: &str = "Rename";
-pub const ARCHIVE_DETAIL: &str = "It leaves the sidebar. Its files, branch and chats stay on disk, \
-     and you can restore it from History.";
+/// Asked only when something would be cut short.
+pub const ARCHIVE_DETAIL: &str = "Something is still running in it, or an agent waits for your \
+     answer. Archiving stops that, and restoring the workspace does not start it again. Its files, \
+     branch and chats stay.";
+
+pub const STILL_ARCHIVING_DETAIL: &str = "You can restore it once that is done.";
+
+#[must_use]
+pub fn still_archiving(title: &str) -> String {
+    format!("{title} is still being archived")
+}
 
 pub const ARCHIVE_FAILED: &str = "Couldn't archive the workspace";
 pub const RESTORE_FAILED: &str = "Couldn't restore the workspace";

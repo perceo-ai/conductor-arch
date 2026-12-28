@@ -33,6 +33,26 @@ pub enum SplitDirection {
     Down,
 }
 
+/// One run of an unsent message, as it is written down.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DraftRun {
+    Text {
+        text: String,
+    },
+    /// A file, by its path in the workspace.
+    File {
+        path: String,
+    },
+    /// A command or skill, by name.
+    Command {
+        name: String,
+    },
+    /// Something a newer build can put in a message and this one cannot.
+    #[serde(other)]
+    Unknown,
+}
+
 /// The workspaces on screen, in pane order.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -86,6 +106,13 @@ pub struct DaemonView {
     /// The chat each workspace was last showing.
     pub last_chats: BTreeMap<WorkspaceId, ChatId>,
     pub panes: PaneLayout,
+    /// The unsent message of each chat that has one.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    drafts: BTreeMap<WorkspaceId, BTreeMap<ChatId, Vec<DraftRun>>>,
+    /// The same for the chats of Archductors, which live in no workspace the
+    /// daemon lists.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    archductor_drafts: BTreeMap<ChatId, Vec<DraftRun>>,
     /// The daemon's own id for itself when this was remembered, to tell when
     /// the same connection starts answering from another daemon.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -110,6 +137,8 @@ impl DaemonView {
             layout_presets: BTreeMap::new(),
             last_chats: BTreeMap::new(),
             panes: PaneLayout::new(),
+            drafts: BTreeMap::new(),
+            archductor_drafts: BTreeMap::new(),
             instance: None,
             known: BTreeMap::new(),
         }
@@ -129,6 +158,23 @@ impl DaemonView {
         }
     }
 
+    /// The unsent message of `chat`, which is in the workspace `home`, or is
+    /// an Archductor's when that is `None`.
+    #[must_use]
+    pub fn draft(&self, home: Option<WorkspaceId>, chat: ChatId) -> Option<&[DraftRun]> {
+        let drafts = match home {
+            Some(workspace) => self.drafts.get(&workspace)?,
+            None => &self.archductor_drafts,
+        };
+        drafts.get(&chat).map(Vec::as_slice)
+    }
+
+    /// The chats of `workspace` that have an unsent message.
+    pub fn drafts_in(&self, workspace: WorkspaceId) -> impl Iterator<Item = ChatId> {
+        let drafts = self.drafts.get(&workspace);
+        drafts.into_iter().flat_map(|drafts| drafts.keys().copied())
+    }
+
     /// Whether there is nothing here worth writing down.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -137,6 +183,8 @@ impl DaemonView {
             && self.layout_presets.is_empty()
             && self.last_chats.is_empty()
             && self.panes == PaneLayout::new()
+            && self.drafts.is_empty()
+            && self.archductor_drafts.is_empty()
     }
 
     /// Every workspace something is remembered about.
@@ -145,9 +193,11 @@ impl DaemonView {
         let presets = self.layout_presets.keys();
         let chats = self.last_chats.keys();
         let panes = self.panes.workspaces.iter();
+        let drafts = self.drafts.keys();
         pins.chain(presets)
             .chain(chats)
             .chain(panes)
+            .chain(drafts)
             .copied()
             .collect()
     }
@@ -158,6 +208,7 @@ impl DaemonView {
         self.layout_presets.remove(&workspace);
         self.last_chats.remove(&workspace);
         self.panes.retain(|pane| pane != workspace);
+        self.drafts.remove(&workspace);
         self.known.remove(&workspace);
     }
 }
@@ -182,6 +233,39 @@ impl DaemonViews {
     /// The view of `daemon`, to change it.
     pub fn of_mut(&mut self, daemon: &DaemonId) -> &mut DaemonView {
         self.views.entry(daemon.clone()).or_default()
+    }
+
+    /// Keep `runs` as the unsent message of `chat`, or forget it when there
+    /// is none. See [`DaemonView::draft`] for `home`.
+    pub fn keep_draft(
+        &mut self,
+        daemon: &DaemonId,
+        home: Option<WorkspaceId>,
+        chat: ChatId,
+        runs: Vec<DraftRun>,
+    ) {
+        if !runs.is_empty() {
+            let view = self.of_mut(daemon);
+            let drafts = match home {
+                Some(workspace) => view.drafts.entry(workspace).or_default(),
+                None => &mut view.archductor_drafts,
+            };
+            drafts.insert(chat, runs);
+            return;
+        }
+        let Some(view) = self.views.get_mut(daemon) else {
+            return;
+        };
+        let Some(workspace) = home else {
+            view.archductor_drafts.remove(&chat);
+            return;
+        };
+        if let Some(drafts) = view.drafts.get_mut(&workspace) {
+            drafts.remove(&chat);
+            if drafts.is_empty() {
+                view.drafts.remove(&workspace);
+            }
+        }
     }
 
     /// Forget what is remembered about a daemon, such as a saved connection

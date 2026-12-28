@@ -11,6 +11,7 @@ mod avatars;
 pub mod handoff;
 mod heading;
 mod machine;
+mod marks;
 pub mod menus;
 pub mod model;
 mod peeks;

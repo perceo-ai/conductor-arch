@@ -17,6 +17,8 @@ pub struct State {
     pub sending: Option<String>,
     /// Why the last answer did not go through.
     pub error: Option<String>,
+    /// The ask that is folded to one line, so the chat behind it can be read.
+    pub(super) folded_for: Option<String>,
     /// Shortcut keys answer the banner. False for a moment after it takes
     /// focus (see `PROMPT_KEY_GRACE`).
     pub(super) armed: bool,
@@ -24,6 +26,12 @@ pub struct State {
 }
 
 impl State {
+    /// Whether ask `id` is folded. An ask that comes after it is not.
+    #[must_use]
+    pub fn is_folded(&self, id: &str) -> bool {
+        self.folded_for.as_deref() == Some(id)
+    }
+
     /// Whether the answer to ask `id` is on its way.
     #[must_use]
     pub fn is_sending(&self, id: &str) -> bool {

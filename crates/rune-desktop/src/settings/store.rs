@@ -200,7 +200,7 @@ impl PrefsStore {
 
     /// What the timer does when it fires.
     #[cfg(test)]
-    pub(super) fn fire_timer(&self) {
+    pub(crate) fn fire_timer(&self) {
         if let Some(file) = &self.file {
             file.write_waiting();
         }
@@ -290,6 +290,18 @@ fn encode(prefs: &DevicePrefs) -> Result<String, PrefsError> {
     Ok(body)
 }
 
+/// A new, empty file that only this person's account can read: the
+/// preferences hold messages that were typed and not sent.
+fn create_private(path: &Path) -> io::Result<File> {
+    let file = File::create(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
 /// Write to a file beside `path`, flush it to disk, then rename it over
 /// `path`. A reader sees the old file or the new one, never a mix.
 fn write_in_one_step(path: &Path, body: &str) -> io::Result<()> {
@@ -299,7 +311,7 @@ fn write_in_one_step(path: &Path, body: &str) -> io::Result<()> {
     // Named for this process, so two running copies of the app never write
     // the same staging file.
     let staging = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    let written = File::create(&staging)
+    let written = create_private(&staging)
         .and_then(|mut file| {
             file.write_all(body.as_bytes())?;
             file.sync_all()

@@ -11,7 +11,7 @@ use super::state::Problem;
 use super::update::{Msg, update};
 use super::{handoff, keys};
 use crate::state::AppState;
-use crate::strings::composer as copy;
+use crate::strings::{composer as copy, copied};
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Ui, icons};
 
@@ -46,6 +46,14 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
                 .child(ui::label(title, typography::SMALL_STRONG, theme.text.heading)),
             |words, line| words.child(ui::label(line, typography::SMALL, theme.text.body).wrap()),
         );
+    let copy_key = keys::control(thread_id, keys::COPY_PROBLEM);
+    let copy_why = ui::copy_button(
+        app.overlays.copied.is(&copy_key),
+        &ui.kit,
+        &copy_key,
+        copied::COPY_ERROR,
+        format!("{title}\n{detail}").trim_end().to_owned(),
+    );
     let sign_in = sign_in.map(|_| {
         Button::new(copy::SIGN_IN)
             .variant(ButtonVariant::Contrast)
@@ -77,6 +85,7 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
             .fill(tint.background.into())
             .child(icon(&icons::ALERT, size::ICON).color(tint.foreground.into()))
             .child(words)
+            .child(copy_why)
             .children(sign_in)
             .child(restart)
             .child(dismiss),

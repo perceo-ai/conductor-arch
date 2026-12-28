@@ -1,7 +1,8 @@
 //! How the sidebar looks and what it exposes: the pictures in the pull
 //! request, and the tree a screen reader walks.
 
-use archductor_core::archcar::protocol::ArchcarEvent;
+use archductor_core::archcar::harness_contract::ProviderInteractionKind;
+use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarWaiting};
 use archductor_core::session_kind::SessionKind;
 use archductor_core::session_state::AgentSessionState;
 use rune::{Key, Mods};
@@ -17,8 +18,18 @@ use crate::update::Msg;
 /// Run `scene` in the dark and in the light, and keep a picture of each as
 /// `sidebar-<name>-dark` and `sidebar-<name>-light`.
 fn pictures(name: &str, daemon: impl Fn() -> FakeDaemon, scene: impl Fn(&mut Harness)) {
+    tall_pictures(name, 800.0, daemon, scene);
+}
+
+/// Pictures in a window of this height, for a list longer than the usual one.
+fn tall_pictures(
+    name: &str,
+    height: f32,
+    daemon: impl Fn() -> FakeDaemon,
+    scene: impl Fn(&mut Harness),
+) {
     for (mode, light) in [("dark", false), ("light", true)] {
-        let builder = Harness::builder().daemon(daemon());
+        let builder = Harness::builder().daemon(daemon()).size(1280.0, height);
         let mut harness = if light { builder.light() } else { builder }.start();
         scene(&mut harness);
         assert!(harness.snapshot(&format!("sidebar-{name}-{mode}")).exists());
@@ -29,6 +40,9 @@ fn pictures(name: &str, daemon: impl Fn() -> FakeDaemon, scene: impl Fn(&mut Har
 fn fixture() -> FakeDaemon {
     FakeDaemon::with_inventory(fixtures::inventory())
 }
+
+/// A window tall enough to show every row of [`every_status`].
+const EVERY_ROW: f32 = 900.0;
 
 /// One workspace in each state its glyph can show, some with marks.
 fn every_status() -> FakeDaemon {
@@ -50,6 +64,16 @@ fn every_status() -> FakeDaemon {
     let mut waiting = with_pr(12, "needs-an-answer", "open", "pending");
     waiting.awaiting_input = true;
     waiting.active_sessions = 1;
+    let asking = |id, name: &str, kind| {
+        let mut asking = plain(id, name);
+        asking.active_sessions = 1;
+        asking.awaiting_input = true;
+        asking.waiting = Some(ArchcarWaiting {
+            thread_id: id,
+            kind,
+        });
+        asking
+    };
     let mut busy = plain(13, "agents-at-work");
     busy.active_sessions = 2;
     busy.run_running = true;
@@ -68,6 +92,9 @@ fn every_status() -> FakeDaemon {
             with_pr(10, "merged", "merged", "passing"),
             with_pr(11, "closed", "closed", "passing"),
             waiting,
+            asking(14, "has-a-question", ProviderInteractionKind::UserQuestion),
+            asking(15, "has-a-plan", ProviderInteractionKind::PlanApproval),
+            asking(16, "wants-permission", ProviderInteractionKind::Permission),
             busy,
         ],
         archductors: Vec::new(),
@@ -116,7 +143,7 @@ fn pictures_of_the_collapsed_sidebar() {
 
 #[test]
 fn pictures_of_a_row_in_each_status() {
-    pictures("statuses", every_status, |harness| {
+    tall_pictures("statuses", EVERY_ROW, every_status, |harness| {
         harness.dispatch(Msg::TogglePin("checks-failing".into()));
         let tree = harness.tree();
         for (row, says) in [
@@ -139,14 +166,16 @@ fn pictures_of_a_row_in_each_status() {
                 "{row} should say {says:?}, says {description:?}"
             );
         }
-        let waiting = tree.find("workspace-needs-an-answer").unwrap();
-        assert!(
-            waiting
-                .description
-                .as_deref()
-                .unwrap()
-                .contains(copy::AWAITING_INPUT)
-        );
+        for (row, says) in [
+            ("needs-an-answer", copy::AWAITING_INPUT),
+            ("has-a-question", copy::HAS_A_QUESTION),
+            ("has-a-plan", copy::HAS_A_PLAN),
+            ("wants-permission", copy::WANTS_PERMISSION),
+        ] {
+            let node = tree.find(&format!("workspace-{row}")).unwrap();
+            let description = node.description.as_deref().unwrap_or_default();
+            assert!(description.contains(says), "{row}: {description:?}");
+        }
     });
 }
 
@@ -332,7 +361,10 @@ fn chroma(color: crate::theme::Rgba) -> u8 {
 
 #[test]
 fn a_working_row_leads_with_the_spinner_in_the_working_colour() {
-    let mut harness = Harness::builder().daemon(every_status()).start();
+    let mut harness = Harness::builder()
+        .daemon(every_status())
+        .size(1280.0, EVERY_ROW)
+        .start();
     let row = "workspace-agents-at-work";
     let slot = harness.rect_in(row, "avatar").expect("the lead slot");
     let spinner = harness

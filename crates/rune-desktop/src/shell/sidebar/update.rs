@@ -7,8 +7,8 @@ use super::ask;
 use crate::daemon::{DaemonError, Nearby, Transport};
 use crate::state::AppState;
 use crate::strings::sidebar_menus as copy;
-use crate::ui::overlay;
 use crate::ui::toast::Toast;
+use crate::ui::{archive, overlay};
 use crate::update as shell;
 
 /// Something chosen from a sidebar menu.
@@ -18,9 +18,7 @@ pub enum Msg {
     Rename { workspace: String, new_name: String },
     AskDuplicate { workspace: String, opener: String },
     Duplicate { workspace: String, new_name: String },
-    AskArchive(String),
     Archive(String),
-    Restore(String),
     AskDelete(String),
     Delete(String),
     AskRemoveRepository(String),
@@ -57,13 +55,9 @@ pub fn update(app: &mut AppState, msg: Msg) {
             },
             copy::DUPLICATE_FAILED,
         ),
-        Msg::AskArchive(workspace) => ask::archive(app, &workspace),
-        Msg::Archive(workspace) => archive(app, workspace),
-        Msg::Restore(workspace) => request(
-            app,
-            ArchcarRequest::RestoreWorkspace { workspace },
-            copy::RESTORE_FAILED,
-        ),
+        Msg::Archive(workspace) => {
+            archive::archive(app, &workspace, Some(&ask::workspace_key(&workspace)));
+        }
         Msg::AskDelete(workspace) => ask::delete(app, &workspace),
         // Deleting is the one request that removes files, and only because
         // the person was told so and agreed.
@@ -177,19 +171,6 @@ fn rename(app: &mut AppState, workspace: String, new_name: String) {
     request_then(app, request, copy::RENAME_FAILED, move |app| {
         app.inventory.rename_workspace(&workspace, &new_name);
         app.nav.rename_workspace(&workspace, &new_name);
-    });
-}
-
-fn archive(app: &mut AppState, workspace: String) {
-    let request = ArchcarRequest::ArchiveWorkspace {
-        workspace: workspace.clone(),
-        remove_worktree: false,
-    };
-    request_then(app, request, copy::ARCHIVE_FAILED, move |app| {
-        let undo = workspace.clone();
-        let toast = Toast::success(&copy::archived(&workspace))
-            .action(copy::RESTORE, send(Msg::Restore(undo)));
-        overlay::toast(app, toast);
     });
 }
 
