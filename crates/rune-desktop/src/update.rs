@@ -131,6 +131,7 @@ fn machine_changed(state: &mut AppState, daemon: DaemonId, label: String) {
     }
     state.inventory = Inventory::default();
     state.sync = InventorySync::default();
+    screens::workspace::chat::keep_places(state, &leaving);
     // Unsent messages are kept per machine and outlive the switch.
     screens::workspace::composer::collect(state);
     let mut drafts = state.screens.workspace.composer.take_drafts(&leaving);
@@ -192,21 +193,21 @@ pub fn flush_prefs(state: &mut AppState) {
 
 /// What is saved but not tracked message by message. The sidebar pane is
 /// read here because its grip and toggle change it without a message. So are
-/// unsent messages, which change with every key. And
+/// unsent messages, which change with every key, and where each chat is being
+/// read. And
 /// each workspace something was just remembered about gets its folder noted,
 /// so its id can be told from the same id on a later workspace.
 fn read_prefs_from_the_window(state: &mut AppState) {
     state.prefs.window.sidebar_open = state.shell.sidebar.is_open();
     state.prefs.window.sidebar_width = state.shell.sidebar.width();
     screens::workspace::composer::collect(state);
+    let daemon = state.daemon.identity();
+    screens::workspace::chat::keep_places(state, &daemon);
     let listed = state.inventory.workspaces();
-    state
-        .prefs
-        .daemons
-        .learn(&state.daemon.identity(), |workspace| {
-            let facts = listed.iter().find(|facts| facts.id == workspace)?;
-            Some(facts.path.as_str())
-        });
+    state.prefs.daemons.learn(&daemon, |workspace| {
+        let facts = listed.iter().find(|facts| facts.id == workspace)?;
+        Some(facts.path.as_str())
+    });
 }
 
 fn show_save_outcome(state: &mut AppState, outcome: SaveOutcome) {
@@ -480,6 +481,8 @@ fn reconcile_prefs(state: &mut AppState) -> bool {
         // see `start_over`.
         if state.prefs.view(&daemon).instance() == before.as_deref() {
             screens::workspace::composer::drop_forgotten(state);
+        } else if before.is_some() {
+            screens::workspace::chat::forget_places(state);
         }
         save_prefs(state);
     }

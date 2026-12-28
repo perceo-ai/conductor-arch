@@ -4,6 +4,7 @@
 //! - `pull`: one read of a chat from the daemon.
 //! - `sync`: when to read (events are coalesced into one read at a time).
 //! - `scroll`: where the reader is and when the view may move.
+//! - `places`: keeping that over a restart.
 //! - `update`, `events`, `frame`: every change to the above, by cause: a
 //!   person, the daemon, the passing of a frame.
 //! - `view`, `list`, `rows`, `rail`, `loader`: drawing.
@@ -29,6 +30,7 @@ pub(super) mod keys;
 mod links;
 mod list;
 mod loader;
+mod places;
 pub mod prompts;
 mod pull;
 mod rail;
@@ -48,6 +50,7 @@ pub use commands::{can_run, run_command};
 pub use state::{Chat, Load, Phase, State};
 pub use events::{on_daemon_event, on_resync};
 pub use frame::on_tick;
+pub use places::{forget_places, keep_places};
 pub use pull::{CutOff, Limit, Pulled, read, waiting};
 pub use update::{MarkStep, Msg, showing, update};
 pub use view::view;

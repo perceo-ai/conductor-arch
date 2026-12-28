@@ -155,6 +155,7 @@ pub fn showing(app: &mut AppState, on_screen: &[i64]) {
 
 /// A chat is coming on screen: put the reader back and read it now.
 fn show(app: &mut AppState, thread_id: i64) {
+    super::places::restore(app, thread_id);
     let chat = chats(app).show(thread_id);
     chat.scroll.shown();
     chat.sync.flush();

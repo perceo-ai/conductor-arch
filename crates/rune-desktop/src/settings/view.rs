@@ -62,6 +62,19 @@ pub enum DraftRun {
     Unknown,
 }
 
+/// Where a chat was being read when it was left.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    /// The workspace the chat is in; none for an Archductor's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<WorkspaceId>,
+    /// The row at the top of the view.
+    pub row: String,
+    /// How far below the top of the view the row starts, in whole points.
+    /// Negative when it starts above it.
+    pub offset: i32,
+}
+
 /// The workspaces on screen, in pane order.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -122,6 +135,9 @@ pub struct DaemonView {
     /// daemon lists.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     archductor_drafts: BTreeMap<ChatId, Vec<DraftRun>>,
+    /// Where each chat that was not left at its end was being read.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub places: BTreeMap<ChatId, Place>,
     /// The daemon's own id for itself when this was remembered, to tell when
     /// the same connection starts answering from another daemon.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -148,6 +164,7 @@ impl DaemonView {
             panes: PaneLayout::new(),
             drafts: BTreeMap::new(),
             archductor_drafts: BTreeMap::new(),
+            places: BTreeMap::new(),
             instance: None,
             known: BTreeMap::new(),
         }
@@ -194,6 +211,7 @@ impl DaemonView {
             && self.panes == PaneLayout::new()
             && self.drafts.is_empty()
             && self.archductor_drafts.is_empty()
+            && self.places.is_empty()
     }
 
     /// Every workspace something is remembered about.
@@ -203,10 +221,15 @@ impl DaemonView {
         let chats = self.last_chats.keys();
         let panes = self.panes.workspaces.iter();
         let drafts = self.drafts.keys();
+        let places = self
+            .places
+            .values()
+            .filter_map(|place| place.workspace.as_ref());
         pins.chain(presets)
             .chain(chats)
             .chain(panes)
             .chain(drafts)
+            .chain(places)
             .copied()
             .collect()
     }
@@ -218,6 +241,8 @@ impl DaemonView {
         self.last_chats.remove(&workspace);
         self.panes.retain(|pane| pane != workspace);
         self.drafts.remove(&workspace);
+        self.places
+            .retain(|_, place| place.workspace != Some(workspace));
         self.known.remove(&workspace);
     }
 }
