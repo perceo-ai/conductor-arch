@@ -3,9 +3,10 @@
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
 use archductor_core::session_state::AgentSessionState;
 use archductor_core::turn_stop::{ChatStop, TurnStopCause};
+use rune::{Key, Mods};
 
 use super::desk::{Desk, SESSION, THREAD, five_hour_limit};
-use super::{control, keys};
+use super::{control, input, keys, sent};
 use crate::strings::composer as composer_copy;
 use crate::strings::usage_limit as copy;
 use crate::testing::Harness;
@@ -83,6 +84,28 @@ fn continuing_is_answered_and_taken_back() {
     harness.settle();
     assert_eq!(answers(&harness), [(stop.id, false), (stop.id, true)]);
     assert!(harness.has(&control(keys::CONTINUE)));
+}
+
+/// Each answer takes its own button away. The keyboard must not slide to
+/// the queue below, where Return would reorder the messages.
+#[test]
+fn after_an_answer_return_does_not_touch_the_queue() {
+    let (desk, stop) = stopped();
+    desk.queue(&["Run the linter too", "Then open a pull request"]);
+    let mut harness = desk.open();
+    let mut expected = Vec::new();
+    for (key, cancel) in [(keys::CONTINUE, false), (keys::TAKE_BACK, true)] {
+        harness.click(&control(key));
+        harness.settle();
+        assert!(!harness.has(&control(key)));
+        assert_eq!(harness.focused(), Some(input()), "after {key}");
+        harness.press(Key::Enter, Mods::NONE);
+        harness.settle();
+        expected.push((stop.id, cancel));
+        assert_eq!(answers(&harness), expected, "Return answered nothing");
+    }
+    assert_eq!(desk.queued(), ["Run the linter too", "Then open a pull request"]);
+    assert!(sent(&harness).is_empty(), "and sent nothing");
 }
 
 /// The card says that the agent continues; the list keeps to what the reader
