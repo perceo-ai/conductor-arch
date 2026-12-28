@@ -92,7 +92,7 @@ pub fn read(transport: &dyn Transport, thread_id: i64, limit: usize) -> Result<P
         })?,
         ArchcarResponse::ChatSnapshot { snapshot } => snapshot
     )?;
-    let (items, total_top_level, active_subagents, leading_user_turn) = expect_response!(
+    let (items, total_top_level, active_subagents, leading_user_turn, turns) = expect_response!(
         transport.send(ArchcarRequest::GetChatProjection {
             thread_id,
             limit: Some(limit),
@@ -102,8 +102,9 @@ pub fn read(transport: &dyn Transport, thread_id: i64, limit: usize) -> Result<P
             total_top_level,
             active_subagent_count,
             leading_user_turn,
+            turns,
             ..
-        } => (items, total_top_level, active_subagent_count, leading_user_turn)
+        } => (items, total_top_level, active_subagent_count, leading_user_turn, turns)
     )?;
     let interactions = transport
         .send(ArchcarRequest::ListProviderInteractions {
@@ -136,7 +137,8 @@ pub fn read(transport: &dyn Transport, thread_id: i64, limit: usize) -> Result<P
         .find(|interaction| is_plan(interaction))
         .map(|interaction| interaction.detail.as_str());
     let last_said = last_said(&items);
-    let timeline = Timeline::build(items, pending_plan);
+    let mut timeline = Timeline::build(items, pending_plan);
+    timeline.time_turns(&turns);
     let marks = rail::marks(&timeline.rows);
     let newest_message = snapshot
         .messages

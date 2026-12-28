@@ -9,7 +9,7 @@ use std::rc::Rc;
 use rune::{El, GrowthSpec, ScrollPos, ScrollSpec, Tx, col};
 use rune_kit::{Button, ButtonVariant};
 
-use super::super::chat_tabs::fork;
+use super::super::chat_tabs::turn_footer;
 use super::state::Chat;
 use super::rows::{self, Ctx, transcript};
 use super::{estimate, find, frame, keys, loader, prompts};
@@ -104,8 +104,8 @@ fn rows(ui: &Ui, chat: &Chat) -> El {
                 // WP-13: the match find in chat is on is set apart.
                 let current = chat.find.is_current(&this.id);
                 let drawn = if current { find::mark(&theme, drawn) } else { drawn };
-                // WP-12: the fork actions under the answer that ends a turn.
-                let drawn = fork::attach(&theme, chat, index, drawn);
+                // The time and the menu under the answer that ends a turn.
+                let drawn = turn_footer::attach(app, &theme, &kit, chat, index, drawn);
                 // WP-13: the match, or the one find left, can take the
                 // keyboard. Last, so it is the element the list keys.
                 if current || chat.find.is_landing(&this.id) {

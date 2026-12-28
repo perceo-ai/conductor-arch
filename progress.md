@@ -1,18 +1,17 @@
 # Progress
 
-## Failures Stay Visible In A Chat (2026-12-27)
+## Each Finished Turn Says How Long It Took (2026-12-27)
 
-- A failed turn's error stays above the composer until the next message (from
-  this window, the queue or another device), an agent restart, or a dismissal.
-  Before, the agent reporting ready straight after the failure cleared it.
-  When the agent is still alive the banner says a new message is enough.
-- An API retry is a row kind of its own (`retry_card`), shown only while
-  nothing newer has arrived. Before, it stayed in the chat as an error. The
-  daemon applies the rule, in the live projection and in the saved index, so
-  the CLI and the phone follow it.
-- Not done: the banner is kept in the window's memory, so an error in a chat
-  this window has not opened is not shown there. Phone builds before this one
-  do not know the new row kind and show no retry notice.
+- Rune: the line under a finished turn is the time the agent worked and a
+  three-dots menu (copy last message, fork to new chat, fork to new
+  workspace), in place of two always-visible fork buttons.
+- `GetChatProjection` carries `turns` (where each turn ended, how long it
+  took), worked out in `core::turn_timing` from what each provider leaves.
+  `archductor archcar chat-projection` prints it too. ACP turns are timed from
+  now on; older ones have no record to go by.
+- An Archductor's chat cannot be forked: no menu items, and the daemon refuses
+  `ForkChatThread` for it whichever client asks.
+- Not done: the iPhone app does not show turn times.
 
 ## OAuth On Top Of The Named Tokens (2026-12-26)
 

@@ -3,6 +3,7 @@
 use rune::{El, col, row};
 use rune_kit::Button;
 
+use super::super::chat_tabs::turn_footer;
 use super::state::{Chat, Load};
 use super::update::{Msg, update};
 use super::{find, list, prompts, rail};
@@ -14,7 +15,7 @@ use crate::ui::{self, Ui, icons};
 /// Draw chat `thread_id`. Name it to [`showing`](super::showing) the same
 /// frame, so it is read.
 #[must_use]
-pub fn view(app: &AppState, ui: &Ui, thread_id: i64) -> El {
+pub fn view(app: &AppState, ui: &mut Ui, thread_id: i64) -> El {
     let Some(chat) = app.screens.workspace.chat.chat(thread_id) else {
         return loading(ui);
     };
@@ -34,7 +35,9 @@ pub fn view(app: &AppState, ui: &Ui, thread_id: i64) -> El {
     }
 }
 
-fn timeline(app: &AppState, ui: &Ui, chat: &Chat) -> El {
+fn timeline(app: &AppState, ui: &mut Ui, chat: &Chat) -> El {
+    turn_footer::menus(app, ui, chat);
+    let ui = &*ui;
     let approve_keys = prompts::approve_keys(app);
     let mut pane = row()
         .w_full()

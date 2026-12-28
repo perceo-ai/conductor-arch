@@ -3,7 +3,7 @@
 use archductor_core::archcar::protocol::ArchcarRequest;
 use rune::{Key, Mods};
 
-use super::super::fork::action_key;
+use super::super::turn_footer::menu_key;
 use super::super::{Msg, closed_menu, strip, update};
 use super::{
     NEXT, TALKED, WORKSPACE, finish_turn, finish_unread, open, open_in, sent, set_working, shown,
@@ -328,17 +328,23 @@ fn the_closed_chats_menu_says_when_there_are_none() {
 fn forking_from_a_message_lands_in_the_new_chat() {
     let (mut harness, chats) = open(three());
     // Two finished turns: the answers are rows 5 and 10 of the fixture.
-    let first = action_key("chat", "item-5");
-    assert!(harness.has(&first), "{:?}", harness.keys());
-    assert!(harness.has(&action_key("workspace", "item-10")));
-    let tree = harness.tree();
-    let button = tree.find(&first).unwrap();
-    assert_eq!(button.role, "button");
-    assert_eq!(button.name.as_deref(), Some(copy::FORK_CHAT_HELP));
+    let menu = menu_key(TALKED, "item-5");
+    let trigger = format!("{menu}-trigger");
+    assert!(harness.has(&trigger), "{:?}", harness.keys());
+    assert!(harness.has(&format!("{}-trigger", menu_key(TALKED, "item-10"))));
+    assert!(harness.has_text("1m 12s"), "{:?}", harness.texts());
     harness.assert_accessible();
-    assert!(harness.snapshot("chat-fork-dark").exists());
+    assert!(harness.snapshot("chat-turn-footer-dark").exists());
 
-    harness.click(&first);
+    harness.click(&trigger);
+    for item in [copy::COPY_MESSAGE, copy::FORK_CHAT, copy::FORK_WORKSPACE] {
+        assert!(harness.has_text(item), "{item}: {:?}", harness.texts());
+    }
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-turn-menu-dark").exists());
+
+    harness.click(&format!("{menu}-fork-chat"));
+    assert!(!harness.state().overlays.is_open(&menu), "the menu closed");
     let asked = harness.daemon.requests().into_iter().find_map(|request| match request {
         ArchcarRequest::ForkChatThread {
             thread_id,
@@ -348,7 +354,7 @@ fn forking_from_a_message_lands_in_the_new_chat() {
         } => Some((thread_id, through_timeline_seq, new_workspace.is_some())),
         _ => None,
     });
-    assert_eq!(asked, Some((TALKED, Some(1), false)));
+    assert_eq!(asked, Some((TALKED, Some(5), false)));
     assert_eq!(chats.open(), [TALKED, 8, 9, NEXT]);
     assert_eq!(shown(&harness), Some(NEXT));
     let toasts = harness.state().overlays.toasts.messages().join("|");
@@ -426,6 +432,34 @@ fn closing_a_chat_whose_agent_is_working_asks_first() {
     assert_eq!(chats.open(), [TALKED, 9]);
 }
 
+#[test]
+fn a_finished_turns_menu_copies_its_answer() {
+    let (mut harness, _) = open(three());
+    let menu = menu_key(TALKED, "item-5");
+    harness.click(&format!("{menu}-trigger"));
+    harness.click(&format!("{menu}-copy"));
+    let copied = harness.take_copied().expect("the answer");
+    assert!(copied.starts_with("Answer 1. The timer"), "{copied}");
+    assert!(copied.ends_with("in retry.rs."), "{copied}");
+    let toasts = harness.state().overlays.toasts.messages().join("|");
+    assert!(toasts.contains(copy::MESSAGE_COPIED), "{toasts}");
+    assert!(!harness.state().overlays.is_open(&menu), "the menu closed");
+}
+
+/// The menu works from the keyboard, and gives focus back.
+#[test]
+fn a_finished_turns_menu_opens_from_the_keyboard() {
+    let (mut harness, _) = open(three());
+    let menu = menu_key(TALKED, "item-10");
+    let button = format!("{menu}-button");
+    harness.focus(&button);
+    harness.press(rune::Key::Enter, rune::Mods::default());
+    assert!(harness.state().overlays.is_open(&menu));
+    harness.press(rune::Key::Escape, rune::Mods::default());
+    assert!(!harness.state().overlays.is_open(&menu));
+    assert_eq!(harness.focused().as_deref(), Some(button.as_str()));
+}
+
 /// Fork (WP-30A sweep): a fork the daemon refuses says so, and the reader
 /// stays on the chat they were in.
 #[test]
@@ -439,7 +473,9 @@ fn a_fork_the_daemon_refuses_says_so_and_stays_put() {
         })
     });
     let before = shown(&harness);
-    harness.click(&action_key("chat", "item-5"));
+    let menu = menu_key(TALKED, "item-5");
+    harness.click(&format!("{menu}-trigger"));
+    harness.click(&format!("{menu}-fork-chat"));
     let toasts = harness.state().overlays.toasts.messages().join("|");
     assert!(toasts.contains(copy::FORK_FAILED), "{toasts}");
     assert_eq!(shown(&harness), before);
