@@ -287,7 +287,8 @@ fn a_run_opens_a_workspace_sends_the_prompt_and_keeps_the_answer() {
     assert_eq!(run.workspace.as_deref(), Some("morning-look"));
     let sent = bench.sent.borrow()[0].clone();
     assert_eq!(sent.2, "Look for bugs", "the chat shows the prompt alone");
-    assert!(sent.1.starts_with("Look for bugs\n"), "{}", sent.1);
+    let opening = "[Archductor] Sent by schedule: Morning look\n\nLook for bugs\n";
+    assert!(sent.1.starts_with(opening), "{}", sent.1);
     assert!(sent.1.contains("Do not merge anything"), "{}", sent.1);
     let next = bench.store.schedule(id).unwrap().next_at;
     assert_eq!(next, Some(NINE + DAY));
@@ -677,6 +678,29 @@ fn old_workspaces_go_only_when_nothing_would_be_lost() {
     assert!(bench.temp.path().exists());
 }
 
+/// An agent renames the workspace of its run, and the folder goes with the
+/// next run, but the record keeps the path of that folder.
+#[test]
+fn a_schedule_goes_on_after_its_workspaces_were_renamed_and_put_away() {
+    let bench = Bench::new();
+    let id = bench.schedule(daily(false));
+    let mut folders = Vec::new();
+    for day in 0..6 {
+        bench.tick(NINE + day * DAY);
+        let run = bench.last(id);
+        let name = run
+            .workspace
+            .unwrap_or_else(|| panic!("day {day}: {:?}", run.state));
+        folders.push(bench.folder(&name));
+        bench.store.rename(&name, &format!("hello-{day}")).unwrap();
+        bench.finish(id, "completed", NINE + day * DAY + 60);
+        assert_eq!(bench.last(id).state, RunState::Done, "day {day}");
+    }
+    assert_eq!(bench.put_away.borrow().len(), 5);
+    assert!(folders[..5].iter().all(|folder| !folder.exists()));
+    assert!(folders[5].exists());
+}
+
 /// Only a person starts shipping, and the chat may have no turn after that.
 #[test]
 fn a_workspace_the_person_ships_is_never_put_away() {
@@ -777,6 +801,20 @@ fn an_agent_that_hangs_is_stopped_after_three_hours_and_frees_its_place() {
         RunState::Working,
         "its turn at last"
     );
+}
+
+#[test]
+fn a_scheduled_slash_command_still_opens_with_its_slash() {
+    let bench = Bench::new();
+    let mut spec = daily(false);
+    spec.prompt = "/review".to_owned();
+    bench.schedule(spec);
+    bench.tick(NINE);
+    let sent = bench.sent.borrow()[0].clone();
+    assert!(sent.1.starts_with("/review\n"), "{}", sent.1);
+    let line = "\n\n[Archductor] Sent by schedule: Morning look";
+    assert!(sent.1.ends_with(line), "{}", sent.1);
+    assert_eq!(sent.2, "/review");
 }
 
 #[test]

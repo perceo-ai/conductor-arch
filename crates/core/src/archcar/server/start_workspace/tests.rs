@@ -483,3 +483,22 @@ fn a_workspace_that_was_interrupted_before_setup_still_gets_it_once() {
     interrupted("");
     assert_eq!(setups(), 1, "it had run");
 }
+
+#[test]
+fn a_first_message_from_an_agent_says_so_to_the_new_agent_alone() {
+    let bench = Bench::new();
+    let marked = crate::message_sender::Sender::UnknownAgent.mark("fix the sidebar");
+    let ArchcarResponse::WorkspaceStarted {
+        thread_id: Some(thread_id),
+        ..
+    } = start(&bench.state, asked("berlin", "no-such-base", &marked, None))
+    else {
+        panic!("the workspace is recorded before its base is looked for");
+    };
+    let store = bench.store();
+    let queued = store.list_queued_chat_inputs(thread_id).unwrap();
+    assert!(queued[0].input.starts_with(&marked), "{queued:?}");
+    assert_eq!(queued[0].visible_input.as_deref(), Some("fix the sidebar"));
+    let title = store.get_chat_thread_record(thread_id).unwrap().title;
+    assert!(!title.contains("Sent by"), "{title}");
+}

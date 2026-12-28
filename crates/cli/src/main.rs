@@ -1975,6 +1975,7 @@ fn run_cli() -> Result<()> {
     }
     let cli = Cli::parse();
     let paths = AppPaths::from_env();
+    archductor_core::message_sender::set_unattended(!has_terminal());
 
     print_update_notice(&paths);
 
@@ -8677,6 +8678,16 @@ fn archcar_session_readiness(
         }
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Whether a terminal belongs to this command, so that somebody can have typed
+/// it. Output sent to a file or another program leaves the terminal itself.
+fn has_terminal() -> bool {
+    use std::io::IsTerminal as _;
+    std::io::stdin().is_terminal()
+        || std::io::stdout().is_terminal()
+        || std::io::stderr().is_terminal()
+        || fs::File::open("/dev/tty").is_ok()
 }
 
 /// Whether an agent runs this command, rather than the person.

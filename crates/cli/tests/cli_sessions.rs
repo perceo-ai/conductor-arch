@@ -896,6 +896,7 @@ fn cli_session_send_hides_general_prompt_while_provider_receives_first_turn_pref
 
     app_with_home(temp.path(), &fake_home)
         .env("ARCHDUCTOR_CAPTURE_PATH", &provider_inputs)
+        .env("ARCHDUCTOR_AGENT", "1")
         .args([
             "session",
             "send",
@@ -927,6 +928,7 @@ fn cli_session_send_hides_general_prompt_while_provider_receives_first_turn_pref
 
     app_with_home(temp.path(), &fake_home)
         .env("ARCHDUCTOR_CAPTURE_PATH", &provider_inputs)
+        .env("ARCHDUCTOR_AGENT", "1")
         .args([
             "session",
             "send",
@@ -950,7 +952,10 @@ fn cli_session_send_hides_general_prompt_while_provider_receives_first_turn_pref
         .collect::<Vec<_>>();
     assert_eq!(
         captured,
-        vec!["Keep changes focused.\n\nFix auth", "Run tests"]
+        vec![
+            "[Archductor] Sent by agent: unknown\n\nKeep changes focused.\n\nFix auth",
+            "[Archductor] Sent by agent: unknown\n\nRun tests"
+        ]
     );
 
     let visible_messages =
@@ -1099,7 +1104,7 @@ fn cli_session_send_to_a_busy_agent_queues_until_the_turn_ends() {
     let captured = fs::read_to_string(&provider_inputs)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str::<String>(line).unwrap())
+        .map(|line| without_sender(serde_json::from_str(line).unwrap()))
         .collect::<Vec<_>>();
     assert_eq!(captured.len(), 2);
     // The queued message reaches the agent exactly as sent: no metadata
@@ -1238,7 +1243,7 @@ fn cli_session_send_while_a_queued_message_is_handed_off_queues_behind_it() {
     let captured = fs::read_to_string(&provider_inputs)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str::<(String, String)>(line).unwrap())
+        .map(received)
         .collect::<Vec<_>>();
     assert_eq!(captured.len(), 3, "{captured:?}");
     assert_eq!(captured[0].0, "turn/start", "{captured:?}");
@@ -1349,7 +1354,7 @@ fn cli_session_send_while_the_queue_drain_hands_off_queues_behind_it() {
     let captured = fs::read_to_string(&provider_inputs)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str::<(String, String)>(line).unwrap())
+        .map(received)
         .collect::<Vec<_>>();
     assert_eq!(
         captured[1..],
@@ -1459,7 +1464,7 @@ fn cli_session_send_while_codex_takes_a_direct_send_queues_behind_it() {
     let captured = fs::read_to_string(&provider_inputs)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str::<(String, String)>(line).unwrap())
+        .map(received)
         .collect::<Vec<_>>();
     assert_eq!(
         captured[1..],
@@ -1577,7 +1582,7 @@ fn cli_session_send_while_claude_takes_a_direct_send_queues_behind_it() {
     let captured = fs::read_to_string(&provider_inputs)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str::<(String, String)>(line).unwrap())
+        .map(received)
         .collect::<Vec<_>>();
     assert_eq!(
         captured[1..],
@@ -1714,7 +1719,7 @@ fn cli_session_send_after_a_late_turn_boundary_mark_queues_behind_the_live_turn(
     let captured = fs::read_to_string(&provider_inputs)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str::<(String, String)>(line).unwrap())
+        .map(received)
         .collect::<Vec<_>>();
     assert_eq!(
         captured[1..],
@@ -1846,7 +1851,7 @@ fn cli_session_send_after_an_immediate_claude_message_queues_behind_its_turn() {
     let captured = fs::read_to_string(&provider_inputs)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str::<(String, String)>(line).unwrap())
+        .map(received)
         .collect::<Vec<_>>();
     assert_eq!(
         captured[1..],
@@ -2041,7 +2046,7 @@ fn cli_session_immediate_claude_message_merged_into_the_turn_leaves_the_session_
     let captured = fs::read_to_string(&provider_inputs)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str::<(String, String)>(line).unwrap())
+        .map(received)
         .collect::<Vec<_>>();
     assert_eq!(
         captured[1..],
@@ -2155,7 +2160,7 @@ fn cli_session_send_after_a_refused_codex_steer_queues_behind_the_fallback_turn(
     let captured = fs::read_to_string(&provider_inputs)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str::<(String, String)>(line).unwrap())
+        .map(received)
         .collect::<Vec<_>>();
     assert_eq!(
         captured[1..],
@@ -2280,7 +2285,7 @@ fn cli_session_send_after_a_steer_refused_before_its_turn_completed_queues_behin
     let captured = fs::read_to_string(&provider_inputs)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str::<(String, String)>(line).unwrap())
+        .map(received)
         .collect::<Vec<_>>();
     assert_eq!(
         captured[1..],
@@ -2383,7 +2388,7 @@ fn cli_session_send_after_an_accepted_codex_steer_goes_straight_in_once_its_turn
     let captured = fs::read_to_string(&provider_inputs)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str::<(String, String)>(line).unwrap())
+        .map(received)
         .collect::<Vec<_>>();
     assert_eq!(
         captured[1..],
@@ -2701,7 +2706,7 @@ fn a_rejected_fallback_start_must_not_ready_a_session_whose_turn_is_still_live()
     let captured = fs::read_to_string(&provider_inputs)
         .unwrap()
         .lines()
-        .map(|line| serde_json::from_str::<(String, String)>(line).unwrap())
+        .map(received)
         .collect::<Vec<_>>();
     assert_eq!(
         captured[1..],
@@ -4676,6 +4681,18 @@ fn init_repo(path: PathBuf) -> PathBuf {
         .status()
         .unwrap();
     path
+}
+
+/// What a stand-in agent wrote down: how a message came, and what it says.
+fn received(line: &str) -> (String, String) {
+    let (how, text) = serde_json::from_str(line).unwrap();
+    (how, without_sender(text))
+}
+
+/// Tests may run with or without a terminal, and a message sent without one
+/// says that its sender is unknown.
+fn without_sender(text: String) -> String {
+    archductor_core::message_sender::split(&text).1.to_owned()
 }
 
 fn wait_for_session_log(root: &Path) {

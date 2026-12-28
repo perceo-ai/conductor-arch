@@ -229,7 +229,8 @@ impl WorkspaceStore {
             harness.metadata().as_deref(),
         )?;
         let decorated = self.decorate_chat_input(thread.id, &message.text)?;
-        let visible = decorated.as_ref().map(|_| message.text.as_str());
+        let (line, asked) = crate::message_sender::split(&message.text);
+        let visible = (decorated.is_some() || line.is_some()).then_some(asked);
         self.enqueue_chat_input(
             thread.id,
             decorated.as_deref().unwrap_or(&message.text),

@@ -48,7 +48,7 @@ impl Host for Daemon<'_> {
             },
             ArchcarRequest::QueueChatInput {
                 thread_id: run.thread_id,
-                input: prompt,
+                input: crate::message_sender::Sender::Automatic.mark(&prompt),
                 visible_input: Some(label.to_owned()),
                 kind: crate::archcar::protocol::ArchcarInputKind::User,
                 session_kind: kind,

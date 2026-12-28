@@ -36,6 +36,7 @@ pub mod local_chat;
 pub mod log_rotation;
 pub mod mcp;
 pub mod mcp_server;
+pub mod message_sender;
 mod metadata_scan;
 pub mod model_registry;
 pub mod notifications;

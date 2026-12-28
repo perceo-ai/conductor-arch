@@ -66,20 +66,33 @@ pub const CODEX_RECOVERY_CURRENT_USER_MESSAGE_HEADER: &str = "Current user messa
 /// General instructions are prepended only for the first visible user turn in a
 /// durable chat thread. Follow-up turns keep the user's text unchanged so the
 /// prompt snapshot does not leak into every provider input.
+///
+/// The line that says who sent a message stays on top of both. The daemon's
+/// own "continue" and watch updates get theirs here, because the queue finds
+/// both by how their stored text starts.
 pub fn compose_first_turn_input(general: Option<&str>, visible: &str, first_turn: bool) -> String {
+    let by_the_daemon = visible == crate::turn_stop::CONTINUE_INPUT
+        || visible.starts_with(crate::archductors::WATCH_PREFIX);
+    let visible = if by_the_daemon {
+        std::borrow::Cow::Owned(crate::message_sender::Sender::Automatic.mark(visible))
+    } else {
+        std::borrow::Cow::Borrowed(visible)
+    };
     if first_turn {
         if let Some(general) = general.map(str::trim).filter(|prompt| !prompt.is_empty()) {
-            return format!("{general}\n\n{visible}");
+            return crate::message_sender::rewrite(&visible, |body| format!("{general}\n\n{body}"));
         }
     }
-    visible.to_owned()
+    visible.into_owned()
 }
 
 pub fn compose_recovered_thread_input(recovery: Option<&str>, input: &str) -> String {
     let Some(recovery) = recovery.map(str::trim).filter(|value| !value.is_empty()) else {
         return input.to_owned();
     };
-    format!("{recovery}\n\n{CODEX_RECOVERY_CURRENT_USER_MESSAGE_HEADER}\n{input}")
+    crate::message_sender::rewrite(input, |body| {
+        format!("{recovery}\n\n{CODEX_RECOVERY_CURRENT_USER_MESSAGE_HEADER}\n{body}")
+    })
 }
 
 fn resolved_general_prompt(db_path: &std::path::Path, workspace: &str) -> Result<Option<String>> {
@@ -1677,6 +1690,7 @@ fn build_thread_session_launch(
         }
     };
     bind_session_to_workspace(&mut launch.launch, workspace, thread_record.id, kind);
+    bind_session_to_sender(store, &mut launch.launch, thread_record.id, kind);
     bind_session_to_archductor(store, &mut launch.launch, thread_record.id)?;
     persist_thread_launch_options(
         store,
@@ -1831,6 +1845,34 @@ fn bind_session_to_workspace(
     launch.env.push((
         crate::mcp_server::THREAD_ENV.to_owned(),
         OsString::from(thread_id.to_string()),
+    ));
+}
+
+/// Let the daemon know this agent by its token when it sends something. Set
+/// either way, so that a terminal does not inherit it. An agent without one
+/// still runs; what it sends is then an unknown agent's.
+fn bind_session_to_sender(
+    store: &WorkspaceStore,
+    launch: &mut SessionLaunch,
+    thread_id: i64,
+    kind: SessionKind,
+) {
+    let agent = kind != SessionKind::SHELL;
+    let token = if agent {
+        crate::message_sender::token_for(store.db_path(), thread_id).unwrap_or_else(|err| {
+            warn!(thread_id, error = %format!("{err:#}"), "could not make a sender token");
+            String::new()
+        })
+    } else {
+        String::new()
+    };
+    launch.env.push((
+        crate::message_sender::TOKEN_ENV.to_owned(),
+        OsString::from(token),
+    ));
+    launch.env.push((
+        crate::message_sender::MARKS_ENV.to_owned(),
+        OsString::from(if agent { "1" } else { "0" }),
     ));
 }
 
@@ -8160,6 +8202,32 @@ mod tests {
     }
 
     #[test]
+    fn who_sent_a_message_stays_above_what_archductor_puts_before_it() {
+        use crate::message_sender::Sender;
+        let line = "[Archductor] Sent by agent: unknown";
+        let marked = Sender::UnknownAgent.mark("Fix auth");
+        let first = compose_first_turn_input(Some("Be brief."), &marked, true);
+        assert_eq!(first, format!("{line}\n\nBe brief.\n\nFix auth"));
+        let recovered = compose_recovered_thread_input(Some("Before"), &first);
+        assert!(
+            recovered.starts_with(&format!("{line}\n\nBefore\n\n")),
+            "{recovered}"
+        );
+        assert_eq!(recovered.matches(line).count(), 1);
+
+        let go_on = crate::turn_stop::CONTINUE_INPUT;
+        assert_eq!(
+            compose_first_turn_input(None, go_on, false),
+            format!("[Archductor] Sent automatically\n\n{go_on}")
+        );
+        let watch = "[Archductor watch] You are no longer monitoring anything.";
+        assert_eq!(
+            compose_first_turn_input(Some("Be brief."), watch, true),
+            format!("[Archductor] Sent automatically\n\nBe brief.\n\n{watch}")
+        );
+    }
+
+    #[test]
     fn general_prompt_is_hidden_prefix_only_on_first_turn() {
         assert_eq!(
             compose_first_turn_input(Some("Keep changes focused."), "Fix auth", true),
@@ -12907,8 +12975,32 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"fake-session",
                 .map(|(_, value)| value.clone())
         };
         assert_eq!(by_agent(&launch), Some(OsString::from("1")));
+        // The daemon knows its agents by a token, which a terminal lacks.
+        let last_env = |launch: &SessionLaunch, name: &str| {
+            let mut set = launch.env.iter().rev();
+            set.find(|(key, _)| key == name)
+                .map(|(_, value)| value.to_string_lossy().into_owned())
+        };
+        let token = last_env(&launch, crate::message_sender::TOKEN_ENV).unwrap();
+        assert_eq!(
+            crate::message_sender::chat_of_token(store.db_path(), &token).unwrap(),
+            Some(thread.id)
+        );
+        assert_eq!(
+            last_env(&launch, "ARCHDUCTOR_SENDER_MARKS").as_deref(),
+            Some("1")
+        );
         let mut terminal = launch.clone();
         bind_session_to_workspace(&mut terminal, "berlin", thread.id, SessionKind::SHELL);
+        bind_session_to_sender(&store, &mut terminal, thread.id, SessionKind::SHELL);
+        assert_eq!(
+            last_env(&terminal, crate::message_sender::TOKEN_ENV).as_deref(),
+            Some("")
+        );
+        assert_eq!(
+            last_env(&terminal, "ARCHDUCTOR_SENDER_MARKS").as_deref(),
+            Some("0")
+        );
         assert_eq!(by_agent(&terminal), Some(OsString::from("0")));
         assert_eq!(
             store
@@ -13128,7 +13220,7 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"fake-session",
         assert!(launch.session_resume_id.is_none());
         let recovery_context = startup_recovery_context.unwrap();
         assert!(recovery_context.contains("Missing Codex rollout thread id: missing-rollout"));
-        assert!(recovery_context.contains("- user: continue the fix"));
+        assert!(recovery_context.contains("- received: continue the fix"));
         assert!(store
             .get_chat_thread_record(thread.id)
             .unwrap()

@@ -198,7 +198,7 @@ pub(super) fn on_target(
     let message = resume_message(transcript, from_label, &target.label, commit);
     match target.ask(ArchcarRequest::QueueChatInput {
         thread_id,
-        input: message.clone(),
+        input: crate::message_sender::Sender::Automatic.mark(&message),
         visible_input: Some(message),
         kind: ArchcarInputKind::User,
         session_kind: kind,

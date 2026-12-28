@@ -194,6 +194,7 @@ fn watchers<'a>(
 pub fn run_by_agent() -> bool {
     std::env::var(crate::mcp_server::AGENT_ENV).is_ok_and(|value| value == "1")
         || acting_archductor().is_some()
+        || crate::message_sender::token_from_env().is_some()
 }
 
 /// The Archductor this process acts for: its agent's session marks the
