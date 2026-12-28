@@ -21,7 +21,9 @@ pub fn label(content: &str, style: TextStyle, color: Rgba) -> El {
 /// all of it.
 #[must_use]
 pub fn line(content: &str, style: TextStyle, color: Rgba) -> El {
-    label(content, style, color).truncate().help_when_truncated(content)
+    label(content, style, color)
+        .truncate()
+        .help_when_truncated(content)
 }
 
 /// A path on one line. What does not fit goes from the middle: the name at

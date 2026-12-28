@@ -14,8 +14,10 @@ pub trait ScrollFaded {
 
 impl ScrollFaded for El {
     fn scroll_faded(self) -> Self {
-        self.scroll(ScrollSpec { stick_bottom: false })
-            .scroll_edge_fade(size::SCROLL_FADE)
-            .scroll_margin(size::SCROLL_FADE)
+        self.scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .scroll_edge_fade(size::SCROLL_FADE)
+        .scroll_margin(size::SCROLL_FADE)
     }
 }

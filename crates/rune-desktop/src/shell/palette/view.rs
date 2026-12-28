@@ -9,8 +9,8 @@ use crate::commands::{self, CommandId};
 use crate::state::AppState;
 use crate::strings::palette as copy;
 use crate::theme::{radius, size, space, typography};
-use crate::ui::{self, Ui};
 use crate::ui::ScrollFaded as _;
+use crate::ui::{self, Ui};
 
 pub fn view(app: &AppState, ui: &mut Ui) {
     let open = app.shell.palette.open;
@@ -130,10 +130,7 @@ fn option(ui: &Ui, entry: &super::Entry, index: usize, count: usize, active: boo
         .radius(radius::SM)
         .hover_fill(theme.overlay.hover.into())
         .on_press(move |app: &mut AppState, tx: &mut Tx| super::run(app, tx, index))
-        .child(
-            ui::line(&entry.title, typography::BODY, theme.text.heading)
-                .grow(1.0),
-        )
+        .child(ui::line(&entry.title, typography::BODY, theme.text.heading).grow(1.0))
         .child(ui::label(&hint, typography::CAPTION, theme.text.faint));
     let line = match &entry.keys {
         Some(keys) => line.child(Keybind::new(keys).build(&ui.kit)),

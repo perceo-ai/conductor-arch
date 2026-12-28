@@ -43,6 +43,17 @@ fn a_long_path_keeps_its_file_name() {
     app.snapshot("names-long-path-open");
 }
 
+/// Pointing at a cut path shows all of it, beside what changed in the file.
+#[test]
+fn pointing_at_a_long_path_shows_all_of_it() {
+    let mut app = start(&["retry.rs"]);
+    let row = format!("change-{FOLDER}/retry.rs");
+    let [x, y, _, height] = app.rect_in(&row, "label").unwrap();
+    let help = app.tooltip_at(x + 4.0, y + height / 2.0).unwrap();
+    app.snapshot("names-long-path-help");
+    assert!(help.contains(&format!("{FOLDER}/retry.rs")), "{help}");
+}
+
 /// The edge with more behind it fades, and only that one.
 #[test]
 fn a_long_list_fades_where_there_is_more() {

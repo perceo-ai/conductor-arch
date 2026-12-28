@@ -531,7 +531,9 @@ impl Harness {
         let device =
             |points: f32, limit: u32| ((points * scale).max(0.0) as usize).min(limit as usize);
         (device(y, height)..device(y + h, height))
-            .flat_map(|line| (device(x, width)..device(x + w, width)).map(move |column| (line, column)))
+            .flat_map(|line| {
+                (device(x, width)..device(x + w, width)).map(move |column| (line, column))
+            })
             .filter_map(|(line, column)| {
                 let start = (line * width as usize + column) * 4;
                 pixels.get(start..).and_then(<[u8]>::first_chunk::<3>)

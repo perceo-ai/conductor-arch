@@ -86,11 +86,11 @@ impl AsyncRow {
             .on_press(on_press)
             .build(&ui.kit)
             .key(format!("{}-button", self.key));
-        let words = col()
-            .grow(1.0)
-            .shrink()
-            .gap(space::HAIR)
-            .child(super::line(&self.title, typography::BODY_STRONG, theme.text.heading));
+        let words = col().grow(1.0).shrink().gap(space::HAIR).child(super::line(
+            &self.title,
+            typography::BODY_STRONG,
+            theme.text.heading,
+        ));
         let words = match &self.detail {
             Some(detail) => words.child(label(detail, typography::SMALL, theme.text.label).wrap()),
             None => words,

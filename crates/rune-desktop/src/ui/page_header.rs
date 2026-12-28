@@ -39,13 +39,10 @@ impl PageHeader {
     #[must_use]
     pub fn build(self, ui: &Ui) -> El {
         let theme = &ui.theme;
-        let title = super::line(&self.title, typography::TITLE, theme.text.heading)
-            .role("heading");
+        let title = super::line(&self.title, typography::TITLE, theme.text.heading).role("heading");
         let words = col().grow(1.0).shrink().gap(space::HAIR).child(title);
         let words = match &self.detail {
-            Some(detail) => {
-                words.child(super::line(detail, typography::SMALL, theme.text.label))
-            }
+            Some(detail) => words.child(super::line(detail, typography::SMALL, theme.text.label)),
             None => words,
         };
         row()
