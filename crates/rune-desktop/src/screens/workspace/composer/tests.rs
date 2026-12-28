@@ -426,6 +426,26 @@ fn a_long_paste_that_cannot_be_saved_goes_in_as_text() {
 /// Mentions (WP-30A sweep): "hidden when there are no options", and a
 /// click on a row picks it as Enter does.
 #[test]
+fn a_mention_says_when_some_files_were_not_searched() {
+    let mut harness = Desk::default().open();
+    type_text(&mut harness, "See @retq");
+    assert!(!harness.has(&keys::menu_cut(THREAD)), "every file was searched");
+
+    harness.change(|state| {
+        for files in state.screens.workspace.composer.files.values_mut() {
+            let mut cut = files.value().expect("the list was read").clone();
+            cut.files.truncated = true;
+            assert!(files.begin());
+            assert!(!files.finish(Ok(cut)));
+        }
+    });
+    assert!(harness.has(&keys::menu_cut(THREAD)));
+    assert!(harness.has(&keys::menu_row(THREAD, 0)));
+    harness.assert_accessible();
+    assert!(harness.snapshot("composer-mention-cut-dark").exists());
+}
+
+#[test]
 fn a_mention_nothing_matches_has_no_menu_and_a_click_picks_a_row() {
     let mut harness = Desk::default().open();
     type_text(&mut harness, "See @zzqqzzqq");

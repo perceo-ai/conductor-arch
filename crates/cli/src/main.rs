@@ -5170,10 +5170,19 @@ fn print_archcar_response(response: ArchcarResponse) {
                 println!("{} {}", plan.path, plan.title);
             }
         }
-        ArchcarResponse::WorkspaceFiles { workspace, files } => {
+        ArchcarResponse::WorkspaceFiles {
+            workspace,
+            files,
+            truncated,
+        } => {
             println!("workspace_files {} {}", workspace, files.len());
+            let listed = files.len();
             for f in files {
                 println!("{f}");
+            }
+            // Beside the list, not in it, so the paths can still be piped.
+            if truncated {
+                eprintln!("This workspace has more files. Only the first {listed} are listed.");
             }
         }
         ArchcarResponse::WorkspaceFileContent {

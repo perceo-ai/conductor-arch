@@ -234,6 +234,9 @@ const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// the phones they enrolled. Matches how promptly revocation reaches a live
 /// subscription; between sweeps it only reads the token file.
 const EXPIRED_TOKEN_SWEEP_INTERVAL: Duration = Duration::from_secs(1);
+/// How many of a workspace's files one listing holds. Large enough for any
+/// repository a person works in, and still a small message.
+const WORKSPACE_FILES_LISTED: usize = 20_000;
 /// How often mid-turn metadata/summary maintenance may run for one thread.
 const MID_TURN_CONTEXT_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -2935,9 +2938,13 @@ fn dispatch_request_with_auth(
         ArchcarRequest::ListWorkspaceFiles { workspace } => {
             let db_path = state.lock().unwrap().db_path.clone();
             match WorkspaceStore::open_app(&db_path)
-                .and_then(|store| store.list_files(&workspace, 400))
+                .and_then(|store| store.list_files(&workspace, WORKSPACE_FILES_LISTED))
             {
-                Ok(files) => ArchcarResponse::WorkspaceFiles { workspace, files },
+                Ok(list) => ArchcarResponse::WorkspaceFiles {
+                    workspace,
+                    files: list.files,
+                    truncated: list.truncated,
+                },
                 Err(err) => ArchcarResponse::Error {
                     message: err.to_string(),
                 },

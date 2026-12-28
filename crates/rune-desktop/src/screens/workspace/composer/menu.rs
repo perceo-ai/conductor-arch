@@ -10,7 +10,7 @@ use super::mention::{Choice, Kind};
 use super::model::{Menu, Target};
 use super::update::{Msg, update};
 use crate::state::AppState;
-use crate::strings::composer as copy;
+use crate::strings::{composer as copy, files};
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Ui};
 
@@ -34,7 +34,20 @@ pub fn view(ui: &mut Ui, target: &Target, menu: &Menu) {
         .gap(space::HAIR)
         .scroll(ScrollSpec { stick_bottom: false })
         .children(rows.collect::<Vec<El>>());
-    let surface = popover::raised(&ui.kit, list, radius::MD);
+    let cut = menu.files_cut.map(|count| {
+        ui::label(
+            &files::first_searched(count),
+            typography::CAPTION,
+            ui.theme.text.label,
+        )
+        .wrap()
+        .px(space::LG)
+        .py(space::SM)
+        .role("status")
+        .key(keys::menu_cut(thread_id))
+    });
+    let body = col().w(size::MENTION_MENU).child(list).children(cut);
+    let surface = popover::raised(&ui.kit, body, radius::MD);
     let hung = popover::anchored(
         &ui.kit,
         surface,

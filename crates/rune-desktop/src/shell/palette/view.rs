@@ -7,7 +7,7 @@ use rune_kit::{Dialog, Keybind};
 use super::{INPUT, LIST, Model, option_key};
 use crate::commands::{self, CommandId};
 use crate::state::AppState;
-use crate::strings::palette as copy;
+use crate::strings::{files, palette as copy};
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Ui};
 
@@ -29,6 +29,7 @@ pub fn view(app: &AppState, ui: &mut Ui) {
             .min_h(0.0)
             .child(field(app, ui, &model))
             .child(results(ui, &model))
+            .children(model.files_cut.map(|count| files_cut(ui, count)))
             .on_action_id(
                 CommandId::OpenPalette.id(),
                 |app: &mut AppState, tx: &mut Tx| commands::invoke(app, tx, CommandId::OpenPalette),
@@ -38,6 +39,23 @@ pub fn view(app: &AppState, ui: &mut Ui) {
         dialog
     };
     dialog.build(&ui.kit, &mut ui.overlays);
+}
+
+/// Under the results: some files were not searched.
+fn files_cut(ui: &Ui, count: usize) -> El {
+    let said = ui::label(
+        &files::first_searched(count),
+        typography::CAPTION,
+        ui.theme.text.label,
+    );
+    row()
+        .px(space::XL)
+        .py(space::MD)
+        .border_sides(
+            [size::BORDER, 0.0, 0.0, 0.0],
+            ui.theme.border.hairline.into(),
+        )
+        .child(said.wrap().role("status").key("palette-files-cut"))
 }
 
 fn field(app: &AppState, ui: &Ui, model: &Model) -> El {
