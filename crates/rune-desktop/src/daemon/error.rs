@@ -141,7 +141,8 @@ pub(super) fn classify(
     service_owned: bool,
 ) -> DaemonError {
     let detail = format!("{error:#}");
-    if matches!(endpoint, ArchcarEndpoint::Ssh(_)) {
+    let hung_up = error.chain().any(|cause| cause.to_string() == NO_ANSWER);
+    if matches!(endpoint, ArchcarEndpoint::Ssh(_)) && !hung_up {
         return DaemonError::Ssh(SshFailure::from_text(&detail));
     }
     if error
@@ -156,7 +157,7 @@ pub(super) fn classify(
     if error.chain().any(is_undecodable) {
         return DaemonError::UnexpectedResponse;
     }
-    if error.chain().any(|cause| cause.to_string() == NO_ANSWER) {
+    if hung_up {
         return DaemonError::NotKnown;
     }
     if service_owned {
@@ -213,6 +214,7 @@ mod tests {
         for owned in [true, false] {
             let hung_up = anyhow::anyhow!("empty response from archcar sidecar");
             assert_eq!(classify(&hung_up, &local(), owned), DaemonError::NotKnown);
+            assert_eq!(classify(&hung_up, &ssh(), owned), DaemonError::NotKnown);
         }
         let listed = "unknown variant `search_workspace_text`, expected one of `ping`, `subscribe`";
         assert_eq!(refusal(listed.to_owned()), DaemonError::NotKnown);
@@ -298,7 +300,11 @@ mod tests {
             DaemonError::ServiceNotStarted,
             DaemonError::NotAuthorized,
             DaemonError::UnexpectedResponse,
+            DaemonError::NotKnown,
             DaemonError::Ssh(SshFailure::UnknownHost),
+            DaemonError::Ssh(SshFailure::KeyRefused),
+            DaemonError::Ssh(SshFailure::ProgramMissing),
+            DaemonError::Ssh(SshFailure::NotInstalled),
             DaemonError::Ssh(SshFailure::Other),
             DaemonError::Superseded,
             DaemonError::Pinned,
