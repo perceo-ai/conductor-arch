@@ -713,6 +713,20 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
     // Discovery is a toy; it does not get to fail opening the database. A miss
     // here is retried on the next open.
     remove_chat_events_exact_unique_constraint(conn)?;
+    // When the messages waiting behind a usage limit were let go, and when the
+    // person stopped the chat, which means they are not let go by themselves.
+    ensure_column(
+        conn,
+        "turn_stops",
+        "released_at",
+        "ALTER TABLE turn_stops ADD COLUMN released_at INTEGER",
+    )?;
+    ensure_column(
+        conn,
+        "turn_stops",
+        "parked_at",
+        "ALTER TABLE turn_stops ADD COLUMN parked_at INTEGER",
+    )?;
     ensure_column(
         conn,
         "processes",
