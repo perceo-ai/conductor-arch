@@ -34,7 +34,7 @@ use crate::domain::pull_request::PullRequestLinks;
 use crate::domain::chat::{Row, RowKind, RowOrigin, RowShape, text};
 use crate::strings::chat as copy;
 use crate::strings::chat_cards as card_copy;
-use crate::theme::{Theme, radius, size, space, typography};
+use crate::theme::{Motion, Theme, radius, size, space, typography};
 use crate::ui::{self, Copied};
 
 /// What every row view reads.
@@ -77,7 +77,8 @@ fn label(this: &Row) -> String {
     }
     let preview = text::preview(&this.body, ROW_LABEL_CHARS);
     let preview = if preview.is_empty() { &this.title } else { &preview };
-    copy::row_label(this.kind, preview)
+    let label = copy::row_label(this.kind, preview);
+    if this.unread { copy::unread_label(&label) } else { label }
 }
 
 /// What a subagent said: an event by class, prose by nature.
@@ -154,6 +155,11 @@ fn user(ctx: Ctx<'_>, this: &Row) -> El {
         .border(size::BORDER, theme.border.hairline.into())
         .child(said)
         .key(keys::bubble(&this.id));
+    let bubble = if this.unread {
+        bubble.opacity(Motion::UNREAD_OPACITY).help(copy::UNREAD)
+    } else {
+        bubble
+    };
     let mut message = col()
         .w_full()
         .items_end()

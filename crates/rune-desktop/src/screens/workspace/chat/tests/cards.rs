@@ -660,3 +660,35 @@ fn a_link_to_a_known_pull_request_is_a_pill_with_its_standing() {
     assert_eq!(shown, 4, "a pill is still a link");
     assert!(harness.snapshot("chat-pull-request-links-dark").exists());
 }
+
+/// A message sent while the agent works is faded until the agent has read
+/// it, and says so to a screen reader.
+#[test]
+fn a_message_the_agent_has_not_read_is_faded_until_it_has() {
+    let send = |unread| {
+        let chat = chat();
+        chat.user("Fix the retry timer.");
+        card(&chat, "command_card", "cargo test -p payments", "", "running");
+        chat.push_item(ArchcarProjectionItem {
+            unread,
+            ..item("late", "user_chat", "And add a test for a deploy.")
+        });
+        chat.set_session(Some((AgentSessionState::Running, false)));
+        chat
+    };
+    let said = |harness: &Harness| {
+        let tree = harness.tree();
+        let rows = tree.walk().filter(|node| node.role == "article");
+        rows.filter_map(|row| row.name.clone())
+            .filter(|name| name.contains(copy::UNREAD))
+            .collect::<Vec<_>>()
+    };
+    let mut harness = open_in(&send(true), builder(false));
+    let unread = said(&harness);
+    assert_eq!(unread.len(), 1, "{unread:?}");
+    assert!(unread[0].contains("And add a test for a deploy."), "{unread:?}");
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-message-unread-dark").exists());
+    let harness = open_in(&send(false), builder(false));
+    assert_eq!(said(&harness), Vec::<String>::new());
+}

@@ -15,6 +15,14 @@ pub const RAIL_LABEL: &str = "Your messages";
 pub const RAIL_HELP: &str = "Use the arrow keys to move between your messages";
 pub const EMPTY_MESSAGE: &str = "Empty message";
 pub const SENDING: &str = "Sending…";
+/// Of a message sent while the agent works, until it takes it in.
+pub const UNREAD: &str = "Not read yet";
+
+/// What a screen reader says for a message the agent has not read.
+#[must_use]
+pub fn unread_label(label: &str) -> String {
+    format!("{label}. {UNREAD}")
+}
 pub const RUNNING: &str = "Running";
 pub const FAILED: &str = "Failed";
 pub const REASONING: &str = "Reasoning";

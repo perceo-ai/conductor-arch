@@ -2950,6 +2950,7 @@ fn dispatch_request_with_auth(
             if let Some(limit) = limit {
                 if let Some(mut response) = indexed_chat_projection(&db_path, thread_id, limit) {
                     crate::turn_timing::add_turn_timings(&db_path, &mut response);
+                    mark_unread_messages(state, &mut response);
                     return response;
                 }
             }
@@ -2963,6 +2964,7 @@ fn dispatch_request_with_auth(
                 Ok(items) => {
                     let mut response = chat_projection_response(thread_id, items, limit);
                     crate::turn_timing::add_turn_timings(&db_path, &mut response);
+                    mark_unread_messages(state, &mut response);
                     response
                 }
                 Err(err) => ArchcarResponse::Error {
@@ -7848,6 +7850,36 @@ fn queued_archcar_input_from_record(
         session_kind: input.session_kind,
         created_at: input.created_at,
         updated_at: input.updated_at,
+    }
+}
+
+/// Say of each message in a chat projection whether the agent has yet to
+/// read it. The live session knows, so nothing is stored: when it ends, no
+/// message is left waiting.
+fn mark_unread_messages(state: &Arc<Mutex<ServerState>>, response: &mut ArchcarResponse) {
+    let ArchcarResponse::ChatProjection {
+        thread_id, items, ..
+    } = response
+    else {
+        return;
+    };
+    let unread: Vec<String> = {
+        let Ok(guard) = state.lock() else {
+            return;
+        };
+        let live = guard.sessions.values().filter_map(|handle| {
+            let snapshot = handle.snapshot.lock().ok()?;
+            (snapshot.thread_id == *thread_id).then(|| snapshot.unread_item_suffixes())
+        });
+        live.flatten().collect()
+    };
+    if unread.is_empty() {
+        return;
+    }
+    for item in items.iter_mut().rev() {
+        if item.render_class == "user_chat" {
+            item.unread = unread.iter().any(|suffix| item.id.ends_with(suffix));
+        }
     }
 }
 
@@ -15359,6 +15391,68 @@ exit 1
         busy
     }
 
+    /// A message sent into claude's running turn is unread in the chat until
+    /// claude takes it in, and no message of an agent that does not say so is.
+    #[test]
+    fn a_chat_says_which_messages_claude_has_not_read() {
+        for (kind, expected) in [
+            (SessionKind::CLAUDE, [false, true]),
+            (SessionKind::CODEX, [false, false]),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let busy = busy_session_with_a_queued_follow_up(temp.path(), kind);
+            let session_id = busy.snapshot.lock().unwrap().session_id;
+            {
+                let mut current = busy.snapshot.lock().unwrap();
+                current
+                    .turns
+                    .note_input(format!("session-{session_id}-input-1"));
+                crate::archcar::session::mark_session_busy_for_input(&mut current);
+                current
+                    .turns
+                    .note_input(format!("session-{session_id}-input-2"));
+            }
+            let row = |input: usize| crate::archcar::protocol::ArchcarProjectionItem {
+                id: format!("claude:7:archcar-session-{session_id}-user_send:input-{input}"),
+                sequence: 0,
+                render_class: "user_chat".to_owned(),
+                role_label: "user".to_owned(),
+                title: String::new(),
+                body: "text".to_owned(),
+                status: "complete".to_owned(),
+                stream_state: "complete".to_owned(),
+                timeline_seq: None,
+                parent_id: None,
+                background_agent: false,
+                images: Vec::new(),
+                origin: None,
+                unread: false,
+            };
+            let unread = || {
+                let mut response = ArchcarResponse::ChatProjection {
+                    thread_id: busy.thread_id,
+                    items: vec![row(1), row(2)],
+                    total_top_level: 2,
+                    active_subagent_count: 0,
+                    leading_user_turn: false,
+                    turns: Vec::new(),
+                };
+                mark_unread_messages(&busy.state, &mut response);
+                let ArchcarResponse::ChatProjection { items, .. } = response else {
+                    unreachable!("it stays a projection");
+                };
+                [items[0].unread, items[1].unread]
+            };
+            assert_eq!(unread(), expected);
+            busy.snapshot
+                .lock()
+                .unwrap()
+                .turns
+                .note_input_taken(&format!("session-{session_id}-input-2"));
+            assert_eq!(unread(), [false, false]);
+        }
+    }
+
     /// Failure this guards: claude had no tool boundary left to take an
     /// immediate message in at, so it runs it as a turn of its own once the
     /// open one ends. That turn's completion used to finish the message's
@@ -21682,6 +21776,7 @@ default = true
                     parent_id: item.parent_id,
                     background_agent: item.background_agent,
                     origin: item.origin,
+                    unread: false,
                     images: item
                         .images
                         .into_iter()

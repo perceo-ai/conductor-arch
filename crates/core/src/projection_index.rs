@@ -242,6 +242,7 @@ pub(crate) fn archcar_projection_item(item: ProviderProjectionItem) -> ArchcarPr
             })
             .collect(),
         origin: item.origin,
+        unread: false,
     }
 }
 

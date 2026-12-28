@@ -198,6 +198,24 @@ pub struct SessionSnapshot {
     pub turns: TurnGenerations,
 }
 
+impl SessionSnapshot {
+    /// How the timeline ids end of the messages this agent has been sent and
+    /// has not read. Claude repeats a message when it takes it in, which is
+    /// what makes this known; no other agent says so.
+    pub(crate) fn unread_item_suffixes(&self) -> Vec<String> {
+        if self.kind != SessionKind::CLAUDE || self.status != ProcessStatus::Running {
+            return Vec::new();
+        }
+        let session_id = self.session_id;
+        let local_prefix = format!("session-{session_id}-");
+        self.turns
+            .waiting_input_ids()
+            .filter_map(|id| id.strip_prefix(&local_prefix))
+            .map(|input| format!(":archcar-session-{session_id}-user_send:{input}"))
+            .collect()
+    }
+}
+
 /// Which turn the session's readiness belongs to. `started` moves on every
 /// busy mark for a new input; `completed` catches up to it when the session
 /// loop reports a turn finished. The daemon marks a session ready again on
@@ -301,6 +319,17 @@ impl TurnGenerations {
             .filter(|(_, generation)| *generation <= self.taken)
             .map(|(local_input_id, _)| local_input_id.clone())
             .collect()
+    }
+
+    /// The inputs sent into a running turn that the provider has not taken
+    /// in. The oldest unfinished input is never one: it opens a turn of its
+    /// own, so the provider is turning to it already.
+    fn waiting_input_ids(&self) -> impl Iterator<Item = &str> {
+        let begun = self.taken.max(self.completed + 1);
+        self.inputs
+            .iter()
+            .filter(move |(_, generation)| *generation > begun)
+            .map(|(local_input_id, _)| local_input_id.as_str())
     }
 
     /// Records the busy mark's time for the generation it just opened.
@@ -1194,6 +1223,11 @@ fn apply_harness_effect(
                 "managed harness input acknowledged"
             );
             note_input_taken(snapshot, &local_input_id);
+            // The message shows as read from here on. The event that came
+            // with its record went out before this was known.
+            let _ = event_tx.send(ArchcarEvent::SessionMessagesUpdated {
+                thread_id: started.thread_id,
+            });
             if let Err(err) = runtime_store.mark_provider_input_acknowledged(&local_input_id, None)
             {
                 let _ = event_tx.send(ArchcarEvent::SessionError {
@@ -6826,6 +6860,31 @@ mod tests {
             (2, Some(1_000))
         );
         assert!(turns.started_at_ms.is_empty(), "{turns:?}");
+    }
+
+    /// Only a message sent into a turn at work is unread, and only until
+    /// claude takes it in or comes to it. The one that opens a turn never is.
+    #[test]
+    fn a_message_sent_into_a_turn_is_unread_until_claude_takes_it_in() {
+        fn send(turns: &mut TurnGenerations, id: &str) {
+            turns.started += 1;
+            turns.note_input(id.to_owned());
+        }
+        fn waiting(turns: &TurnGenerations) -> Vec<&str> {
+            turns.waiting_input_ids().collect()
+        }
+        let mut turns = TurnGenerations::default();
+        send(&mut turns, "opens");
+        assert!(waiting(&turns).is_empty(), "{turns:?}");
+        turns.note_input_taken("opens");
+        send(&mut turns, "second");
+        send(&mut turns, "third");
+        assert_eq!(waiting(&turns), ["second", "third"]);
+        turns.note_input_taken("second");
+        assert_eq!(waiting(&turns), ["third"]);
+        // The turn ends without it: the next turn is its own.
+        turns.finish(FinishedTurn::Input("opens"));
+        assert!(waiting(&turns).is_empty(), "{turns:?}");
     }
 
     #[test]

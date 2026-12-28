@@ -4943,6 +4943,9 @@ fn format_chat_projection_item(item: &ArchcarProjectionItem, depth: usize, full:
         line.push(' ');
         line.push_str(title.lines().next().unwrap_or_default());
     }
+    if item.unread {
+        line.push_str(" (not read yet)");
+    }
     // A terminal cannot draw the image, so say it is there and how big it is.
     // The desktop timeline renders the same bytes inline.
     for image in &item.images {
@@ -8633,6 +8636,7 @@ mod tests {
             background_agent: false,
             images: Vec::new(),
             origin: None,
+            unread: false,
         }
     }
 
@@ -8769,6 +8773,16 @@ mod tests {
              [user_chat] complete text\n\
              [assistant_chat] complete text\n\
              [turn] took 1.5s\n"
+        );
+    }
+
+    #[test]
+    fn chat_projection_says_which_message_the_agent_has_not_read() {
+        let mut item = projection_item("q1", "user_chat", "", "text", None);
+        item.unread = true;
+        assert_eq!(
+            format_chat_projection_item(&item, 0, false),
+            "[user_chat] complete (not read yet) text\n"
         );
     }
 
