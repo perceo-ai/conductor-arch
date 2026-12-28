@@ -2947,6 +2947,9 @@ impl WorkspaceStore {
         )?;
         anyhow::ensure!(changed > 0, "workspace {name} not found");
         let archived = self.get_by_name(name)?;
+        for thread in self.list_chat_threads(name)? {
+            self.park_chat(thread.id)?;
+        }
         self.record_workspace_event(
             archived.id,
             &archived.name,
@@ -8903,7 +8906,8 @@ mutation($threadId: ID!) {{
     }
 
     /// Queue an Archductor watch message ahead of everything waiting except the
-    /// watch messages already at the head, so updates keep their order.
+    /// watch messages already at the head, so updates keep their order, and the
+    /// person's request to continue after a usage limit.
     pub(crate) fn enqueue_watch_message(
         &self,
         thread_id: i64,
@@ -8923,7 +8927,10 @@ mutation($threadId: ID!) {{
             let queued = store.list_queued_chat_inputs(thread_id)?;
             let earlier = queued[1..]
                 .iter()
-                .take_while(|row| row.input.starts_with(crate::archductors::WATCH_PREFIX))
+                .take_while(|row| {
+                    row.input.starts_with(crate::archductors::WATCH_PREFIX)
+                        || row.input == crate::turn_stop::CONTINUE_INPUT
+                })
                 .count();
             // Queue order is by row id, so move the texts, not the ids.
             let now = timestamp();
@@ -9071,29 +9078,6 @@ mutation($threadId: ID!) {{
             }
         }
         Ok(Some(thread_id))
-    }
-
-    /// Queue a message in front of the ones that wait already. The caller
-    /// holds a write transaction.
-    pub(crate) fn queue_first(&self, thread_id: i64, input: &str, visible: &str) -> Result<()> {
-        let waiting = self.list_queued_chat_inputs(thread_id)?;
-        let thread = self.get_chat_thread_record(thread_id)?;
-        let mut rows = vec![self.enqueue_chat_input(
-            thread_id,
-            input,
-            Some(visible),
-            ArchcarInputKind::User,
-            SessionKind::new(&thread.provider),
-        )?];
-        rows.extend(waiting);
-        // Rows go out by id, so the messages move one row back each.
-        let mut ids = rows.iter().map(|row| row.id).collect::<Vec<_>>();
-        ids.sort_unstable();
-        let now = timestamp();
-        for (id, row) in ids.into_iter().zip(&rows) {
-            self.write_queued_payload(id, row, &now)?;
-        }
-        Ok(())
     }
 
     fn write_queued_payload(
@@ -10309,6 +10293,9 @@ mutation($threadId: ID!) {{
             params![status, now, archived_at, thread_id],
         )?;
         anyhow::ensure!(changed > 0, "chat thread {thread_id} not found");
+        if archived {
+            self.park_chat(thread_id)?;
+        }
         Ok(())
     }
 

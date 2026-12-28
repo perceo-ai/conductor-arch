@@ -340,6 +340,7 @@ fn add_prompt_to_chat(app: &mut AppState, workspace: String, kind: ScriptKind) {
         kind: ArchcarInputKind::User,
         session_kind: agent,
         verbatim: false,
+        from_agent: false,
     };
     app.daemon.request(request, move |app, response| {
         let result = response.and_then(|response| {

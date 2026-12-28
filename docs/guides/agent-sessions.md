@@ -379,13 +379,23 @@ archductor archcar stops --all --json
 
 At a usage limit, messages waiting in the chat's queue stay there instead of
 being sent and refused one after another. About a minute after the reset they go
-out by themselves, one chat at a time for each provider. If the computer slept
-through the reset, they still go out up to twelve hours late,
-a minute after it wakes. They wait until
-you send another message when it is later than that, when the provider gave no
-usable reset time, or when you stopped the chat yourself. Sending a message always tries at once, starting with
-the oldest one waiting. Any other reason, "Not recognised" included, leaves the
-queue working as usual.
+out by themselves, one chat at a time for each provider. A chat also waits for a
+limit that another chat of the same provider ran into: a used-up weekly limit
+holds the chats that ran into the 5-hour one. (A weekly limit of a single model
+holds only the chats that ran into that one.) If the provider refuses again after
+the reset without naming a new time, the other chats pause for an hour.
+
+If the computer slept through the reset, the messages still go out up to twelve
+hours late, a minute after it wakes. They wait until you send another message
+when it is later than that, when the provider gave no usable reset time, when you
+stopped the chat yourself, or when you closed the chat or archived its workspace.
+
+Sending a message always tries at once, starting with the oldest one waiting.
+That counts for your own messages only: what another agent sends, with the
+`send_prompt` tool or `archductor session send`, waits with the rest. A message
+let out of the queue that the provider refuses before the agent has begun goes
+back to the front of the queue. Any other reason, "Not recognised" included,
+leaves the queue working as usual.
 
 The refused turn itself is not repeated unless you say so. `stops` marks a chat
 that can continue:
@@ -397,7 +407,8 @@ archductor archcar continue 12 --cancel   # before it has happened
 
 The agent is then told to continue where it left off, ahead of anything else in
 the queue. The offer is made for each limit anew, and never for the other
-reasons. Stopping the chat ends an accepted offer.
+reasons. Stopping or closing the chat ends an accepted offer. Taking it back
+leaves the chat as it was: one you had stopped stays stopped.
 
 `--json` includes the shape of what the provider sent: field names, codes and
 numbers, never message text. The last 200 past stops are kept. The desktop and

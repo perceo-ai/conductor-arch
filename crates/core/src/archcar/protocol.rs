@@ -213,6 +213,11 @@ pub enum ArchcarRequest {
         /// straight in or waited behind a busy turn. Absent means `false`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         verbatim: bool,
+        /// Another agent wrote this, not the person. It waits like the rest of
+        /// the queue behind a usage limit, where the person's own message asks
+        /// to try again now. Absent means `false`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        from_agent: bool,
     },
     ListQueuedChatInputs {
         thread_id: i64,
@@ -974,9 +979,12 @@ pub enum ArchcarRequest {
     },
     /// Accept the offer to continue a chat that a usage limit stopped, or take
     /// that back with `cancel`. It continues after the reset, or at once when
-    /// waiting would not help. Answers `chat_stops` with that chat's stop.
+    /// waiting would not help. `stop_id` is the stop the offer was read from;
+    /// a chat that has stopped anew since is left alone. Answers `chat_stops`
+    /// with that chat's stop.
     ContinueChat {
         thread_id: i64,
+        stop_id: i64,
         #[serde(default)]
         cancel: bool,
     },
@@ -2793,8 +2801,12 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ListChatStops { include_past } => {
             format!("list_chat_stops include_past={include_past}")
         }
-        ArchcarRequest::ContinueChat { thread_id, cancel } => {
-            format!("continue_chat thread_id={thread_id} cancel={cancel}")
+        ArchcarRequest::ContinueChat {
+            thread_id,
+            stop_id,
+            cancel,
+        } => {
+            format!("continue_chat thread_id={thread_id} stop_id={stop_id} cancel={cancel}")
         }
         ArchcarRequest::ListArchductors {} => "list_archductors".to_owned(),
         ArchcarRequest::GetArchductor { id } => format!("get_archductor id={id}"),
@@ -3977,6 +3989,7 @@ mod tests {
             kind: ArchcarInputKind::User,
             session_kind: SessionKind::CODEX,
             verbatim: false,
+            from_agent: false,
         };
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("\"type\":\"queue_chat_input\""));

@@ -1504,7 +1504,7 @@ fn build_thread_session_launch(
             provider_port_reservation: None,
         }
     };
-    bind_session_to_workspace(&mut launch.launch, workspace, thread_record.id);
+    bind_session_to_workspace(&mut launch.launch, workspace, thread_record.id, kind);
     bind_session_to_archductor(store, &mut launch.launch, thread_record.id)?;
     persist_thread_launch_options(
         store,
@@ -1641,7 +1641,17 @@ fn prepend_to_path(launch: &mut SessionLaunch, dir: &std::path::Path) {
 /// agent spawns from its own device-wide configuration — which workspace and
 /// chat it is working in. Without this the agent would have to name a workspace
 /// it never chose.
-fn bind_session_to_workspace(launch: &mut SessionLaunch, workspace: &str, thread_id: i64) {
+fn bind_session_to_workspace(
+    launch: &mut SessionLaunch,
+    workspace: &str,
+    thread_id: i64,
+    kind: SessionKind,
+) {
+    // Set either way, so that a terminal does not inherit it.
+    launch.env.push((
+        crate::mcp_server::AGENT_ENV.to_owned(),
+        OsString::from(if kind == SessionKind::SHELL { "0" } else { "1" }),
+    ));
     launch.env.push((
         crate::mcp_server::WORKSPACE_ENV.to_owned(),
         OsString::from(workspace),
@@ -3371,6 +3381,14 @@ fn run_codex_app_server_session_loop(
                                     );
                                 }
                                 CodexInputResponseAction::ReportError => {
+                                    // Before the input counts as failed: the
+                                    // message may go back to the queue.
+                                    record_turn_stop(
+                                        &runtime_store,
+                                        &event_tx,
+                                        &started,
+                                        &turn_stops.refused_start(&message.value),
+                                    );
                                     if let Some(error) = response_error.as_deref() {
                                         let _ = runtime_store.mark_provider_input_failed(
                                             &pending.local_input_id,
@@ -3384,12 +3402,6 @@ fn run_codex_app_server_session_loop(
                                             "Codex app-server input request failed".to_owned()
                                         }),
                                     });
-                                    record_turn_stop(
-                                        &runtime_store,
-                                        &event_tx,
-                                        &started,
-                                        &turn_stops.refused_start(&message.value),
-                                    );
                                     // A rejected start, or a refused steer's
                                     // rejected fallback start: no turn has
                                     // the input, so no completion will finish
@@ -6194,10 +6206,13 @@ fn record_turn_stop(
         "provider refused to go on with the turn"
     );
     match runtime_store.record_turn_stop(started.thread_id, stop) {
-        Ok(()) => {
-            let _ = event_tx.send(ArchcarEvent::ChatStopChanged {
-                thread_id: started.thread_id,
-            });
+        Ok(put_back) => {
+            let thread_id = started.thread_id;
+            let _ = event_tx.send(ArchcarEvent::ChatStopChanged { thread_id });
+            if put_back {
+                info!(thread_id, "the refused message waits in the queue again");
+                let _ = event_tx.send(ArchcarEvent::ChatQueueUpdated { thread_id });
+            }
         }
         Err(err) => warn!(
             thread_id = started.thread_id,
@@ -10891,6 +10906,17 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"fake-session",
         );
         // Fields the caller left out still come from the record.
         assert_eq!(arg_pair(&launch.args, "--effort").as_deref(), Some("high"));
+        // What an agent sends with the CLI is told from what the person sends.
+        let by_agent = |launch: &SessionLaunch| {
+            let set = launch.env.iter().rev();
+            set.into_iter()
+                .find(|(key, _)| key == crate::mcp_server::AGENT_ENV)
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(by_agent(&launch), Some(OsString::from("1")));
+        let mut terminal = launch.clone();
+        bind_session_to_workspace(&mut terminal, "berlin", thread.id, SessionKind::SHELL);
+        assert_eq!(by_agent(&terminal), Some(OsString::from("0")));
         assert_eq!(
             store
                 .get_chat_thread_record(thread.id)

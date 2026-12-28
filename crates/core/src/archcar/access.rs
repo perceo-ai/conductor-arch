@@ -251,6 +251,7 @@ mod tests {
             "interrupt_turn",
             "set_project_default_preset",
             "queue_chat_input",
+            "continue_chat",
             "seed_chat_thread",
             "save_chat_paste",
             "save_chat_attachment",

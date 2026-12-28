@@ -58,6 +58,7 @@ pub fn ask(transport: &dyn Transport, request: &Request) -> Result<Queued, Daemo
         kind: request.input_kind.clone(),
         session_kind: session,
         verbatim: false,
+        from_agent: false,
     })?;
     Ok(Queued { chat: chat.id })
 }

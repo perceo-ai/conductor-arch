@@ -133,6 +133,8 @@ struct TrackedClaudeInput {
     turn_id: u64,
     acknowledged: bool,
     started: bool,
+    /// The agent did something, beyond repeating the message.
+    worked: bool,
 }
 
 #[derive(Debug, Default)]
@@ -177,6 +179,7 @@ impl ClaudeTurnTracker {
             turn_id: self.next_local_turn,
             acknowledged: false,
             started: false,
+            worked: false,
         });
     }
 
@@ -281,12 +284,24 @@ impl ClaudeTurnTracker {
         if self.active_turn.is_none() {
             self.active_turn = self.written_inputs.pop_front();
         }
-        if let Some(active) = self.active_turn.as_mut().filter(|active| !active.started) {
+        let Some(active) = self.active_turn.as_mut() else {
+            return;
+        };
+        active.worked = true;
+        if !active.started {
             active.started = true;
             effects.push(HarnessEffect::TurnStarted {
                 local_input_id: active.local_input_id.clone(),
             });
         }
+    }
+
+    /// Whether a message waits for an answer the agent has not begun.
+    fn turn_not_begun(&self) -> bool {
+        self.active_turn
+            .as_ref()
+            .or(self.written_inputs.front())
+            .is_some_and(|input| !input.worked)
     }
 
     fn result_completed(&self, result_id: &str) -> bool {
@@ -787,12 +802,9 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                         }
                     }
                     let refusal = self.refusal.take();
-                    // Interrupted counts too: it was running, so nothing had
-                    // stopped it but the person.
-                    if matches!(
-                        status,
-                        ClaudeResultStatus::Success | ClaudeResultStatus::Interrupted
-                    ) {
+                    // Not when it was interrupted: that the person stopped a
+                    // refused turn does not mean it had gone on.
+                    if status == ClaudeResultStatus::Success {
                         effects.push(HarnessEffect::TurnStopLifted);
                     }
                     let stop = (status == ClaudeResultStatus::Failed).then(|| {
@@ -861,7 +873,10 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                     // event does, so the reason is kept for it.
                     let refusal = claude_refusal(&event.raw_json);
                     self.refusal = Some(PendingRefusal {
-                        stop: refusal.clone(),
+                        stop: TurnStop {
+                            nothing_done: self.tracker.turn_not_begun(),
+                            ..refusal.clone()
+                        },
                         at: Instant::now(),
                     });
                     let before = effects.len();
@@ -5223,7 +5238,10 @@ mod tests {
     #[test]
     fn a_refused_turn_that_carried_on_is_not_a_limit_when_it_is_interrupted() {
         let interrupted = r#"{"type":"result","subtype":"interrupted","is_error":true,"session_id":"s1","uuid":"i1"}"#;
-        assert_eq!(stop_after_refusal(false, &[interrupted]), None);
+        assert_eq!(
+            stop_after_refusal(false, &[MESSAGE_START, interrupted]),
+            None
+        );
         // Carrying on is enough: the person may kill it, and then no result comes.
         assert_eq!(stop_after_refusal(false, &[MESSAGE_START]), None);
         // A background sub-agent still talking says nothing about the chat.
@@ -5232,6 +5250,33 @@ mod tests {
             r#""session_id":"s1","parent_tool_use_id":"toolu_1","#,
         );
         assert!(stop_after_refusal(false, &[&child]).is_some());
+    }
+
+    /// Failure this guards: the person stopped the chat between the refusal and
+    /// Claude's own end of the turn, and that ended the stop and its parking.
+    #[test]
+    fn stopping_a_refused_turn_leaves_the_limit_in_place() {
+        let interrupted = r#"{"type":"result","subtype":"interrupted","is_error":true,"session_id":"s1","uuid":"i1"}"#;
+        let stop = stop_after_refusal(false, &[interrupted]).unwrap();
+        assert_eq!(stop.cause, crate::turn_stop::TurnStopCause::UsageLimit);
+    }
+
+    #[test]
+    fn a_turn_refused_before_it_began_did_nothing() {
+        let refused = stop_after_refusal(false, &[TOO_MANY]).unwrap();
+        assert!(refused.nothing_done);
+        // The refusal comes in the middle of a turn: work was done.
+        let limit = r#"{"type":"rate_limit_event","session_id":"s1","uuid":"r2","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":1795406400}}"#;
+        let midway = stop_after_refusal(true, &[MESSAGE_START, limit, TOO_MANY]).unwrap();
+        assert_eq!(midway.cause, crate::turn_stop::TurnStopCause::UsageLimit);
+        assert!(!midway.nothing_done);
+        // Claude repeats the message before it asks the provider: no work yet.
+        let echo = r#"{"type":"user","session_id":"s1","isReplay":true,"uuid":"u2","message":{"role":"user","content":[{"type":"text","text":"next"}]}}"#;
+        let echoed = stop_after_refusal(true, &[echo, limit, TOO_MANY]).unwrap();
+        assert!(echoed.nothing_done);
+        // No message was waiting for an answer: nothing to send again.
+        let own = stop_after_refusal(false, &[TOO_MANY, limit, TOO_MANY]).unwrap();
+        assert!(!own.nothing_done);
     }
 
     #[test]

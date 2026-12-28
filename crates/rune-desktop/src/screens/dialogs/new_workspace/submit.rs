@@ -160,6 +160,7 @@ fn send_first_message(
         kind: ArchcarInputKind::User,
         session_kind: kind,
         verbatim: false,
+        from_agent: false,
     })?;
     Ok(())
 }

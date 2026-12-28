@@ -203,6 +203,7 @@ pub(super) fn on_target(
         kind: ArchcarInputKind::User,
         session_kind: kind,
         verbatim: true,
+        from_agent: false,
     })? {
         ArchcarResponse::QueuedChatInput { .. } => {}
         ArchcarResponse::Error { message } => {

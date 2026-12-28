@@ -331,6 +331,7 @@ pub fn run(paths: &AppPaths, command: ArchductorCommand) -> Result<()> {
                     kind: ArchcarInputKind::User,
                     session_kind: SessionKind::new(&found.provider),
                     verbatim: true,
+                    from_agent: crate::sent_by_agent(),
                 },
             )
             .with_context(|| format!("send to {}", found.name))?;
