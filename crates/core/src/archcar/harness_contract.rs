@@ -398,6 +398,8 @@ pub enum HarnessEffect {
     /// A turn ended well, so whatever stopped the chat before is over.
     TurnStopLifted,
     Warning(String),
+    /// The turn failed, but the session goes on and takes the next message.
+    TurnFailed(String),
     Fatal(String),
     ResumeRequired,
     /// A stop we asked for has been accepted, and the provider has told us
