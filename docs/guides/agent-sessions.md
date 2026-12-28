@@ -401,8 +401,21 @@ Sending a message always tries at once, starting with the oldest one waiting.
 That counts for your own messages only: what another agent sends, with the
 `send_prompt` tool or `archductor session send`, waits with the rest. A message
 let out of the queue that the provider refuses before the agent has begun goes
-back to the front of the queue. Otherwise the refused turn is not repeated. Any
-other reason, "Not recognised" included, leaves the queue working as usual.
+back to the front of the queue. Any other reason, "Not recognised" included,
+leaves the queue working as usual.
+
+The refused turn itself is not repeated unless you say so. `stops` marks a chat
+that can continue:
+
+```bash
+archductor archcar continue 12            # after the reset, or now if it has passed
+archductor archcar continue 12 --cancel   # before it has happened
+```
+
+The agent is then told to continue where it left off, ahead of anything else in
+the queue. The offer is made for each limit anew, and never for the other
+reasons. Stopping or closing the chat ends an accepted offer. Taking it back
+leaves the chat as it was: one you had stopped stays stopped.
 
 `--json` includes the shape of what the provider sent: field names, codes and
 numbers, never message text. The last 200 past stops are kept. The desktop and

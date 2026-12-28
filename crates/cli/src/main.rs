@@ -492,6 +492,14 @@ enum ArchcarCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Continue a chat that a usage limit stopped: after the reset, or now if it has passed.
+    Continue {
+        /// The chat's number, as `stops` prints it.
+        thread_id: i64,
+        /// Take it back before it has happened.
+        #[arg(long)]
+        cancel: bool,
+    },
     /// Everything that needs you across every workspace, most urgent first.
     Attention {
         /// Print the queue as JSON instead of one line per item.
@@ -2726,6 +2734,27 @@ fn run_cli() -> Result<()> {
                             println!("{}", serde_json::to_string_pretty(&stops)?);
                         }
                         other => print_archcar_response(other),
+                    }
+                }
+                ArchcarCommand::Continue { thread_id, cancel } => {
+                    let stops = match client.send(ArchcarRequest::ListChatStops {
+                        include_past: false,
+                    })? {
+                        ArchcarResponse::ChatStops { stops } => stops,
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                    };
+                    let stop = stops.iter().find(|stop| stop.thread_id == thread_id);
+                    let stop_id = stop
+                        .with_context(|| format!("chat {thread_id} is not stopped"))?
+                        .id;
+                    match client.send(ArchcarRequest::ContinueChat {
+                        thread_id,
+                        stop_id,
+                        cancel,
+                    })? {
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        response => print_archcar_response(response),
                     }
                 }
                 ArchcarCommand::Attention { json } => {
@@ -5860,6 +5889,8 @@ fn print_archcar_response(response: ArchcarResponse) {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs() as i64);
             println!("chat_stops {}", stops.len());
+            let offer = stops.iter().find(|stop| stop.can_continue);
+            let offer = offer.map(|stop| stop.thread_id);
             for stop in stops {
                 println!(
                     "chat {:<5} {:<24} {:<8} {}{}",
@@ -5872,10 +5903,15 @@ fn print_archcar_response(response: ArchcarResponse) {
                     ),
                     if stop.cleared_at.is_some() {
                         " (went on since)"
+                    } else if stop.can_continue {
+                        "; can continue"
                     } else {
                         ""
                     }
                 );
+            }
+            if let Some(thread_id) = offer {
+                println!("continue one with `archductor archcar continue <chat>`, for example {thread_id}");
             }
         }
         ArchcarResponse::BackgroundTasks { tasks } => {
@@ -8710,6 +8746,19 @@ mod tests {
             command_of(&["archductor", "archcar", "attention", "--json"]),
             Command::Archcar {
                 command: ArchcarCommand::Attention { json: true }
+            }
+        ));
+    }
+
+    #[test]
+    fn continue_takes_a_chat_and_can_be_cancelled() {
+        assert!(matches!(
+            command_of(&["archductor", "archcar", "continue", "7", "--cancel"]),
+            Command::Archcar {
+                command: ArchcarCommand::Continue {
+                    thread_id: 7,
+                    cancel: true
+                }
             }
         ));
     }
