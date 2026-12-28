@@ -519,5 +519,5 @@ fn a_number_without_a_pull_request_is_sent_as_typed() {
     harness.press(Key::Down, Mods::NONE);
     harness.press(Key::Enter, Mods::NONE);
     assert_eq!(draft(&harness), "Fix #318 (https://example.invalid/pull/318) ");
-    assert!(sent(&harness).is_empty());
+    assert!(sent(&harness).is_empty(), "Return picked the pull request; it did not send");
 }

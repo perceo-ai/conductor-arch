@@ -51,8 +51,10 @@ pub fn add(app: &mut AppState, thread_id: i64, text: &str, tx: &mut Tx) {
         paste::save_text(app, thread_id, text.to_owned());
     } else {
         let key = model::draft_key(app, thread_id);
-        let draft = app.screens.workspace.composer.draft_mut(key);
-        draft.insert_chip(None, Chip::Quote { text: text.to_owned() });
+        let composer = &mut app.screens.workspace.composer;
+        let quote = Chip::Quote { text: text.to_owned() };
+        composer.draft_mut(key).insert_chip(None, quote);
+        composer.touched();
     }
     tx.clear_text_selection();
     tx.focus(keys::input(thread_id), true);

@@ -55,9 +55,10 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target, open_menu: Option<&Menu>) 
             open_chip(app, thread_id, id)
         });
     // The input keeps focus while the menu is open, so it is the input that
-    // tells assistive technology which row is highlighted.
+    // tells assistive technology whose rows they are and which one is
+    // highlighted, if any is.
     let field = match open_menu {
-        Some(menu) => field.expanded(true).controls(keys::menu(thread_id)),
+        Some(_) => field.role("combobox").expanded(true).controls(keys::menu(thread_id)),
         None => field,
     };
     let field = match open_menu.and_then(|menu| menu.cursor) {

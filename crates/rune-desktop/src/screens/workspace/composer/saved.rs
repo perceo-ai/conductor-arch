@@ -114,16 +114,23 @@ fn runs(document: Document) -> Vec<DraftRun> {
         Node::Text(text) => DraftRun::Text { text },
         Node::Chip(Chip::File { path }) => DraftRun::File { path },
         Node::Chip(Chip::Command { name }) => DraftRun::Command { name },
+        Node::Chip(Chip::Quote { text }) => DraftRun::Quote { text },
+        Node::Chip(Chip::PullRequest { number, url }) => DraftRun::PullRequest { number, url },
     };
     document.0.into_iter().map(run).collect()
 }
 
 fn document(runs: &[DraftRun]) -> Document {
-    let node = |run: &DraftRun| match run {
-        DraftRun::Text { text } => Some(Node::Text(text.clone())),
-        DraftRun::File { path } => Some(Node::Chip(Chip::File { path: path.clone() })),
-        DraftRun::Command { name } => Some(Node::Chip(Chip::Command { name: name.clone() })),
-        DraftRun::Unknown => None,
+    let node = |run: &DraftRun| {
+        let chip = match run.clone() {
+            DraftRun::Text { text } => return Some(Node::Text(text)),
+            DraftRun::File { path } => Chip::File { path },
+            DraftRun::Command { name } => Chip::Command { name },
+            DraftRun::Quote { text } => Chip::Quote { text },
+            DraftRun::PullRequest { number, url } => Chip::PullRequest { number, url },
+            DraftRun::Unknown => return None,
+        };
+        Some(Node::Chip(chip))
     };
     Document(runs.iter().filter_map(node).collect())
 }
