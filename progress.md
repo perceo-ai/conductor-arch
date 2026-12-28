@@ -1,18 +1,5 @@
 # Progress
 
-## Why A Chat Stopped (2026-12-27)
-
-- First step of continuing by itself after a usage limit. When Claude Code or
-  Codex refuses a turn, the daemon sorts the reason (usage limit, spending,
-  signed out, short rate limit, not recognised) from the provider's codes, never
-  from message wording, and keeps it with the reset time in `turn_stops` until
-  the chat's next turn starts. `archductor archcar stops [--all] [--json]` and
-  the `list_chat_stops` request show it.
-- No real limit refusal has been recorded yet, so anything unfamiliar counts as
-  not recognised, and each stop keeps a text-free copy of the provider's fields.
-- Not done: nothing resumes yet, and queued messages are still sent into a
-  limit (next PR). The desktop app and the phone do not show the reason yet.
-
 ## OAuth On Top Of The Named Tokens (2026-12-26)
 
 - Step 4 (last) of the remote-access track (design:
