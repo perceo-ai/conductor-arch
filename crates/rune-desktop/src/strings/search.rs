@@ -46,14 +46,17 @@ pub fn failed(reason: &str) -> String {
     })
 }
 
-/// Why there may be more than is listed.
+/// Why there may be more than is listed. With lines listed, Return opens one.
 #[must_use]
-pub const fn cut(cut: TextSearchCut) -> &'static str {
+pub const fn cut(cut: TextSearchCut, listed: bool) -> &'static str {
     match cut {
         TextSearchCut::Lines => "There are more matches. Only the first ones are listed.",
         TextSearchCut::LinesInFile => "Some files have more matches than are listed.",
         TextSearchCut::LongLines => "Only the start of very long lines was searched.",
         TextSearchCut::Time => "The search took too long and stopped. There may be more matches.",
+        TextSearchCut::Replaced if listed => {
+            "A newer search stopped this one. Edit the text to search again."
+        }
         TextSearchCut::Replaced => "A newer search stopped this one. Press Return to search again.",
     }
 }

@@ -252,7 +252,7 @@ fn what_was_not_searched_is_said() {
     partial.skipped = 2;
     let (mut app, answer) = start(Ok(partial));
     search_for(&mut app, "backoff");
-    assert!(app.has_text(copy::cut(TextSearchCut::Time)));
+    assert!(app.has_text(copy::cut(TextSearchCut::Time, true)));
     assert!(app.has_text(&copy::skipped(2)));
     app.snapshot("search-partial");
 
@@ -264,6 +264,27 @@ fn what_was_not_searched_is_said() {
     *answer.lock().unwrap() = Ok(TextSearchResult::default());
     app.click("search-expression");
     assert!(app.has_text(&copy::found(0, 0)));
+}
+
+#[test]
+fn return_is_offered_only_when_it_searches_again() {
+    let mut stopped = backoff();
+    stopped.cut = Some(TextSearchCut::Replaced);
+    let (mut app, answer) = start(Ok(stopped));
+    search_for(&mut app, "backoff");
+    assert!(app.has_text("A newer search stopped this one. Edit the text to search again."));
+    assert!(!app.has_text(copy::cut(TextSearchCut::Replaced, false)));
+
+    *answer.lock().unwrap() = Ok(TextSearchResult {
+        cut: Some(TextSearchCut::Replaced),
+        ..TextSearchResult::default()
+    });
+    app.click("search-expression");
+    assert!(app.has_text("A newer search stopped this one. Press Return to search again."));
+    let before = searches(&app).len();
+    app.click("search-text");
+    app.press(Key::Enter, Mods::NONE);
+    assert_eq!(searches(&app).len(), before + 1);
 }
 
 #[test]
