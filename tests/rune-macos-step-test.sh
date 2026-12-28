@@ -4,7 +4,7 @@
 set -euo pipefail
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "${work:?}"' EXIT
 mkdir "$work/real" "$work/steps"
 id=01234567-89ab-cdef-0123-456789abcdef
 

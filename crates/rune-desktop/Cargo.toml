@@ -28,18 +28,18 @@ base64 = "0.23"
 # Rune is pre-release: every Rune crate is pinned to the same `dev` rev.
 # Bump them together (docs/rune/ARCHITECTURE.md, "Bumping Rune").
 # `native-file-dialog`: the folder picker (`os::window::pick_folder`).
-rune = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424", features = ["native-file-dialog"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "2450d7f3ecf2e6f82a19e0e1683afde4e54f60f0", features = ["native-file-dialog"] }
 # `markdown` draws the file tab's Preview.
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424", features = ["markdown"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "2450d7f3ecf2e6f82a19e0e1683afde4e54f60f0", features = ["markdown"] }
 # The parser under `rune-kit`'s markdown, to find the source of a table that
 # is copied (`domain::chat::table`). Pinned with the rest.
-rune-markdown = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424" }
+rune-markdown = { git = "https://github.com/anomalyco/rune", rev = "2450d7f3ecf2e6f82a19e0e1683afde4e54f60f0" }
 # The app updating itself (`os::updater`): signed feeds, download, swap and
 # relaunch. Pinned with the rest.
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424" }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "2450d7f3ecf2e6f82a19e0e1683afde4e54f60f0" }
 # System notifications and do-not-disturb (`os::alerts`). A crate of its own
 # that `rune` does not re-export; pinned with the rest.
-rune-notify = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424" }
+rune-notify = { git = "https://github.com/anomalyco/rune", rev = "2450d7f3ecf2e6f82a19e0e1683afde4e54f60f0" }
 # The pairing code (`screens::host_setup::pairing`). No default features: the
 # app paints the modules itself, so the image crates stay out.
 qrcode = { version = "0.14", default-features = false }
@@ -61,12 +61,12 @@ dev-flavor = []
 regex = "1"
 # tests/updater_trust.rs signs feeds of its own, with keys it makes up, to
 # run the real update engine against them.
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424", features = ["manifest-sign"] }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "2450d7f3ecf2e6f82a19e0e1683afde4e54f60f0", features = ["manifest-sign"] }
 
 # The Windows installer is the app's own executable with the files appended;
 # this is the part of the updater that unpacks them and registers the app.
 [target.'cfg(windows)'.dependencies]
-rune-update = { git = "https://github.com/anomalyco/rune", rev = "62e6d897a5fbf4fc9029e6dbecbe6ce2d3afc424", features = ["win-install"] }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "2450d7f3ecf2e6f82a19e0e1683afde4e54f60f0", features = ["win-install"] }
 
 # docs/rune/QUALITY.md, "Structure". Pedantic is on; the few opt-outs are the
 # ones that fight builder-style view code.

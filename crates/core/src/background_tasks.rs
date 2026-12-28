@@ -412,24 +412,33 @@ impl WorkspaceStore {
     }
 
     fn open_background_pull_request(&self, task: &BackgroundTask, workspace: &str) -> Result<()> {
-        // Commit whatever the agent left behind so the PR has content, then
-        // push. Both are no-ops when the agent already committed/pushed.
-        if !self.changed_files(workspace).unwrap_or_default().is_empty() {
-            let message = self
-                .commit_message_draft(workspace)
-                .unwrap_or_else(|_| task.title.clone());
-            self.stage_all_workspace_files(workspace)?;
-            self.commit_workspace_changes(workspace, &message)?;
-        }
-        self.push_branch(workspace)?;
-        let (title, body) = self.draft_pull_request(workspace)?;
-        let output =
-            self.create_pull_request(workspace, Some(&title), Some(&body), task.draft_pr)?;
+        let output = self.hand_in_as_pull_request(workspace, &task.title, task.draft_pr)?;
         self.set_background_task_status(
             task.id,
             "ready",
             &format!("Pull request ready: {}", output.trim()),
         )
+    }
+
+    /// Commit what an agent left behind, push it and open a pull request.
+    pub(crate) fn hand_in_as_pull_request(
+        &self,
+        workspace: &str,
+        fallback_message: &str,
+        draft: bool,
+    ) -> Result<String> {
+        // Commit whatever the agent left behind so the PR has content, then
+        // push. Both are no-ops when the agent already committed/pushed.
+        if !self.changed_files(workspace).unwrap_or_default().is_empty() {
+            let message = self
+                .commit_message_draft(workspace)
+                .unwrap_or_else(|_| fallback_message.to_owned());
+            self.stage_all_workspace_files(workspace)?;
+            self.commit_workspace_changes(workspace, &message)?;
+        }
+        self.push_branch(workspace)?;
+        let (title, body) = self.draft_pull_request(workspace)?;
+        self.create_pull_request(workspace, Some(&title), Some(&body), draft)
     }
 
     /// Whether the workspace still has a live agent session process.

@@ -244,6 +244,13 @@ jobs:
         run: |
           bash tests/ci-ios-scope-test.sh
           bash tests/mac-package-test.sh
+          bash tests/stop-dev-archcar-test.sh
+          node --test scripts/perf/lib/scratch.test.mjs
+
+      - name: Scripts stop and delete only what is theirs
+        run: |
+          bash tests/process-safety-test.sh
+          scripts/check-process-safety.sh
 
       # Only on the weekly run: neither provider CLI can enumerate its models,
       # so the one freshness signal available is how long ago a human last read
@@ -603,7 +610,7 @@ jobs:
             "$BUNDLE/share/fonts/archductor/"
           tar -czf "dist/archductor-${VERSION}-linux-x86_64.tar.gz" \
             -C dist "archductor-${VERSION}-linux-x86_64"
-          rm -rf "$BUNDLE"
+          rm -rf "${BUNDLE:?}"
 
       - name: Install nfpm
         run: |

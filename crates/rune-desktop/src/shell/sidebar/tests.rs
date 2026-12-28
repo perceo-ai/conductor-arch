@@ -44,6 +44,7 @@ fn lists_pages_archductors_and_workspaces_by_repository() {
         "page-settings",
         "page-achievements",
         "page-usage",
+        "page-schedules",
         "sidebar-search",
         "archductors",
         "archductor-1",

@@ -75,6 +75,12 @@ pub fn moment(at: i64, utc_offset: i64, now: i64) -> String {
     }
 }
 
+/// `3:40 PM`, for a time on the clock.
+#[must_use]
+pub fn clock(hour: u8, minute: u8) -> String {
+    time_of_day((i64::from(hour) * 60 + i64::from(minute)) * 60)
+}
+
 /// `3:40 PM`.
 fn time_of_day(local: i64) -> String {
     let minutes = local.rem_euclid(DAY) / 60;

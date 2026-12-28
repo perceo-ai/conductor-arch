@@ -176,6 +176,47 @@ archductor archductor rename "Release Captain" Captain
 archductor archductor delete Captain   # closes its chat; watched work untouched
 ```
 
+## Schedules
+
+A schedule runs a prompt at set times on this machine, in a new workspace each
+time or in one chat. The desktop app has the same on its Schedules page.
+
+```bash
+archductor schedule create "Morning look" --every weekday --at 09:00 --repo app \
+  --prompt "Look at yesterday's changes for bugs and fix the clear ones" --draft-pr
+archductor schedule create "Inbox" --every hour --at :15 --chat 42 --prompt "Anything new?"
+archductor schedule list                 # what runs next and when, and the last run
+archductor schedule history "Morning look"
+archductor schedule edit "Morning look" --every mon,thu --at 08:30
+archductor schedule run "Morning look"   # now; its times stay as they are
+archductor schedule pause "Morning look" # or --all for everything
+archductor schedule resume --all
+archductor schedule delete "Morning look"
+```
+
+- Only you can create, change, delete, run or resume a schedule. Agents, and
+  requests over `POST /rpc`, may look and pause.
+- A schedule cannot start "Ship it", and its agent is told not to merge
+  anything. With `--draft-pr` a run opens a draft pull request when something
+  changed.
+- A schedule never has two runs at once: a time that comes while the last run
+  is still at work is skipped. Over all schedules, two runs work at a time and
+  the others wait. A run that waits for a usage limit or for your answer lets
+  the others go first.
+- The computer is not kept awake. A run that was due while it slept begins when
+  it is back, up to 12 hours late, and only the latest one. Older ones are
+  noted as missed.
+- An agent that is still at work after three hours counts as stuck: it is
+  stopped, the run has failed, and its workspace stays. Time that it waited for
+  a usage limit or for you does not count.
+- After three failures in a row a schedule pauses itself and tells you. It also
+  does when its repository or chat is gone.
+- Of the workspaces its runs made, the newest and the last five with changes
+  stay. Older ones are archived. The folder is removed only when nothing in it
+  is just on this computer and no pull request is open; notes in `.context` and
+  files that git ignores do not count. A workspace whose agent worked again
+  after the run stays.
+
 ## Repositories
 
 ```bash

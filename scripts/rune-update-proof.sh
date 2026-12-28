@@ -41,7 +41,8 @@ crate="$repo/crates/rune-desktop"
 port="${PROOF_PORT:-47811}"
 work="${PROOF_WORK:-$(mktemp -d)}"
 mkdir -p "$work"
-work="$(cd "$work" && pwd)"
+work="$(cd "$work" && pwd -P)"
+: "${work:?}"
 old="0.0.1" new="0.0.2" newer="0.0.3"
 slug="archductor-desktop"
 
@@ -142,38 +143,84 @@ server=$!
 
 # What this script started, and nothing else: on a person's own machine a
 # real Archductor and its background service may be running, and they are
-# not this script's to stop. On macOS and Windows everything it starts runs
-# from the scratch folder. An AppImage runs from where it is mounted, so on
-# Linux the app and its service are found by that.
-ours() { # pkill or pgrep arguments... -> runs it over each pattern
-  local tool="$1" status=1
-  shift
-  local pattern
-  for pattern in "$work/case-" $([[ "$os" == linux ]] && echo "/tmp/.mount_.*/usr/"); do
-    if "$tool" "$@" -f "$pattern" 2>/dev/null; then status=0; fi
+# not this script's to stop. So nothing is looked up by name. The app and the
+# service write their own process number to their log when they start, and
+# each case has its own logs in the scratch folder; those numbers, and the one
+# `launch` got from the shell, are all this script ever stops. A number can be
+# given to another process later, so each is checked again just before.
+recorded() { # app or service -> the numbers written down, one per line
+  local dir logs
+  for dir in "$work"/case-*/; do
+    dir="${dir%/}"
+    logs="$(dirname "$(app_log "$dir")")"
+    if [[ "$1" == app && -f "$logs/rune-desktop.log" ]]; then
+      sed -n 's/.*\[app\] started [^ ]* (process \([0-9][0-9]*\)).*/\1/p' "$logs/rune-desktop.log"
+    elif [[ "$1" == service && -f "$logs/archcar.log" ]]; then
+      sed -n 's/.*archcar logger initialized pid=\([0-9][0-9]*\).*/\1/p' "$logs/archcar.log"
+    elif [[ "$1" == launched && -f "$dir/launched" ]]; then
+      cat "$dir/launched"
+    fi
   done
-  return "$status"
+}
+
+ours() { # process number -> whether a process of this run has it now
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || return 1
+  local what=""
+  case "$os" in
+    linux)
+      # The program runs from where the AppImage is mounted, which says
+      # nothing; the home folder it was given is this run's alone.
+      what="$({ tr '\0' '\n' <"/proc/$1/environ"; } 2>/dev/null || true)"
+      [[ $'\n'"$what" == *$'\n'"HOME=$work/case-"* ]]
+      ;;
+    macos)
+      what="$(ps -ww -o command= -p "$1" || true)"
+      [[ "$what" == "$work/case-"* ]]
+      ;;
+    windows)
+      # Without an input of its own it would read the caller's: the list of
+      # numbers `live` is going through.
+      what="$(powershell.exe -NoProfile -NonInteractive -Command \
+        "(Get-CimInstance Win32_Process -Filter 'ProcessId=$1').ExecutablePath" </dev/null | tr -d '\r' || true)"
+      what="$(tr '[:upper:]' '[:lower:]' <<<"$what")"
+      [[ "$what" == "$(cygpath -w "$work" | tr '[:upper:]' '[:lower:]')\\case-"* ]]
+      ;;
+  esac
+}
+
+live() { # app, service or launched, any of them -> the numbers still running
+  local kind number
+  for kind in "$@"; do recorded "$kind"; done | sort -un | while read -r number; do
+    if ours "$number"; then echo "$number"; fi
+  done
 }
 
 stop_everything() {
-  if [[ "$os" == windows ]]; then
-    # A build machine: nothing else here has these names.
-    taskkill //F //IM "$slug.exe" >/dev/null 2>&1 || true
-    taskkill //F //IM archcar.exe >/dev/null 2>&1 || true
-    return
-  fi
   # Ask, wait until they have gone, then insist: the next case must not
   # find the last one's background service still on its way out.
-  local signal
+  local signal number
   for signal in TERM KILL; do
-    ours pkill "-$signal" || true
+    for number in $(live launched app service); do
+      if [[ "$os" == windows ]]; then
+        taskkill //F //PID "$number" >/dev/null 2>&1 || true
+      else
+        kill "-$signal" "$number" 2>/dev/null || true
+      fi
+    done
     for _ in $(seq 10); do
-      ours pgrep >/dev/null || return 0
+      [[ -n "$(live launched app service)" ]] || return 0
       sleep 1
     done
   done
 }
-trap 'stop_everything; kill "$server" 2>/dev/null || true' EXIT
+
+stop_feed_server() {
+  # Only while it is still this shell's own job.
+  if [[ $'\n'"$(jobs -pr)"$'\n' == *$'\n'"$server"$'\n'* ]]; then
+    kill "$server" 2>/dev/null || true
+  fi
+}
+trap 'stop_everything; stop_feed_server' EXIT
 
 install_old() { # case folder -> sets $program
   local root="$1/install"
@@ -227,6 +274,12 @@ launch() { # case folder
       [[ "$os" == linux ]] && export RUNE_CPU_FIRST="${RUNE_CPU_FIRST:-only}"
     fi
     "$program" >>"$1/app.out" 2>&1 &
+    if [[ "$os" == windows ]]; then
+      # The number Windows knows it by, not this shell's.
+      cat "/proc/$!/winpid" >>"$1/launched" 2>/dev/null || true
+    else
+      echo "$!" >>"$1/launched"
+    fi
   )
 }
 
@@ -251,13 +304,9 @@ wait_for_log() { # case folder, text, seconds
 }
 
 daemon_pid() {
-  if [[ "$os" == windows ]]; then
-    tasklist //FI "IMAGENAME eq archcar.exe" //FO CSV //NH | tr -d '"\r' | cut -d, -f2 | head -n 1
-  elif [[ "$os" == linux ]]; then
-    pgrep -f "/tmp/.mount_.*/archcar" | head -n 1
-  else
-    pgrep -f "$work/case-.*/archcar" | head -n 1
-  fi
+  local numbers
+  numbers="$(live service)"
+  echo "${numbers%%$'\n'*}"
 }
 
 failures=0
@@ -267,23 +316,20 @@ report() { # case, verdict, detail
 }
 
 running() { # what is running that this script started, for a failure report
-  if [[ "$os" == windows ]]; then
-    tasklist //FO CSV //NH | grep -i "archductor\|archcar" || true
-  else
-    ours pgrep -l || true
-  fi
+  local number
+  for number in $(live launched app service); do
+    if [[ "$os" == windows ]]; then
+      tasklist //FI "PID eq $number" //FO CSV //NH || true
+    else
+      ps -ww -o pid=,command= -p "$number" || true
+    fi
+  done
 }
 
-# How many copies of the app have a window's worth of process: one, after an
-# update, not the old and the new side by side.
+# How many copies of the app are running: one, after an update, not the old
+# and the new side by side.
 app_count() {
-  if [[ "$os" == windows ]]; then
-    tasklist //FI "IMAGENAME eq $slug.exe" //FO CSV //NH | grep -ic "$slug" || true
-  elif [[ "$os" == linux ]]; then
-    { pgrep -f "/tmp/.mount_.*/usr/bin/$slug" || true; } | wc -l | tr -d ' '
-  else
-    { pgrep -f "$work/case-.*Contents/MacOS/$slug" || true; } | wc -l | tr -d ' '
-  fi
+  live app | wc -l | tr -d ' '
 }
 
 show_log() {

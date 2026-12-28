@@ -10,6 +10,7 @@ pub const HISTORY: &str = "History";
 pub const SETTINGS: &str = "Settings";
 pub const ACHIEVEMENTS: &str = "Achievements";
 pub const USAGE: &str = "Usage";
+pub const SCHEDULES: &str = "Schedules";
 
 /// The row that opens the search over workspaces, Archductors and commands.
 pub const SEARCH: &str = "Search";

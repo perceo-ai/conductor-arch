@@ -10,8 +10,9 @@
 //   - An agent running inside Archductor inherits ARCHDUCTOR_* env, including
 //     ARCHDUCTOR_ARCHCAR_LISTEN, and a scratch daemon then dies on a port
 //     clash while the real daemon keeps answering the socket. Stripped.
-//   - A scratch daemon cannot be found by `pkill -f`: its scratch paths are in
-//     the environment, not in argv. Kill by whoever holds the socket.
+//   - A daemon is only ever stopped by the process number written down when it
+//     was started, and only while that is still the same process. Nothing is
+//     looked up by name: a developer's real daemon has the same one.
 //   - XDG_CONFIG_HOME is deliberately left alone so `gh` can still read its
 //     hosts file; the daemon probes it.
 
@@ -29,6 +30,12 @@ function cleanEnv() {
     env[key] = value;
   }
   return env;
+}
+
+/** When process `pid` started and what it runs; empty when there is none. */
+function describeProcess(pid) {
+  const ps = spawnSync("ps", ["-ww", "-o", "lstart=,args=", "-p", String(pid)], { encoding: "utf8" });
+  return ps.stdout.trim();
 }
 
 export class Scratch {
@@ -55,6 +62,11 @@ export class Scratch {
     return join(this.root, "data/archductor/archductor.db");
   }
 
+  /** Which daemon was started here, for a later run to stop if it is left. */
+  get daemonFile() {
+    return join(this.root, "daemon.json");
+  }
+
   get gitCountFile() {
     return join(this.root, "git-spawns");
   }
@@ -75,8 +87,8 @@ export class Scratch {
   reset() {
     // A daemon left over from an earlier run keeps writing into this tree, and
     // a directory being written to while it is removed fails with ENOTEMPTY on
-    // macOS rather than retrying. Stop whoever holds the socket first, then
-    // remove with a few attempts.
+    // macOS rather than retrying. Stop it first, then remove with a few
+    // attempts.
     this.stop();
     for (let attempt = 0; attempt < 5; attempt += 1) {
       try {
@@ -149,6 +161,8 @@ export class Scratch {
       stdio: ["ignore", "appendFileSync" in globalThis ? "pipe" : "pipe", "pipe"],
       detached: false,
     });
+    const started = this.daemon.pid && describeProcess(this.daemon.pid);
+    if (started) writeFileSync(this.daemonFile, JSON.stringify({ pid: this.daemon.pid, started }));
     const logStream = [];
     this.daemon.stdout.on("data", (d) => logStream.push(d));
     this.daemon.stderr.on("data", (d) => logStream.push(d));
@@ -171,18 +185,15 @@ export class Scratch {
     throw new Error(`daemon did not come up:\n${this.daemonLog()}`);
   }
 
-  /** Kill whoever holds the scratch socket — argv cannot identify it. */
+  /** Stop the daemon started here, by this run or by one that was cut off. */
   stop() {
-    const holders = spawnSync("lsof", ["-t", this.socket], { encoding: "utf8" })
-      .stdout.split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
-    for (const pid of holders) {
-      try {
-        process.kill(Number(pid), "SIGTERM");
-      } catch {
-        // already gone
+    if (existsSync(this.daemonFile)) {
+      const { pid, started } = JSON.parse(readFileSync(this.daemonFile, "utf8"));
+      // Another process may have the number by now.
+      if (Number.isInteger(pid) && pid > 1 && started && describeProcess(pid) === started) {
+        process.kill(pid, "SIGTERM");
       }
+      rmSync(this.daemonFile, { force: true });
     }
     this.daemon = null;
   }
@@ -245,19 +256,14 @@ export class Scratch {
 
   /** Daemon CPU seconds consumed so far, for before/after deltas. */
   cpuSeconds() {
-    const holders = spawnSync("lsof", ["-t", this.socket], { encoding: "utf8" })
-      .stdout.split("\n")
-      .map((l) => l.trim())
-      .filter(Boolean);
-    let total = 0;
-    for (const pid of holders) {
-      const out = spawnSync("ps", ["-o", "cputime=", "-p", pid], { encoding: "utf8" }).stdout.trim();
-      if (!out) continue;
-      // ps prints [[dd-]hh:]mm:ss
-      const parts = out.split(/[-:]/).map(Number).reverse();
-      total += (parts[0] ?? 0) + (parts[1] ?? 0) * 60 + (parts[2] ?? 0) * 3600 + (parts[3] ?? 0) * 86400;
-    }
-    return total;
+    if (!this.daemon?.pid) return 0;
+    const out = spawnSync("ps", ["-o", "cputime=", "-p", String(this.daemon.pid)], {
+      encoding: "utf8",
+    }).stdout.trim();
+    if (!out) return 0;
+    // ps prints [[dd-]hh:]mm:ss
+    const parts = out.split(/[-:]/).map(Number).reverse();
+    return (parts[0] ?? 0) + (parts[1] ?? 0) * 60 + (parts[2] ?? 0) * 3600 + (parts[3] ?? 0) * 86400;
   }
 }
 

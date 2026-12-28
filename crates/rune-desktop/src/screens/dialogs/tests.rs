@@ -29,7 +29,7 @@ fn agent(key: &str, name: &str, managed: bool, tier: &str) -> AgentProviderSumma
 }
 
 /// A daemon with the fixtures, three agents, two branches and one link.
-fn daemon() -> FakeDaemon {
+pub fn daemon() -> FakeDaemon {
     let daemon = FakeDaemon::with_inventory(fixtures::inventory());
     daemon.respond(|request| match request {
         ArchcarRequest::ListAgentProviders => Some(ArchcarResponse::AgentProviders {

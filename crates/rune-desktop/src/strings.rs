@@ -46,6 +46,7 @@ pub mod prefs;
 pub mod processes;
 pub mod prompts;
 pub mod pull_request;
+pub mod schedules;
 pub mod search;
 pub mod settings;
 pub mod shell;

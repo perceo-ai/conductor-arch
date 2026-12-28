@@ -13787,8 +13787,12 @@ while True:
             .unwrap();
         let snapshot = session.snapshot.lock().unwrap().clone();
         let pid = session.pid;
+        // Before the session ends: once the agent has gone, its number may
+        // belong to another process.
+        if child_alive {
+            let _ = ProcessCommand::new("kill").arg(pid.to_string()).status();
+        }
         stop_fake_acp_session(session);
-        let _ = ProcessCommand::new("kill").arg(pid.to_string()).status();
 
         assert!(
             loop_ended_on_its_own,

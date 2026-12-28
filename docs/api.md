@@ -351,6 +351,12 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
 - Background tasks: `start_background_task` (one or more managed agents via
   `extra_agents`; an optional `model` for the primary agent), list/get/cancel/tick; progress is broadcast as
   `background_task_updated` events.
+- Schedules: `list_schedules` (what runs next and when, and each last run),
+  `get_schedule_runs`, `create_schedule`, `edit_schedule`, `delete_schedule`,
+  `run_schedule_now`, and `set_schedule_paused` (without `schedule_id` it is
+  about everything). Times are in the daemon's own time zone. An agent, and any
+  bare `POST /rpc` request, may only list and pause. `schedules_changed` says
+  to read them again; `schedule_paused_itself` says that one needs the person.
 - Service management: install/uninstall/status, `service_doctor` (the tools the
   daemon can reach through its own PATH), remote access status, token rotation.
 

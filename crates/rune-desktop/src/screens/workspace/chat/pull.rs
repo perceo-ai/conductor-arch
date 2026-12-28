@@ -4,15 +4,12 @@
 //! reading the chat again. Five requests per read is what the protocol
 //! offers today; CLEANUP.md §3 asks the daemon for one.
 
-use std::collections::BTreeMap;
-use std::sync::{Mutex, PoisonError};
-
 use archductor_core::archcar::protocol::{
     ArchcarChatLiveSession, ArchcarProjectionItem, ArchcarRequest, ArchcarResponse,
     QueuedArchcarInput,
 };
 use archductor_core::provider_interactions::ProviderInteractionRecord;
-use archductor_core::turn_stop::{CONTINUE_INPUT, ChatStop, TurnStopCause, local_utc_offset};
+use archductor_core::turn_stop::{CONTINUE_INPUT, ChatStop, TurnStopCause};
 
 use crate::daemon::{DaemonError, Transport};
 use crate::domain::chat::rail::{self, Mark};
@@ -21,6 +18,7 @@ use crate::domain::chat::{
     Approval, AskKind, Plan, RowKind, RowStatus, SessionFacts, Timeline,
 };
 use crate::expect_response;
+use crate::ui::utc_offset;
 
 /// The wire value of the role of a message the reader sent.
 const USER_ROLE: &str = "user";
@@ -77,7 +75,7 @@ impl Limit {
                 && stop.cause == TurnStopCause::UsageLimit
                 && stop.cleared_at.is_none()
         })?;
-        let utc_offset = stop.resets_at.and_then(local_utc_offset);
+        let utc_offset = stop.resets_at.and_then(utc_offset);
         Some(Self { stop, utc_offset })
     }
 }
@@ -152,21 +150,6 @@ fn last_said(items: &[ArchcarProjectionItem]) -> Option<LastSaid> {
 #[must_use]
 pub fn is_plan(interaction: &ProviderInteractionRecord) -> bool {
     AskKind::of(interaction) == AskKind::Plan
-}
-
-/// How far this computer's time is ahead of UTC at `at`, both in seconds.
-/// Looked up once for each quarter of an hour, which is as fine as clocks
-/// change, so that reading a long chat again and again costs nothing here.
-fn utc_offset(at: i64) -> Option<i64> {
-    static KNOWN: Mutex<BTreeMap<i64, i64>> = Mutex::new(BTreeMap::new());
-    let quarter = at.div_euclid(15 * 60);
-    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(offset) = known.get(&quarter) {
-        return Some(*offset);
-    }
-    let offset = local_utc_offset(at)?;
-    known.insert(quarter, offset);
-    Some(offset)
 }
 
 /// Read chat `thread_id`, asking for its newest `limit` top-level rows.

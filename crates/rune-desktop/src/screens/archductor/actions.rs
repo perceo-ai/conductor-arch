@@ -117,7 +117,7 @@ const fn glyph(kind: Kind) -> &'static Icon {
         Kind::ArchivedWorkspace | Kind::ClosedChat | Kind::RestoredWorkspace => &icons::HISTORY,
         Kind::DeletedWorkspace => &icons::CIRCLE_X,
         Kind::StartedAgent => &icons::PLAY,
-        Kind::StoppedAgent | Kind::InterruptedAgent => &icons::SQUARE,
+        Kind::StoppedAgent | Kind::InterruptedAgent | Kind::StoppedShipping => &icons::SQUARE,
         Kind::Other => &icons::CIRCLE_DOT,
     }
 }

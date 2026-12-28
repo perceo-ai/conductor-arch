@@ -4,7 +4,7 @@
 set -euo pipefail
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "${work:?}"' EXIT
 mkdir "$work/bin"
 # Each line of $work/plan is how one attempt ends: ok, nomac, broken, stopped,
 # refused (GitHub does not say why).

@@ -704,6 +704,57 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_ship_runs_working
           ON ship_runs(workspace_id) WHERE state = 'working';
 
+        -- Prompts that run at set times (see schedules.rs). A target that is
+        -- gone leaves a schedule that pauses itself and says why.
+        CREATE TABLE IF NOT EXISTS schedules (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL,
+          prompt TEXT NOT NULL,
+          when_json TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          repository_id INTEGER REFERENCES repositories(id) ON DELETE SET NULL,
+          provider TEXT,
+          model TEXT,
+          draft_pr INTEGER NOT NULL DEFAULT 0,
+          thread_id INTEGER REFERENCES chat_threads(id) ON DELETE SET NULL,
+          paused INTEGER NOT NULL DEFAULT 0,
+          paused_because TEXT,
+          next_at INTEGER,
+          -- In a row, since the last run that worked.
+          failures INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS schedule_runs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          schedule_id INTEGER NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+          due_at INTEGER NOT NULL,
+          by_hand INTEGER NOT NULL DEFAULT 0,
+          state TEXT NOT NULL,
+          held INTEGER NOT NULL DEFAULT 0,
+          -- The agent has its message. A run that ends before this is lost.
+          sent INTEGER NOT NULL DEFAULT 0,
+          note TEXT NOT NULL,
+          started_at INTEGER,
+          ended_at INTEGER,
+          idle_since INTEGER,
+          worked INTEGER NOT NULL DEFAULT 0,
+          looked_at INTEGER,
+          workspace_id INTEGER REFERENCES workspaces(id) ON DELETE SET NULL,
+          thread_id INTEGER REFERENCES chat_threads(id) ON DELETE SET NULL,
+          result TEXT
+        );
+
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_schedule_runs_due
+          ON schedule_runs(schedule_id, due_at) WHERE by_hand = 0;
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_schedule_runs_open
+          ON schedule_runs(schedule_id) WHERE state IN ('waiting', 'working');
+
+        -- One row while everything is paused.
+        CREATE TABLE IF NOT EXISTS schedule_pause (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          since INTEGER NOT NULL
+        );
+
         -- What each turn used (see usage_records.rs): numbers and names only.
         -- The names are copies, because the rows outlive chat and workspace.
         CREATE TABLE IF NOT EXISTS usage_records (
@@ -764,6 +815,20 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
     // Discovery is a toy; it does not get to fail opening the database. A miss
     // here is retried on the next open.
     remove_chat_events_exact_unique_constraint(conn)?;
+    // How long a scheduled run has been at work, in seconds, when that was last
+    // added to, and when its chat had taken its message.
+    ensure_column(
+        conn,
+        "schedule_runs",
+        "worked",
+        "ALTER TABLE schedule_runs ADD COLUMN worked INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(
+        conn,
+        "schedule_runs",
+        "looked_at",
+        "ALTER TABLE schedule_runs ADD COLUMN looked_at INTEGER",
+    )?;
     // When the messages waiting behind a usage limit were let go, and when the
     // person stopped the chat, which means they are not let go by themselves.
     ensure_column(

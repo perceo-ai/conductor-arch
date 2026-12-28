@@ -14,8 +14,9 @@ set -euo pipefail
 
 build_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../build" && pwd)"
 master="$build_dir/icon-macos.png"
-iconset="$(mktemp -d)/icon.iconset"
-trap 'rm -rf "$(dirname "$iconset")"' EXIT
+scratch="$(mktemp -d)"
+iconset="$scratch/icon.iconset"
+trap 'rm -rf "${scratch:?}"' EXIT
 
 mkdir -p "$iconset"
 
