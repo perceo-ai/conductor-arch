@@ -1,6 +1,7 @@
 # Showing untrusted pages: chat pages and the browser tab
 
-Status: draft, second version, after the first independent security review. Nothing described here is built.
+Status: draft, third version, after two independent security reviews. Nothing described here is built.
+The reviewer allows the trial on GitHub's runner. It is on hold until the owner agrees that its code and results are public.
 Approval order: review of this document, then a throwaway trial, then approval to build.
 
 ## Purpose
@@ -173,6 +174,24 @@ No `sudo` and no firewall change on the owner's Mac. The run on this Mac cannot 
 
 The DNS case runs only on the runner: a resolver file sends the made-up `.test` domain to the harness's own DNS server, and the packet recording covers every other name. `.local` names are announced on the local network, so they are tested only on the runner.
 
+**Limits for the second run, on this Mac.** It runs the live service and is somebody's computer:
+
+1. No run without the box, and no run with a layer off. An unboxed page can open other apps, show dialogs and overwrite the clipboard. Runs 1 and 2 below happen only on the runner.
+2. No memory bomb, endless loop or graphics crash.
+3. No outside names. A case such as `http://localhost:PORT@other` uses one of the listed local addresses in place of `other`.
+4. The clipboard is saved before the clipboard cases and put back after them, also when the run fails. If it cannot be saved in full, those cases are "not tested" here.
+
+The same limits hold when the app runs the hostile page by itself after a macOS update.
+
+**For the runner's results to count:**
+
+- Recorded traffic is tied to the process that sent it, and includes loopback.
+- An idle recording of the same length, with the trial app open and no page, is made first. Only what the idle recording explains may be set aside.
+- The test names are unique to each run. Any lookup of one counts as a contact, whichever process sent it, because the system resolver makes lookups for others.
+- A case that is "not tested" in both places is not a pass. The runner may have no IPv6, for example; that case then stays open.
+- The workflow has a read-only token, no secrets, and never uses `pull_request_target`. It is started by hand, and as few times as possible.
+- Results name the macOS version. A pass on the runner does not prove another version, such as the newer one on this Mac.
+
 ### Protecting the live service
 
 - The harness binds its own ports first, on numbers the system picks, and the hostile page may name only those exact ports.
@@ -202,7 +221,7 @@ Each also through a redirect (301, 302, 307, 308) from an allowed address to a r
 2. **Each layer alone,** with the others off, to fill the table below. Known from WebKit's source: `preconnect` passes the content policy, and `dns-prefetch` passes both the policy and the rule list.
 3. **Each full profile,** at least 20 times, with scripts on and off.
 
-Recording continues for 60 seconds after the page is hidden, closed, crashed and reloaded. macOS and WebKit versions are stored with the results.
+On this Mac only run 3 takes place, within the limits above. Recording continues for 60 seconds after the page is hidden, closed, crashed and reloaded. macOS and WebKit versions are stored with the results.
 
 | Case | Policy | Rule list | Delegate | Proxy | Lockdown | Scripts off |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -210,7 +229,7 @@ Recording continues for 60 seconds after the page is hidden, closed, crashed and
 
 ### Pass marks
 
-**Network.** Page: no recorded traffic at all from the app or its WebKit helpers, and zero on every counter. An attempt that reaches the app's own proxy port is a caught attempt but still a fail of the layers in front of it, and is reported. Browser: traffic only to the exact address opened. **Any unexplained contact is a fail, not something to run again.**
+**Network.** Page: no recorded traffic from the app or its WebKit helpers beyond the idle recording, no lookup of a test name by anyone, and zero on every counter. An attempt that reaches the app's own proxy port is a caught attempt but still a fail of the layers in front of it, and is reported. Browser: traffic only to the exact address opened. **Any unexplained contact is a fail, not something to run again.**
 
 | Area | Pass means |
 | --- | --- |
