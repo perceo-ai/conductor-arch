@@ -144,6 +144,33 @@ fn pressing_the_ring_opens_its_card_at_once() {
 }
 
 #[test]
+fn opening_the_card_reads_the_plan_limits_again_when_they_are_old() {
+    let desk = Desk::default();
+    desk.set_context_used(84_000, Some(200_000));
+    desk.set_plan_used(20);
+    let mut harness = desk.open();
+    let ring = control(keys::CONTEXT);
+    let reads = |harness: &Harness| {
+        let requests = harness.daemon.requests();
+        requests.iter().filter(|request| matches!(request, ArchcarRequest::GetProviderUsage { .. })).count()
+    };
+    let before = reads(&harness);
+    desk.set_plan_used(65);
+    harness.click(&ring);
+    assert!(harness.has_text("Session: 20% used"), "{:?}", harness.texts());
+    assert_eq!(reads(&harness), before, "they were just read");
+
+    harness.press(Key::Escape, Mods::NONE);
+    harness.change(|app| app.screens.host_setup.usage.now -= 10 * 60);
+    harness.advance(1.0);
+    assert_eq!(reads(&harness), before, "nothing shows them");
+    harness.click(&ring);
+    harness.advance(1.0);
+    assert!(harness.has_text("Session: 65% used"), "{:?}", harness.texts());
+    assert_eq!(reads(&harness), before + 1, "once, not on every frame");
+}
+
+#[test]
 fn a_chat_whose_agent_has_said_nothing_shows_no_ring() {
     let harness = Desk::default().open();
     assert!(!harness.has(&control(keys::CONTEXT)));

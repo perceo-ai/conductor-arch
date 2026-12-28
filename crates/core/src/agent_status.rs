@@ -21,6 +21,7 @@ use crate::chat_transcript::{
 };
 use crate::provider_events::{ProviderEventRecord, ProviderEventStore};
 use crate::provider_interactions::ProviderInteractionStore;
+use crate::redaction::redact_sensitive_text;
 use crate::session_state::AgentSessionState;
 use crate::turn_stop::TurnStopCause;
 use crate::workspace::{
@@ -604,6 +605,7 @@ impl TranscriptFacts {
 const FAILURE_CHARS: usize = 240;
 
 /// The last error of the newest turn, on one line, if that turn failed.
+/// Secrets are taken out: it is sent into the chat of the worker's manager.
 fn failure(turns: &[TranscriptTurn]) -> Option<String> {
     let turn = turns.last()?;
     if turn.outcome != TurnOutcome::Failed {
@@ -617,6 +619,9 @@ fn failure(turns: &[TranscriptTurn]) -> Option<String> {
     let line = error.text.split_whitespace().collect::<Vec<_>>().join(" ");
     // How a turn's own result is titled says nothing about what went wrong.
     let line = line.strip_prefix("Turn result: ").unwrap_or(&line);
+    // Before the cut, which could leave half a token that no longer looks
+    // like one.
+    let line = redact_sensitive_text(line);
     let mut short: String = line.chars().take(FAILURE_CHARS).collect();
     if short.len() < line.len() {
         short.push('\u{2026}');
@@ -1238,6 +1243,41 @@ mod tests {
             Some("The agent is signed out; sign in again")
         );
         assert_eq!(session.context_percent, Some(87));
+    }
+
+    #[test]
+    fn a_failed_workers_secrets_do_not_reach_its_managers_chat() {
+        use crate::archductors::{
+            digest_message, targets_snapshot, transitions, ArchductorTarget, TargetSnapshot,
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let (store, db_path, process, last_ms) = board_with_a_stale_pid(temp.path());
+        let thread_id = process.chat_thread_id.unwrap();
+        // The last one straddles the cut at FAILURE_CHARS.
+        let start = "git push https://ada:madeup-pass-1@example.com failed\n\
+             API_KEY=madeup-key-2 --token madeup-flag-3 ghp_madeupmadeup4444";
+        let filler = "x".repeat(FAILURE_CHARS - start.len() - 10);
+        let error = format!("{start} {filler} sk-ant-madeupmadeup5555");
+        let failed = serde_json::json!({
+            "type": "result", "subtype": "success", "is_error": true,
+            "session_id": "s1", "uuid": "r-failed", "result": error,
+        });
+        let ended = format!("{FINISHED_TURN}{MID_TOOL_CALL_TURN}{failed}\n");
+        store_claude_records(&db_path, Some(thread_id), &ended, 1_790_757_000_000);
+
+        let report = collect_status(&store, &db_path, None, last_ms, &mut |_| None).unwrap();
+        let target = ArchductorTarget::Workspace {
+            workspace: report.workspaces[0].workspace.clone(),
+        };
+        let now = targets_snapshot(&report, &[target]);
+        let message = digest_message(&transitions(&TargetSnapshot::new(), &now));
+        assert!(
+            message.contains("failed: git push https://[redacted]@example.com failed"),
+            "{message}"
+        );
+        assert!(!message.contains("madeup"), "{message}");
+        assert!(!message.contains("sk-ant"), "{message}");
     }
 
     #[test]

@@ -51,8 +51,9 @@ impl Period {
     }
 }
 
-/// One answer per grouping, all from the same read, so that they agree
-/// with each other and with the total.
+/// One answer per grouping, shown together once all have arrived. The service
+/// adds each up on its own, so a turn that ends in between is in the later
+/// ones only, until the next read.
 #[derive(Default)]
 pub struct State {
     pub period: Period,

@@ -20,13 +20,22 @@ use crate::ui::{PeekCard, Ui, label};
 /// From here the ring warns: an agent soon shortens the conversation.
 const NEARLY_FULL: u8 = 80;
 
+fn card_key(thread_id: i64) -> String {
+    format!("peek-{}", keys::control(thread_id, keys::CONTEXT))
+}
+
+/// Whether the card of chat `thread_id` is showing.
+pub fn is_open(app: &AppState, thread_id: i64) -> bool {
+    app.overlays.peek.is_open(&card_key(thread_id))
+}
+
 /// Nothing until the agent has said how much it holds.
 pub fn view(app: &AppState, ui: &mut Ui, target: &Target) -> Option<El> {
     let chat = app.screens.workspace.composer.chat(target.thread_id)?;
     let usage = chat.usage.value()?;
     let context = usage.context.as_ref()?;
     let key = keys::control(target.thread_id, keys::CONTEXT);
-    let card_key = format!("peek-{key}");
+    let card_key = card_key(target.thread_id);
     let trigger = {
         let card_key = card_key.clone();
         trigger(ui, context)

@@ -6,7 +6,7 @@ use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
 use archductor_core::session_kind::SessionKind;
 use rune::Tx;
 
-use super::controls;
+use super::{context, controls};
 use super::mention::{self, Kind};
 use super::model;
 use super::saved;
@@ -17,7 +17,7 @@ use super::usage_limit;
 use crate::commands::CommandId;
 use crate::daemon::DaemonError;
 use crate::domain::chat::Effort;
-use crate::screens::host_setup;
+use crate::screens::host_setup::{self, usage as limits};
 use crate::screens::workspace::chat::{self, Phase};
 use super::keys;
 use crate::screens::workspace::chats;
@@ -257,9 +257,13 @@ fn restart(app: &mut AppState, thread_id: i64) {
 }
 
 /// Which composers are on screen, once a frame: a chat that just came on
-/// screen reads what its composer shows.
+/// screen reads what its composer shows, and an open context card the plan's
+/// limits when they are old.
 pub fn showing(app: &mut AppState) {
     let on_screen = chats::drawn(app);
+    if on_screen.iter().any(|thread_id| context::is_open(app, *thread_id)) {
+        limits::load_if_stale(app);
+    }
     if app.screens.workspace.composer.on_screen == on_screen {
         return;
     }

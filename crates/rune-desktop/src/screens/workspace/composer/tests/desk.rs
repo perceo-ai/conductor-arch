@@ -10,6 +10,7 @@ use archductor_core::archcar::protocol::{
 };
 use archductor_core::chat_usage::{ChatUsage, ContextUsage, UsageTokens};
 use archductor_core::provider_interactions::{ProviderInteractionRecord, ProviderInteractionStatus};
+use archductor_core::provider_usage::{ProviderUsageReport, UsageMeter};
 use archductor_core::session_kind::SessionKind;
 use archductor_core::session_state::AgentSessionState;
 use archductor_core::skills::Skill;
@@ -35,6 +36,7 @@ struct Inner {
     context_used: Option<(i64, Option<i64>)>,
     refuse: bool,
     limit: Option<ChatStop>,
+    plan_used: Option<i64>,
 }
 
 /// Cheap to clone; clones share one desk.
@@ -88,6 +90,26 @@ fn skill(name: &str, description: &str) -> Skill {
         description: description.to_owned(),
         providers: vec!["claude".to_owned()],
         plugin: false,
+    }
+}
+
+fn plan(percent_used: i64) -> ProviderUsageReport {
+    ProviderUsageReport {
+        provider_key: "claude".to_owned(),
+        display_name: "Claude".to_owned(),
+        status: "ok".to_owned(),
+        plan: None,
+        account: None,
+        message: None,
+        meters: vec![UsageMeter {
+            label: "Session".to_owned(),
+            percent_used,
+            detail: None,
+            resets_at: None,
+            severity: "normal".to_owned(),
+        }],
+        manage_url: None,
+        checked_at: 0,
     }
 }
 
@@ -183,6 +205,11 @@ impl Desk {
         self.lock().context_used = Some((used, window));
     }
 
+    /// How much of the Claude plan's session limit is used, in percent.
+    pub fn set_plan_used(&self, percent: i64) {
+        self.lock().plan_used = Some(percent);
+    }
+
     /// The fixture inventory, with this desk's chat in its first workspace.
     pub fn daemon(&self) -> FakeDaemon {
         self.daemon_with(&FakeChat::new(fixtures::FIRST_WORKSPACE, THREAD))
@@ -260,6 +287,10 @@ impl Desk {
             return Some(Self::refused());
         }
         match request {
+            ArchcarRequest::GetProviderUsage { .. } => {
+                let percent = inner.plan_used?;
+                Some(ArchcarResponse::ProviderUsage { providers: vec![plan(percent)], collected_at: 0 })
+            }
             ArchcarRequest::ListChatThreads { workspace } if workspace == fixtures::FIRST_WORKSPACE => {
                 Some(ArchcarResponse::ChatThreads {
                     workspace: workspace.clone(),
