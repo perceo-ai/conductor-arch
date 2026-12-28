@@ -5859,29 +5859,29 @@ fn apply_agent_metadata_for_thread(state: &Arc<Mutex<ServerState>>, thread_id: i
     let Ok(cursor) = store.chat_metadata_cursor(thread_id) else {
         return;
     };
-    let Ok(records) = ProviderEventStore::new(&db_path).list_for_chat_thread(thread_id) else {
-        return;
+    let scan = match crate::metadata_scan::scan_new_messages(
+        &ProviderEventStore::new(&db_path),
+        thread_id,
+        cursor,
+    ) {
+        Ok(scan) => scan,
+        Err(err) => {
+            warn!(thread_id, error = %err, "failed to look for agent metadata");
+            return;
+        }
     };
-    let projection = provider_projection_from_records(&records);
-    let fresh = projection
-        .items
-        .iter()
-        .filter(|item| item.render_class.role_label() == "assistant")
-        .filter(|item| item.timeline_seq.unwrap_or_default() > cursor)
-        .collect::<Vec<_>>();
-    if fresh.is_empty() {
+    if scan.cursor == cursor {
         return;
     }
-    let before = thread_naming_snapshot(&db_path, thread_id);
-    let mut highest = cursor;
-    for item in fresh {
-        let text = provider_projection_item_text(item);
-        if let Err(err) = store.apply_agent_chat_metadata_directive(thread_id, &text) {
+    let before = (!scan.tagged.is_empty())
+        .then(|| thread_naming_snapshot(&db_path, thread_id))
+        .flatten();
+    for text in &scan.tagged {
+        if let Err(err) = store.apply_agent_chat_metadata_directive(thread_id, text) {
             warn!(thread_id, error = %err, "failed to apply agent metadata at turn boundary");
         }
-        highest = highest.max(item.timeline_seq.unwrap_or_default());
     }
-    if let Err(err) = store.set_chat_metadata_cursor(thread_id, highest) {
+    if let Err(err) = store.set_chat_metadata_cursor(thread_id, scan.cursor) {
         warn!(thread_id, error = %err, "failed to advance agent metadata cursor");
     }
     broadcast_naming_changes(state, &db_path, thread_id, before);
@@ -14255,6 +14255,219 @@ exit 1
             crate::session_state::AgentSessionState::Running,
             "delivery immediately starts the queued turn",
         );
+    }
+
+    /// A chat in `berlin` whose request is stored, so that a metadata block
+    /// from its agent is applied.
+    fn chat_waiting_for_names(temp: &Path) -> (Arc<Mutex<ServerState>>, WorkspaceStore, i64) {
+        let state = empty_state(temp);
+        let db_path = state.lock().unwrap().db_path.clone();
+        let store = seeded_workspace_store(&db_path, &temp.join("logs"), temp);
+        let thread = store
+            .create_chat_thread("berlin", "codex", "New Chat", None)
+            .unwrap();
+        store
+            .append_chat_message(thread.id, "user", "Fix the webhook", "user_send")
+            .unwrap();
+        (state, store, thread.id)
+    }
+
+    fn store_event(
+        state: &Arc<Mutex<ServerState>>,
+        thread_id: i64,
+        kind: ProviderEventKind,
+        item: &str,
+        phase: ProviderEventPhase,
+        body: &str,
+    ) -> i64 {
+        let db_path = state.lock().unwrap().db_path.clone();
+        ProviderEventStore::new(&db_path)
+            .upsert_event(&provider_event(
+                thread_id, item, kind, phase, "test", "", body,
+            ))
+            .unwrap()
+            .timeline_seq
+            .unwrap()
+    }
+
+    fn agent_writes(
+        state: &Arc<Mutex<ServerState>>,
+        thread_id: i64,
+        item: &str,
+        phase: ProviderEventPhase,
+        body: &str,
+    ) -> i64 {
+        let kind = ProviderEventKind::AssistantOutput;
+        store_event(state, thread_id, kind, item, phase, body)
+    }
+
+    fn turn_ends(state: &Arc<Mutex<ServerState>>, thread_id: i64, turn: &str) {
+        let kind = ProviderEventKind::Turn;
+        let phase = ProviderEventPhase::Completed;
+        store_event(state, thread_id, kind, turn, phase, "");
+    }
+
+    fn turn_completed(thread_id: i64) -> ArchcarEvent {
+        ArchcarEvent::TurnCompleted {
+            session_id: 9,
+            thread_id,
+            status: Some("completed".to_owned()),
+            duration_ms: None,
+        }
+    }
+
+    fn title_of(store: &WorkspaceStore, thread_id: i64) -> String {
+        store.get_chat_thread_record(thread_id).unwrap().title
+    }
+
+    const TITLE_BLOCK: &str =
+        "<archductor_metadata>{\"chat_title\":\"Webhook Retries\"}</archductor_metadata>\nOn it.";
+
+    /// Every update used to read, project and redact the whole chat.
+    #[test]
+    fn an_update_costs_the_same_in_a_long_chat_as_in_a_short_one() {
+        let events_read = |older_messages: usize| {
+            let temp = tempfile::tempdir().unwrap();
+            let (state, _store, thread_id) = chat_waiting_for_names(temp.path());
+            for index in 0..older_messages {
+                let item = format!("old-{index}");
+                agent_writes(&state, thread_id, &item, ProviderEventPhase::Delta, "said");
+                agent_writes(&state, thread_id, &item, ProviderEventPhase::Completed, "");
+            }
+            turn_ends(&state, thread_id, "old-turn");
+            handle_session_event(&state, turn_completed(thread_id));
+
+            agent_writes(&state, thread_id, "new", ProviderEventPhase::Delta, "more");
+            agent_writes(&state, thread_id, "new", ProviderEventPhase::Completed, "");
+            crate::provider_events::events_read_during(|| {
+                handle_session_event(&state, turn_completed(thread_id));
+            })
+        };
+
+        let short = events_read(5);
+        assert!(short > 0, "the update has to look at the new message");
+        assert_eq!(short, events_read(200));
+    }
+
+    /// The block arrives over several updates. An update in the middle used to
+    /// count the message as looked at, and the names were lost.
+    #[test]
+    fn a_metadata_block_that_arrives_in_pieces_is_applied_once_it_is_whole() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, store, thread_id) = chat_waiting_for_names(temp.path());
+        for (start, end) in [(0, 9), (9, 30), (30, 45), (45, TITLE_BLOCK.len())] {
+            let piece = &TITLE_BLOCK[start..end];
+            agent_writes(&state, thread_id, "a", ProviderEventPhase::Delta, piece);
+            apply_agent_metadata_for_thread(&state, thread_id);
+        }
+        agent_writes(&state, thread_id, "a", ProviderEventPhase::Completed, "");
+        apply_agent_metadata_for_thread(&state, thread_id);
+        assert_eq!(title_of(&store, thread_id), "Webhook Retries");
+
+        // Once: a name the user gives the chat afterwards stays.
+        store
+            .update_chat_thread_title(thread_id, "My title")
+            .unwrap();
+        turn_ends(&state, thread_id, "turn");
+        apply_agent_metadata_for_thread(&state, thread_id);
+        agent_writes(&state, thread_id, "b", ProviderEventPhase::Completed, "ok");
+        apply_agent_metadata_for_thread(&state, thread_id);
+        assert_eq!(title_of(&store, thread_id), "My title");
+    }
+
+    /// The saved position can be inside a message: the version before this one
+    /// moved it to a message's first record.
+    #[test]
+    fn a_metadata_block_across_the_saved_position_is_applied() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, store, thread_id) = chat_waiting_for_names(temp.path());
+        let (first, rest) = TITLE_BLOCK.split_at(30);
+        let position = agent_writes(&state, thread_id, "a", ProviderEventPhase::Delta, first);
+        store.set_chat_metadata_cursor(thread_id, position).unwrap();
+        agent_writes(&state, thread_id, "a", ProviderEventPhase::Delta, rest);
+        agent_writes(&state, thread_id, "a", ProviderEventPhase::Completed, "");
+
+        apply_agent_metadata_for_thread(&state, thread_id);
+        assert_eq!(title_of(&store, thread_id), "Webhook Retries");
+    }
+
+    /// A queued message starts the next turn before the maintenance for the
+    /// finished one runs, so the next answer can be half written by then.
+    #[test]
+    fn the_end_of_a_turn_does_not_skip_the_next_turns_message() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, store, thread_id) = chat_waiting_for_names(temp.path());
+        let (first, rest) = TITLE_BLOCK.split_at(30);
+        agent_writes(&state, thread_id, "a", ProviderEventPhase::Completed, "ok");
+        turn_ends(&state, thread_id, "turn");
+        agent_writes(&state, thread_id, "b", ProviderEventPhase::Delta, first);
+        handle_session_event(&state, turn_completed(thread_id));
+
+        agent_writes(&state, thread_id, "b", ProviderEventPhase::Delta, rest);
+        agent_writes(&state, thread_id, "b", ProviderEventPhase::Completed, "");
+        turn_ends(&state, thread_id, "next-turn");
+        handle_session_event(&state, turn_completed(thread_id));
+        assert_eq!(title_of(&store, thread_id), "Webhook Retries");
+    }
+
+    /// Stopping an agent leaves its message without a finished record.
+    #[test]
+    fn a_message_its_turn_cut_off_is_still_looked_at() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, store, thread_id) = chat_waiting_for_names(temp.path());
+        agent_writes(
+            &state,
+            thread_id,
+            "a",
+            ProviderEventPhase::Delta,
+            TITLE_BLOCK,
+        );
+        turn_ends(&state, thread_id, "turn");
+        apply_agent_metadata_for_thread(&state, thread_id);
+        assert_eq!(title_of(&store, thread_id), "Webhook Retries");
+    }
+
+    /// The position also says whether the agent has answered at all, and names
+    /// are only asked for again once it has.
+    #[test]
+    fn only_the_agents_own_messages_move_the_saved_position() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, store, thread_id) = chat_waiting_for_names(temp.path());
+        for (kind, item) in [
+            (ProviderEventKind::UserInput, "asked"),
+            (ProviderEventKind::Tool, "tool"),
+            (ProviderEventKind::Turn, "turn"),
+        ] {
+            let phase = ProviderEventPhase::Completed;
+            store_event(&state, thread_id, kind, item, phase, "");
+        }
+        apply_agent_metadata_for_thread(&state, thread_id);
+        assert_eq!(store.chat_metadata_cursor(thread_id).unwrap(), 0);
+
+        let answer = agent_writes(&state, thread_id, "a", ProviderEventPhase::Completed, "ok");
+        apply_agent_metadata_for_thread(&state, thread_id);
+        assert_eq!(store.chat_metadata_cursor(thread_id).unwrap(), answer);
+    }
+
+    /// Mid-turn updates wait for the pause; the end of the turn never does.
+    #[test]
+    fn the_end_of_a_turn_applies_names_at_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, store, thread_id) = chat_waiting_for_names(temp.path());
+        let updated = ArchcarEvent::SessionMessagesUpdated { thread_id };
+        handle_session_event(&state, updated.clone());
+
+        agent_writes(
+            &state,
+            thread_id,
+            "a",
+            ProviderEventPhase::Completed,
+            TITLE_BLOCK,
+        );
+        handle_session_event(&state, updated);
+        assert_eq!(title_of(&store, thread_id), "New Chat");
+        handle_session_event(&state, turn_completed(thread_id));
+        assert_eq!(title_of(&store, thread_id), "Webhook Retries");
     }
 
     /// A codex session busy for one input, with a follow-up waiting in its
