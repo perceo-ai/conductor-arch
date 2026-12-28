@@ -133,6 +133,18 @@ fn assert_matches(fixture: &Fixture, thread_id: i64, context: &str) {
     }
 }
 
+/// What Claude reports while it waits to ask the API again.
+fn retry(item: &str) -> Event {
+    let mut e = event(
+        item,
+        ProviderEventKind::LimitFailure,
+        ProviderEventPhase::Progress,
+        "overloaded",
+    );
+    e.subtype = Some("api_retry");
+    e
+}
+
 /// A small deterministic generator.
 struct Rng(u64);
 
@@ -171,7 +183,7 @@ fn random_event(
         _ => P::Failed,
     };
     let reuse = rng.below(3) == 0 && !pool.is_empty();
-    let mut e = match rng.below(10) {
+    let mut e = match rng.below(11) {
         0 | 1 => {
             let bodies = ["hello", "again", "hello", "", "different"];
             let item = if reuse && rng.below(2) == 0 {
@@ -244,6 +256,7 @@ fn random_event(
             e.at = 1_000 + step as u64 * 250;
             e
         }
+        9 => retry(&format!("retry-{step}")),
         _ => {
             let mut e = event(
                 &format!("nested-{step}"),
@@ -579,6 +592,42 @@ fn deleting_a_chat_drops_its_index() {
     assert!(indexed(&fixture.db, 1, 10).is_none());
 }
 
+/// A retry notice says what the chat is waiting for. Once anything newer
+/// arrives the wait is over, and so is the notice.
+#[test]
+fn a_retry_notice_shows_only_while_nothing_newer_has_arrived() {
+    use ProviderEventKind as K;
+    use ProviderEventPhase as P;
+    let shown = |fixture: &Fixture| -> Vec<String> {
+        indexed(&fixture.db, 1, 50)
+            .expect("the index is current")
+            .items
+            .into_iter()
+            .filter(|item| item.render_class == "retry_card")
+            .map(|item| item.id)
+            .collect()
+    };
+    let fixture = fixture();
+    let add = |e: Event| fixture.store.upsert_event(&draft(1, &e)).unwrap();
+    add(event("user-1", K::UserInput, P::Completed, "hello"));
+    rebuild_thread(&fixture.db, 1).unwrap();
+
+    add(retry("retry-1"));
+    assert_eq!(shown(&fixture).len(), 1);
+    add(retry("retry-2"));
+    let now = shown(&fixture);
+    assert_eq!(now.len(), 1, "only the newest attempt: {now:?}");
+    assert!(now[0].contains("retry-2"), "{now:?}");
+    assert_matches(&fixture, 1, "while retrying");
+
+    // Something the chat does not show proves nothing yet.
+    add(event("assistant-1", K::AssistantOutput, P::Started, ""));
+    assert_eq!(shown(&fixture).len(), 1);
+    add(event("assistant-1", K::AssistantOutput, P::Delta, "Hi"));
+    assert_eq!(shown(&fixture), Vec::<String>::new());
+    assert_matches(&fixture, 1, "once the retry worked");
+}
+
 #[test]
 fn window_reads_use_the_indexes() {
     let fixture = fixture();
@@ -604,6 +653,17 @@ fn window_reads_use_the_indexes() {
         children.contains("idx_chat_projection_children"),
         "{children}"
     );
+    let newer = plan(
+        "SELECT 1 FROM chat_projection_rows
+         WHERE thread_id = 1 AND visible = 1 AND (sequence, id) > (5, 'x')",
+    );
+    assert!(newer.contains("idx_chat_projection_visible"), "{newer}");
+    let retries = plan(
+        "SELECT id FROM chat_projection_rows
+         WHERE thread_id = 1 AND render_class = 'retry_card'
+         ORDER BY sequence DESC, id DESC LIMIT 1",
+    );
+    assert!(retries.contains("idx_chat_projection_retries"), "{retries}");
 }
 
 /// Event-write latency on a real database copy, with and without the index.

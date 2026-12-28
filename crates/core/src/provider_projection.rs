@@ -41,6 +41,8 @@ pub enum ProviderProjectionCategory {
     Cost,
     Context,
     RateLimit,
+    /// The provider is waiting to ask its API again.
+    Retry,
     Error,
     Status,
     Unknown,
@@ -107,6 +109,9 @@ pub enum ProjectionRenderClass {
     ImageCard,
     UsageCard,
     WarningCard,
+    /// Shown only while it is the newest thing in the chat; see
+    /// [`drop_settled_retries`].
+    RetryCard,
     ErrorCard,
     StatusCard,
     FallbackCard,
@@ -136,6 +141,7 @@ impl ProjectionRenderClass {
             Self::ImageCard => "image_card",
             Self::UsageCard => "usage_card",
             Self::WarningCard => "warning_card",
+            Self::RetryCard => "retry_card",
             Self::ErrorCard => "error_card",
             Self::StatusCard => "status_card",
             Self::FallbackCard => "fallback_card",
@@ -165,6 +171,7 @@ impl ProjectionRenderClass {
             Self::ImageCard => "image",
             Self::UsageCard => "usage",
             Self::WarningCard => "warning",
+            Self::RetryCard => "retry",
             Self::ErrorCard => "error",
             Self::StatusCard => "status",
             Self::FallbackCard => "unknown",
@@ -629,6 +636,23 @@ pub fn drop_echoed_user_messages(
     kept
 }
 
+/// Drop every retry notice that something newer has followed.
+///
+/// A notice says what the chat is waiting for. When the next attempt is
+/// under way, has answered or has given up, that shows as a row of its own
+/// and the wait is over. `items` are the rows the chat shows, in order.
+pub fn drop_settled_retries(items: Vec<ProviderProjectionItem>) -> Vec<ProviderProjectionItem> {
+    let last = items.len().saturating_sub(1);
+    items
+        .into_iter()
+        .enumerate()
+        .filter(|(index, item)| {
+            *index == last || item.render_class != ProjectionRenderClass::RetryCard
+        })
+        .map(|(_, item)| item)
+        .collect()
+}
+
 pub fn provider_projection_item_is_relevant_chat_event(item: &ProviderProjectionItem) -> bool {
     provider_projection_item_is_relevant_transcript_event(item)
         && !provider_projection_item_is_empty_user_message(item)
@@ -967,6 +991,9 @@ fn provider_projection_category(
             ProviderProjectionCategory::Image
         }
         ProviderEventKind::WebBrowserMedia => ProviderProjectionCategory::Web,
+        ProviderEventKind::LimitFailure if subtype == "api_retry" => {
+            ProviderProjectionCategory::Retry
+        }
         ProviderEventKind::LimitFailure if subtype_contains_any(&subtype, &["rate", "limit"]) => {
             ProviderProjectionCategory::RateLimit
         }
@@ -1014,6 +1041,7 @@ fn provider_projection_category_uses_raw_payload(category: ProviderProjectionCat
             | ProviderProjectionCategory::Web
             | ProviderProjectionCategory::Image
             | ProviderProjectionCategory::RateLimit
+            | ProviderProjectionCategory::Retry
             | ProviderProjectionCategory::Error
             | ProviderProjectionCategory::Unknown
     )
@@ -1214,6 +1242,7 @@ fn render_class_for_category(category: ProviderProjectionCategory) -> Projection
         | ProviderProjectionCategory::Cost
         | ProviderProjectionCategory::Context => ProjectionRenderClass::UsageCard,
         ProviderProjectionCategory::RateLimit => ProjectionRenderClass::WarningCard,
+        ProviderProjectionCategory::Retry => ProjectionRenderClass::RetryCard,
         ProviderProjectionCategory::Error => ProjectionRenderClass::ErrorCard,
         ProviderProjectionCategory::Status => ProjectionRenderClass::StatusCard,
         ProviderProjectionCategory::Unknown => ProjectionRenderClass::FallbackCard,
@@ -1256,6 +1285,7 @@ fn projection_title(category: ProviderProjectionCategory, title: &str) -> String
         ProviderProjectionCategory::Cost => "Cost".to_owned(),
         ProviderProjectionCategory::Context => "Context".to_owned(),
         ProviderProjectionCategory::RateLimit => "Rate limit".to_owned(),
+        ProviderProjectionCategory::Retry => "API retry".to_owned(),
         ProviderProjectionCategory::Error => "Error".to_owned(),
         ProviderProjectionCategory::Status => "Status".to_owned(),
         ProviderProjectionCategory::Unknown => "Unknown provider event".to_owned(),

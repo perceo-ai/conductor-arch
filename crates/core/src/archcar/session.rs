@@ -439,6 +439,44 @@ pub(crate) fn send_turn_completed(
     duration_ms
 }
 
+/// Says that codex refused an input, and keeps that in the chat after the
+/// input, as a failed session is kept. The row goes in before the event, so a
+/// reader the event sends to the chat finds it there. No turn was started, so
+/// codex itself records nothing.
+fn report_refused_codex_input(
+    runtime_store: &RuntimeSessionStore,
+    event_tx: &Sender<ArchcarEvent>,
+    started: &SessionSnapshot,
+    local_input_id: &str,
+    message: String,
+) {
+    append_runtime_provider_event(
+        runtime_store,
+        runtime_provider_event(RuntimeProviderEventInput {
+            kind: started.kind,
+            session_id: started.session_id,
+            thread_id: started.thread_id,
+            // A session outlives a refusal, so each one is a row of its own.
+            identity_suffix: Some(local_input_id),
+            provider_sequence: None,
+            phase: ProviderEventPhase::Failed,
+            event_kind: ProviderEventKind::ThreadSession,
+            subtype: "input_refused",
+            title: "Message refused",
+            body: &message,
+        }),
+        "codex_input_refused",
+    );
+    let _ = event_tx.send(ArchcarEvent::SessionMessagesUpdated {
+        thread_id: started.thread_id,
+    });
+    let _ = event_tx.send(ArchcarEvent::SessionError {
+        session_id: Some(started.session_id),
+        thread_id: Some(started.thread_id),
+        message,
+    });
+}
+
 /// Retires a codex input that failed before any turn took it in. The session
 /// is ready again only if nothing newer is live; otherwise the live turn's
 /// completion makes it ready.
@@ -3285,13 +3323,14 @@ fn run_codex_app_server_session_loop(
                                 }
                                 CodexInputResponseAction::RetryStart => {
                                     let Some(thread_id) = provider_thread_id.as_deref() else {
-                                        let _ = event_tx.send(ArchcarEvent::SessionError {
-                                            session_id: Some(started.session_id),
-                                            thread_id: Some(started.thread_id),
-                                            message:
-                                                "Codex app-server thread is not initialized yet"
-                                                    .to_owned(),
-                                        });
+                                        report_refused_codex_input(
+                                            &runtime_store,
+                                            &event_tx,
+                                            &started,
+                                            &pending.local_input_id,
+                                            "Codex app-server thread is not initialized yet"
+                                                .to_owned(),
+                                        );
                                         retire_failed_codex_input(
                                             &runtime_store,
                                             &snapshot,
@@ -3368,13 +3407,15 @@ fn run_codex_app_server_session_loop(
                                             error,
                                         );
                                     }
-                                    let _ = event_tx.send(ArchcarEvent::SessionError {
-                                        session_id: Some(started.session_id),
-                                        thread_id: Some(started.thread_id),
-                                        message: response_error.unwrap_or_else(|| {
+                                    report_refused_codex_input(
+                                        &runtime_store,
+                                        &event_tx,
+                                        &started,
+                                        &pending.local_input_id,
+                                        response_error.unwrap_or_else(|| {
                                             "Codex app-server input request failed".to_owned()
                                         }),
-                                    });
+                                    );
                                     // A rejected start, or a refused steer's
                                     // rejected fallback start: no turn has
                                     // the input, so no completion will finish
@@ -9146,6 +9187,121 @@ mod tests {
         );
         loop_thread.join().unwrap();
         assert_eq!(queued_texts(&store, thread.id), ["use the other file"]);
+    }
+
+    /// Codex refusing to start a message leaves the agent ready, and the only
+    /// trace of the refusal used to be an event. A reader that had not seen
+    /// the message yet could then not tell that it was the one that failed.
+    #[test]
+    fn a_refused_codex_start_leaves_a_failed_row_after_its_message() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "codex", "Codex", None)
+            .unwrap();
+        let mut child = ProcessCommand::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let stdin = child.stdin.take().unwrap();
+        let process = record_thread_session_with_port_and_pid(&store, &thread, 43988, pid);
+        let (native_tx, native_rx) = mpsc::channel();
+        let connection = ProviderProcessConnection {
+            child,
+            stdin,
+            stdout_rx: native_rx,
+            next_read_line: 0,
+            native_thread_id: None,
+            program: PathBuf::from("bash"),
+            env: Vec::new(),
+            cwd: PathBuf::from("/tmp/workspace"),
+            model: None,
+            approval_policy: None,
+            reasoning_mode: None,
+            effort_mode: None,
+            personality: None,
+            fast_mode: false,
+            pending_recovery_context: None,
+        };
+        let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CODEX,
+            pid,
+            false,
+        )));
+        let (command_tx, command_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
+        let db_path = temp.path().join("state.db");
+        let loop_db_path = db_path.clone();
+        let loop_thread = thread::spawn(move || {
+            run_codex_app_server_session_loop(
+                loop_db_path,
+                snapshot,
+                connection,
+                command_rx,
+                event_tx,
+            )
+        });
+        native_tx
+            .send(r#"{"id":1,"result":{}}"#.to_owned())
+            .unwrap();
+        native_tx
+            .send(r#"{"id":2,"result":{"thread":{"id":"thr-fixture"}}}"#.to_owned())
+            .unwrap();
+        recv_archcar_event_until(
+            &event_rx,
+            |event| matches!(event, ArchcarEvent::SessionReady { session_id, .. } if *session_id == process.id),
+        );
+
+        // Two refusals in one session: each has a row.
+        for (request, text) in [(11, "the first"), (12, "the second")] {
+            let (ack_tx, ack_rx) = mpsc::channel();
+            command_tx
+                .send(SessionCommand::SendInput {
+                    input: text.to_owned(),
+                    visible_input: None,
+                    kind: ArchcarInputKind::User,
+                    delivery: ArchcarInputDelivery::Auto,
+                    ack: Some(ack_tx),
+                })
+                .unwrap();
+            assert_eq!(
+                ack_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                Ok(InputWriteOutcome::Written)
+            );
+            native_tx
+                .send(format!(
+                    r#"{{"id":{request},"error":{{"message":"refused {text}"}}}}"#
+                ))
+                .unwrap();
+            recv_archcar_event_until(
+                &event_rx,
+                |event| matches!(event, ArchcarEvent::SessionError { message, .. } if message == &format!("refused {text}")),
+            );
+            // Already stored when the event says so, and after the message.
+            let records = crate::provider_events::ProviderEventStore::new(&db_path)
+                .list_for_process(process.id)
+                .unwrap();
+            let projection =
+                crate::provider_projection::provider_projection_from_records(&records).items;
+            let said = projection.iter().position(|item| item.body == text);
+            let refused = projection.iter().position(|item| {
+                item.body == format!("refused {text}")
+                    && item.status == crate::provider_projection::ProviderProjectionStatus::Failed
+            });
+            assert!(said.is_some() && said < refused, "{projection:#?}");
+            recv_archcar_event_until(
+                &event_rx,
+                |event| matches!(event, ArchcarEvent::SessionReady { session_id, .. } if *session_id == process.id),
+            );
+        }
+        command_tx.send(SessionCommand::Kill(None)).unwrap();
+        drop(native_tx);
+        loop_thread.join().unwrap();
     }
 
     /// A stop's answer settles only what was written before the stop. A

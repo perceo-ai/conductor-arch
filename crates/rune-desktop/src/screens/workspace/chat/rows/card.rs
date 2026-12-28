@@ -229,6 +229,7 @@ const fn glyph(glyph: Glyph) -> &'static rune::Icon {
         Glyph::Subagent => &icons::BOLT,
         Glyph::Delegation => &icons::USERS,
         Glyph::Error => &icons::ALERT_CIRCLE,
+        Glyph::Retry => &icons::REFRESH,
         Glyph::Todos => &icons::LIST_CHECKS,
     }
 }

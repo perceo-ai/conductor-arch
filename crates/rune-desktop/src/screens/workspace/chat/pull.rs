@@ -5,13 +5,17 @@
 //! offers today; CLEANUP.md §3 asks the daemon for one.
 
 use archductor_core::archcar::protocol::{
-    ArchcarChatLiveSession, ArchcarRequest, ArchcarResponse, QueuedArchcarInput,
+    ArchcarChatLiveSession, ArchcarProjectionItem, ArchcarRequest, ArchcarResponse,
+    QueuedArchcarInput,
 };
 use archductor_core::provider_interactions::ProviderInteractionRecord;
 
 use crate::daemon::{DaemonError, Transport};
+use crate::domain::chat::card::watch;
 use crate::domain::chat::rail::{self, Mark};
-use crate::domain::chat::{Approval, AskKind, Plan, SessionFacts, Timeline};
+use crate::domain::chat::{
+    Approval, AskKind, Plan, RowKind, RowStatus, SessionFacts, Timeline,
+};
 use crate::expect_response;
 
 /// The wire value of the role of a message the reader sent.
@@ -33,9 +37,53 @@ pub struct Pulled {
     pub user_messages: Vec<(i64, String)>,
     /// The id of the newest message of any kind.
     pub newest_message: i64,
+    /// The newest thing a person said, for telling whether the chat has
+    /// moved on since a failure.
+    pub last_said: Option<LastSaid>,
     /// `None` when this part of the read failed: keep what was known.
     pub interactions: Option<Vec<ProviderInteractionRecord>>,
     pub plan: Option<Plan>,
+}
+
+/// The newest message a person sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastSaid {
+    /// Its row.
+    pub id: String,
+    /// Its turn failed: the daemon keeps a failed status after it, and the
+    /// agent has said nothing since. A status from the turn before can land
+    /// after it too, and an answer then shows that it went well.
+    pub failed: bool,
+    /// There is a failed status between it and the message before it.
+    pub follows_failure: bool,
+}
+
+/// Find it among `items`, oldest first. A watch update arrives as a message
+/// too, but nobody sent it.
+fn last_said(items: &[ArchcarProjectionItem]) -> Option<LastSaid> {
+    let mut found: Option<LastSaid> = None;
+    let (mut failed, mut answered) = (false, false);
+    for item in items.iter().rev() {
+        match RowKind::from_wire(&item.render_class) {
+            RowKind::User if watch::parse(&item.body).is_none() => {
+                if found.is_some() {
+                    break;
+                }
+                let id = item.id.clone();
+                found = Some(LastSaid { id, failed, follows_failure: false });
+            }
+            RowKind::Assistant => answered = true,
+            RowKind::Status if RowStatus::from_wire(&item.status) == RowStatus::Failed => {
+                if let Some(last_said) = &mut found {
+                    last_said.follows_failure = true;
+                    break;
+                }
+                failed |= !answered;
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Whether `interaction` is a plan waiting for approval.
@@ -102,6 +150,7 @@ pub fn read(transport: &dyn Transport, thread_id: i64, limit: usize) -> Result<P
         .flatten()
         .find(|interaction| is_plan(interaction))
         .map(|interaction| interaction.detail.as_str());
+    let last_said = last_said(&items);
     let mut timeline = Timeline::build(items, pending_plan);
     timeline.time_turns(&turns);
     let marks = rail::marks(&timeline.rows);
@@ -128,6 +177,7 @@ pub fn read(transport: &dyn Transport, thread_id: i64, limit: usize) -> Result<P
         approval: Approval::from_wire(snapshot.approval_mode.as_deref()),
         user_messages,
         newest_message,
+        last_said,
         interactions,
         plan,
     })
