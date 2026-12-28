@@ -11611,13 +11611,17 @@ mutation($threadId: ID!) {{
         unreachable!("workspace identity generation should always return")
     }
 
+    /// Whether a new workspace can have this name and the folder that goes with
+    /// it. A renamed workspace keeps its folder, and its record keeps the path
+    /// after the folder is gone, so the path is looked up as well.
     fn workspace_name_available(&self, repository: &RepositoryRecord, name: &str) -> Result<bool> {
+        let path = repository.workspace_parent_path.join(name);
         let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM workspaces WHERE name = ?1",
-            params![name],
+            "SELECT COUNT(*) FROM workspaces WHERE name = ?1 OR path = ?2",
+            params![name, path.to_string_lossy()],
             |row| row.get(0),
         )?;
-        Ok(count == 0 && !repository.workspace_parent_path.join(name).exists())
+        Ok(count == 0 && !path.exists())
     }
 
     fn workspace_name_available_for_rename(
@@ -16919,6 +16923,56 @@ pub(crate) mod tests {
             quote_windows_cmd_word(r"C:\Program Files\"),
             r#""C:\Program Files\\""#,
         );
+    }
+
+    #[test]
+    fn a_name_whose_folder_belonged_to_a_renamed_workspace_is_not_given_out_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo_path = init_repo(temp.path().join("demo"));
+        let db_path = temp.path().join("state.db");
+        let workspace_parent = temp.path().join("workspaces/demo");
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo_path,
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(workspace_parent.clone()),
+            })
+            .unwrap();
+        let store = WorkspaceStore::open(&db_path).unwrap();
+        let create = |name: &str| {
+            store.create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: name.to_owned(),
+                branch: String::new(),
+                base_ref: Some("main".to_owned()),
+            })
+        };
+
+        // The record of the first one keeps the path of its folder.
+        create("daily").unwrap();
+        store.rename("daily", "say-hello").unwrap();
+        store.discard("say-hello").unwrap();
+        assert!(!workspace_parent.join("daily").exists());
+
+        let second = create("daily").unwrap();
+        assert_eq!(second.name, "daily-v2");
+        assert_eq!(second.path, workspace_parent.join("daily-v2"));
+
+        // A rename moves no folder, so the old path is not in its way.
+        let renamed = store.rename("daily-v2", "daily").unwrap();
+        assert_eq!(renamed.path, second.path);
+
+        // A folder nobody recorded is left alone as well.
+        let stray = workspace_parent.join("daily-v3");
+        std::fs::create_dir_all(&stray).unwrap();
+        std::fs::write(stray.join("mine"), "kept").unwrap();
+        let third = create("daily").unwrap();
+        assert_eq!(third.path, workspace_parent.join("daily-v4"));
+        assert_eq!(std::fs::read_to_string(stray.join("mine")).unwrap(), "kept");
+        assert_eq!(std::fs::read_dir(&stray).unwrap().count(), 1);
     }
 
     #[test]
