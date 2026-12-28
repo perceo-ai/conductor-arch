@@ -12,6 +12,12 @@ pub fn git_glyph(theme: &Theme, kind: GitStateKind) -> El {
     icon(glyph(kind), size::ICON).color(color(theme, kind).into())
 }
 
+/// The same icon and colour, for something that draws them itself.
+#[must_use]
+pub const fn git_paint(theme: &Theme, kind: GitStateKind) -> (&'static Icon, Rgba) {
+    (glyph(kind), color(theme, kind))
+}
+
 const fn glyph(kind: GitStateKind) -> &'static Icon {
     match kind {
         GitStateKind::NoChanges => &icons::CIRCLE_DASHED,

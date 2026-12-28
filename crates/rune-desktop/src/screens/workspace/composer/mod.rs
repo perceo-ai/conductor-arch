@@ -3,12 +3,13 @@
 //! - `document`, `draft`: what is typed. Text with chips in it, one draft
 //!   per chat and machine.
 //! - `saved`: keeping drafts over a restart, and which chats have one.
-//! - `mention`: what `@` and `/` offer.
+//! - `mention`: what `@`, `/` and `#` offer.
 //! - `send`: the one path a message takes out.
 //! - `controls`: model, effort, fast, plan and ask.
 //! - `recall`: Up and Down through what was sent before.
 //! - `typing`: typing with the keyboard elsewhere starts a message.
 //! - `paste`: long text, images and files become chips.
+//! - `quote`: text selected in the chat becomes a chip.
 //! - `sources`: what is read from the daemon.
 //! - `model`: what one composer shows, worked out from state.
 //! - `update`: every change, by what a person did.
@@ -33,6 +34,7 @@ mod paste;
 mod queue;
 mod recall;
 mod saved;
+pub mod quote;
 mod seams;
 mod send;
 mod sources;

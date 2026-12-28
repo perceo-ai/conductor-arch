@@ -79,7 +79,8 @@ pub struct ChatState {
     pub owed: Choices,
     pub problem: Option<Problem>,
     /// The highlighted row of the mention menu.
-    pub menu_cursor: usize,
+    /// `None` until the arrow keys move it: the menu says where it starts.
+    pub menu_cursor: Option<usize>,
     /// The person closed the menu for the mention being typed.
     pub menu_dismissed: bool,
     /// What was sent from here since the app started, oldest first.

@@ -2032,6 +2032,11 @@ pub struct ArchcarProjectionItem {
     /// every row stored before this was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// A message sent into a running turn that the agent has not taken in
+    /// yet. Only said of an agent that reports when it does (Claude), and
+    /// only while its session lives. Omitted when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
 }
 
 /// [`ArchcarProjectionItem::origin`] of an Archductor's watch update.

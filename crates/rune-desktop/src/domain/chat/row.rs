@@ -302,6 +302,8 @@ pub struct Row {
     pub images: Vec<RowImage>,
     /// A user message the person did not write: an Archductor's watch update.
     pub automatic: bool,
+    /// A message the agent has been sent and has not read yet.
+    pub unread: bool,
     /// Rows that belong under this one: a subagent's own messages and tools.
     pub children: Vec<Row>,
     /// Changes whenever anything a row view reads changes, children
@@ -317,6 +319,7 @@ impl Row {
         let kind = RowKind::from_wire(&item.render_class);
         let mut row = Self {
             automatic: kind == RowKind::User && is_watch_update(&item),
+            unread: item.unread,
             body: body_for(kind, &item.body),
             id: item.id,
             kind,
@@ -351,6 +354,7 @@ impl Row {
             background_agent: false,
             images: Vec::new(),
             automatic: false,
+            unread: false,
             children: Vec::new(),
             revision: 0,
         };
@@ -383,6 +387,7 @@ impl Row {
         self.background_agent.hash(&mut hasher);
         self.images.hash(&mut hasher);
         self.automatic.hash(&mut hasher);
+        self.unread.hash(&mut hasher);
         for child in &self.children {
             child.id.hash(&mut hasher);
             child.revision.hash(&mut hasher);

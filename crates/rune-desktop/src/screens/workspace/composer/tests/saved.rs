@@ -8,7 +8,8 @@ use super::desk::{Desk, OTHER_THREAD, THREAD};
 use super::{draft, input, type_text};
 use crate::domain::updates::{Delivery, Ready, Status, Version};
 use crate::domain::{ChatId, WorkspaceId};
-use crate::screens::workspace::composer::{Msg, is_writing, keys, limits, update};
+use crate::screens::workspace::composer::document::{Chip, Node};
+use crate::screens::workspace::composer::{Msg, is_writing, keys, limits, model, quote, update};
 use crate::settings::PrefsStore;
 use crate::state::Route;
 use crate::strings::chat_tabs::UNSENT;
@@ -57,6 +58,32 @@ fn an_unsent_message_is_there_after_a_restart() {
     drop(harness);
 
     assert_eq!(draft(&start(&desk, &path)), "", "a sent message does not come back");
+}
+
+/// They come back as the chips they were, not as the text they are sent as.
+#[test]
+fn an_unsent_quote_and_pull_request_are_there_after_a_restart() {
+    let scratch = Scratch::new("drafts-chips");
+    let path = file(&scratch);
+    let desk = Desk::default();
+    let runs = |harness: &Harness| {
+        let app = harness.state();
+        let key = model::draft_key(app, THREAD);
+        app.screens.workspace.composer.draft(&key).document()
+    };
+    let mut harness = start(&desk, &path);
+    harness.change_with(|app, tx| quote::add(app, THREAD, "It waits\nfor ever", tx));
+    type_text(&mut harness, "as in #311");
+    harness.press(Key::Enter, Mods::NONE);
+    let written = runs(&harness);
+    let is_chip = |chip: &Chip| written.0.contains(&Node::Chip(chip.clone()));
+    assert!(is_chip(&Chip::Quote { text: "It waits\nfor ever".to_owned() }), "{written:?}");
+    let url = "https://example.invalid/pull/311".to_owned();
+    assert!(is_chip(&Chip::PullRequest { number: 311, url }), "{written:?}");
+    harness.change(flush_prefs);
+    drop(harness);
+
+    assert_eq!(runs(&start(&desk, &path)), written);
 }
 
 #[test]

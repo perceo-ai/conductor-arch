@@ -7,15 +7,18 @@ use archductor_core::archcar::protocol::{
 };
 use archductor_core::session_state::AgentSessionState;
 use archductor_core::skills::Skill;
-use rune::{Key, Mods};
+use rune::{Key, Mods, Tx};
 
 use super::desk::{Desk, SESSION, THREAD};
 use super::{control, draft, input, placeholder, sent, type_text};
 use crate::commands::{self, CommandId};
 use crate::domain::chat::Effort;
 use crate::domain::{ChatId, WorkspaceId};
+use crate::screens::workspace::chat::keys as chat_keys;
 use crate::screens::workspace::composer::{keys, model};
+use crate::state::{AppState, Route};
 use crate::strings::composer as copy;
+use crate::testing::chat::FakeChat;
 use crate::testing::{Harness, fixtures};
 
 /// The id the fake daemon gives a chat made here.
@@ -397,4 +400,124 @@ fn the_plan_and_focus_commands_act_on_the_chat_in_front() {
         assert!(commands::invoke(app, tx, CommandId::FocusComposer));
     });
     assert_eq!(harness.focused(), Some(input()));
+}
+
+fn quoting() -> Harness {
+    let chat = FakeChat::new(fixtures::FIRST_WORKSPACE, THREAD);
+    chat.user("Why does it stall?");
+    chat.agent("The timer is rebuilt on every deploy.");
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    Harness::builder().daemon(chat.daemon()).route(Route::Workspace { name }).start()
+}
+
+fn select_the_chat(harness: &mut Harness) {
+    let rows = chat_keys::rows(THREAD);
+    harness.change_with(move |_: &mut AppState, tx: &mut Tx| tx.select_all_text(rows));
+}
+
+/// The key that goes to the message takes what is selected in the chat
+/// with it, one chip per press.
+#[test]
+fn text_selected_in_the_chat_is_quoted_into_the_message() {
+    let mut harness = quoting();
+    let command_l = Mods { cmd: true, ..Mods::NONE };
+    for _ in 0..2 {
+        select_the_chat(&mut harness);
+        harness.press(Key::Command('l'), command_l);
+        assert_eq!(harness.focused(), Some(input()));
+    }
+    let written = draft(&harness);
+    assert!(written.starts_with("> "), "{written}");
+    assert_eq!(written.matches("> The timer is rebuilt on every deploy.").count(), 2, "{written}");
+    assert!(harness.snapshot("composer-quote-dark").exists());
+
+    // With nothing selected it only goes to the message.
+    harness.press(Key::Command('l'), command_l);
+    assert_eq!(draft(&harness), written);
+}
+
+#[test]
+fn the_menu_of_selected_text_quotes_it() {
+    let mut harness = quoting();
+    select_the_chat(&mut harness);
+    let tree = harness.tree();
+    let said = |name: &str| name.starts_with("The timer is rebuilt");
+    let words = tree.walk().filter(|node| node.name.as_deref().is_some_and(said)).last();
+    let [x, y, _, height] = words.expect("the answer").bounds;
+    harness.secondary_click_at(x + 20.0, y + height / 2.0);
+    let runtime = harness.runtime();
+    let menu = runtime.popup_menu().expect("the menu of the text");
+    assert!(menu.find("copy").is_some(), "its own items stay");
+    assert_eq!(menu.find("quote").map(rune::PopupItem::title), Some(copy::QUOTE));
+    runtime.resolve_popup(Some("quote")).expect("picked");
+    harness.advance(0.1);
+    assert!(draft(&harness).contains("> The timer is rebuilt"), "{}", draft(&harness));
+}
+
+/// `@terminal` puts what a terminal shows in the message, as a file.
+#[test]
+fn a_terminal_is_mentioned_as_a_file_of_what_it_shows() {
+    let mut harness = Desk::default().open();
+    harness.change(|app| {
+        let dock = app.screens.workspace.terminal.dock_mut(fixtures::FIRST_WORKSPACE);
+        for screen in ["$ make dev\nready on :3000", "$ cargo test\n2 failed"] {
+            let id = dock.open_terminal(1000).expect("room for a terminal");
+            dock.terminal_mut(id).expect("it").screen.apply(screen);
+        }
+    });
+    type_text(&mut harness, "Why did @termi");
+    assert!(harness.has_text("2 failed"), "{:?}", harness.texts());
+    harness.assert_accessible();
+    assert!(harness.snapshot("composer-mention-terminal-dark").exists());
+    harness.press(Key::Down, Mods::NONE);
+    harness.press(Key::Enter, Mods::NONE);
+    let saved = requests(&harness, |request| matches!(request, ArchcarRequest::SaveChatPaste { .. }));
+    let [ArchcarRequest::SaveChatPaste { text, .. }] = saved.as_slice() else {
+        panic!("one file, not {saved:?}");
+    };
+    assert_eq!(text, "$ cargo test\n2 failed");
+    assert_eq!(draft(&harness), "Why did @.context/archductor/7/paste-1.txt ");
+    assert!(sent(&harness).is_empty(), "Return picked the terminal; it did not send");
+}
+
+/// `#` puts a workspace's pull request in the message, address and all.
+#[test]
+fn a_pull_request_is_mentioned_by_its_number() {
+    let mut harness = Desk::default().open();
+    type_text(&mut harness, "Compare with #31");
+    let tree = harness.tree();
+    let menu = tree.find(&keys::menu(THREAD)).expect("the menu");
+    assert_eq!(menu.name.as_deref(), Some(copy::PULL_REQUESTS_MENU));
+    harness.assert_accessible();
+    assert!(harness.snapshot("composer-mention-pull-request-dark").exists());
+    harness.press(Key::Text("1".to_owned()), Mods::NONE);
+    harness.press(Key::Enter, Mods::NONE);
+    assert_eq!(draft(&harness), "Compare with #311 (https://example.invalid/pull/311) ");
+}
+
+/// A number no pull request has may be an issue's: Return sends it as it
+/// was typed, and the arrow keys still reach what is offered.
+#[test]
+fn a_number_without_a_pull_request_is_sent_as_typed() {
+    let desk = Desk::default();
+    desk.set_session(Some(AgentSessionState::WaitingForInput));
+    let mut harness = desk.open();
+    type_text(&mut harness, "Fix #31");
+    assert!(harness.has(&keys::menu(THREAD)), "it still offers the longer numbers");
+    harness.assert_accessible();
+    harness.press(Key::Enter, Mods::NONE);
+    let messages = sent(&harness);
+    let [ArchcarRequest::QueueChatInput { input, .. } | ArchcarRequest::SendInput { input, .. }] =
+        messages.as_slice()
+    else {
+        panic!("one message, not {messages:?}");
+    };
+    assert_eq!(input, "Fix #31");
+
+    let mut harness = Desk::default().open();
+    type_text(&mut harness, "Fix #31");
+    harness.press(Key::Down, Mods::NONE);
+    harness.press(Key::Enter, Mods::NONE);
+    assert_eq!(draft(&harness), "Fix #318 (https://example.invalid/pull/318) ");
+    assert!(sent(&harness).is_empty(), "Return picked the pull request; it did not send");
 }

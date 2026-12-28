@@ -1,7 +1,11 @@
 //! What a draft says: text with chips in it, and its two written forms.
 //!
 //! The agent reads one form (`@path` for a file) and people read the other
-//! (`{name}`), which is also what the timeline turns back into a chip.
+//! (`{name}`), which is also what the timeline turns back into a chip. A
+//! quote is the same in both: markdown, in paragraphs of its own.
+
+use super::limits::QUOTE_LABEL_CHARS;
+use crate::strings::composer as copy;
 
 /// Something in a draft that is not text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,6 +15,10 @@ pub enum Chip {
     File { path: String },
     /// A command or skill, which the agent's own tool runs.
     Command { name: String },
+    /// Something said earlier in the chat.
+    Quote { text: String },
+    /// The pull request of a workspace.
+    PullRequest { number: i64, url: String },
 }
 
 impl Chip {
@@ -20,6 +28,8 @@ impl Chip {
         match self {
             Self::File { path } => file_name(path).to_owned(),
             Self::Command { name } => format!("/{name}"),
+            Self::Quote { text } => quote_label(text),
+            Self::PullRequest { number, .. } => format!("#{number}"),
         }
     }
 
@@ -28,6 +38,8 @@ impl Chip {
         match self {
             Self::File { path } => format!("@{path}"),
             Self::Command { name } => format!("/{name}"),
+            Self::Quote { text } => quoted(text),
+            Self::PullRequest { number, url } => copy::pull_request_with_address(*number, url),
         }
     }
 
@@ -36,8 +48,34 @@ impl Chip {
         match self {
             Self::File { path } => format!("{{{}}}", file_name(path)),
             Self::Command { name } => format!("/{name}"),
+            Self::Quote { text } => quoted(text),
+            // A link, which the timeline draws with how it is doing.
+            Self::PullRequest { number, url } => format!("[#{number}]({url})"),
         }
     }
+}
+
+/// The start of a quote, short enough for a chip.
+fn quote_label(text: &str) -> String {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let start: String = words.chars().take(QUOTE_LABEL_CHARS).collect();
+    copy::quote_chip(start.trim_end(), start.len() < words.len())
+}
+
+/// `text` as a markdown quote.
+fn quoted(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push('>');
+        if !line.is_empty() {
+            out.push(' ');
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 /// One run of a draft.
@@ -53,13 +91,32 @@ pub struct Document(pub Vec<Node>);
 
 impl Document {
     fn written(&self, chip: impl Fn(&Chip) -> String) -> String {
-        self.0
-            .iter()
-            .map(|node| match node {
+        let mut out = String::new();
+        // A quote takes in every line up to the next empty one, so it is
+        // set apart from what is around it.
+        let mut after_quote = false;
+        for node in &self.0 {
+            let is_quote = matches!(node, Node::Chip(Chip::Quote { .. }));
+            let mut run = match node {
                 Node::Text(text) => text.clone(),
                 Node::Chip(found) => chip(found),
-            })
-            .collect()
+            };
+            if after_quote {
+                run = run.trim_start().to_owned();
+            }
+            if run.is_empty() {
+                continue;
+            }
+            if is_quote {
+                out.truncate(out.trim_end().len());
+            }
+            if (is_quote || after_quote) && !out.is_empty() {
+                out.push_str("\n\n");
+            }
+            out.push_str(&run);
+            after_quote = is_quote;
+        }
+        out
     }
 
     /// The form the agent reads.
@@ -114,6 +171,45 @@ mod tests {
             "Look at @crates/core/src/retry.rs then /review"
         );
         assert_eq!(document().for_reader(), "Look at {retry.rs} then /review");
+    }
+
+    #[test]
+    fn quotes_stand_in_paragraphs_of_their_own() {
+        let quote = |text: &str| Node::Chip(Chip::Quote { text: text.to_owned() });
+        let text = |text: &str| Node::Text(text.to_owned());
+        let document = Document(vec![
+            text("About this: "),
+            quote("one\n\ntwo"),
+            text(" "),
+            quote("three"),
+            text(" is that right?"),
+        ]);
+        let written = "About this:\n\n> one\n>\n> two\n\n> three\n\nis that right?";
+        assert_eq!(document.for_agent(), written);
+        assert_eq!(document.for_reader(), written);
+        assert_eq!(Document(vec![quote("a"), text(" ")]).for_agent(), "> a");
+    }
+
+    #[test]
+    fn a_pull_request_goes_with_its_address() {
+        let document = Document(vec![
+            Node::Text("Merge ".to_owned()),
+            Node::Chip(Chip::PullRequest {
+                number: 311,
+                url: "https://example.invalid/pull/311".to_owned(),
+            }),
+        ]);
+        assert_eq!(document.for_agent(), "Merge #311 (https://example.invalid/pull/311)");
+        assert_eq!(document.for_reader(), "Merge [#311](https://example.invalid/pull/311)");
+    }
+
+    #[test]
+    fn a_quote_chip_says_how_the_quote_starts() {
+        let label = |text: &str| Chip::Quote { text: text.to_owned() }.label();
+        assert_eq!(label("The timer\n is rebuilt"), "“The timer is rebuilt”");
+        let long = label(&"word ".repeat(30));
+        assert!(long.ends_with("…”"), "{long}");
+        assert!(long.chars().count() < 50, "{long}");
     }
 
     #[test]

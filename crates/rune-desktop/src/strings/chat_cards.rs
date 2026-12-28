@@ -1,5 +1,6 @@
 //! Chat rows and cards: what each row says about itself.
 
+use crate::domain::GitStateKind;
 use crate::domain::chat::card::Verb;
 use crate::domain::chat::card::todo::State as TodoState;
 use crate::domain::chat::card::watch::Tone;
@@ -13,9 +14,43 @@ pub const TODO_LIST_LABEL: &str = "To-do list";
 pub const NESTED_LABEL: &str = "Subagent activity";
 pub const NO_CHANGES: &str = "No changes.";
 pub const IMAGE_LOADING: &str = "Loading image…";
-pub const IMAGE_ENLARGE: &str = "Show at full size";
-pub const IMAGE_SHRINK: &str = "Show smaller";
+pub const IMAGE_ENLARGE: &str = "Show larger";
+pub const IMAGE_PREVIOUS: &str = "Previous image";
+pub const IMAGE_NEXT: &str = "Next image";
+pub const IMAGE_COPY: &str = "Copy image";
+pub const IMAGE_SAVE: &str = "Save as…";
+pub const IMAGE_COPIED: &str = "Image copied";
+pub const IMAGE_SAVED: &str = "Image saved";
+pub const IMAGE_NOT_COPIED: &str = "The image could not be copied";
+pub const IMAGE_NOT_SAVED: &str = "The image could not be saved";
+
+/// Where the picture on show is among all of the chat's.
+#[must_use]
+pub fn image_place(index: usize, total: usize) -> String {
+    format!("{} of {total} in this chat", index + 1)
+}
+
+/// The name offered for a saved picture.
+#[must_use]
+pub fn image_file(extension: &str) -> String {
+    format!("image.{extension}")
+}
 pub const OPEN_FILE: &str = "Open this file";
+
+/// `#311 · checks failed`: what a link to a pull request says of it.
+#[must_use]
+pub fn pull_request(number: i64, standing: GitStateKind) -> String {
+    let standing = match standing {
+        GitStateKind::Merged => "merged",
+        GitStateKind::Closed => "closed",
+        GitStateKind::ChecksFailed => "checks failed",
+        GitStateKind::ChecksRunning => "checks running",
+        GitStateKind::Ready => "checks passed",
+        _ => "open",
+    };
+    format!("#{number} \u{b7} {standing}")
+}
+
 pub const WATCH_TITLE: &str = "Watch update";
 pub const WATCH_TARGETS: &str = "Targets changed";
 pub const WATCH_STOPPED: &str = "No longer monitoring anything.";

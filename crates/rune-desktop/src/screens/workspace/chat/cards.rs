@@ -13,6 +13,7 @@ use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use base64::Engine;
 use rune::{Image, ImageCache};
 
+use super::keys;
 use super::rows::transcript::Transcript;
 use super::update::chats;
 use crate::daemon::DaemonError;
@@ -21,6 +22,7 @@ use crate::domain::chat::card::Card;
 use crate::domain::chat::tunables::{IMAGE_AUTO_LOAD_BYTES, NESTED_WINDOW};
 use crate::expect_response;
 use crate::state::AppState;
+use crate::ui::overlay;
 
 /// One picture of one row: `(row id, index)`.
 pub type PictureId = (String, usize);
@@ -31,7 +33,11 @@ pub enum Picture {
     /// Asked of the daemon.
     Fetching,
     /// Its bytes are here; it may still be decoding.
-    Loaded { image: Image, enlarged: bool },
+    Loaded {
+        image: Image,
+        /// The file as it came, for saving.
+        bytes: Arc<[u8]>,
+    },
     /// It could not be fetched or decoded, with the reason for people.
     Failed(String),
 }
@@ -50,8 +56,10 @@ pub enum Msg {
         picture: PictureId,
         result: Result<Vec<u8>, DaemonError>,
     },
-    /// Draw a picture at full size, or back at thumbnail size.
-    ToggleImage { thread_id: i64, picture: PictureId },
+    /// Show a picture large, in a dialog.
+    ViewImage { thread_id: i64, picture: PictureId },
+    /// Show the one `step` pictures on from it, around both ends.
+    StepImage { thread_id: i64, step: isize },
 }
 
 /// Decodes pictures off the UI thread. It needs no waker: `frame` looks at
@@ -70,6 +78,16 @@ impl Default for Decoder {
     }
 }
 
+/// A picture that can be looked at, and the row it is in.
+#[derive(Debug, Clone, Copy)]
+pub struct Shown<'a> {
+    pub row: &'a Row,
+    /// Which of the row's pictures it is.
+    pub index: usize,
+    pub image: &'a Image,
+    pub bytes: &'a Arc<[u8]>,
+}
+
 #[derive(Debug, Default)]
 pub struct Cards {
     open: HashMap<String, bool>,
@@ -83,6 +101,8 @@ pub struct Cards {
     /// window.
     nested: HashMap<String, usize>,
     pictures: HashMap<PictureId, Picture>,
+    /// The picture last shown large.
+    viewed: Option<PictureId>,
     /// The top-level rows on screen.
     visible: Range<usize>,
     /// Rows came on screen or changed since pictures were last looked for.
@@ -132,6 +152,38 @@ impl Cards {
     #[must_use]
     pub fn picture(&self, row: &str, index: usize) -> Option<&Picture> {
         self.pictures.get(&(row.to_owned(), index))
+    }
+
+    /// The pictures there are to look at in `rows`, in the order they are
+    /// shown.
+    #[must_use]
+    pub fn album<'a>(&'a self, rows: &'a [Row]) -> Vec<Shown<'a>> {
+        let mut album = Vec::new();
+        self.add_to_album(rows, &mut album);
+        album
+    }
+
+    fn add_to_album<'a>(&'a self, rows: &'a [Row], album: &mut Vec<Shown<'a>>) {
+        for row in rows {
+            for index in 0..row.images.len() {
+                if let Some(Picture::Loaded { image, bytes }) = self.picture(&row.id, index)
+                    && image.is_ready()
+                    && image.error().is_none()
+                {
+                    album.push(Shown { row, index, image, bytes });
+                }
+            }
+            self.add_to_album(&row.children, album);
+        }
+    }
+
+    /// Where in `album` the picture shown large is.
+    #[must_use]
+    pub fn viewed(&self, album: &[Shown<'_>]) -> Option<usize> {
+        let (row, index) = self.viewed.as_ref()?;
+        album
+            .iter()
+            .position(|shown| shown.row.id == *row && shown.index == *index)
     }
 
     /// The rows on screen changed. True when they are different rows.
@@ -215,23 +267,39 @@ pub fn update(app: &mut AppState, msg: Msg) {
             };
             let loaded = match result {
                 Ok(bytes) => Picture::Loaded {
+                    bytes: Arc::from(bytes.as_slice()),
                     image: chat.cards.decoder.0.load(bytes),
-                    enlarged: false,
                 },
                 Err(DaemonError::Superseded) => return,
                 Err(error) => Picture::Failed(error.to_string()),
             };
             chat.cards.pictures.insert(picture, loaded);
         }
-        Msg::ToggleImage { thread_id, picture } => {
-            let cards = chats(app).chats.get_mut(&thread_id).map(|chat| &mut chat.cards);
-            if let Some(Picture::Loaded { enlarged, .. }) =
-                cards.and_then(|cards| cards.pictures.get_mut(&picture))
-            {
-                *enlarged = !*enlarged;
+        Msg::ViewImage { thread_id, picture } => {
+            if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
+                chat.cards.viewed = Some(picture);
+                overlay::update(app, overlay::Msg::OpenDialog(keys::viewer(thread_id)));
             }
         }
+        Msg::StepImage { thread_id, step } => {
+            let Some(chat) = chats(app).chats.get_mut(&thread_id) else {
+                return;
+            };
+            let album = chat.cards.album(&chat.rows);
+            let Some(at) = chat.cards.viewed(&album) else {
+                return;
+            };
+            let next = album.get(stepped(at, step, album.len()));
+            chat.cards.viewed = next.map(|shown| (shown.row.id.clone(), shown.index));
+        }
     }
+}
+
+/// The place `step` on from `at` among `count`, around both ends.
+fn stepped(at: usize, step: isize, count: usize) -> usize {
+    let forward = step.unsigned_abs() % count.max(1);
+    let on = if step < 0 { count - forward } else { forward };
+    (at + on) % count.max(1)
 }
 
 /// Once per frame: fetch the pictures of rows that came on screen. True
