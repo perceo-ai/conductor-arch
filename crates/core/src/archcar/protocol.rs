@@ -519,6 +519,41 @@ pub enum ArchcarRequest {
     GetPullRequestReadiness {
         workspace: String,
     },
+    /// The one step that brings the workspace's branch closer to its merge,
+    /// from what git and GitHub say now. Changes nothing.
+    GetNextShipStep {
+        workspace: String,
+    },
+    /// Do the one `step` that `get_next_ship_step` answered, where no agent is
+    /// needed for it: run lost checks again, mark a draft as ready, or merge
+    /// the commit the step names. Refused when another step has become due.
+    TakeShipStep {
+        workspace: String,
+        step: crate::ship::NextStep,
+    },
+    /// Take the workspace's branch all the way to its merge: open the pull
+    /// request, get the checks green and the comments resolved, and merge the
+    /// commit that was checked. Asking for it approves the merge.
+    StartShipping {
+        workspace: String,
+        /// The chat whose agent does the work; the one used last without it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread_id: Option<i64>,
+        /// Do not wait for the automatic review of the pull request there is
+        /// now. Also tells it to a run that is already at work.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        without_review_bot: bool,
+        /// Where the person asked for it. An agent is refused.
+        #[serde(default)]
+        started_by: crate::ship::run::StartedBy,
+    },
+    StopShipping {
+        workspace: String,
+    },
+    /// The workspace's latest run, at work or ended.
+    GetShipRun {
+        workspace: String,
+    },
     GetWorkspaceGitActionPrompt {
         workspace: String,
         action: WorkspaceGitAction,
@@ -1623,6 +1658,16 @@ pub enum ArchcarResponse {
         workspace: String,
         text: String,
     },
+    ShipRun {
+        workspace: String,
+        run: Option<crate::ship::run::ShipRun>,
+    },
+    NextShipStep {
+        workspace: String,
+        step: crate::ship::NextStep,
+        /// The step in words for a person.
+        text: String,
+    },
     WorkspaceGitActionPrompt {
         workspace: String,
         action: WorkspaceGitAction,
@@ -2715,6 +2760,27 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::GetPullRequestReadiness { workspace } => {
             format!("get_pull_request_readiness workspace={workspace}")
         }
+        ArchcarRequest::StartShipping {
+            workspace,
+            thread_id,
+            without_review_bot,
+            ..
+        } => format!(
+            "start_shipping workspace={workspace} thread_id={thread_id:?} \
+             without_review_bot={without_review_bot}"
+        ),
+        ArchcarRequest::TakeShipStep { workspace, step } => {
+            format!("take_ship_step workspace={workspace} step={step:?}")
+        }
+        ArchcarRequest::StopShipping { workspace } => {
+            format!("stop_shipping workspace={workspace}")
+        }
+        ArchcarRequest::GetShipRun { workspace } => {
+            format!("get_ship_run workspace={workspace}")
+        }
+        ArchcarRequest::GetNextShipStep { workspace } => {
+            format!("get_next_ship_step workspace={workspace}")
+        }
         ArchcarRequest::GetWorkspaceGitActionPrompt {
             workspace,
             action,
@@ -3614,6 +3680,15 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         ArchcarResponse::PullRequestReadiness { workspace, text } => {
             format!("pull_request_readiness workspace={workspace} bytes={}", text.len())
         }
+        ArchcarResponse::ShipRun { workspace, run } => format!(
+            "ship_run workspace={workspace} state={:?}",
+            run.as_ref().map(|run| run.state)
+        ),
+        ArchcarResponse::NextShipStep {
+            workspace, text, ..
+        } => {
+            format!("next_ship_step workspace={workspace} bytes={}", text.len())
+        }
         ArchcarResponse::WorkspaceGitActionPrompt {
             workspace,
             action,
@@ -4045,6 +4120,10 @@ pub fn archcar_event_summary(event: &ArchcarEvent) -> String {
             "provider_interaction_resolved id={} kind={:?} status={:?}",
             interaction.id, interaction.kind, interaction.status
         ),
+        ArchcarEvent::ShipRunChanged { run } => format!(
+            "ship_run_changed workspace={} state={:?}",
+            run.workspace, run.state
+        ),
         ArchcarEvent::BackgroundTaskUpdated { task } => format!(
             "background_task_updated id={} status={}",
             task.id, task.status
@@ -4203,6 +4282,10 @@ pub enum ArchcarEvent {
     },
     ProviderInteractionResolved {
         interaction: ProviderInteractionRecord,
+    },
+    /// A branch being shipped moved on, or its run ended.
+    ShipRunChanged {
+        run: crate::ship::run::ShipRun,
     },
     /// A background development task advanced (including reaching a terminal
     /// state), so clients can update their strips and notify the user.
@@ -5293,6 +5376,25 @@ mod tests {
         assert_eq!(
             archcar_response_summary(&resp),
             "spotlight_status workspace=ws active=true"
+        );
+    }
+
+    #[test]
+    fn next_ship_step_round_trips_with_its_details() {
+        let resp = ArchcarResponse::NextShipStep {
+            workspace: "ws".to_owned(),
+            step: crate::ship::NextStep::RerunChecks {
+                checks: vec!["mac".to_owned()],
+                runs: vec![5],
+            },
+            text: "again".to_owned(),
+        };
+        let json = serde_json::to_value(&resp).unwrap();
+        assert_eq!(json["step"]["step"], "rerun_checks");
+        assert_eq!(json["step"]["runs"][0], 5);
+        assert_eq!(
+            serde_json::from_value::<ArchcarResponse>(json).unwrap(),
+            resp
         );
     }
 

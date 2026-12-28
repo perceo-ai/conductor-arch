@@ -8,7 +8,7 @@ use super::state::Asking;
 use super::update::{Msg, open_in_browser, update};
 use super::{model, next_branch};
 use crate::domain::Tone;
-use crate::domain::pull_request::{Action, Standing, Strip};
+use crate::domain::pull_request::{Action, NextButton, Offer, Standing, Strip};
 use crate::state::AppState;
 use crate::strings::pull_request as copy;
 use crate::theme::{Rgba, Theme, size, space, typography};
@@ -27,10 +27,31 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> Option<El> {
     let strip = model::strip(app, workspace)?;
     let asking = model::entry(app, workspace).and_then(|entry| entry.asking);
     let theme = &ui.theme;
-    let standing = copy::standing(&strip);
+    let offer = model::offer(app, workspace)?;
+    // What stands in the way says more than the checks behind it.
+    let (standing, title, tone, tally) = match &offer.notice {
+        Some(notice) => {
+            let words = copy::ship::notice(notice);
+            (words.clone(), words, notice.tone(), None)
+        }
+        None => (
+            copy::standing(&strip),
+            copy::title(&strip),
+            strip.standing.tone(),
+            tally(ui, &strip),
+        ),
+    };
 
-    let tally = tally(ui, &strip);
-    let title = ui::line(&copy::title(&strip), typography::CAPTION, ink(theme, strip.standing.tone()));
+    // The words are cut short in a narrow column, who started it is not.
+    let starter = offer.started_by.map(|_| {
+        ui::label(copy::ship::BY_YOU, typography::CAPTION, theme.text.label)
+            .key("pull-request-started-by")
+    });
+    let standing = match offer.started_by {
+        Some(who) => copy::ship::standing_started_by(&standing, who),
+        None => standing,
+    };
+    let title = ui::line(&title, typography::CAPTION, ink(theme, tone));
     // Beside a tally the words keep their width and the tally is cut short
     // instead: where things stand matters more than the count behind it.
     let title = if tally.is_some() { title.shrink_by(0.0) } else { title };
@@ -40,12 +61,21 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> Option<El> {
         .grow(1.0)
         .shrink()
         .min_w(0.0)
-        .child(glyph(ui, &strip))
+        .child(match &offer.notice {
+            Some(notice) => icon(&icons::ALERT_CIRCLE, size::ICON)
+                .color(ink(theme, notice.tone()).into())
+                .label(standing.clone())
+                .key("pull-request-glyph"),
+            None => glyph(ui, &strip),
+        })
         .children(number(app, ui, workspace, &strip))
         .child(title.key("pull-request-title"))
         .children(tally)
+        .children(starter)
         // One sentence for a screen reader, said again when it changes.
         .role("status")
+        // The column is narrow, and why shipping ended can be a long story.
+        .help(standing.clone())
         .label(standing)
         .live_region(LiveRegion::Polite)
         .key("pull-request-standing");
@@ -62,12 +92,23 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> Option<El> {
             .child(if strip.standing.is_merged() {
                 next_branch::button(ui, workspace, asking)
             } else {
-                button(ui, workspace, &strip, asking)
+                next(ui, workspace, &offer, asking)
             })
             .role("group")
             .label(copy::STRIP)
             .key("pull-request-strip"),
     )
+}
+
+/// The next step, and "Ship it" beside it.
+fn next(ui: &Ui, workspace: &str, offer: &Offer, asking: Option<Asking>) -> El {
+    let shippable = offer.ship && asking.is_none();
+    let waiting = shippable && offer.next.is_none();
+    row()
+        .items_center()
+        .gap(space::XS)
+        .children((!waiting).then(|| button(ui, workspace, offer, asking)))
+        .children(shippable.then(|| ship(ui, workspace, waiting)))
 }
 
 /// The colour of the words saying where things stand: green once it is
@@ -125,37 +166,75 @@ fn tally(ui: &Ui, strip: &Strip) -> Option<El> {
 /// outweighed everything else there.
 const QUIET: ButtonVariant = ButtonVariant::Neutral;
 
-/// The action button. It is always there, so the strip does not jump: with
-/// nothing to do it is disabled and says why, and while a request is on its
-/// way it says so.
-fn button(ui: &Ui, workspace: &str, strip: &Strip, asking: Option<Asking>) -> El {
-    let built = match (asking, strip.action()) {
+/// What pressing `next` is called, and what it really does.
+fn words(next: &NextButton) -> (&'static str, String) {
+    match next {
+        NextButton::Ask(action) => (copy::action(*action), copy::action_help(*action).to_owned()),
+        NextButton::Take(step) => (copy::ship::take(step), copy::ship::take_help(step)),
+        NextButton::GoWithoutBot => (
+            copy::ship::WITHOUT_REVIEW,
+            copy::ship::WITHOUT_REVIEW_HELP.to_owned(),
+        ),
+        NextButton::StopShipping => (copy::ship::STOP, copy::ship::STOP_HELP.to_owned()),
+    }
+}
+
+/// The button for the next step. It stays while there is nothing to do, so
+/// the strip does not jump: it is disabled then and says why. Only while
+/// there is something to wait for is "Ship it" in its place.
+fn button(ui: &Ui, workspace: &str, offer: &Offer, asking: Option<Asking>) -> El {
+    let off = asking.is_some() || offer.next.is_none();
+    let built = match (asking, &offer.next) {
         (Some(Asking::Strip(_)), _) => Button::new(copy::ASKING)
             .variant(ButtonVariant::Loading)
-            .aria_disabled(true)
             .help(copy::ALREADY_ASKING),
-        (Some(Asking::Review | Asking::NewBranch), Some(action)) => Button::new(copy::action(action))
+        (Some(Asking::Step | Asking::Ship), _) => Button::new(copy::ship::WORKING)
+            .variant(ButtonVariant::Loading)
+            .help(copy::ship::WORKING_HELP),
+        (Some(Asking::Review | Asking::NewBranch), Some(next)) => Button::new(words(next).0)
             .variant(QUIET)
-            .aria_disabled(true)
             .help(copy::ALREADY_ASKING),
         (_, None) => Button::new(copy::action(Action::CreatePullRequest))
             .variant(QUIET)
-            .aria_disabled(true)
             .help(copy::NOTHING_TO_DO),
-        (None, Some(action)) => {
+        (None, Some(next)) => {
             let name = workspace.to_owned();
-            Button::new(copy::action(action))
+            let (label, help) = words(next);
+            Button::new(label)
                 .variant(QUIET)
-                .help(copy::action_help(action))
+                .help(help.as_str())
                 .on_press(move |app: &mut AppState| update(app, Msg::Act(name.clone())))
         }
     };
     // It keeps the keyboard while the agent is asked, with nothing to press.
     // Switched off (as the kit's loading look is) it would hand it to the
     // link beside it, and Return would open the browser.
-    let off = asking.is_some() || strip.action().is_none();
-    let button = built.build(&ui.kit).disabled(false).aria_disabled(off);
+    let button = built
+        .aria_disabled(off)
+        .build(&ui.kit)
+        .disabled(false)
+        .aria_disabled(off);
     // Once the request has gone through it can be pressed again, still with
     // the keyboard: another Return must not send another. Space presses it.
     button.focusable(true).no_press_on_return().key("pull-request-action")
+}
+
+/// "Ship it": a small icon beside the next step, or in words where there is
+/// no step to take now.
+fn ship(ui: &Ui, workspace: &str, in_words: bool) -> El {
+    let name = workspace.to_owned();
+    let press = move |app: &mut AppState| update(app, Msg::Ship(name.clone()));
+    let button = if in_words {
+        Button::new(copy::ship::SHIP)
+            .variant(QUIET)
+            .help(copy::ship::SHIP_HELP)
+            .on_press(press)
+            .build(&ui.kit)
+    } else {
+        ui::icon_button(&icons::GIT_MERGE, copy::ship::SHIP)
+            .help(copy::ship::SHIP_HELP)
+            .on_press(press)
+            .build(&ui.kit)
+    };
+    button.no_press_on_return().key("pull-request-ship")
 }

@@ -603,6 +603,8 @@ ARCHDUCTOR_ARCHCAR_HTTP=7463 archcar     # bare port = loopback only
 
 - `POST /rpc` — a request like `{"type":"list_repositories"}` in, its
   response out. `{"type":"subscribe"}` streams events as NDJSON.
+  Shipping a branch and taking a step towards its merge are refused here:
+  they approve a merge, and a bare request does not show that a person asked.
 - `POST /mcp` — one MCP JSON-RPC message per request
   (`initialize`, `tools/list`, `tools/call`).
 - `GET /healthz` — no credential needed.
