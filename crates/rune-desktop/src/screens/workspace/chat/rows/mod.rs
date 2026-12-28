@@ -19,6 +19,7 @@ mod prose;
 pub mod transcript;
 mod watch;
 
+use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -104,6 +105,16 @@ fn label(this: &Row) -> String {
 /// What a subagent said: an event by class, prose by nature.
 fn says_prose(this: &Row) -> bool {
     this.kind == RowKind::NestedTranscript && this.children.is_empty()
+}
+
+/// The markdown a row is drawn from, for the rows that are.
+#[must_use]
+pub fn source(this: &Row) -> Option<Cow<'_, str>> {
+    match this.kind.shape() {
+        Some(RowShape::UserMessage | RowShape::AssistantMessage) => Some(Cow::Borrowed(&this.body)),
+        Some(RowShape::Event) if says_prose(this) => Some(Cow::Owned(facts::subagent::report(&this.body))),
+        _ => None,
+    }
 }
 
 /// `block` with its copy button laid over the top right corner, on a ground
