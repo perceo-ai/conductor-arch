@@ -1,18 +1,5 @@
 # Progress
 
-## A Notification Opens Its Chat (2026-12-27)
-
-- Rune posted notifications with the chat's id attached and nothing listened
-  for a click, so clicking one only brought the app forward. A click now opens
-  the chat: an Archductor's page, or the workspace with that chat's tab. A
-  click that starts the app waits for the lists to land.
-- An Archductor the app has not listed yet is asked for by name before the
-  notification is posted, and the hidden home workspace is never named.
-- Not done: the iPhone app still says "Thread N" for an Archductor and its tap
-  opens nothing (`AppModel.observeNotifications` only knows workspaces). A
-  click on a real macOS banner was not tried; the click handler is covered
-  from the payload onward.
-
 ## OAuth On Top Of The Named Tokens (2026-12-26)
 
 - Step 4 (last) of the remote-access track (design:
