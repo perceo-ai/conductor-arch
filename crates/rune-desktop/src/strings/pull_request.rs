@@ -195,6 +195,45 @@ pub mod checks {
         format!("Open the {name} check in the browser")
     }
 
+    pub const LOG: &str = "End of the log";
+    pub const NO_LOG: &str = "There is no log for this one";
+    pub const LOADING_WHY: &str = "Asking GitHub why…";
+    pub const WHY_NOT_LOADED: &str = "GitHub could not say why";
+    pub const RUNNING_AGAIN: &str = "Running the check again";
+    pub const NOT_RUN_AGAIN: &str = "The check could not be run again";
+
+    #[must_use]
+    pub fn run_again(name: &str) -> String {
+        format!("Run {name} again")
+    }
+
+    #[must_use]
+    pub fn show_why(name: &str) -> String {
+        format!("Show why {name} stopped")
+    }
+
+    #[must_use]
+    pub fn hide_why(name: &str) -> String {
+        format!("Hide why {name} stopped")
+    }
+
+    /// What a screen reader calls the explanation under a row.
+    #[must_use]
+    pub fn why(name: &str) -> String {
+        format!("Why {name} stopped")
+    }
+
+    /// Where a job stopped, as far as GitHub says.
+    #[must_use]
+    pub fn stopped_at(step: Option<&str>, runner: Option<&str>) -> Option<String> {
+        match (step, runner) {
+            (Some(step), Some(runner)) => Some(format!("Stopped at {step}, on {runner}")),
+            (Some(step), None) => Some(format!("Stopped at {step}")),
+            (None, Some(runner)) => Some(format!("Ran on {runner}")),
+            (None, None) => None,
+        }
+    }
+
     /// One row, read out whole: `build, passed`.
     #[must_use]
     pub fn row(name: &str, result: &str) -> String {
@@ -295,6 +334,7 @@ mod tests {
                 failed: 1,
                 pending: 0,
                 skipped: 0,
+                cancelled: 0,
             }),
             ..strip(Standing::Git(GitStateKind::ChecksFailed))
         };
@@ -309,6 +349,7 @@ mod tests {
                 failed: 0,
                 pending: 0,
                 skipped: 2,
+                cancelled: 0,
             }),
             ..strip(Standing::Git(GitStateKind::ChecksUnknown))
         };

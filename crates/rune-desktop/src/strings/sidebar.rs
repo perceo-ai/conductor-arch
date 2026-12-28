@@ -187,6 +187,7 @@ mod tests {
                 failed: 1,
                 pending: 0,
                 skipped: 0,
+                cancelled: 0,
             }),
         };
         assert_eq!(git_state(state), "Checks failing · 19/20 passed, 1 failed");

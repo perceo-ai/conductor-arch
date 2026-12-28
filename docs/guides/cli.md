@@ -365,6 +365,8 @@ archductor pr create fix-auth --title "Fix auth" --draft
 archductor pr create fix-auth --from-context         # title and body from the generated draft
 archductor pr view fix-auth                          # re-reads GitHub: "checks: failing (19/20 passed, 1 failed)"
 archductor pr checks fix-auth
+archductor pr check-log fix-auth <check-url>         # why a GitHub Actions check stopped, and the end of its log
+archductor pr rerun fix-auth <check-url>             # run that job again
 archductor pr summary fix-auth --agent-prompt
 archductor pr resolve-thread fix-auth <thread-id>
 archductor pr reopen-thread fix-auth <thread-id>

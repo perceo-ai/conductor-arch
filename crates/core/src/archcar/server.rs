@@ -3080,6 +3080,14 @@ fn dispatch_request_with_auth(
             let summary = store.workflow_runs(&workspace)?;
             Ok(ArchcarResponse::WorkflowRuns { workspace, summary })
         }),
+        ArchcarRequest::GetCheckFailure { workspace, job } => with_store(state, |store| {
+            let failure = store.check_failure(&workspace, job)?;
+            Ok(ArchcarResponse::CheckFailure { workspace, failure })
+        }),
+        ArchcarRequest::RerunCheck { workspace, job } => with_store(state, |store| {
+            store.rerun_check(&workspace, job)?;
+            Ok(ArchcarResponse::Ack)
+        }),
         ArchcarRequest::ListSkillCatalog => {
             let home = crate::platform::home_dir().unwrap_or_else(|| PathBuf::from("."));
             match crate::skill_catalog::catalog(&home) {
@@ -8695,6 +8703,7 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::GetSyncPlan { .. }
             | ArchcarRequest::ListSkillCatalog
             | ArchcarRequest::ListWorkflowRuns { .. }
+            | ArchcarRequest::GetCheckFailure { .. }
             | ArchcarRequest::ListChatThreads { .. }
             | ArchcarRequest::GetChatProjection { .. }
             | ArchcarRequest::ListChatTranscripts { .. }

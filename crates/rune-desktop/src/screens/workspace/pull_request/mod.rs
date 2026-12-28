@@ -9,6 +9,7 @@
 
 mod agent;
 pub mod checks_panel;
+mod failure;
 pub mod model;
 mod next_branch;
 mod panel;

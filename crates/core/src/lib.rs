@@ -10,6 +10,7 @@ pub mod chat_attachments;
 pub mod chat_store;
 pub mod chat_transcript;
 pub mod chat_usage;
+pub mod check_failure;
 mod checkout_files;
 pub mod codex_tui;
 pub mod doctor;

@@ -5787,6 +5787,67 @@ impl WorkspaceStore {
         }
     }
 
+    /// Run a check again: one job, or what failed in a run.
+    pub fn rerun_check(&self, name: &str, job: crate::check_failure::ActionsJob) -> Result<()> {
+        let workspace = self.get_by_name(name)?;
+        command_output_owned(
+            &workspace.path,
+            "gh",
+            &crate::check_failure::rerun_args(job),
+        )?;
+        self.record_workspace_event(
+            workspace.id,
+            &workspace.name,
+            "checks.rerun",
+            &format!("Ran workflow run {} again", job.run),
+        )?;
+        Ok(())
+    }
+
+    /// Why a check did not pass. Each part is asked for on its own, so what
+    /// one of them cannot say does not hide the rest: a runner that was shut
+    /// down leaves a reason and no log. Only when nothing at all can be read
+    /// is that an error.
+    pub fn check_failure(
+        &self,
+        name: &str,
+        job: crate::check_failure::ActionsJob,
+    ) -> Result<crate::check_failure::CheckFailure> {
+        use crate::check_failure::{api_args, job_to_explain, log_args, parse_job, parse_reasons};
+        let workspace = self.get_by_name(name)?;
+        let gh = |args: Vec<String>| command_output_owned(&workspace.path, "gh", &args);
+        let id = match job.job {
+            Some(id) => id,
+            None => {
+                let jobs = gh(api_args(&format!(
+                    "actions/runs/{}/jobs?per_page=100",
+                    job.run
+                )))?;
+                job_to_explain(&jobs).context("no job in this run failed")?
+            }
+        };
+        let read = gh(api_args(&format!("actions/jobs/{id}")));
+        let mut failure = read.as_deref().map(parse_job).unwrap_or_default();
+        // A job and its check run share a number.
+        failure.reasons = gh(api_args(&format!("check-runs/{id}/annotations")))
+            .map(|output| parse_reasons(&output))
+            .unwrap_or_default();
+        // A job that was cancelled has no failed step, only its whole log.
+        let log = gh(log_args(id, true))
+            .ok()
+            .filter(|log| !log.trim().is_empty())
+            .map_or_else(|| gh(log_args(id, false)), Ok);
+        failure.log = log
+            .as_deref()
+            .map(crate::check_failure::tidy_log)
+            .unwrap_or_default();
+        if failure.reasons.is_empty() && failure.log.is_empty() {
+            read?;
+            log?;
+        }
+        Ok(failure)
+    }
+
     pub fn pull_request_checks(&self, name: &str) -> Result<String> {
         let workspace = self.get_by_name(name)?;
         let args = self.gh_pr_args_for_workspace(&workspace, "checks", &[])?;
@@ -7398,7 +7459,8 @@ mutation($threadId: ID!) {{
                 let failing = readiness
                     .checks
                     .iter()
-                    .filter(|check| check.is_failure())
+                    // A cancelled check has not said the branch is good.
+                    .filter(|check| check.is_failure() || check.is_cancelled())
                     .collect::<Vec<_>>();
                 if !failing.is_empty() {
                     let names = failing
@@ -27098,6 +27160,11 @@ deploy\tpending\t10s\thttps://github.com/example/demo/actions/3
                     detail: None,
                 },
                 PullRequestCheckRun {
+                    name: "docs".to_owned(),
+                    status: "CANCELLED".to_owned(),
+                    detail: None,
+                },
+                PullRequestCheckRun {
                     name: "lint".to_owned(),
                     status: "SUCCESS".to_owned(),
                     detail: None,
@@ -27126,6 +27193,7 @@ deploy\tpending\t10s\thttps://github.com/example/demo/actions/3
             "- Failing check unit: FAILURE - https://github.com/example/demo/actions/runs/1"
         ));
         assert!(text.contains("- Pending check e2e: IN_PROGRESS"));
+        assert!(text.contains("- Cancelled check docs: CANCELLED"));
         assert!(
             text.contains("- Failing deployment Preview: FAILURE - https://preview.example.com")
         );
@@ -27947,6 +28015,74 @@ if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$5" = "headRefOid" ]; then
 fi
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
   printf '{"reviewDecision":"APPROVED","latestReviews":[],"comments":[],"statusCheckRollup":[{"name":"unit","conclusion":"FAILURE","detailsUrl":"https://example.test/unit"}]}\n'
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then
+  printf 'merge should not run\n' >&2
+  exit 1
+fi
+echo "unexpected gh args: $*" >&2
+exit 1
+"#,
+        );
+        let db_path = temp.path().join("state.db");
+
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo_path,
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join("workspaces/demo")),
+            })
+            .unwrap();
+
+        let store = WorkspaceStore::open(&db_path).unwrap();
+        let workspace = store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        store
+            .record_pull_request(workspace.id, "https://github.com/example/demo/pull/42")
+            .unwrap();
+
+        let err = store
+            .merge_pull_request("berlin", Some("squash"))
+            .unwrap_err();
+
+        assert!(err.to_string().contains("1 failing check(s) remain"));
+        assert!(err.to_string().contains("unit"));
+    }
+
+    #[test]
+    fn merge_pull_request_blocks_a_check_cancelled_after_it_passed() {
+        let mut env = EnvGuard::lock();
+        let temp = tempfile::tempdir().unwrap();
+        let repo_path = init_repo(temp.path().join("demo"));
+        fs::create_dir(repo_path.join(".archductor")).unwrap();
+        fs::write(
+            repo_path.join(".archductor/settings.toml"),
+            r#"
+[customization.merge_rules]
+block_on_failed_checks = true
+"#,
+        )
+        .unwrap();
+        install_fake_gh(
+            &mut env,
+            temp.path(),
+            r#"#!/bin/sh
+if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$5" = "headRefOid" ]; then
+  printf '{"headRefOid":"%s","state":"MERGED"}\n' "$(git rev-parse HEAD)"
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  printf '{"reviewDecision":"APPROVED","latestReviews":[],"comments":[],"statusCheckRollup":[{"workflowName":"CI","name":"unit","conclusion":"SUCCESS","detailsUrl":"https://github.com/o/r/actions/runs/5/job/50"},{"workflowName":"CI","name":"unit","conclusion":"CANCELLED","detailsUrl":"https://github.com/o/r/actions/runs/6/job/60"}]}\n'
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then

@@ -173,6 +173,7 @@ mod tests {
                 failed: 1,
                 pending: 0,
                 skipped: 0,
+                cancelled: 0,
             }),
         }
     }

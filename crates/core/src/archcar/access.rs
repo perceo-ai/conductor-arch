@@ -307,6 +307,8 @@ mod tests {
             "refresh_pull_request",
             "create_pull_request",
             "merge_pull_request",
+            "rerun_check",
+            "get_check_failure",
             "resolve_review_thread",
             "add_repository",
             "import_workspace_from_remote",

@@ -550,6 +550,17 @@ pub enum ArchcarRequest {
     ListWorkflowRuns {
         workspace: String,
     },
+    /// Why a check did not pass: its step, what the runner said, and the end
+    /// of its log.
+    GetCheckFailure {
+        workspace: String,
+        job: crate::check_failure::ActionsJob,
+    },
+    /// Run a check again: one job, or what failed in a run.
+    RerunCheck {
+        workspace: String,
+        job: crate::check_failure::ActionsJob,
+    },
     GetChecksSummary {
         workspace: String,
     },
@@ -1561,6 +1572,10 @@ pub enum ArchcarResponse {
         workspace: String,
         summary: crate::github_actions::WorkflowRunSummary,
     },
+    CheckFailure {
+        workspace: String,
+        failure: crate::check_failure::CheckFailure,
+    },
     ChecksSummary {
         workspace: String,
         summary: ArchcarChecksSummary,
@@ -2444,6 +2459,12 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ListWorkflowRuns { workspace } => {
             format!("list_workflow_runs workspace={workspace}")
         }
+        ArchcarRequest::GetCheckFailure { workspace, job } => {
+            format!("get_check_failure workspace={workspace} run={}", job.run)
+        }
+        ArchcarRequest::RerunCheck { workspace, job } => {
+            format!("rerun_check workspace={workspace} run={}", job.run)
+        }
         ArchcarRequest::InstallCatalogSkill { name, .. } => {
             format!("install_catalog_skill name={name}")
         }
@@ -3275,6 +3296,11 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             summary.runs.len(),
             summary.failing,
             summary.running
+        ),
+        ArchcarResponse::CheckFailure { workspace, failure } => format!(
+            "check_failure workspace={workspace} reasons={} log_chars={}",
+            failure.reasons.len(),
+            failure.log.len()
         ),
         ArchcarResponse::SkillCatalog { catalog } => {
             format!("skill_catalog count={}", catalog.skills.len())
