@@ -9,20 +9,22 @@ use super::limits::QUEUED_LINES;
 use super::model::Target;
 use super::update::{Msg, QueueAction, update};
 use super::{handoff, keys};
+use crate::screens::workspace::chat::waiting;
 use crate::state::AppState;
 use crate::strings::composer as copy;
+use crate::strings::usage_limit as limit_copy;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Ui, icons};
 use crate::ui::ScrollFaded as _;
 
 pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
     let chat = app.screens.workspace.chat.chat(target.thread_id)?;
-    if chat.queue.is_empty() {
-        return None;
-    }
+    let queue = waiting(&chat.queue).collect::<Vec<_>>();
+    let last = queue.len().checked_sub(1)?;
     let theme = &ui.theme;
-    let last = chat.queue.len() - 1;
-    let rows = chat.queue.iter().enumerate().map(|(index, queued)| {
+    let held = chat.usage_limit.as_ref().is_some_and(|limit| limit.stop.holds_queue);
+    let heading = if held { limit_copy::QUEUE_HEADING } else { copy::QUEUE_HEADING };
+    let rows = queue.into_iter().enumerate().map(|(index, queued)| {
         item(ui, target, queued, index, last)
     });
     let scroller = col()
@@ -37,7 +39,7 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
             .key(keys::control(target.thread_id, keys::QUEUE))
             .w_full()
             .gap(space::XS)
-            .child(ui::label(copy::QUEUE_HEADING, typography::CAPTION_STRONG, theme.text.label))
+            .child(ui::label(heading, typography::CAPTION_STRONG, theme.text.label))
             .child(scroller),
     )
 }

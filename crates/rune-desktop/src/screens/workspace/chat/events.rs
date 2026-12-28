@@ -19,7 +19,8 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
                 chat.sync.request();
             }
         }
-        ArchcarEvent::TurnCompleted { thread_id, .. } => flush(state, *thread_id),
+        ArchcarEvent::TurnCompleted { thread_id, .. }
+        | ArchcarEvent::ChatStopChanged { thread_id } => flush(state, *thread_id),
         ArchcarEvent::ProviderInteractionRequested { interaction }
         | ArchcarEvent::ProviderInteractionResolved { interaction } => {
             flush(state, interaction.thread_id);
@@ -46,7 +47,7 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
                 });
                 // A replay is the daemon repeating itself after this app
                 // reconnected, not the agent starting again.
-                if !(*replayed && matches!(chat.phase, Phase::Failed(_))) {
+                if !(*replayed && matches!(chat.phase, Phase::Failed(_) | Phase::Limited(_))) {
                     chat.phase = Phase::Ready;
                 }
             }
@@ -79,10 +80,15 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         ArchcarEvent::SessionError {
             thread_id: Some(thread_id),
             message,
+            usage_limit,
             ..
         } => {
             if let Some(chat) = state.chats.get_mut(thread_id) {
-                chat.fail(message.clone());
+                if *usage_limit {
+                    chat.fail_at_limit(message.clone());
+                } else {
+                    chat.fail(message.clone());
+                }
             }
         }
         ArchcarEvent::ChatPlanUpdated {

@@ -302,6 +302,7 @@ fn a_failed_agent_session_is_said_in_the_banner_and_can_be_dismissed() {
         session_id: Some(SESSION),
         thread_id: Some(THREAD),
         message: "the agent exited with status 1".to_owned(),
+        usage_limit: false,
     });
     let tree = harness.tree();
     let banner = tree.find(&control(keys::BANNER)).expect("the banner");
@@ -318,6 +319,7 @@ fn fail(harness: &mut Harness) {
         session_id: Some(SESSION),
         thread_id: Some(THREAD),
         message: "Not logged in".to_owned(),
+        usage_limit: false,
     });
     // The daemon says this straight after a failed turn: the agent can take
     // another message.

@@ -179,6 +179,7 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
             session_id: None,
             thread_id: None,
             message,
+            ..
         } => shell_start_failed(app, message),
         ArchcarEvent::WorkspaceRenamed {
             old_name, new_name, ..

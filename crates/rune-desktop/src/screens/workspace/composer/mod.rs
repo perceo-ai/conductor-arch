@@ -34,6 +34,7 @@ mod sources;
 mod state;
 mod toolbar;
 mod update;
+mod usage_limit;
 mod view;
 
 #[cfg(test)]

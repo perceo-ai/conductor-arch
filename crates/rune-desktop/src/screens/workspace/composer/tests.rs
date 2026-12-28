@@ -1,6 +1,7 @@
 //! The composer in the running app, against a fake daemon.
 
 mod desk;
+mod limit;
 mod parity;
 
 use std::path::Path;

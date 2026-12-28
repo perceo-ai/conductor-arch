@@ -277,6 +277,7 @@ pub fn event_notification_in(
             session_id,
             thread_id,
             message,
+            ..
         } => Some(EventNotification {
             id: format!(
                 "session-error-{}-{}",
@@ -1189,6 +1190,7 @@ mod tests {
                 session_id: Some(1),
                 thread_id: Some(2),
                 message: "codex exited\n\n  with status 1".to_owned(),
+                usage_limit: false,
             },
             NotificationContext {
                 workspace: Some("antix"),

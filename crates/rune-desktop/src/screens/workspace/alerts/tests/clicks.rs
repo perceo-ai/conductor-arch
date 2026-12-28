@@ -31,6 +31,7 @@ fn failed(thread_id: i64) -> ArchcarEvent {
         session_id: Some(thread_id + 1_000),
         thread_id: Some(thread_id),
         message: "the agent stopped".to_owned(),
+        usage_limit: false,
     }
 }
 

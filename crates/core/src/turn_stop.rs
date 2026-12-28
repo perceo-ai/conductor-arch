@@ -21,6 +21,18 @@ use crate::workspace::{timestamp, SessionKind, WorkspaceStore};
 
 /// Cleared stops kept for their shapes. The current ones are always kept.
 const KEPT_CLEARED_STOPS: i64 = 200;
+/// How far this machine's local time is ahead of UTC at `at` (epoch seconds),
+/// in seconds. SQLite knows the time zone rules, so no other library is needed.
+pub fn local_utc_offset(at: i64) -> Option<i64> {
+    let conn = rusqlite::Connection::open_in_memory().ok()?;
+    conn.query_row(
+        "SELECT CAST(strftime('%s', ?1, 'unixepoch', 'localtime') AS INTEGER) - ?1",
+        [at],
+        |row| row.get(0),
+    )
+    .ok()
+}
+
 /// How long after a limit's reset the messages behind it wait. The provider's
 /// clock and ours need not agree.
 const RESET_GRACE_SECONDS: i64 = 60;
@@ -104,6 +116,10 @@ impl TurnStop {
         }
     }
 
+    pub fn is_usage_limit(&self) -> bool {
+        self.cause == TurnStopCause::UsageLimit
+    }
+
     /// Add what a later message about this same stop said. The caller has made
     /// sure that it is about the same one and names no other reason.
     #[must_use]
@@ -152,11 +168,26 @@ pub struct ChatStop {
     /// and nothing will continue it unless the person says so.
     #[serde(default)]
     pub can_continue: bool,
+    /// Epoch seconds at which the chat would continue if the person said so
+    /// now; absent when it would at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continues_at: Option<i64>,
     #[serde(default)]
     pub shapes: Vec<Value>,
 }
 
 impl ChatStop {
+    /// Which limit was reached, such as "5-hour usage limit".
+    pub fn limit_name(&self) -> &'static str {
+        match self.window.as_deref() {
+            Some("five_hour") => "5-hour usage limit",
+            Some("seven_day") => "Weekly usage limit",
+            Some("seven_day_opus") => "Weekly Opus usage limit",
+            Some("seven_day_sonnet") => "Weekly Sonnet usage limit",
+            _ => "Usage limit",
+        }
+    }
+
     /// What happens to the messages held back, if there are any.
     pub fn describe_waiting(&self, now: i64) -> Option<String> {
         if !self.holds_queue || self.waiting_messages == 0 {
@@ -188,13 +219,7 @@ impl ChatStop {
     pub fn describe(&self, now: i64) -> String {
         match self.cause {
             TurnStopCause::UsageLimit => {
-                let limit = match self.window.as_deref() {
-                    Some("five_hour") => "5-hour usage limit",
-                    Some("seven_day") => "Weekly usage limit",
-                    Some("seven_day_opus") => "Weekly Opus usage limit",
-                    Some("seven_day_sonnet") => "Weekly Sonnet usage limit",
-                    _ => "Usage limit",
-                };
+                let limit = self.limit_name();
                 match self.resets_at {
                     Some(at) if at > now => {
                         format!("{limit} reached; resets in {}", span(at - now))
@@ -553,7 +578,12 @@ impl LimitStop {
 /// that others ran into before its own wait was over: until that limit resets,
 /// or for an hour when the provider refused after the reset and named no time.
 fn sends_at(stop: &LimitStop, limits: &[LimitStop], now: i64) -> Option<i64> {
-    let own = stop.reset().filter(|_| stop.waits)?;
+    stop.waits.then(|| opens_at(stop, limits, now)).flatten()
+}
+
+/// The same, whether or not the person stopped the chat.
+fn opens_at(stop: &LimitStop, limits: &[LimitStop], now: i64) -> Option<i64> {
+    let own = stop.reset()?;
     let at = limits
         .iter()
         .filter(|other| other.id != stop.id && other.holds(stop))
@@ -589,6 +619,7 @@ fn row_to_chat_stop(row: &Row<'_>) -> rusqlite::Result<ChatStop> {
         sends_at: None,
         continuing: row.get(14)?,
         can_continue: row.get(12)? && row.get(15)?,
+        continues_at: None,
     })
 }
 
@@ -602,7 +633,12 @@ impl WorkspaceStore {
     /// A message that had been let out of the queue and was refused before the
     /// agent did anything goes back to the front of it. Returns whether one did.
     pub fn record_turn_stop(&self, thread_id: i64, stop: &TurnStop) -> Result<bool> {
-        let tx = self.conn.unchecked_transaction()?;
+        // It reads before it writes, so it takes the write lock first: another
+        // write in between would otherwise make it fail.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let refused = if stop.nothing_done && stop.cause == TurnStopCause::UsageLimit {
             self.released_message(thread_id)?
         } else {
@@ -964,11 +1000,13 @@ impl WorkspaceStore {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let (limits, now) = (self.limit_stops()?, epoch_now());
         for stop in &mut stops {
-            stop.sends_at = limits
-                .iter()
-                .find(|limit| limit.id == stop.id)
-                .and_then(|limit| sends_at(limit, &limits, now));
+            let limit = limits.iter().find(|limit| limit.id == stop.id);
+            stop.sends_at = limit.and_then(|limit| sends_at(limit, &limits, now));
             stop.can_continue &= !(stop.continuing && stop.sends_at.is_some());
+            stop.continues_at = limit
+                .filter(|_| stop.can_continue)
+                .and_then(|limit| opens_at(limit, &limits, now))
+                .filter(|at| *at > now);
         }
         Ok(stops)
     }

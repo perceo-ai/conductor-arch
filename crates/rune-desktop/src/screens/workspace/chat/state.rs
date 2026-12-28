@@ -6,7 +6,7 @@ use archductor_core::archcar::protocol::QueuedArchcarInput;
 use archductor_core::provider_interactions::ProviderInteractionRecord;
 
 use super::cards::Cards;
-use super::pull::{LastSaid, Pulled};
+use super::pull::{LastSaid, Limit, Pulled};
 use super::rows::transcript;
 use super::scroll::Scroll;
 use super::sync::Sync;
@@ -41,6 +41,8 @@ pub enum Phase {
     Launching,
     /// The session failed, with the daemon's message.
     Failed(String),
+    /// A usage limit refused the turn, with the daemon's message.
+    Limited(String),
 }
 
 /// A message typed here that the daemon has not shown back yet.
@@ -79,6 +81,9 @@ pub struct Chat {
     pub approval: Approval,
     pub session: Option<SessionFacts>,
     pub phase: Phase,
+    /// The usage limit that stops the chat, and its reset once that has passed.
+    pub usage_limit: Option<Limit>,
+    pub limit_over: Option<i64>,
     pub sync: Sync,
     pub scroll: Scroll,
     /// The first row on screen.
@@ -100,6 +105,8 @@ pub struct Chat {
     last_said: Option<String>,
     /// What that was when the session failed.
     failed_on: Option<String>,
+    /// What a usage limit said while an earlier failure was still on show.
+    limited_since: Option<String>,
     /// A read that began before the failure has yet to land. It cannot say
     /// what came after.
     failure_unread: bool,
@@ -200,7 +207,23 @@ impl Chat {
     /// The agent session failed, with the daemon's message. It stays said
     /// until the next message, a restart, or the person dismisses it.
     pub(super) fn fail(&mut self, message: String) {
-        self.phase = Phase::Failed(message);
+        self.failed_as(Phase::Failed(message));
+    }
+
+    /// A usage limit refused the turn, with the daemon's message. A failure on
+    /// show stays: the card about the limit speaks for this one, and only a
+    /// newer message takes the other down.
+    pub(super) fn fail_at_limit(&mut self, message: String) {
+        if matches!(self.phase, Phase::Failed(_)) {
+            self.limited_since = Some(message);
+        } else {
+            self.failed_as(Phase::Limited(message));
+        }
+    }
+
+    fn failed_as(&mut self, phase: Phase) {
+        self.phase = phase;
+        self.limited_since = None;
         self.failed_on.clone_from(&self.last_said);
         self.failure_unread = self.sync.in_flight();
     }
@@ -224,8 +247,15 @@ impl Chat {
             self.failed_on = Some(last_said.id.clone());
         }
         let another = self.failed_on.as_ref() != Some(&last_said.id);
-        if matches!(self.phase, Phase::Failed(_)) && !stale && another && !last_said.failed {
-            self.phase = Phase::Ready;
+        let failed = matches!(self.phase, Phase::Failed(_) | Phase::Limited(_));
+        if failed && !stale && another {
+            if !last_said.failed {
+                self.phase = Phase::Ready;
+            } else if let Some(message) = self.limited_since.take() {
+                // It was the newer message that ran into the limit.
+                self.phase = Phase::Limited(message);
+                self.failed_on = Some(last_said.id.clone());
+            }
         }
         self.last_said = Some(last_said.id);
     }
@@ -258,6 +288,7 @@ impl Chat {
             self.plan = plan;
         }
         self.session = pulled.session;
+        self.usage_limit = pulled.limit;
         if self.session.is_some() && self.phase == Phase::Launching {
             self.phase = Phase::Ready;
         }

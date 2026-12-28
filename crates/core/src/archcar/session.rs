@@ -453,6 +453,7 @@ fn report_refused_codex_input(
     started: &SessionSnapshot,
     local_input_id: &str,
     message: String,
+    usage_limit: bool,
 ) {
     append_runtime_provider_event(
         runtime_store,
@@ -478,6 +479,7 @@ fn report_refused_codex_input(
         session_id: Some(started.session_id),
         thread_id: Some(started.thread_id),
         message,
+        usage_limit,
     });
 }
 
@@ -1116,6 +1118,7 @@ fn save_input_finished(
             session_id: Some(started.session_id),
             thread_id: Some(started.thread_id),
             message: format!("Provider input terminal persistence failed: {err:#}"),
+            usage_limit: false,
         });
         return;
     }
@@ -1197,6 +1200,7 @@ fn apply_harness_effect(
                     session_id: Some(started.session_id),
                     thread_id: Some(started.thread_id),
                     message: format!("Provider input acknowledgement persistence failed: {err:#}"),
+                    usage_limit: false,
                 });
             }
         }
@@ -1307,6 +1311,7 @@ fn apply_harness_effect(
                         session_id: Some(started.session_id),
                         thread_id: Some(started.thread_id),
                         message: format!("Provider interaction registration failed: {err:#}"),
+                        usage_limit: false,
                     });
                 }
             }
@@ -1316,6 +1321,7 @@ fn apply_harness_effect(
                 session_id: Some(started.session_id),
                 thread_id: Some(started.thread_id),
                 message,
+                usage_limit: false,
             });
         }
         HarnessEffect::TurnFailed { id, message } => {
@@ -2301,6 +2307,7 @@ fn apply_provider_control_plan(
                 session_id: Some(started.session_id),
                 thread_id: Some(started.thread_id),
                 message: reason,
+                usage_limit: false,
             });
         }
     }
@@ -2687,6 +2694,7 @@ fn run_session_loop(
                     session_id: Some(started.session_id),
                     thread_id: Some(started.thread_id),
                     message: format!("Could not seed runtime input sequence: {err:#}"),
+                    usage_limit: false,
                 });
                 return;
             }
@@ -2747,6 +2755,7 @@ fn run_session_loop(
                                     session_id: Some(current.session_id),
                                     thread_id: Some(current.thread_id),
                                     message,
+                                    usage_limit: false,
                                 });
                                 let stopped = pty
                                     .pid()
@@ -3118,6 +3127,7 @@ fn run_session_loop(
                     session_id: Some(current.session_id),
                     thread_id: Some(current.thread_id),
                     message: err.to_string(),
+                    usage_limit: false,
                 });
                 break;
             }
@@ -3209,6 +3219,7 @@ fn run_codex_app_server_session_loop(
                 session_id: Some(started.session_id),
                 thread_id: Some(started.thread_id),
                 message: format!("Could not resolve general prompt: {err:#}"),
+                usage_limit: false,
             });
             None
         }
@@ -3476,6 +3487,7 @@ fn run_codex_app_server_session_loop(
                                             &pending.local_input_id,
                                             "Codex app-server thread is not initialized yet"
                                                 .to_owned(),
+                                            false,
                                         );
                                         retire_failed_codex_input(
                                             &runtime_store,
@@ -3549,12 +3561,8 @@ fn run_codex_app_server_session_loop(
                                 CodexInputResponseAction::ReportError => {
                                     // Before the input counts as failed: the
                                     // message may go back to the queue.
-                                    record_turn_stop(
-                                        &runtime_store,
-                                        &event_tx,
-                                        &started,
-                                        &turn_stops.refused_start(&message.value),
-                                    );
+                                    let stop = turn_stops.refused_start(&message.value);
+                                    record_turn_stop(&runtime_store, &event_tx, &started, &stop);
                                     if let Some(error) = response_error.as_deref() {
                                         let _ = runtime_store.mark_provider_input_failed(
                                             &pending.local_input_id,
@@ -3569,6 +3577,7 @@ fn run_codex_app_server_session_loop(
                                         response_error.unwrap_or_else(|| {
                                             "Codex app-server input request failed".to_owned()
                                         }),
+                                        stop.is_usage_limit(),
                                     );
                                     // A rejected start, or a refused steer's
                                     // rejected fallback start: no turn has
@@ -3586,11 +3595,13 @@ fn run_codex_app_server_session_loop(
                             }
                         }
                     }
+                    let mut at_usage_limit = false;
                     match turn_stops.observe(&message.value, provider_thread_id.as_deref()) {
                         Some(CodexStopSignal::TurnStarted) => {
                             clear_turn_stop(&runtime_store, &event_tx, started.thread_id);
                         }
                         Some(CodexStopSignal::Stopped(stop)) => {
+                            at_usage_limit = stop.is_usage_limit();
                             record_turn_stop(&runtime_store, &event_tx, &started, &stop);
                         }
                         None => {}
@@ -3656,6 +3667,7 @@ fn run_codex_app_server_session_loop(
                                 session_id: Some(started.session_id),
                                 thread_id: Some(started.thread_id),
                                 message: error,
+                                usage_limit: at_usage_limit,
                             });
                         }
                         send_turn_completed(
@@ -4081,6 +4093,7 @@ fn run_claude_stream_session_loop(
                 session_id: Some(started.session_id),
                 thread_id: Some(started.thread_id),
                 message: format!("Could not resolve general prompt: {err:#}"),
+                usage_limit: false,
             });
             None
         }
@@ -4613,6 +4626,7 @@ fn run_acp_session_loop(
                 session_id: Some(started.session_id),
                 thread_id: Some(started.thread_id),
                 message: format!("Could not resolve general prompt: {err:#}"),
+                usage_limit: false,
             });
             None
         }
@@ -5132,6 +5146,7 @@ fn release_held_acp_inputs(
                     message: format!(
                         "A message was not delivered: the session ended and it could not be queued: {err:#}"
                     ),
+                    usage_limit: false,
                 });
             }
         }
@@ -6583,14 +6598,14 @@ fn mark_provider_session_failed(
     report_session_error(runtime_store, event_tx, started, None, err.to_string());
 }
 
-/// Keep the error with the chat and tell every client. An error the session
-/// outlives needs a `failure` of its own: without one the next error would
-/// take its row, and its place in the chat.
+/// Keep the error with the chat and tell every client. `at_limit` names the
+/// turn when a usage limit caused it. The session outlives that, so without a
+/// name the next error would take its row, and its place in the chat.
 fn report_session_error(
     runtime_store: &RuntimeSessionStore,
     event_tx: &Sender<ArchcarEvent>,
     started: &SessionSnapshot,
-    failure: Option<&str>,
+    at_limit: Option<&str>,
     error_body: String,
 ) {
     append_runtime_provider_event(
@@ -6599,7 +6614,7 @@ fn report_session_error(
             kind: started.kind,
             session_id: started.session_id,
             thread_id: started.thread_id,
-            identity_suffix: failure,
+            identity_suffix: at_limit,
             provider_sequence: None,
             phase: ProviderEventPhase::Failed,
             event_kind: ProviderEventKind::ThreadSession,
@@ -6613,6 +6628,7 @@ fn report_session_error(
         session_id: Some(started.session_id),
         thread_id: Some(started.thread_id),
         message: error_body,
+        usage_limit: at_limit.is_some(),
     });
 }
 
@@ -7609,10 +7625,11 @@ mod tests {
                 !usable,
                 "{lines:?}"
             );
-            // The person is told either way.
+            // The person is told either way, and whether it was the limit.
             assert!(event_rx.try_iter().any(|event| matches!(
                 event,
-                ArchcarEvent::SessionError { message, .. } if message == "limit reached"
+                ArchcarEvent::SessionError { message, usage_limit, .. }
+                    if message == "limit reached" && usage_limit == usable
             )));
         }
     }
@@ -10334,6 +10351,48 @@ mod tests {
             codex.wait_ready();
         }
         codex.stop();
+    }
+
+    /// Failure this guards: the card about the limit speaks for the error the
+    /// limit caused. Not marked as that, the error was shown beside it.
+    #[test]
+    fn a_codex_error_says_whether_a_usage_limit_caused_it() {
+        let ends = |error: &str| {
+            [
+                r#"{"id":11,"result":{"turn":{"id":"turn-1"}}}"#.to_owned(),
+                r#"{"method":"turn/started","params":{"threadId":"thr-fixture","turn":{"id":"turn-1"}}}"#.to_owned(),
+                format!(r#"{{"method":"turn/completed","params":{{"threadId":"thr-fixture","turn":{{"id":"turn-1","status":"failed","error":{error}}}}}}}"#),
+            ]
+            .to_vec()
+        };
+        let refuses = |data: &str| {
+            vec![format!(
+                r#"{{"id":11,"error":{{"message":"m","data":{data}}}}}"#
+            )]
+        };
+        let limit = r#"{"message":"m","codexErrorInfo":"usageLimitExceeded"}"#;
+        let other = r#"{"message":"m","codexErrorInfo":"serverOverloaded"}"#;
+        let cases = [
+            (refuses(limit), true),
+            (refuses(other), false),
+            (ends(limit), true),
+            (ends(other), false),
+        ];
+        for (port, (lines, caused)) in (43970..).zip(cases) {
+            let codex = CodexLoop::start(port);
+            codex.send("do it");
+            for line in &lines {
+                codex.say(line);
+            }
+            let said = loop {
+                let event = codex.events.recv_timeout(Duration::from_secs(5)).unwrap();
+                if let ArchcarEvent::SessionError { usage_limit, .. } = event {
+                    break usage_limit;
+                }
+            };
+            assert_eq!(said, caused, "{lines:?}");
+            codex.stop();
+        }
     }
 
     /// A Codex turn that starts and then fails used to end with a row and no

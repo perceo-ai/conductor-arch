@@ -12,6 +12,7 @@ use super::model;
 use super::send::{self, Delivery};
 use super::sources;
 use super::state::Problem;
+use super::usage_limit;
 use crate::commands::CommandId;
 use crate::daemon::DaemonError;
 use crate::domain::chat::Effort;
@@ -60,6 +61,9 @@ pub enum Msg {
         queue_id: i64,
         action: QueueAction,
     },
+    /// Continue after the usage limit that stopped the chat, or take that
+    /// back.
+    Continue { thread_id: i64, stop_id: i64, cancel: bool },
     RestartAgent { thread_id: i64 },
     DismissProblem { thread_id: i64 },
 }
@@ -102,6 +106,9 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::TogglePlan { thread_id } => controls::toggle_plan(app, thread_id),
         Msg::ToggleAsk { thread_id } => controls::toggle_ask(app, thread_id),
         Msg::Queue { thread_id, queue_id, action } => queue(app, thread_id, queue_id, action),
+        Msg::Continue { thread_id, stop_id, cancel } => {
+            usage_limit::answer(app, thread_id, stop_id, cancel);
+        }
         Msg::RestartAgent { thread_id } => restart(app, thread_id),
         Msg::DismissProblem { thread_id } => {
             app.screens.workspace.composer.chat_mut(thread_id).problem = None;

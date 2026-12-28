@@ -9227,6 +9227,7 @@ fn ensure_default_session(
                         session_id: None,
                         thread_id: None,
                         message: detail,
+                        usage_limit: false,
                     },
                 );
             }
@@ -9386,6 +9387,7 @@ fn ensure_chat_thread_session(
                 session_id: None,
                 thread_id: Some(thread_id),
                 message: message.clone(),
+                usage_limit: false,
             },
         );
         return ArchcarResponse::Error { message };
@@ -9482,6 +9484,7 @@ fn ensure_chat_thread_session(
                         session_id: None,
                         thread_id: Some(thread_id),
                         message: detail,
+                        usage_limit: false,
                     },
                 );
             }
@@ -9814,6 +9817,7 @@ fn spawn_session(
                         session_id: None,
                         thread_id: None,
                         message: detail,
+                        usage_limit: false,
                     },
                 );
             }
@@ -11313,6 +11317,7 @@ mod tests {
                 session_id: Some(1),
                 thread_id: Some(1),
                 message: CANARY.to_owned(),
+                usage_limit: false,
             },
         );
         broadcast(
@@ -11898,6 +11903,7 @@ mod tests {
                 session_id: Some(1),
                 thread_id: Some(1),
                 message: CANARY.to_owned(),
+                usage_limit: false,
             },
             ArchcarEvent::WorkspaceRenamed {
                 old_name: CANARY.to_owned(),
@@ -12138,6 +12144,7 @@ mod tests {
                 session_id: Some(1),
                 thread_id: Some(1),
                 message: CANARY.to_owned(),
+                usage_limit: false,
             },
             ArchcarEvent::ProviderInteractionRequested {
                 interaction: interaction.clone(),
@@ -12224,6 +12231,7 @@ mod tests {
                 session_id: Some(1),
                 thread_id: Some(1),
                 message: CANARY.to_owned(),
+                usage_limit: false,
             },
         );
         broadcast(
