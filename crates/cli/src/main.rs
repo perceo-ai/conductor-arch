@@ -8121,6 +8121,7 @@ mod tests {
             parent_id: parent_id.map(ToOwned::to_owned),
             background_agent: false,
             images: Vec::new(),
+            origin: None,
         }
     }
 

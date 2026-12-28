@@ -8917,7 +8917,7 @@ mutation($threadId: ID!) {{
                 thread_id,
                 message,
                 None,
-                ArchcarInputKind::User,
+                ArchcarInputKind::WatchUpdate,
                 session_kind,
             )?;
             let queued = store.list_queued_chat_inputs(thread_id)?;
@@ -12043,6 +12043,7 @@ fn row_to_chat_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatEventRecor
 fn archcar_input_kind_as_str(kind: ArchcarInputKind) -> &'static str {
     match kind {
         ArchcarInputKind::User => "user",
+        ArchcarInputKind::WatchUpdate => "watch_update",
         ArchcarInputKind::ReviewPrompt => "review_prompt",
         ArchcarInputKind::ControlCommand => "control_command",
         ArchcarInputKind::RawTerminal => "raw_terminal",
@@ -12052,6 +12053,7 @@ fn archcar_input_kind_as_str(kind: ArchcarInputKind) -> &'static str {
 fn archcar_input_kind_from_str(value: &str) -> Result<ArchcarInputKind, String> {
     match value {
         "user" => Ok(ArchcarInputKind::User),
+        "watch_update" => Ok(ArchcarInputKind::WatchUpdate),
         "review_prompt" => Ok(ArchcarInputKind::ReviewPrompt),
         "control_command" => Ok(ArchcarInputKind::ControlCommand),
         "raw_terminal" => Ok(ArchcarInputKind::RawTerminal),

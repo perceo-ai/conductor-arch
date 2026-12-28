@@ -2328,7 +2328,7 @@ fn format_input_audit_log(
             "\n[staged review prompt]\n{}\n[/staged review prompt]\n",
             crate::redaction::redact_sensitive_text(input)
         ),
-        ArchcarInputKind::User => format!(
+        ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => format!(
             "\n[user input {}#{}]\n{}\n[/user input]\n",
             workspace,
             session_id,
@@ -2622,7 +2622,9 @@ fn run_session_loop(
                             // failed write requeues a queued input, and its
                             // retry must not show the message twice.
                             let (role, source) = match kind {
-                                ArchcarInputKind::User => ("user", "user_send"),
+                                ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => {
+                                    ("user", "user_send")
+                                }
                                 ArchcarInputKind::ReviewPrompt => ("user", "staged_review_send"),
                                 ArchcarInputKind::ControlCommand => ("system", "control_command"),
                                 ArchcarInputKind::RawTerminal => {
@@ -2657,7 +2659,9 @@ fn run_session_loop(
                                     phase: ProviderEventPhase::Started,
                                     event_kind: ProviderEventKind::UserInput,
                                     subtype: match kind {
-                                        ArchcarInputKind::User => "user_input",
+                                        ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => {
+                                            "user_input"
+                                        }
                                         ArchcarInputKind::ReviewPrompt => "review_prompt",
                                         ArchcarInputKind::ControlCommand => "control_command",
                                         ArchcarInputKind::RawTerminal => {
@@ -2665,7 +2669,9 @@ fn run_session_loop(
                                         }
                                     },
                                     title: match kind {
-                                        ArchcarInputKind::User => "User input",
+                                        ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => {
+                                            "User input"
+                                        }
                                         ArchcarInputKind::ReviewPrompt => "Review prompt",
                                         ArchcarInputKind::ControlCommand => "Control command",
                                         ArchcarInputKind::RawTerminal => {
@@ -5360,7 +5366,7 @@ fn persist_runtime_user_input(
 ) {
     let persisted_input = visible_input.unwrap_or(input);
     let (role, source) = match kind {
-        ArchcarInputKind::User => ("user", "user_send"),
+        ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => ("user", "user_send"),
         ArchcarInputKind::ReviewPrompt => ("user", "staged_review_send"),
         ArchcarInputKind::ControlCommand => ("system", "control_command"),
         ArchcarInputKind::RawTerminal => ("system", "raw_terminal"),
@@ -5379,27 +5385,38 @@ fn persist_runtime_user_input(
         source,
         &log_text,
     );
-    append_runtime_provider_event(
-        runtime_store,
-        runtime_provider_event(RuntimeProviderEventInput {
-            kind: started.kind,
-            session_id: started.session_id,
-            thread_id: started.thread_id,
-            identity_suffix: Some(&user_input_identity_suffix(sequence)),
-            provider_sequence: Some(sequence),
-            phase: ProviderEventPhase::Started,
-            event_kind: ProviderEventKind::UserInput,
-            subtype: source,
-            title: match kind {
-                ArchcarInputKind::User => "User input",
-                ArchcarInputKind::ReviewPrompt => "Review prompt",
-                ArchcarInputKind::ControlCommand => "Control command",
-                ArchcarInputKind::RawTerminal => "Raw terminal input",
-            },
-            body: persisted_input,
-        }),
-        "provider_native_user_input",
-    );
+    let mut event = runtime_provider_event(RuntimeProviderEventInput {
+        kind: started.kind,
+        session_id: started.session_id,
+        thread_id: started.thread_id,
+        identity_suffix: Some(&user_input_identity_suffix(sequence)),
+        provider_sequence: Some(sequence),
+        phase: ProviderEventPhase::Started,
+        event_kind: ProviderEventKind::UserInput,
+        subtype: source,
+        title: match kind {
+            ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => "User input",
+            ArchcarInputKind::ReviewPrompt => "Review prompt",
+            ArchcarInputKind::ControlCommand => "Control command",
+            ArchcarInputKind::RawTerminal => "Raw terminal input",
+        },
+        body: persisted_input,
+    });
+    note_input_origin(&mut event, kind);
+    append_runtime_provider_event(runtime_store, event, "provider_native_user_input");
+}
+
+/// Keep on a message's record that the person did not write it.
+fn note_input_origin(event: &mut ProviderEventDraft, kind: &ArchcarInputKind) {
+    if *kind != ArchcarInputKind::WatchUpdate {
+        return;
+    }
+    if let Some(payload) = event.normalized_payload.as_object_mut() {
+        payload.insert(
+            "origin".to_owned(),
+            crate::archcar::protocol::ORIGIN_ARCHDUCTOR_WATCH.into(),
+        );
+    }
 }
 
 /// Write a proposed plan into the workspace's `.context/plans/` and record the
@@ -5497,9 +5514,13 @@ fn session_kind_provider_key(kind: SessionKind) -> &'static str {
     kind.as_str()
 }
 
+/// How a watch update is told apart in `provider_inputs`.
+const WATCH_UPDATE_LABEL: &str = "watch_update";
+
 fn input_kind_storage_label(kind: &ArchcarInputKind) -> &'static str {
     match kind {
         ArchcarInputKind::User => "user",
+        ArchcarInputKind::WatchUpdate => WATCH_UPDATE_LABEL,
         ArchcarInputKind::ReviewPrompt => "review_prompt",
         ArchcarInputKind::ControlCommand => "control_command",
         ArchcarInputKind::RawTerminal => "raw_terminal",
@@ -5866,7 +5887,12 @@ fn reclaim_unsettled_session_inputs(
     // question this session asked, and it means nothing to its replacement.
     let replayable = lost
         .into_iter()
-        .filter(|input| input.input_kind == input_kind_storage_label(&ArchcarInputKind::User))
+        .filter_map(|input| {
+            [ArchcarInputKind::User, ArchcarInputKind::WatchUpdate]
+                .into_iter()
+                .find(|kind| input.input_kind == input_kind_storage_label(kind))
+                .map(|kind| (input, kind))
+        })
         .collect::<Vec<_>>();
     if replayable.is_empty() {
         return;
@@ -5885,7 +5911,7 @@ fn reclaim_unsettled_session_inputs(
     // Front-insert reverses order, so walk backwards: the first thing the user
     // said ends up first in the queue again.
     let mut requeued = 0usize;
-    for input in replayable.iter().rev() {
+    for (input, kind) in replayable.iter().rev() {
         // `provider_input` is the exact text `enqueue_provider_input` was
         // given for this turn -- Composer's file chips and picked context
         // included. It is NOT the wire text a provider connection sends
@@ -5900,7 +5926,7 @@ fn reclaim_unsettled_session_inputs(
             started.thread_id,
             text,
             input.visible_input.as_deref(),
-            ArchcarInputKind::User,
+            kind.clone(),
             started.kind,
         ) {
             Ok(_) => requeued += 1,
@@ -5956,7 +5982,7 @@ fn recover_unrecorded_input_write(
             let requeued = if let Some(claimed) = queued_handoff.as_ref() {
                 store.requeue_claimed_chat_input_front(claimed)?;
                 true
-            } else if *kind == ArchcarInputKind::User {
+            } else if kind.is_message() {
                 // `input` keeps the composer's file chips and picked context;
                 // `visible_input` is the shortened display text. Queuing
                 // `visible_input` into both columns (as this once did) hands
@@ -5966,7 +5992,7 @@ fn recover_unrecorded_input_write(
                     started.thread_id,
                     input,
                     visible_input,
-                    ArchcarInputKind::User,
+                    kind.clone(),
                     started.kind,
                 )?;
                 true
@@ -6002,7 +6028,7 @@ fn recover_unrecorded_input_write(
             // The sweep replays the user's own words, a direct send or a
             // claimed one alike. Anything else it only settles, so a claim on
             // one is restored here: the sweep will not put it back.
-            if *kind == ArchcarInputKind::User {
+            if kind.is_message() {
                 Ok(InputWriteOutcome::QueuedForNextSession)
             } else {
                 requeue_failed_queued_handoff(db_path, event_tx, queued_handoff);
@@ -6030,7 +6056,7 @@ fn requeue_failed_direct_input(
 ) -> bool {
     // A claimed input is restored by its own claim; replaying both would
     // deliver the message twice.
-    if claimed.is_some() || *kind != ArchcarInputKind::User {
+    if claimed.is_some() || !kind.is_message() {
         return false;
     }
     let requeued = WorkspaceStore::open_app(db_path).and_then(|store| {
@@ -6038,7 +6064,7 @@ fn requeue_failed_direct_input(
             started.thread_id,
             input,
             visible_input,
-            ArchcarInputKind::User,
+            kind.clone(),
             started.kind,
         )
     });
@@ -6518,6 +6544,78 @@ mod tests {
                 "a {step_ms}ms clock step reported a {duration_ms}ms turn"
             );
         }
+    }
+
+    /// A watch update is stored as a message to the agent, and says it is not
+    /// the person's: from the queue, through a lost session, to the timeline.
+    #[test]
+    fn a_watch_update_keeps_saying_who_wrote_it() {
+        const DIGEST: &str = "[Archductor watch] You are no longer monitoring anything.";
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let process = record_running_thread_session_with_port(&store, &thread, 43993);
+        let db_path = temp.path().join("state.db");
+        let runtime_store = RuntimeSessionStore::new(db_path.clone());
+        let started = running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            process.pid,
+            false,
+        );
+        store
+            .enqueue_watch_message(thread.id, DIGEST, SessionKind::CLAUDE)
+            .unwrap();
+        let claim = store
+            .claim_next_queued_chat_input(thread.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(claim.input_kind, ArchcarInputKind::WatchUpdate);
+        // Clients know it as a user message, and cannot claim to send one.
+        let wire = serde_json::to_value(&claim.input_kind).unwrap();
+        assert_eq!(wire, "user");
+        assert_eq!(
+            serde_json::from_value::<ArchcarInputKind>(wire).unwrap(),
+            ArchcarInputKind::User
+        );
+
+        // The session holding it dies: it is queued again as what it was.
+        enqueue_provider_input(
+            &runtime_store,
+            &started,
+            "held",
+            DIGEST,
+            None,
+            &claim.input_kind,
+            ArchcarInputDelivery::Auto,
+            None,
+        )
+        .unwrap();
+        let (event_tx, _event_rx) = mpsc::channel();
+        reclaim_unsettled_session_inputs(&runtime_store, &event_tx, &started, "exited", &[], None);
+        let again = store.list_queued_chat_inputs(thread.id).unwrap();
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].input_kind, ArchcarInputKind::WatchUpdate);
+
+        for (sequence, text, kind) in [
+            (1, "typed", ArchcarInputKind::User),
+            (2, DIGEST, ArchcarInputKind::WatchUpdate),
+        ] {
+            persist_runtime_user_input(&runtime_store, &started, text, None, &kind, sequence);
+        }
+        let records = crate::provider_events::ProviderEventStore::new(&db_path)
+            .list_for_chat_thread(thread.id)
+            .unwrap();
+        let items = crate::provider_projection::provider_projection_from_records(&records).items;
+        let said: Vec<_> = items
+            .iter()
+            .map(|item| (item.body.as_str(), item.origin.as_deref()))
+            .collect();
+        assert_eq!(said, [("typed", None), (DIGEST, Some("archductor_watch"))]);
     }
 
     /// Drives the pair of effects every ACP result ends with and returns the
