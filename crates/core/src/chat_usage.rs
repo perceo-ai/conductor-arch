@@ -9,6 +9,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::usage_summary::{sum_from, sum_up, SUM_COLUMNS, SUM_GROUP};
 use crate::workspace::{timestamp, WorkspaceStore};
 
 /// Any part an agent has not told us is missing, never zero.
@@ -19,8 +20,9 @@ pub struct ChatUsage {
     pub context: Option<ContextUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tokens: Option<UsageTokens>,
-    /// Millionths of a US dollar, at pay-per-use prices. On a subscription
-    /// this is not what the person pays.
+    /// Millionths of a US dollar at pay-per-use prices: the agent's own
+    /// estimate, or tokens times the price list. On a subscription this is not
+    /// what the person pays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimated_cost_micros: Option<i64>,
     /// Whether the cost covers all of `tokens`.
@@ -205,34 +207,21 @@ impl WorkspaceStore {
                 },
             )
             .optional()?;
-        let (records, priced, cost, tokens) = self.conn.query_row(
-            "SELECT COUNT(*), COUNT(cost_usd), SUM(cost_usd),
-                    COALESCE(SUM(input_tokens), 0), COALESCE(SUM(cache_read_tokens), 0),
-                    SUM(cache_write_tokens), COALESCE(SUM(output_tokens), 0),
-                    SUM(thinking_tokens)
-               FROM usage_records WHERE thread_id = ?1",
-            [thread_id],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, Option<f64>>(2)?,
-                    UsageTokens {
-                        input: row.get(3)?,
-                        cache_read: row.get(4)?,
-                        cache_write: row.get(5)?,
-                        output: row.get(6)?,
-                        thinking: row.get(7)?,
-                    },
-                ))
-            },
-        )?;
+        let parts = self
+            .conn
+            .prepare(&format!(
+                "SELECT {SUM_COLUMNS} FROM usage_records u WHERE thread_id = ?1
+                  GROUP BY {SUM_GROUP}"
+            ))?
+            .query_map([thread_id], |row| sum_from(row, 0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let used = (!parts.is_empty()).then(|| sum_up(parts));
         Ok(ChatUsage {
             thread_id,
             context,
-            tokens: (records > 0).then_some(tokens),
-            estimated_cost_micros: cost.map(|dollars| (dollars * 1_000_000.0).round() as i64),
-            cost_complete: records > 0 && priced == records,
+            tokens: used.as_ref().map(|used| used.tokens),
+            estimated_cost_micros: used.as_ref().and_then(|used| used.estimated_cost_micros),
+            cost_complete: used.is_some_and(|used| used.cost_complete),
         })
     }
 }

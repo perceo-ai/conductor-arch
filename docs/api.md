@@ -265,6 +265,15 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   only at the end of a chat's first turn, and of the first one after a change of
   model. `chat_usage_changed { thread_id }`
   says to read it again. CLI: `archductor archcar chat-usage <chat>`.
+- Usage over time: `get_usage_summary { days, by }` (`days` 1 to 366, `by` one of
+  `day`, `agent`, `model`, `workspace`, `chat`) returns `usage_summary { summary }`:
+  `total`, and `rows` with the same figures as chat usage under `sum`. By day,
+  every day is there, oldest first, in the time zone of the service's machine;
+  otherwise the most expensive first, at most 200, with `rows_left_out`.
+  `not_reported` names agents that had a chat and report no figures. `prices`
+  says where the price list was read (`source`), when (`checked_on`), and for
+  which `agents` it is used.
+  CLI: `archductor archcar usage-summary --days 30 --by model`.
 - Attention: `list_attention` returns `attention { queue }`, one ranked list of
   what needs a human across every workspace on this daemon (read-only; cost
   grows with active workspaces, so the daemon serves one derivation to every
