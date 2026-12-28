@@ -5,7 +5,7 @@ use rune::{El, Icon, col, icon, row};
 use crate::domain::archductor_watch::{Change, Digest, Tone, parse};
 use crate::strings::archductor as copy;
 use crate::theme::{Rgba, Theme, radius, size, space, typography};
-use crate::ui::{icons, label};
+use crate::ui::{self, icons, label};
 
 /// The card for `body`, or `None` when it is not a watch update.
 #[must_use]
@@ -72,10 +72,9 @@ fn change_line(theme: &Theme, change: &Change) -> El {
         .gap(space::MD)
         .child(icon(glyph, size::ICON).color(color.into()).a11y_hidden())
         .child(label(&change.workspace, typography::SMALL_STRONG, theme.text.heading))
-        .child(label(&chat, typography::SMALL, theme.text.label).truncate().shrink())
+        .child(ui::line(&chat, typography::SMALL, theme.text.label).shrink())
         .child(
-            label(&change.what, typography::SMALL, theme.text.body)
-                .truncate()
+            ui::line(&change.what, typography::SMALL, theme.text.body)
                 .shrink()
                 .grow(1.0),
         )

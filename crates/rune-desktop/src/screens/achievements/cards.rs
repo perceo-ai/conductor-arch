@@ -105,8 +105,7 @@ fn card(ui: &Ui, card: &Card<'_>, explained: bool) -> El {
         .items_center()
         .gap(space::MD)
         .child(
-            label(&entry.name, typography::BODY_STRONG, theme.text.heading)
-                .truncate()
+            ui::line(&entry.name, typography::BODY_STRONG, theme.text.heading)
                 .grow(1.0)
                 .shrink(),
         )

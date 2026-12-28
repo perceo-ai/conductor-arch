@@ -191,8 +191,7 @@ fn status(ui: &Ui, editor: &Editor) -> El {
             (copy::EDITOR_KEYS.to_owned(), theme.text.faint, false)
         }
     };
-    let status = ui::label(&text, typography::SMALL, color)
-        .truncate()
+    let status = ui::line(&text, typography::SMALL, color)
         .grow(1.0)
         .shrink()
         .min_w(0.0)

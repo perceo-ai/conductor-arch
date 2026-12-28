@@ -3,7 +3,7 @@
 //! buttons are always on show.
 
 use archductor_core::archcar::protocol::QueuedArchcarInput;
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, col, row};
 
 use super::keys;
 use super::limits::QUEUED_LINES;
@@ -13,6 +13,7 @@ use crate::state::AppState;
 use crate::strings::composer as copy;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Ui, icons};
+use crate::ui::ScrollFaded as _;
 
 pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
     let chat = app.screens.workspace.chat.chat(target.thread_id)?;
@@ -29,7 +30,7 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
         .label(copy::QUEUE_LABEL)
         .gap(space::HAIR)
         .max_h(size::COMPOSER_QUEUE_MAX)
-        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_faded()
         .children(rows.collect::<Vec<El>>());
     Some(
         col()

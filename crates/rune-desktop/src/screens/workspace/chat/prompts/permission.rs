@@ -2,7 +2,7 @@
 
 use archductor_core::archcar::harness_contract::ProviderInteractionResolution;
 use archductor_core::provider_interactions::ProviderInteractionRecord;
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, col, row};
 use rune_kit::{Button, ButtonVariant};
 
 use super::super::state::Chat;
@@ -11,6 +11,7 @@ use crate::state::AppState;
 use crate::strings::prompts as copy;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Ui};
+use crate::ui::ScrollFaded as _;
 
 pub fn view(ui: &Ui, chat: &Chat, record: &ProviderInteractionRecord) -> El {
     let theme = &ui.theme;
@@ -83,7 +84,7 @@ pub fn view(ui: &Ui, chat: &Chat, record: &ProviderInteractionRecord) -> El {
                 .padding(space::MD)
                 .radius(radius::MD)
                 .fill(theme.surface.code.into())
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll_faded()
                 .key(format!("chat-prompt-{thread_id}-detail"))
                 .child(
                     ui::label(detail, typography::CODE_SMALL, theme.text.body)
