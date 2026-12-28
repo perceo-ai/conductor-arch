@@ -16,6 +16,7 @@ use crate::shell::sidebar::model::{SidebarInput, SidebarModel};
 use crate::shell::{palette, shortcuts};
 use crate::state::{AppState, Route};
 use crate::strings::commands as copy;
+use crate::ui::archive;
 use crate::update::{Msg, update};
 
 /// What a confirmation asks, in words.
@@ -62,11 +63,6 @@ pub fn confirmation(app: &AppState) -> Option<Confirmation> {
     let id = app.shell.confirming?;
     let workspace = current_workspace(app)?;
     let (title, detail, action) = match id {
-        CommandId::ArchiveWorkspace => (
-            copy::archive_title(&workspace.name),
-            copy::ARCHIVE_DETAIL,
-            copy::ARCHIVE_ACTION,
-        ),
         CommandId::MergePullRequest => (
             copy::merge_title(workspace.pull_request?.number),
             copy::MERGE_DETAIL,
@@ -116,6 +112,7 @@ pub fn available(app: &AppState, id: CommandId) -> bool {
         | Id::ToggleSidebar
         | Id::FilterSidebar
         | Id::NewArchductor
+        | Id::NextWaitingChat
         | Id::SwitchTheme
         | Id::NextAccent => true,
         Id::NavigateBack => app.nav.can_go_back(),
@@ -155,6 +152,7 @@ fn perform(app: &mut AppState, tx: &mut Tx, id: CommandId) {
         Id::GoToSettings => update(app, Msg::Navigate(Route::Settings)),
         Id::NextWorkspace => step_workspace(app, 1),
         Id::PreviousWorkspace => step_workspace(app, -1),
+        Id::NextWaitingChat => screens::workspace::alerts::go_to_next(app),
         Id::ToggleSidebar => update(app, Msg::ToggleSidebar),
         Id::NewArchductor => {
             // No opener: the palette or the menu bar asked, and both are gone.
@@ -166,11 +164,12 @@ fn perform(app: &mut AppState, tx: &mut Tx, id: CommandId) {
         // are kept by that name. It opens the search the sidebar's Search
         // row opens.
         Id::FilterSidebar => palette::open(app, tx),
-        Id::ArchiveWorkspace
-        | Id::CreatePullRequest
-        | Id::RefreshPullRequest
-        | Id::MergePullRequest
-        | Id::PushBranch => {
+        Id::ArchiveWorkspace => {
+            if let Some(name) = current_workspace(app).map(|workspace| workspace.name.clone()) {
+                archive::archive(app, &name, None);
+            }
+        }
+        Id::CreatePullRequest | Id::RefreshPullRequest | Id::MergePullRequest | Id::PushBranch => {
             if let Some(workspace) = current_workspace(app) {
                 actions::run(app, id, workspace.name.clone());
             }

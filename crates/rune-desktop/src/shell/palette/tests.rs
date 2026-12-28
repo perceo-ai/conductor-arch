@@ -5,8 +5,10 @@ use rune::{Key, Mods};
 
 use super::{INPUT, LIST, Model, Target, option_key};
 use crate::commands::CommandId;
+use crate::screens::settings::Section;
 use crate::state::Route;
 use crate::strings::{commands, palette as copy};
+use crate::testing::chat::FakeChat;
 use crate::testing::{FakeDaemon, Harness, fixtures};
 use crate::update::Msg;
 
@@ -372,4 +374,120 @@ fn every_side_panel_can_be_shown_from_the_palette_on_a_workspace() {
         harness.state(),
         CommandId::ShowTodos
     ));
+}
+
+/// The first result's target.
+fn first(harness: &Harness) -> Option<Target> {
+    Model::build(harness.state())
+        .entries
+        .into_iter()
+        .next()
+        .map(|entry| entry.target)
+}
+
+#[test]
+fn a_chat_of_a_workspace_not_on_screen_is_found_and_opens() {
+    const THREAD: i64 = 41;
+    let chat = FakeChat::conversation(fixtures::SECOND_WORKSPACE, THREAD, 2);
+    let mut harness = Harness::builder().daemon(chat.daemon()).start();
+    harness.press(Key::Command('k'), PRIMARY);
+    assert!(
+        !titles(&harness).iter().any(|title| title == "Retry queue"),
+        "chats are listed only once something is typed"
+    );
+    type_text(&mut harness, "retry queue");
+    let found = Model::build(harness.state()).entries.into_iter().next();
+    let found = found.unwrap();
+    let target = Target::Chat {
+        workspace: fixtures::SECOND_WORKSPACE.to_owned(),
+        chat: THREAD,
+    };
+    assert_eq!(found.target, target);
+    assert_eq!(found.hint, "Sidebar Polish", "it says whose chat it is");
+    harness.assert_accessible();
+    assert!(harness.snapshot("palette-chat-dark").exists());
+
+    harness.press(Key::Enter, Mods::NONE);
+    let on_screen = harness.state().nav.workspace();
+    assert_eq!(on_screen, Some(fixtures::SECOND_WORKSPACE));
+    assert!(
+        harness.has(&format!("chat-{THREAD}")),
+        "{:?}",
+        harness.keys()
+    );
+
+    // Run once, it is offered without typing.
+    harness.press(Key::Command('k'), PRIMARY);
+    assert_eq!(first(&harness), Some(target));
+}
+
+#[test]
+fn a_settings_page_is_found_and_opens() {
+    let mut harness = open();
+    type_text(&mut harness, "appearance");
+    assert_eq!(first(&harness), Some(Target::Settings(Section::Appearance)));
+    harness.press(Key::Enter, Mods::NONE);
+    assert_eq!(*harness.state().nav.current(), Route::Settings);
+    assert_eq!(
+        harness.state().screens.settings.section,
+        Section::Appearance
+    );
+}
+
+#[test]
+fn a_pull_request_number_or_link_finds_its_workspace() {
+    let mut inventory = fixtures::inventory();
+    let link = "https://github.com/acme/conductor/pull/318";
+    for workspace in &mut inventory.workspaces {
+        if workspace.name == "fix-flaky-sync" {
+            workspace.pull_request_url = Some(link.to_owned());
+        }
+    }
+    let mut harness = Harness::builder()
+        .daemon(FakeDaemon::with_inventory(inventory))
+        .start();
+    let mine = Some(Target::Workspace("fix-flaky-sync".to_owned()));
+    for typed in ["318", "#318", link, &format!("{link}/files#diff-1")] {
+        harness.press(Key::Command('k'), PRIMARY);
+        type_text(&mut harness, typed);
+        assert_eq!(first(&harness), mine, "{typed}");
+        harness.press(Key::Escape, Mods::NONE);
+    }
+    harness.press(Key::Command('k'), PRIMARY);
+    type_text(&mut harness, "https://github.com/acme/storefront/pull/318");
+    assert_eq!(first(&harness), None, "that is another repository's");
+}
+
+#[test]
+fn what_was_run_before_comes_first_among_like_matches() {
+    let mut harness = open();
+    type_text(&mut harness, "payments");
+    let listed: Vec<Target> = Model::build(harness.state())
+        .entries
+        .into_iter()
+        .map(|entry| entry.target)
+        .collect();
+    let audit = Target::Workspace("payments-audit".to_owned());
+    let retry = Target::Workspace(fixtures::FIRST_WORKSPACE.to_owned());
+    assert!(listed.contains(&audit) && listed.contains(&retry));
+    // Run whichever is not first.
+    let other = if first(&harness).as_ref() == Some(&audit) {
+        retry
+    } else {
+        audit
+    };
+    let at = listed.iter().position(|target| *target == other).unwrap();
+    harness.click(&option_key(at));
+    harness.press(Key::Command('k'), PRIMARY);
+    type_text(&mut harness, "payments");
+    let model = Model::build(harness.state());
+    let first = model.entries.first().unwrap();
+    assert_eq!(first.target, other);
+    assert!(first.recent);
+    let marked: Vec<&str> = first
+        .marks
+        .iter()
+        .map(|range| &first.title[range.clone()])
+        .collect();
+    assert_eq!(marked, ["Payments"], "the letters typed are marked");
 }

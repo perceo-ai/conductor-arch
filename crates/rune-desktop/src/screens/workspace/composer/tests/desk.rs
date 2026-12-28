@@ -13,6 +13,7 @@ use archductor_core::provider_interactions::{ProviderInteractionRecord, Provider
 use archductor_core::session_kind::SessionKind;
 use archductor_core::session_state::AgentSessionState;
 use archductor_core::skills::Skill;
+use archductor_core::turn_stop::{CONTINUE_INPUT, ChatStop, TurnStopCause};
 
 use crate::state::Route;
 use crate::testing::chat::FakeChat;
@@ -33,6 +34,7 @@ struct Inner {
     pending_plan: bool,
     context_used: Option<u8>,
     refuse: bool,
+    limit: Option<ChatStop>,
 }
 
 /// Cheap to clone; clones share one desk.
@@ -116,6 +118,30 @@ fn plan_request() -> ProviderInteractionRecord {
     }
 }
 
+/// The chat, stopped at its 5-hour limit until `resets_at`.
+pub fn five_hour_limit(resets_at: i64) -> ChatStop {
+    ChatStop {
+        id: 31,
+        thread_id: THREAD,
+        workspace: fixtures::FIRST_WORKSPACE.to_owned(),
+        chat_title: "Retry queue".to_owned(),
+        provider: "claude".to_owned(),
+        cause: TurnStopCause::UsageLimit,
+        window: Some("five_hour".to_owned()),
+        resets_at: Some(resets_at),
+        stopped_at: resets_at - 9_000,
+        cleared_at: None,
+        waiting_messages: 0,
+        holds_queue: true,
+        sends_at: Some(resets_at + 60),
+        parked: false,
+        continuing: false,
+        can_continue: true,
+        continues_at: Some(resets_at + 60),
+        shapes: Vec::new(),
+    }
+}
+
 impl Desk {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
@@ -145,6 +171,10 @@ impl Desk {
         self.lock().refuse = refuse;
     }
 
+    pub fn set_limit(&self, limit: Option<ChatStop>) {
+        self.lock().limit = limit;
+    }
+
     pub fn set_pending_plan(&self, pending: bool) {
         self.lock().pending_plan = pending;
     }
@@ -155,7 +185,12 @@ impl Desk {
 
     /// The fixture inventory, with this desk's chat in its first workspace.
     pub fn daemon(&self) -> FakeDaemon {
-        let daemon = FakeChat::new(fixtures::FIRST_WORKSPACE, THREAD).daemon();
+        self.daemon_with(&FakeChat::new(fixtures::FIRST_WORKSPACE, THREAD))
+    }
+
+    /// The same, with the rows of `chat`.
+    pub fn daemon_with(&self, chat: &FakeChat) -> FakeDaemon {
+        let daemon = chat.daemon();
         let desk = self.clone();
         daemon.respond(move |request| desk.answer(request));
         daemon
@@ -168,6 +203,18 @@ impl Desk {
     pub fn open_in(&self, builder: HarnessBuilder) -> Harness {
         let name = fixtures::FIRST_WORKSPACE.to_owned();
         builder.daemon(self.daemon()).route(Route::Workspace { name }).start()
+    }
+
+    /// Open with no agent at work anywhere.
+    pub fn open_idle(&self) -> Harness {
+        let daemon = self.daemon();
+        daemon.update_inventory(|inventory| {
+            for workspace in &mut inventory.workspaces {
+                workspace.active_sessions = 0;
+            }
+        });
+        let name = fixtures::FIRST_WORKSPACE.to_owned();
+        Harness::builder().daemon(daemon).route(Route::Workspace { name }).start()
     }
 
     fn snapshot(inner: &Inner) -> ArchcarResponse {
@@ -207,6 +254,7 @@ impl Desk {
                 | ArchcarRequest::SetChatApprovalMode { .. }
                 | ArchcarRequest::EnsureChatThreadSession { .. }
                 | ArchcarRequest::SaveChatPaste { .. }
+                | ArchcarRequest::ContinueChat { .. }
         );
         if changes && inner.refuse {
             return Some(Self::refused());
@@ -228,6 +276,23 @@ impl Desk {
                 Some(ArchcarResponse::ProviderInteractions {
                     interactions: if inner.pending_plan { vec![plan_request()] } else { Vec::new() },
                 })
+            }
+            ArchcarRequest::ListChatStops { .. } => {
+                Some(ArchcarResponse::ChatStops { stops: inner.limit.iter().cloned().collect() })
+            }
+            ArchcarRequest::ContinueChat { cancel, .. } => {
+                let limit = inner.limit.as_mut()?;
+                limit.continuing = !cancel;
+                limit.can_continue = *cancel;
+                let stops = vec![limit.clone()];
+                // As the daemon does: the request to continue goes first.
+                inner.queue.retain(|queued| queued.input != CONTINUE_INPUT);
+                if !cancel {
+                    let mut request = queued(99, CONTINUE_INPUT);
+                    request.visible_input = Some("Continue".to_owned());
+                    inner.queue.insert(0, request);
+                }
+                Some(ArchcarResponse::ChatStops { stops })
             }
             ArchcarRequest::GetChatPlan { thread_id } | ArchcarRequest::SetChatPlanMode { thread_id, .. }
                 if *thread_id == THREAD =>

@@ -109,6 +109,7 @@ pub const COMMANDS: &[Command] = &[
     row!(GoToAchievements, Go, GO_TO_ACHIEVEMENTS, ""),
     row!(NextWorkspace, Go, NEXT_WORKSPACE, "mod+alt+down"),
     row!(PreviousWorkspace, Go, PREVIOUS_WORKSPACE, "mod+alt+up"),
+    row!(NextWaitingChat, Go, NEXT_WAITING_CHAT, "mod+shift+u"),
     row!(SwitchToWorkspace1, Go, SWITCH_TO_WORKSPACE_1, "mod+1"),
     row!(SwitchToWorkspace2, Go, SWITCH_TO_WORKSPACE_2, "mod+2"),
     row!(SwitchToWorkspace3, Go, SWITCH_TO_WORKSPACE_3, "mod+3"),
@@ -162,7 +163,7 @@ pub const COMMANDS: &[Command] = &[
         ARCHIVE_WORKSPACE,
         "mod+shift+a"
     )
-    .confirms(),
+    .not_while_typing(),
     row!(
         OpenWorkspaceFolder,
         Workspace,

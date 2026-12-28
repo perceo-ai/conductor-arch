@@ -7,6 +7,7 @@ use crate::domain::alerts::Mark;
 use crate::domain::chat::tab::own_title;
 use crate::domain::chat::{Generation, TabFacts};
 use crate::domain::{ChatId, WorkspaceId};
+use crate::screens::workspace::chat::waiting;
 use crate::state::AppState;
 use crate::strings::chat_tabs as copy;
 
@@ -70,7 +71,7 @@ pub fn generation(app: &AppState, chat: ChatId) -> Generation {
 /// How many messages wait in a chat's queue.
 #[must_use]
 pub fn queued(app: &AppState, chat: ChatId) -> usize {
-    read(app, chat).map_or_else(|| background::queued(app, chat), |chat| chat.queue.len())
+    read(app, chat).map_or_else(|| background::queued(app, chat), |chat| waiting(&chat.queue).count())
 }
 
 /// Whether a chat's agent waits on an answer. A chat that has been read
@@ -83,6 +84,16 @@ pub fn needs_input(app: &AppState, chat: ChatId) -> bool {
         Some(read) => announced || !read.interactions.is_empty(),
         None => announced,
     }
+}
+
+/// The open chats of the named workspace whose agents wait on an answer.
+#[must_use]
+pub fn asking_in(app: &AppState, workspace: &str) -> Vec<i64> {
+    let open = id_of(app, workspace).map_or(&[][..], |id| open_chats(app, id));
+    open.iter()
+        .filter(|chat| needs_input(app, chat.id))
+        .map(|chat| chat.id.0)
+        .collect()
 }
 
 #[must_use]

@@ -67,18 +67,26 @@ impl Standing {
         match self {
             Self::Conflict => Some(Action::ResolveConflicts),
             Self::Git(kind) => match kind {
-                GitStateKind::NoChanges => None,
+                // Nothing for the agent to do. After a merge, what follows is a
+                // new branch, and the service makes that.
+                GitStateKind::NoChanges | GitStateKind::Merged => None,
                 GitStateKind::NoPullRequest => Some(Action::CreatePullRequest),
                 GitStateKind::Uncommitted | GitStateKind::Unpushed => Some(Action::Push),
                 GitStateKind::ChecksFailed => Some(Action::FixChecks),
                 GitStateKind::BehindBase => Some(Action::UpdateBranch),
                 GitStateKind::ChecksRunning
                 | GitStateKind::ChecksUnknown
-                | GitStateKind::Merged
                 | GitStateKind::Closed => Some(Action::Review),
                 GitStateKind::Ready => Some(Action::Merge),
             },
         }
+    }
+
+    /// Whether the pull request is merged, so the workspace can go on with
+    /// something new.
+    #[must_use]
+    pub const fn is_merged(self) -> bool {
+        matches!(self, Self::Git(GitStateKind::Merged))
     }
 
     #[must_use]

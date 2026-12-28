@@ -3,11 +3,12 @@ use archductor_core::archcar::client::{
     configured_remote_endpoint, ArchcarClient, ArchcarEndpoint,
 };
 use archductor_core::archcar::harness_contract::{
-    InteractionAnswer, ProviderInteractionResolution,
+    InteractionAnswer, ProviderInteractionKind, ProviderInteractionResolution,
 };
 use archductor_core::archcar::protocol::{
     ArchcarInputDelivery, ArchcarInputKind, ArchcarMessage, ArchcarProjectionItem, ArchcarRequest,
-    ArchcarResponse, QueuedArchcarInput, WorkspaceChangeScope, WorkspaceGitAction,
+    ArchcarResponse, ArchcarWorkspaceSummary, QueuedArchcarInput, WorkspaceChangeScope,
+    WorkspaceGitAction,
 };
 use archductor_core::archcar::remote;
 use archductor_core::archcar::server::{reconcile_managed_sessions_on_startup, ArchcarServer};
@@ -1569,10 +1570,24 @@ enum WorkspaceCommand {
 
 #[derive(Debug, Subcommand)]
 enum WorkspaceBranchCommand {
-    Create { branch: String },
-    Checkout { branch: String },
-    Rename { branch: String },
-    Delete { branch: String },
+    Create {
+        branch: String,
+    },
+    Checkout {
+        branch: String,
+    },
+    Rename {
+        branch: String,
+    },
+    /// After the pull request was merged, go on in the same workspace: a new
+    /// branch from the latest base, with the chats kept.
+    Continue {
+        /// The new branch. Left out, it is named after the old one.
+        branch: Option<String>,
+    },
+    Delete {
+        branch: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -3468,6 +3483,15 @@ fn run_cli() -> Result<()> {
                         let updated = store.rename_branch(&workspace, &branch)?;
                         println!("Renamed workspace branch to {}", updated.branch);
                     }
+                    WorkspaceBranchCommand::Continue { branch } => {
+                        let old = store.get_workspace_record_by_name(&workspace)?.branch;
+                        let updated =
+                            store.continue_on_new_branch(&workspace, branch.as_deref())?;
+                        println!(
+                            "{} is now on {}, from {}. {old} is still there.",
+                            updated.name, updated.branch, updated.base_ref
+                        );
+                    }
                     WorkspaceBranchCommand::Delete { branch } => {
                         store.delete_branch(&workspace, &branch)?;
                         println!("Deleted branch {branch} for {workspace}");
@@ -4480,6 +4504,18 @@ fn run_cli() -> Result<()> {
     Ok(())
 }
 
+/// How a workspace's line says that an agent in it waits for an answer, and
+/// what sort of answer. An older service does not say which.
+fn awaiting_input_note(workspace: &ArchcarWorkspaceSummary) -> &'static str {
+    match workspace.waiting.map(|waiting| waiting.kind) {
+        Some(ProviderInteractionKind::UserQuestion) => " awaiting-input=question",
+        Some(ProviderInteractionKind::PlanApproval) => " awaiting-input=plan",
+        Some(ProviderInteractionKind::Permission) => " awaiting-input=permission",
+        None if workspace.awaiting_input => " awaiting-input",
+        None => "",
+    }
+}
+
 fn archive_workspace_command(
     store: &WorkspaceStore,
     name: &str,
@@ -5355,11 +5391,7 @@ fn print_archcar_response(response: ArchcarResponse) {
                     ws.active_sessions,
                     // A blocked agent reads as busy without this; it is the
                     // difference between "wait" and "go answer it".
-                    if ws.awaiting_input {
-                        " awaiting-input"
-                    } else {
-                        ""
-                    },
+                    awaiting_input_note(&ws),
                     ws.pull_request_number
                         .map(|n| format!(" pr=#{n}"))
                         .unwrap_or_default()

@@ -6,7 +6,9 @@
 
 mod agent_model;
 pub mod ansi;
+pub mod archive;
 mod async_action;
+mod copied;
 pub mod dialog;
 pub mod diff;
 mod diff_stat;
@@ -42,6 +44,7 @@ use crate::theme::{Theme, typography};
 
 pub use agent_model::{AgentModelSelect, choice_id as agent_model_choice_id};
 pub use async_action::{AsyncAction, AsyncRow};
+pub use copied::{Copied, copy_button};
 pub use diff_stat::diff_stat;
 pub use empty_state::{EmptyState, empty_state};
 pub use file_icons::{file_icon, folder_icon};
@@ -58,7 +61,7 @@ pub use stage::{
 pub use status_pill::{StatusTone, status_pill, status_pill_with};
 pub use syntax::{syntax_theme, syntax_theme_in};
 pub use text::{label, line, path, path_cut};
-pub use time::{ago, timestamp};
+pub use time::{ago, now, timestamp};
 pub use toggle::{icon_toggle, switch, toggle_button};
 
 /// What a view needs to draw: built once per frame by the shell.

@@ -10,7 +10,7 @@ use archductor_core::session_state::AgentSessionState;
 
 use super::super::chat;
 use super::state::State;
-use super::{model, notify};
+use super::{asks, duty, left_open, model, notify};
 use crate::daemon::DaemonError;
 use crate::domain::alerts::SoundGate;
 use crate::domain::chat::SessionFacts;
@@ -33,6 +33,8 @@ fn held(app: &AppState, thread_id: i64) -> bool {
 /// timeline has taken it in.
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
     notify::on_event(app, event);
+    asks::on_event(app, event);
+    left_open::on_event(app, event);
     match event {
         ArchcarEvent::SessionStarted {
             session_id,
@@ -191,16 +193,29 @@ pub fn on_tick(app: &mut AppState) -> bool {
     } else {
         Vec::new()
     };
-    for thread_id in &seen {
-        state(app).unseen.remove(thread_id);
-    }
+    state(app).unseen.retain(|thread_id| !seen.contains(thread_id));
     !done.is_empty() || !seen.is_empty()
 }
 
 /// Chat `thread_id` just stopped working. Marked even when it is on screen:
 /// the frame clears the mark the moment the person can see the chat.
 fn finished(app: &mut AppState, thread_id: i64) {
-    state(app).unseen.insert(thread_id);
+    let unseen = &mut state(app).unseen;
+    // One that finishes again keeps the place it has waited in.
+    if !unseen.contains(&thread_id) {
+        unseen.push(thread_id);
+    }
+    let placed = model::place(app, thread_id).map(|name| (name.to_owned(), thread_id));
+    duty::spoken_for(app, placed.into_iter().collect(), move |app, quiet| {
+        if quiet.is_empty() {
+            ring(app, thread_id);
+        }
+    });
+}
+
+/// Play the sound for chat `thread_id`, unless the person turned it off or
+/// would rather not hear it now.
+fn ring(app: &AppState, thread_id: i64) {
     let gate = SoundGate {
         enabled: app.prefs.sounds.turn_finished,
         quiet_when_viewing: app.prefs.sounds.quiet_when_viewing,

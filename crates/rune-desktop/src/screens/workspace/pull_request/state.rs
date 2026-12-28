@@ -60,6 +60,9 @@ pub enum Asking {
     Strip(Action),
     /// The review button.
     Review,
+    /// The button that goes on after a merge. It asks the service, but it
+    /// holds the other two back just the same: the branch is changing.
+    NewBranch,
 }
 
 /// What the Checks panel shows beyond the summary. Read when the panel

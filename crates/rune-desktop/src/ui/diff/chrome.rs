@@ -1,19 +1,27 @@
 //! What sits above the changed lines: the commit, the daemon's notices and
 //! the bar for selected lines.
 
-use rune::{El, Tx, col, icon, row};
+use rune::{El, LiveRegion, Tx, col, icon, row};
 use rune_kit::{Button, ButtonVariant};
 
 use super::DiffPane;
 use crate::domain::patch::CommitHeader;
 use crate::state::AppState;
+use crate::strings::copied::COPIED;
 use crate::strings::diff as copy;
 use crate::theme::{size, space, typography};
-use crate::ui::{self, Ui, icons};
+use crate::ui::{self, Copied, Ui, icons};
 
 /// The rows above the diff, top to bottom. Empty when there is nothing to
 /// say.
-pub(super) fn above<G, M>(ui: &Ui, pane: &DiffPane, key: &str, get: &G, get_mut: &M) -> Vec<El>
+pub(super) fn above<G, M>(
+    ui: &Ui,
+    copied: &Copied,
+    pane: &DiffPane,
+    key: &str,
+    get: &G,
+    get_mut: &M,
+) -> Vec<El>
 where
     G: for<'a> Fn(&'a AppState) -> &'a DiffPane + Clone + 'static,
     M: for<'a> Fn(&'a mut AppState) -> &'a mut DiffPane + Clone + 'static,
@@ -34,7 +42,9 @@ where
     }
     let selected = pane.selected_lines();
     if selected > 0 {
-        rows.push(selection(ui, selected, key, get, get_mut).key(format!("{key}-selection")));
+        rows.push(
+            selection(ui, copied, selected, key, get, get_mut).key(format!("{key}-selection")),
+        );
     }
     rows
 }
@@ -99,24 +109,34 @@ fn truncated(ui: &Ui, limit_bytes: u64) -> El {
         .label(message)
 }
 
-fn selection<G, M>(ui: &Ui, lines: usize, key: &str, get: &G, get_mut: &M) -> El
+fn selection<G, M>(ui: &Ui, copied: &Copied, lines: usize, key: &str, get: &G, get_mut: &M) -> El
 where
     G: for<'a> Fn(&'a AppState) -> &'a DiffPane + Clone + 'static,
     M: for<'a> Fn(&'a mut AppState) -> &'a mut DiffPane + Clone + 'static,
 {
     let get = get.clone();
     let get_mut = get_mut.clone();
+    let copy_key = format!("{key}-copy-lines");
+    // The icon alone changes: the words staying keeps the row still.
+    let glyph = if copied.is(&copy_key) {
+        &icons::CHECK
+    } else {
+        &icons::COPY
+    };
+    let pressed = copy_key.clone();
     let copy_lines = Button::new(copy::COPY_LINES)
         .variant(ButtonVariant::Outline)
-        .icon(&icons::COPY)
+        .icon(glyph)
         .help(copy::COPY_LINES_HELP)
         .on_press(move |app: &mut AppState, tx: &mut Tx| {
             if let Some(text) = get(app).selected_text() {
                 tx.copy(text);
+                app.overlays.copied.mark(&pressed, tx);
+                tx.announce(COPIED, LiveRegion::Polite);
             }
         })
         .build(&ui.kit)
-        .key(format!("{key}-copy-lines"));
+        .key(copy_key);
     let clear = ui::icon_button(&icons::X, copy::CLEAR_SELECTION)
         .on_press(move |app: &mut AppState| get_mut(app).clear_selection())
         .build(&ui.kit)

@@ -23,8 +23,8 @@ use crate::archcar::protocol::{
     ArchcarChatLiveSession, ArchcarChatSnapshot, ArchcarChatThread, ArchcarChatTranscriptMessage,
     ArchcarChatTranscriptSummary, ArchcarChecksSummary, ArchcarContextPlan, ArchcarEvent,
     ArchcarMessage, ArchcarProcessSummary, ArchcarRepositorySummary, ArchcarRequest,
-    ArchcarResponse, ArchcarRunScript, ArchcarWorkspaceSummary, QueuedArchcarInput, RpcEnvelope,
-    WorkspaceChangeScope, WorkspaceGitAction,
+    ArchcarResponse, ArchcarRunScript, ArchcarWaiting, ArchcarWorkspaceSummary, QueuedArchcarInput,
+    RpcEnvelope, WorkspaceChangeScope, WorkspaceGitAction,
 };
 use crate::archcar::queue_retry::{worth_another_try, QueueRetries};
 use crate::archcar::remote;
@@ -270,7 +270,8 @@ const EXPIRED_TOKEN_SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 /// How many of a workspace's files one listing holds. Large enough for any
 /// repository a person works in, and still a small message.
 const WORKSPACE_FILES_LISTED: usize = 20_000;
-/// How often mid-turn metadata/summary maintenance may run for one thread.
+/// How long mid-turn metadata/summary maintenance pauses between two runs for
+/// one thread.
 const MID_TURN_CONTEXT_INTERVAL: Duration = Duration::from_secs(2);
 
 /// How often the daemon checks whether a chat's queue is due another look.
@@ -2828,7 +2829,9 @@ fn dispatch_request_with_auth(
         ArchcarRequest::GetInventorySnapshot => {
             let db_path = state.lock().unwrap().db_path.clone();
             let git_facts = state.lock().unwrap().git_facts.clone();
-            match inventory_snapshot(&db_path, &git_facts) {
+            let snapshot = inventory_snapshot(&db_path, &git_facts);
+            look_up_repository_hosts(state);
+            match snapshot {
                 Ok((repositories, workspaces, chat_threads)) => {
                     ArchcarResponse::InventorySnapshot {
                         repositories,
@@ -2910,7 +2913,9 @@ fn dispatch_request_with_auth(
         }
         ArchcarRequest::ListRepositories => {
             let db_path = state.lock().unwrap().db_path.clone();
-            match repository_summaries(&db_path) {
+            let listed = repository_summaries(&db_path);
+            look_up_repository_hosts(state);
+            match listed {
                 // `.ok()`: this is also the token-validation round trip every
                 // connect makes, so a self-id failure must not break it.
                 Ok(repositories) => ArchcarResponse::Repositories {
@@ -4388,6 +4393,23 @@ fn dispatch_request_with_auth(
                 },
             }
         }
+        ArchcarRequest::ContinueOnNewBranch { workspace, branch } => {
+            // The files change under whoever is working in the folder.
+            if busy_agent_workspaces(state).contains(&workspace) {
+                return ArchcarResponse::Error {
+                    message: format!("an agent is still working in {workspace}"),
+                };
+            }
+            let db_path = state.lock().unwrap().db_path.clone();
+            match WorkspaceStore::open_app(&db_path)
+                .and_then(|s| s.continue_on_new_branch(&workspace, branch.as_deref()))
+            {
+                Ok(w) => ArchcarResponse::WorkspaceUpdated { name: w.name },
+                Err(err) => ArchcarResponse::Error {
+                    message: format!("{err:#}"),
+                },
+            }
+        }
         ArchcarRequest::DeleteBranch { workspace, branch } => {
             let db_path = state.lock().unwrap().db_path.clone();
             match WorkspaceStore::open_app(&db_path)
@@ -4999,14 +5021,14 @@ fn dispatch_request_with_auth(
             cancel,
         } => continue_chat(state, thread_id, stop_id, cancel),
         ArchcarRequest::ListArchductors {} => with_store(state, |store| {
-            Ok(ArchcarResponse::Archductors {
-                archductors: store.list_archductors()?,
-            })
+            let mut archductors = store.list_archductors()?;
+            note_running_archductors(state, &mut archductors);
+            Ok(ArchcarResponse::Archductors { archductors })
         }),
         ArchcarRequest::GetArchductor { id } => with_store(state, |store| {
-            Ok(ArchcarResponse::Archductor {
-                archductor: store.get_archductor(id)?,
-            })
+            let mut archductor = store.get_archductor(id)?;
+            note_running_archductors(state, std::slice::from_mut(&mut archductor));
+            Ok(ArchcarResponse::Archductor { archductor })
         }),
         ArchcarRequest::CreateArchductor {
             name,
@@ -5877,29 +5899,29 @@ fn apply_agent_metadata_for_thread(state: &Arc<Mutex<ServerState>>, thread_id: i
     let Ok(cursor) = store.chat_metadata_cursor(thread_id) else {
         return;
     };
-    let Ok(records) = ProviderEventStore::new(&db_path).list_for_chat_thread(thread_id) else {
-        return;
+    let scan = match crate::metadata_scan::scan_new_messages(
+        &ProviderEventStore::new(&db_path),
+        thread_id,
+        cursor,
+    ) {
+        Ok(scan) => scan,
+        Err(err) => {
+            warn!(thread_id, error = %err, "failed to look for agent metadata");
+            return;
+        }
     };
-    let projection = provider_projection_from_records(&records);
-    let fresh = projection
-        .items
-        .iter()
-        .filter(|item| item.render_class.role_label() == "assistant")
-        .filter(|item| item.timeline_seq.unwrap_or_default() > cursor)
-        .collect::<Vec<_>>();
-    if fresh.is_empty() {
+    if scan.cursor == cursor {
         return;
     }
-    let before = thread_naming_snapshot(&db_path, thread_id);
-    let mut highest = cursor;
-    for item in fresh {
-        let text = provider_projection_item_text(item);
-        if let Err(err) = store.apply_agent_chat_metadata_directive(thread_id, &text) {
+    let before = (!scan.tagged.is_empty())
+        .then(|| thread_naming_snapshot(&db_path, thread_id))
+        .flatten();
+    for text in &scan.tagged {
+        if let Err(err) = store.apply_agent_chat_metadata_directive(thread_id, text) {
             warn!(thread_id, error = %err, "failed to apply agent metadata at turn boundary");
         }
-        highest = highest.max(item.timeline_seq.unwrap_or_default());
     }
-    if let Err(err) = store.set_chat_metadata_cursor(thread_id, highest) {
+    if let Err(err) = store.set_chat_metadata_cursor(thread_id, scan.cursor) {
         warn!(thread_id, error = %err, "failed to advance agent metadata cursor");
     }
     broadcast_naming_changes(state, &db_path, thread_id, before);
@@ -5970,6 +5992,23 @@ fn event_changes_archductor_targets(event: &ArchcarEvent) -> bool {
             | ArchcarEvent::ProviderInteractionResolved { .. }
             | ArchcarEvent::ArchductorsChanged {}
     )
+}
+
+/// Say which of `archductors` are running, from the live session table.
+fn note_running_archductors(
+    state: &Arc<Mutex<ServerState>>,
+    archductors: &mut [crate::archductors::Archductor],
+) {
+    let (sessions, transcripts, db_path) = {
+        let guard = state.lock().unwrap();
+        let sessions: Vec<SessionHandle> = guard.sessions.values().cloned().collect();
+        (
+            sessions,
+            Arc::clone(&guard.transcript_facts),
+            guard.db_path.clone(),
+        )
+    };
+    super::duty::note_running(archductors, &sessions, &transcripts, &db_path);
 }
 
 /// Run a change to one Archductor, answer with its new state, and tell clients.
@@ -7540,24 +7579,74 @@ fn name_chat_deterministically(db_path: &Path, thread_id: i64, request: &str) ->
     store.apply_deterministic_names(thread_id, &context, &names)
 }
 
-/// Rate limit for mid-turn context maintenance, keyed by chat thread.
+/// Spaces out mid-turn context maintenance, per chat: the next run may start
+/// [`MID_TURN_CONTEXT_INTERVAL`] after the last one *ended*. Counted from its
+/// start, a run that took longer was followed by the next at once, and the
+/// chat's maintenance never paused.
 ///
 /// Turn boundaries bypass this entirely; it only throttles the per-token
 /// `SessionMessagesUpdated` stream.
-fn context_maintenance_is_due(thread_id: i64) -> bool {
-    static LAST_RUN: std::sync::OnceLock<Mutex<HashMap<i64, Instant>>> = std::sync::OnceLock::new();
-    let cell = LAST_RUN.get_or_init(|| Mutex::new(HashMap::new()));
-    let Ok(mut last_run) = cell.lock() else {
-        return false;
-    };
-    let now = Instant::now();
-    match last_run.get(&thread_id) {
-        Some(previous) if now.duration_since(*previous) < MID_TURN_CONTEXT_INTERVAL => false,
-        _ => {
-            last_run.insert(thread_id, now);
-            true
+#[derive(Default)]
+struct MidTurnThrottle {
+    /// When each chat's last run ended. `None` while one is asked for or going.
+    last_end: BTreeMap<(usize, i64), Option<Instant>>,
+}
+
+impl MidTurnThrottle {
+    /// Whether a run may start. The caller then starts one.
+    fn claim(&mut self, chat: (usize, i64), now: Instant) -> bool {
+        let due = match self.last_end.get(&chat) {
+            None => true,
+            Some(None) => false,
+            Some(Some(end)) => now.duration_since(*end) >= MID_TURN_CONTEXT_INTERVAL,
+        };
+        if due {
+            self.last_end.insert(chat, None);
         }
+        due
     }
+}
+
+static MID_TURN_THROTTLE: Mutex<MidTurnThrottle> = Mutex::new(MidTurnThrottle {
+    last_end: BTreeMap::new(),
+});
+
+/// Marks a chat's context maintenance as going until dropped, so that a panic
+/// in it cannot hold back the later ones.
+struct ContextRun((usize, i64));
+
+impl ContextRun {
+    fn start(chat: (usize, i64)) -> Self {
+        Self::note(chat, None);
+        Self(chat)
+    }
+
+    fn note(chat: (usize, i64), end: Option<Instant>) {
+        MID_TURN_THROTTLE
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .last_end
+            .insert(chat, end);
+    }
+}
+
+impl Drop for ContextRun {
+    fn drop(&mut self) {
+        Self::note(self.0, Some(Instant::now()));
+    }
+}
+
+/// Names a chat for the context maintenance. By daemon state as well, because
+/// unit tests hold several in one process.
+fn context_key(state: &Arc<Mutex<ServerState>>, thread_id: i64) -> (usize, i64) {
+    (Arc::as_ptr(state) as usize, thread_id)
+}
+
+fn context_maintenance_is_due(state: &Arc<Mutex<ServerState>>, thread_id: i64) -> bool {
+    MID_TURN_THROTTLE
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .claim(context_key(state, thread_id), Instant::now())
 }
 
 /// Run slow work an event asked for without holding the event pump.
@@ -7579,10 +7668,10 @@ fn run_off_the_event_pump(work: impl FnOnce() + Send + 'static) {
 /// event pump that held back everything behind it, including the turn boundary
 /// that sends the next queued message.
 fn maintain_context_in_background(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
-    // Keyed by daemon state as well: unit tests hold several in one process.
-    let key = (Arc::as_ptr(state) as usize, thread_id);
+    let key = context_key(state, thread_id);
     let state = Arc::clone(state);
     run_once_at_a_time(key, move || {
+        let _run = ContextRun::start(key);
         apply_agent_metadata_for_thread(&state, thread_id);
         if let Some(workspace) = workspace_name_for_thread(&state, thread_id) {
             refresh_workspace_context_after_change(&state, &workspace, Some(thread_id));
@@ -7659,16 +7748,14 @@ fn handle_session_event(state: &Arc<Mutex<ServerState>>, event: ArchcarEvent) {
     // the evidence streams behind workspace/current-chat summaries.
     //
     // A turn boundary is rare and authoritative, so it always runs. A message
-    // update is emitted once per provider event — per streamed token — and both
-    // passes below re-read the whole thread (the metadata scan rebuilds the full
-    // projection), so running them per token made the daemon's cost quadratic in
-    // the length of the chat whether or not any client was attached. Mid-turn
-    // application only exists to apply names a little sooner, which a couple of
-    // seconds of delay does not harm.
+    // update is emitted once per provider event — per streamed token — and the
+    // summary runs git, so those runs are spaced out. Mid-turn application only
+    // exists to apply names a little sooner, which a couple of seconds of delay
+    // does not harm.
     let refresh_thread_id = match &event {
         ArchcarEvent::TurnCompleted { thread_id, .. } => Some(*thread_id),
         ArchcarEvent::SessionMessagesUpdated { thread_id } => {
-            context_maintenance_is_due(*thread_id).then_some(*thread_id)
+            context_maintenance_is_due(state, *thread_id).then_some(*thread_id)
         }
         _ => None,
     };
@@ -8488,28 +8575,40 @@ fn workspace_processes_text(store: &WorkspaceStore, name: &str) -> String {
     out
 }
 
-/// Workspaces whose agents are parked on a question or permission prompt.
-/// Resolved once per listing rather than per row — a pending interaction knows
+/// Workspaces whose agents are parked on a question, a plan or a permission
+/// prompt, each with the ask that has waited longest. Resolved once per listing rather than per row — a pending interaction knows
 /// its thread, and the thread knows its workspace.
-fn workspaces_awaiting_input(db_path: &Path, store: &WorkspaceStore) -> HashSet<String> {
-    let Ok(pending) = ProviderInteractionStore::new(db_path.to_path_buf()).list(None, true) else {
-        return HashSet::new();
+fn workspaces_awaiting_input(
+    db_path: &Path,
+    store: &WorkspaceStore,
+) -> HashMap<String, ArchcarWaiting> {
+    let Ok(mut pending) = ProviderInteractionStore::new(db_path.to_path_buf()).list(None, true)
+    else {
+        return HashMap::new();
     };
-    pending
-        .into_iter()
-        .filter_map(|record| {
-            let thread = store.get_chat_thread_record(record.thread_id).ok()?;
-            let workspace = store.get_workspace_record(thread.workspace_id).ok()?;
-            Some(workspace.name)
-        })
-        .collect()
+    // Epoch seconds as text; the sort is stable for asks of one second.
+    pending.sort_by_key(|record| record.created_at.parse::<u64>().unwrap_or(u64::MAX));
+    let mut waiting = HashMap::new();
+    for record in pending {
+        let Ok(thread) = store.get_chat_thread_record(record.thread_id) else {
+            continue;
+        };
+        let Ok(workspace) = store.get_workspace_record(thread.workspace_id) else {
+            continue;
+        };
+        waiting.entry(workspace.name).or_insert(ArchcarWaiting {
+            thread_id: record.thread_id,
+            kind: record.kind,
+        });
+    }
+    waiting
 }
 
 fn workspace_summary_from_status_line(
     line: WorkspaceStatusLine,
     changed_files: usize,
     tasks: crate::workspace_intel::TaskCounts,
-    awaiting_input: bool,
+    waiting: Option<ArchcarWaiting>,
 ) -> ArchcarWorkspaceSummary {
     let WorkspaceStatusLine {
         workspace,
@@ -8534,7 +8633,8 @@ fn workspace_summary_from_status_line(
         open_tasks: tasks.open,
         blocked_tasks: tasks.blocked,
         active_sessions,
-        awaiting_input,
+        awaiting_input: waiting.is_some(),
+        waiting,
         run_running,
         changed_files,
         diff_additions,
@@ -8569,8 +8669,8 @@ fn workspace_summaries(
                     .get(&line.workspace.id)
                     .copied()
                     .unwrap_or_default();
-                let awaiting_input = awaiting.contains(&line.workspace.name);
-                workspace_summary_from_status_line(line, changed_files, tasks, awaiting_input)
+                let waiting = awaiting.get(&line.workspace.name).copied();
+                workspace_summary_from_status_line(line, changed_files, tasks, waiting)
             })
             .collect())
     })
@@ -8750,7 +8850,24 @@ fn same_git_facts(
         && a.push == b.push
 }
 
+/// Find out about the `ssh` hosts the repositories just listed left open, and
+/// have the clients read the list again if one turns out to be GitHub.
+fn look_up_repository_hosts(state: &Arc<Mutex<ServerState>>) {
+    let state = Arc::clone(state);
+    crate::github_remote::HOST_NAMES.look_up(move || {
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::InventoryChanged {
+                scope: "repositories".to_owned(),
+                workspace: None,
+                repository: None,
+            },
+        );
+    });
+}
+
 fn repository_summaries(db_path: &Path) -> Result<Vec<ArchcarRepositorySummary>> {
+    use crate::github_remote::HOST_NAMES;
     RepositoryStore::open(db_path)
         .and_then(|store| store.list_with_workspace_counts())
         .map(|rows| {
@@ -8765,6 +8882,9 @@ fn repository_summaries(db_path: &Path) -> Result<Vec<ArchcarRepositorySummary>>
                     |((repo, active, total), remote_url)| ArchcarRepositorySummary {
                         id: repo.id,
                         name: repo.name,
+                        github_repository: remote_url
+                            .as_deref()
+                            .and_then(|url| HOST_NAMES.repository(url)),
                         remote_url,
                         root_path: repo.root_path.to_string_lossy().into_owned(),
                         default_branch: repo.default_branch,
@@ -9178,6 +9298,7 @@ fn ensure_default_session(
                         session_id: None,
                         thread_id: None,
                         message: detail,
+                        usage_limit: false,
                     },
                 );
             }
@@ -9337,6 +9458,7 @@ fn ensure_chat_thread_session(
                 session_id: None,
                 thread_id: Some(thread_id),
                 message: message.clone(),
+                usage_limit: false,
             },
         );
         return ArchcarResponse::Error { message };
@@ -9433,6 +9555,7 @@ fn ensure_chat_thread_session(
                         session_id: None,
                         thread_id: Some(thread_id),
                         message: detail,
+                        usage_limit: false,
                     },
                 );
             }
@@ -9765,6 +9888,7 @@ fn spawn_session(
                         session_id: None,
                         thread_id: None,
                         message: detail,
+                        usage_limit: false,
                     },
                 );
             }
@@ -10055,7 +10179,15 @@ fn broadcast(state: &mut ServerState, event: ArchcarEvent) {
     if crate::notifications::event_notification(&event).is_some() {
         let db_path = state.db_path.clone();
         let notification_event = event.clone();
-        std::thread::spawn(move || crate::notifications::notify_event(db_path, notification_event));
+        let sessions: Vec<SessionHandle> = state.sessions.values().cloned().collect();
+        let transcripts = Arc::clone(&state.transcript_facts);
+        // Off this thread: whoever broadcasts may hold a session's snapshot.
+        std::thread::spawn(move || {
+            let store_path = db_path.clone();
+            crate::notifications::notify_event(db_path, notification_event, |archductors| {
+                super::duty::note_running(archductors, &sessions, &transcripts, &store_path);
+            });
+        });
     }
     crate::keep_awake::poke();
     state
@@ -10780,7 +10912,7 @@ mod tests {
     }
 
     fn empty_state(temp: &Path) -> Arc<Mutex<ServerState>> {
-        Arc::new(Mutex::new(ServerState {
+        let state = Arc::new(Mutex::new(ServerState {
             db_path: temp.join("state.db"),
             logs_dir: temp.join("logs"),
             shutting_down: false,
@@ -10797,7 +10929,16 @@ mod tests {
             attention_cache: None,
             attention_generation: 0,
             attention_sweep: None,
-        }))
+        }));
+        // The pause is kept per state by its address, which can be one that a
+        // finished test gave back.
+        let address = Arc::as_ptr(&state) as usize;
+        MID_TURN_THROTTLE
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .last_end
+            .retain(|(of, _), _| *of != address);
+        state
     }
 
     /// A remote client that authenticates and then goes silent — a phone that
@@ -11255,6 +11396,7 @@ mod tests {
                 session_id: Some(1),
                 thread_id: Some(1),
                 message: CANARY.to_owned(),
+                usage_limit: false,
             },
         );
         broadcast(
@@ -11840,6 +11982,7 @@ mod tests {
                 session_id: Some(1),
                 thread_id: Some(1),
                 message: CANARY.to_owned(),
+                usage_limit: false,
             },
             ArchcarEvent::WorkspaceRenamed {
                 old_name: CANARY.to_owned(),
@@ -11876,6 +12019,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_repository_says_which_one_it_is_on_github() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("engine");
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git")
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        };
+        let folder = root.to_str().unwrap();
+        git(&["init", "-q", "--initial-branch", "main", folder]);
+        let address = "git@github.com:ada/engine.git";
+        git(&["-C", folder, "remote", "add", "origin", address]);
+        let db = temp.path().join("archductor.db");
+        crate::repository::RepositoryStore::open(&db)
+            .unwrap()
+            .add(crate::repository::AddRepository {
+                name: Some("engine".to_owned()),
+                root_path: root.clone(),
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join("workspaces")),
+            })
+            .unwrap();
+
+        let listed = super::repository_summaries(&db).unwrap();
+        assert_eq!(listed[0].remote_url.as_deref(), Some(address));
+        assert_eq!(listed[0].github_repository.as_deref(), Some("ada/engine"));
+    }
+
     /// Review 4, minor 2: fields the live canary test cannot seed — a
     /// repository's remote URL (the test repository has no remote), the
     /// service unit's PATH, warnings and detail, and error text — are
@@ -11899,6 +12074,7 @@ mod tests {
                     // The case the live test cannot reach: a configured
                     // remote, whose URL can embed credentials.
                     remote_url: Some(format!("https://user:{CANARY}@example.com/repo.git")),
+                    github_repository: Some(format!("{CANARY}/repo")),
                     active_workspaces: 0,
                     total_workspaces: 0,
                 }],
@@ -11918,6 +12094,7 @@ mod tests {
                     blocked_tasks: 0,
                     active_sessions: 0,
                     awaiting_input: false,
+                    waiting: None,
                     run_running: false,
                     changed_files: 0,
                     diff_additions: 0,
@@ -12080,6 +12257,7 @@ mod tests {
                 session_id: Some(1),
                 thread_id: Some(1),
                 message: CANARY.to_owned(),
+                usage_limit: false,
             },
             ArchcarEvent::ProviderInteractionRequested {
                 interaction: interaction.clone(),
@@ -12166,6 +12344,7 @@ mod tests {
                 session_id: Some(1),
                 thread_id: Some(1),
                 message: CANARY.to_owned(),
+                usage_limit: false,
             },
         );
         broadcast(
@@ -14305,6 +14484,252 @@ exit 1
         );
     }
 
+    /// A chat in `berlin` whose request is stored, so that a metadata block
+    /// from its agent is applied.
+    fn chat_waiting_for_names(temp: &Path) -> (Arc<Mutex<ServerState>>, WorkspaceStore, i64) {
+        let state = empty_state(temp);
+        let db_path = state.lock().unwrap().db_path.clone();
+        let store = seeded_workspace_store(&db_path, &temp.join("logs"), temp);
+        let thread = store
+            .create_chat_thread("berlin", "codex", "New Chat", None)
+            .unwrap();
+        store
+            .append_chat_message(thread.id, "user", "Fix the webhook", "user_send")
+            .unwrap();
+        (state, store, thread.id)
+    }
+
+    fn store_event(
+        state: &Arc<Mutex<ServerState>>,
+        thread_id: i64,
+        kind: ProviderEventKind,
+        item: &str,
+        phase: ProviderEventPhase,
+        body: &str,
+    ) -> i64 {
+        let db_path = state.lock().unwrap().db_path.clone();
+        ProviderEventStore::new(&db_path)
+            .upsert_event(&provider_event(
+                thread_id, item, kind, phase, "test", "", body,
+            ))
+            .unwrap()
+            .timeline_seq
+            .unwrap()
+    }
+
+    fn agent_writes(
+        state: &Arc<Mutex<ServerState>>,
+        thread_id: i64,
+        item: &str,
+        phase: ProviderEventPhase,
+        body: &str,
+    ) -> i64 {
+        let kind = ProviderEventKind::AssistantOutput;
+        store_event(state, thread_id, kind, item, phase, body)
+    }
+
+    fn turn_ends(state: &Arc<Mutex<ServerState>>, thread_id: i64, turn: &str) {
+        let kind = ProviderEventKind::Turn;
+        let phase = ProviderEventPhase::Completed;
+        store_event(state, thread_id, kind, turn, phase, "");
+    }
+
+    fn turn_completed(thread_id: i64) -> ArchcarEvent {
+        ArchcarEvent::TurnCompleted {
+            session_id: 9,
+            thread_id,
+            status: Some("completed".to_owned()),
+            duration_ms: None,
+        }
+    }
+
+    fn title_of(store: &WorkspaceStore, thread_id: i64) -> String {
+        store.get_chat_thread_record(thread_id).unwrap().title
+    }
+
+    const TITLE_BLOCK: &str =
+        "<archductor_metadata>{\"chat_title\":\"Webhook Retries\"}</archductor_metadata>\nOn it.";
+
+    /// Every update used to read, project and redact the whole chat.
+    #[test]
+    fn an_update_costs_the_same_in_a_long_chat_as_in_a_short_one() {
+        let events_read = |older_messages: usize| {
+            let temp = tempfile::tempdir().unwrap();
+            let (state, _store, thread_id) = chat_waiting_for_names(temp.path());
+            for index in 0..older_messages {
+                let item = format!("old-{index}");
+                agent_writes(&state, thread_id, &item, ProviderEventPhase::Delta, "said");
+                agent_writes(&state, thread_id, &item, ProviderEventPhase::Completed, "");
+            }
+            turn_ends(&state, thread_id, "old-turn");
+            handle_session_event(&state, turn_completed(thread_id));
+
+            agent_writes(&state, thread_id, "new", ProviderEventPhase::Delta, "more");
+            agent_writes(&state, thread_id, "new", ProviderEventPhase::Completed, "");
+            crate::provider_events::events_read_during(|| {
+                handle_session_event(&state, turn_completed(thread_id));
+            })
+        };
+
+        let short = events_read(5);
+        assert!(short > 0, "the update has to look at the new message");
+        assert_eq!(short, events_read(200));
+    }
+
+    /// The block arrives over several updates. An update in the middle used to
+    /// count the message as looked at, and the names were lost.
+    #[test]
+    fn a_metadata_block_that_arrives_in_pieces_is_applied_once_it_is_whole() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, store, thread_id) = chat_waiting_for_names(temp.path());
+        for (start, end) in [(0, 9), (9, 30), (30, 45), (45, TITLE_BLOCK.len())] {
+            let piece = &TITLE_BLOCK[start..end];
+            agent_writes(&state, thread_id, "a", ProviderEventPhase::Delta, piece);
+            apply_agent_metadata_for_thread(&state, thread_id);
+        }
+        agent_writes(&state, thread_id, "a", ProviderEventPhase::Completed, "");
+        apply_agent_metadata_for_thread(&state, thread_id);
+        assert_eq!(title_of(&store, thread_id), "Webhook Retries");
+
+        // Once: a name the user gives the chat afterwards stays.
+        store
+            .update_chat_thread_title(thread_id, "My title")
+            .unwrap();
+        turn_ends(&state, thread_id, "turn");
+        apply_agent_metadata_for_thread(&state, thread_id);
+        agent_writes(&state, thread_id, "b", ProviderEventPhase::Completed, "ok");
+        apply_agent_metadata_for_thread(&state, thread_id);
+        assert_eq!(title_of(&store, thread_id), "My title");
+    }
+
+    /// The saved position can be inside a message: the version before this one
+    /// moved it to a message's first record.
+    #[test]
+    fn a_metadata_block_across_the_saved_position_is_applied() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, store, thread_id) = chat_waiting_for_names(temp.path());
+        let (first, rest) = TITLE_BLOCK.split_at(30);
+        let position = agent_writes(&state, thread_id, "a", ProviderEventPhase::Delta, first);
+        store.set_chat_metadata_cursor(thread_id, position).unwrap();
+        agent_writes(&state, thread_id, "a", ProviderEventPhase::Delta, rest);
+        agent_writes(&state, thread_id, "a", ProviderEventPhase::Completed, "");
+
+        apply_agent_metadata_for_thread(&state, thread_id);
+        assert_eq!(title_of(&store, thread_id), "Webhook Retries");
+    }
+
+    /// A queued message starts the next turn before the maintenance for the
+    /// finished one runs, so the next answer can be half written by then.
+    #[test]
+    fn the_end_of_a_turn_does_not_skip_the_next_turns_message() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, store, thread_id) = chat_waiting_for_names(temp.path());
+        let (first, rest) = TITLE_BLOCK.split_at(30);
+        agent_writes(&state, thread_id, "a", ProviderEventPhase::Completed, "ok");
+        turn_ends(&state, thread_id, "turn");
+        agent_writes(&state, thread_id, "b", ProviderEventPhase::Delta, first);
+        handle_session_event(&state, turn_completed(thread_id));
+
+        agent_writes(&state, thread_id, "b", ProviderEventPhase::Delta, rest);
+        agent_writes(&state, thread_id, "b", ProviderEventPhase::Completed, "");
+        turn_ends(&state, thread_id, "next-turn");
+        handle_session_event(&state, turn_completed(thread_id));
+        assert_eq!(title_of(&store, thread_id), "Webhook Retries");
+    }
+
+    /// Stopping an agent leaves its message without a finished record.
+    #[test]
+    fn a_message_its_turn_cut_off_is_still_looked_at() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, store, thread_id) = chat_waiting_for_names(temp.path());
+        agent_writes(
+            &state,
+            thread_id,
+            "a",
+            ProviderEventPhase::Delta,
+            TITLE_BLOCK,
+        );
+        turn_ends(&state, thread_id, "turn");
+        apply_agent_metadata_for_thread(&state, thread_id);
+        assert_eq!(title_of(&store, thread_id), "Webhook Retries");
+    }
+
+    /// The position also says whether the agent has answered at all, and names
+    /// are only asked for again once it has.
+    #[test]
+    fn only_the_agents_own_messages_move_the_saved_position() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, store, thread_id) = chat_waiting_for_names(temp.path());
+        for (kind, item) in [
+            (ProviderEventKind::UserInput, "asked"),
+            (ProviderEventKind::Tool, "tool"),
+            (ProviderEventKind::Turn, "turn"),
+        ] {
+            let phase = ProviderEventPhase::Completed;
+            store_event(&state, thread_id, kind, item, phase, "");
+        }
+        apply_agent_metadata_for_thread(&state, thread_id);
+        assert_eq!(store.chat_metadata_cursor(thread_id).unwrap(), 0);
+
+        let answer = agent_writes(&state, thread_id, "a", ProviderEventPhase::Completed, "ok");
+        apply_agent_metadata_for_thread(&state, thread_id);
+        assert_eq!(store.chat_metadata_cursor(thread_id).unwrap(), answer);
+    }
+
+    /// Mid-turn updates wait for the pause; the end of the turn never does.
+    #[test]
+    fn the_end_of_a_turn_applies_names_at_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let (state, store, thread_id) = chat_waiting_for_names(temp.path());
+        let updated = ArchcarEvent::SessionMessagesUpdated { thread_id };
+        handle_session_event(&state, updated.clone());
+
+        agent_writes(
+            &state,
+            thread_id,
+            "a",
+            ProviderEventPhase::Completed,
+            TITLE_BLOCK,
+        );
+        handle_session_event(&state, updated);
+        assert_eq!(title_of(&store, thread_id), "New Chat");
+        handle_session_event(&state, turn_completed(thread_id));
+        assert_eq!(title_of(&store, thread_id), "Webhook Retries");
+    }
+
+    /// A run that takes longer than the pause used to be followed by the next
+    /// one at once, for as long as the chat streamed.
+    #[test]
+    fn mid_turn_maintenance_pauses_after_a_run_ends() {
+        let chat = (0, 1);
+        let start = Instant::now();
+        let mut throttle = MidTurnThrottle::default();
+        assert!(throttle.claim(chat, start));
+        // Still going, for longer than the pause.
+        assert!(!throttle.claim(chat, start + MID_TURN_CONTEXT_INTERVAL * 3));
+        assert!(throttle.claim((0, 2), start), "chats do not share a pause");
+
+        let end = start + MID_TURN_CONTEXT_INTERVAL * 3;
+        throttle.last_end.insert(chat, Some(end));
+        let almost = Duration::from_millis(1);
+        assert!(!throttle.claim(chat, end + MID_TURN_CONTEXT_INTERVAL - almost));
+        assert!(throttle.claim(chat, end + MID_TURN_CONTEXT_INTERVAL));
+    }
+
+    #[test]
+    fn a_panic_in_a_context_run_does_not_hold_back_the_next() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = empty_state(temp.path());
+        let chat = context_key(&state, 1);
+        assert!(context_maintenance_is_due(&state, 1));
+        let _ = std::panic::catch_unwind(|| {
+            let _run = ContextRun::start(chat);
+            panic!("expected by this test");
+        });
+        let last_end = MID_TURN_THROTTLE.lock().unwrap().last_end[&chat];
+        assert!(last_end.is_some(), "the run still counts as going");
+    }
+
     /// A codex session busy for one input, with a follow-up waiting in its
     /// chat queue: shared setup for the two turn-generation tests below.
     struct BusySession {
@@ -14447,6 +14872,38 @@ exit 1
             [(DIGEST.to_owned(), ArchcarInputDelivery::Auto)]
         );
         assert_eq!(queued_inputs(&idle.store, idle.thread_id), ["follow up"]);
+    }
+
+    /// A watched chat is silent only under an Archductor that is running, so
+    /// one that is gone, stopped or failed must not read as running.
+    #[test]
+    fn an_archductor_is_running_only_while_its_agent_is_up_and_has_not_failed() {
+        let temp = tempfile::tempdir().unwrap();
+        let busy = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        let created = busy.store.create_archductor("Captain", None).unwrap();
+        let running = || {
+            let listed = dispatch_request(ArchcarRequest::ListArchductors {}, &busy.state);
+            let ArchcarResponse::Archductors { archductors } = listed else {
+                panic!("unexpected answer: {listed:?}");
+            };
+            archductors[0].running
+        };
+        assert_eq!(running(), Some(false), "no session of its own");
+
+        busy.snapshot.lock().unwrap().thread_id = created.thread_id;
+        assert_eq!(running(), Some(true), "in a turn");
+        busy.snapshot.lock().unwrap().runtime_state = AgentSessionState::WaitingForInput;
+        assert_eq!(running(), Some(true), "between turns");
+        for down in [
+            AgentSessionState::Failed,
+            AgentSessionState::Interrupted,
+            AgentSessionState::Exited,
+        ] {
+            busy.snapshot.lock().unwrap().runtime_state = down;
+            assert_eq!(running(), Some(false), "{down:?}");
+        }
+        busy.state.lock().unwrap().sessions.clear();
+        assert_eq!(running(), Some(false), "session gone");
     }
 
     /// An agent that takes one prompt at a time cannot be steered. Its watch
@@ -20516,6 +20973,62 @@ default = true
 
         // Taking the dirty set clears it: the refresher has accepted the work.
         assert!(cache.dirty_workspaces().is_empty());
+    }
+
+    #[test]
+    fn a_workspace_says_which_chat_waits_and_for_what() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = app_paths(temp.path());
+        let store = seeded_workspace_store(&paths.database_path, &paths.logs_dir, temp.path());
+        let interactions = ProviderInteractionStore::new(paths.database_path.clone());
+        let berlin = |facts: &GitFactCache| {
+            workspace_summaries(&paths.database_path, facts)
+                .unwrap()
+                .into_iter()
+                .find(|workspace| workspace.name == "berlin")
+                .unwrap()
+        };
+        let facts = GitFactCache::default();
+        assert_eq!(
+            (berlin(&facts).awaiting_input, berlin(&facts).waiting),
+            (false, None)
+        );
+
+        let ask = |kind, native_id: &str| {
+            let thread = store
+                .create_chat_thread("berlin", "claude", native_id, None)
+                .unwrap();
+            let ask = interactions
+                .register(interaction_draft_for(thread.id, 9, kind, native_id))
+                .unwrap();
+            (thread.id, ask.id)
+        };
+        let (planner, _) = ask(ProviderInteractionKind::PlanApproval, "req-1");
+        let (asker, asked) = ask(ProviderInteractionKind::UserQuestion, "req-2");
+        // The question has waited longer, whatever order they were stored in.
+        rusqlite::Connection::open(&paths.database_path)
+            .unwrap()
+            .execute(
+                "UPDATE provider_interactions SET created_at = '5' WHERE id = ?1",
+                [&asked],
+            )
+            .unwrap();
+        let waiting = berlin(&facts).waiting.unwrap();
+        assert_eq!(waiting.thread_id, asker);
+        assert_eq!(waiting.kind, ProviderInteractionKind::UserQuestion);
+
+        interactions
+            .resolve(
+                &asked,
+                InteractionResolution::Deny {
+                    reason: Some("no".to_owned()),
+                },
+            )
+            .unwrap();
+        let waiting = berlin(&facts).waiting.unwrap();
+        assert_eq!(waiting.thread_id, planner);
+        assert_eq!(waiting.kind, ProviderInteractionKind::PlanApproval);
+        assert!(berlin(&facts).awaiting_input);
     }
 
     #[test]

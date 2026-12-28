@@ -37,5 +37,5 @@ pub fn host(app: &AppState, ui: &mut Ui) {
             Layer::Popup(_) | Layer::Dialog(_) => {}
         }
     }
-    toast::draw(&app.overlays.toasts, ui);
+    toast::draw(&app.overlays, ui);
 }

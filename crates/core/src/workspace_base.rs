@@ -31,6 +31,9 @@ pub(crate) struct ResolvedBase {
     /// Set when the base could not be refreshed from the remote; the base may
     /// be behind. Meant for the user, as written.
     pub warning: Option<String>,
+    /// The remote answered and no longer has the branch. A copy fetched
+    /// earlier may still be here, and `base_ref` may name it.
+    pub missing_on_remote: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +87,7 @@ pub(crate) fn resolve_create_base(
     let as_given = || ResolvedBase {
         base_ref: base.to_owned(),
         warning: None,
+        missing_on_remote: false,
     };
     if !remote_available || base.starts_with("refs/") || base.is_empty() {
         return as_given();
@@ -160,6 +164,7 @@ pub(crate) fn resolve_create_base(
     ResolvedBase {
         base_ref: chosen,
         warning,
+        missing_on_remote: fetch == BaseFetch::MissingOnRemote,
     }
 }
 
@@ -452,7 +457,8 @@ mod tests {
                 resolved,
                 ResolvedBase {
                     base_ref: base.to_owned(),
-                    warning: None
+                    warning: None,
+                    missing_on_remote: false,
                 }
             );
         }
@@ -476,7 +482,8 @@ mod tests {
             resolved,
             ResolvedBase {
                 base_ref: "main".to_owned(),
-                warning: None
+                warning: None,
+                missing_on_remote: false,
             }
         );
     }

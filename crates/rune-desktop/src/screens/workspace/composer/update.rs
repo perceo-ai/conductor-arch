@@ -9,9 +9,11 @@ use rune::Tx;
 use super::controls;
 use super::mention::{self, Kind};
 use super::model;
+use super::saved;
 use super::send::{self, Delivery};
 use super::sources;
 use super::state::Problem;
+use super::usage_limit;
 use crate::commands::CommandId;
 use crate::daemon::DaemonError;
 use crate::domain::chat::Effort;
@@ -22,6 +24,7 @@ use crate::state::AppState;
 use crate::strings::composer as copy;
 use crate::ui::overlay;
 use crate::ui::toast::Toast;
+use crate::update::save_prefs;
 
 /// What can be done to one queued message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +63,9 @@ pub enum Msg {
         queue_id: i64,
         action: QueueAction,
     },
+    /// Continue after the usage limit that stopped the chat, or take that
+    /// back.
+    Continue { thread_id: i64, stop_id: i64, cancel: bool },
     RestartAgent { thread_id: i64 },
     DismissProblem { thread_id: i64 },
 }
@@ -90,6 +96,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
                 .draft_mut(key)
                 .insert_chip(Some(menu.range), choice.chip.clone());
             composer.chat_mut(thread_id).menu_cursor = 0;
+            composer.touched();
         }
         Msg::MenuDismiss { thread_id } => {
             app.screens.workspace.composer.chat_mut(thread_id).menu_dismissed = true;
@@ -102,6 +109,9 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::TogglePlan { thread_id } => controls::toggle_plan(app, thread_id),
         Msg::ToggleAsk { thread_id } => controls::toggle_ask(app, thread_id),
         Msg::Queue { thread_id, queue_id, action } => queue(app, thread_id, queue_id, action),
+        Msg::Continue { thread_id, stop_id, cancel } => {
+            usage_limit::answer(app, thread_id, stop_id, cancel);
+        }
         Msg::RestartAgent { thread_id } => restart(app, thread_id),
         Msg::DismissProblem { thread_id } => {
             app.screens.workspace.composer.chat_mut(thread_id).problem = None;
@@ -119,6 +129,7 @@ fn menu(app: &AppState, thread_id: i64) -> Option<model::Menu> {
 /// The text changed: a new mention starts with its menu open at the top,
 /// and reads what it is about to offer.
 fn edited(app: &mut AppState, thread_id: i64) {
+    app.screens.workspace.composer.touched();
     let key = model::draft_key(app, thread_id);
     let trigger = app.screens.workspace.composer.draft(&key).trigger();
     let state = app.screens.workspace.composer.chat_mut(thread_id);
@@ -255,6 +266,7 @@ pub fn showing(app: &mut AppState) {
     for thread_id in on_screen {
         if !before.contains(&thread_id) {
             sources::load_context_used(app, thread_id);
+            saved::restore(app, thread_id);
         }
     }
     let composer = &app.screens.workspace.composer;
@@ -265,6 +277,13 @@ pub fn showing(app: &mut AppState) {
         sources::load_agents(app);
     }
     app.screens.workspace.composer.prune();
+}
+
+/// The frame hook: save what was typed, a moment after it was.
+pub fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) {
+    if app.screens.workspace.composer.save_is_due(now, tx) {
+        save_prefs(app);
+    }
 }
 
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
@@ -294,7 +313,7 @@ pub fn on_resync(app: &mut AppState) {
 }
 
 /// The chat of the pane with focus, or the one chat of the Archductor page.
-fn focused_chat(app: &AppState) -> Option<i64> {
+pub(super) fn focused_chat(app: &AppState) -> Option<i64> {
     let Some(workspace) = app.nav.workspace() else {
         return crate::screens::archductor::chat_on_screen(app);
     };

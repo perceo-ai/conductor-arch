@@ -10,6 +10,7 @@
 mod agent;
 pub mod checks_panel;
 pub mod model;
+mod next_branch;
 mod panel;
 pub mod review;
 mod rows;

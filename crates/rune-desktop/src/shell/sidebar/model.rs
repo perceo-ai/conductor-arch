@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::domain::chat::AskKind;
 use crate::domain::{Activity, GitState, Lifecycle, WorkspaceFacts, WorkspaceId, text};
 use crate::state::inventory::{Inventory, List, Load};
 use crate::state::nav::Route;
@@ -37,6 +38,8 @@ pub struct WorkspaceRow {
     pub git: GitState,
     pub pinned: bool,
     pub awaiting_input: bool,
+    /// What the agent that waits wants, when the service says.
+    pub waiting: Option<AskKind>,
     pub activity: Option<Activity>,
     pub additions: usize,
     pub deletions: usize,
@@ -198,6 +201,7 @@ fn workspace_rows(input: SidebarInput<'_>, repository: &str) -> Vec<WorkspaceRow
             git: GitState::of(facts),
             pinned: input.pinned.contains(&facts.id),
             awaiting_input: facts.awaiting_input,
+            waiting: facts.waiting.map(|waiting| waiting.kind),
             activity: facts.activity,
             additions: facts.additions,
             deletions: facts.deletions,

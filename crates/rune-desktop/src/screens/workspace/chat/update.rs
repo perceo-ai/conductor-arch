@@ -3,7 +3,7 @@
 //! writers of chat state.
 
 use super::keys;
-use super::pull::Pulled;
+use super::pull::{Limit, Pulled};
 use super::scroll::Anchor;
 use super::state::{Load, Phase, State};
 use crate::daemon::DaemonError;
@@ -39,12 +39,16 @@ pub enum Msg {
     Retry { thread_id: i64 },
     /// Bring the reader's `mark`th message to the top.
     JumpToMark { thread_id: i64, mark: usize },
+    /// Go to the newest message and follow what comes after it.
+    ToEnd { thread_id: i64 },
     /// Move along the reader's messages from the one being read.
     StepMark { thread_id: i64, step: MarkStep },
     /// The reader sent `text`: show it before the daemon shows it back.
     Sent { thread_id: i64, text: String },
     /// The composer learned where the chat's agent session stands.
     Phase { thread_id: i64, phase: Phase },
+    /// The daemon answered a change to the usage limit that stops the chat.
+    Limit { thread_id: i64, limit: Option<Box<Limit>> },
     /// Something the composer asked for changed the chat: read it again.
     Refresh { thread_id: i64 },
 }
@@ -69,6 +73,11 @@ pub fn update(app: &mut AppState, msg: Msg) {
             if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
                 chat.load = Load::Pending;
                 chat.sync.flush();
+            }
+        }
+        Msg::ToEnd { thread_id } => {
+            if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
+                chat.scroll.return_to_end();
             }
         }
         Msg::JumpToMark { thread_id, mark } => jump_to_mark(app, thread_id, mark),
@@ -99,6 +108,12 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::Phase { thread_id, phase } => {
             if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
                 chat.phase = phase;
+            }
+        }
+        Msg::Limit { thread_id, limit } => {
+            if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
+                chat.usage_limit = limit.map(|limit| *limit);
+                chat.sync.flush();
             }
         }
         Msg::Refresh { thread_id } => {

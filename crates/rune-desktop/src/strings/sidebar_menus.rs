@@ -13,8 +13,7 @@ pub const PIN: &str = "Pin to top";
 pub const UNPIN: &str = "Unpin";
 pub const RENAME: &str = "Rename…";
 pub const DUPLICATE: &str = "Duplicate…";
-pub const ARCHIVE: &str = "Archive…";
-pub const RESTORE: &str = "Restore";
+pub const ARCHIVE: &str = "Archive";
 pub const DELETE: &str = "Delete…";
 pub const MORE_ACTIONS: &str = "More actions…";
 pub const TRANSFER: &str = "Move to another machine";
@@ -37,9 +36,6 @@ pub const RENAME_CONFIRM: &str = "Rename";
 pub const DUPLICATE_TITLE: &str = "Duplicate workspace";
 pub const DUPLICATE_NAME: &str = "Name of the copy";
 pub const DUPLICATE_CONFIRM: &str = "Duplicate";
-pub const ARCHIVE_DETAIL: &str = "It leaves the sidebar. Its files, branch and chats stay \
-    on disk, and you can restore it from the history page.";
-pub const ARCHIVE_CONFIRM: &str = "Archive";
 pub const DELETE_CONFIRM: &str = "Delete";
 pub const REMOVE_REPOSITORY_DETAIL: &str = "Archductor forgets the repository and its \
     workspaces. Files on disk are left alone.";
@@ -49,8 +45,6 @@ pub const DELETE_ARCHDUCTOR_DETAIL: &str = "Its chat is closed and it stops watc
 
 pub const RENAME_FAILED: &str = "Couldn't rename the workspace";
 pub const DUPLICATE_FAILED: &str = "Couldn't duplicate the workspace";
-pub const ARCHIVE_FAILED: &str = "Couldn't archive the workspace";
-pub const RESTORE_FAILED: &str = "Couldn't restore the workspace";
 pub const DELETE_FAILED: &str = "Couldn't delete the workspace";
 pub const REMOVE_REPOSITORY_FAILED: &str = "Couldn't remove the repository";
 pub const ARCHDUCTOR_RENAME_FAILED: &str = "Couldn't rename the Archductor";
@@ -63,21 +57,10 @@ pub fn transfer_to(machine: &str) -> String {
     format!("Transfer to {machine}…")
 }
 
-/// The toast after a workspace is archived.
-#[must_use]
-pub fn archived(workspace: &str) -> String {
-    format!("Archived {workspace}")
-}
-
 /// The name a duplicate starts with.
 #[must_use]
 pub fn copy_name(workspace: &str) -> String {
     format!("{workspace}-copy")
-}
-
-#[must_use]
-pub fn archive_title(workspace: &str) -> String {
-    format!("Archive {workspace}?")
 }
 
 #[must_use]

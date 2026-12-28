@@ -1,6 +1,7 @@
 //! The strip, the Checks panel and the review button, driven through the
 //! harness against the fake daemon.
 
+mod next_branch;
 mod parity;
 
 use std::sync::{Arc, Mutex};
@@ -295,7 +296,6 @@ fn states() -> Vec<(&'static str, Bench)> {
             open("passing", counts(12, 0, 0))
                 .saying(|said| said.summary.conflicting_workspaces = 1),
         ),
-        ("merged", Bench::new().pull_request("merged", "passing", counts(12, 0, 0))),
         ("closed", Bench::new().pull_request("closed", "passing", counts(12, 0, 0))),
     ]
 }
@@ -314,7 +314,6 @@ fn every_state_draws_its_action_in_both_themes() {
         ("behind-base", "Update branch", true),
         ("ready", "Merge", true),
         ("conflict", "Resolve conflicts", true),
-        ("merged", "Review", true),
         ("closed", "Review", true),
     ];
     for ((name, bench), (expected, label, enabled)) in states().into_iter().zip(labels) {

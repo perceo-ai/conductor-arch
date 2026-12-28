@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use archductor_core::archcar::protocol::ArchcarEvent;
 
 use super::state::{DropZone, PaneMenu, Restore};
-use super::{chats, panes};
+use super::{alerts, chats, panes};
 use crate::domain::{ChatId, WorkspaceId};
 use crate::settings::{PaneLayout, SplitDirection};
 use crate::state::{AppState, Route};
@@ -241,6 +241,7 @@ pub fn on_inventory(app: &mut AppState) {
     // Every fresh read of the inventory (a daemon event, a reconnect, the
     // window coming back) is also when the chat lists may have moved on.
     chats::reload(app);
+    alerts::on_inventory(app);
 }
 
 /// Whether the workspace on show is there only because the app reopened it

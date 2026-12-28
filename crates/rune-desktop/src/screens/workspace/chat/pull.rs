@@ -1,7 +1,7 @@
-//! One read of a chat: four requests, decoded off the UI thread.
+//! One read of a chat: five requests, decoded off the UI thread.
 //!
 //! The daemon's events carry ids only, so every change is answered by
-//! reading the chat again. Four requests per read is what the protocol
+//! reading the chat again. Five requests per read is what the protocol
 //! offers today; CLEANUP.md §3 asks the daemon for one.
 
 use archductor_core::archcar::protocol::{
@@ -9,6 +9,7 @@ use archductor_core::archcar::protocol::{
     QueuedArchcarInput,
 };
 use archductor_core::provider_interactions::ProviderInteractionRecord;
+use archductor_core::turn_stop::{CONTINUE_INPUT, ChatStop, TurnStopCause, local_utc_offset};
 
 use crate::daemon::{DaemonError, Transport};
 use crate::domain::chat::rail::{self, Mark};
@@ -43,6 +44,37 @@ pub struct Pulled {
     /// `None` when this part of the read failed: keep what was known.
     pub interactions: Option<Vec<ProviderInteractionRecord>>,
     pub plan: Option<Plan>,
+    /// The usage limit that stops the chat. `None` too when the daemon
+    /// cannot say, so that a failure is never hidden behind a guess.
+    pub limit: Option<Limit>,
+}
+
+/// The messages that wait in a chat's queue. An accepted offer to continue
+/// waits there too, but the card about the usage limit speaks for it.
+pub fn waiting(queue: &[QueuedArchcarInput]) -> impl Iterator<Item = &QueuedArchcarInput> {
+    queue.iter().filter(|queued| queued.input != CONTINUE_INPUT)
+}
+
+/// A usage limit that stops a chat now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Limit {
+    pub stop: ChatStop,
+    /// How far local time is ahead of UTC when it resets, in seconds.
+    pub utc_offset: Option<i64>,
+}
+
+impl Limit {
+    /// The one that stops chat `thread_id`, among `stops`.
+    #[must_use]
+    pub fn among(stops: Vec<ChatStop>, thread_id: i64) -> Option<Self> {
+        let stop = stops.into_iter().find(|stop| {
+            stop.thread_id == thread_id
+                && stop.cause == TurnStopCause::UsageLimit
+                && stop.cleared_at.is_none()
+        })?;
+        let utc_offset = stop.resets_at.and_then(local_utc_offset);
+        Some(Self { stop, utc_offset })
+    }
 }
 
 /// The newest message a person sent.
@@ -95,8 +127,8 @@ pub fn is_plan(interaction: &ProviderInteractionRecord) -> bool {
 /// Read chat `thread_id`, asking for its newest `limit` top-level rows.
 ///
 /// # Errors
-/// When the messages or the rows cannot be read. The pending questions and
-/// the plan are optional: a daemon that cannot answer them still has a chat
+/// When the messages or the rows cannot be read. The pending questions, the
+/// plan and the usage limit are optional: a daemon that cannot answer them still has a chat
 /// worth showing.
 pub fn read(transport: &dyn Transport, thread_id: i64, limit: usize) -> Result<Pulled, DaemonError> {
     let snapshot = expect_response!(
@@ -144,6 +176,13 @@ pub fn read(transport: &dyn Transport, thread_id: i64, limit: usize) -> Result<P
             )
         })
         .ok();
+    let limit = transport
+        .send(ArchcarRequest::ListChatStops { include_past: false })
+        .and_then(|response| {
+            expect_response!(response, ArchcarResponse::ChatStops { stops } => stops)
+        })
+        .ok()
+        .and_then(|stops| Limit::among(stops, thread_id));
 
     let pending_plan = interactions
         .iter()
@@ -180,6 +219,7 @@ pub fn read(transport: &dyn Transport, thread_id: i64, limit: usize) -> Result<P
         last_said,
         interactions,
         plan,
+        limit,
     })
 }
 

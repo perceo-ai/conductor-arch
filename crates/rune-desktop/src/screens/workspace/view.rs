@@ -1,15 +1,16 @@
 //! Draws the workspace screen: a notice, one pane, or two.
 
 use rune::{Cx, El, col, row};
+use rune_kit::{Button, ButtonVariant};
 
 use super::model::{self, Pane, Showing};
 use super::{drop_zones, pane};
-use crate::domain::{WorkspaceDrag, text};
+use crate::domain::{WorkspaceDrag, WorkspaceFacts, text};
 use crate::settings::SplitDirection;
 use crate::state::AppState;
-use crate::strings::{connection, workspace as copy};
+use crate::strings::{connection, workspace as copy, workspaces};
 use crate::theme::size;
-use crate::ui::{self, Ui, icons};
+use crate::ui::{self, EmptyState, Ui, icons, workspace_menu};
 
 pub fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
     match model::build(app) {
@@ -22,13 +23,7 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
             reason,
         )
         .key("workspace-unreachable"),
-        Showing::Archived(facts) => ui::empty_state(
-            ui,
-            &icons::HISTORY,
-            &copy::archived_title(&text::workspace_title(&facts.name)),
-            copy::ARCHIVED_DETAIL,
-        )
-        .key("workspace-archived"),
+        Showing::Archived(facts) => archived(ui, facts),
         Showing::Panes { panes, direction } => {
             let dragged = dragged_workspace(cx);
             let hover = app.screens.workspace.drop_hover;
@@ -52,6 +47,21 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
                 .key("workspace-panes")
         }
     }
+}
+
+/// An archived workspace, with the way back.
+fn archived(ui: &Ui, facts: &WorkspaceFacts) -> El {
+    let title = copy::archived_title(&text::workspace_title(&facts.name));
+    let name = facts.name.clone();
+    let restore = Button::new(workspaces::RESTORE)
+        .variant(ButtonVariant::Neutral)
+        .on_press(move |app: &mut AppState| workspace_menu::restore(app, &name))
+        .build(&ui.kit)
+        .key("workspace-archived-restore");
+    EmptyState::new(&icons::HISTORY, &title, copy::ARCHIVED_DETAIL)
+        .action(restore)
+        .build(ui)
+        .key("workspace-archived")
 }
 
 /// Side by side, the pane with focus is the wider one: it carries the whole

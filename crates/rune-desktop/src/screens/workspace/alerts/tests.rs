@@ -3,6 +3,9 @@
 //! in `domain::chat::busy` and `domain::alerts`.
 
 mod clicks;
+mod left_open;
+mod looked_after;
+mod next;
 mod parity;
 
 use archductor_core::archcar::harness_contract::ProviderInteractionKind;
@@ -22,8 +25,12 @@ use crate::update::Msg as ShellMsg;
 
 /// A chat in the first workspace, which the app opens.
 const THREAD: i64 = 7;
-/// A chat in the second workspace, which the app never opens.
+/// A chat in another workspace, which the app never opens.
 const ELSEWHERE: i64 = 9;
+/// That other workspace. No Archductor looks after it, and it has nothing
+/// else to say for itself, so the mark shows: a row whose agent is asking
+/// keeps that dot instead.
+const QUIET_WORKSPACE: &str = "fix-flaky-sync";
 
 const WORKING: Option<(AgentSessionState, bool)> = Some((AgentSessionState::Running, false));
 const PARKED: Option<(AgentSessionState, bool)> = Some((AgentSessionState::WaitingForInput, true));
@@ -246,7 +253,7 @@ fn a_finished_chat_is_marked_until_it_is_seen() {
     let workspace = fixtures::FIRST_WORKSPACE;
     assert_eq!(mark(app.state(), THREAD), Some(Mark::Finished));
     assert!(workspace_finished(app.state(), workspace));
-    assert!(!workspace_finished(app.state(), fixtures::SECOND_WORKSPACE));
+    assert!(!workspace_finished(app.state(), QUIET_WORKSPACE));
     // The sidebar says so where the row's git glyph is, not at its end.
     let row = format!("workspace-{workspace}");
     let slot = app.rect_in(&row, "avatar").expect("the lead slot");
@@ -279,16 +286,16 @@ fn a_chat_finished_while_on_screen_is_never_left_marked() {
 fn a_chat_the_app_never_opened_chimes_and_marks_its_workspace() {
     let chat = chat();
     let mut app = open(&chat);
-    let elsewhere = FakeChat::conversation(fixtures::SECOND_WORKSPACE, ELSEWHERE, 1);
+    let elsewhere = FakeChat::conversation(QUIET_WORKSPACE, ELSEWHERE, 1);
     elsewhere.serve(&app.daemon);
     elsewhere.set_session(WORKING);
-    app.emit(session_started(ELSEWHERE, fixtures::SECOND_WORKSPACE));
+    app.emit(session_started(ELSEWHERE, QUIET_WORKSPACE));
     app.settle();
     assert_eq!(chimes(&app), 0);
 
     finish_turn(&mut app, &elsewhere);
     assert_eq!(chimes(&app), 1);
-    assert!(workspace_finished(app.state(), fixtures::SECOND_WORKSPACE));
+    assert!(workspace_finished(app.state(), QUIET_WORKSPACE));
     assert!(
         app.state().screens.workspace.chat.chat(ELSEWHERE).is_none(),
         "listening for a finish does not open the chat"
@@ -297,7 +304,7 @@ fn a_chat_the_app_never_opened_chimes_and_marks_its_workspace() {
     // The row says so, to the eye and to a screen reader.
     let tree = app.dump_tree("alerts-finished-elsewhere");
     let row = tree
-        .find(&format!("workspace-{}", fixtures::SECOND_WORKSPACE))
+        .find(&format!("workspace-{QUIET_WORKSPACE}"))
         .unwrap();
     let said = row.description.as_deref().unwrap_or_default();
     assert!(
@@ -307,17 +314,17 @@ fn a_chat_the_app_never_opened_chimes_and_marks_its_workspace() {
     app.assert_accessible();
 
     // Going there is seeing it.
-    let name = fixtures::SECOND_WORKSPACE.to_owned();
+    let name = QUIET_WORKSPACE.to_owned();
     app.dispatch(ShellMsg::Navigate(Route::Workspace { name }));
     app.settle();
-    assert!(!workspace_finished(app.state(), fixtures::SECOND_WORKSPACE));
+    assert!(!workspace_finished(app.state(), QUIET_WORKSPACE));
 }
 
 #[test]
 fn a_session_ending_in_a_chat_never_opened_is_a_finish() {
     let chat = chat();
     let mut app = open(&chat);
-    app.emit(session_started(ELSEWHERE, fixtures::SECOND_WORKSPACE));
+    app.emit(session_started(ELSEWHERE, QUIET_WORKSPACE));
     app.settle();
     app.emit(ArchcarEvent::SessionExited {
         session_id: ELSEWHERE + 1_000,
@@ -346,6 +353,7 @@ fn the_chat_on_screen_in_a_focused_window_does_not_notify() {
         session_id: None,
         thread_id: None,
         message: "the agent stopped".to_owned(),
+        usage_limit: false,
     });
     app.settle();
     assert_eq!(notices(&app), []);
@@ -364,6 +372,7 @@ fn away_from_the_window_every_one_of_the_four_events_notifies() {
         session_id: Some(THREAD + 1_000),
         thread_id: Some(THREAD),
         message: "the agent\n  stopped".to_owned(),
+        usage_limit: false,
     });
     app.emit(task("ready"));
     app.emit(task("running"));
@@ -408,9 +417,9 @@ fn away_from_the_window_every_one_of_the_four_events_notifies() {
 fn a_chat_in_another_workspace_notifies_even_with_the_window_focused() {
     let chat = chat();
     let mut app = open(&chat);
-    let elsewhere = FakeChat::conversation(fixtures::SECOND_WORKSPACE, ELSEWHERE, 1);
+    let elsewhere = FakeChat::conversation(QUIET_WORKSPACE, ELSEWHERE, 1);
     elsewhere.serve(&app.daemon);
-    app.emit(session_started(ELSEWHERE, fixtures::SECOND_WORKSPACE));
+    app.emit(session_started(ELSEWHERE, QUIET_WORKSPACE));
     finish_turn(&mut app, &elsewhere);
 
     let said = notices(&app);
@@ -419,7 +428,7 @@ fn a_chat_in_another_workspace_notifies_even_with_the_window_focused() {
     };
     assert_eq!(
         notice.title,
-        format!("{} \u{b7} Retry queue", fixtures::SECOND_WORKSPACE)
+        format!("{QUIET_WORKSPACE} \u{b7} Retry queue")
     );
     assert_eq!(notice.thread_id, Some(ELSEWHERE));
 }
@@ -479,10 +488,6 @@ fn another_machine_starts_with_no_marks() {
     app.change(|state| state.screens = crate::screens::Screens::default());
     assert_eq!(mark(app.state(), THREAD), None);
 }
-
-/// A workspace with nothing else to say for itself, so the mark shows: a
-/// row whose agent is asking keeps that dot instead.
-const QUIET_WORKSPACE: &str = "fix-flaky-sync";
 
 #[test]
 fn renders_the_finished_mark_dark_and_light() {

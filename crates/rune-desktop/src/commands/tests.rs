@@ -84,9 +84,10 @@ fn default_shortcuts_parse_and_do_not_conflict() {
         listing.join("\n")
     );
     // What the Electron app's table bound by default, less the duplicate
-    // and theme rows this package drops.
+    // and theme rows this package drops, and the one shortcut that is new
+    // here: going to the next chat that needs someone.
     let bound = COMMANDS.iter().filter(|command| !command.keys.is_empty());
-    assert_eq!(bound.count(), 48, "{}", listing.join("\n"));
+    assert_eq!(bound.count(), 49, "{}", listing.join("\n"));
 }
 
 #[test]
@@ -129,7 +130,7 @@ fn a_rebound_shortcut_takes_effect_and_survives_a_restart() {
     let store = scratch("rebind");
     let mut harness = Harness::builder().prefs(store.clone()).start();
     harness.change_with(|app, tx| {
-        let keys = vec![chord("mod+shift+u")];
+        let keys = vec![chord("mod+shift+j")];
         assert_eq!(
             keymap::rebind(app, tx, CommandId::ToggleSidebar, keys),
             Ok(())
@@ -137,18 +138,18 @@ fn a_rebound_shortcut_takes_effect_and_survives_a_restart() {
     });
     harness.press(Key::Command('b'), PRIMARY);
     assert!(harness.state().shell.sidebar.is_open(), "old keys are gone");
-    harness.press(Key::Command('u'), PRIMARY_SHIFT);
+    harness.press(Key::Command('j'), PRIMARY_SHIFT);
     assert!(!harness.state().shell.sidebar.is_open(), "new keys work");
 
     // Saving waits a moment for more changes; quitting writes at once.
     harness.change(flush_prefs);
     let saved = store.clone().load().prefs.keymap;
     let id = CommandId::ToggleSidebar.saved().unwrap();
-    assert_eq!(saved.chords(&id), Some([chord("mod+shift+u")].as_slice()));
+    assert_eq!(saved.chords(&id), Some([chord("mod+shift+j")].as_slice()));
     // The sidebar was left closed, and that is remembered too.
     let mut restarted = Harness::builder().prefs(store.clone()).start();
     assert!(!restarted.state().shell.sidebar.is_open());
-    restarted.press(Key::Command('u'), PRIMARY_SHIFT);
+    restarted.press(Key::Command('j'), PRIMARY_SHIFT);
     assert!(restarted.state().shell.sidebar.is_open());
 
     restarted.change_with(|app, tx| keymap::reset(app, tx, CommandId::ToggleSidebar));

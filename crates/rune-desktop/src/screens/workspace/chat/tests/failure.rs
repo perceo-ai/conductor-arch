@@ -22,6 +22,7 @@ fn fail(harness: &mut Harness) {
         session_id: Some(SESSION),
         thread_id: Some(THREAD),
         message: WHY.to_owned(),
+        usage_limit: false,
     });
     harness.emit(ArchcarEvent::SessionReady { session_id: SESSION, thread_id: THREAD });
 }

@@ -11,7 +11,7 @@ use super::state::Problem;
 use super::update::{Msg, update};
 use super::{handoff, keys};
 use crate::state::AppState;
-use crate::strings::composer as copy;
+use crate::strings::{composer as copy, copied};
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Ui, icons};
 
@@ -19,7 +19,7 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
     let thread_id = target.thread_id;
     let state = app.screens.workspace.composer.chat(thread_id);
     let problem = state.and_then(|state| state.problem.as_ref());
-    let (title, hint, detail) = match (problem, model::session_failure(app, thread_id)) {
+    let (title, hint, detail) = match (problem, model::shown_failure(app, thread_id)) {
         (Some(Problem::Send(why)), _) => (copy::SEND_FAILED, copy::SEND_FAILED_HINT, why.as_str()),
         (Some(Problem::Change(why)), _) => (copy::CHANGE_FAILED, "", why.as_str()),
         (None, Some(why)) if target.session.is_some_and(|session| session.ready) => {
@@ -42,6 +42,14 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
                 .child(ui::label(title, typography::SMALL_STRONG, theme.text.heading)),
             |words, line| words.child(ui::label(line, typography::SMALL, theme.text.body).wrap()),
         );
+    let copy_key = keys::control(thread_id, keys::COPY_PROBLEM);
+    let copy_why = ui::copy_button(
+        app.overlays.copied.is(&copy_key),
+        &ui.kit,
+        &copy_key,
+        copied::COPY_ERROR,
+        format!("{title}\n{detail}"),
+    );
     let restart = Button::new(copy::RESTART_AGENT)
         .variant(ButtonVariant::Outline)
         .on_press(move |app: &mut AppState| update(app, Msg::RestartAgent { thread_id }))
@@ -65,6 +73,7 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
             .fill(tint.background.into())
             .child(icon(&icons::ALERT, size::ICON).color(tint.foreground.into()))
             .child(words)
+            .child(copy_why)
             .child(restart)
             .child(dismiss),
     ))

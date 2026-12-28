@@ -27,6 +27,7 @@ fn facts() -> WorkspaceFacts {
         commits_behind: 0,
         activity: None,
         awaiting_input: false,
+        waiting: None,
         open_tasks: 0,
         blocked_tasks: 0,
         open_todos: 0,
@@ -141,7 +142,7 @@ fn the_action_table() {
         Case {
             pull_request: Some(pull_request(PullRequestState::Merged, CheckVerdict::Failed)),
             changed_files: 3,
-            ..Case::new("merged", git(GitStateKind::Merged), Some(Action::Review))
+            ..Case::new("merged", git(GitStateKind::Merged), None)
         },
         Case {
             pull_request: Some(pull_request(PullRequestState::Closed, CheckVerdict::Passed)),

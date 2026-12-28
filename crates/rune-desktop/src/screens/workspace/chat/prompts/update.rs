@@ -39,6 +39,8 @@ pub enum Msg {
     GoToQuestion { thread_id: i64, forward: bool },
     /// "Next" or "Submit": go on, and send once every question is answered.
     Advance { thread_id: i64 },
+    /// Fold the banner to one line, or open it again.
+    Fold { thread_id: i64 },
     /// Approve the plan that is waiting.
     ApprovePlan { thread_id: i64 },
     /// Open the waiting plan's file beside the chat.
@@ -80,6 +82,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
                 resolve(app, thread_id, interaction, resolution);
             }
         }
+        Msg::Fold { thread_id } => fold(app, thread_id),
         Msg::ApprovePlan { thread_id } => {
             if let Some(interaction) = plan_id(app, thread_id) {
                 resolve(app, thread_id, interaction, ProviderInteractionResolution::Approve);
@@ -102,6 +105,18 @@ fn with_questions<T>(
         return None;
     }
     change(&mut chat.prompt.wizard, record)
+}
+
+/// What was picked and typed so far stays: only what is drawn changes.
+fn fold(app: &mut AppState, thread_id: i64) {
+    let Some(chat) = chats(app).chats.get_mut(&thread_id) else {
+        return;
+    };
+    let Some(record) = ask::banner(&chat.interactions) else {
+        return;
+    };
+    let folded = chat.prompt.is_folded(&record.id);
+    chat.prompt.folded_for = (!folded).then(|| record.id.clone());
 }
 
 fn plan_id(app: &mut AppState, thread_id: i64) -> Option<String> {

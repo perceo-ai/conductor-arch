@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use rune::Tx;
 
+use super::copied::Copied;
 use super::menu::ContextMenu;
 use super::peek::Peek;
 use super::prompt::Prompt;
@@ -37,6 +38,8 @@ pub struct Overlays {
     pub peek: Peek,
     /// The row the pointer holds down, for `ui::split_row`.
     pub(super) held_row: Option<String>,
+    /// The copy button that is showing its check mark.
+    pub copied: Copied,
 }
 
 impl Overlays {
@@ -133,7 +136,8 @@ pub fn toggle(key: impl Into<String>) -> impl Fn(&mut AppState) + 'static {
 pub fn poll(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let toasts = app.overlays.toasts.poll(clock, tx);
     let peek = app.overlays.peek.poll(clock);
-    toasts || peek
+    let copied = app.overlays.copied.poll(clock);
+    toasts || peek || copied
 }
 
 #[cfg(test)]

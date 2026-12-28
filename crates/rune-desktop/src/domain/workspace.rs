@@ -1,9 +1,11 @@
 //! One workspace's facts, typed from the daemon's summary.
 
+use archductor_core::archcar::harness_contract::ProviderInteractionKind;
 use archductor_core::archcar::protocol::ArchcarWorkspaceSummary;
 use archductor_core::github_pr::PullRequestCheckCounts;
 
-use super::ids::WorkspaceId;
+use super::chat::AskKind;
+use super::ids::{ChatId, WorkspaceId};
 
 /// Where a workspace is in its life. The daemon sends this as a string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -116,6 +118,13 @@ impl Activity {
     }
 }
 
+/// The ask in a workspace that has waited longest for the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Waiting {
+    pub chat: ChatId,
+    pub kind: AskKind,
+}
+
 /// The typed reading of one [`ArchcarWorkspaceSummary`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceFacts {
@@ -138,6 +147,9 @@ pub struct WorkspaceFacts {
     pub activity: Option<Activity>,
     /// An agent is parked on a question for the user.
     pub awaiting_input: bool,
+    /// Which chat that is and what it wants. `None` as well when an older
+    /// service only says that something waits.
+    pub waiting: Option<Waiting>,
     pub open_tasks: usize,
     pub blocked_tasks: usize,
     pub open_todos: usize,
@@ -172,6 +184,14 @@ impl WorkspaceFacts {
             commits_behind: summary.branch_behind.unwrap_or(0),
             activity: (activity.count() > 0).then_some(activity),
             awaiting_input: summary.awaiting_input,
+            waiting: summary.waiting.map(|waiting| Waiting {
+                chat: ChatId(waiting.thread_id),
+                kind: match waiting.kind {
+                    ProviderInteractionKind::UserQuestion => AskKind::Questions,
+                    ProviderInteractionKind::PlanApproval => AskKind::Plan,
+                    ProviderInteractionKind::Permission => AskKind::Permission,
+                },
+            }),
             open_tasks: summary.open_tasks,
             blocked_tasks: summary.blocked_tasks,
             open_todos: summary.open_todos,

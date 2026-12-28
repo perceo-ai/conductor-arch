@@ -620,6 +620,19 @@ struct MemoEntry {
 }
 
 impl TranscriptFactsMemo {
+    /// How the last turn of a chat ended, or that it is still running.
+    pub(crate) fn last_turn(
+        &self,
+        db_path: &Path,
+        thread_id: i64,
+        workspace_root: &Path,
+    ) -> Result<Option<TurnOutcome>> {
+        let projections = crate::projection_cache::cache_for(db_path);
+        let events = ProviderEventStore::new(db_path);
+        let facts = self.facts(&projections, &events, thread_id, workspace_root)?;
+        Ok(facts.outcome)
+    }
+
     fn facts(
         &self,
         projections: &crate::projection_cache::ProjectionCache,

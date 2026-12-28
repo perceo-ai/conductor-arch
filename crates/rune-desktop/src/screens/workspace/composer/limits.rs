@@ -18,3 +18,11 @@ pub const INPUT_ROWS: (usize, usize) = (1, 6);
 
 /// A queued message shows this many lines before it is cut.
 pub const QUEUED_LINES: usize = 3;
+
+/// An unsent message is saved this long after it changes, in seconds, once
+/// however much is typed in that time.
+pub const DRAFT_SAVED_AFTER: f32 = 1.0;
+
+/// A message counts as being written for this long after it last changed, in
+/// seconds. An app update is not offered in that time.
+pub const WRITING_FOR: f32 = 600.0;

@@ -99,6 +99,7 @@ fn save_text(app: &mut AppState, thread_id: i64, text: String) {
             Ok(path) => draft.insert_chip(None, Chip::File { path }),
             Err(_) => draft.edit.insert(&text),
         }
+        app.screens.workspace.composer.touched();
     });
 }
 
@@ -152,6 +153,7 @@ fn save(app: &mut AppState, thread_id: i64, attachments: Vec<Attachment>, mut fa
             for path in saved {
                 draft.insert_chip(None, Chip::File { path });
             }
+            app.screens.workspace.composer.touched();
             skipped(app, &failed);
         },
     );

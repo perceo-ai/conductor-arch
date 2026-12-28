@@ -1,13 +1,15 @@
 //! Telling the person about an update, and what happens when they answer.
 //!
 //! The prompt is a toast that stays until it is answered. It is raised at
-//! most once per version, and only while nothing is running: see
+//! most once per version, and only while nothing is running and nobody is in
+//! the middle of a message: see
 //! `domain::updates::Offer`. Closing it is "not now" for that version, on
 //! this run and later ones; the row in Settings still installs it.
 
 use super::{Updater, identity};
 use crate::domain::updates::{Delivery, Offer, Ready, Status, Version, agents_idle};
 use crate::os::Category;
+use crate::screens::workspace::composer;
 use crate::settings::ReleaseVersion;
 use crate::state::{AppState, Load};
 use crate::strings::updates as copy;
@@ -101,6 +103,7 @@ pub(super) fn tell(app: &mut AppState) -> bool {
         ready: updater.status.ready(),
         inventory_loaded: matches!(app.inventory.load(), Load::Ready),
         agents_idle: agents_idle(app.inventory.workspaces()),
+        writing: composer::is_writing(app),
         dismissed: dismissed.as_ref(),
         offered: updater.offered.as_ref(),
     }

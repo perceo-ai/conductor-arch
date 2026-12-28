@@ -394,6 +394,7 @@ mod tests {
             workspace: "@archductors".into(),
             targets,
             watch_paused: paused,
+            running: None,
             directory: "/data/archductors/3".into(),
             created_at: "0".into(),
             updated_at: "0".into(),

@@ -77,9 +77,12 @@ pub fn queued(n: usize) -> String {
     format!("{n} queued")
 }
 
+/// A chat with a message that was typed and not sent.
+pub const UNSENT: &str = "Unsent message";
+
 /// What a screen reader says for a tab: its name, then what stands out.
 #[must_use]
-pub fn tab_label(chat: &str, state: TabMark, queue: usize) -> String {
+pub fn tab_label(chat: &str, state: TabMark, queue: usize, unsent: bool) -> String {
     let mut label = chat.to_owned();
     if let Some(words) = mark(state) {
         label.push_str(", ");
@@ -89,16 +92,19 @@ pub fn tab_label(chat: &str, state: TabMark, queue: usize) -> String {
         label.push_str(", ");
         label.push_str(&queued(queue));
     }
+    if unsent {
+        label.push_str(", ");
+        label.push_str(&UNSENT.to_lowercase());
+    }
     label
 }
 
 /// Resting on a tab: the whole name, who runs the chat, and how it stands.
 #[must_use]
-pub fn tab_help(chat: &str, agent: &str, state: TabMark) -> String {
-    match mark(state) {
-        Some(words) => format!("{chat} · {agent} · {words}"),
-        None => format!("{chat} · {agent}"),
-    }
+pub fn tab_help(chat: &str, agent: &str, state: TabMark, unsent: bool) -> String {
+    let standing = mark(state).into_iter().chain(unsent.then_some(UNSENT));
+    let parts: Vec<&str> = [chat, agent].into_iter().chain(standing).collect();
+    parts.join(" · ")
 }
 
 /// The file tab: the file's name, and where it is.

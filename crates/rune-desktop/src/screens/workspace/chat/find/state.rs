@@ -9,6 +9,15 @@ use crate::domain::chat::search::{Index, Match};
 use crate::domain::chat::tunables::FIND_RESCAN;
 use crate::state::Deadline;
 
+/// A row inside a card that has to be scrolled to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Bring {
+    /// The row's element key.
+    pub row: String,
+    /// The card has been drawn since this was asked for.
+    pub drawn: bool,
+}
+
 // Four flags that change on their own: none of them rules another out.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Default)]
@@ -22,6 +31,10 @@ pub struct State {
     pub(super) current: Option<usize>,
     /// The id of the row of the match the reader is on.
     pub(super) current_row: Option<String>,
+    /// The ids from that row down to the row that matched.
+    pub(super) current_path: Vec<String>,
+    /// A nested row to bring into view once its card is drawn open.
+    pub(super) bring: Option<Bring>,
     /// The chat's whole history, as last read. Dropped when the bar closes.
     pub(super) index: Option<Arc<Index>>,
     /// The chat has changed since `index` was read.

@@ -2,7 +2,7 @@
 //! agent is at work, and how many messages wait.
 //!
 //! The timeline reads a chat only once it is shown, and one of its reads
-//! costs four requests that grow with the chat. A tab needs two facts, so a
+//! costs five requests that grow with the chat. A tab needs two facts, so a
 //! chat it has not opened is kept current from the daemon's session events
 //! and two small reads: the chat's queue, and the status of a session the
 //! daemon has announced. Both are read whenever the workspace's chats are
@@ -19,6 +19,7 @@ use crate::daemon::DaemonError;
 use crate::domain::chat::{Generation, SessionFacts, generation as of};
 use crate::domain::{ChatId, WorkspaceId};
 use crate::expect_response;
+use crate::screens::workspace::chat::waiting;
 use crate::state::{AppState, Resource};
 
 /// The wire value of a session's process status while it runs.
@@ -217,7 +218,7 @@ fn read_queue(app: &mut AppState, chat: ChatId) {
     let request = ArchcarRequest::ListQueuedChatInputs { thread_id: chat.0 };
     app.daemon.request(request, move |app, response| {
         let queued = response.and_then(|response| {
-            expect_response!(response, ArchcarResponse::QueuedChatInputs { inputs, .. } => inputs.len())
+            expect_response!(response, ArchcarResponse::QueuedChatInputs { inputs, .. } => waiting(&inputs).count())
         });
         // A chat forgotten meanwhile, or forgotten and brought back under
         // the same id, must not take an answer that was not meant for it.

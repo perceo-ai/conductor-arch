@@ -3,7 +3,7 @@
 use rune::{El, TextEdit, col, row};
 use rune_kit::Field;
 
-use super::{Action, Form, Invalid, Msg, Section, form_mut, update};
+use super::{Action, Form, Invalid, Msg, Section, form_mut, put_away, update};
 use crate::domain::Lifecycle;
 use crate::screens::dialogs::form::{self, TextField};
 use crate::screens::dialogs::picker::Fetch;
@@ -331,7 +331,7 @@ pub fn remove(app: &AppState, form: &Form, ui: &Ui) -> El {
                 ui,
                 "workspace-actions-restore",
                 copy::RESTORE,
-                busy,
+                busy || app.inventory.archiving(&form.workspace),
                 run(Action::Restore),
             ),
         )
@@ -344,7 +344,7 @@ pub fn remove(app: &AppState, form: &Form, ui: &Ui) -> El {
                 "workspace-actions-archive",
                 copy::ARCHIVE,
                 busy,
-                run(Action::Archive),
+                put_away,
             ),
         )
     };

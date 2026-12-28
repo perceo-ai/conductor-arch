@@ -11,7 +11,8 @@ use crate::strings::time as copy;
 use crate::theme::typography;
 
 /// Seconds since 1970 on this computer's clock.
-fn now() -> i64 {
+#[must_use]
+pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()

@@ -100,39 +100,73 @@ fn redact_secret_shaped_repeatedly(part: &str) -> Option<String> {
     Some(current)
 }
 
+/// Provider token prefixes whose long tails are credentials.
+const SECRET_PREFIXES: &[&str] = &[
+    "github_pat_",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
+    "sk-ant-",
+    "sk-proj-",
+    "xoxb-",
+    "xoxp-",
+    "xoxa-",
+    "xoxr-",
+    "glpat-",
+    "AKIA",
+];
+
+/// Whether a byte starts any of [`SECRET_PREFIXES`]. Built from the list, so a
+/// new prefix cannot be forgotten here.
+const STARTS_SECRET_PREFIX: [bool; 256] = {
+    let mut starts = [false; 256];
+    let mut index = 0;
+    while index < SECRET_PREFIXES.len() {
+        starts[SECRET_PREFIXES[index].as_bytes()[0] as usize] = true;
+        index += 1;
+    }
+    starts
+};
+
+/// Whether any of [`SECRET_PREFIXES`] is anywhere in `part`. One pass over the
+/// word, where a search per prefix is one pass each, and almost no word has one.
+fn contains_secret_prefix(part: &str) -> bool {
+    let bytes = part.as_bytes();
+    bytes.iter().enumerate().any(|(index, byte)| {
+        STARTS_SECRET_PREFIX[usize::from(*byte)]
+            && SECRET_PREFIXES
+                .iter()
+                .any(|prefix| bytes[index..].starts_with(prefix.as_bytes()))
+    })
+}
+
 /// Known credential shapes that appear bare in prose or inside URLs:
 /// provider token prefixes (`ghp_…`, `sk-ant-…`) and the userinfo of a URL
 /// (`https://user:token@host`, the way git stores remotes).
+///
+/// Runs on every word of every tool payload, so both checks first rule out the
+/// words that cannot match.
 fn redact_secret_shaped(part: &str) -> Option<String> {
     // URL userinfo: everything between `://` and the authority's `@`.
-    if let Some(scheme_end) = part.find("://") {
-        let rest = &part[scheme_end + 3..];
-        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-        if let Some(at) = rest[..authority_end].rfind('@') {
-            return Some(format!(
-                "{}[redacted]@{}",
-                &part[..scheme_end + 3],
-                &rest[at + 1..]
-            ));
+    if part.contains('@') {
+        if let Some(scheme_end) = part.find("://") {
+            let rest = &part[scheme_end + 3..];
+            let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            if let Some(at) = rest[..authority_end].rfind('@') {
+                return Some(format!(
+                    "{}[redacted]@{}",
+                    &part[..scheme_end + 3],
+                    &rest[at + 1..]
+                ));
+            }
         }
     }
 
-    const SECRET_PREFIXES: &[&str] = &[
-        "github_pat_",
-        "ghp_",
-        "gho_",
-        "ghu_",
-        "ghs_",
-        "ghr_",
-        "sk-ant-",
-        "sk-proj-",
-        "xoxb-",
-        "xoxp-",
-        "xoxa-",
-        "xoxr-",
-        "glpat-",
-        "AKIA",
-    ];
+    if !contains_secret_prefix(part) {
+        return None;
+    }
     for prefix in SECRET_PREFIXES {
         if let Some(start) = part.find(prefix) {
             let tail = &part[start + prefix.len()..];
@@ -550,6 +584,377 @@ mod tests {
             }
         }
         assert_all_finish(inputs);
+    }
+
+    /// The redaction as it was before the quick checks, kept word for word: the
+    /// output must stay the same for every input, or a secret could get out.
+    mod before_quick_checks {
+        use super::super::{
+            is_bearer_marker, is_flag_secret, is_sensitive_key_marker, redact_assignment_secret,
+            redact_structured_secrets, split_preserving_whitespace,
+        };
+
+        pub fn redact_sensitive_text(value: &str) -> String {
+            let value = redact_structured_secrets(value);
+            let mut redact_next = false;
+            let mut output = String::new();
+            for part in split_preserving_whitespace(&value) {
+                if part.chars().all(char::is_whitespace) {
+                    output.push_str(part);
+                    continue;
+                }
+
+                if redact_next {
+                    output.push_str("[redacted]");
+                    redact_next = false;
+                    continue;
+                }
+
+                if is_bearer_marker(part) {
+                    output.push_str(part);
+                    redact_next = true;
+                    continue;
+                }
+
+                if let Some(redacted) = redact_assignment_secret(part) {
+                    output.push_str(&redacted);
+                    continue;
+                }
+
+                if is_sensitive_key_marker(part) {
+                    output.push_str(part);
+                    redact_next = true;
+                    continue;
+                }
+
+                if is_flag_secret(part) {
+                    output.push_str(part);
+                    redact_next = true;
+                    continue;
+                }
+
+                if let Some(redacted) = redact_secret_shaped_repeatedly(part) {
+                    output.push_str(&redacted);
+                    continue;
+                }
+
+                output.push_str(part);
+            }
+            output
+        }
+
+        /// Apply [`redact_secret_shaped`] until the string stops changing: one
+        /// token can hold several credentials (`user:ghp_…@host,sk-…`).
+        fn redact_secret_shaped_repeatedly(part: &str) -> Option<String> {
+            let mut current = redact_secret_shaped(part)?;
+            while let Some(next) = redact_secret_shaped(&current) {
+                if next == current {
+                    break;
+                }
+                current = next;
+            }
+            Some(current)
+        }
+
+        /// Known credential shapes that appear bare in prose or inside URLs:
+        /// provider token prefixes (`ghp_…`, `sk-ant-…`) and the userinfo of a URL
+        /// (`https://user:token@host`, the way git stores remotes).
+        fn redact_secret_shaped(part: &str) -> Option<String> {
+            // URL userinfo: everything between `://` and the authority's `@`.
+            if let Some(scheme_end) = part.find("://") {
+                let rest = &part[scheme_end + 3..];
+                let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+                if let Some(at) = rest[..authority_end].rfind('@') {
+                    return Some(format!(
+                        "{}[redacted]@{}",
+                        &part[..scheme_end + 3],
+                        &rest[at + 1..]
+                    ));
+                }
+            }
+
+            const SECRET_PREFIXES: &[&str] = &[
+                "github_pat_",
+                "ghp_",
+                "gho_",
+                "ghu_",
+                "ghs_",
+                "ghr_",
+                "sk-ant-",
+                "sk-proj-",
+                "xoxb-",
+                "xoxp-",
+                "xoxa-",
+                "xoxr-",
+                "glpat-",
+                "AKIA",
+            ];
+            for prefix in SECRET_PREFIXES {
+                if let Some(start) = part.find(prefix) {
+                    let tail = &part[start + prefix.len()..];
+                    let run = tail
+                        .bytes()
+                        .take_while(|byte| {
+                            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+                        })
+                        .count();
+                    // Short matches are prose (`ghp_secret` in a sentence), not
+                    // credentials; real tokens carry long random tails.
+                    if run >= 8 {
+                        return Some(format!(
+                            "{}[redacted]{}",
+                            &part[..start],
+                            &part[start + prefix.len() + run..]
+                        ));
+                    }
+                }
+            }
+            None
+        }
+    }
+
+    #[track_caller]
+    fn assert_unchanged(input: &str) {
+        assert!(
+            redact_sensitive_text(input) == before_quick_checks::redact_sensitive_text(input),
+            "redaction changed for an input of {} bytes",
+            input.len()
+        );
+    }
+
+    #[test]
+    fn every_prefix_redacts_as_before_at_every_length_and_edge() {
+        let edges = [
+            "",
+            " ",
+            "\"",
+            "'",
+            "(",
+            ")",
+            ",",
+            ".",
+            ":",
+            ";",
+            "=",
+            "/",
+            "@",
+            "-",
+            "_",
+            "a",
+            "g",
+            "s",
+            "x",
+            "A",
+            "0",
+            "é",
+            "🔑",
+            "\u{a0}",
+            "\n",
+            "\\n",
+            "://",
+            "{",
+            "}",
+            "[",
+            "]",
+            "?",
+            "&",
+            "#",
+            "gh",
+            "sk-",
+            "xox",
+            "AKI",
+            "github_pat",
+            "ghp_",
+            "AKIA",
+        ];
+        for prefix in super::SECRET_PREFIXES {
+            for length in [0, 1, 7, 8, 9, 14] {
+                let secret = format!("{prefix}{}", &"a1B2_c3-D4e5F6"[..length]);
+                for before in edges {
+                    for after in edges {
+                        assert_unchanged(&format!("{before}{secret}{after}"));
+                        assert_unchanged(&format!("word {before}{secret}{after} word"));
+                    }
+                }
+                let redacted = redact_sensitive_text(&format!("see {secret}."));
+                assert_eq!(
+                    redacted == "see [redacted].",
+                    length >= 8,
+                    "{secret}: {redacted}"
+                );
+            }
+            // A part of a prefix, and one in the wrong case, are not secrets.
+            for end in 1..prefix.len() {
+                assert_unchanged(&format!("{}abcdefgh12345678", &prefix[..end]));
+                assert_unchanged(&format!("{}abcdefgh12345678", &prefix[end..]));
+            }
+            assert_unchanged(&format!("{}abcdefgh12345678", prefix.to_uppercase()));
+            assert_unchanged(&format!("{}abcdefgh12345678", prefix.to_lowercase()));
+        }
+    }
+
+    #[test]
+    fn url_passwords_redact_as_before() {
+        for scheme in ["https://", "ssh://", "postgres://", "://", ":/", "//", ""] {
+            for user in [
+                "",
+                "me",
+                "me:",
+                "me:pass",
+                ":pass",
+                "me:p@ss",
+                "ghp_abcdefgh1234:x",
+            ] {
+                for at in ["@", "%40", ""] {
+                    for rest in [
+                        "",
+                        "host",
+                        "host/a",
+                        "host/a@b",
+                        "host?x=a@b",
+                        "host#a@b",
+                        "/@",
+                        "?@",
+                        "host/https://you:word@other",
+                        "é@host",
+                        "host:5432/db?password=x",
+                    ] {
+                        let url = format!("{scheme}{user}{at}{rest}");
+                        for (before, after) in [
+                            ("", ""),
+                            ("\"", "\""),
+                            ("(", ")."),
+                            ("url=", ","),
+                            ("{\"u\":\"", "\"}"),
+                        ] {
+                            assert_unchanged(&format!("{before}{url}{after}"));
+                            assert_unchanged(&format!("git clone {before}{url}{after} here"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn random_text_json_and_urls_redact_as_before() {
+        let pieces = [
+            "github_pat_",
+            "ghp_",
+            "gho_",
+            "ghu_",
+            "ghs_",
+            "ghr_",
+            "sk-ant-",
+            "sk-proj-",
+            "xoxb-",
+            "xoxp-",
+            "xoxa-",
+            "xoxr-",
+            "glpat-",
+            "AKIA",
+            "gh",
+            "g",
+            "sk",
+            "sk-",
+            "x",
+            "xox",
+            "A",
+            "AK",
+            "gl",
+            "_",
+            "-",
+            "abcdefg",
+            "abcdefgh",
+            "Z9z8Y7y6X5x4",
+            "0123456789abcdef0123",
+            "https://",
+            "ssh://",
+            "://",
+            ":",
+            "/",
+            "@",
+            "?",
+            "&",
+            "#",
+            "=",
+            ",",
+            ";",
+            ".",
+            " ",
+            "  ",
+            "\n",
+            "\t",
+            "\u{a0}",
+            "\u{2003}",
+            "\"",
+            "'",
+            "\\",
+            "\\\"",
+            "\\n",
+            "{",
+            "}",
+            "[",
+            "]",
+            "\"token\":",
+            "\"api_key\": \"",
+            "\"text\":\"",
+            "TOKEN=",
+            "password:",
+            "password: ",
+            "--token ",
+            "--password=",
+            "Bearer ",
+            "bearer",
+            "key",
+            "secret",
+            "accessToken=",
+            "user",
+            "github.com/a/b.git",
+            "é",
+            "🔑",
+            "ß",
+            "the",
+            "assistant",
+            "message",
+            "null",
+            "true",
+        ];
+        let mut picks = Picks(0x9E37_79B9_7F4A_7C15);
+        let mut redacted = 0;
+        for _ in 0..30_000 {
+            let mut input = String::new();
+            for _ in 0..=picks.below(14) {
+                input.push_str(pieces[picks.below(pieces.len())]);
+            }
+            assert_unchanged(&input);
+            // The same text the way it is stored: escaped, inside JSON.
+            let stored = serde_json::json!({"body": input, "list": [input]}).to_string();
+            assert_unchanged(&stored);
+            redacted += usize::from(redact_sensitive_text(&input).contains("[redacted]"));
+        }
+        // Not a test of plain words only.
+        assert!(redacted > 5_000, "only {redacted} inputs held a secret");
+    }
+
+    #[test]
+    fn the_inputs_of_the_other_tests_redact_as_before() {
+        for input in [
+            "push ghp_0123456789abcdef0123456789abcdef0123 done",
+            "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 here",
+            "https://pranav:ghp_0123456789abcdef0123456789abcdef0123@github.com/a/b.git",
+            "ghp_aaaaaaaaaaaaaaaa:ghp_bbbbbbbbbbbbbbbb@x,sk-ant-cccccccccccccccc",
+            "OPENAI_API_KEY=sk-secret bearer ghp_secret --password swordfish --token abc",
+            "TOKEN=abc\n\"level\":\"info\",\"api_key\":\"json secret with spaces\",\npassword: yaml-secret\n",
+            r#"{"ok":true,"api_key":"sk secret","nested":{"refresh_token":"refresh-secret"}}"#,
+            r#"{"api\u005fkey":"escaped-secret","safe":"visible"}"#,
+            r#"{"token":["first","second"],"secret":{"a":"one","b":"two"},"safe":"visible"}"#,
+            r#"{"input":"TOKEN=first,second]tail","safe":"visible"}"#,
+            "https://example.test/callback?api_key=sk-secret&token=ghp-secret&safe=visible",
+            "https://example.test/callback#token=ghp-secret&safe=visible",
+        ] {
+            assert_unchanged(input);
+        }
     }
 
     /// Where a secret's value ended before the fix.
