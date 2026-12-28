@@ -362,35 +362,91 @@ pub fn wait_for_endpoint_release(
     waited
 }
 
-pub fn reconcile_managed_sessions_on_startup(paths: &AppPaths) -> Result<()> {
+/// Looks after the sessions an earlier daemon left behind.
+fn reconcile_managed_sessions_on_startup(paths: &AppPaths) -> Result<()> {
+    reconcile_managed_sessions(paths, &crate::leftover::System)
+}
+
+pub(crate) fn reconcile_managed_sessions(
+    paths: &AppPaths,
+    system: &dyn crate::leftover::Processes,
+) -> Result<()> {
     let store = WorkspaceStore::open_app_with_logs(&paths.database_path, &paths.logs_dir)?;
     let provider_events = ProviderEventStore::new(&paths.database_path);
     let mut reconciled: Vec<i64> = Vec::new();
+    let mut records = Vec::new();
     for workspace in store.list()? {
-        let records = store.list_sessions(&workspace.name)?;
-        for kind in [SessionKind::CODEX, SessionKind::CLAUDE] {
-            for record in persisted_running_session_candidates(&records, kind) {
-                if !is_archcar_managed_persisted_session(&record, &paths.logs_dir) {
-                    continue;
+        for record in store.list_sessions(&workspace.name)? {
+            if record.status == crate::workspace::ProcessStatus::Running
+                && record.chat_thread_id.is_some()
+                && is_archcar_managed_persisted_session(&record, &paths.logs_dir)
+            {
+                let saved = store.saved_session(record.id)?;
+                // An agent under a path of the person's own is known by its
+                // mark, not by its command.
+                if saved.mark.is_some()
+                    || session_kind_matches_command(&record.command, SessionKind::CODEX)
+                    || session_kind_matches_command(&record.command, SessionKind::CLAUDE)
+                {
+                    records.push((record, saved));
                 }
-                // Also for an agent that outlived the daemon: nothing can talk
-                // to it any more, and it is ended when its chat goes on.
-                store.record_interrupted_turn(record.id, true)?;
-                if archcar_process_alive(record.pid) {
-                    continue;
-                }
-                let interrupted = provider_events.interrupt_active_turns_for_process(
-                    record.id,
-                    "Archcar stopped before the provider turn completed.",
-                )?;
-                if interrupted > 0 {
-                    let _ = store.mark_session_process_stopped(record.id, None)?;
-                } else {
-                    let _ = store.mark_session_process_exited(record.id, None)?;
-                }
-                reconciled.push(record.id);
             }
         }
+    }
+    for (record, _) in &records {
+        // Also for an agent that outlived the daemon: nothing can talk to it
+        // any more.
+        store.record_interrupted_turn(record.id, true)?;
+    }
+    if !records.is_empty() {
+        info!(
+            sessions = records.len(),
+            "archcar looks after sessions of an earlier service before it answers; \
+             an agent that is slow to end can hold that up for some seconds"
+        );
+    }
+    // Together, as each may take a moment to end.
+    let settled = std::thread::scope(|scope| {
+        let looks: Vec<_> = records
+            .iter()
+            .map(|(_, saved)| scope.spawn(|| crate::leftover::settle(saved, system)))
+            .collect();
+        looks
+            .into_iter()
+            .map(|look| look.join().unwrap_or(crate::leftover::Settled::Left))
+            .collect::<Vec<_>>()
+    });
+    for ((record, _), settled) in records.iter().zip(settled) {
+        if settled == crate::leftover::Settled::Left {
+            warn!(
+                session_id = record.id,
+                pid = record.pid,
+                "archcar left a process of an earlier service alone"
+            );
+            if let Some(thread_id) = record.chat_thread_id {
+                let provider = store.get_chat_thread_record(thread_id)?.provider;
+                super::session::note_agent_left_alone(
+                    &crate::runtime_session_store::RuntimeSessionStore::new(
+                        paths.database_path.clone(),
+                    ),
+                    thread_id,
+                    record.id,
+                    record.pid,
+                    SessionKind::new(&provider),
+                );
+            }
+            continue;
+        }
+        let interrupted = provider_events.interrupt_active_turns_for_process(
+            record.id,
+            "Archcar stopped before the provider turn completed.",
+        )?;
+        if interrupted > 0 {
+            let _ = store.mark_session_process_stopped(record.id, None)?;
+        } else {
+            let _ = store.mark_session_process_exited(record.id, None)?;
+        }
+        reconciled.push(record.id);
     }
     expire_pending_interactions_of_reconciled_sessions(paths, &reconciled);
     Ok(())
@@ -425,18 +481,28 @@ fn expire_pending_interactions_of_reconciled_sessions(paths: &AppPaths, reconcil
     }
 }
 
-fn archcar_process_alive(pid: u32) -> bool {
-    crate::platform::process_alive(pid)
-}
-
 impl ArchcarServer {
-    pub fn bind(paths: AppPaths) -> Result<Self> {
-        fs::create_dir_all(&paths.state_dir)?;
+    /// Brings the database up to date, takes the endpoint, then looks after
+    /// what an earlier daemon left. The database comes first, because whoever
+    /// finds the endpoint opens it too. The rest comes last, because the
+    /// endpoint cannot be had while another daemon serves it, and then its
+    /// sessions, scripts and chats are not ours to touch.
+    pub fn start(paths: AppPaths) -> Result<Self> {
+        WorkspaceStore::open_app_with_logs(&paths.database_path, &paths.logs_dir)?;
+        let server = Self::bind(paths.clone())?;
         if let Err(err) = WorkspaceStore::open_app_with_logs(&paths.database_path, &paths.logs_dir)
             .and_then(|store| store.reconcile_script_processes())
         {
             warn!(error = %err, "archcar could not look after scripts from before");
         }
+        reconcile_managed_sessions_on_startup(&paths)?;
+        Ok(server)
+    }
+
+    /// Only takes the endpoint. A program that is to serve wants
+    /// [`Self::start`].
+    pub fn bind(paths: AppPaths) -> Result<Self> {
+        fs::create_dir_all(&paths.state_dir)?;
         let endpoint_path = paths.archcar_endpoint_path();
         if let Some(parent) = endpoint_path.parent() {
             fs::create_dir_all(parent)?;
@@ -21636,9 +21702,9 @@ default = true
 
     #[cfg(unix)]
     #[test]
-    fn load_or_restore_session_handle_still_terminates_provider_native_orphans() {
+    fn load_or_restore_session_handle_leaves_an_unmarked_orphan_alone() {
         // The same row with no spawn in flight is a leftover from a previous
-        // daemon run: its stdio cannot be reattached, so it is terminated.
+        // daemon run. Nothing marks this one, so it is left alone.
         let temp = tempfile::tempdir().unwrap();
         let paths = app_paths(temp.path());
         let store = seeded_workspace_store(&paths.database_path, &paths.logs_dir, temp.path());
@@ -21674,12 +21740,10 @@ default = true
         let restored = load_or_restore_session_handle(&state, process.id).unwrap();
 
         assert!(restored.is_none());
-        let exited = store.get_process_record(process.id).unwrap();
-        assert_eq!(exited.status, ProcessStatus::Exited);
-        assert!(
-            wait_for_test_child_exit(&mut child, Duration::from_secs(10)),
-            "the orphan's row was marked exited but the process was left running"
-        );
+        let left = store.get_process_record(process.id).unwrap();
+        assert_eq!(left.status, ProcessStatus::Running);
+        assert!(child.try_wait().unwrap().is_none(), "it was ended");
+        terminate_test_child(&mut child);
     }
 
     /// Spawns a real managed codex session in `start` and checks the wiring the
@@ -23687,21 +23751,6 @@ default = true
             .stderr(Stdio::null())
             .status();
         let _ = child.wait();
-    }
-
-    /// Waits for `child` to exit. On timeout it is killed and reaped, so a
-    /// regression that leaves it running fails the test instead of hanging it.
-    #[cfg(unix)]
-    fn wait_for_test_child_exit(child: &mut std::process::Child, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            if child.try_wait().unwrap().is_some() {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        terminate_test_child(child);
-        false
     }
 
     /// Points the seeded repository's codex at a stand-in that reads its

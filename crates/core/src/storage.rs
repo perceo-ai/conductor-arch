@@ -188,7 +188,11 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           ended_at TEXT,
           session_harness_metadata TEXT,
           session_resume_id TEXT,
-          pid_start_time INTEGER
+          pid_start_time INTEGER,
+          mark TEXT,
+          service_pid INTEGER,
+          service_start_time INTEGER,
+          service_run TEXT
         );
 
         CREATE TABLE IF NOT EXISTS pull_requests (
@@ -918,6 +922,32 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         "pid_start_time",
         "ALTER TABLE processes ADD COLUMN pid_start_time INTEGER",
     )?;
+    // By what an agent that outlived its service is known again; see
+    // `leftover`.
+    ensure_column(
+        conn,
+        "processes",
+        "mark",
+        "ALTER TABLE processes ADD COLUMN mark TEXT",
+    )?;
+    ensure_column(
+        conn,
+        "processes",
+        "service_pid",
+        "ALTER TABLE processes ADD COLUMN service_pid INTEGER",
+    )?;
+    ensure_column(
+        conn,
+        "processes",
+        "service_start_time",
+        "ALTER TABLE processes ADD COLUMN service_start_time INTEGER",
+    )?;
+    ensure_column(
+        conn,
+        "processes",
+        "service_run",
+        "ALTER TABLE processes ADD COLUMN service_run TEXT",
+    )?;
     ensure_column(
         conn,
         "chat_messages",
@@ -1270,14 +1300,21 @@ pub(crate) fn ensure_column(
     column: &str,
     alter_sql: &str,
 ) -> Result<()> {
-    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-    let names = stmt
-        .query_map([], |row| row.get::<_, String>(1))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if !names.iter().any(|name| name == column) {
-        conn.execute(alter_sql, [])?;
+    let exists = || -> Result<bool> {
+        let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let names = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(names.iter().any(|name| name == column))
+    };
+    if exists()? {
+        return Ok(());
     }
-    Ok(())
+    match conn.execute(alter_sql, []) {
+        // Another program may have added it since we looked.
+        Err(err) if !exists()? => Err(err.into()),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -1286,8 +1323,34 @@ mod tests {
 
     use rusqlite::Connection;
 
-    use super::{migrate_workspace_db, table_exists};
+    use super::{configure_workspace_db, ensure_column, migrate_workspace_db, table_exists};
     use crate::workspace::WorkspaceStore;
+
+    /// The service and a command may both bring a database up to date.
+    #[test]
+    fn two_programs_can_add_the_same_column_at_once() {
+        let temp = tempfile::tempdir().unwrap();
+        for round in 0..20 {
+            let db_path = temp.path().join(format!("{round}.db"));
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch("CREATE TABLE things (id INTEGER)")
+                .unwrap();
+            let ready = std::sync::Barrier::new(4);
+            thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        let conn = Connection::open(&db_path).unwrap();
+                        configure_workspace_db(&conn).unwrap();
+                        ready.wait();
+                        let add = "ALTER TABLE things ADD COLUMN kind TEXT";
+                        ensure_column(&conn, "things", "kind", add).unwrap();
+                    });
+                }
+            });
+            let wrong = "ALTER TABLE things ADD COLUMN";
+            assert!(ensure_column(&conn, "things", "other", wrong).is_err());
+        }
+    }
 
     #[test]
     fn workspace_store_waits_out_a_brief_concurrent_writer() {

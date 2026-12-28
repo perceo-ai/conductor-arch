@@ -794,7 +794,11 @@ fn uses_piped_stdio_transport(kind: SessionKind) -> bool {
     matches!(kind, SessionKind::CODEX | SessionKind::CLAUDE) || kind_speaks_acp(kind)
 }
 
-fn spawn_live_managed_session(start: LiveSessionStart<'_>) -> Result<SessionHandle> {
+fn spawn_live_managed_session(mut start: LiveSessionStart<'_>) -> Result<SessionHandle> {
+    start
+        .store
+        .ensure_no_leftover_agent(start.thread_id, &crate::leftover::System)?;
+    crate::leftover::mark(&mut start.launch);
     if uses_piped_stdio_transport(start.kind) {
         return spawn_provider_native_managed_session(start);
     }
@@ -2477,10 +2481,7 @@ pub fn restore_managed_session(
         return Ok(None);
     }
     if provider_native_process(process.session_harness_metadata.as_deref()) {
-        if terminal_process_alive(process.pid) {
-            terminate_process(process.pid);
-        }
-        let _ = store.mark_session_process_exited(process.id, None);
+        settle_leftover_session(&store, &process)?;
         return Ok(None);
     }
     if !terminal_process_alive(process.pid) {
@@ -2491,15 +2492,7 @@ pub fn restore_managed_session(
         return Ok(None);
     };
     if kind == SessionKind::SHELL {
-        if terminate_process_and_wait(process.pid) {
-            let _ = store.mark_session_process_exited(process.id, None);
-        } else {
-            warn!(
-                session_id = process.id,
-                pid = process.pid,
-                "archcar restore left shell session running after termination failed"
-            );
-        }
+        settle_leftover_session(&store, &process)?;
         return Ok(None);
     }
     let Some(thread_id) = process.chat_thread_id else {
@@ -2519,6 +2512,52 @@ pub fn restore_managed_session(
     Ok(Some(start_session_handle(
         db_path, logs_dir, snapshot, controller, connection, event_tx,
     )))
+}
+
+/// Ends what an earlier service left running for a session, if that is certain
+/// to be it.
+fn settle_leftover_session(
+    store: &WorkspaceStore,
+    process: &crate::workspace::ProcessRecord,
+) -> Result<()> {
+    let saved = store.saved_session(process.id)?;
+    match crate::leftover::settle(&saved, &crate::leftover::System) {
+        crate::leftover::Settled::Gone => {
+            store.mark_session_process_exited(process.id, None)?;
+        }
+        crate::leftover::Settled::Left => warn!(
+            session_id = process.id,
+            pid = process.pid,
+            "archcar left a process of an earlier service alone"
+        ),
+    }
+    Ok(())
+}
+
+/// Says in the chat that an agent of an earlier service was left alone.
+pub(crate) fn note_agent_left_alone(
+    runtime_store: &RuntimeSessionStore,
+    thread_id: i64,
+    session_id: i64,
+    pid: u32,
+    kind: SessionKind,
+) {
+    append_runtime_provider_event(
+        runtime_store,
+        runtime_provider_event(RuntimeProviderEventInput {
+            kind,
+            session_id,
+            thread_id,
+            identity_suffix: Some("left-alone"),
+            provider_sequence: None,
+            phase: ProviderEventPhase::Failed,
+            event_kind: ProviderEventKind::ThreadSession,
+            subtype: "session_error",
+            title: "Session error",
+            body: &crate::leftover::notice(pid),
+        }),
+        "agent_left_alone",
+    );
 }
 
 fn open_managed_session_store(
@@ -6721,51 +6760,6 @@ fn write_provider_json_line<W: Write>(writer: &mut W, value: &serde_json::Value)
 
 fn terminal_process_alive(process_id: u32) -> bool {
     crate::platform::process_alive(process_id)
-}
-
-fn terminate_process_and_wait(process_id: u32) -> bool {
-    terminate_process(process_id);
-    if wait_for_process_exit(process_id, Duration::from_secs(1)) {
-        return true;
-    }
-    hard_kill_process(process_id);
-    wait_for_process_exit(process_id, Duration::from_secs(1))
-}
-
-fn wait_for_process_exit(process_id: u32, timeout: Duration) -> bool {
-    let deadline = std::time::Instant::now() + timeout;
-    while std::time::Instant::now() < deadline {
-        if !terminal_process_alive(process_id) {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    !terminal_process_alive(process_id)
-}
-
-fn force_process_stop(process_id: u32) {
-    if crate::platform::terminate_process_group(process_id, true).unwrap_or(false) {
-        return;
-    }
-    hard_kill_process(process_id);
-}
-
-fn hard_kill_process(process_id: u32) {
-    #[cfg(unix)]
-    {
-        let _ = std::process::Command::new("kill")
-            .arg("-KILL")
-            .arg(process_id.to_string())
-            .status();
-    }
-    #[cfg(windows)]
-    {
-        let _ = crate::platform::terminate_process_tree(process_id, true);
-    }
-}
-
-pub(crate) fn terminate_process(process_id: u32) {
-    force_process_stop(process_id);
 }
 
 fn terminal_device_path_for_pid(process_id: u32) -> Result<PathBuf> {
@@ -13267,7 +13261,7 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"fake-session",
     }
 
     #[test]
-    fn restore_managed_session_terminates_provider_native_records_instead_of_pty_restore() {
+    fn restore_managed_session_leaves_an_unmarked_provider_native_process_alone() {
         let temp = tempfile::tempdir().unwrap();
         let store = seeded_workspace_store(temp.path());
         let thread = store
@@ -13290,14 +13284,16 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"fake-session",
         .unwrap();
 
         assert!(restored.is_none());
-        let exited = store.get_process_record(process.id).unwrap();
-        assert_eq!(exited.status, ProcessStatus::Exited);
+        let left = store.get_process_record(process.id).unwrap();
+        assert_eq!(left.status, ProcessStatus::Running);
+        assert!(child.try_wait().unwrap().is_none(), "it was ended");
+        child.kill().unwrap();
         let _ = child.wait();
     }
 
     #[cfg(unix)]
     #[test]
-    fn restore_managed_session_terminates_shell_records_instead_of_pty_restore() {
+    fn restore_managed_session_leaves_an_unmarked_shell_alone() {
         let temp = tempfile::tempdir().unwrap();
         let store = seeded_workspace_store(temp.path());
         let thread = store
@@ -13322,10 +13318,11 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"fake-session",
         .unwrap();
 
         assert!(restored.is_none());
-        assert!(wait_for_process_exit(child.id(), Duration::from_secs(5)));
+        let left = store.get_process_record(process.id).unwrap();
+        assert_eq!(left.status, ProcessStatus::Running);
+        assert!(child.try_wait().unwrap().is_none(), "it was ended");
+        child.kill().unwrap();
         let _ = child.wait();
-        let exited = store.get_process_record(process.id).unwrap();
-        assert_eq!(exited.status, ProcessStatus::Exited);
     }
 
     #[test]

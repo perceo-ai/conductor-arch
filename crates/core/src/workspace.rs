@@ -3126,6 +3126,20 @@ impl WorkspaceStore {
         Ok(archived)
     }
 
+    /// Stops a process this store has saved, but no other program that has its
+    /// id by now.
+    fn stop_recorded_process(&self, process: &ProcessRecord) -> Result<()> {
+        let saved = self.saved_session(process.id)?;
+        let same = || crate::leftover::may_be_stopped(&saved, &crate::leftover::System);
+        if !same()? {
+            return Ok(());
+        }
+        let grace = Duration::from_secs(3);
+        let report =
+            crate::platform::kill_process_tree_if(process.pid, grace, &|| same().unwrap_or(false));
+        stop_process_result(process.pid, report)
+    }
+
     fn stop_workspace_processes(&self, workspace: &Workspace) -> Result<()> {
         let mut stmt = self.conn.prepare(
             "SELECT id, workspace_id, chat_thread_id, kind, command, pid, log_path, status, started_at, exit_code, ended_at, session_harness_metadata, session_resume_id
@@ -3139,7 +3153,7 @@ impl WorkspaceStore {
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for process in processes {
-            stop_process(process.pid).with_context(|| {
+            self.stop_recorded_process(&process).with_context(|| {
                 format!(
                     "stop {} process #{} (pid {}) in workspace {}",
                     process.kind.as_str(),
@@ -3516,7 +3530,7 @@ impl WorkspaceStore {
     pub fn stop_workspace(&self, name: &str) -> Result<ProcessRecord> {
         let workspace = self.get_by_name(name)?;
         let process = self.latest_running_process(workspace.id, ProcessKind::Run)?;
-        stop_process(process.pid)?;
+        self.stop_recorded_process(&process)?;
         let now = timestamp();
         self.conn.execute(
             "UPDATE processes SET status = ?1, ended_at = ?2, exit_code = ?3 WHERE id = ?4",
@@ -3590,7 +3604,7 @@ impl WorkspaceStore {
             process.pid > 0,
             "session process {process_id} has invalid pid"
         );
-        stop_process(process.pid)?;
+        self.stop_recorded_process(&process)?;
         self.mark_session_process_stopped(process.id, Some(SIGTERM_EXIT_CODE))
     }
 
@@ -4048,7 +4062,7 @@ impl WorkspaceStore {
             process.pid > 0,
             "terminal process {process_id} has invalid pid"
         );
-        stop_process(process.pid)?;
+        self.stop_recorded_process(&process)?;
         self.mark_terminal_process_stopped(process.id, Some(SIGTERM_EXIT_CODE))
     }
 
@@ -11161,7 +11175,7 @@ mutation($threadId: ID!) {{
             SessionKind::CODEX => thread.native_thread_id.as_deref(),
             _ => launch.session_resume_id.as_deref(),
         };
-        self.record_process(RecordProcessInput {
+        let process = self.record_process(RecordProcessInput {
             kind: ProcessKind::Session,
             workspace: &workspace,
             chat_thread_id: Some(thread_id),
@@ -11172,7 +11186,9 @@ mutation($threadId: ID!) {{
                 harness_metadata: launch.harness_metadata.as_deref(),
                 resume_id,
             },
-        })
+        })?;
+        self.save_session_mark(process.id, launch)?;
+        Ok(process)
     }
 
     pub fn list_thread_processes(&self, thread_id: i64) -> Result<Vec<ProcessRecord>> {
@@ -12303,7 +12319,7 @@ impl JobClaim {
     }
 
     /// Names this run of the program, which a process id does not.
-    fn image() -> &'static str {
+    pub(crate) fn image() -> &'static str {
         static IMAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         IMAGE.get_or_init(|| uuid::Uuid::new_v4().simple().to_string())
     }
@@ -15416,7 +15432,8 @@ fn pid_start_time(pid: u32) -> Option<i64> {
 /// `process_alive` alone would accept any process the OS has since given the
 /// same pid, so where the row recorded a start time the live pid must also
 /// have started then. Rows without one (written before the column existed, or
-/// on platforms without procfs) fall back to `process_alive` alone.
+/// where it cannot be read) fall back to `process_alive` alone. That is enough
+/// to show a status, never to stop something: see `leftover::may_be_stopped`.
 fn recorded_process_alive(pid: u32, recorded_start_time: Option<i64>) -> bool {
     if !process_alive(pid) {
         return false;
@@ -15471,13 +15488,12 @@ fn workspace_port_ranges_overlap(
     left_start <= right_end && right_start <= left_end
 }
 
-#[cfg(any(unix, windows))]
+#[cfg(test)]
 fn stop_process(pid: u32) -> Result<()> {
     let report = crate::platform::kill_process_tree(pid, Duration::from_secs(3));
     stop_process_result(pid, report)
 }
 
-#[cfg(any(unix, windows))]
 fn stop_process_result(pid: u32, report: crate::platform::TreeKillReport) -> Result<()> {
     if !report.survivors.is_empty() {
         warn!(
