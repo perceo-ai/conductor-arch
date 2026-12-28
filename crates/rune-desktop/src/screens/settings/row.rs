@@ -12,7 +12,7 @@ use rune_kit::Switch;
 
 use crate::state::AppState;
 use crate::theme::{radius, size, space, typography};
-use crate::ui::{StatusTone, Ui, label, status_pill};
+use crate::ui::{self, StatusTone, Ui, label, status_pill};
 
 /// The key of the row with this id. Search results scroll to it.
 #[must_use]
@@ -85,7 +85,7 @@ impl SettingRow {
     #[must_use]
     pub fn build(self, ui: &Ui, control: El) -> El {
         let theme = &ui.theme;
-        let title = label(&self.title, typography::BODY_STRONG, theme.text.heading).truncate();
+        let title = ui::line(&self.title, typography::BODY_STRONG, theme.text.heading);
         let heading = row().items_center().gap(space::MD).child(title);
         let heading = match &self.note {
             Some((tone, text)) => heading.child(

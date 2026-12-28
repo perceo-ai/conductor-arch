@@ -20,6 +20,7 @@ mod page_header;
 mod peek;
 pub mod prompt;
 mod resize;
+mod scroll;
 mod segmented;
 mod select;
 mod stage;
@@ -45,6 +46,7 @@ pub use git_glyph::git_glyph;
 pub use page_header::PageHeader;
 pub use peek::{Peek, PeekCard};
 pub use resize::Split;
+pub use scroll::ScrollFaded;
 pub use segmented::Segments;
 pub use select::{Select, SelectLook};
 pub use stage::{
@@ -52,7 +54,7 @@ pub use stage::{
 };
 pub use status_pill::{StatusTone, status_pill, status_pill_with};
 pub use syntax::{syntax_theme, syntax_theme_in};
-pub use text::label;
+pub use text::{label, line, path, path_cut};
 pub use time::{ago, timestamp};
 pub use toggle::{icon_toggle, switch, toggle_button};
 

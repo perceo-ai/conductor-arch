@@ -58,7 +58,7 @@ fn commit(ui: &Ui, header: &CommitHeader) -> El {
         .shrink()
         .gap(space::XS)
         .child(ui::label(&header.subject, typography::HEADING, theme.text.heading).wrap())
-        .child(ui::label(&byline, typography::SMALL, theme.text.label).truncate());
+        .child(ui::line(&byline, typography::SMALL, theme.text.label));
     let text = if header.body.is_empty() {
         text
     } else {

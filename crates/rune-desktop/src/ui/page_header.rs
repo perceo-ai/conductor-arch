@@ -3,7 +3,7 @@
 
 use rune::{El, col, row};
 
-use super::{Ui, label};
+use super::Ui;
 use crate::theme::{space, typography};
 
 pub struct PageHeader {
@@ -39,13 +39,12 @@ impl PageHeader {
     #[must_use]
     pub fn build(self, ui: &Ui) -> El {
         let theme = &ui.theme;
-        let title = label(&self.title, typography::TITLE, theme.text.heading)
-            .truncate()
+        let title = super::line(&self.title, typography::TITLE, theme.text.heading)
             .role("heading");
         let words = col().grow(1.0).shrink().gap(space::HAIR).child(title);
         let words = match &self.detail {
             Some(detail) => {
-                words.child(label(detail, typography::SMALL, theme.text.label).truncate())
+                words.child(super::line(detail, typography::SMALL, theme.text.label))
             }
             None => words,
         };

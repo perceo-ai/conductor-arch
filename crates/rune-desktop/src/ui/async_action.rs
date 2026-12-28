@@ -90,7 +90,7 @@ impl AsyncRow {
             .grow(1.0)
             .shrink()
             .gap(space::HAIR)
-            .child(label(&self.title, typography::BODY_STRONG, theme.text.heading).truncate());
+            .child(super::line(&self.title, typography::BODY_STRONG, theme.text.heading));
         let words = match &self.detail {
             Some(detail) => words.child(label(detail, typography::SMALL, theme.text.label).wrap()),
             None => words,

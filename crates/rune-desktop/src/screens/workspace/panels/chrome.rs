@@ -2,7 +2,7 @@
 //! "loading", "could not be read", "may be out of date", the line that says
 //! how an action went, and a labelled text field.
 
-use rune::{El, LiveRegion, ScrollSpec, TextEdit, Tx, col, icon, row};
+use rune::{El, LiveRegion, TextEdit, Tx, col, icon, row};
 use rune_kit::{Button, ButtonVariant, Spinner, TextInput};
 
 use super::Panels;
@@ -10,6 +10,7 @@ use crate::state::AppState;
 use crate::strings::panels as copy;
 use crate::theme::{size, space, typography};
 use crate::ui::{self, AsyncAction, Ui, icons, label};
+use crate::ui::ScrollFaded as _;
 
 /// A panel: `head` stays put (forms, feedback), `body` scrolls under it.
 pub fn panel(key: &str, head: Vec<El>, body: El) -> El {
@@ -30,7 +31,7 @@ pub fn panel(key: &str, head: Vec<El>, body: El) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll_faded()
                 .child(col().w_full().padding(space::XL).gap(space::LG).child(body))
                 .key(format!("{key}-scroll")),
         )
