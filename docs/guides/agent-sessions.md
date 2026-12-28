@@ -377,6 +377,16 @@ archductor archcar stops --all --json
 | Too many requests | A short rate limit, which the agent's own CLI retries. |
 | Not recognised | Anything else. Archductor does not guess from the wording of a message. |
 
+At a usage limit, messages waiting in the chat's queue stay there instead of
+being sent and refused one after another. About a minute after the reset they go
+out by themselves, one chat at a time for each provider. If the computer slept
+through the reset, they still go out up to twelve hours late,
+a minute after it wakes. They wait until
+you send another message when it is later than that, when the provider gave no
+usable reset time, or when you stopped the chat yourself. Sending a message always tries at once, starting with
+the oldest one waiting. Any other reason, "Not recognised" included, leaves the
+queue working as usual. The refused turn itself is not repeated.
+
 `--json` includes the shape of what the provider sent: field names, codes and
 numbers, never message text. The last 200 past stops are kept. The desktop and
 iPhone apps do not show the reason yet.

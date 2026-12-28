@@ -5745,7 +5745,10 @@ fn print_archcar_response(response: ArchcarResponse) {
                     stop.thread_id,
                     stop.workspace,
                     stop.provider,
-                    stop.describe(now),
+                    stop.describe_waiting(now).map_or_else(
+                        || stop.describe(now),
+                        |waiting| format!("{}; {waiting}", stop.describe(now))
+                    ),
                     if stop.cleared_at.is_some() {
                         " (went on since)"
                     } else {

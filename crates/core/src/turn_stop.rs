@@ -20,6 +20,12 @@ use crate::workspace::{timestamp, WorkspaceStore};
 
 /// Cleared stops kept for their shapes. The current ones are always kept.
 const KEPT_CLEARED_STOPS: i64 = 200;
+/// How long after a limit's reset the messages behind it wait. The provider's
+/// clock and ours need not agree.
+const RESET_GRACE_SECONDS: i64 = 60;
+/// How late waiting messages may still go out by themselves, for a machine that
+/// slept through the reset. Later than this they wait for the person.
+const LATEST_RELEASE_SECONDS: i64 = 12 * 60 * 60;
 /// Shapes kept per stop: a provider may describe one stop in several messages.
 const MAX_SHAPES: usize = 4;
 const MAX_SHAPE_DEPTH: usize = 5;
@@ -114,11 +120,47 @@ pub struct ChatStop {
     /// Epoch seconds at which the chat went on. `None` while it is stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared_at: Option<i64>,
+    /// Messages in the chat's queue.
+    #[serde(default)]
+    pub waiting_messages: i64,
+    /// Whether those messages are held back because of this stop.
+    #[serde(default)]
+    pub holds_queue: bool,
+    /// The person stopped the chat, so nothing goes out until they send.
+    #[serde(default)]
+    pub parked: bool,
     #[serde(default)]
     pub shapes: Vec<Value>,
 }
 
 impl ChatStop {
+    /// Whether held messages still go out by themselves once the limit has
+    /// reset. A reset time that had passed when the provider refused is no use.
+    fn releases_itself(&self, now: i64) -> bool {
+        !self.parked
+            && self
+                .resets_at
+                .is_some_and(|at| at > self.stopped_at && now <= at + LATEST_RELEASE_SECONDS)
+    }
+
+    /// What happens to the messages held back, if there are any.
+    pub fn describe_waiting(&self, now: i64) -> Option<String> {
+        if !self.holds_queue || self.waiting_messages == 0 {
+            return None;
+        }
+        let one = self.waiting_messages == 1;
+        let messages = if one {
+            "1 message waits".to_owned()
+        } else {
+            format!("{} messages wait", self.waiting_messages)
+        };
+        Some(match (self.releases_itself(now), one) {
+            (true, true) => format!("{messages} and will be sent by itself"),
+            (true, false) => format!("{messages} and will be sent by themselves"),
+            (false, _) => format!("{messages} until you send another"),
+        })
+    }
+
     /// One sentence for a person, relative to `now` (epoch seconds).
     pub fn describe(&self, now: i64) -> String {
         match self.cause {
@@ -417,7 +459,10 @@ fn is_code(text: &str) -> bool {
 // ---- Storage -------------------------------------------------------------
 
 const COLUMNS: &str = "s.id, s.thread_id, w.name, t.title, s.provider, s.cause, s.limit_window, \
-     s.resets_at, s.stopped_at, s.cleared_at, s.shapes_json";
+     s.resets_at, s.stopped_at, s.cleared_at, s.shapes_json, \
+     (SELECT COUNT(*) FROM chat_queued_inputs q WHERE q.thread_id = s.thread_id), \
+     s.cause = 'usage_limit' AND s.cleared_at IS NULL AND s.released_at IS NULL, \
+     s.parked_at IS NOT NULL";
 
 fn row_to_chat_stop(row: &Row<'_>) -> rusqlite::Result<ChatStop> {
     Ok(ChatStop {
@@ -432,6 +477,9 @@ fn row_to_chat_stop(row: &Row<'_>) -> rusqlite::Result<ChatStop> {
         stopped_at: row.get(8)?,
         cleared_at: row.get(9)?,
         shapes: serde_json::from_str(&row.get::<_, String>(10)?).unwrap_or_default(),
+        waiting_messages: row.get(11)?,
+        holds_queue: row.get(12)?,
+        parked: row.get(13)?,
     })
 }
 
@@ -447,7 +495,9 @@ impl WorkspaceStore {
              SELECT id, provider, ?2, ?3, ?4, ?5, ?6 FROM chat_threads WHERE id = ?1
              ON CONFLICT(thread_id) WHERE cleared_at IS NULL DO UPDATE SET
                cause = excluded.cause, limit_window = excluded.limit_window,
-               resets_at = excluded.resets_at, shapes_json = excluded.shapes_json",
+               resets_at = excluded.resets_at, shapes_json = excluded.shapes_json,
+               stopped_at = CASE WHEN released_at IS NULL THEN stopped_at ELSE excluded.stopped_at END,
+               released_at = NULL",
             params![
                 thread_id,
                 stop.cause.as_str(),
@@ -488,6 +538,87 @@ impl WorkspaceStore {
         Ok(stopped)
     }
 
+    /// Whether the chat's queued messages wait for a usage limit. Only a
+    /// recognised limit holds them; any other stop leaves the queue alone.
+    pub fn chat_queue_is_held(&self, thread_id: i64) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM turn_stops
+              WHERE thread_id = ?1 AND cause = 'usage_limit'
+                AND cleared_at IS NULL AND released_at IS NULL)",
+            [thread_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// The person sent something, which is asking to try now. It also ends the
+    /// parking: should the limit still be there, the chat waits for it again.
+    pub fn resume_held_queue(&self, thread_id: i64) -> Result<bool> {
+        self.conn.execute(
+            "UPDATE turn_stops SET parked_at = NULL
+              WHERE thread_id = ?1 AND cleared_at IS NULL",
+            [thread_id],
+        )?;
+        self.release_held_queue(thread_id)
+    }
+
+    /// Let the queue try again. Returns whether it was held, so of two callers
+    /// only one acts on it.
+    pub fn release_held_queue(&self, thread_id: i64) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE turn_stops SET released_at = ?1
+              WHERE thread_id = ?2 AND cause = 'usage_limit'
+                AND cleared_at IS NULL AND released_at IS NULL",
+            params![epoch_now(), thread_id],
+        )? > 0)
+    }
+
+    /// The person stopped this session. Whatever its chat still has queued
+    /// stays there until they send something themselves.
+    pub fn park_held_queue(&self, session_id: i64) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE turn_stops SET parked_at = ?1
+              WHERE thread_id = (SELECT chat_thread_id FROM processes WHERE id = ?2)
+                AND cleared_at IS NULL AND parked_at IS NULL",
+            params![epoch_now(), session_id],
+        )? > 0)
+    }
+
+    /// Chats whose messages may go out now because their limit has reset, as
+    /// `(thread, provider)`, earliest reset first.
+    ///
+    /// Left out: chats the person stopped or archived, limits whose reset time
+    /// is unknown, had passed already when the provider refused or is more than
+    /// twelve hours ago, and chats whose limit another chat has run into again
+    /// since the reset.
+    pub fn held_queues_due(&self, now: i64) -> Result<Vec<(i64, String)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT s.thread_id, s.provider FROM turn_stops s
+               JOIN chat_threads t ON t.id = s.thread_id
+               JOIN workspaces w ON w.id = t.workspace_id
+              WHERE s.cause = 'usage_limit' AND s.cleared_at IS NULL
+                AND s.released_at IS NULL AND s.parked_at IS NULL
+                AND s.resets_at > s.stopped_at AND s.resets_at + ?2 <= ?1
+                AND s.resets_at + ?3 >= ?1
+                AND t.archived_at IS NULL AND w.status = 'active'
+                AND EXISTS (SELECT 1 FROM chat_queued_inputs q WHERE q.thread_id = s.thread_id)
+                AND NOT EXISTS (
+                  SELECT 1 FROM turn_stops other
+                   WHERE other.id != s.id AND other.provider = s.provider
+                     AND other.cause = 'usage_limit' AND other.cleared_at IS NULL
+                     AND other.limit_window IS s.limit_window
+                     AND other.stopped_at >= s.resets_at
+                     AND (other.resets_at IS NULL OR other.resets_at + ?2 > ?1))
+              ORDER BY s.resets_at, s.id",
+        )?;
+        let due = stmt
+            .query_map(
+                params![now, RESET_GRACE_SECONDS, LATEST_RELEASE_SECONDS],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(due)
+    }
+
     /// Chats that are stopped now, newest first. With `include_past`, also the
     /// stops of chats that have since gone on or been archived.
     pub fn list_chat_stops(&self, include_past: bool) -> Result<Vec<ChatStop>> {
@@ -509,7 +640,7 @@ impl WorkspaceStore {
     }
 }
 
-fn epoch_now() -> i64 {
+pub(crate) fn epoch_now() -> i64 {
     timestamp().parse().unwrap_or_default()
 }
 

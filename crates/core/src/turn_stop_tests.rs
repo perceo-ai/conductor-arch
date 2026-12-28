@@ -337,6 +337,9 @@ fn a_stop_reads_as_one_sentence() {
         resets_at: Some(RESET),
         stopped_at: RESET - 9000,
         cleared_at: None,
+        waiting_messages: 2,
+        holds_queue: true,
+        parked: false,
         shapes: Vec::new(),
     };
     assert_eq!(
@@ -347,8 +350,192 @@ fn a_stop_reads_as_one_sentence() {
         stop.describe(RESET),
         "5-hour usage limit reached; it has reset since"
     );
+    let waiting = |stop: &ChatStop| stop.describe_waiting(RESET);
+    assert_eq!(
+        waiting(&stop).as_deref(),
+        Some("2 messages wait and will be sent by themselves")
+    );
+    assert_eq!(
+        stop.describe_waiting(RESET + 12 * 3600 + 1).as_deref(),
+        Some("2 messages wait until you send another"),
+        "slept too long"
+    );
+    stop.parked = true;
+    stop.waiting_messages = 1;
+    assert_eq!(
+        waiting(&stop).as_deref(),
+        Some("1 message waits until you send another")
+    );
+    stop.holds_queue = false;
+    assert_eq!(waiting(&stop), None);
     stop.resets_at = None;
     assert!(stop
         .describe(RESET)
         .ends_with("the reset time is not known"));
+}
+
+fn limit_until(resets_at: Option<i64>) -> TurnStop {
+    refusal(json!({
+        "status": "rejected", "rateLimitType": "five_hour", "resetsAt": resets_at,
+    }))
+}
+
+#[test]
+fn only_messages_that_can_go_out_are_due() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, first) = store_with_chat(&temp);
+    let reset = epoch_now() + 1000;
+    let due = |now: i64| -> Vec<i64> {
+        let due = store.held_queues_due(now).unwrap();
+        due.into_iter().map(|(thread, _)| thread).collect()
+    };
+    let queue = |thread: i64| {
+        store
+            .enqueue_chat_input(
+                thread,
+                "next",
+                None,
+                crate::archcar::protocol::ArchcarInputKind::User,
+                crate::workspace::SessionKind::CLAUDE,
+            )
+            .unwrap();
+    };
+    store
+        .record_turn_stop(first, &limit_until(Some(reset)))
+        .unwrap();
+    assert!(due(reset + 60).is_empty(), "nothing waits");
+    queue(first);
+    assert!(due(reset + 59).is_empty());
+    assert_eq!(due(reset + 60), [first]);
+    // The machine slept through the reset.
+    assert_eq!(due(reset + 12 * 3600), [first]);
+    assert!(due(reset + 12 * 3600 + 1).is_empty());
+
+    // Unknown, or over already when the provider refused.
+    for useless in [None, Some(epoch_now() - 10)] {
+        store
+            .record_turn_stop(first, &limit_until(useless))
+            .unwrap();
+        assert!(store.chat_queue_is_held(first).unwrap());
+        assert!(due(reset + 60).is_empty(), "{useless:?}");
+    }
+
+    // Another chat ran into the same window again after the reset.
+    store
+        .record_turn_stop(first, &limit_until(Some(reset)))
+        .unwrap();
+    let second = store
+        .create_chat_thread("helix", "claude", "Second", None)
+        .unwrap()
+        .id;
+    store
+        .record_turn_stop(second, &limit_until(Some(reset + 18_000)))
+        .unwrap();
+    store
+        .conn
+        .execute(
+            "UPDATE turn_stops SET stopped_at = ?1 WHERE thread_id = ?2",
+            [reset + 60, second],
+        )
+        .unwrap();
+    assert!(due(reset + 90).is_empty());
+    assert_eq!(due(reset + 18_060), [first]);
+}
+
+#[test]
+fn a_refusal_after_the_release_holds_the_queue_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    let limit = limit_until(Some(RESET));
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert!(store.release_held_queue(thread_id).unwrap());
+    assert!(!store.release_held_queue(thread_id).unwrap(), "only once");
+    assert!(!store.chat_queue_is_held(thread_id).unwrap());
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert!(store.chat_queue_is_held(thread_id).unwrap());
+}
+
+/// Failure this guards: a provider that keeps naming a reset that has passed
+/// would get the waiting messages one after another, each refused.
+#[test]
+fn a_reset_that_changed_nothing_does_not_release_twice() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    let now = epoch_now();
+    let limit = limit_until(Some(now - 100));
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    store
+        .conn
+        .execute("UPDATE turn_stops SET stopped_at = ?1", [now - 9000])
+        .unwrap();
+    store
+        .enqueue_chat_input(
+            thread_id,
+            "next",
+            None,
+            crate::archcar::protocol::ArchcarInputKind::User,
+            crate::workspace::SessionKind::CLAUDE,
+        )
+        .unwrap();
+    assert_eq!(store.held_queues_due(now).unwrap().len(), 1);
+    store.release_held_queue(thread_id).unwrap();
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert!(store.chat_queue_is_held(thread_id).unwrap());
+    assert!(store.held_queues_due(now + 1000).unwrap().is_empty());
+}
+
+#[test]
+fn sending_ends_what_stopping_the_chat_began() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    let limit = limit_until(Some(RESET));
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    store
+        .conn
+        .execute("UPDATE turn_stops SET parked_at = 1", [])
+        .unwrap();
+    // Refused again without the person having sent anything: still parked.
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert!(store.list_chat_stops(false).unwrap()[0].parked);
+    store.resume_held_queue(thread_id).unwrap();
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    let stop = &store.list_chat_stops(false).unwrap()[0];
+    assert!(stop.holds_queue && !stop.parked);
+}
+
+/// A service update: the stop was written by the version before messages were
+/// held, and the new one opens that database.
+#[test]
+fn a_limit_from_before_the_update_holds_the_queue_after_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    let reset = epoch_now() + 1000;
+    store
+        .record_turn_stop(thread_id, &limit_until(Some(reset)))
+        .unwrap();
+    store
+        .enqueue_chat_input(
+            thread_id,
+            "next",
+            None,
+            crate::archcar::protocol::ArchcarInputKind::User,
+            crate::workspace::SessionKind::CLAUDE,
+        )
+        .unwrap();
+    store
+        .conn
+        .execute_batch(
+            "ALTER TABLE turn_stops DROP COLUMN released_at;
+             ALTER TABLE turn_stops DROP COLUMN parked_at;",
+        )
+        .unwrap();
+    drop(store);
+    // A process adds columns to a database once; another path stands in for
+    // the new process.
+    let updated = temp.path().join("updated.db");
+    std::fs::rename(temp.path().join("state.db"), &updated).unwrap();
+
+    let store = WorkspaceStore::open(updated).unwrap();
+    assert!(store.chat_queue_is_held(thread_id).unwrap());
+    assert_eq!(store.held_queues_due(reset + 60).unwrap().len(), 1);
 }
