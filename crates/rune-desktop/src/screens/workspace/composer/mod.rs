@@ -13,6 +13,7 @@
 //! - `sources`: what is read from the daemon.
 //! - `model`: what one composer shows, worked out from state.
 //! - `update`: every change, by what a person did.
+//! - `tasks`: what runs in the background, above the box.
 //! - `view` and the files beside it: drawing.
 //! - `handoff`: where the keyboard goes when the button it is on goes away.
 //! - `seams`: where this meets packages that have not landed.
@@ -40,6 +41,7 @@ mod seams;
 mod send;
 mod sources;
 mod state;
+mod tasks;
 mod toolbar;
 mod typing;
 mod update;

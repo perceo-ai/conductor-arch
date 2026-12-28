@@ -217,6 +217,8 @@ mod tests {
             images: Vec::new(),
             origin: None,
             unread: false,
+            exit_code: None,
+            background_task: None,
         }
     }
 

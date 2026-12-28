@@ -16,6 +16,7 @@ use super::saved;
 use super::send::{self, Delivery};
 use super::sources;
 use super::state::Problem;
+use super::tasks;
 use super::usage_limit;
 use crate::commands::CommandId;
 use crate::daemon::DaemonError;
@@ -71,6 +72,10 @@ pub enum Msg {
     /// Continue after the usage limit that stopped the chat, or take that
     /// back.
     Continue { thread_id: i64, stop_id: i64, cancel: bool },
+    /// Stop one thing the agent left running in the background.
+    StopTask { thread_id: i64, task_id: String },
+    /// Show one of them, by the id of its row.
+    ShowTask { thread_id: i64, row: String },
     RestartAgent { thread_id: i64 },
     DismissProblem { thread_id: i64 },
 }
@@ -122,6 +127,8 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::Continue { thread_id, stop_id, cancel } => {
             usage_limit::answer(app, thread_id, stop_id, cancel);
         }
+        Msg::StopTask { thread_id, task_id } => tasks::stop(app, thread_id, task_id),
+        Msg::ShowTask { thread_id, row } => tasks::show(app, thread_id, row),
         Msg::RestartAgent { thread_id } => restart(app, thread_id),
         Msg::DismissProblem { thread_id } => {
             app.screens.workspace.composer.chat_mut(thread_id).problem = None;
@@ -309,11 +316,14 @@ pub fn showing(app: &mut AppState) {
     app.screens.workspace.composer.prune();
 }
 
-/// The frame hook: save what was typed, a moment after it was.
-pub fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) {
+/// The frame hook: save what was typed, a moment after it was, and keep the
+/// times of the background work going. Returns whether there is something
+/// new to draw.
+pub fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if app.screens.workspace.composer.save_is_due(now, tx) {
         save_prefs(app);
     }
+    tasks::on_tick(app, now, tx)
 }
 
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {

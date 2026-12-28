@@ -575,6 +575,18 @@ impl ProviderEventStore {
         Ok(last.and_then(|ms| u64::try_from(ms).ok()))
     }
 
+    /// Whether the agent of session `process_id` ever reported the
+    /// background task `task_id`.
+    pub fn process_reported_task(&self, process_id: i64, task_id: &str) -> Result<bool> {
+        Ok(self.open()?.query_row(
+            "SELECT EXISTS (SELECT 1 FROM provider_events
+              WHERE process_id = ?1 AND kind = ?2
+                AND json_extract(raw_json, '$.task_id') = ?3)",
+            params![process_id, ProviderEventKind::GoalTask.as_str(), task_id],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn list_for_process(&self, process_id: i64) -> Result<Vec<ProviderEventRecord>> {
         let conn = self.open()?;
         let mut stmt = conn.prepare(

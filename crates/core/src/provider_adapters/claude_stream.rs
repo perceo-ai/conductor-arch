@@ -627,6 +627,24 @@ impl ClaudeManagedAdapter {
         claude_native_write(payload)
     }
 
+    /// Stop one background task.
+    ///
+    /// Verified against claude 2.1.358: the CLI kills that task alone, then
+    /// reports it with a `task_notification` of status `stopped`, which is
+    /// what moves its card. It answers `success` for an id it does not know
+    /// too, so the answer itself says nothing.
+    fn stop_task_write(&mut self, task_id: &str) -> NativeWrite {
+        self.control_request_seq = self.control_request_seq.saturating_add(1);
+        claude_native_write(json!({
+            "type": "control_request",
+            "request_id": format!(
+                "archcar-stop-task-{}-{}",
+                self.context.session_id, self.control_request_seq
+            ),
+            "request": { "subtype": "stop_task", "task_id": task_id },
+        }))
+    }
+
     /// The answer to one of our interrupts, read as "what is still mine to
     /// deliver". `None` for any other line.
     ///
@@ -985,6 +1003,9 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                 HarnessControlPlan::Signal(HarnessSignal::TerminateProcessGroup)
             }
             HarnessControl::Interrupt => HarnessControlPlan::NativeWrite(self.interrupt_write()),
+            HarnessControl::StopTask(task_id) => {
+                HarnessControlPlan::NativeWrite(self.stop_task_write(&task_id))
+            }
             HarnessControl::SetModel(model) => {
                 self.context.controls.model = model;
                 HarnessControlPlan::RestartRequired(self.context.controls.clone())
@@ -4115,6 +4136,22 @@ mod tests {
     /// one a crashed turn uses.
     const INTERRUPTED_RESULT: &[u8] = br#"{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"fixture-session","uuid":"result-interrupted","duration_ms":1200,"result":"Request interrupted by user"}
 "#;
+
+    #[test]
+    fn stopping_a_background_task_names_it_and_leaves_the_turn_alone() {
+        let mut adapter = adapter_mid_turn();
+        let plan = adapter.plan_control(HarnessControl::StopTask("bash_task".to_owned()));
+        let HarnessControlPlan::NativeWrite(write) = plan else {
+            panic!("expected an in-band request, got {plan:?}");
+        };
+        let sent: Value = serde_json::from_slice(&write.payload).unwrap();
+        assert_eq!(sent["type"], "control_request");
+        assert_eq!(
+            sent["request"],
+            json!({"subtype": "stop_task", "task_id": "bash_task"})
+        );
+        assert!(!adapter.interrupt_pending);
+    }
 
     #[test]
     fn a_stopped_turn_reads_as_interrupted_and_not_as_a_broken_session() {

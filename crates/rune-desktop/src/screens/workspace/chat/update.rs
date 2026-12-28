@@ -8,7 +8,7 @@ use super::scroll::Anchor;
 use super::state::{Load, Phase, State};
 use crate::daemon::DaemonError;
 use crate::domain::chat::tunables::WINDOW_STEP;
-use crate::domain::chat::rail;
+use crate::domain::chat::{rail, timeline};
 use crate::state::AppState;
 
 /// A step along the reader's own messages.
@@ -43,6 +43,8 @@ pub enum Msg {
     ToEnd { thread_id: i64 },
     /// Move along the reader's messages from the one being read.
     StepMark { thread_id: i64, step: MarkStep },
+    /// Bring a card to the top and open it.
+    ShowCard { thread_id: i64, row: String },
     /// The reader sent `text`: show it before the daemon shows it back.
     Sent { thread_id: i64, text: String },
     /// The composer learned where the chat's agent session stands.
@@ -101,6 +103,18 @@ pub fn update(app: &mut AppState, msg: Msg) {
                 MarkStep::Last => last,
             };
             jump_to_mark(app, thread_id, mark);
+        }
+        Msg::ShowCard { thread_id, row } => {
+            let Some(chat) = chats(app).chats.get_mut(&thread_id) else {
+                return;
+            };
+            let Some(top) = timeline::top_level(&chat.rows, &row).map(|top| top.id.clone()) else {
+                return;
+            };
+            chat.scroll.jump_to(keys::row(&top));
+            for row in [top, row] {
+                super::cards::update(app, super::cards::Msg::SetOpen { thread_id, row, open: true });
+            }
         }
         Msg::Sent { thread_id, text } => {
             chats(app).show(thread_id).add_pending(&text);

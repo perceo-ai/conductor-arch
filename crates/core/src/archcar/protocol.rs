@@ -159,6 +159,13 @@ pub enum ArchcarRequest {
     InterruptTurn {
         session_id: i64,
     },
+    /// Stop one command or sub-agent a chat left running in the background,
+    /// by the `background_task` id its timeline card carries. The turn and
+    /// the session go on.
+    StopBackgroundTask {
+        thread_id: i64,
+        task_id: String,
+    },
     SetSessionModel {
         session_id: i64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2037,6 +2044,30 @@ pub struct ArchcarProjectionItem {
     /// only while its session lives. Omitted when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// How a command ended, when the agent said. Absent otherwise, and from
+    /// a daemon that predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// The background work this card stands for: a command, or a sub-agent
+    /// when `background_agent` is set. It is still going while the card's
+    /// status is `running` and its `session_id` is the chat's live session.
+    /// Omitted for every other card, and for work the agent gave no id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_task: Option<ArchcarBackgroundTask>,
+}
+
+/// Work an agent left running behind its turn.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ArchcarBackgroundTask {
+    /// What `StopBackgroundTask` takes.
+    pub id: String,
+    /// When it started, in milliseconds since 1970 on the daemon's clock.
+    pub started_at_ms: u64,
+    /// The session whose agent runs it. It ends with that agent, which often
+    /// dies without a word about it, so it is still going only while this is
+    /// the chat's live session. Absent when that is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<i64>,
 }
 
 /// [`ArchcarProjectionItem::origin`] of an Archductor's watch update.
@@ -2268,6 +2299,9 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ),
         ArchcarRequest::InterruptTurn { session_id } => {
             format!("interrupt_turn session_id={session_id}")
+        }
+        ArchcarRequest::StopBackgroundTask { thread_id, task_id } => {
+            format!("stop_background_task thread_id={thread_id} task_id={task_id}")
         }
         ArchcarRequest::SetSessionModel { session_id, model } => format!(
             "set_session_model session_id={session_id} model={}",

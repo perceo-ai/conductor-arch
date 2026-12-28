@@ -4,6 +4,7 @@ mod desk;
 mod limit;
 mod parity;
 mod saved;
+mod tasks;
 
 use std::path::Path;
 

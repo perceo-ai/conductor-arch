@@ -74,6 +74,17 @@ impl Choices {
     }
 }
 
+/// How long ago background work was asked to stop, and whether that is too
+/// long. The agent accepts every request, so only the end of the work itself
+/// proves that it stopped.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Stopping {
+    /// The frame clock when it was first seen; `None` until the next frame.
+    pub since: Option<f64>,
+    /// It should have ended by now, so it can be asked again.
+    pub late: bool,
+}
+
 /// What the composer knows about one chat, beyond its draft.
 #[derive(Debug, Default)]
 pub struct ChatState {
@@ -90,6 +101,8 @@ pub struct ChatState {
     pub recall: Option<Recall>,
     /// How full the agent's context is, and what the chat has used.
     pub usage: Resource<ChatUsage>,
+    /// Background work that was asked to stop, by the agent's id for it.
+    pub stopping: HashMap<String, Stopping>,
 }
 
 /// An agent a chat can run, as the daemon lists it.
@@ -113,6 +126,8 @@ pub struct State {
     pub files: HashMap<String, Resource<Mentionable>>,
     /// The chats whose composer was drawn last frame.
     pub(super) on_screen: Vec<i64>,
+    /// When the times of the background work were last drawn.
+    pub(super) tasks_drawn: Option<f64>,
 }
 
 impl State {

@@ -1,6 +1,8 @@
 //! Tests for `timeline`.
 
-use archductor_core::archcar::protocol::{ArchcarProjectionItem, ArchcarTurnTiming};
+use archductor_core::archcar::protocol::{
+    ArchcarBackgroundTask, ArchcarProjectionItem, ArchcarTurnTiming,
+};
 use archductor_core::session_state::AgentSessionState;
 
 use super::{Spacing, Timeline, ends_turn, is_running, spacing, turn_ends};
@@ -146,6 +148,21 @@ fn a_running_row_stops_when_the_agent_is_idle_unless_it_is_in_the_background() {
     assert!(!is_running(&background, None));
     let done = Row::from_item(item("d", "command_card", ""));
     assert!(!is_running(&done, Some(&session(false))));
+
+    // Work that says whose it is runs only as long as that agent does.
+    let of = |session_id| {
+        let mut item = item("r", "background_card", "");
+        item.status = "running".to_owned();
+        item.background_task = Some(ArchcarBackgroundTask {
+            id: "task".to_owned(),
+            started_at_ms: 0,
+            session_id,
+        });
+        Row::from_item(item)
+    };
+    assert!(is_running(&of(Some(1)), Some(&session(true))));
+    assert!(!is_running(&of(Some(2)), Some(&session(true))));
+    assert!(!is_running(&of(None), Some(&session(true))));
 }
 
 #[test]

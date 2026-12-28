@@ -2548,6 +2548,9 @@ fn dispatch_request_with_auth(
                 },
             }
         }
+        ArchcarRequest::StopBackgroundTask { thread_id, task_id } => {
+            stop_background_task(state, thread_id, task_id)
+        }
         ArchcarRequest::SetSessionModel { session_id, model } => {
             send_session_control(state, session_id, HarnessControl::SetModel(model))
         }
@@ -7999,6 +8002,67 @@ fn send_session_control(
         Ok(None) => ArchcarResponse::Error {
             message: format!("unknown session {session_id}"),
         },
+        Err(err) => ArchcarResponse::Error {
+            message: err.to_string(),
+        },
+    }
+}
+
+/// Stop one command or sub-agent a chat left running, and nothing else.
+///
+/// The task lives and dies with the agent process that started it, so this
+/// never starts a session to deliver the request to.
+fn stop_background_task(
+    state: &Arc<Mutex<ServerState>>,
+    thread_id: i64,
+    task_id: String,
+) -> ArchcarResponse {
+    let live = state.lock().ok().and_then(|state| {
+        state.sessions.values().find_map(|handle| {
+            let snapshot = handle.snapshot.lock().ok()?;
+            (snapshot.thread_id == thread_id
+                && snapshot.status == crate::workspace::ProcessStatus::Running)
+                .then(|| (snapshot.kind, snapshot.session_id, handle.clone()))
+        })
+    });
+    let Some((kind, session_id, handle)) = live else {
+        return ArchcarResponse::Error {
+            message: "The chat's agent is not running, so nothing it started is either".to_owned(),
+        };
+    };
+    if kind != SessionKind::CLAUDE {
+        return ArchcarResponse::Error {
+            message: format!("{} cannot stop one background task", kind.display_name()),
+        };
+    }
+    // Claude answers "success" for a task it does not know, such as one of
+    // the process before a restart.
+    let events = state
+        .lock()
+        .map(|state| crate::provider_events::ProviderEventStore::new(&state.db_path));
+    let known = match events {
+        Ok(events) => events.process_reported_task(session_id, &task_id),
+        Err(_) => Err(anyhow::anyhow!("daemon state unavailable")),
+    };
+    match known {
+        Ok(true) => {}
+        Ok(false) => {
+            return ArchcarResponse::Error {
+                message: format!(
+                    "The chat's agent did not start task {task_id}. The agent that did is no \
+                     longer running"
+                ),
+            }
+        }
+        Err(err) => {
+            return ArchcarResponse::Error {
+                message: err.to_string(),
+            }
+        }
+    }
+    let control = SessionCommand::ApplyControl(HarnessControl::StopTask(task_id));
+    match handle.command_tx.send(control) {
+        Ok(()) => ArchcarResponse::Ack,
         Err(err) => ArchcarResponse::Error {
             message: err.to_string(),
         },
@@ -15058,6 +15122,59 @@ exit 1
         assert!(store.list_queued_chat_inputs(thread_id).unwrap().is_empty());
     }
 
+    /// Claude says "success" for a task it does not know, so the daemon has to
+    /// know whose the task was.
+    #[test]
+    fn only_the_agent_that_started_background_work_is_asked_to_stop_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let BusySession {
+            state,
+            snapshot,
+            command_rx,
+            store,
+            thread_id,
+        } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        let launch = store.session_launch("berlin", SessionKind::CLAUDE).unwrap();
+        let session = || {
+            store
+                .record_session_process_for_thread("berlin", thread_id, &launch, std::process::id())
+                .unwrap()
+                .id
+        };
+        let (before, live) = (session(), session());
+        snapshot.lock().unwrap().session_id = live;
+        let events = crate::provider_events::ProviderEventStore::new(temp.path().join("state.db"));
+        for (session, task) in [(before, "old"), (live, "new")] {
+            let mut started = provider_event(
+                thread_id,
+                task,
+                ProviderEventKind::GoalTask,
+                ProviderEventPhase::Started,
+                "background_task",
+                task,
+                "",
+            );
+            started.process_id = Some(session);
+            started.raw_json = json!({"subtype": "task_started", "task_id": task});
+            events.upsert_event(&started).unwrap();
+        }
+
+        let refused = stop_background_task(&state, thread_id, "old".to_owned());
+        assert!(
+            matches!(&refused, ArchcarResponse::Error { message }
+                if message.contains("did not start task old")),
+            "{refused:?}"
+        );
+        assert!(command_rx.try_recv().is_err(), "nothing reached the agent");
+
+        let accepted = stop_background_task(&state, thread_id, "new".to_owned());
+        assert!(matches!(accepted, ArchcarResponse::Ack), "{accepted:?}");
+        assert!(matches!(
+            command_rx.try_recv(),
+            Ok(SessionCommand::ApplyControl(HarnessControl::StopTask(task))) if task == "new"
+        ));
+    }
+
     fn refused_until(resets_at: i64) -> crate::turn_stop::TurnStop {
         crate::turn_stop::claude_refusal(&serde_json::json!({
             "type": "rate_limit_event",
@@ -15427,6 +15544,8 @@ exit 1
                 images: Vec::new(),
                 origin: None,
                 unread: false,
+                exit_code: None,
+                background_task: None,
             };
             let unread = || {
                 let mut response = ArchcarResponse::ChatProjection {
@@ -21724,6 +21843,8 @@ default = true
                 raw_payload: Some("redacted".to_owned()),
                 inspectable: true,
                 origin: None,
+                exit_code: None,
+                background_task: None,
                 images: vec![ProjectionImage {
                     media_type: "image/png".to_owned(),
                     bytes: 4,
@@ -21777,6 +21898,8 @@ default = true
                     background_agent: item.background_agent,
                     origin: item.origin,
                     unread: false,
+                    exit_code: item.exit_code,
+                    background_task: item.background_task,
                     images: item
                         .images
                         .into_iter()

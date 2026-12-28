@@ -9,10 +9,11 @@ use std::rc::Rc;
 use rune::{El, GrowthSpec, ScrollPos, ScrollSpec, Tx, col};
 use rune_kit::{Button, ButtonVariant};
 
-use super::super::chat_tabs::turn_footer;
+use super::super::chat_tabs::{self, turn_footer};
 use super::state::Chat;
 use super::rows::{self, Ctx, transcript};
 use super::{estimate, find, frame, keys, loader, prompts};
+use crate::domain::ChatId;
 use crate::screens::workspace::composer::{handoff, quote};
 use crate::state::AppState;
 use crate::strings::chat as copy;
@@ -106,9 +107,14 @@ fn rows(ui: &Ui, chat: &Chat) -> El {
                     return rune::el();
                 };
                 let previous = index.checked_sub(1).and_then(|above| chat.row(above));
-                let pull_requests = app.inventory.pull_requests();
-                let copied = &app.overlays.copied;
-                let ctx = Ctx { theme: &theme, kit: &kit, chat, copied, pull_requests };
+                let ctx = Ctx {
+                    theme: &theme,
+                    kit: &kit,
+                    chat,
+                    copied: &app.overlays.copied,
+                    pull_requests: app.inventory.pull_requests(),
+                    tabs: chat_tabs::has_tabs(app, ChatId(thread_id)),
+                };
                 let drawn = rows::view(ctx, this, previous);
                 // WP-13: the match find in chat is on is set apart.
                 let current = chat.find.is_current(&this.id);

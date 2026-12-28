@@ -212,6 +212,15 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
 - Agent sessions: chat threads (with first-class `model`), spawn/ensure
   session, prompt queue, immediate delivery, interrupts, provider
   interactions, per-session run history (`list_session_runs`).
+- Commands and background work on a timeline card: `exit_code` is how a command
+  ended, when the agent said. `background_task { id, started_at_ms, session_id }`
+  is on the card of a command or sub-agent Claude left running. It is still
+  going only while the card is `running` and `session_id` is the chat's live
+  session: work ends with its agent, often without a word.
+  `stop_background_task { thread_id, task_id }` stops that one and leaves the
+  turn and the session alone; it refuses work the live agent did not start.
+  CLI: `archductor archcar chat-projection <chat>` shows both,
+  `archductor archcar stop-task <chat> <task>` stops one.
 - Tasks: CRUD with status, human `owner`, `owner_session_id`, linked
   sessions, intended areas, blocked reason, review notes.
 - Summaries: workspace/session/task/review/handoff scopes, drafting.

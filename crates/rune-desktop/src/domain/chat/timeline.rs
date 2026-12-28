@@ -181,7 +181,53 @@ pub fn is_running(row: &Row, session: Option<&SessionFacts>) -> bool {
     let Some(session) = session else {
         return false;
     };
+    if let Some(task) = &row.task {
+        // An agent that died left it marked running, and the next one of the
+        // chat knows nothing of it.
+        return task.session_id == Some(session.id);
+    }
     row.kind == RowKind::Background || row.background_agent || !session.ready
+}
+
+/// The row with this id, however deep it is nested.
+#[must_use]
+pub fn find<'a>(rows: &'a [Row], id: &str) -> Option<&'a Row> {
+    rows.iter().find_map(|row| {
+        if row.id == id {
+            Some(row)
+        } else {
+            find(&row.children, id)
+        }
+    })
+}
+
+/// The top-level row that `id` is in or under: what the list can scroll to.
+#[must_use]
+pub fn top_level<'a>(rows: &'a [Row], id: &str) -> Option<&'a Row> {
+    rows.iter()
+        .find(|row| row.id == id || find(&row.children, id).is_some())
+}
+
+/// What the live agent left running behind its turn, in the order of the
+/// chat: commands, and subagents, wherever they were started.
+#[must_use]
+pub fn background_work<'a>(rows: &'a [Row], session: Option<&SessionFacts>) -> Vec<&'a Row> {
+    let mut work = Vec::new();
+    collect_background(rows, session, &mut work);
+    work
+}
+
+fn collect_background<'a>(
+    rows: &'a [Row],
+    session: Option<&SessionFacts>,
+    work: &mut Vec<&'a Row>,
+) {
+    for row in rows {
+        if row.task.is_some() && is_running(row, session) {
+            work.push(row);
+        }
+        collect_background(&row.children, session, work);
+    }
 }
 
 /// Indexes of the rows that end a finished turn: the last whole answer

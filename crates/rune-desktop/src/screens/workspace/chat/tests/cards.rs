@@ -3,8 +3,9 @@
 mod sweep;
 
 use archductor_core::archcar::protocol::{
-    ArchcarProjectionImage, ArchcarProjectionItem, ArchcarRequest, ArchcarResponse,
+    ArchcarBackgroundTask, ArchcarProjectionImage, ArchcarProjectionItem, ArchcarRequest, ArchcarResponse,
 };
+use archductor_core::provider_projection::BACKGROUND_AGENT_LAUNCH_BODY;
 use archductor_core::session_state::AgentSessionState;
 use base64::Engine;
 use rune::{Key, Mods, Tx};
@@ -77,6 +78,26 @@ fn nested(chat: &FakeChat, parent: &str, class: &str, title: &str, body: &str) -
         ..item(&id, class, body)
     });
     id
+}
+
+#[test]
+fn a_failed_command_shows_its_exit_code() {
+    let chat = chat();
+    chat.user("Run them.");
+    for (id, code) in [("made", Some(2)), ("quiet", None), ("ended", Some(0))] {
+        chat.push_item(ArchcarProjectionItem {
+            title: format!("make {id}"),
+            status: "failed".to_owned(),
+            exit_code: code,
+            ..item(id, "command_card", "")
+        });
+    }
+    let mut harness = open_in(&chat, builder(false));
+    assert!(harness.has_text("Exit code 2"), "{:?}", harness.texts());
+    let failed = harness.texts().iter().filter(|text| *text == copy::FAILED).count();
+    assert_eq!(failed, 2, "{:?}", harness.texts());
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-exit-code-dark").exists());
 }
 
 fn toggle(harness: &mut Harness, id: &str) {
@@ -397,6 +418,120 @@ fn a_subagents_rows_show_fifty_at_a_time() {
     let texts = harness.texts().join("\n");
     assert!(!texts.contains("agentId"), "{texts}");
     assert!(!texts.contains("hand-back"), "{texts}");
+}
+
+#[test]
+fn the_line_beside_a_subagents_rows_closes_the_card() {
+    let (chat, parent) = delegation(3);
+    let mut harness = open_in(&chat, builder(false));
+    let line = keys::nested_line(&parent);
+    let [_, _, _, height] = harness.rect(&line).expect("the line");
+    let [_, _, _, body] = harness.rect(&keys::card_body(&parent)).expect("the open card");
+    assert!(height > 60.0 && height <= body, "as tall as the rows: {height} of {body}");
+    harness.click(&line);
+    assert!(!harness.has(&keys::card_body(&parent)));
+    assert!(harness.has(&keys::card_toggle(&parent)), "the card itself stays");
+}
+
+#[test]
+fn a_subagents_work_opens_in_a_tab_of_its_own() {
+    let (chat, parent) = delegation(3);
+    chat.agent("The audit is done.");
+    let mut harness = open_in(&chat, builder(false));
+    harness.click(&keys::open_in_tab(&parent));
+    harness.settle();
+    assert!(harness.has(&keys::subagent(&parent)), "{:?}", harness.keys());
+    let texts = harness.texts().join("\n");
+    assert!(texts.contains("rg -n step_2 crates/") && texts.contains("Findings"), "{texts}");
+    assert!(!texts.contains("The audit is done."), "only the subagent's work: {texts}");
+    let tree = harness.tree();
+    let tab = tree.find_role("tab", "Subagent Audit the retry path").expect("the tab");
+    assert!(tab.has_state("selected"), "{:?}", tab.states);
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-subagent-tab-dark").exists());
+
+    // Closing the tab brings the chat back; the chat itself stays open.
+    harness.click(&format!("chat-tab-subagent-close-{parent}"));
+    harness.settle();
+    assert!(!harness.has(&keys::subagent(&parent)));
+    assert!(harness.texts().join("\n").contains("The audit is done."));
+
+    let mut light = open_in(&chat, builder(true));
+    light.click(&keys::open_in_tab(&parent));
+    light.settle();
+    assert!(light.snapshot("chat-subagent-tab-light").exists());
+}
+
+/// The timeline is not drawn behind a subagent's tab, so the tab has to draw
+/// the viewer itself.
+#[test]
+fn a_picture_in_a_subagents_tab_opens_there_and_closes_with_escape() {
+    let (chat, parent) = delegation(1);
+    chat.push_item(ArchcarProjectionItem {
+        title: "Read dashboard.png".to_owned(),
+        parent_id: Some(parent.clone()),
+        images: vec![ArchcarProjectionImage { media_type: "image/png".to_owned(), bytes: 900 }],
+        ..item("nested-picture", "file_card", "")
+    });
+    let daemon = chat.daemon();
+    serve_pictures(&daemon, png(640, 360));
+    let mut harness = start(&daemon, false);
+    harness.click(&keys::open_in_tab(&parent));
+    harness.settle();
+    wait_for_pictures(&mut harness);
+
+    let key = keys::picture("nested-picture", 0);
+    harness.click(&key);
+    assert!(shown_large(&harness).is_some(), "{:?}", harness.keys());
+    assert!(harness.has(&keys::subagent(&parent)), "the tab stays under it");
+    harness.assert_accessible();
+    harness.press(Key::Escape, Mods::NONE);
+    assert_eq!(shown_large(&harness), None);
+    assert_eq!(harness.focused(), Some(key), "back where it was opened");
+
+    // Nothing is left open for the chat to show.
+    harness.click(&format!("chat-tab-subagent-close-{parent}"));
+    harness.settle();
+    assert!(!harness.has(&keys::subagent(&parent)));
+    assert_eq!(shown_large(&harness), None);
+}
+
+#[test]
+fn a_subagent_whose_agent_died_is_not_said_to_be_working() {
+    let chat = chat();
+    let ready = Some((AgentSessionState::WaitingForInput, true));
+    chat.set_session(ready);
+    chat.push_item(ArchcarProjectionItem {
+        title: "Agent Audit the retry path".to_owned(),
+        status: "running".to_owned(),
+        background_agent: true,
+        background_task: Some(ArchcarBackgroundTask {
+            id: "audit".to_owned(),
+            started_at_ms: 0,
+            session_id: Some(chat.session_id()),
+        }),
+        ..item("audit", "tool_card", BACKGROUND_AGENT_LAUNCH_BODY)
+    });
+    nested(&chat, "audit", "command_card", "rg -n retry crates/", "");
+    nested(&chat, "audit", "nested_transcript_card", "", "Reading the timer first.");
+    let shown = |chat: &FakeChat| {
+        let mut harness = open_in(chat, builder(false));
+        harness.click(&keys::open_in_tab("audit"));
+        harness.settle();
+        harness.texts().join("\n")
+    };
+    let texts = shown(&chat);
+    assert!(texts.contains(BACKGROUND_AGENT_LAUNCH_BODY), "{texts}");
+
+    chat.set_session_as(chat.session_id() + 1, ready);
+    let texts = shown(&chat);
+    assert!(texts.contains(card_copy::SUBAGENT_CUT_OFF), "{texts}");
+    assert!(!texts.contains(BACKGROUND_AGENT_LAUNCH_BODY), "{texts}");
+
+    // One that ended without a report was not cut off.
+    chat.set_status("audit", "complete");
+    let texts = shown(&chat);
+    assert!(!texts.contains(card_copy::SUBAGENT_CUT_OFF), "{texts}");
 }
 
 #[test]

@@ -253,6 +253,7 @@ mod tests {
             "rename_archductor",
             "set_archductor_watch_paused",
             "interrupt_turn",
+            "stop_background_task",
             "set_project_default_preset",
             "queue_chat_input",
             "continue_chat",

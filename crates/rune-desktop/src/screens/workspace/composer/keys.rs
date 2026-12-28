@@ -77,4 +77,15 @@ pub const TAKE_BACK: &str = "take-back";
 pub const RESTART: &str = "restart";
 pub const DISMISS: &str = "dismiss";
 pub const COPY_PROBLEM: &str = "copy-problem";
+pub const TASKS: &str = "tasks";
 pub const QUEUE: &str = "queue";
+
+/// A part of one line of the background work. `part` is a word from this
+/// module.
+#[must_use]
+pub fn task(row: &str, part: &str) -> String {
+    format!("composer-task-{part}-{row}")
+}
+
+pub const ROW: &str = "row";
+pub const SHOW: &str = "show";

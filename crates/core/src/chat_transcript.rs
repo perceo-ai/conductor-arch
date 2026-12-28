@@ -500,6 +500,21 @@ fn tool_entry(
             (Some(format!("{result} {marker}")), clipped)
         }
     };
+    // Codex sends the code beside the output, where Claude writes it on top.
+    let result = match (item.exit_code, result) {
+        (Some(code), result)
+            if code != 0
+                && !result
+                    .as_deref()
+                    .is_some_and(|result| result.starts_with("Exit code ")) =>
+        {
+            Some(match result {
+                Some(result) => format!("Exit code {code} {result}"),
+                None => format!("Exit code {code}"),
+            })
+        }
+        (_, result) => result,
+    };
     let failed = tool_error
         || matches!(
             item.status,
