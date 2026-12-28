@@ -976,6 +976,11 @@ pub enum ArchcarRequest {
     GetChatUsage {
         thread_id: i64,
     },
+    /// What was used over the last `days` days, today included.
+    GetUsageSummary {
+        days: u32,
+        by: crate::usage_summary::UsageGroup,
+    },
     /// Every open Archductor (a manager chat that belongs to no workspace).
     ListArchductors {},
     GetArchductor {
@@ -1630,6 +1635,9 @@ pub enum ArchcarResponse {
     },
     ChatUsage {
         usage: crate::chat_usage::ChatUsage,
+    },
+    UsageSummary {
+        summary: crate::usage_summary::UsageSummary,
     },
     PullRequestDraft {
         workspace: String,
@@ -2795,6 +2803,9 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::GetChatUsage { thread_id } => {
             format!("get_chat_usage thread_id={thread_id}")
         }
+        ArchcarRequest::GetUsageSummary { days, by } => {
+            format!("get_usage_summary days={days} by={by:?}")
+        }
         ArchcarRequest::ListArchductors {} => "list_archductors".to_owned(),
         ArchcarRequest::GetArchductor { id } => format!("get_archductor id={id}"),
         ArchcarRequest::CreateArchductor {
@@ -3430,6 +3441,9 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         ArchcarResponse::ChatStops { stops } => format!("chat_stops count={}", stops.len()),
         ArchcarResponse::ChatUsage { usage } => {
             format!("chat_usage thread_id={}", usage.thread_id)
+        }
+        ArchcarResponse::UsageSummary { summary } => {
+            format!("usage_summary rows={}", summary.rows.len())
         }
         ArchcarResponse::Tasks { workspace, tasks } => {
             format!("tasks workspace={workspace} count={}", tasks.len())

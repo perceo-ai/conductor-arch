@@ -498,6 +498,16 @@ enum ArchcarCommand {
         #[arg(long)]
         json: bool,
     },
+    /// What was used over the last days: tokens and estimated cost.
+    UsageSummary {
+        /// Days to cover, today included.
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=366))]
+        days: u32,
+        #[arg(long, value_enum, default_value_t = UsageBy::Day)]
+        by: UsageBy,
+        #[arg(long)]
+        json: bool,
+    },
     /// Everything that needs you across every workspace, most urgent first.
     Attention {
         /// Print the queue as JSON instead of one line per item.
@@ -2692,6 +2702,16 @@ fn run_cli() -> Result<()> {
                     match response {
                         ArchcarResponse::ChatUsage { usage } if json => {
                             println!("{}", serde_json::to_string_pretty(&usage)?);
+                        }
+                        other => print_archcar_response(other),
+                    }
+                }
+                ArchcarCommand::UsageSummary { days, by, json } => {
+                    let by = by.into();
+                    let response = client.send(ArchcarRequest::GetUsageSummary { days, by })?;
+                    match response {
+                        ArchcarResponse::UsageSummary { summary } if json => {
+                            println!("{}", serde_json::to_string_pretty(&summary)?);
                         }
                         other => print_archcar_response(other),
                     }
@@ -4921,6 +4941,94 @@ fn confirmed_session_stop(response: ArchcarResponse) -> Result<ArchcarResponse> 
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum UsageBy {
+    Day,
+    Agent,
+    Model,
+    Workspace,
+    Chat,
+}
+
+impl From<UsageBy> for archductor_core::usage_summary::UsageGroup {
+    fn from(by: UsageBy) -> Self {
+        match by {
+            UsageBy::Day => Self::Day,
+            UsageBy::Agent => Self::Agent,
+            UsageBy::Model => Self::Model,
+            UsageBy::Workspace => Self::Workspace,
+            UsageBy::Chat => Self::Chat,
+        }
+    }
+}
+
+fn usage_summary_text(summary: &archductor_core::usage_summary::UsageSummary) -> String {
+    use archductor_core::usage_summary::{UsageGroup, UsageSum};
+    let line = |name: &str, sum: &UsageSum| {
+        let cost = match sum.estimated_cost_micros {
+            Some(micros) => format!(
+                "${:.2}{}",
+                micros as f64 / 1_000_000.0,
+                if sum.cost_complete { "" } else { "+" }
+            ),
+            None if sum.tokens.total() == 0 => "-".to_owned(),
+            None => "no price".to_owned(),
+        };
+        format!(
+            "{name:<40} {:>14} {:>14} {:>14} {:>12} {cost:>12}\n",
+            sum.tokens.input, sum.tokens.cache_read, sum.tokens.cache_write, sum.tokens.output
+        )
+    };
+    let mut text = format!(
+        "{:<40} {:>14} {:>14} {:>14} {:>12} {:>12}\n",
+        format!("since {}", summary.since),
+        "input",
+        "cache read",
+        "cache write",
+        "output",
+        "est. cost"
+    );
+    for row in &summary.rows {
+        let name = match (&row.name, summary.by) {
+            (Some(name), _) => name.clone(),
+            (None, UsageGroup::Chat) => "deleted chats".to_owned(),
+            (None, _) => "model not stated".to_owned(),
+        };
+        let name = match (&row.parent, row.thread_id) {
+            (Some(parent), Some(id)) => format!("{id} {parent}: {name}"),
+            (Some(parent), None) => format!("{parent}/{name}"),
+            _ => name,
+        };
+        let name = if row.deleted && summary.by == UsageGroup::Workspace {
+            format!("{name} (deleted)")
+        } else {
+            name
+        };
+        text.push_str(&line(&name, &row.sum));
+    }
+    if summary.rows_left_out > 0 {
+        text.push_str(&format!("and {} more\n", summary.rows_left_out));
+    }
+    text.push_str(&line("total", &summary.total));
+    text.push_str("Estimated at pay-per-use prices. On a subscription this is not what you pay.\n");
+    text.push_str(&format!(
+        "Prices for {}: {} (checked {})\n",
+        summary.prices.agents.join(", "),
+        summary.prices.source,
+        summary.prices.checked_on
+    ));
+    if !summary.total.cost_complete {
+        text.push_str("A cost with + misses tokens of a model that has no price.\n");
+    }
+    if !summary.not_reported.is_empty() {
+        text.push_str(&format!(
+            "Not reported by: {}\n",
+            summary.not_reported.join(", ")
+        ));
+    }
+    text
+}
+
 fn chat_usage_text(usage: &archductor_core::chat_usage::ChatUsage) -> String {
     const MISSING: &str = "not reported";
     let context = match &usage.context {
@@ -5814,6 +5922,7 @@ fn print_archcar_response(response: ArchcarResponse) {
             }
         }
         ArchcarResponse::ChatUsage { usage } => print!("{}", chat_usage_text(&usage)),
+        ArchcarResponse::UsageSummary { summary } => print!("{}", usage_summary_text(&summary)),
         ArchcarResponse::BackgroundTasks { tasks } => {
             println!("background_tasks count={}", tasks.len());
             for task in tasks {
@@ -8674,6 +8783,67 @@ mod tests {
              3 cache write, 4 output (2 thinking)\n  cost     $0.50 estimated at pay-per-use \
              prices; some of the tokens have no price\n"
         );
+    }
+
+    #[test]
+    fn usage_summary_marks_costs_that_miss_a_part() {
+        use archductor_core::chat_usage::UsageTokens;
+        use archductor_core::usage_summary::{UsageGroup, UsageRow, UsageSum, UsageSummary};
+        assert!(matches!(
+            command_of(&["archductor", "archcar", "usage-summary"]),
+            Command::Archcar {
+                command: ArchcarCommand::UsageSummary {
+                    days: 30,
+                    by: UsageBy::Day,
+                    json: false
+                }
+            }
+        ));
+        let sum = |input, cost, complete| UsageSum {
+            tokens: UsageTokens {
+                input,
+                ..UsageTokens::default()
+            },
+            estimated_cost_micros: cost,
+            cost_complete: complete,
+        };
+        let row = |name: Option<&str>, sum| UsageRow {
+            name: name.map(str::to_owned),
+            parent: Some("demo".to_owned()),
+            thread_id: None,
+            deleted: true,
+            sum,
+        };
+        let text = usage_summary_text(&UsageSummary {
+            days: 7,
+            by: UsageGroup::Workspace,
+            since: "2026-12-21".to_owned(),
+            total: sum(30, Some(1_500_000), false),
+            rows: vec![
+                row(Some("berlin"), sum(10, Some(1_500_000), true)),
+                row(Some("oslo"), sum(20, None, false)),
+            ],
+            rows_left_out: 3,
+            not_reported: vec!["devin".to_owned()],
+            prices: archductor_core::usage_prices::PriceList {
+                source: "https://example.com/prices".to_owned(),
+                checked_on: "2026-12-01".to_owned(),
+                agents: vec!["codex".to_owned()],
+            },
+        });
+        let line = |start: &str| {
+            text.lines()
+                .find(|line| line.starts_with(start))
+                .unwrap_or_else(|| panic!("{start} is missing from\n{text}"))
+        };
+        assert!(line("demo/berlin (deleted)").ends_with("$1.50"));
+        assert!(line("demo/oslo (deleted)").ends_with("no price"));
+        assert!(line("total").ends_with("$1.50+"));
+        line("since 2026-12-21");
+        line("and 3 more");
+        line("A cost with + misses");
+        line("Not reported by: devin");
+        line("Prices for codex: https://example.com/prices (checked 2026-12-01)");
     }
 
     #[test]

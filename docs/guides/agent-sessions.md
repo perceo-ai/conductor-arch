@@ -370,9 +370,23 @@ archductor archcar chat-usage 12 --json
 The context is what the agent sent with its last request, against the size of
 the model's window. It goes down when a conversation is compacted. The tokens
 and the cost are for the whole chat, counted from the first turn after the
-update that added this. The cost is the agent's own estimate at pay-per-use
-prices; on a subscription it is not what you pay. Figures an agent does not
-report are shown as not reported, not as zero.
+update that added this. Figures an agent does not report are shown as not
+reported, not as zero.
+
+For everything over a time, by day, agent, model, workspace or chat:
+
+```bash
+archductor archcar usage-summary                      # last 30 days, by day
+archductor archcar usage-summary --days 7 --by model
+archductor archcar usage-summary --days 90 --by workspace --json
+```
+
+The cost is an estimate at pay-per-use prices. On a subscription it is not what
+you pay. Claude Code states its own estimate. For Codex it is the tokens times
+the prices in `model-corpus.json`, at the standard rates; Codex does not say
+which requests were charged at another rate. Tokens of a model without a price
+are counted, and the cost says that it is incomplete. A deleted workspace keeps
+its name and figures. Agents run outside Archductor are not counted.
 
 ### When a chat stops at a limit
 
