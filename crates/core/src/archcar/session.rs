@@ -3162,6 +3162,7 @@ fn run_codex_app_server_session_loop(
         .max_runtime_input_provider_sequence(started.session_id)
         .unwrap_or(0);
     let mut fallback_request_sequence = 0_u64;
+    let mut own_thread_heard = false;
     let mut active_turn_id: Option<String> = None;
     // Each acknowledged input, with the turn it joined.
     let mut active_inputs = Vec::<(Option<String>, String)>::new();
@@ -3196,6 +3197,27 @@ fn run_codex_app_server_session_loop(
             match parse_jsonl_message(&line, connection.next_read_line) {
                 Ok(message) => {
                     persist_codex_app_server_message(&runtime_store, &message, &started);
+                    // A sub-agent's turns start and end on this connection
+                    // too. They are kept for the chat to show, but they are
+                    // not the turn it is busy with, stops or steers.
+                    let own_turns = active_inputs
+                        .iter()
+                        .map(|(turn_id, _)| turn_id)
+                        .chain(pending_input_requests.values().map(|input| &input.turn_id))
+                        .filter_map(Option::as_deref);
+                    match codex_message_thread(&message, provider_thread_id.as_deref(), own_turns) {
+                        CodexMessageThread::Own => own_thread_heard = true,
+                        CodexMessageThread::Other if own_thread_heard => {
+                            let _ = event_tx.send(ArchcarEvent::SessionMessagesUpdated {
+                                thread_id: started.thread_id,
+                            });
+                            continue;
+                        }
+                        // Until the chat's own thread has been heard under the
+                        // id known here, another id may just as well be its
+                        // own: ignoring it could leave the chat busy for good.
+                        CodexMessageThread::Other | CodexMessageThread::Unnamed => {}
+                    }
                     if startup_phase == CodexStartupPhase::InitializePending
                         && codex_response_id(&message) == Some(1)
                     {
@@ -5386,6 +5408,39 @@ fn codex_turn_id_from_message(message: &CodexAppServerMessage) -> Option<String>
         }
     }
     None
+}
+
+/// Which Codex thread a message is about.
+#[derive(Debug, PartialEq, Eq)]
+enum CodexMessageThread {
+    /// The chat's own.
+    Own,
+    /// One the chat's own started, for a sub-agent.
+    Other,
+    /// It does not say.
+    Unnamed,
+}
+
+/// `own_turns` are the turns known to hold this chat's messages: one of them
+/// is the chat's whatever thread it is reported under.
+fn codex_message_thread<'a>(
+    message: &CodexAppServerMessage,
+    own_thread: Option<&str>,
+    mut own_turns: impl Iterator<Item = &'a str>,
+) -> CodexMessageThread {
+    let named = ["/params/threadId", "/params/thread_id"]
+        .into_iter()
+        .find_map(|pointer| message.value.pointer(pointer)?.as_str());
+    let (Some(named), Some(own_thread)) = (named, own_thread) else {
+        return CodexMessageThread::Unnamed;
+    };
+    if named == own_thread {
+        return CodexMessageThread::Own;
+    }
+    match codex_turn_id_from_message(message) {
+        Some(turn_id) if own_turns.any(|own| own == turn_id) => CodexMessageThread::Unnamed,
+        _ => CodexMessageThread::Other,
+    }
 }
 
 fn codex_thread_id_from_startup_response(
@@ -10409,6 +10464,191 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"fake-session",
             codex_turn_completed_status(&message).as_deref(),
             Some("cancelled")
         );
+    }
+
+    /// Runs the real Codex session loop. `play` is the agent's side: it gets
+    /// what the loop reads from, takes commands on, and announces to, and the
+    /// file that collects what the loop writes to the agent.
+    fn with_codex_loop(
+        port: u16,
+        play: impl FnOnce(&Sender<String>, &Sender<SessionCommand>, &Receiver<ArchcarEvent>, &Path),
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "codex", "Codex", None)
+            .unwrap();
+        let written = temp.path().join("written.jsonl");
+        let mut child = ProcessCommand::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(std::fs::File::create(&written).unwrap())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let stdin = child.stdin.take().unwrap();
+        let process = record_thread_session_with_port_and_pid(&store, &thread, port, pid);
+        let (agent, stdout_rx) = mpsc::channel();
+        let connection = ProviderProcessConnection {
+            child,
+            stdin,
+            stdout_rx,
+            next_read_line: 0,
+            native_thread_id: None,
+            program: PathBuf::from("bash"),
+            env: Vec::new(),
+            cwd: PathBuf::from("/tmp/workspace"),
+            model: None,
+            approval_policy: None,
+            reasoning_mode: None,
+            effort_mode: None,
+            personality: None,
+            fast_mode: false,
+            pending_recovery_context: None,
+        };
+        let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CODEX,
+            pid,
+            false,
+        )));
+        let (commands, command_rx) = mpsc::channel();
+        let (event_tx, events) = mpsc::channel();
+        let db_path = temp.path().join("state.db");
+        let session = thread::spawn(move || {
+            run_codex_app_server_session_loop(db_path, snapshot, connection, command_rx, event_tx)
+        });
+        for line in [
+            r#"{"id":1,"result":{}}"#,
+            r#"{"id":2,"result":{"thread":{"id":"own"}}}"#,
+        ] {
+            agent.send(line.to_owned()).unwrap();
+        }
+        assert_eq!(codex_turns_ended_until_ready(&events), [""; 0]);
+        play(&agent, &commands, &events, &written);
+        commands.send(SessionCommand::Kill(None)).unwrap();
+        drop(agent);
+        session.join().unwrap();
+    }
+
+    /// How each turn announced as over ended, up to the next `SessionReady`.
+    fn codex_turns_ended_until_ready(events: &Receiver<ArchcarEvent>) -> Vec<String> {
+        let mut ended = Vec::new();
+        loop {
+            match events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                ArchcarEvent::TurnCompleted { status, .. } => {
+                    ended.push(status.unwrap_or_default());
+                }
+                ArchcarEvent::SessionReady { .. } => return ended,
+                _ => {}
+            }
+        }
+    }
+
+    fn send_codex_input(
+        commands: &Sender<SessionCommand>,
+        text: &str,
+        delivery: ArchcarInputDelivery,
+    ) {
+        let (ack_tx, ack_rx) = mpsc::channel();
+        commands
+            .send(SessionCommand::SendInput {
+                input: text.to_owned(),
+                visible_input: None,
+                kind: ArchcarInputKind::User,
+                delivery,
+                ack: Some(ack_tx),
+            })
+            .unwrap();
+        assert_eq!(
+            ack_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Ok(InputWriteOutcome::Written)
+        );
+    }
+
+    fn codex_turn_line(method: &str, thread: &str, turn: &str, status: &str) -> String {
+        format!(
+            r#"{{"method":"turn/{method}","params":{{"threadId":"{thread}","turn":{{"id":"{turn}","status":"{status}"}}}}}}"#
+        )
+    }
+
+    /// A sub-agent's turn ending used to end the chat's own: a false "failed",
+    /// and a ready chat that took the next queued message mid-turn.
+    #[test]
+    fn a_codex_subagents_turn_does_not_end_the_chats() {
+        with_codex_loop(43984, |agent, commands, events, _| {
+            let say = |line: String| agent.send(line).unwrap();
+            send_codex_input(commands, "do it", ArchcarInputDelivery::Auto);
+            say(r#"{"id":11,"result":{"turn":{"id":"turn-1"}}}"#.to_owned());
+            say(codex_turn_line("started", "own", "turn-1", "inProgress"));
+            say(codex_turn_line("started", "child", "turn-c", "inProgress"));
+            say(codex_turn_line("completed", "child", "turn-c", "failed"));
+            say(codex_turn_line("completed", "own", "turn-1", "completed"));
+            assert_eq!(codex_turns_ended_until_ready(events), ["completed"]);
+        });
+    }
+
+    /// A sub-agent's turn used to replace the chat's as the one to steer.
+    #[test]
+    fn a_message_during_a_codex_subagents_turn_joins_the_chats() {
+        with_codex_loop(43986, |agent, commands, events, written| {
+            let say = |line: String| agent.send(line).unwrap();
+            send_codex_input(commands, "do it", ArchcarInputDelivery::Auto);
+            say(r#"{"id":11,"result":{"turn":{"id":"turn-1"}}}"#.to_owned());
+            say(codex_turn_line("started", "own", "turn-1", "inProgress"));
+            say(codex_turn_line("started", "child", "turn-c", "inProgress"));
+            // All of it is read before the next message goes: one update for
+            // the startup, one for the message above, one for each line.
+            for _ in 0..5 {
+                recv_archcar_event_until(events, |event| {
+                    matches!(event, ArchcarEvent::SessionMessagesUpdated { .. })
+                });
+            }
+
+            // A message sent into the running turn joins the chat's turn.
+            send_codex_input(commands, "and this", ArchcarInputDelivery::Immediate);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let steer = loop {
+                let sent = std::fs::read_to_string(written).unwrap();
+                if let Some(line) = sent.lines().find(|line| line.contains("turn/steer")) {
+                    break line.to_owned();
+                }
+                assert!(Instant::now() < deadline, "no steer in {sent}");
+                thread::sleep(Duration::from_millis(10));
+            };
+            assert!(steer.contains(r#""expectedTurnId":"turn-1""#), "{steer}");
+        });
+    }
+
+    /// Ignoring a completion that was the chat's would leave it busy for good.
+    #[test]
+    fn a_codex_turn_reported_under_an_unexpected_thread_still_ends() {
+        with_codex_loop(43985, |agent, commands, events, _| {
+            let say = |line: String| agent.send(line).unwrap();
+            // Its own thread never spoke under the id the chat knows.
+            send_codex_input(commands, "one", ArchcarInputDelivery::Auto);
+            say(r#"{"id":11,"result":{}}"#.to_owned());
+            say(codex_turn_line(
+                "completed",
+                "renamed",
+                "turn-1",
+                "completed",
+            ));
+            assert_eq!(codex_turns_ended_until_ready(events), ["completed"]);
+
+            // It did, but this turn is known to hold the chat's message.
+            say(codex_turn_line("started", "own", "turn-2", "inProgress"));
+            send_codex_input(commands, "two", ArchcarInputDelivery::Auto);
+            say(r#"{"id":12,"result":{"turn":{"id":"turn-3"}}}"#.to_owned());
+            say(codex_turn_line(
+                "completed",
+                "renamed",
+                "turn-3",
+                "interrupted",
+            ));
+            assert_eq!(codex_turns_ended_until_ready(events), ["interrupted"]);
+        });
     }
 
     #[test]
