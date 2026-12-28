@@ -185,7 +185,7 @@ fn notes(ui: &Ui, search: &Search) -> Vec<El> {
             .role("note")
             .key(key.to_owned())
     };
-    let cut = found.cut.map(|cut: TextSearchCut| note(copy::cut(cut), "search-cut"));
+    let cut = found.cut.map(|cut: TextSearchCut| note(copy::cut(cut, !found.hits.is_empty()), "search-cut"));
     let skipped = (found.skipped > 0).then(|| note(&copy::skipped(found.skipped), "search-skipped"));
     cut.into_iter().chain(skipped).collect()
 }

@@ -33,6 +33,10 @@ pub enum DaemonError {
     /// An answer this build cannot decode: the daemon is newer or older.
     #[error("{}", copy::NOT_UNDERSTOOD)]
     UnexpectedResponse,
+    /// The daemon took the request and hung up without a word, or said it does
+    /// not know it. That is how one older than this app treats a new request.
+    #[error("{}", copy::NOT_KNOWN)]
+    NotKnown,
     /// The SSH connection failed.
     #[error("{0}")]
     Ssh(SshFailure),
@@ -68,6 +72,7 @@ impl DaemonError {
                 | Self::Busy
                 | Self::ServiceNotStarted
                 | Self::NotAuthorized
+                | Self::NotKnown
                 | Self::Ssh(_)
         )
     }
@@ -110,10 +115,18 @@ impl SshFailure {
 /// private; it is matched whole, here only.
 const AUTH_REFUSAL: &str = "archcar authentication failed";
 
+/// What core's client says when the daemon closed without an answer, and how
+/// serde begins when a request is not one it knows. The rest of that sentence
+/// names every request there is.
+const NO_ANSWER: &str = "empty response from archcar sidecar";
+const UNKNOWN_REQUEST: &str = "unknown variant `";
+
 /// Turn a refusal the daemon sent as a normal reply into an error.
 pub(super) fn refusal(message: String) -> DaemonError {
     if message == AUTH_REFUSAL {
         DaemonError::NotAuthorized
+    } else if message.contains(UNKNOWN_REQUEST) {
+        DaemonError::NotKnown
     } else {
         DaemonError::Refused(message)
     }
@@ -142,6 +155,9 @@ pub(super) fn classify(
     }
     if error.chain().any(is_undecodable) {
         return DaemonError::UnexpectedResponse;
+    }
+    if error.chain().any(|cause| cause.to_string() == NO_ANSWER) {
+        return DaemonError::NotKnown;
     }
     if service_owned {
         return DaemonError::ServiceNotStarted;
@@ -188,6 +204,22 @@ mod tests {
         assert_eq!(
             refusal("no workspace named x".to_owned()),
             DaemonError::Refused("no workspace named x".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_service_that_does_not_know_a_request_may_need_an_update() {
+        // What an older service does: it hangs up, whoever keeps it running.
+        for owned in [true, false] {
+            let hung_up = anyhow::anyhow!("empty response from archcar sidecar");
+            assert_eq!(classify(&hung_up, &local(), owned), DaemonError::NotKnown);
+        }
+        let listed = "unknown variant `search_workspace_text`, expected one of `ping`, `subscribe`";
+        assert_eq!(refusal(listed.to_owned()), DaemonError::NotKnown);
+        let shown = DaemonError::NotKnown.to_string();
+        assert!(
+            shown.contains("Update") && !shown.contains("ping"),
+            "{shown}"
         );
     }
 
