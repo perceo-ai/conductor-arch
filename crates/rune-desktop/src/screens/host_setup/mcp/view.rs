@@ -110,7 +110,7 @@ fn agent(app: &AppState, ui: &Ui, state: &State, client: &Client) -> El {
             col()
                 .w_full()
                 .gap(space::HAIR)
-                .child(label(&name, typography::BODY_STRONG, theme.text.heading).truncate())
+                .child(ui::line(&name, typography::BODY_STRONG, theme.text.heading))
                 .child(label(sentence, typography::SMALL, theme.text.label).wrap())
                 .key(key.clone())
         }

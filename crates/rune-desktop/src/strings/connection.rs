@@ -19,6 +19,8 @@ pub const SERVICE_NOT_STARTED: &str =
 pub const WRONG_TOKEN: &str = "That machine didn't accept the access token";
 pub const NOT_UNDERSTOOD: &str =
     "The background service sent an answer this version doesn't understand. Update Archductor";
+pub const NOT_KNOWN: &str = "Archductor's background service didn't answer this. It may be \
+                              older than the app. Update it in settings";
 pub const SWITCHED: &str = "You switched machines before this finished";
 pub const PINNED: &str =
     "This window was started for one machine only, so it can't switch to another";

@@ -5,9 +5,12 @@ use std::collections::HashMap;
 use archductor_core::session_kind::SessionKind;
 use archductor_core::skills::Skill;
 
+use super::super::files::Files;
 use super::draft::Draft;
+use super::mention::Choice;
 use crate::daemon::DaemonId;
 use crate::domain::chat::Effort;
+use crate::domain::fuzzy::Memo;
 use crate::state::Resource;
 
 /// Whose draft: chat ids repeat across machines, so the machine is part of
@@ -17,6 +20,14 @@ pub type DraftKey = (DaemonId, i64);
 /// Every unsent message: the drafts by chat, and the messages on their way
 /// to the daemon, which come back as drafts if it refuses them. Kept in
 /// memory only.
+/// A workspace's files, as mentions search them.
+#[derive(Debug, Clone)]
+pub struct Mentionable {
+    pub files: Files,
+    /// What the menu offered for the letters last typed.
+    pub offered: Memo<Vec<Choice>>,
+}
+
 #[derive(Default)]
 pub struct Drafts {
     by_chat: HashMap<DraftKey, Draft>,
@@ -81,7 +92,7 @@ pub struct State {
     /// The agents this machine can run.
     pub agents: Resource<Vec<Agent>>,
     /// The paths of each workspace a file was mentioned in, by name.
-    pub files: HashMap<String, Resource<Vec<String>>>,
+    pub files: HashMap<String, Resource<Mentionable>>,
     /// The chats whose composer was drawn last frame.
     pub(super) on_screen: Vec<i64>,
 }

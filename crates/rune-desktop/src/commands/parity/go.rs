@@ -2,7 +2,7 @@
 
 use rune::{Key, Mods};
 
-use super::{Id, MOD, MOD_ALT, MOD_SHIFT, focus_is_in, invoke};
+use super::{Id, MOD, MOD_ALT, focus_is_in, invoke};
 use crate::commands::{available, workspace_order};
 use crate::state::Route;
 use crate::testing::Harness;
@@ -103,7 +103,7 @@ fn search_workspaces_opens_the_search_with_the_caret_in_its_field() {
     // The sidebar need not be open: the search is drawn over the window.
     harness.press(Key::Command('b'), MOD);
     assert!(!harness.state().shell.sidebar.is_open());
-    harness.press(Key::Command('f'), MOD_SHIFT);
+    harness.press(Key::Command('k'), MOD);
     assert!(harness.state().shell.palette.open);
     assert!(focus_is_in(&harness, crate::shell::palette::INPUT));
     harness.press(Key::Text("audit".into()), Mods::NONE);

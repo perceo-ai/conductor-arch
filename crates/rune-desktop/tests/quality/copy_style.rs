@@ -17,6 +17,7 @@ const PROPER_NOUNS: &[&str] = &[
     "MCP",
     "QR",
     "Linux",
+    "Mac",
     "SSH",
     "Tailscale",
     // The page, and the key: both are written as they are labelled.

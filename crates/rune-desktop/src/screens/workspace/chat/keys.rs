@@ -92,6 +92,12 @@ pub fn prompt_other(thread_id: i64) -> String {
     format!("chat-prompt-{thread_id}-other")
 }
 
+/// The arrow back to the question before.
+#[must_use]
+pub fn prompt_previous(thread_id: i64) -> String {
+    format!("chat-prompt-{thread_id}-previous")
+}
+
 /// The card holding a plan that waits for approval.
 #[must_use]
 pub fn plan(thread_id: i64) -> String {

@@ -6,7 +6,7 @@
 //! ignored the press. Here each repository is a named group under a
 //! heading, and a covered chat is a disabled checkbox that says why.
 
-use rune::{El, ScrollSpec, TextEdit, col};
+use rune::{El, TextEdit, col};
 use rune_kit::{Checkbox, TextInput};
 
 use super::catalog::{ChatRef, Group, WorkspaceRow, groups, watchable};
@@ -17,6 +17,7 @@ use crate::state::AppState;
 use crate::strings::archductor as copy;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{Ui, label};
+use crate::ui::ScrollFaded as _;
 
 /// Draw the picker. `key` prefixes every element in it; `lens` reaches the
 /// filter's text.
@@ -57,7 +58,7 @@ pub fn view(
         col()
             .w_full()
             .max_h(size::PICKER_HEIGHT)
-            .scroll(ScrollSpec { stick_bottom: false })
+            .scroll_faded()
             .child(
                 col()
                     .w_full()

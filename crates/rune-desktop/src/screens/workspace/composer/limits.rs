@@ -7,9 +7,6 @@ pub const PASTE_AS_FILE_OVER: usize = 2000;
 /// The largest pasted file or image that is attached, in bytes (25 MiB).
 pub const ATTACHMENT_MAX_BYTES: u64 = 25 * 1024 * 1024;
 
-/// How many workspace paths a file mention searches.
-pub const PATHS_SEARCHED: usize = 1000;
-
 /// How many rows a mention menu offers.
 pub const MENU_ROWS: usize = 8;
 

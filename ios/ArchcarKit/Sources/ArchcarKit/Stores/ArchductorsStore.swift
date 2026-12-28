@@ -28,6 +28,8 @@ public final class ArchductorsStore {
     /// Bumped per refresh, so a slow list that lands after a newer one (or
     /// after a mutation's answer) does not roll the screen back.
     @ObservationIgnored private var generation = 0
+    /// The load `loadCurrent()` has under way.
+    @ObservationIgnored private var currentLoad: Task<Bool, Never>?
 
     private let session: DaemonSession
 
@@ -55,31 +57,55 @@ public final class ArchductorsStore {
     }
 
     public func refresh() async {
+        _ = await load()
+    }
+
+    /// Loads the list, asking again if something newer overtakes the answer.
+    /// False only when the daemon could not say, so a caller can tell "not one
+    /// of these" from "not known". Callers at the same time share one request:
+    /// each asking for itself would overtake the others without end.
+    func loadCurrent() async -> Bool {
+        if let currentLoad { return await currentLoad.value }
+        let task = Task {
+            defer { currentLoad = nil }
+            while true {
+                if let loaded = await load() { return loaded }
+            }
+        }
+        currentLoad = task
+        return await task.value
+    }
+
+    /// Whether the list loaded, or nil when something newer overtook it.
+    private func load() async -> Bool? {
         refreshCount += 1
         generation += 1
         let mine = generation
         do {
             let response = try await session.request(ListArchductorsRequest(), keep: .archductors)
-            guard mine == generation else { return }
+            guard mine == generation else { return nil }
             guard case .archductors(let list) = response else {
                 ArchcarLog.store.error(
                     "archductor list got an unexpected response=\(String(describing: response), privacy: .private)")
                 lastError = UserFacingMessage.unexpectedResponse
-                return
+                return false
             }
             archductors = list
             isSupported = true
             hasLoaded = true
             lastError = nil
+            return true
         } catch where Self.isUnsupported(error) {
-            guard mine == generation else { return }
+            guard mine == generation else { return nil }
             archductors = []
             isSupported = false
             hasLoaded = true
             lastError = nil
+            return true
         } catch {
-            guard mine == generation else { return }
+            guard mine == generation else { return nil }
             lastError = UserFacingMessage.describing(error)
+            return false
         }
     }
 

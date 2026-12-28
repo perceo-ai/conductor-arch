@@ -6,7 +6,7 @@ use archductor_core::archcar::protocol::QueuedArchcarInput;
 use archductor_core::provider_interactions::ProviderInteractionRecord;
 
 use super::cards::Cards;
-use super::pull::{Limit, Pulled};
+use super::pull::{LastSaid, Limit, Pulled};
 use super::rows::transcript;
 use super::scroll::Scroll;
 use super::sync::Sync;
@@ -101,6 +101,15 @@ pub struct Chat {
     pub find: super::find::State,
     newest_message: i64,
     next_local_id: u64,
+    /// The newest thing a person said, as last read.
+    last_said: Option<String>,
+    /// What that was when the session failed.
+    failed_on: Option<String>,
+    /// What a usage limit said while an earlier failure was still on show.
+    limited_since: Option<String>,
+    /// A read that began before the failure has yet to land. It cannot say
+    /// what came after.
+    failure_unread: bool,
 }
 
 impl Chat {
@@ -195,6 +204,62 @@ impl Chat {
         self.note_rows();
     }
 
+    /// The agent session failed, with the daemon's message. It stays said
+    /// until the next message, a restart, or the person dismisses it.
+    pub(super) fn fail(&mut self, message: String) {
+        self.failed_as(Phase::Failed(message));
+    }
+
+    /// A usage limit refused the turn, with the daemon's message. A failure on
+    /// show stays: the card about the limit speaks for this one, and only a
+    /// newer message takes the other down.
+    pub(super) fn fail_at_limit(&mut self, message: String) {
+        if matches!(self.phase, Phase::Failed(_)) {
+            self.limited_since = Some(message);
+        } else {
+            self.failed_as(Phase::Limited(message));
+        }
+    }
+
+    fn failed_as(&mut self, phase: Phase) {
+        self.phase = phase;
+        self.limited_since = None;
+        self.failed_on.clone_from(&self.last_said);
+        self.failure_unread = self.sync.in_flight();
+    }
+
+    /// Take the failure down once a message has been sent after it, from
+    /// here, the queue or another device. Being ready for the next message
+    /// is not that: an agent whose turn failed reports ready at once. Nor is
+    /// a message this window had not read yet when its turn failed, which
+    /// has the failure after it.
+    fn retire_failure(&mut self, last_said: Option<LastSaid>) {
+        let Some(last_said) = last_said else {
+            // Nobody had said anything when it failed, so the first message
+            // is a newer one. One on its way from here is the one that failed.
+            self.failure_unread &= !self.pending.is_empty();
+            return;
+        };
+        let stale = std::mem::take(&mut self.failure_unread);
+        // It failed while the chat was being read for the first time. What
+        // that read ends with is what failed, unless it came after.
+        if stale && self.last_said.is_none() && !last_said.follows_failure {
+            self.failed_on = Some(last_said.id.clone());
+        }
+        let another = self.failed_on.as_ref() != Some(&last_said.id);
+        let failed = matches!(self.phase, Phase::Failed(_) | Phase::Limited(_));
+        if failed && !stale && another {
+            if !last_said.failed {
+                self.phase = Phase::Ready;
+            } else if let Some(message) = self.limited_since.take() {
+                // It was the newer message that ran into the limit.
+                self.phase = Phase::Limited(message);
+                self.failed_on = Some(last_said.id.clone());
+            }
+        }
+        self.last_said = Some(last_said.id);
+    }
+
     /// The rows changed: tell what is kept beside them.
     fn note_rows(&mut self) {
         let rows = self.rows.iter().chain(self.pending.iter().map(|pending| &pending.row));
@@ -227,6 +292,7 @@ impl Chat {
         if self.session.is_some() && self.phase == Phase::Launching {
             self.phase = Phase::Ready;
         }
+        self.retire_failure(pulled.last_said);
         self.load = Load::Ready;
 
         let appended_only = {

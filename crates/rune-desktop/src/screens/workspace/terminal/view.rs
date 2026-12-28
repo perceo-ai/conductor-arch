@@ -194,14 +194,13 @@ fn tab(ui: &Ui, workspace: &str, look: &TabLook, selected: bool) -> El {
     } else {
         theme.text.label
     };
-    let mut tab = row()
+    let mut tab = ui::pressable(theme, row())
         .key(look.key.clone())
         .center()
         .gap(space::SM)
         .h(size::DOCK_TAB)
         .px(space::MD)
         .radius(radius::SM)
-        .hover(theme.overlay.hover.into())
         .child(icon(look.glyph, size::ICON_SM).color(ink.into()))
         .child(ui::label(&look.label, typography::SMALL_STRONG, ink));
     if selected {

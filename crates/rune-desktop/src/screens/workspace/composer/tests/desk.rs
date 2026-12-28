@@ -185,7 +185,12 @@ impl Desk {
 
     /// The fixture inventory, with this desk's chat in its first workspace.
     pub fn daemon(&self) -> FakeDaemon {
-        let daemon = FakeChat::new(fixtures::FIRST_WORKSPACE, THREAD).daemon();
+        self.daemon_with(&FakeChat::new(fixtures::FIRST_WORKSPACE, THREAD))
+    }
+
+    /// The same, with the rows of `chat`.
+    pub fn daemon_with(&self, chat: &FakeChat) -> FakeDaemon {
+        let daemon = chat.daemon();
         let desk = self.clone();
         daemon.respond(move |request| desk.answer(request));
         daemon
@@ -342,6 +347,7 @@ impl Desk {
             }),
             ArchcarRequest::ListWorkspaceFiles { workspace } => Some(ArchcarResponse::WorkspaceFiles {
                 workspace: workspace.clone(),
+                truncated: false,
                 files: [
                     "README.md",
                     "crates/payments/src/retry.rs",

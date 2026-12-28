@@ -41,6 +41,7 @@ fn list(app: &mut Harness, paths: Vec<String>) {
     app.daemon.respond(move |request| match request {
         ArchcarRequest::ListWorkspaceFiles { workspace } => Some(ArchcarResponse::WorkspaceFiles {
             workspace: workspace.clone(),
+            truncated: false,
             files: paths.clone(),
         }),
         _ => None,
@@ -122,7 +123,10 @@ fn the_panel_says_it_is_loading_until_the_list_arrives() {
             state,
             files::Msg::Listed {
                 workspace: WORKSPACE.to_owned(),
-                result: Ok(vec!["only.rs".to_owned()]),
+                result: Ok(files::Files {
+                    paths: vec!["only.rs".to_owned()],
+                    truncated: false,
+                }),
             },
         );
     });

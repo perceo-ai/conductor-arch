@@ -29,6 +29,8 @@ archductor remote status             # which daemon this machine talks to
 archductor service status            # is the background service installed and running
 archductor archcar providers         # every agent this build knows, and how far it drives each
 archductor archcar usage             # plan quota left per signed-in provider; --refresh to re-probe
+archductor archcar chat-usage 12     # how full chat 12's context is, and what it has used; --json
+archductor archcar usage-summary --by model  # tokens and estimated cost; --days 30, --by day/agent/workspace/chat, --json
 archductor archcar stops             # chats stopped by a usage limit, spending or sign-in; --all for past ones
 archductor archcar continue 12       # continue chat 12 after its usage limit resets; --cancel to take it back
 archductor archcar inventory-snapshot  # repositories, workspaces, and active chats in one request
@@ -353,7 +355,7 @@ archductor pr checks fix-auth
 archductor pr summary fix-auth --agent-prompt
 archductor pr resolve-thread fix-auth <thread-id>
 archductor pr reopen-thread fix-auth <thread-id>
-archductor pr merge fix-auth --method squash
+archductor pr merge fix-auth --method squash          # refuses unless GitHub has the workspace's exact commit
 
 archductor archcar pr-draft fix-auth
 archductor archcar pr-readiness fix-auth
@@ -445,6 +447,16 @@ archductor remote disconnect
 [Running the daemon on a server](remote-daemon.md#updating-daemons) for what it
 does per install channel, and `archductor archcar auto-update on` to let a
 daemon keep itself current.
+
+```bash
+archductor archcar keep-awake           # is this Mac kept awake, and why
+archductor archcar keep-awake off       # let it sleep; `on` turns it back on
+```
+
+While an agent is in the middle of a turn the daemon stops its Mac from going
+to sleep when idle, with the app open or closed. The screen still turns off, and
+closing the lid still sleeps. It lets go when the last turn ends or an agent
+waits for you, and below 10% battery. It is on by default, and macOS only.
 
 ## MCP and skills
 

@@ -1,7 +1,7 @@
 //! The settings frame: the section list with its search field, and the
 //! open section or the search results beside it.
 
-use rune::{Current, Cx, El, ScrollSpec, Tx, col, row};
+use rune::{Current, Cx, El, Tx, col, row};
 use rune_kit::TextInput;
 use rune_kit::shell::SidebarRow;
 
@@ -11,6 +11,7 @@ use crate::state::AppState;
 use crate::strings::settings as copy;
 use crate::theme::{size, space};
 use crate::ui::{self, PageHeader, Ui, icons};
+use crate::ui::ScrollFaded as _;
 
 pub fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
     let state = &app.screens.settings;
@@ -34,7 +35,7 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .h_full()
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll_faded()
                 .child(
                     col()
                         .w_full()

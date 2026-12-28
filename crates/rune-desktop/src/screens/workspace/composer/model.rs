@@ -146,6 +146,8 @@ pub struct Menu {
     pub cursor: usize,
     /// The mention the pick replaces, as bytes of the draft's text.
     pub range: std::ops::Range<usize>,
+    /// How many files were searched, when the workspace has more.
+    pub files_cut: Option<usize>,
 }
 
 /// The mention menu of `target`'s composer, when it has anything to offer.
@@ -157,10 +159,15 @@ pub fn menu(app: &AppState, target: &Target) -> Option<Menu> {
         return None;
     }
     let trigger = composer.draft(&draft_key(app, target.thread_id)).trigger()?;
+    let mut files_cut = None;
     let choices = match trigger.kind {
         Kind::File => {
-            let paths = composer.files.get(&target.workspace)?.value()?;
-            mention::files(paths, &trigger.query)
+            let known = composer.files.get(&target.workspace)?.value()?;
+            let paths = &known.files.paths;
+            files_cut = known.files.truncated.then_some(paths.len());
+            known
+                .offered
+                .get(&trigger.query, || mention::files(paths, &trigger.query))
         }
         Kind::Command => mention::commands(
             composer.skills.value()?,
@@ -177,6 +184,7 @@ pub fn menu(app: &AppState, target: &Target) -> Option<Menu> {
         choices,
         cursor,
         range: trigger.range,
+        files_cut,
     })
 }
 

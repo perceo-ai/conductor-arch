@@ -86,8 +86,7 @@ fn bar(app: &AppState, ui: &mut Ui, pane: &Pane<'_>, title: &str, direction: Spl
     } else {
         theme.text.label
     };
-    let name = ui::label(title, typography::BODY_STRONG, name_color)
-        .truncate()
+    let name = ui::line(title, typography::BODY_STRONG, name_color)
         .key(format!("pane-title-{}", pane.facts.id.0));
     let branch = row()
         .gap(space::XS)
@@ -96,7 +95,7 @@ fn bar(app: &AppState, ui: &mut Ui, pane: &Pane<'_>, title: &str, direction: Spl
         .min_w(0.0)
         .child(icon(&icons::GIT_BRANCH, size::ICON_SM).color(theme.text.faint.into()))
         .child(
-            ui::label(&pane.facts.branch, typography::CODE_SMALL, theme.text.label).truncate(),
+            ui::line(&pane.facts.branch, typography::CODE_SMALL, theme.text.label),
         )
         .label(copy::branch_label(&pane.facts.branch))
         .key(format!("pane-branch-{}", pane.facts.id.0));

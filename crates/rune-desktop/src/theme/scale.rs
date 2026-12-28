@@ -69,6 +69,8 @@ pub mod size {
     pub const MENTION_MENU_MAX: f32 = 220.0;
     /// How wide a mention menu is.
     pub const MENTION_MENU: f32 = 420.0;
+    /// How far a scrolling list fades at an edge with more behind it.
+    pub const SCROLL_FADE: f32 = 16.0;
     /// A glyph inside a row or button.
     pub const ICON: f32 = 14.0;
     /// A small status glyph.

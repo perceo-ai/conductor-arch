@@ -1,7 +1,8 @@
 //! The General section: what a new chat starts with, sounds, and keyboard
-//! shortcuts. All of it is remembered on this computer (`app.prefs`), not
-//! by the daemon.
+//! shortcuts, remembered on this computer (`app.prefs`), and whether the
+//! machine is kept awake, which its daemon remembers.
 
+mod keep_awake;
 mod shortcuts;
 mod view;
 
@@ -40,6 +41,7 @@ pub struct State {
     pub recorders: HashMap<CommandId, ShortcutRecorderState>,
     /// The last shortcut that was refused, and why.
     pub refusal: shortcuts::Refusal,
+    pub keep_awake: keep_awake::State,
 }
 
 impl Default for State {
@@ -48,6 +50,7 @@ impl Default for State {
             agents: Loaded::Loading,
             recorders: shortcuts::recorders(&Keymap::default()),
             refusal: None,
+            keep_awake: keep_awake::State::default(),
         }
     }
 }
@@ -62,6 +65,8 @@ pub enum Msg {
     },
     FlipTurnSound,
     FlipQuiet,
+    ReadKeepAwake,
+    FlipKeepAwake,
 }
 
 /// The rows search can find.
@@ -71,6 +76,7 @@ pub fn entries() -> Vec<Entry> {
         row(AGENT_ROW, copy::AGENT, copy::AGENT_DETAIL),
         row(TURN_SOUND_ROW, copy::TURN_SOUND, copy::TURN_SOUND_DETAIL),
         row(QUIET_ROW, copy::QUIET, copy::QUIET_DETAIL),
+        row(keep_awake::ROW, copy::KEEP_AWAKE, copy::KEEP_AWAKE_DETAIL),
     ];
     entries.extend(
         COMMANDS
@@ -80,9 +86,11 @@ pub fn entries() -> Vec<Entry> {
     entries
 }
 
-/// Ask the daemon which agents this machine has, and show the shortcuts as
+/// Ask the daemon which agents this machine has and whether it is kept
+/// awake, and show the shortcuts as
 /// they are saved.
 pub fn load(app: &mut AppState) {
+    keep_awake::load(app);
     let state = &mut app.screens.settings.general;
     state.recorders = shortcuts::recorders(&app.prefs.keymap);
     state.refusal = None;
@@ -128,5 +136,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
             app.prefs.sounds.quiet_when_viewing = !app.prefs.sounds.quiet_when_viewing;
             save_prefs(app);
         }
+        Msg::ReadKeepAwake => keep_awake::load(app),
+        Msg::FlipKeepAwake => keep_awake::flip(app),
     }
 }

@@ -29,6 +29,7 @@ pub mod panels;
 pub mod panes;
 pub mod pull_request;
 mod review;
+pub mod search;
 mod state;
 pub mod terminal;
 mod update;
@@ -119,6 +120,13 @@ impl Screen for Registration {
         if Self::handles(app.nav.current()) {
             workbench::update(app, workbench::Msg::Enter);
         }
+        // Last: where a clicked notification leads wins over what the panes
+        // were restored to.
+        alerts::advance(app);
+    }
+
+    fn on_archductors(app: &mut AppState) {
+        alerts::advance(app);
     }
 
     fn on_resync(app: &mut AppState) {
@@ -187,8 +195,11 @@ impl Screen for Registration {
         let pull_request = pull_request::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);
         let panels = panels::sync(app);
+        let files = files::sync(app);
+        let file = file_tab::on_tick(app, tx);
+        let search = search::on_tick(app, now, tx);
         // Draws nothing itself: a retried read lands as a change of its own.
         workbench::on_tick(app, now, tx);
-        chat || alerts || pull_request || terminal || panels
+        chat || alerts || pull_request || terminal || panels || files || file || search
     }
 }

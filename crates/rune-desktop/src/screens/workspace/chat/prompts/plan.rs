@@ -1,7 +1,7 @@
 //! The plan the agent proposed, drawn in the timeline as the message it
 //! is, with its own actions.
 
-use rune::{El, ScrollSpec, Tx, col, icon, row};
+use rune::{El, Tx, col, icon, row};
 use rune_kit::{Button, ButtonVariant, Markdown};
 
 use super::super::keys;
@@ -10,11 +10,13 @@ use super::update::{Msg, update};
 use crate::commands::{CommandId, keymap};
 use crate::domain::chat::ask;
 use crate::os;
+use crate::screens::workspace::composer::{self, handoff};
 use crate::screens::workspace::file_tab;
 use crate::state::AppState;
 use crate::strings::prompts as copy;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Ui, icons};
+use crate::ui::ScrollFaded as _;
 
 /// The card for the plan waiting on chat `chat`, or `None`. `approve_keys`
 /// is the shortcut that approves it, as the keymap has it now.
@@ -33,8 +35,7 @@ pub fn view(ui: &Ui, chat: &Chat, approve_keys: Option<&str>) -> Option<El> {
         .child(ui::label(copy::PLAN, typography::SMALL_STRONG, theme.text.heading));
     if let Some(path) = &record.plan_path {
         head = head.child(
-            ui::label(path, typography::CODE_SMALL, theme.text.faint)
-                .truncate()
+            ui::path(path, typography::CODE_SMALL, theme.text.faint)
                 .grow(1.0)
                 .min_w(0.0),
         );
@@ -51,7 +52,7 @@ pub fn view(ui: &Ui, chat: &Chat, approve_keys: Option<&str>) -> Option<El> {
     let body = col()
         .w_full()
         .max_h(size::CHAT_PLAN_BODY)
-        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_faded()
         .role("document")
         .label(copy::PLAN_BODY)
         .key(format!("chat-plan-{thread_id}-body"))
@@ -84,7 +85,12 @@ pub fn view(ui: &Ui, chat: &Chat, approve_keys: Option<&str>) -> Option<El> {
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(approve.build(&ui.kit).key(format!("chat-plan-{thread_id}-approve")));
+        .child(handoff::while_on(
+            approve.build(&ui.kit),
+            format!("chat-plan-{thread_id}-approve"),
+            !busy,
+            composer::keys::input(thread_id),
+        ));
 
     let mut card = col()
         .key(keys::plan(thread_id))
@@ -114,7 +120,7 @@ pub fn view(ui: &Ui, chat: &Chat, approve_keys: Option<&str>) -> Option<El> {
         );
     }
     // Room above, as a message has.
-    Some(col().w_full().pt(space::XL).no_scroll_anchor().child(card))
+    Some(col().w_full().pt(space::XL).no_scroll_anchor().child(handoff::to_message_field(thread_id, card)))
 }
 
 /// The keys that approve a plan, for the button's hint.

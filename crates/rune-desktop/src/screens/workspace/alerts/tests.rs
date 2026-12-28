@@ -2,6 +2,7 @@
 //! the harness against a fake daemon. The rules themselves are table-tested
 //! in `domain::chat::busy` and `domain::alerts`.
 
+mod clicks;
 mod parity;
 
 use archductor_core::archcar::harness_contract::ProviderInteractionKind;
@@ -344,7 +345,9 @@ fn the_chat_on_screen_in_a_focused_window_does_not_notify() {
     app.emit(ArchcarEvent::SessionError {
         session_id: None,
         thread_id: None,
-        message: "the agent stopped".to_owned(), usage_limit: false });
+        message: "the agent stopped".to_owned(),
+        usage_limit: false,
+    });
     app.settle();
     assert_eq!(notices(&app), []);
 }
@@ -361,7 +364,9 @@ fn away_from_the_window_every_one_of_the_four_events_notifies() {
     app.emit(ArchcarEvent::SessionError {
         session_id: Some(THREAD + 1_000),
         thread_id: Some(THREAD),
-        message: "the agent\n  stopped".to_owned(), usage_limit: false });
+        message: "the agent\n  stopped".to_owned(),
+        usage_limit: false,
+    });
     app.emit(task("ready"));
     app.emit(task("running"));
     app.settle();

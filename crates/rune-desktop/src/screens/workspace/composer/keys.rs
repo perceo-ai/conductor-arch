@@ -26,6 +26,12 @@ pub fn menu(thread_id: i64) -> String {
     format!("composer-menu-{thread_id}")
 }
 
+/// What the mention menu says about files that were not searched.
+#[must_use]
+pub fn menu_cut(thread_id: i64) -> String {
+    format!("composer-menu-{thread_id}-cut")
+}
+
 /// One row of the mention menu.
 #[must_use]
 pub fn menu_row(thread_id: i64, row: usize) -> String {

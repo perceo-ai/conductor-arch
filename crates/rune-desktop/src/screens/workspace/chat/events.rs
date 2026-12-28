@@ -31,6 +31,7 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
             kind,
             ready,
             runtime_state,
+            replayed,
             ..
         } if !kind.is_shell() => {
             if let Some(chat) = state.chats.get_mut(thread_id) {
@@ -44,7 +45,11 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
                     runtime: runtime_state.unwrap_or(parked),
                     ready: *ready,
                 });
-                chat.phase = Phase::Ready;
+                // A replay is the daemon repeating itself after this app
+                // reconnected, not the agent starting again.
+                if !(*replayed && matches!(chat.phase, Phase::Failed(_) | Phase::Limited(_))) {
+                    chat.phase = Phase::Ready;
+                }
             }
         }
         ArchcarEvent::SessionReady {
@@ -57,7 +62,11 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
                     runtime: AgentSessionState::WaitingForInput,
                     ready: true,
                 });
-                chat.phase = Phase::Ready;
+                // An agent whose turn failed is ready again at once. What
+                // went wrong stays said.
+                if chat.phase == Phase::Launching {
+                    chat.phase = Phase::Ready;
+                }
                 chat.sync.request();
             }
         }
@@ -75,10 +84,10 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
             ..
         } => {
             if let Some(chat) = state.chats.get_mut(thread_id) {
-                if !usage_limit {
-                    chat.phase = Phase::Failed(message.clone());
-                } else if !matches!(chat.phase, Phase::Failed(_)) {
-                    chat.phase = Phase::Limited(message.clone());
+                if *usage_limit {
+                    chat.fail_at_limit(message.clone());
+                } else {
+                    chat.fail(message.clone());
                 }
             }
         }

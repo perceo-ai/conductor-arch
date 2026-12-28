@@ -8,6 +8,7 @@ use super::super::cards::{Msg, update};
 use super::super::keys;
 use super::{Ctx, article, content};
 use crate::domain::chat::Row;
+use crate::screens::workspace::composer::handoff;
 use crate::state::AppState;
 use crate::strings::chat_cards as copy;
 use crate::theme::{size, space};
@@ -33,7 +34,7 @@ pub fn view(ctx: Ctx<'_>, parent: &Row) -> El {
             })
             .build(ctx.kit)
             .key(keys::earlier_actions(&parent.id));
-        list = list.child(col().items_start().child(more));
+        list = list.child(col().items_start().child(handoff::to_message_field(thread_id, more)));
     }
     for child in parent.children.iter().skip(hidden) {
         list = list.child(article(child).key(keys::row(&child.id)).child(content(ctx, child)));

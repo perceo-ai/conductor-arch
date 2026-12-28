@@ -41,6 +41,7 @@ pub struct Prompt {
     confirm_label: String,
     dismiss_label: Option<String>,
     tone: PromptTone,
+    cautious: bool,
     input: Option<PromptInput>,
     opener: Option<String>,
     on_confirm: OnConfirm,
@@ -61,6 +62,7 @@ impl Prompt {
             confirm_label: confirm_label.to_owned(),
             dismiss_label: None,
             tone: PromptTone::Normal,
+            cautious: false,
             input: None,
             opener: None,
             on_confirm: Rc::new(move |app, _| run(app)),
@@ -86,6 +88,7 @@ impl Prompt {
             confirm_label: confirm_label.to_owned(),
             dismiss_label: None,
             tone: PromptTone::Normal,
+            cautious: false,
             input: Some(PromptInput {
                 label: field_label.to_owned(),
                 edit,
@@ -117,6 +120,14 @@ impl Prompt {
     #[must_use]
     pub const fn destructive(mut self) -> Self {
         self.tone = PromptTone::Destructive;
+        self
+    }
+
+    /// Start on the button that backs out, for something that can be undone
+    /// but should not happen on a stray Return.
+    #[must_use]
+    pub const fn start_on_cancel(mut self) -> Self {
+        self.cautious = true;
         self
     }
 
@@ -176,8 +187,9 @@ pub(super) fn draw_prompt(prompt: &Prompt, ui: &mut Ui) {
         .build(&ui.kit)
         .key("prompt-confirm");
     // A plain confirmation starts on the button that does what was asked;
-    // a destructive one starts on Cancel, so Return alone discards nothing.
-    let (cancel, accept) = match (&prompt.input, destructive) {
+    // a destructive or cautious one starts on Cancel, so Return alone does
+    // nothing.
+    let (cancel, accept) = match (&prompt.input, destructive || prompt.cautious) {
         (Some(_), _) => (cancel, accept),
         (None, true) => (cancel.autofocus(), accept),
         (None, false) => (cancel, accept.autofocus()),

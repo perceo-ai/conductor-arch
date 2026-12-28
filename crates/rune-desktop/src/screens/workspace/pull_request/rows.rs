@@ -38,7 +38,7 @@ pub fn view(ui: &Ui, row_data: Row<'_>) -> El {
         .grow(1.0)
         .shrink()
         .child(glyph(ui, outcome))
-        .child(ui::label(name, typography::BODY, theme.text.body).truncate())
+        .child(ui::line(name, typography::BODY, theme.text.body))
         .children(detail.map(|detail| ui::label(&detail, typography::SMALL, theme.text.faint)));
     let open = link.map(|(url, label)| {
         let url = url.to_owned();

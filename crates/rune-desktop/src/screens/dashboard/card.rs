@@ -48,7 +48,6 @@ pub fn card(app: &AppState, ui: &mut Ui, card: &Card) -> El {
         // No label of its own: the name is the text on the card, so what is
         // read out is what is seen. Return opens it, as it does a list row.
         .role("button")
-        .press_on_return()
         .description(summary.clone())
         .help(summary)
         .focusable(true)
@@ -68,19 +67,20 @@ pub fn card(app: &AppState, ui: &mut Ui, card: &Card) -> El {
                 .children(card.badges.iter().map(|badge| pill(ui, *badge))),
         )
     };
-    let opens = workspace_menu::context(opens, &key, &card.name).key(key);
+    let opens = ui::split_row::opens(opens, &key);
+    let opens = workspace_menu::context(opens, &key, &card.name).key(key.clone());
     let menu = workspace_menu::button(
         app,
         ui,
         &format!("dashboard-menu-{}", card.name),
         &card.name,
     );
-    row()
+    let surface = row()
         .w_full()
         .radius(radius::MD)
         .fill(theme.surface.raised.into())
-        .border(size::BORDER, theme.border.hairline.into())
-        .hover_fill(theme.overlay.hover.into())
+        .border(size::BORDER, theme.border.hairline.into());
+    ui::split_row::surface(app, &theme, surface, &key)
         .child(opens)
         .child(col().pt(space::MD).pr(space::MD).child(menu))
 }
