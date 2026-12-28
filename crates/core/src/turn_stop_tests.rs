@@ -1029,3 +1029,135 @@ fn a_watch_update_waits_behind_the_request_to_continue() {
         [CONTINUE_INPUT.to_owned(), update]
     );
 }
+
+fn waits_to_continue(store: &WorkspaceStore, thread_id: i64) -> bool {
+    queued(store, thread_id)
+        .iter()
+        .any(|input| input == CONTINUE_INPUT)
+}
+
+#[test]
+fn always_continue_is_off_until_turned_on() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    let limit = limit_until(Some(epoch_now() + 5000));
+    assert!(!store.always_continue());
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert!(!waits_to_continue(&store, thread_id));
+    assert!(stop_of(&store, thread_id).can_continue);
+
+    // A chat that is stopped already keeps asking.
+    store.set_always_continue(true).unwrap();
+    assert!(store.always_continue());
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert!(!waits_to_continue(&store, thread_id));
+
+    store.set_always_continue(false).unwrap();
+    assert!(!store.always_continue());
+    // A file nobody can read does not start agents.
+    std::fs::write(temp.path().join("always-continue.json"), "on").unwrap();
+    assert!(!store.always_continue());
+}
+
+#[test]
+fn with_always_continue_every_limit_is_answered_and_can_be_taken_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    queue_follow_up(&store, thread_id);
+    store.set_always_continue(true).unwrap();
+    let reset = epoch_now() + 5000;
+    // The provider tells the reset time only the second time it refuses.
+    store
+        .record_turn_stop(thread_id, &limit_until(None))
+        .unwrap();
+    assert!(!waits_to_continue(&store, thread_id));
+    let limit = limit_until(Some(reset));
+    assert!(store.record_turn_stop(thread_id, &limit).unwrap());
+    assert_eq!(queued(&store, thread_id), [CONTINUE_INPUT, "next"]);
+    let stop = stop_of(&store, thread_id);
+    assert!(stop.continuing && !stop.can_continue);
+    assert_eq!(due(&store, reset + 60), [thread_id]);
+
+    // Told again, it is neither answered twice nor against the person.
+    assert!(!store.record_turn_stop(thread_id, &limit).unwrap());
+    assert_eq!(queued(&store, thread_id), [CONTINUE_INPUT, "next"]);
+    cancel(&store, thread_id).unwrap();
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert_eq!(queued(&store, thread_id), ["next"]);
+
+    // The next limit is a new one, whether or not the chat went on between.
+    store.release_held_queue(thread_id).unwrap();
+    let later = limit_until(Some(reset + 9000));
+    store.record_turn_stop(thread_id, &later).unwrap();
+    assert_eq!(queued(&store, thread_id), [CONTINUE_INPUT, "next"]);
+    store.clear_turn_stop(thread_id).unwrap();
+    store.record_turn_stop(thread_id, &later).unwrap();
+    assert_eq!(queued(&store, thread_id), [CONTINUE_INPUT, "next"]);
+}
+
+/// Failure this guards: with nothing to wait for, "Continue" would go out at
+/// once, be refused and go out again.
+#[test]
+fn always_continue_asks_when_the_reset_time_is_not_usable() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    store.set_always_continue(true).unwrap();
+    let unclear = TurnStop {
+        cause: TurnStopCause::Unclear,
+        ..limit_until(Some(epoch_now() + 5000))
+    };
+    for stop in [
+        limit_until(None),
+        limit_until(Some(epoch_now() - 10)),
+        unclear,
+    ] {
+        store.record_turn_stop(thread_id, &stop).unwrap();
+        assert!(!waits_to_continue(&store, thread_id), "{stop:?}");
+        store.clear_turn_stop(thread_id).unwrap();
+    }
+}
+
+#[test]
+fn always_continue_leaves_a_chat_alone_that_the_person_stopped_or_put_away() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    store.set_always_continue(true).unwrap();
+    let limit = limit_until(Some(epoch_now() + 5000));
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert!(waits_to_continue(&store, thread_id));
+    press_stop(&store, thread_id);
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert!(!waits_to_continue(&store, thread_id));
+    assert!(stop_of(&store, thread_id).parked);
+
+    store.clear_turn_stop(thread_id).unwrap();
+    store
+        .conn
+        .execute("UPDATE workspaces SET status = 'archived'", [])
+        .unwrap();
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert!(!waits_to_continue(&store, thread_id));
+}
+
+/// More than twelve hours after the reset it only offers.
+#[test]
+fn always_continue_does_not_start_an_agent_long_after_the_reset() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    store.set_always_continue(true).unwrap();
+    let now = epoch_now();
+    store
+        .record_turn_stop(thread_id, &limit_until(Some(now + 5000)))
+        .unwrap();
+    assert_eq!(due(&store, now + 5060), [thread_id]);
+    assert!(due(&store, now + 5000 + LATEST_RELEASE_SECONDS + 1).is_empty());
+    store
+        .conn
+        .execute(
+            "UPDATE turn_stops SET resets_at = ?1, stopped_at = ?1 - 5000",
+            [now - LATEST_RELEASE_SECONDS - 1],
+        )
+        .unwrap();
+    let stop = stop_of(&store, thread_id);
+    assert!(stop.can_continue && stop.sends_at.is_none());
+}

@@ -11,7 +11,7 @@
 //! provider sent is kept (field names, codes, numbers; no text), so shapes we
 //! have not met yet can be added here later.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -619,7 +619,35 @@ fn row_to_chat_stop(row: &Row<'_>) -> rusqlite::Result<ChatStop> {
     })
 }
 
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct AlwaysContinue {
+    #[serde(default)]
+    enabled: bool,
+}
+
 impl WorkspaceStore {
+    /// Beside the database: one per machine, not per client.
+    fn always_continue_path(&self) -> std::path::PathBuf {
+        self.db_path().with_file_name("always-continue.json")
+    }
+
+    /// Whether a chat that a usage limit stops continues after the reset
+    /// without being asked. Off unless someone turned it on.
+    pub fn always_continue(&self) -> bool {
+        std::fs::read_to_string(self.always_continue_path())
+            .ok()
+            .and_then(|raw| serde_json::from_str::<AlwaysContinue>(&raw).ok())
+            .is_some_and(|setting| setting.enabled)
+    }
+
+    /// Counts for limits from now on. Chats that are stopped already keep the
+    /// answer they have.
+    pub fn set_always_continue(&self, enabled: bool) -> Result<()> {
+        let path = self.always_continue_path();
+        std::fs::write(&path, serde_json::to_string(&AlwaysContinue { enabled })?)
+            .with_context(|| format!("write {}", path.display()))
+    }
+
     /// Remember why a chat stopped. A chat has at most one current stop, and
     /// it ends when a turn starts, so a second report before then is about the
     /// same stop and corrects it in place. Unless its messages were let out in
@@ -627,8 +655,11 @@ impl WorkspaceStore {
     /// old one does not count for it.
     ///
     /// A message that had been let out of the queue and was refused before the
-    /// agent did anything goes back to the front of it. Returns whether one did.
+    /// agent did anything goes back to the front of it. With
+    /// [`Self::always_continue`], a new limit is answered here as the person
+    /// would have. Returns whether the queue has something more.
     pub fn record_turn_stop(&self, thread_id: i64, stop: &TurnStop) -> Result<bool> {
+        let always_continue = self.always_continue();
         // It reads before it writes, so it takes the write lock first: another
         // write in between would otherwise make it fail.
         let tx = rusqlite::Transaction::new_unchecked(
@@ -646,6 +677,8 @@ impl WorkspaceStore {
             [thread_id],
             |row| row.get(0),
         )?;
+        // Once for each stop: whoever took "Continue" back since meant it.
+        let answered = self.waits_for_known_reset(thread_id)?;
         if tried_again {
             self.drop_acceptance(thread_id)?;
         }
@@ -686,8 +719,46 @@ impl WorkspaceStore {
                 SessionKind::new(provider),
             )?;
         }
+        let answer = always_continue && !answered && self.waits_for_known_reset(thread_id)?;
+        if answer {
+            let provider: String = tx.query_row(
+                "SELECT provider FROM chat_threads WHERE id = ?1",
+                [thread_id],
+                |row| row.get(0),
+            )?;
+            self.enqueue_continue(thread_id, &provider)?;
+        }
         tx.commit()?;
-        Ok(refused.is_some())
+        Ok(refused.is_some() || answer)
+    }
+
+    /// Whether the chat is held by a usage limit with a reset still to come
+    /// when it stopped, and the person neither stopped it nor put it away.
+    /// Without such a time "Continue" would go out at once and be refused.
+    fn waits_for_known_reset(&self, thread_id: i64) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM turn_stops s
+               JOIN chat_threads t ON t.id = s.thread_id
+               JOIN workspaces w ON w.id = t.workspace_id
+              WHERE s.thread_id = ?1 AND s.cause = 'usage_limit'
+                AND s.cleared_at IS NULL AND s.released_at IS NULL AND s.parked_at IS NULL
+                AND s.resets_at > s.stopped_at
+                AND t.archived_at IS NULL AND w.status = 'active')",
+            [thread_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Put the request to continue at the front of the chat's queue.
+    fn enqueue_continue(&self, thread_id: i64, provider: &str) -> Result<()> {
+        self.enqueue_chat_input_front(
+            thread_id,
+            CONTINUE_INPUT,
+            Some("Continue"),
+            ArchcarInputKind::User,
+            SessionKind::new(provider),
+        )?;
+        Ok(())
     }
 
     /// The chat's last message as `(input id, text, visible text, provider)`,
@@ -801,13 +872,7 @@ impl WorkspaceStore {
             "chat {thread_id} is not stopped at a usage limit, or its workspace is archived"
         );
         if !stop.continuing {
-            self.enqueue_chat_input_front(
-                thread_id,
-                CONTINUE_INPUT,
-                Some("Continue"),
-                ArchcarInputKind::User,
-                SessionKind::new(&stop.provider),
-            )?;
+            self.enqueue_continue(thread_id, &stop.provider)?;
         }
         let limits = self.limit_stops()?;
         let limit = limits.iter().find(|limit| limit.id == stop_id);

@@ -4879,6 +4879,17 @@ fn dispatch_request_with_auth(
                 stops: store.list_chat_stops(include_past)?,
             })
         }),
+        ArchcarRequest::GetAlwaysContinue => with_store(state, |store| {
+            Ok(ArchcarResponse::AlwaysContinue {
+                enabled: store.always_continue(),
+            })
+        }),
+        ArchcarRequest::SetAlwaysContinue { enabled } => with_store(state, |store| {
+            store.set_always_continue(enabled)?;
+            Ok(ArchcarResponse::AlwaysContinue {
+                enabled: store.always_continue(),
+            })
+        }),
         ArchcarRequest::ContinueChat {
             thread_id,
             stop_id,
@@ -7967,6 +7978,7 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::ListTasks { .. }
             | ArchcarRequest::ListAttention {}
             | ArchcarRequest::ListChatStops { .. }
+            | ArchcarRequest::GetAlwaysContinue
             | ArchcarRequest::ListArchductors {}
             | ArchcarRequest::GetArchductor { .. }
             | ArchcarRequest::ListSummaries { .. }

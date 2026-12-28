@@ -6208,11 +6208,14 @@ fn record_turn_stop(
         "provider refused to go on with the turn"
     );
     match runtime_store.record_turn_stop(started.thread_id, stop) {
-        Ok(put_back) => {
+        Ok(more_waits) => {
             let thread_id = started.thread_id;
             let _ = event_tx.send(ArchcarEvent::ChatStopChanged { thread_id });
-            if put_back {
-                info!(thread_id, "the refused message waits in the queue again");
+            if more_waits {
+                info!(
+                    thread_id,
+                    "a message was put in the queue until the limit resets"
+                );
                 let _ = event_tx.send(ArchcarEvent::ChatQueueUpdated { thread_id });
             }
         }

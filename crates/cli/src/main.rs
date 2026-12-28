@@ -499,6 +499,11 @@ enum ArchcarCommand {
         #[arg(long)]
         cancel: bool,
     },
+    /// Show whether chats continue by themselves after a usage limit, or turn that on or off.
+    AlwaysContinue {
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
+    },
     /// Everything that needs you across every workspace, most urgent first.
     Attention {
         /// Print the queue as JSON instead of one line per item.
@@ -2706,6 +2711,18 @@ fn run_cli() -> Result<()> {
                         stop_id,
                         cancel,
                     })? {
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        response => print_archcar_response(response),
+                    }
+                }
+                ArchcarCommand::AlwaysContinue { state } => {
+                    let request = match state {
+                        Some(state) => ArchcarRequest::SetAlwaysContinue {
+                            enabled: state == "on",
+                        },
+                        None => ArchcarRequest::GetAlwaysContinue,
+                    };
+                    match client.send(request)? {
                         ArchcarResponse::Error { message } => anyhow::bail!(message),
                         response => print_archcar_response(response),
                     }
@@ -5780,6 +5797,14 @@ fn print_archcar_response(response: ArchcarResponse) {
                 eprintln!("error: {error}");
             }
         }
+        ArchcarResponse::AlwaysContinue { enabled } => println!(
+            "{}",
+            if enabled {
+                "on: a chat stopped by a usage limit continues after the reset"
+            } else {
+                "off: a chat stopped by a usage limit asks first"
+            }
+        ),
         ArchcarResponse::ChatStops { stops } => {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -8657,6 +8682,26 @@ mod tests {
                 }
             }
         ));
+    }
+
+    #[test]
+    fn always_continue_shows_or_takes_on_or_off() {
+        for (arguments, expected) in [
+            (vec!["archductor", "archcar", "always-continue"], None),
+            (
+                vec!["archductor", "archcar", "always-continue", "on"],
+                Some("on"),
+            ),
+        ] {
+            let Command::Archcar {
+                command: ArchcarCommand::AlwaysContinue { state },
+            } = command_of(&arguments)
+            else {
+                panic!("{arguments:?} is the always-continue command");
+            };
+            assert_eq!(state.as_deref(), expected);
+        }
+        assert!(try_parse(["archductor", "archcar", "always-continue", "maybe"]).is_err());
     }
 
     #[test]

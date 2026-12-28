@@ -255,8 +255,10 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   continuing; `continue_chat { thread_id, stop_id, cancel }` accepts that or
   takes it back, with the `id` of the stop that made the offer, and fails when
   the chat has stopped anew since. `continues_at` says when it would, absent
-  for at once. `continuing` is set in between. CLI:
-  `archductor archcar stops` and `archductor archcar continue`.
+  for at once. `continuing` is set in between. `get_always_continue` and
+  `set_always_continue { enabled }` answer `always_continue { enabled }`: whether
+  later limits are accepted without asking. CLI: `archductor archcar stops`,
+  `archductor archcar continue` and `archductor archcar always-continue`.
 - Attention: `list_attention` returns `attention { queue }`, one ranked list of
   what needs a human across every workspace on this daemon (read-only; cost
   grows with active workspaces, so the daemon serves one derivation to every

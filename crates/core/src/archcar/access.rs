@@ -252,6 +252,8 @@ mod tests {
             "set_project_default_preset",
             "queue_chat_input",
             "continue_chat",
+            "get_always_continue",
+            "set_always_continue",
             "seed_chat_thread",
             "save_chat_paste",
             "save_chat_attachment",

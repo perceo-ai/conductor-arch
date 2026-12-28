@@ -1,7 +1,8 @@
 //! The General section: what a new chat starts with, sounds, and keyboard
-//! shortcuts. All of it is remembered on this computer (`app.prefs`), not
-//! by the daemon.
+//! shortcuts, remembered on this computer (`app.prefs`), and whether chats
+//! continue after a usage limit, which the daemon remembers.
 
+mod always_continue;
 mod shortcuts;
 mod view;
 
@@ -40,6 +41,7 @@ pub struct State {
     pub recorders: HashMap<CommandId, ShortcutRecorderState>,
     /// The last shortcut that was refused, and why.
     pub refusal: shortcuts::Refusal,
+    pub always_continue: always_continue::State,
 }
 
 impl Default for State {
@@ -48,6 +50,7 @@ impl Default for State {
             agents: Loaded::Loading,
             recorders: shortcuts::recorders(&Keymap::default()),
             refusal: None,
+            always_continue: always_continue::State::default(),
         }
     }
 }
@@ -62,6 +65,8 @@ pub enum Msg {
     },
     FlipTurnSound,
     FlipQuiet,
+    ReadAlwaysContinue,
+    FlipAlwaysContinue,
 }
 
 /// The rows search can find.
@@ -69,6 +74,11 @@ pub fn entries() -> Vec<Entry> {
     let row = |id, title, detail| Entry::row(Section::General, id, title, detail);
     let mut entries = vec![
         row(AGENT_ROW, copy::AGENT, copy::AGENT_DETAIL),
+        row(
+            always_continue::ROW,
+            copy::ALWAYS_CONTINUE,
+            copy::ALWAYS_CONTINUE_DETAIL,
+        ),
         row(TURN_SOUND_ROW, copy::TURN_SOUND, copy::TURN_SOUND_DETAIL),
         row(QUIET_ROW, copy::QUIET, copy::QUIET_DETAIL),
     ];
@@ -80,9 +90,10 @@ pub fn entries() -> Vec<Entry> {
     entries
 }
 
-/// Ask the daemon which agents this machine has, and show the shortcuts as
-/// they are saved.
+/// Ask the daemon which agents this machine has and whether chats continue
+/// by themselves, and show the shortcuts as they are saved.
 pub fn load(app: &mut AppState) {
+    always_continue::load(app);
     let state = &mut app.screens.settings.general;
     state.recorders = shortcuts::recorders(&app.prefs.keymap);
     state.refusal = None;
@@ -128,5 +139,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
             app.prefs.sounds.quiet_when_viewing = !app.prefs.sounds.quiet_when_viewing;
             save_prefs(app);
         }
+        Msg::ReadAlwaysContinue => always_continue::load(app),
+        Msg::FlipAlwaysContinue => always_continue::flip(app),
     }
 }

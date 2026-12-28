@@ -410,6 +410,19 @@ the queue. The offer is made for each limit anew, and never for the other
 reasons. Stopping or closing the chat ends an accepted offer. Taking it back
 leaves the chat as it was: one you had stopped stays stopped.
 
+To have every chat continue without being asked:
+
+```bash
+archductor archcar always-continue        # is it on
+archductor archcar always-continue on     # `off` turns it back off
+```
+
+It is off until you turn it on, and is also under Settings, General in the
+desktop app. It counts for limits reached from then on: a chat that is stopped
+already keeps the answer it has. You can still take each "Continue" back, and
+stopping a chat ends it as before. When the provider names no usable reset time,
+or the computer slept more than twelve hours past it, the chat asks after all.
+
 `--json` includes the shape of what the provider sent: field names, codes and
 numbers, never message text. The last 200 past stops are kept. The desktop and
 iPhone apps do not show the reason yet.

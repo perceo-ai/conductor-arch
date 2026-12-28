@@ -988,6 +988,13 @@ pub enum ArchcarRequest {
         #[serde(default)]
         cancel: bool,
     },
+    /// Whether chats that a usage limit stops from now on continue after the
+    /// reset without being asked.
+    GetAlwaysContinue,
+    /// Turn that on or off. It is off until someone turns it on.
+    SetAlwaysContinue {
+        enabled: bool,
+    },
     /// Every open Archductor (a manager chat that belongs to no workspace).
     ListArchductors {},
     GetArchductor {
@@ -1639,6 +1646,9 @@ pub enum ArchcarResponse {
     },
     ChatStops {
         stops: Vec<crate::turn_stop::ChatStop>,
+    },
+    AlwaysContinue {
+        enabled: bool,
     },
     PullRequestDraft {
         workspace: String,
@@ -2801,6 +2811,10 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ListChatStops { include_past } => {
             format!("list_chat_stops include_past={include_past}")
         }
+        ArchcarRequest::GetAlwaysContinue => "get_always_continue".to_owned(),
+        ArchcarRequest::SetAlwaysContinue { enabled } => {
+            format!("set_always_continue enabled={enabled}")
+        }
         ArchcarRequest::ContinueChat {
             thread_id,
             stop_id,
@@ -3439,6 +3453,9 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         ),
         ArchcarResponse::BackgroundTasks { tasks } => {
             format!("background_tasks count={}", tasks.len())
+        }
+        ArchcarResponse::AlwaysContinue { enabled } => {
+            format!("always_continue enabled={enabled}")
         }
         ArchcarResponse::ChatStops { stops } => format!("chat_stops count={}", stops.len()),
         ArchcarResponse::Tasks { workspace, tasks } => {
