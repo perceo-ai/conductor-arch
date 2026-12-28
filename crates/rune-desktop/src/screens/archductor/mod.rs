@@ -11,7 +11,7 @@
 //! The Archductors themselves are `app.inventory.archductors()`; the shell
 //! reads them again whenever the daemon says they changed.
 
-mod catalog;
+pub mod catalog;
 mod chat;
 mod chips;
 mod dialogs;

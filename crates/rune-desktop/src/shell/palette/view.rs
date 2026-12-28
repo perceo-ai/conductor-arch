@@ -1,7 +1,7 @@
 //! Draws the palette: a search field that keeps keyboard focus, and the
 //! results under it, with the highlighted one announced through the field.
 
-use rune::{El, Key, KeyEvent, Tx, col, row};
+use rune::{El, Key, KeyEvent, TextHighlight, Tx, col, row};
 use rune_kit::{Dialog, Keybind};
 
 use super::{INPUT, LIST, Model, option_key};
@@ -135,6 +135,10 @@ fn option(ui: &Ui, entry: &super::Entry, index: usize, count: usize, active: boo
     } else {
         entry.hint.clone()
     };
+    let marks = entry
+        .marks
+        .iter()
+        .map(|range| TextHighlight::new(range.clone(), theme.accent.wash.into()));
     let line = ui::pressable(theme, row())
         .key(option_key(index))
         .role("option")
@@ -147,7 +151,11 @@ fn option(ui: &Ui, entry: &super::Entry, index: usize, count: usize, active: boo
         .center_y()
         .radius(radius::SM)
         .on_press(move |app: &mut AppState, tx: &mut Tx| super::run(app, tx, index))
-        .child(ui::line(&entry.title, typography::BODY, theme.text.heading).grow(1.0))
+        .child(
+            ui::line(&entry.title, typography::BODY, theme.text.heading)
+                .text_highlights(marks)
+                .grow(1.0),
+        )
         .child(ui::label(&hint, typography::CAPTION, theme.text.faint));
     let line = match &entry.keys {
         Some(keys) => line.child(Keybind::new(keys).build(&ui.kit)),

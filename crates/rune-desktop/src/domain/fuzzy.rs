@@ -1,6 +1,7 @@
 //! Subsequence matching for the sidebar filter and the command palette.
 
 use std::cell::RefCell;
+use std::ops::Range;
 
 /// The answer to the last query. A menu is drawn many times for each letter
 /// typed, and searching a long list for every frame would hold them all up.
@@ -66,9 +67,83 @@ pub fn score(query: &str, text: &str) -> Option<u32> {
     Some(u32::try_from(rank).unwrap_or(u32::MAX))
 }
 
+/// Where `query` is in `text`, as ranges of bytes, to mark in a result. The
+/// letters together when they are together somewhere, or else the ones
+/// [`score`] matched. Empty when `query` is not in `text`.
+#[must_use]
+pub fn marks(query: &str, text: &str) -> Vec<Range<usize>> {
+    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    // Each lower-case letter beside the letter of `text` it came from: one
+    // letter can become several.
+    let letters: Vec<(char, Range<usize>)> = text
+        .char_indices()
+        .flat_map(|(at, letter)| {
+            let from = at..at + letter.len_utf8();
+            letter
+                .to_lowercase()
+                .map(move |lower| (lower, from.clone()))
+        })
+        .collect();
+    let together = letters
+        .windows(needle.len())
+        .find(|window| window.iter().map(|(letter, _)| letter).eq(needle.iter()));
+    let found: Vec<&Range<usize>> = if let Some(window) = together {
+        window.iter().map(|(_, from)| from).collect()
+    } else {
+        let mut rest = letters.iter();
+        let apart: Option<Vec<_>> = needle
+            .iter()
+            .map(|wanted| {
+                rest.find(|(letter, _)| letter == wanted)
+                    .map(|(_, from)| from)
+            })
+            .collect();
+        apart.unwrap_or_default()
+    };
+    let mut marks: Vec<Range<usize>> = Vec::new();
+    for from in found {
+        match marks.last_mut() {
+            Some(last) if last.end >= from.start => last.end = from.end,
+            _ => marks.push(from.clone()),
+        }
+    }
+    marks
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Memo, matches, score};
+    use super::{Memo, marks, matches, score};
+
+    /// The marked parts of `text`.
+    fn marked<'a>(query: &str, text: &'a str) -> Vec<&'a str> {
+        marks(query, text)
+            .into_iter()
+            .filter_map(|range| text.get(range))
+            .collect()
+    }
+
+    #[test]
+    fn marks_the_letters_that_matched() {
+        assert_eq!(
+            marked("pay", "Display payments"),
+            ["pay"],
+            "together if it can"
+        );
+        assert_eq!(marked("rnf", "rune-foundation"), ["r", "n", "f"]);
+        assert_eq!(marked("RUNE", "rune"), ["rune"]);
+        assert_eq!(marked("zz", "rune"), Vec::<&str>::new());
+        assert_eq!(marked("", "rune"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn marks_whole_letters_whatever_their_length() {
+        assert_eq!(marked("été", "Un Été ici"), ["Été"]);
+        // This capital becomes two characters in lower case.
+        assert_eq!(marked("i", "\u{130}x"), ["\u{130}"]);
+    }
 
     #[test]
     fn a_memo_looks_again_only_for_another_query() {
