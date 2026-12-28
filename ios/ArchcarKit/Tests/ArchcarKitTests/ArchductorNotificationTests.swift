@@ -201,6 +201,31 @@ private func daemon(answering: Bool) async throws -> (MockDaemon, DaemonSession)
     await daemon.stop()
 }
 
+/// Each caller used to overtake the other's request and ask again, so a tap
+/// and a notification together sent dozens.
+@MainActor
+@Test func callersThatNeedTheListTogetherShareOneRequest() async throws {
+    let (daemon, session) = try await daemon(answering: true)
+    let managers = ArchductorsStore(session: session)
+    let callers = (0..<4).map { _ in Task { await managers.reload() } }
+    for caller in callers { #expect(await caller.value) }
+    #expect(managers.refreshCount == 1)
+    #expect(managers.archductors.map(\.threadID) == [101])
+
+    // Only while it is in flight: a later need asks again.
+    #expect(await managers.reload())
+    #expect(managers.refreshCount == 2)
+
+    // A reload of the list that overtakes the shared one costs it one more.
+    let sharing = (0..<2).map { _ in Task { await managers.reload() } }
+    let refreshing = Task { await managers.refresh() }
+    for caller in sharing { #expect(await caller.value) }
+    await refreshing.value
+    #expect(managers.refreshCount <= 5)
+    await session.disconnect()
+    await daemon.stop()
+}
+
 @MainActor
 @Test func aDaemonWithoutArchductorsStillNotifies() async throws {
     let (daemon, session) = try await daemon(answering: false)
