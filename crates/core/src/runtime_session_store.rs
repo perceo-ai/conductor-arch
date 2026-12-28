@@ -281,7 +281,7 @@ impl RuntimeSessionStore {
         &self,
         thread_id: i64,
         stop: &crate::turn_stop::TurnStop,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         self.open()?.record_turn_stop(thread_id, stop)
     }
 
