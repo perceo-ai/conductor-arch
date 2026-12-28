@@ -388,6 +388,9 @@ final class AppModel {
                     event, workspaces: workspaces, archductors: archductors)
                 guard let descriptor = EventNotificationDescriptor.from(event, context: context)
                 else { continue }
+                // The person hears about this chat from its Archductor.
+                if await WatchedChats.isLookedAfter(
+                    event, workspaces: workspaces, archductors: archductors) { continue }
                 await localNotifications.deliver(descriptor, daemonID: daemonID)
             }
         }
