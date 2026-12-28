@@ -25,8 +25,7 @@ pub const THINKING: &str = "Thinking, part of output";
 
 pub const ESTIMATE: &str =
     "Estimated at pay-per-use prices. On a subscription this is not what you pay.";
-pub const INCOMPLETE: &str =
-    "Some tokens belong to a model without a known price, so the cost is higher than shown.";
+pub const INCOMPLETE: &str = "Some tokens have no known price, so the cost is higher than shown.";
 pub const OUTSIDE: &str =
     "Agents you run outside Archductor are not counted here, but they do use up your plan.";
 pub const OPEN_PRICES: &str = "Open the price list";
@@ -34,7 +33,7 @@ pub const OPEN_PRICES: &str = "Open the price list";
 pub const NOTHING_TITLE: &str = "Nothing recorded yet";
 pub const NOTHING_DETAIL: &str = "What an agent used is recorded when it finishes a turn.";
 
-pub const BY_DAY: &str = "By day";
+pub const BY_DAY: &str = "Cost by day";
 pub const BY_AGENT: &str = "By agent";
 pub const BY_MODEL: &str = "By model";
 pub const BY_WORKSPACE: &str = "By workspace";
@@ -75,6 +74,18 @@ pub fn prices(agents: &str, source: &str, checked_on: &str) -> String {
     format!(
         "The cost for {agents} is worked out from the prices at {site}, checked on {checked_on}."
     )
+}
+
+/// Under the chart's title, in place of a scale.
+#[must_use]
+pub fn most(cost: &str, day: &str) -> String {
+    format!("The most in a day: {cost} on {day}")
+}
+
+/// What pointing at a day's bar shows.
+#[must_use]
+pub fn day(date: &str, cost: &str, tokens: i64) -> String {
+    format!("{date}: {cost}, {}", exact(tokens))
 }
 
 #[must_use]

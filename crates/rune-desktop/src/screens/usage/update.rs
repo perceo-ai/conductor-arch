@@ -3,7 +3,7 @@
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use archductor_core::usage_summary::UsageSummary;
 
-use super::state::{Period, TABLES};
+use super::state::{Period, READS};
 use crate::daemon::DaemonError;
 use crate::expect_response;
 use crate::screens::host_setup;
@@ -17,7 +17,7 @@ pub enum Msg {
     /// for its limits.
     Refresh,
     Show(Period),
-    /// One table of read `number` came back.
+    /// One answer to read `number` came back.
     Arrived {
         number: u64,
         outcome: Box<Result<UsageSummary, DaemonError>>,
@@ -50,7 +50,7 @@ fn read(app: &mut AppState) {
     state.reading = true;
     state.arrived.clear();
     let (number, days) = (state.number, state.period.days());
-    for by in TABLES {
+    for by in READS {
         let request = ArchcarRequest::GetUsageSummary { days, by };
         app.daemon.request(request, move |app, response| {
             let outcome = response.and_then(|response| {
@@ -76,7 +76,7 @@ fn arrived(app: &mut AppState, number: u64, outcome: Result<UsageSummary, Daemon
         }
         Ok(summary) => {
             state.arrived.push(summary);
-            if state.arrived.len() == TABLES.len() {
+            if state.arrived.len() == READS.len() {
                 state.shown = std::mem::take(&mut state.arrived);
                 state.error = None;
                 state.reading = false;

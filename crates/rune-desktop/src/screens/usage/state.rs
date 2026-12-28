@@ -12,6 +12,15 @@ pub const TABLES: [UsageGroup; 4] = [
     UsageGroup::Chat,
 ];
 
+/// Everything the page reads at once: the chart's days, and the tables.
+pub const READS: [UsageGroup; 5] = [
+    UsageGroup::Day,
+    UsageGroup::Agent,
+    UsageGroup::Model,
+    UsageGroup::Workspace,
+    UsageGroup::Chat,
+];
+
 /// How far back the page looks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Period {
@@ -42,7 +51,7 @@ impl Period {
     }
 }
 
-/// One answer per table, all from the same read, so that the tables agree
+/// One answer per grouping, all from the same read, so that they agree
 /// with each other and with the total.
 #[derive(Default)]
 pub struct State {

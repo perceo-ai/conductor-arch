@@ -1,9 +1,10 @@
 //! The usage page: how much of each plan is left, and what agents used over
-//! the last days, by agent, model, workspace and chat.
+//! the last days, by day, agent, model, workspace and chat.
 //!
 //! The machine's service adds up; this page only words and draws it, so it
 //! shows what `archductor archcar usage-summary` prints.
 
+mod chart;
 mod state;
 mod tables;
 #[cfg(test)]

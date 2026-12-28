@@ -5,7 +5,7 @@ use rune::{El, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, Callout};
 
 use super::state::{Period, State, TABLES};
-use super::tables;
+use super::{chart, tables};
 use super::update::{Msg, send, update};
 use crate::daemon::DaemonError;
 use crate::os::open::open_url;
@@ -35,6 +35,7 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
         Some(summary) => {
             cards.push(totals(app, ui, state, summary));
             if summary.total.tokens.total() > 0 {
+                cards.extend(state.table(UsageGroup::Day).and_then(|days| chart::card(ui, days)));
                 cards.extend(
                     TABLES
                         .into_iter()
