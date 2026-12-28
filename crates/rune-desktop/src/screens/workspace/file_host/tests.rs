@@ -331,13 +331,17 @@ fn file_activity_behind_another_tab_waits_until_the_list_is_shown() {
     show(&mut app, PanelId::Files);
     assert_eq!(lists(&app), before + 1, "nothing changed in between");
 
-    let side = |app: &mut Harness| {
-        app.change(|state| workbench::update(state, workbench::Msg::ToggleSide));
+    let fold = |app: &mut Harness, collapsed| {
+        app.change(move |state| {
+            let layout = &workbench::active(state).layout;
+            let leaf = layout.leaf_of(PanelId::Files).expect("a group with Files").id.clone();
+            workbench::update(state, workbench::Msg::Collapse { leaf, collapsed });
+        });
     };
-    side(&mut app);
+    fold(&mut app, true);
     changed(&mut app);
     assert_eq!(lists(&app), before + 1, "its group is folded");
-    side(&mut app);
+    fold(&mut app, false);
     assert_eq!(lists(&app), before + 2);
 }
 
