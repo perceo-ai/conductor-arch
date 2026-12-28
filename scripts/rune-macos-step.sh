@@ -61,7 +61,8 @@ case "$tool ${1:-}" in
     [[ "${2:-}" = submit && "${4:-}" = --wait ]] || { echo "unexpected call of notarytool" >&2; exit 2; }
     file="$(basename "$3")"
     run "send $file to Apple" 15 "$real" notarytool submit "$3" "${@:5}" || exit
-    id="$(sed -nE 's/^ *id: ([0-9a-f-]{36})$/\1/p' "$output" | head -n 1)"
+    # However Apple words it: the first thing that looks like a submission id.
+    id="$(grep -oiE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}' "$output" | head -n 1)"
     [[ -n "$id" ]] || { echo "Apple gave no submission id for $file" >&2; clean >&2; exit 1; }
     say "  Apple received it, submission $id"
     run "wait for Apple to notarize $file" 30 "$real" notarytool wait "$id" "${@:5}" || exit
