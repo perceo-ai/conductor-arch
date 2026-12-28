@@ -4612,17 +4612,39 @@ fn wait_for_session_log_contains(root: &Path, workspace: &str, needle: &str) {
     panic!("timed out waiting for session log in {}", log_dir.display());
 }
 
+/// How long [`wait_for_file_lines_through_stalls`] waits for an input.
+///
+/// An input reaches the fake provider's file at the end of a chain of SQLite
+/// write transactions: the previous turn's terminal mark, the queue claim, and
+/// the input's own enqueue. Each may wait up to the daemon's
+/// `SQLITE_BUSY_TIMEOUT` (15s, `crates/core/src/storage.rs`) for another
+/// connection's lock. The old 15s budget left room for one such wait and
+/// nothing else. A queued input also waits behind the session's event pump,
+/// which runs the last turn's metadata and summary refresh before it drains.
+///
+/// Measured on an 8-core VM with eight copies of the queue-behind-a-turn test
+/// running at once (85 runs): `result` to next input took a median of 1.6s,
+/// worst 2.3s. The pump's turn-boundary refresh took up to 1.7s. The CI
+/// failure on 211d40b2 had nothing in 15s while the runner stayed healthy: the
+/// next test ran normally. That is a stall confined to one daemon, as a lock
+/// wait is. 60s covers three full busy waits plus the worst measured hop several
+/// times over. A passing wait returns as soon as the line lands, so only a
+/// genuinely missing input pays for the bound.
+const PROVIDER_INPUT_WAIT: Duration = Duration::from_secs(60);
+
 /// Waits for the fake provider to have recorded `expected` inputs in `path`.
 ///
 /// Every provider input reaches that file through several hops — the daemon's
 /// session loop, SQLite writes that fsync, the provider's stdin — so the wait
 /// covers stalls, not only the ordinary case: the `test-handoff-delay` seams
 /// stall each handoff on purpose, and disk contention (a compile running beside
-/// the suite) stalls the fsyncs for seconds. A 2s budget timed out there with
-/// the input landing up to 2.7s later. A missing input still fails the test.
+/// the suite) stalls the fsyncs for seconds. See [`PROVIDER_INPUT_WAIT`] for the
+/// bound. A missing input still fails the test, and the failure says what did
+/// land and what the daemon still holds queued, so a lost input reads
+/// differently from a slow one.
 fn wait_for_file_lines_through_stalls(path: &Path, expected: usize) {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while Instant::now() < deadline {
+    let started = Instant::now();
+    while started.elapsed() < PROVIDER_INPUT_WAIT {
         if fs::read_to_string(path)
             .map(|contents| contents.lines().count() >= expected)
             .unwrap_or(false)
@@ -4631,10 +4653,41 @@ fn wait_for_file_lines_through_stalls(path: &Path, expected: usize) {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+    let landed = fs::read_to_string(path).unwrap_or_default();
     panic!(
-        "timed out waiting for {expected} line(s) in {}",
-        path.display()
+        "timed out after {:?} waiting for {expected} line(s) in {}\nlanded ({}):\n{landed}still queued in the daemon: {}",
+        started.elapsed(),
+        path.display(),
+        landed.lines().count(),
+        path.parent()
+            .map_or_else(|| "unknown".to_owned(), daemon_queued_inputs),
     );
+}
+
+/// The inputs still on the daemon's chat queues under `root`, for a timeout
+/// message.
+fn daemon_queued_inputs(root: &Path) -> String {
+    let store = match WorkspaceStore::open(app_database_path(root)) {
+        Ok(store) => store,
+        Err(err) => return format!("store unreadable: {err:#}"),
+    };
+    let queued = store.list_queued_chat_thread_ids().and_then(|thread_ids| {
+        thread_ids
+            .into_iter()
+            .map(|thread_id| store.list_queued_chat_inputs(thread_id))
+            .collect::<anyhow::Result<Vec<_>>>()
+    });
+    match queued {
+        Ok(queues) => format!(
+            "{:?}",
+            queues
+                .iter()
+                .flatten()
+                .map(|input| (input.thread_id, input.input.as_str()))
+                .collect::<Vec<_>>()
+        ),
+        Err(err) => format!("queue unreadable: {err:#}"),
+    }
 }
 
 /// `repo add` the `demo` repo under `root` and `workspace create berlin` in
