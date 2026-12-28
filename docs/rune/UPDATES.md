@@ -87,6 +87,12 @@ and signs the feed with `RUNE_UPDATE_SIGNING_KEY`. It is started by hand:
 - `publish` on: they are attached to the existing release for `v<version>`,
   the feed last.
 
+The Mac package is built by a workflow of its own, `Rune Mac Package`, which
+the release workflow starts and waits for. GitHub sometimes has no Mac machine
+and cancels the job after 15 minutes; `scripts/mac-package.sh` then runs it
+again, up to 20 times, and stops at any other failure. If it still ends without
+a package, rerun the failed jobs of the release run: what is finished is kept.
+
 Until the switch-over (WP-30), a `v*` tag still publishes the Electron app,
 and both apps name their Debian package the same, so do not publish both to
 one release. At the switch-over this workflow takes the tag trigger.
