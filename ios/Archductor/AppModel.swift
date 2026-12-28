@@ -70,6 +70,7 @@ final class AppModel {
             self?.handleNotificationTap(tap)
         }
         notificationTaps.inventory = { [weak self] in self?.workspaces }
+        notificationTaps.archductors = { [weak self] in self?.archductors }
         notificationTaps.activeDaemonID = { [weak self] in self?.activeDaemon?.id }
         notificationTaps.activeDaemonSelfID = { [weak self] in await self?.session?.remoteDaemonSelfID }
     }
@@ -381,12 +382,10 @@ final class AppModel {
         while !Task.isCancelled {
             guard let subscription = await session.connectedEvents() else { return }
             for await event in subscription.events {
-                // Name the workspace, chat and agent rather than "Thread 42"
-                // when the list already knows the thread; otherwise the copy
-                // falls back to the number on its own.
-                let context = workspaces?
-                    .notificationContext(forThread: EventNotificationDescriptor.threadID(of: event))
-                    ?? NotificationContext()
+                // Name the workspace and chat, or the Archductor, rather than
+                // "Thread 42"; the copy falls back to the number on its own.
+                let context = await NotificationContext.naming(
+                    event, workspaces: workspaces, archductors: archductors)
                 guard let descriptor = EventNotificationDescriptor.from(event, context: context)
                 else { continue }
                 await localNotifications.deliver(descriptor, daemonID: daemonID)

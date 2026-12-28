@@ -197,7 +197,6 @@ and are not repeated here.
 | A1 7a: durations and limits in one module | All are named constants, none a bare number, but they sit in five modules | `src/daemon/limits.rs`, `src/os/system.rs`, `src/os/log.rs`, `src/os/github.rs`, `src/settings/store.rs` |
 | A1 7b: the pairing code's payload | Typed and versioned, but declared in the app, not shared from core | `src/screens/host_setup/pairing/code.rs` |
 | A1 7c: full stops | Sentence case is enforced by a test; full stops are not uniform across error sentences | `src/strings/connection.rs`, `src/strings/os.rs` |
-| A1 7e: a notification leads to its chat | The chat's id is attached to the notification, but nothing handles a click on it | `src/os/alerts.rs` |
 | A1 7e: links work from the keyboard | Not checked in this crate; links go through Rune's own handling | `src/screens/workspace/chat/rows/prose.rs` |
 
 ## Sweeps
