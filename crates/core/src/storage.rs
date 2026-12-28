@@ -136,6 +136,13 @@ pub(crate) fn migrate_workspace_db(conn: &Connection) -> Result<bool> {
 }
 
 fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
+    // Lets a new file give back free pages in small steps (see `disk_care`).
+    // SQLite takes this only before the first page is written; an existing
+    // file gets it when it is compacted.
+    let pages: i64 = conn.pragma_query_value(None, "page_count", |row| row.get(0))?;
+    if pages == 0 {
+        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+    }
     let journal_mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
     if journal_mode != "wal" {
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -493,6 +500,11 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           workspace_id INTEGER PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
           changes_scope TEXT,
           updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS deleted_workspace_logs (
+          log_path TEXT PRIMARY KEY,
+          deleted_at TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS workspace_lifecycle_jobs (
@@ -908,6 +920,24 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         "workspace_lifecycle_jobs",
         "claimed_by",
         "ALTER TABLE workspace_lifecycle_jobs ADD COLUMN claimed_by TEXT",
+    )?;
+    // Who asked for a workspace, so that asking again gives the same one, and
+    // the chat it was started with.
+    ensure_column(
+        conn,
+        "workspace_lifecycle_jobs",
+        "request_id",
+        "ALTER TABLE workspace_lifecycle_jobs ADD COLUMN request_id TEXT",
+    )?;
+    ensure_column(
+        conn,
+        "workspace_lifecycle_jobs",
+        "thread_id",
+        "ALTER TABLE workspace_lifecycle_jobs ADD COLUMN thread_id INTEGER",
+    )?;
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_workspace_lifecycle_jobs_request
+           ON workspace_lifecycle_jobs(request_id) WHERE request_id IS NOT NULL;",
     )?;
     // Providers ask in batches of questions with labelled options; the original
     // flat `choices_json` cannot hold that shape.

@@ -34,6 +34,7 @@ use archductor_core::workspace::{
     WorkspaceStore, WorkspaceTimelineEvent,
 };
 use archductor_core::workspace_intel::TaskUpdate;
+use archductor_core::workspace_start::WorkspaceFirstMessage;
 use base64::Engine as _;
 use clap::{Parser, Subcommand, ValueEnum};
 use std::collections::{HashMap, HashSet};
@@ -671,6 +672,15 @@ enum ArchcarCommand {
         #[arg(value_parser = ["on", "off"])]
         state: Option<String>,
     },
+    /// Show what conversations and logs take up on the daemon's disk, or drop
+    /// what is no longer needed and shrink the database.
+    Disk {
+        #[arg(value_parser = ["free-up"])]
+        action: Option<String>,
+        /// Delete what `free-up` lists. Without it nothing is deleted.
+        #[arg(long, requires = "action")]
+        yes: bool,
+    },
     /// List repositories, workspaces, and active chat strips in one request.
     InventorySnapshot,
     /// List repositories with workspace counts.
@@ -714,6 +724,25 @@ enum ArchcarCommand {
         branch: String,
         #[arg(long)]
         base_ref: Option<String>,
+    },
+    /// Create a workspace and answer at once. With a message, its first chat
+    /// is there too, and the message is sent when the setup script is done.
+    StartWorkspace {
+        repository: String,
+        /// Picked for you when left out, and the branch after it.
+        #[arg(long, default_value = "")]
+        name: String,
+        #[arg(long, default_value = "")]
+        branch: String,
+        #[arg(long)]
+        base_ref: Option<String>,
+        #[arg(long)]
+        message: Option<String>,
+        /// Who gets the message.
+        #[arg(long, default_value = "claude", requires = "message")]
+        agent: String,
+        #[arg(long, requires = "message")]
+        model: Option<String>,
     },
     /// List chat threads for a workspace.
     ChatThreads {
@@ -2339,6 +2368,16 @@ fn run_cli() -> Result<()> {
                         None => ArchcarRequest::GetKeepAwake,
                     })?);
                 }
+                ArchcarCommand::Disk { action, yes } => {
+                    match client.send(match (action, yes) {
+                        (Some(_), true) => ArchcarRequest::FreeUpDisk,
+                        (Some(_), false) => ArchcarRequest::PlanFreeUpDisk,
+                        (None, _) => ArchcarRequest::GetDiskCare,
+                    })? {
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        response => print_archcar_response(response),
+                    }
+                }
                 ArchcarCommand::Achievements { locked, names } => {
                     match client.send(ArchcarRequest::GetAchievements)? {
                         ArchcarResponse::Achievements { summary } => {
@@ -2414,6 +2453,33 @@ fn run_cli() -> Result<()> {
                         branch,
                         base_ref,
                     })?);
+                }
+                ArchcarCommand::StartWorkspace {
+                    repository,
+                    name,
+                    branch,
+                    base_ref,
+                    message,
+                    agent,
+                    model,
+                } => {
+                    let first_message = message.map(|text| WorkspaceFirstMessage {
+                        text,
+                        kind: SessionKind::new(&agent),
+                        model,
+                    });
+                    let response = client.send(ArchcarRequest::StartWorkspace {
+                        repository,
+                        name,
+                        branch,
+                        base_ref,
+                        first_message,
+                        request_id: None,
+                    })?;
+                    match response {
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        response => print_archcar_response(response),
+                    }
                 }
                 ArchcarCommand::ChatThreads { workspace } => {
                     print_archcar_response(
@@ -6106,6 +6172,10 @@ fn print_archcar_response(response: ArchcarResponse) {
                 eprintln!("warning: {warning}");
             }
         }
+        ArchcarResponse::WorkspaceStarted { name, thread_id } => match thread_id {
+            Some(thread_id) => println!("workspace_started {name} thread={thread_id}"),
+            None => println!("workspace_started {name}"),
+        },
         ArchcarResponse::WorkspaceUpdated { name } => println!("workspace_updated {name}"),
         ArchcarResponse::WorkspaceRemoved { name } => println!("workspace_removed {name}"),
         ArchcarResponse::ReviewCommentAdded { comment } => {
@@ -6124,6 +6194,12 @@ fn print_archcar_response(response: ArchcarResponse) {
         }
         ArchcarResponse::ServiceStatus { status } => print_service_status(&status),
         ArchcarResponse::UpdateStatus { status } => print_update_status(&status),
+        ArchcarResponse::DiskCarePlan { plan } => {
+            println!("{}", describe_disk_plan(&plan));
+        }
+        ArchcarResponse::DiskCareStatus { status } => {
+            println!("{}", describe_disk_care(&status));
+        }
         ArchcarResponse::KeepAwakeStatus { status } => {
             println!(
                 "{}",
@@ -7493,6 +7569,49 @@ fn transfer_failure_state(
         "Re-run the same command to continue; finished steps are detected and skipped.".to_owned(),
     );
     Some(lines.join("\n"))
+}
+
+/// What `disk free-up --yes` would delete.
+fn describe_disk_plan(plan: &archductor_core::disk_care::DiskCarePlan) -> String {
+    format!(
+        "Would delete, all older than {} days:\n\
+         - {} logs of programs that have ended ({} MB)\n\
+         - {} answered questions, which stay in their conversations\n\
+         - about {} raw copies of what agents sent, which nothing shows\n\
+         Then the database file is shrunk.\n\
+         Kept: every message, attachment, draft, note, file and branch.\n\
+         Nothing was deleted. Run it again with --yes to go ahead.",
+        plan.older_than_days,
+        plan.logs,
+        plan.log_bytes / 1_048_576,
+        plan.questions,
+        plan.raw_copies
+    )
+}
+
+/// What Archductor stores, and where tidying up stands.
+fn describe_disk_care(status: &archductor_core::disk_care::DiskCareStatus) -> String {
+    use archductor_core::disk_care::DiskCareActivity;
+    let size = |bytes: u64| format!("{} MB", bytes / 1_048_576);
+    let activity = match status.activity {
+        DiskCareActivity::Idle => match &status.last {
+            None => "Tidying up: not yet since the daemon started".to_owned(),
+            Some(last) => match &last.problem {
+                Some(problem) => format!("Tidying up: failed, {problem}"),
+                None => format!("Tidying up: last pass freed {}", size(last.freed_bytes)),
+            },
+        },
+        DiskCareActivity::Cleaning => "Tidying up: dropping old data".to_owned(),
+        DiskCareActivity::WaitingForAgents => {
+            "Tidying up: the database shrinks once no agent is working".to_owned()
+        }
+        DiskCareActivity::Compacting => "Tidying up: shrinking the database".to_owned(),
+    };
+    format!(
+        "Database: {}\nLogs: {}\n{activity}",
+        size(status.database_bytes),
+        size(status.log_bytes)
+    )
 }
 
 /// One line saying whether the machine is kept awake, and why.
@@ -9342,6 +9461,75 @@ mod tests {
     }
 
     #[test]
+    fn disk_shows_or_frees_up() {
+        for (arguments, expected, agreed) in [
+            (vec!["archductor", "archcar", "disk"], None, false),
+            (
+                vec!["archductor", "archcar", "disk", "free-up"],
+                Some("free-up"),
+                false,
+            ),
+            (
+                vec!["archductor", "archcar", "disk", "free-up", "--yes"],
+                Some("free-up"),
+                true,
+            ),
+        ] {
+            let Command::Archcar {
+                command: ArchcarCommand::Disk { action, yes },
+            } = command_of(&arguments)
+            else {
+                panic!("{arguments:?} is the disk command");
+            };
+            assert_eq!(action.as_deref(), expected);
+            assert_eq!(yes, agreed);
+        }
+        assert!(try_parse(["archductor", "archcar", "disk", "maybe"]).is_err());
+        assert!(try_parse(["archductor", "archcar", "disk", "--yes"]).is_err());
+    }
+
+    #[test]
+    fn freeing_up_the_disk_says_first_what_goes() {
+        let told = describe_disk_plan(&archductor_core::disk_care::DiskCarePlan {
+            older_than_days: 30,
+            logs: 12,
+            log_bytes: 7 * 1_048_576,
+            questions: 4,
+            raw_copies: 900,
+        });
+        for part in [
+            "older than 30 days",
+            "12 logs of programs that have ended (7 MB)",
+            "4 answered questions",
+            "about 900 raw copies",
+            "Nothing was deleted",
+        ] {
+            assert!(told.contains(part), "{part}: {told}");
+        }
+    }
+
+    #[test]
+    fn disk_care_is_told_with_its_sizes() {
+        use archductor_core::disk_care::{DiskCareActivity, DiskCareResult, DiskCareStatus};
+        let mut status = DiskCareStatus {
+            database_bytes: 3 * 1_048_576,
+            log_bytes: 5 * 1_048_576,
+            activity: DiskCareActivity::WaitingForAgents,
+            last: None,
+        };
+        let told = describe_disk_care(&status);
+        assert!(told.starts_with("Database: 3 MB\nLogs: 5 MB\n"), "{told}");
+        assert!(told.contains("once no agent is working"), "{told}");
+        status.activity = DiskCareActivity::Idle;
+        status.last = Some(DiskCareResult {
+            finished_at: 1,
+            freed_bytes: 2 * 1_048_576,
+            problem: None,
+        });
+        assert!(describe_disk_care(&status).ends_with("freed 2 MB"));
+    }
+
+    #[test]
     fn keep_awake_shows_or_takes_on_or_off() {
         for (arguments, expected) in [
             (vec!["archductor", "archcar", "keep-awake"], None),
@@ -9556,6 +9744,43 @@ mod tests {
         };
         assert_eq!(repository, "demo");
         assert_eq!(branch, "feature/ws");
+    }
+
+    #[test]
+    fn a_workspace_starts_with_or_without_a_message() {
+        let Command::Archcar {
+            command:
+                ArchcarCommand::StartWorkspace {
+                    repository,
+                    name,
+                    message,
+                    agent,
+                    ..
+                },
+        } = command_of(&[
+            "archductor",
+            "archcar",
+            "start-workspace",
+            "demo",
+            "--message",
+            "fix it",
+        ])
+        else {
+            panic!("expected archcar start-workspace");
+        };
+        assert_eq!((repository.as_str(), name.as_str()), ("demo", ""));
+        assert_eq!(message.as_deref(), Some("fix it"));
+        assert_eq!(agent, "claude");
+        assert!(try_parse(["archductor", "archcar", "start-workspace", "demo"]).is_ok());
+        assert!(try_parse([
+            "archductor",
+            "archcar",
+            "start-workspace",
+            "demo",
+            "--model",
+            "x"
+        ])
+        .is_err());
     }
 
     #[test]

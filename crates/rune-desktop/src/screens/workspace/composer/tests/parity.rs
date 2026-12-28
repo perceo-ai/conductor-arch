@@ -7,6 +7,7 @@ use archductor_core::archcar::protocol::{
 };
 use archductor_core::session_state::AgentSessionState;
 use archductor_core::skills::Skill;
+use archductor_core::workspace_start::WorkspacePreparing;
 use rune::{Key, Mods, Tx};
 
 use super::desk::{Desk, SESSION, THREAD};
@@ -295,6 +296,46 @@ fn the_command_menu_offers_only_the_chats_agents_own_commands() {
     let name = first.name.as_deref().unwrap_or_default();
     assert!(name.contains("review"), "{name}");
     assert!(!harness.has(&keys::menu_row(THREAD, 1)), "Codex's command is not offered: {:?}", menu.names());
+}
+
+fn being_prepared(step: WorkspacePreparing) -> Harness {
+    let desk = Desk::default();
+    desk.queue(&["Fix the sidebar width"]);
+    let daemon = desk.daemon();
+    let mut inventory = fixtures::inventory();
+    inventory.workspaces[0].preparing = Some(step);
+    daemon.set_inventory(inventory);
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    Harness::builder().daemon(daemon).route(Route::Workspace { name }).start()
+}
+
+/// A new workspace opens at once; its message says what it waits for.
+#[test]
+fn the_first_message_says_what_it_waits_for() {
+    let notice = control(keys::PREPARING);
+    let mut harness = being_prepared(WorkspacePreparing::Creating);
+    assert!(harness.has(&notice));
+    assert!(harness.has_text(copy::CREATING));
+    harness.snapshot("workspace-being-created-dark");
+    harness.assert_accessible();
+
+    let harness = being_prepared(WorkspacePreparing::SettingUp);
+    assert!(harness.has_text(copy::SETTING_UP));
+
+    let mut harness = being_prepared(WorkspacePreparing::Failed {
+        reason: Some("The branch does not exist.".to_owned()),
+        has_files: false,
+    });
+    let tree = harness.tree();
+    assert_eq!(tree.find(&notice).expect("the notice").role, "alert");
+    assert!(harness.has_text(&copy::not_created(Some("The branch does not exist."), false)));
+    harness.snapshot("workspace-not-created-dark");
+
+    let harness = being_prepared(WorkspacePreparing::Failed { reason: None, has_files: true });
+    assert!(harness.has_text(copy::NOT_FINISHED));
+    assert!(harness.has_text(&copy::not_created(None, true)));
+
+    assert!(!Desk::default().open().has(&notice));
 }
 
 /// Sending: the error banner when the agent session fails.

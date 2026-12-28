@@ -12,6 +12,7 @@ pub mod chat_transcript;
 pub mod chat_usage;
 mod checkout_files;
 pub mod codex_tui;
+pub mod disk_care;
 pub mod doctor;
 pub mod env_flags;
 pub mod fd_limit;
@@ -75,6 +76,7 @@ pub mod workflow_actions;
 pub mod workspace;
 pub mod workspace_base;
 pub mod workspace_intel;
+pub mod workspace_start;
 
 #[cfg(test)]
 pub(crate) mod test_support;

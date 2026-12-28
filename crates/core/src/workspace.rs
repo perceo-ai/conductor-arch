@@ -43,6 +43,7 @@ use crate::todos::parse_context_todos;
 use crate::workspace_base::{
     base_fetch_timeout, resolve_create_base, ResolvedBase, BASE_FALLBACK_EVENT,
 };
+use crate::workspace_start::WorkspaceFirstMessage;
 use anyhow::{anyhow, bail, Context, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -390,6 +391,9 @@ struct WorkspaceCreateJobPayload {
     /// once it exists.
     #[serde(default)]
     base_warning: Option<String>,
+    /// Recorded together with the workspace, by whoever runs the job.
+    #[serde(default)]
+    first_message: Option<WorkspaceFirstMessage>,
 }
 
 /// A workspace whose worktree is being (or has been) removed and whose record
@@ -1652,6 +1656,29 @@ impl WorkspaceStore {
         self.create_lifecycle_job_recording_branch_origin(input, branch_generated, after_insert)
     }
 
+    /// A job that records the workspace before its base is fetched, with its
+    /// first chat and message. Nothing when the request already has a job.
+    pub(crate) fn insert_start_job(
+        &self,
+        input: CreateWorkspace,
+        first_message: Option<WorkspaceFirstMessage>,
+        request_id: Option<&str>,
+    ) -> Result<Option<(i64, JobClaim)>> {
+        let payload = WorkspaceCreateJobPayload {
+            branch_generated: Some(input.branch.trim().is_empty()),
+            input,
+            base_resolved: false,
+            base_warning: None,
+            first_message,
+        };
+        self.insert_requested_lifecycle_job(
+            "workspace.create",
+            None,
+            &serde_json::to_string(&payload)?,
+            request_id,
+        )
+    }
+
     /// For callers that derive the branch themselves: it arrives filled in, but
     /// it is still a generated name the naming path may replace.
     fn create_lifecycle_job_recording_branch_origin(
@@ -1666,6 +1693,7 @@ impl WorkspaceStore {
             branch_generated: Some(branch_generated),
             base_resolved: true,
             base_warning: resolved_base.warning,
+            first_message: None,
         };
         let (job_id, _claim) = self.insert_workspace_lifecycle_job(
             "workspace.create",
@@ -1724,16 +1752,27 @@ impl WorkspaceStore {
         after_insert: impl FnOnce(&Workspace),
     ) -> Result<Workspace> {
         let branch_generated = input.branch.trim().is_empty();
-        self.create_recording_branch_origin(input, Some(branch_generated), None, after_insert)
+        self.create_recording_branch_origin(
+            input,
+            Some(branch_generated),
+            None,
+            |_| Ok(()),
+            after_insert,
+        )
     }
 
     /// `resolved_base` is `Some` when the caller already resolved (and
-    /// fetched) `input.base_ref`; otherwise the base is resolved here.
+    /// fetched) `input.base_ref`. Otherwise that happens here, once the
+    /// workspace is recorded: a fetch can take a while.
+    ///
+    /// What `record` writes is there together with the workspace, or neither
+    /// is. `after_insert` is called once both are.
     fn create_recording_branch_origin(
         &self,
         input: CreateWorkspace,
         branch_generated: Option<bool>,
         resolved_base: Option<ResolvedBase>,
+        record: impl FnOnce(&Workspace) -> Result<()>,
         after_insert: impl FnOnce(&Workspace),
     ) -> Result<Workspace> {
         let repository = self.load_repository(&input.repository_name)?;
@@ -1743,16 +1782,10 @@ impl WorkspaceStore {
         validate_workspace_name(&name)?;
         let branch = self.resolve_workspace_branch(&input.branch, &name);
         let (name, branch) = self.resolve_create_identity(&repository, &name, &branch)?;
-        let ResolvedBase {
-            base_ref,
-            warning: base_warning,
-            ..
-        } = match resolved_base {
-            Some(resolved) => resolved,
-            None => {
-                resolve_workspace_create_base(&repository, &settings, input.base_ref.as_deref())
-            }
-        };
+        let base_ref = resolved_base.as_ref().map_or_else(
+            || workspace_create_base_name(&repository, &settings, input.base_ref.as_deref()),
+            |resolved| resolved.base_ref.clone(),
+        );
 
         let path = repository.workspace_parent_path.join(&name);
         if let Some(parent) = path.parent() {
@@ -1766,44 +1799,62 @@ impl WorkspaceStore {
             .unwrap_or(10);
         let port_base = self.next_port_base(port_block_size)?;
         let now = timestamp();
-        self.conn.execute(
-            "INSERT INTO workspaces (
-                repository_id, name, path, branch, base_ref, port_base, status, archived_at,
-                branch_generated, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'creating', NULL, ?7, ?8, ?9)",
-            params![
-                repository.id,
-                name,
-                path.to_string_lossy().to_string(),
-                branch,
-                base_ref,
-                i64::from(port_base),
-                branch_generated,
-                now,
-                now,
-            ],
-        )?;
-        let workspace = self.get_by_path(&path)?;
-        // Discovery is a toy; it does not get to break workspace creation.
-        let _ = self.record_workspace_name_discovery(&workspace.name);
-        self.record_workspace_event(
-            workspace.id,
-            &workspace.name,
-            "workspace.creating",
-            &format!("Creating workspace on branch {}", workspace.branch),
-        )?;
-        if let Some(warning) = base_warning.as_deref() {
-            self.record_workspace_event(
+        let workspace = self.in_transaction(|store| {
+            store.conn.execute(
+                "INSERT INTO workspaces (
+                    repository_id, name, path, branch, base_ref, port_base, status, archived_at,
+                    branch_generated, created_at, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'creating', NULL, ?7, ?8, ?9)",
+                params![
+                    repository.id,
+                    name,
+                    path.to_string_lossy().to_string(),
+                    branch,
+                    base_ref,
+                    i64::from(port_base),
+                    branch_generated,
+                    now,
+                    now,
+                ],
+            )?;
+            let workspace = store.get_by_path(&path)?;
+            store.record_workspace_event(
                 workspace.id,
                 &workspace.name,
-                BASE_FALLBACK_EVENT,
-                warning,
+                "workspace.creating",
+                &format!("Creating workspace on branch {}", workspace.branch),
             )?;
-        }
+            if let Some(warning) = resolved_base
+                .as_ref()
+                .and_then(|resolved| resolved.warning.as_deref())
+            {
+                store.record_workspace_event(
+                    workspace.id,
+                    &workspace.name,
+                    BASE_FALLBACK_EVENT,
+                    warning,
+                )?;
+            }
+            record(&workspace)?;
+            Ok(workspace)
+        })?;
+        // Discovery is a toy; it does not get to break workspace creation.
+        let _ = self.record_workspace_name_discovery(&workspace.name);
         after_insert(&workspace);
 
-        let create_result =
-            self.finish_workspace_creation(&repository, &settings, &workspace, true);
+        let based = if resolved_base.is_some() {
+            Ok(workspace.clone())
+        } else {
+            self.resolve_recorded_base(
+                &repository,
+                &settings,
+                &workspace,
+                input.base_ref.as_deref(),
+            )
+        };
+        let create_result = based.and_then(|workspace| {
+            self.finish_workspace_creation(&repository, &settings, &workspace, true)
+        });
 
         if let Err(err) = create_result {
             let _ = self.mark_workspace_status(workspace.id, "failed");
@@ -1825,6 +1876,31 @@ impl WorkspaceStore {
             &format!("Created workspace on branch {}", workspace.branch),
         )?;
         Ok(workspace)
+    }
+
+    /// Fetch the base of a workspace that is already recorded, and record
+    /// what it starts from.
+    fn resolve_recorded_base(
+        &self,
+        repository: &RepositoryRecord,
+        settings: &RepositorySettings,
+        workspace: &Workspace,
+        requested: Option<&str>,
+    ) -> Result<Workspace> {
+        let resolved = resolve_workspace_create_base(repository, settings, requested);
+        self.conn.execute(
+            "UPDATE workspaces SET base_ref = ?1, updated_at = ?2 WHERE id = ?3",
+            params![resolved.base_ref, timestamp(), workspace.id],
+        )?;
+        if let Some(warning) = resolved.warning.as_deref() {
+            self.record_workspace_event(
+                workspace.id,
+                &workspace.name,
+                BASE_FALLBACK_EVENT,
+                warning,
+            )?;
+        }
+        self.get_by_id(workspace.id)
     }
 
     fn finish_workspace_creation(
@@ -2514,19 +2590,35 @@ impl WorkspaceStore {
         workspace_id: Option<i64>,
         payload_json: &str,
     ) -> Result<(i64, JobClaim)> {
+        self.insert_requested_lifecycle_job(kind, workspace_id, payload_json, None)?
+            .context("a job without a request cannot have been asked for before")
+    }
+
+    /// Nothing is inserted when there is a job for `request_id` already.
+    fn insert_requested_lifecycle_job(
+        &self,
+        kind: &str,
+        workspace_id: Option<i64>,
+        payload_json: &str,
+        request_id: Option<&str>,
+    ) -> Result<Option<(i64, JobClaim)>> {
         let now = timestamp();
         // Born claimed, so no other process's recovery can pick the job up
         // between its insert and its run.
         let token = JobClaim::new_token();
-        self.conn.execute(
+        let inserted = self.conn.execute(
             "INSERT INTO workspace_lifecycle_jobs (
                 kind, status, workspace_id, payload_json, error,
-                attempts, created_at, updated_at, started_at, finished_at, claimed_by
-             ) VALUES (?1, 'queued', ?2, ?3, NULL, 0, ?4, ?4, NULL, NULL, ?5)",
-            params![kind, workspace_id, payload_json, now, token],
+                attempts, created_at, updated_at, started_at, finished_at, claimed_by, request_id
+             ) VALUES (?1, 'queued', ?2, ?3, NULL, 0, ?4, ?4, NULL, NULL, ?5, ?6)
+             ON CONFLICT(request_id) WHERE request_id IS NOT NULL DO NOTHING",
+            params![kind, workspace_id, payload_json, now, token, request_id],
         )?;
+        if inserted == 0 {
+            return Ok(None);
+        }
         let job_id = self.conn.last_insert_rowid();
-        Ok((job_id, JobClaim::held(&self.db_path, job_id, token)))
+        Ok(Some((job_id, JobClaim::held(&self.db_path, job_id, token))))
     }
 
     /// Claim an unfinished job for this process, or `None` when a live process
@@ -2662,7 +2754,7 @@ impl WorkspaceStore {
             .with_context(|| format!("load workspace lifecycle job {job_id}"))
     }
 
-    fn execute_create_lifecycle_job(
+    pub(crate) fn execute_create_lifecycle_job(
         &self,
         job_id: i64,
         after_insert: impl FnOnce(&Workspace),
@@ -2675,13 +2767,19 @@ impl WorkspaceStore {
         let mut after_insert = Some(after_insert);
         let workspace_id = if let Some(workspace_id) = job.workspace_id {
             Some(workspace_id)
-        } else {
+        } else if payload.base_resolved {
             self.workspace_id_for_create_job_payload(&payload.input)?
+        } else {
+            // Its workspace would be linked, and this name is a wish: one that
+            // has it already is not the one this job was to make.
+            None
         };
 
         let result = if let Some(workspace_id) = workspace_id {
             self.update_workspace_lifecycle_job_workspace_id(job_id, workspace_id)?;
-            self.resume_workspace_creation_by_id(workspace_id)
+            // Recorded before its base was fetched: that is still to be done.
+            let base = (!payload.base_resolved).then_some(payload.input.base_ref);
+            self.resume_workspace_creation_by_id(workspace_id, base)
         } else {
             let resolved_base = payload.base_resolved.then(|| ResolvedBase {
                 base_ref: payload.input.base_ref.clone().unwrap_or_default(),
@@ -2693,7 +2791,13 @@ impl WorkspaceStore {
                 payload.branch_generated,
                 resolved_base,
                 |workspace| {
-                    let _ = self.update_workspace_lifecycle_job_workspace_id(job_id, workspace.id);
+                    self.update_workspace_lifecycle_job_workspace_id(job_id, workspace.id)?;
+                    match &payload.first_message {
+                        Some(message) => self.open_first_chat(job_id, workspace, message),
+                        None => Ok(()),
+                    }
+                },
+                |workspace| {
                     if let Some(callback) = after_insert.take() {
                         callback(workspace);
                     }
@@ -2741,15 +2845,35 @@ impl WorkspaceStore {
         Ok(id)
     }
 
-    fn resume_workspace_creation_by_id(&self, workspace_id: i64) -> Result<Workspace> {
-        let workspace = self.get_by_id(workspace_id)?;
+    /// `unresolved_base` is the base asked for, when it was not fetched yet.
+    fn resume_workspace_creation_by_id(
+        &self,
+        workspace_id: i64,
+        unresolved_base: Option<Option<String>>,
+    ) -> Result<Workspace> {
+        let mut workspace = self.get_by_id(workspace_id)?;
         if workspace.status == "active" {
             return Ok(workspace);
         }
         let repository = self.load_repository_by_id(workspace.repository_id)?;
         let settings = self.repository_settings(&repository.root_path)?;
+        if let Some(requested) = unresolved_base {
+            if !workspace_worktree_ready(&workspace.path, &workspace.branch) {
+                workspace = self.resolve_recorded_base(
+                    &repository,
+                    &settings,
+                    &workspace,
+                    requested.as_deref(),
+                )?;
+            }
+        }
+        // The setup script is the last step, so it may be all that is missing.
+        // One that ran, or still does, is not started a second time.
+        let set_up = !self
+            .ids_for_workspace_kind(workspace.id, ProcessKind::Setup)?
+            .is_empty();
         let create_result =
-            self.finish_workspace_creation(&repository, &settings, &workspace, false);
+            self.finish_workspace_creation(&repository, &settings, &workspace, !set_up);
         if let Err(err) = create_result {
             let _ = self.mark_workspace_status(workspace.id, "failed");
             let _ = self.record_workspace_event(
@@ -3101,6 +3225,20 @@ impl WorkspaceStore {
         )?;
         self.conn
             .execute("DELETE FROM tasks WHERE workspace_id = ?1", [workspace_id])?;
+        // Asking for it again makes a new one.
+        self.conn.execute(
+            "UPDATE workspace_lifecycle_jobs SET request_id = NULL, thread_id = NULL
+             WHERE workspace_id = ?1 AND request_id IS NOT NULL",
+            [workspace_id],
+        )?;
+        // Disk care deletes logs by these dates. A path is given out again when
+        // a name and a process number are, so the last deletion counts.
+        self.conn.execute(
+            "INSERT INTO deleted_workspace_logs (log_path, deleted_at)
+             SELECT DISTINCT log_path, ?2 FROM processes WHERE workspace_id = ?1
+             ON CONFLICT(log_path) DO UPDATE SET deleted_at = excluded.deleted_at",
+            params![workspace_id, timestamp()],
+        )?;
         self.conn.execute(
             "DELETE FROM processes WHERE workspace_id = ?1",
             [workspace_id],
@@ -3113,6 +3251,13 @@ impl WorkspaceStore {
         )?;
         self.conn.execute(
             "DELETE FROM chat_messages
+             WHERE thread_id IN (SELECT id FROM chat_threads WHERE workspace_id = ?1)",
+            [workspace_id],
+        )?;
+        // Thread ids are reused, so a question left behind would turn up in
+        // whichever new chat inherits the id.
+        self.conn.execute(
+            "DELETE FROM provider_interactions
              WHERE thread_id IN (SELECT id FROM chat_threads WHERE workspace_id = ?1)",
             [workspace_id],
         )?;
@@ -11871,6 +12016,8 @@ fn read_codex_rollout_session_meta(path: &Path) -> Result<Option<CodexRolloutMet
 /// The claim names its holder by pid and that pid's start time, so a claim left
 /// behind by a process that has since died (or whose pid has been reused) is
 /// stale and can be taken over; that is how a crashed delete still recovers.
+/// A daemon that restarts in place keeps both, so a claim also names the
+/// program image: one the image before took is stale to the image that runs.
 /// Dropping the claim releases it.
 #[derive(Debug)]
 pub struct JobClaim {
@@ -11887,7 +12034,13 @@ impl JobClaim {
             .map(|start| start.to_string())
             .unwrap_or_else(|| "-".to_owned());
         let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
-        format!("{pid}:{start}:{nonce}")
+        format!("{pid}:{start}:{}-{nonce}", Self::image())
+    }
+
+    /// Names this run of the program, which a process id does not.
+    fn image() -> &'static str {
+        static IMAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        IMAGE.get_or_init(|| uuid::Uuid::new_v4().simple().to_string())
     }
 
     fn held(db_path: &Path, job_id: i64, token: String) -> Self {
@@ -11909,7 +12062,10 @@ fn job_claim_holder_alive(token: &str) -> bool {
         return false;
     };
     if pid == std::process::id() {
-        return true;
+        return parts
+            .next()
+            .and_then(|rest| rest.split_once('-'))
+            .is_some_and(|(image, _)| image == JobClaim::image());
     }
     if !crate::platform::process_alive(pid) {
         return false;
@@ -14106,19 +14262,39 @@ fn remote_exists(root_path: &Path, remote_name: &str) -> bool {
 /// The start point for a new workspace: the requested base, or the
 /// configured workspace base branch, or the repository default — fetched from
 /// the remote and resolved per `workspace_base::resolve_create_base`.
-fn resolve_workspace_create_base(
-    repository: &RepositoryRecord,
-    settings: &RepositorySettings,
-    requested: Option<&str>,
-) -> ResolvedBase {
-    let default_branch = settings
+fn workspace_default_base<'a>(
+    repository: &'a RepositoryRecord,
+    settings: &'a RepositorySettings,
+) -> &'a str {
+    settings
         .customization
         .workspace_defaults
         .base_branch
         .as_deref()
         .map(str::trim)
         .filter(|branch| !branch.is_empty())
-        .unwrap_or(&repository.default_branch);
+        .unwrap_or(&repository.default_branch)
+}
+
+/// The base by name alone, without asking the remote.
+fn workspace_create_base_name(
+    repository: &RepositoryRecord,
+    settings: &RepositorySettings,
+    requested: Option<&str>,
+) -> String {
+    requested
+        .map(str::trim)
+        .filter(|base| !base.is_empty())
+        .unwrap_or_else(|| workspace_default_base(repository, settings))
+        .to_owned()
+}
+
+fn resolve_workspace_create_base(
+    repository: &RepositoryRecord,
+    settings: &RepositorySettings,
+    requested: Option<&str>,
+) -> ResolvedBase {
+    let default_branch = workspace_default_base(repository, settings);
     resolve_create_base(
         &repository.root_path,
         &repository.remote_name,
@@ -19578,8 +19754,28 @@ CUSTOM_VALUE = "from-settings"
             )
             .unwrap();
 
+        store
+            .conn
+            .execute(
+                "INSERT INTO provider_interactions (
+                    id, provider_key, workspace, thread_id, session_id, native_id, kind,
+                    title, detail, choices_json, native_request_json, request_fingerprint,
+                    status, created_at
+                 ) VALUES ('ask-1', 'claude', 'berlin', ?1, ?2, 'n', '\"question\"',
+                    't', 'd', '[]', '{}', 'f', 'pending', '1')",
+                params![thread.id, process.id],
+            )
+            .unwrap();
+
         let deleted = store.delete("berlin", false, false).unwrap();
 
+        let orphan_questions: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM provider_interactions", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(orphan_questions, 0);
         assert_eq!(deleted.name, "berlin");
         assert!(workspace.path.exists());
         assert!(store.get_by_name("berlin").is_err());

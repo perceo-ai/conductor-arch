@@ -471,6 +471,37 @@ to sleep when idle, with the app open or closed. The screen still turns off, and
 closing the lid still sleeps. It lets go when the last turn ends or an agent
 waits for you, and below 10% battery. It is on by default, and macOS only.
 
+```bash
+archductor archcar disk                 # what conversations and logs take up
+archductor archcar disk free-up         # list what would be deleted
+archductor archcar disk free-up --yes   # delete it and shrink the database
+```
+
+Once a day the daemon deletes by itself, and only this:
+
+| What | When |
+|---|---|
+| Logs of programs that have ended, in **archived** workspaces | 30 days after the program ended, the log was last written and the workspace was archived |
+| Logs of **deleted** workspaces | 30 days after the workspace was deleted, and 30 days after they were last written. The deletion date is written down when a workspace is deleted; a log without one is never deleted by itself |
+| Answered or withdrawn agent questions of **archived** workspaces | 30 days after they were settled, and 30 days after archiving. Those of a deleted workspace go when it is deleted, with its chats |
+| `desktop.log`, left by the desktop app before this one | 30 days after it was last written |
+
+It does not touch anything of an active workspace. In an archived one the newest
+log of each kind stays, and so does the log of a session whose conversation was
+recorded nowhere else.
+
+`free-up` (or **Settings → Advanced → Free up space**) goes further, and says
+first what goes. It deletes the same things from active workspaces too, again
+only after 30 days, logs of that age that no workspace knows, and the raw copies
+of what an agent's CLI sent, which are kept to look into faults and never shown. Then it writes the database file
+afresh, which is the only way it gets smaller the first time. That last step
+waits until no agent is in the middle of a turn, gives way if one starts, and
+needs free space of about twice the database's size. Afterwards the file shrinks
+by itself.
+
+Neither ever deletes chat messages, attachments, drafts, notes, files, branches
+or commits.
+
 ## MCP and skills
 
 ```bash

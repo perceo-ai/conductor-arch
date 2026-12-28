@@ -13,6 +13,7 @@
 
 use super::access::AccessLevel;
 use super::protocol::{ArchcarEvent, ArchcarResponse};
+use crate::workspace_start::WorkspacePreparing;
 
 /// The one error text a sub-`full` connection sees in place of a failure's
 /// detail. Details can name files and accounts; they belong in the log.
@@ -239,6 +240,15 @@ fn guest_workspace(
         // none of the ask's words in it.
         waiting: workspace.waiting,
         run_running: workspace.run_running,
+        // How far it is, without the reason it failed: that can name files.
+        preparing: workspace.preparing.map(|preparing| match preparing {
+            WorkspacePreparing::Creating => WorkspacePreparing::Creating,
+            WorkspacePreparing::SettingUp => WorkspacePreparing::SettingUp,
+            WorkspacePreparing::Failed { has_files, .. } => WorkspacePreparing::Failed {
+                reason: None,
+                has_files,
+            },
+        }),
         changed_files: workspace.changed_files,
         diff_additions: workspace.diff_additions,
         diff_deletions: workspace.diff_deletions,

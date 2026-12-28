@@ -10,6 +10,7 @@
 //! may be pointed at another computer. `reconcile` checks both against every
 //! current inventory read; see [`Sighting`].
 
+mod arrange;
 mod reconcile;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::daemon::DaemonId;
 use crate::domain::{ChatId, LayoutPresetId, WorkspaceId};
 
+pub use arrange::{Section, SectionId};
 use reconcile::Known;
 pub use reconcile::Sighting;
 
@@ -108,6 +110,15 @@ impl PaneLayout {
 pub struct DaemonView {
     /// Workspaces kept at the top of their repository in the sidebar.
     pub pinned_workspaces: BTreeSet<WorkspaceId>,
+    /// Sections of the person's own, from top to bottom.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<Section>,
+    /// The section a workspace is filed in, in place of its repository.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    filed: BTreeMap<WorkspaceId, SectionId>,
+    /// The order the person dragged rows into, group after group.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    order: Vec<WorkspaceId>,
     /// Sidebar sections the person folded shut, by the sidebar's section key.
     pub collapsed_sections: BTreeSet<String>,
     /// The layout preset each workspace was last shown in.
@@ -142,6 +153,9 @@ impl DaemonView {
     const fn new() -> Self {
         Self {
             pinned_workspaces: BTreeSet::new(),
+            sections: Vec::new(),
+            filed: BTreeMap::new(),
+            order: Vec::new(),
             collapsed_sections: BTreeSet::new(),
             layout_presets: BTreeMap::new(),
             last_chats: BTreeMap::new(),
@@ -188,6 +202,8 @@ impl DaemonView {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.pinned_workspaces.is_empty()
+            && self.sections.is_empty()
+            && self.order.is_empty()
             && self.collapsed_sections.is_empty()
             && self.layout_presets.is_empty()
             && self.last_chats.is_empty()
@@ -207,6 +223,8 @@ impl DaemonView {
             .chain(chats)
             .chain(panes)
             .chain(drafts)
+            .chain(self.filed.keys())
+            .chain(&self.order)
             .copied()
             .collect()
     }
@@ -214,6 +232,8 @@ impl DaemonView {
     /// Drop everything remembered about `workspace`.
     fn forget_workspace(&mut self, workspace: WorkspaceId) {
         self.pinned_workspaces.remove(&workspace);
+        self.filed.remove(&workspace);
+        self.order.retain(|placed| *placed != workspace);
         self.layout_presets.remove(&workspace);
         self.last_chats.remove(&workspace);
         self.panes.retain(|pane| pane != workspace);

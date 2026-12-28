@@ -1,3 +1,5 @@
+mod start_workspace;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -46,6 +48,7 @@ use crate::repository::{AddRepository, RepositoryStore};
 use crate::session_state::AgentSessionState;
 use crate::workspace::WorkspaceStatusLine;
 use crate::workspace::{CreateWorkspace, SessionKind, WorkspaceStore};
+use crate::workspace_start::WorkspaceStart;
 
 pub struct ArchcarServer {
     listener: LocalListener,
@@ -427,13 +430,9 @@ impl ArchcarServer {
     pub fn bind(paths: AppPaths) -> Result<Self> {
         fs::create_dir_all(&paths.state_dir)?;
         if let Err(err) = WorkspaceStore::open_app_with_logs(&paths.database_path, &paths.logs_dir)
-            .and_then(|store| {
-                store.recover_workspace_lifecycle_jobs()?;
-                store.reconcile_script_processes()?;
-                Ok(())
-            })
+            .and_then(|store| store.reconcile_script_processes())
         {
-            warn!(error = %err, "archcar workspace recovery failed");
+            warn!(error = %err, "archcar could not look after scripts from before");
         }
         let endpoint_path = paths.archcar_endpoint_path();
         if let Some(parent) = endpoint_path.parent() {
@@ -526,6 +525,7 @@ impl ArchcarServer {
 
     pub fn serve(mut self) -> Result<()> {
         let shutdown = Arc::new(AtomicBool::new(false));
+        start_workspace::carry_on(&self.state);
         spawn_queued_input_startup_sweep(&self.state);
         spawn_background_task_supervisor(&self.state, Arc::clone(&shutdown));
         spawn_archductor_watcher(&self.state, Arc::clone(&shutdown));
@@ -536,6 +536,8 @@ impl ArchcarServer {
         spawn_update_check_refresher(&self.state, Arc::clone(&shutdown));
         let working = Arc::clone(&self.state);
         crate::keep_awake::watch(move || agents_working(&working));
+        let working = Arc::clone(&self.state);
+        crate::disk_care::watch(move || agents_working(&working));
         spawn_chat_projection_backfill(&self.state);
         spawn_expired_token_device_sweeper(&self.state, Arc::clone(&shutdown));
         // Kept for an in-place restart: the listener thread drops its own
@@ -596,6 +598,7 @@ impl ArchcarServer {
         let shutdown_result = shutdown_managed_sessions(&self.state, "Archcar is shutting down.");
         put_back_held_inputs_at_shutdown(&self.state);
         crate::keep_awake::stop();
+        crate::disk_care::stop();
         if serve_error.is_none()
             && RESTART_REQUESTED.load(Ordering::SeqCst)
             && !SIGNALLED.load(Ordering::SeqCst)
@@ -2109,7 +2112,9 @@ fn subscribe_may_drain_queued_inputs(access: super::access::AccessLevel) -> bool
 
 fn spawn_queued_input_startup_sweep(state: &Arc<Mutex<ServerState>>) {
     let state = Arc::clone(state);
-    std::thread::spawn(move || drain_every_queued_chat_thread(&state));
+    std::thread::spawn(move || {
+        drain_every_queued_chat_thread(&state);
+    });
 }
 
 fn drain_every_queued_chat_thread(state: &Arc<Mutex<ServerState>>) {
@@ -4426,6 +4431,26 @@ fn dispatch_request_with_auth(
                 message: err.to_string(),
             },
         },
+        ArchcarRequest::StartWorkspace {
+            repository,
+            name,
+            branch,
+            base_ref,
+            first_message,
+            request_id,
+        } => start_workspace::start(
+            state,
+            WorkspaceStart {
+                input: CreateWorkspace {
+                    repository_name: repository,
+                    name,
+                    branch,
+                    base_ref,
+                },
+                first_message,
+                request_id,
+            },
+        ),
         ArchcarRequest::CreateWorkspaceFromPrompt {
             repository,
             prompt,
@@ -4950,6 +4975,22 @@ fn dispatch_request_with_auth(
         ArchcarRequest::GetKeepAwake => ArchcarResponse::KeepAwakeStatus {
             status: crate::keep_awake::shared().status(),
         },
+        ArchcarRequest::GetDiskCare => ArchcarResponse::DiskCareStatus {
+            status: crate::disk_care::shared().status(),
+        },
+        ArchcarRequest::PlanFreeUpDisk => match crate::disk_care::shared().plan() {
+            Ok(plan) => ArchcarResponse::DiskCarePlan { plan },
+            Err(err) => ArchcarResponse::Error {
+                message: format!("{err:#}"),
+            },
+        },
+        ArchcarRequest::FreeUpDisk => {
+            let care = crate::disk_care::shared();
+            care.free_up();
+            ArchcarResponse::DiskCareStatus {
+                status: care.status(),
+            }
+        }
         ArchcarRequest::SetKeepAwake { enabled } => {
             let keep_awake = crate::keep_awake::shared();
             match keep_awake.set_enabled(enabled) {
@@ -5555,6 +5596,7 @@ fn broadcast_inventory_change_for_response(
             })
         }
         ArchcarResponse::WorkspaceCreated { name, .. }
+        | ArchcarResponse::WorkspaceStarted { name, .. }
         | ArchcarResponse::WorkspaceUpdated { name }
         | ArchcarResponse::WorkspaceRemoved { name } => Some(ArchcarEvent::InventoryChanged {
             scope: "workspaces".to_owned(),
@@ -7170,6 +7212,10 @@ fn drain_queued_input_once(state: &Arc<Mutex<ServerState>>, thread_id: i64) -> R
     if store.chat_queue_is_held(thread_id)? {
         return Ok(());
     }
+    // A workspace still being made has nowhere to work yet.
+    if store.chat_waits_for_workspace(thread_id)? {
+        return start_workspace::follow(state, &store, thread_id);
+    }
     let session_kind = queued.session_kind;
 
     let handle = ready_session_handle_for_thread(state, thread_id, session_kind)
@@ -8735,6 +8781,8 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::GetServiceStatus
             | ArchcarRequest::GetUpdateStatus
             | ArchcarRequest::GetKeepAwake
+            | ArchcarRequest::GetDiskCare
+            | ArchcarRequest::PlanFreeUpDisk
             | ArchcarRequest::ServiceDoctor
             | ArchcarRequest::GetRemoteAccess
             | ArchcarRequest::DiscoverTailscalePeers { .. }
@@ -9017,6 +9065,7 @@ fn workspace_summary_from_status_line(
     changed_files: usize,
     tasks: crate::workspace_intel::TaskCounts,
     waiting: Option<ArchcarWaiting>,
+    preparing: Option<crate::workspace_start::WorkspacePreparing>,
 ) -> ArchcarWorkspaceSummary {
     let WorkspaceStatusLine {
         workspace,
@@ -9044,6 +9093,7 @@ fn workspace_summary_from_status_line(
         awaiting_input: waiting.is_some(),
         waiting,
         run_running,
+        preparing,
         changed_files,
         diff_additions,
         diff_deletions,
@@ -9067,9 +9117,11 @@ fn workspace_summaries(
         let lines = store.list_status_without_git()?;
         let task_counts = store.task_counts_by_workspace().unwrap_or_default();
         let awaiting = workspaces_awaiting_input(db_path, &store);
+        let mut preparing = store.workspaces_preparing().unwrap_or_default();
         Ok(lines
             .into_iter()
             .map(|mut line| {
+                let preparing = preparing.remove(&line.workspace.id);
                 let changed_files = fill_status_line_from_facts(&mut line, git_facts, |name| {
                     store.stored_git_facts(name).ok().flatten()
                 });
@@ -9078,7 +9130,7 @@ fn workspace_summaries(
                     .copied()
                     .unwrap_or_default();
                 let waiting = awaiting.get(&line.workspace.name).copied();
-                workspace_summary_from_status_line(line, changed_files, tasks, waiting)
+                workspace_summary_from_status_line(line, changed_files, tasks, waiting, preparing)
             })
             .collect())
     })
@@ -9805,6 +9857,14 @@ fn ensure_chat_thread_session(
                 "{} chat threads do not auto-spawn a session; start one explicitly",
                 kind.as_str()
             ),
+        };
+    }
+    let db_path = state.lock().unwrap().db_path.clone();
+    let unmade =
+        WorkspaceStore::open_app(&db_path).and_then(|store| store.workspace_is_unmade(&workspace));
+    if unmade.unwrap_or(false) {
+        return ArchcarResponse::Error {
+            message: format!("workspace {workspace} is not ready yet"),
         };
     }
     refresh_session_workspace_names(state);
@@ -12526,6 +12586,7 @@ mod tests {
                     awaiting_input: false,
                     waiting: None,
                     run_running: false,
+                    preparing: None,
                     changed_files: 0,
                     diff_additions: 0,
                     diff_deletions: 0,

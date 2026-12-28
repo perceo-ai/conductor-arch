@@ -5,7 +5,7 @@ use rune_kit::shell::{RowStatus, SidebarRow};
 
 use super::marks::{self, Mark};
 use super::model::{ArchductorRow, Watch, WorkspaceRow};
-use super::{ask, menus, peeks};
+use super::{ask, drag, menus, peeks, selection};
 use crate::domain::{Activity, WorkspaceDrag};
 use crate::screens::workspace::{alerts, composer};
 use crate::state::{AppState, Route};
@@ -21,15 +21,13 @@ fn go(route: Route) -> impl Fn(&mut AppState, &mut Tx) + 'static {
 }
 
 /// A click on a workspace opens it. On the one already open, it goes to the
-/// chat there that has waited longest for the person.
-fn select(row: &WorkspaceRow) -> impl Fn(&mut AppState, &mut Tx) + 'static {
-    let (name, open) = (row.name.clone(), row.selected);
-    move |app, _| {
-        if open {
-            alerts::go_to_unread_in(app, &name);
-        } else {
-            update(app, Msg::Navigate(Route::Workspace { name: name.clone() }));
-        }
+/// chat there that has waited longest for the person. With Command or
+/// Shift held it selects.
+fn choose(row: &WorkspaceRow) -> impl Fn(&mut AppState, &mut Tx) + 'static {
+    let (id, name) = (row.id, row.name.clone());
+    move |app, tx| {
+        let by_pointer = tx.press_point().is_some();
+        selection::choose(app, id, &name, tx.mods(), by_pointer);
     }
 }
 
@@ -111,6 +109,12 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
     } else {
         summary
     };
+    let chosen = app.shell.sidebar_state.selected.contains(&row.id);
+    let summary = if chosen {
+        strings::sidebar_arrange::with_selected(&summary)
+    } else {
+        summary
+    };
     // An agent waiting for an answer is not at work: the row keeps its
     // branch glyph and says so with the mark at its end. Nor is one that is
     // alive and parked after its turn: the daemon counts it among the
@@ -131,7 +135,7 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
         .avatar(lead)
         .height(ui.theme.density.row)
         .selected(row.selected)
-        .on_select(select(row));
+        .on_select(choose(row));
     let built = match extras(ui, row, unsent) {
         Some(extras) => built.trailing(extras),
         None => built,
@@ -152,6 +156,12 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
             name: row.name.clone(),
         })
         .drag_preview_label(row.title.clone());
+    let built = drag::row(app, ui, built, row.id);
+    let built = if chosen {
+        built.fill(ui.theme.accent.wash.into())
+    } else {
+        built
+    };
     let built = context(built, &key, sidebar_menus::WORKSPACE_MENU, move |app| {
         menus::workspace(app, &name)
     })

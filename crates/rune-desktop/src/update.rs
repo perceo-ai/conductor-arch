@@ -148,6 +148,8 @@ fn machine_changed(state: &mut AppState, daemon: DaemonId, label: String) {
     state.nav = Nav::default();
     state.connection = Connection::Connecting;
     state.shell.notice = None;
+    // Selected rows are kept by id, and another machine reuses the ids.
+    crate::shell::sidebar::clear_selection(state);
     refresh(state);
     screens::on_enter(state);
 }

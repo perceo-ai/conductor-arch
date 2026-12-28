@@ -8,6 +8,7 @@ use crate::archcar::harness_contract::{
 };
 use crate::background_tasks::{BackgroundTask, StartBackgroundTask};
 use crate::codex_tui::{CodexContextUsage, CodexInlineEvent};
+use crate::disk_care::{DiskCarePlan, DiskCareStatus};
 use crate::doctor::SetupReport;
 use crate::keep_awake::KeepAwakeStatus;
 use crate::provider_events::ProviderEventRecord;
@@ -24,6 +25,7 @@ use crate::workspace_intel::{
     ContextAttachment, ContextBriefing, DiffContribution, SessionContribution, SessionOverlap,
     SessionRunRecord, Summary, SummaryRefreshResult, Task, TaskSyncResult, TaskUpdate,
 };
+use crate::workspace_start::{WorkspaceFirstMessage, WorkspacePreparing};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RpcEnvelope<T> {
@@ -732,6 +734,26 @@ pub enum ArchcarRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base_ref: Option<String>,
     },
+    /// Create a workspace and answer as soon as it is recorded, with its
+    /// first chat and message when one is given. Fetching the base, checking
+    /// out the files and the setup script follow, and the message is sent
+    /// once they are done. The workspace list says how far it is.
+    StartWorkspace {
+        repository: String,
+        /// Blank picks a name, and a branch after it.
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        branch: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_ref: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first_message: Option<WorkspaceFirstMessage>,
+        /// Sending a request again under the same id answers with the
+        /// workspace it made the first time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+    },
     CreateWorkspaceFromPrompt {
         repository: String,
         prompt: String,
@@ -961,6 +983,13 @@ pub enum ArchcarRequest {
     SetKeepAwake {
         enabled: bool,
     },
+    /// How much the daemon stores on its disk, and whether it is tidying up.
+    GetDiskCare,
+    /// What `FreeUpDisk` would drop. Show it to the person before sending that.
+    PlanFreeUpDisk,
+    /// Drop what is no longer needed and shrink the database file. Answers at
+    /// once; `GetDiskCare` follows the work.
+    FreeUpDisk,
     /// Resolve the tools the daemon needs against the *service's* PATH rather
     /// than the caller's, which is the difference that makes a service-hosted
     /// daemon fail where the shell succeeds.
@@ -1646,6 +1675,14 @@ pub enum ArchcarResponse {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         warning: Option<String>,
     },
+    /// The workspace is recorded and still being made.
+    WorkspaceStarted {
+        name: String,
+        /// The chat with the first message. `None` when there was no message,
+        /// or it could not be recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread_id: Option<i64>,
+    },
     WorkspaceUpdated {
         name: String,
     },
@@ -1677,6 +1714,12 @@ pub enum ArchcarResponse {
     },
     KeepAwakeStatus {
         status: KeepAwakeStatus,
+    },
+    DiskCareStatus {
+        status: DiskCareStatus,
+    },
+    DiskCarePlan {
+        plan: DiskCarePlan,
     },
     /// The update is in place and the daemon restarts right after answering;
     /// the service manager (or the desktop app) starts the new binary.
@@ -1991,6 +2034,9 @@ pub struct ArchcarWorkspaceSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<ArchcarWaiting>,
     pub run_running: bool,
+    /// Set while the workspace is not ready for its first message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparing: Option<WorkspacePreparing>,
     pub changed_files: usize,
     pub diff_additions: usize,
     pub diff_deletions: usize,
@@ -2709,6 +2755,19 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::RemoveRepository { repository } => {
             format!("remove_repository repository={repository}")
         }
+        // The message is a person's text and stays out of the log.
+        ArchcarRequest::StartWorkspace {
+            repository,
+            name,
+            branch,
+            base_ref,
+            first_message,
+            request_id: _,
+        } => format!(
+            "start_workspace repository={repository} name={name} branch={branch} base={} message={}",
+            base_ref.as_deref().unwrap_or("default"),
+            first_message.is_some()
+        ),
         ArchcarRequest::CreateWorkspace {
             repository,
             name,
@@ -2907,6 +2966,9 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ),
         ArchcarRequest::SetAutoUpdate { enabled } => format!("set_auto_update enabled={enabled}"),
         ArchcarRequest::GetKeepAwake => "get_keep_awake".to_owned(),
+        ArchcarRequest::GetDiskCare => "get_disk_care".to_owned(),
+        ArchcarRequest::PlanFreeUpDisk => "plan_free_up_disk".to_owned(),
+        ArchcarRequest::FreeUpDisk => "free_up_disk".to_owned(),
         ArchcarRequest::SetKeepAwake { enabled } => format!("set_keep_awake enabled={enabled}"),
         ArchcarRequest::ServiceDoctor => "service_doctor".to_owned(),
         ArchcarRequest::InstallService { input } => format!(
@@ -3542,6 +3604,9 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             Some(warning) => format!("workspace_created name={name} warning={warning}"),
             None => format!("workspace_created name={name}"),
         },
+        ArchcarResponse::WorkspaceStarted { name, thread_id } => {
+            format!("workspace_started name={name} thread_id={thread_id:?}")
+        }
         ArchcarResponse::WorkspaceUpdated { name } => format!("workspace_updated name={name}"),
         ArchcarResponse::WorkspaceRemoved { name } => format!("workspace_removed name={name}"),
         ArchcarResponse::ReviewCommentAdded { comment } => {
@@ -3575,6 +3640,14 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             status.restart_pending,
             status.can_self_update,
             status.auto_update
+        ),
+        ArchcarResponse::DiskCarePlan { plan } => format!(
+            "disk_care_plan logs={} log_bytes={} questions={} raw_copies={}",
+            plan.logs, plan.log_bytes, plan.questions, plan.raw_copies
+        ),
+        ArchcarResponse::DiskCareStatus { status } => format!(
+            "disk_care_status database_bytes={} log_bytes={} activity={:?}",
+            status.database_bytes, status.log_bytes, status.activity
         ),
         ArchcarResponse::KeepAwakeStatus { status } => format!(
             "keep_awake_status enabled={} held={} reason={:?}",

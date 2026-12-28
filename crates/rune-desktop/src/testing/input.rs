@@ -1,6 +1,8 @@
 //! Pointer, focus and clock control for the harness: what overlay tests
 //! need beyond clicking a key.
 
+use rune::{Mods, PhysicalInput};
+
 use super::Harness;
 
 impl Harness {
@@ -48,6 +50,17 @@ impl Harness {
         self.runtime.pointer_move(x, y);
         self.runtime.secondary_down(x, y);
         self.runtime.secondary_up(x, y);
+        self.settle();
+    }
+
+    /// Click the element with this key while holding modifier keys.
+    pub fn click_with(&mut self, key: &str, mods: Mods) {
+        self.settle();
+        let (x, y) = self.center(key);
+        self.runtime.physical_input(PhysicalInput::Modifiers(mods));
+        self.click_at(x, y);
+        self.runtime
+            .physical_input(PhysicalInput::Modifiers(Mods::default()));
         self.settle();
     }
 

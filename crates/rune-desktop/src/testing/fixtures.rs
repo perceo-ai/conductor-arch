@@ -124,6 +124,7 @@ pub fn workspace(id: i64, name: &str, repository: &str) -> ArchcarWorkspaceSumma
         awaiting_input: false,
         waiting: None,
         run_running: false,
+        preparing: None,
         changed_files: 0,
         diff_additions: 0,
         diff_deletions: 0,

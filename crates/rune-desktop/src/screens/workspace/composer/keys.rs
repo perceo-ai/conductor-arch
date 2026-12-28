@@ -78,6 +78,7 @@ pub const TAKE_BACK: &str = "take-back";
 pub const CUT_OFF: &str = "cut-off";
 pub const RESUME: &str = "resume";
 pub const RESUME_ALL: &str = "resume-all";
+pub const PREPARING: &str = "preparing";
 pub const RESTART: &str = "restart";
 pub const SIGN_IN: &str = "sign-in";
 pub const DISMISS: &str = "dismiss";

@@ -213,11 +213,7 @@ fn rank(query: &str, entry: &Entry) -> Option<u32> {
 /// Every result but the files, unfiltered: commands in table order, then
 /// workspaces in sidebar order, then Archductors, settings pages and chats.
 fn everything(app: &AppState) -> impl Iterator<Item = Entry> {
-    let sidebar = SidebarModel::build(SidebarInput {
-        inventory: &app.inventory,
-        route: app.nav.current(),
-        pinned: &app.prefs.view(&app.daemon.identity()).pinned_workspaces,
-    });
+    let sidebar = SidebarModel::build(SidebarInput::of(app));
     let commands = COMMANDS
         .iter()
         // Offering to open the palette from inside it would be noise.

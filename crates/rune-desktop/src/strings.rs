@@ -50,6 +50,7 @@ pub mod settings;
 pub mod shell;
 pub mod shortcuts;
 pub mod sidebar;
+pub mod sidebar_arrange;
 pub mod sidebar_menus;
 pub mod sidebar_peeks;
 pub mod summary;

@@ -114,6 +114,15 @@ fn answer(
         .respond(move |request| wanted(request).then(&response));
 }
 
+/// Answer as a daemon older than the request does.
+fn not_known(harness: &Harness, asks: fn(&ArchcarRequest) -> bool) {
+    harness.daemon.respond(move |request| {
+        asks(request).then(|| ArchcarResponse::Error {
+            message: "unknown variant `start_workspace`, expected one of".to_owned(),
+        })
+    });
+}
+
 fn refuse(harness: &Harness, wanted: fn(&ArchcarRequest) -> bool) {
     answer(harness, wanted, || ArchcarResponse::Error {
         message: REFUSAL.to_owned(),
@@ -383,37 +392,17 @@ fn a_prompt_runs_on_the_model_picked_in_the_dialog() {
         "new-workspace-agent-option-{}",
         crate::ui::agent_model_choice_id("claude", Some(&other))
     ));
-    answer(&harness, is_create, created);
-    harness.daemon.respond(|request| match request {
-        ArchcarRequest::CreateChatThread { provider, .. } => {
-            Some(ArchcarResponse::ChatThreadCreated {
-                thread: ArchcarChatThread {
-                    id: 7,
-                    provider: provider.clone(),
-                    title: String::new(),
-                    status: "idle".to_owned(),
-                    model: None,
-                    effort_mode: None,
-                    fast_mode: false,
-                    updated_at: "1766400000".to_owned(),
-                    archived_at: None,
-                },
-            })
-        }
-        ArchcarRequest::EnsureChatThreadSession { .. } | ArchcarRequest::QueueChatInput { .. } => {
-            Some(ArchcarResponse::Ack)
-        }
-        _ => None,
+    answer(&harness, is_start, || ArchcarResponse::WorkspaceStarted {
+        name: "new-one".to_owned(),
+        thread_id: Some(7),
     });
     harness.type_into("new-workspace-task", "Fix the sidebar width");
     harness.click("new-workspace-submit");
-    let session = sent(&harness, |request| {
-        matches!(request, ArchcarRequest::EnsureChatThreadSession { .. })
-    });
-    let Some(ArchcarRequest::EnsureChatThreadSession { harness: options, .. }) = session else {
-        panic!("no session was started: {session:?}");
+    let started = sent(&harness, is_start);
+    let Some(ArchcarRequest::StartWorkspace { first_message, .. }) = started else {
+        panic!("the workspace was not started: {started:?}");
     };
-    assert_eq!(options.and_then(|options| options.model), Some(other));
+    assert_eq!(first_message.and_then(|message| message.model), Some(other));
 }
 
 /// One list holds every agent's models: picking a model of another agent
@@ -621,9 +610,75 @@ fn a_branch_workspace_sends_what_was_typed() {
     assert!(harness.has_text(copy::new_workspace::CREATED));
 }
 
+fn is_start(request: &ArchcarRequest) -> bool {
+    matches!(request, ArchcarRequest::StartWorkspace { .. })
+}
+
 #[test]
-fn a_prompt_creates_the_workspace_then_sends_the_first_message() {
+fn a_prompt_opens_the_workspace_with_one_request() {
     let mut harness = start(true, new_workspace());
+    answer(&harness, is_start, || ArchcarResponse::WorkspaceStarted {
+        name: "new-one".to_owned(),
+        thread_id: Some(7),
+    });
+    harness.type_into("new-workspace-task", "Fix the sidebar width");
+    harness.click("new-workspace-submit");
+    let Some(ArchcarRequest::StartWorkspace {
+        repository,
+        name,
+        first_message: Some(message),
+        ..
+    }) = sent(&harness, is_start)
+    else {
+        panic!("the workspace was not started");
+    };
+    assert_eq!((repository.as_str(), name.as_str()), ("conductor", ""));
+    assert_eq!(message.text, "Fix the sidebar width");
+    assert_eq!(message.kind.as_str(), "claude");
+    assert!(message.model.is_some());
+    assert_eq!(sent(&harness, is_create), None, "nothing else is asked");
+    assert!(!harness.has("new-workspace-submit"));
+    assert!(!harness.has_text(copy::new_workspace::FIRST_MESSAGE_NOT_SENT));
+}
+
+/// The service went away in the middle of the request, or its answer did.
+#[test]
+fn a_lost_answer_is_asked_for_again_under_the_same_name() {
+    let mut harness = start(true, new_workspace());
+    not_known(&harness, is_start);
+    answer(
+        &harness,
+        |request| matches!(request, ArchcarRequest::GetDiskCare),
+        || ArchcarResponse::Error {
+            message: REFUSAL.to_owned(),
+        },
+    );
+    harness.type_into("new-workspace-task", "Fix the sidebar width");
+    harness.click("new-workspace-submit");
+    harness.click("new-workspace-submit");
+    harness.type_into("new-workspace-task", "Fix it all: ");
+    harness.click("new-workspace-submit");
+    let names: Vec<_> = harness
+        .daemon
+        .requests()
+        .into_iter()
+        .filter_map(|request| match request {
+            ArchcarRequest::StartWorkspace { request_id, .. } => request_id,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names.len(), 6, "each press asks, and asks again");
+    assert!(names[..4].iter().all(|name| *name == names[0]));
+    assert_ne!(names[4], names[0], "a changed form is a new request");
+    assert_eq!(sent(&harness, is_create), None, "nothing is made twice");
+}
+
+#[test]
+fn an_older_machine_creates_the_workspace_then_gets_the_first_message() {
+    let mut harness = start(true, new_workspace());
+    not_known(&harness, |request| {
+        is_start(request) || matches!(request, ArchcarRequest::GetDiskCare)
+    });
     answer(&harness, is_create, created);
     harness.daemon.respond(|request| match request {
         ArchcarRequest::CreateChatThread { provider, .. } => {
