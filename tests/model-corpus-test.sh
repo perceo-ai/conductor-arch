@@ -18,7 +18,7 @@ fail() {
 }
 
 work_dir="$(mktemp -d)"
-trap 'rm -rf "$work_dir"' EXIT
+trap 'rm -rf "${work_dir:?}"' EXIT
 
 [ -x "$script" ] || fail "generator missing or not executable: scripts/generate-model-corpus.mjs"
 [ -s "$corpus" ] || fail "model corpus missing or empty: model-corpus.json"

@@ -71,7 +71,7 @@ set -e
     || fail "invalid version output did not explain version format"
 
 if [ "$(uname -s)" != "Linux" ]; then
-    rm -rf "$repo_root/dist"
+    rm -rf "${repo_root:?}/dist"
     output="$("$script" --version 0.1.0 --skip-tests --skip-doctor --skip-deny --package)"
     [[ "$output" == *"Linux release artifacts must be built on Linux or by CI"* ]] \
         || fail "non-Linux package mode did not explain package skip"
@@ -107,7 +107,7 @@ output="$("$public_repo_script" --version 0.1.0 --metadata-only)"
     || fail "public repository metadata check did not pass"
 
 tmpdir="$(mktemp -d)"
-trap 'rm -rf "$tmpdir"' EXIT
+trap 'rm -rf "${tmpdir:?}"' EXIT
 mkdir -p "$tmpdir/cli-dist" "$tmpdir/desktop-dist"
 touch "$tmpdir/cli-dist/archductor_0.1.0-1_amd64.deb"
 set +e

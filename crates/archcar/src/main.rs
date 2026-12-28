@@ -125,6 +125,8 @@ fn init_logger(paths: &AppPaths) -> Result<WorkerGuard> {
         .with_ansi(false)
         .with_filter(filter);
     tracing_subscriber::registry().with(layer).try_init()?;
-    tracing::info!(log_path = %log_path.display(), "archcar logger initialized");
+    // `pid` stays first: scripts read it here to stop the daemon they started
+    // (scripts/stop-dev-archcar.sh, scripts/rune-update-proof.sh).
+    tracing::info!(pid = std::process::id(), log_path = %log_path.display(), "archcar logger initialized");
     Ok(guard)
 }
