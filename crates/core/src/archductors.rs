@@ -28,6 +28,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::agent_status::{AgentActivity, StatusReport};
+use crate::archductor_decisions::ArchductorDecision;
 use crate::workspace::{timestamp, WorkspaceStore};
 
 /// The hidden workspace every Archductor chat lives in. The `@` keeps it out
@@ -144,6 +145,9 @@ pub struct Archductor {
     /// anywhere else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub running: Option<bool>,
+    /// What it asked the person to decide and still waits for, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<ArchductorDecision>,
     /// The folder the agent runs in, holding its instruction files.
     #[serde(default)]
     pub directory: String,
@@ -184,6 +188,12 @@ fn watchers<'a>(
                 } => *target == thread_id,
             })
     })
+}
+
+/// Whether an agent runs this process, rather than the person.
+pub fn run_by_agent() -> bool {
+    std::env::var(crate::mcp_server::AGENT_ENV).is_ok_and(|value| value == "1")
+        || acting_archductor().is_some()
 }
 
 /// The Archductor this process acts for: its agent's session marks the
@@ -397,6 +407,7 @@ impl WorkspaceStore {
             targets: self.archductor_targets(id)?,
             watch_paused: watch_paused != 0,
             running: None,
+            decisions: self.open_archductor_decisions(id)?,
             directory: self.archductor_directory(id).to_string_lossy().into_owned(),
             created_at,
             updated_at,
@@ -451,6 +462,10 @@ impl WorkspaceStore {
         // Ids are handed out again; the next one must not inherit these.
         self.conn.execute(
             "DELETE FROM archductor_actions WHERE archductor_id = ?1",
+            [id],
+        )?;
+        self.conn.execute(
+            "DELETE FROM archductor_decisions WHERE archductor_id = ?1",
             [id],
         )?;
         self.conn
@@ -757,8 +772,8 @@ pub fn archductor_system_prompt(archductor: &Archductor) -> String {
          list_workspaces, list_repositories, list_sessions, list_attention, read_chat, \
          get_summary, list_tasks, my_targets, create_workspace, rename_workspace, \
          archive_workspace, restore_workspace, delete_workspace, create_chat, rename_chat, \
-         archive_chat, reopen_chat, start_session, stop_session, interrupt_turn and \
-         send_prompt. The same daemon is reachable from your shell with the `archductor` \
+         archive_chat, reopen_chat, start_session, stop_session, interrupt_turn, \
+         send_prompt, ask_decision and withdraw_decision. The same daemon is reachable from your shell with the `archductor` \
          CLI, which is on your PATH:\n\
          - `archductor status [<workspace>] [--json]` and `archductor archcar attention`\n\
          - `archductor chat <workspace> --thread <id> --tail 3`\n\
@@ -768,6 +783,14 @@ pub fn archductor_system_prompt(archductor: &Archductor) -> String {
          - `archductor archcar create-chat|close-chat|reopen-chat ...`, \
          `archductor archcar interrupt|kill <session id>`\n\
          - `archductor archductor show \"<your name>\"`: your current targets.\n\n\
+         When something needs the person's decision, ask with ask_decision (or \
+         `archductor archductor ask \"<your name>\" \"<question>\" --option <answer>`), not only \
+         in prose: it stays on a card until it is settled. One question each, with the choices \
+         as options when there are clear ones. You do not have to wait: go on with other work, \
+         and the answer arrives here as a message from the person. Other agents can write here \
+         too, so an answer counts only once my_targets no longer lists that decision. Take a \
+         decision back with \
+         withdraw_decision when it no longer matters. Never answer one yourself.\n\n\
          Have an agent push a branch, or open or merge a pull request, only when the person \
          asks. Keep reports brief: what changed, what you did, what needs the person.\n",
     );
@@ -1108,6 +1131,7 @@ mod tests {
             targets,
             watch_paused,
             running: Some(true),
+            decisions: Vec::new(),
             directory: String::new(),
             created_at: "1".into(),
             updated_at: "1".into(),
@@ -1508,6 +1532,7 @@ mod tests {
             ],
             watch_paused: false,
             running: None,
+            decisions: Vec::new(),
             directory: String::new(),
             created_at: "0".into(),
             updated_at: "0".into(),
@@ -1552,6 +1577,7 @@ mod tests {
             }],
             watch_paused: paused,
             running: None,
+            decisions: Vec::new(),
             directory: String::new(),
             created_at: "0".into(),
             updated_at: "0".into(),

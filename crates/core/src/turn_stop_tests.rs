@@ -799,6 +799,20 @@ fn a_message_refused_without_a_result_goes_back_after_a_moment() {
     };
     let later = epoch_now() + 60;
 
+    // Meanwhile a decision in another chat can be answered: that is written
+    // in one transaction, which this must join.
+    let temp = tempfile::tempdir().unwrap();
+    let (store, _) = refused_chat(&temp);
+    let captain = store.create_archductor("Captain", None).unwrap();
+    let asked = store
+        .ask_archductor_decision(captain.id, "Merge now?", None, &[])
+        .unwrap();
+    let yes = crate::archductor_decisions::DecisionReply::Answer {
+        text: "Yes".to_owned(),
+    };
+    store.reply_to_archductor_decision(asked.id, &yes).unwrap();
+    assert_eq!(queued(&store, captain.thread_id).len(), 1);
+
     let temp = tempfile::tempdir().unwrap();
     let (store, thread_id) = refused_chat(&temp);
     assert!(store

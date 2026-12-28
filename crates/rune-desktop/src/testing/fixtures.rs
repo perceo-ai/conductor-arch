@@ -178,6 +178,7 @@ pub fn archductor(id: i64, name: &str, targets: Vec<ArchductorTarget>) -> Archdu
         targets,
         watch_paused: false,
         running: Some(true),
+        decisions: Vec::new(),
         directory: format!("/archductors/{id}"),
         created_at: WHEN.to_owned(),
         updated_at: WHEN.to_owned(),

@@ -192,6 +192,11 @@ private func thread(_ id: Int64, _ title: String, provider: String = "claude", a
         make([.chat(workspace: "berlin", threadID: 3, title: nil)]), workspace: { rows[$0] }))
     #expect(!ArchductorTargetState.needsInput(make([.workspace(name: "paris")]), workspace: { rows[$0] }))
     #expect(!ArchductorTargetState.needsInput(make([.unknown(kind: "x")]), workspace: { rows[$0] }))
+    let asking = Archductor(
+        id: 1, threadID: 2, name: "n", provider: "claude", workspace: "@archductors",
+        targets: [], watchPaused: false, directory: nil, createdAt: "1", updatedAt: "1",
+        decisions: [ArchductorDecision(id: 4, question: "Merge now?")])
+    #expect(ArchductorTargetState.needsInput(asking, workspace: { rows[$0] }))
 }
 
 // --- Agents ---------------------------------------------------------------

@@ -8395,7 +8395,7 @@ fn archcar_session_readiness(
 
 /// Whether an agent runs this command, rather than the person.
 pub(crate) fn sent_by_agent() -> bool {
-    std::env::var(archductor_core::mcp_server::AGENT_ENV).is_ok_and(|value| value == "1")
+    archductor_core::archductors::run_by_agent()
 }
 
 /// Whether a usage limit keeps the chat's messages back. A daemon that cannot

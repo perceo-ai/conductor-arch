@@ -10,6 +10,7 @@ use rune_kit::{Button, ButtonVariant};
 
 use super::actions;
 use super::chips::Chip;
+use super::decisions;
 use super::update::{Msg, send};
 use crate::screens::workspace::chat::{self as timeline, Load as ChatLoad};
 use crate::screens::workspace::composer;
@@ -46,7 +47,8 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
                 .child(watching(app, ui, archductor)),
         )
         .child(chat(app, ui, archductor));
-    page.child(composer::view(app, ui, archductor.thread_id))
+    page.children(decisions::view(app, ui, archductor))
+        .child(composer::view(app, ui, archductor.thread_id))
         .key("archductor")
 }
 

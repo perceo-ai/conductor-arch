@@ -83,6 +83,8 @@ public enum ArchcarEvent: Sendable {
     case inventoryChanged(scope: String, workspace: String?, repository: String?)
     /// An Archductor was created, renamed, deleted, retargeted or paused.
     case archductorsChanged
+    /// An Archductor, whose chat is `threadID`, asks for a decision.
+    case decisionAsked(threadID: Int64, decision: ArchductorDecision)
     case unknown(type: String)
 
     public static let knownTypeNames: Set<String> = [
@@ -92,7 +94,7 @@ public enum ArchcarEvent: Sendable {
         "session_exited", "session_error", "provider_interaction_requested",
         "provider_interaction_resolved", "background_task_updated", "summary_updated",
         "task_updated", "workspace_renamed", "chat_thread_renamed", "inventory_changed",
-        "archductors_changed", "chat_stop_changed"
+        "archductors_changed", "chat_stop_changed", "decision_asked"
     ]
 }
 
@@ -100,7 +102,7 @@ extension ArchcarEvent: Decodable {
     private enum CodingKeys: String, CodingKey {
         case type
         case workspace, kind, pid, status, message, scope, repository, title, capabilities
-        case interaction, task
+        case interaction, task, decision
         case summaryID = "summary_id", scopeType = "scope_type"
         case scopeID = "scope_id", taskID = "task_id"
         case sessionID = "session_id", threadID = "thread_id"
@@ -196,6 +198,10 @@ extension ArchcarEvent: Decodable {
                 repository: try c.decodeIfPresent(String.self, forKey: .repository))
         case "archductors_changed":
             self = .archductorsChanged
+        case "decision_asked":
+            self = .decisionAsked(
+                threadID: try c.decode(Int64.self, forKey: .threadID),
+                decision: try c.decode(ArchductorDecision.self, forKey: .decision))
         case let other:
             self = .unknown(type: other)
         }

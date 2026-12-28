@@ -3,6 +3,8 @@
 //!
 //! - `view`, `chips`: the page: who it is, what it watches, its one chat.
 //! - `actions`: its status, and behind it what it did lately.
+//! - `decisions`: what it asked the person to decide, as cards over the
+//!   message field.
 //! - `chat`: where its chat lives, for the workspace composer drawn under it.
 //! - `dialogs`, `forms`, `picker`: new Archductor, and what one watches.
 //! - `selection`, `catalog`: what is picked, and what there is to pick.
@@ -16,6 +18,7 @@ mod actions;
 pub mod catalog;
 mod chat;
 mod chips;
+mod decisions;
 mod dialogs;
 mod forms;
 mod picker;
@@ -77,6 +80,7 @@ impl Screen for Registration {
     }
 
     fn on_archductors(app: &mut AppState) {
+        decisions::forget_settled(app);
         // What is known of a chat whose Archductor is gone is of no use.
         let kept = app.inventory.archductors();
         let chats = &mut app.screens.archductor.chats;

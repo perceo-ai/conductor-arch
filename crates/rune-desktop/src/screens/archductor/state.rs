@@ -11,6 +11,7 @@ use rune::TextEdit;
 
 use super::actions::Latest;
 use super::catalog::Catalog;
+use super::decisions::Replies;
 use super::selection::Selection;
 use crate::screens::dialogs::Submit;
 use crate::screens::workspace::ChatSummary;
@@ -53,6 +54,8 @@ pub struct State {
     pub chats: HashMap<i64, ChatSummary>,
     /// What the Archductor on show did lately, as last read.
     pub latest: Latest,
+    /// What is being replied to the decisions it asked for.
+    pub replies: Replies,
     pub create: Option<CreateForm>,
     pub watch: Option<WatchForm>,
     /// Counts dialog openings, so an answer for an earlier one is not

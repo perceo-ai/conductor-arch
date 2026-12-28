@@ -4,6 +4,7 @@ pub mod agent_status;
 pub mod agent_tools;
 pub mod archcar;
 pub mod archductor_actions;
+pub mod archductor_decisions;
 pub mod archductors;
 pub mod attention;
 pub mod background_tasks;

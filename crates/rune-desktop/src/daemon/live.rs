@@ -86,6 +86,8 @@ impl LiveTransport {
                 MachineAddress::Ssh(target) => ArchcarClient::ssh(target.clone()),
             },
         };
+        // Whoever started the app, the person uses it.
+        let fresh = fresh.from_agent(false);
         let mut kept = self.client.lock().unwrap_or_else(PoisonError::into_inner);
         match kept.as_ref() {
             Some(client) if client.endpoint() == fresh.endpoint() => Ok(client.clone()),

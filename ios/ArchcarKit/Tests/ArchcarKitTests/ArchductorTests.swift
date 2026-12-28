@@ -120,3 +120,32 @@ private let sample = """
     #expect(Archductor.isHiddenWorkspace("@archductors"))
     #expect(!Archductor.isHiddenWorkspace("remote-listener"))
 }
+
+@Test func openDecisionsDecodeAndRepliesEncode() throws {
+    let asked = sample.replacingOccurrences(
+        of: "\"watch_paused\":false",
+        with: "\"watch_paused\":false,\"decisions\":[{\"id\":4,\"question\":\"Merge now?\",\"options\":[\"Yes\"],\"created_at\":\"1\"}]")
+    let archductor = try JSONDecoder().decode(Archductor.self, from: Data(asked.utf8))
+    #expect(archductor.decisions == [ArchductorDecision(id: 4, question: "Merge now?", options: ["Yes"])])
+    // A daemon that predates decisions sends none.
+    #expect(try JSONDecoder().decode(Archductor.self, from: Data(sample.utf8)).decisions.isEmpty)
+
+    let answer = try payload(ReplyToDecisionRequest(decisionID: 4, reply: .answer("Yes")))
+    #expect(answer["type"] as? String == "reply_to_decision")
+    #expect(answer["decision_id"] as? Int == 4)
+    #expect(answer["reply"] as? [String: String] == ["kind": "answer", "text": "Yes"])
+    let ignore = try payload(ReplyToDecisionRequest(decisionID: 4, reply: .ignore))
+    #expect(ignore["reply"] as? [String: String] == ["kind": "ignore"])
+}
+
+@Test func anAskedDecisionNotifies() throws {
+    let line = #"{"id":"e1","payload":{"type":"decision_asked","thread_id":40,"decision":{"id":4,"question":"Merge now?","created_at":"1"}}}"#
+    let event = try JSONDecoder().decode(EventEnvelope.self, from: Data(line.utf8)).payload
+    #expect(EventNotificationDescriptor.threadID(of: event) == 40)
+    let context = NotificationContext(workspace: "Archductor", chatTitle: "Release Captain")
+    let note = try #require(EventNotificationDescriptor.from(event, context: context))
+    #expect(note.id == "decision-4")
+    #expect(note.title == "Archductor \u{b7} Release Captain")
+    #expect(note.body.hasSuffix("Merge now?"))
+    #expect(WorkspacesStore.invalidates(event) == false)
+}

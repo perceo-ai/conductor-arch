@@ -977,6 +977,7 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
     )?;
     conn.execute_batch(crate::archductors::SCHEMA)?;
     conn.execute_batch(crate::archductor_actions::SCHEMA)?;
+    conn.execute_batch(crate::archductor_decisions::SCHEMA)?;
     // Set when the hidden naming request has been attached to a message for this
     // chat. Asking is a one-shot; inferring it from queue/message state races the
     // in-flight first message.

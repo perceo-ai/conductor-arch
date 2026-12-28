@@ -796,13 +796,19 @@ impl WorkspaceStore {
         if !waiting {
             return Ok(Vec::new());
         }
-        let tx = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
+        // A caller that has a transaction open has written in it.
+        let tx = if self.conn.is_autocommit() {
+            Some(rusqlite::Transaction::new_unchecked(
+                &self.conn,
+                rusqlite::TransactionBehavior::Immediate,
+            )?)
+        } else {
+            None
+        };
         // One that is still open, or that a dying session's sweep has put
         // back, is not ours to take.
-        let refused = tx
+        let refused = self
+            .conn
             .prepare(
                 "SELECT s.thread_id, i.id, i.provider_input, i.visible_input, s.provider
                    FROM turn_stops s JOIN provider_inputs i ON i.id = s.refused_input_id
@@ -837,18 +843,20 @@ impl WorkspaceStore {
             }
             // Failed, so that a very late end of the turn finds nothing more
             // to put back.
-            tx.execute(
+            self.conn.execute(
                 "UPDATE provider_inputs SET state = 'failed', updated_at = ?2 WHERE id = ?1",
                 params![input_id, timestamp()],
             )?;
-            tx.execute(
+            self.conn.execute(
                 "UPDATE turn_stops SET refused_input_id = NULL
                   WHERE thread_id = ?1 AND cleared_at IS NULL",
                 [thread_id],
             )?;
             chats.push(thread_id);
         }
-        tx.commit()?;
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
         Ok(chats)
     }
 
