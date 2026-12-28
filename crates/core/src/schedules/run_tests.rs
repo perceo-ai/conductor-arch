@@ -6,7 +6,9 @@ use super::run::{plan, tick, Agent, ChatTarget, Host, Ticked};
 use super::times_tests::{Berlin, DAY, HOUR, MONDAY};
 use super::*;
 use crate::archcar::protocol::ArchcarInputKind;
+use crate::archductors::WATCH_PREFIX;
 use crate::repository::{AddRepository, RepositoryStore};
+use crate::turn_stop::CONTINUE_INPUT;
 use crate::workspace::{SessionKind, WorkspaceStore};
 
 const NINE: i64 = MONDAY + 9 * HOUR;
@@ -22,6 +24,7 @@ struct Bench {
     sent: RefCell<Vec<(ChatTarget, String, String)>>,
     opened: RefCell<Vec<String>>,
     put_away: RefCell<Vec<(String, bool)>>,
+    stopped: RefCell<Vec<i64>>,
 }
 
 impl Host for Bench {
@@ -57,6 +60,24 @@ impl Host for Bench {
     }
     fn open_pull_request(&self, workspace: &str, _: &str) -> Result<()> {
         self.opened.borrow_mut().push(workspace.to_owned());
+        Ok(())
+    }
+    fn stop(&self, thread_id: i64) -> Result<()> {
+        self.stopped.borrow_mut().push(thread_id);
+        // What an agent had not answered goes back to the queue.
+        let unanswered: Vec<String> = self
+            .store
+            .conn
+            .prepare(
+                "SELECT provider_input FROM provider_inputs
+                  WHERE thread_id = ?1 AND state IN ('queued', 'written') ORDER BY rowid DESC",
+            )?
+            .query_map([thread_id], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for text in unanswered {
+            self.store
+                .put_back_chat_input(thread_id, &text, None, SessionKind::new("claude"))?;
+        }
         Ok(())
     }
     fn put_away(&self, workspace: &str, remove: bool) -> Result<()> {
@@ -136,6 +157,7 @@ impl Bench {
             sent: RefCell::default(),
             opened: RefCell::default(),
             put_away: RefCell::default(),
+            stopped: RefCell::default(),
         }
     }
 
@@ -149,6 +171,50 @@ impl Bench {
 
     fn tick(&self, now: i64) -> Ticked {
         tick(&self.store, self, &Berlin, now, true).unwrap()
+    }
+
+    /// Looks once a minute, from `from` on, for `minutes`. Returns the end.
+    fn look_on(&self, from: i64, minutes: i64) -> i64 {
+        for minute in 1..=minutes {
+            self.tick(from + minute * 60);
+        }
+        from + minutes * 60
+    }
+
+    /// The chat of a run takes its message, and the agent is at work.
+    fn take_message(&self, id: i64) -> i64 {
+        let thread = self.last(id).thread_id.unwrap();
+        for queued in self.store.list_queued_chat_inputs(thread).unwrap() {
+            self.store.delete_queued_chat_input(queued.id).unwrap();
+            self.give(thread, &queued.input);
+        }
+        thread
+    }
+
+    /// The agent of a chat is given `text`, and has not answered it.
+    fn give(&self, thread: i64, text: &str) {
+        let conn = &self.store.conn;
+        conn.execute(
+            "INSERT OR IGNORE INTO processes (id, workspace_id, chat_thread_id, kind, command, pid,
+                                              log_path, status, started_at)
+             SELECT 900 + id, workspace_id, id, 'session', 'claude', 1, '', 'stopped', '1'
+               FROM chat_threads WHERE id = ?1",
+            [thread],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO provider_inputs (id, provider, thread_id, process_id, input_kind, delivery,
+                                          provider_input, state, created_at, updated_at)
+             VALUES (hex(randomblob(8)), 'claude', ?1, 900 + ?1, 'user', 'auto', ?2, 'written',
+                     '1', '1')",
+            rusqlite::params![thread, text],
+        )
+        .unwrap();
+    }
+
+    fn queued(&self, thread: i64) -> Vec<String> {
+        let queued = self.store.list_queued_chat_inputs(thread).unwrap();
+        queued.into_iter().map(|queued| queued.input).collect()
     }
 
     fn runs(&self, id: i64) -> Vec<(RunState, i64)> {
@@ -166,10 +232,7 @@ impl Bench {
 
     /// The agent takes the message of the schedule's run and answers at `at`.
     fn answer(&self, id: i64, phase: &str, at: i64) {
-        let thread = self.last(id).thread_id.unwrap();
-        for queued in self.store.list_queued_chat_inputs(thread).unwrap() {
-            self.store.delete_queued_chat_input(queued.id).unwrap();
-        }
+        let thread = self.take_message(id);
         self.event(thread, at - 1, "completed", "assistant_output");
         self.event(thread, at, phase, "turn");
     }
@@ -650,4 +713,161 @@ fn a_change_to_a_tracked_file_is_never_taken_for_a_note() {
     assert!(!has_changes());
     git(&folder, &["mv", ".context/plan.md", "plan.md"]);
     assert!(has_changes(), "a rename out of the notes");
+}
+
+#[test]
+fn an_agent_that_hangs_is_stopped_after_three_hours_and_frees_its_place() {
+    let bench = Bench::new();
+    let ids = [0, 1, 2].map(|_| bench.schedule(daily(false)));
+    bench.tick(NINE);
+    let hung = bench.take_message(ids[0]);
+    // The chat of the second one cannot even be read.
+    let unreadable = bench.take_message(ids[1]);
+    bench.unreadable.set(Some(unreadable));
+    let at = bench.look_on(NINE, 179);
+    assert_eq!(bench.last(ids[2]).state, RunState::Waiting);
+    assert!(bench.stopped.borrow().is_empty());
+
+    bench.tick(at + 60);
+    assert_eq!(*bench.stopped.borrow(), [hung, unreadable]);
+    for id in [ids[0], ids[1]] {
+        let run = bench.last(id);
+        assert_eq!(run.state, RunState::Failed);
+        assert!(
+            run.note.contains("after 3 hours, so it was stopped"),
+            "{}",
+            run.note
+        );
+        assert_eq!(bench.store.schedule_failures(id).unwrap(), 1);
+        assert!(bench.folder(&run.workspace.unwrap()).exists());
+    }
+    assert!(bench.put_away.borrow().is_empty());
+    assert_eq!(
+        bench.last(ids[2]).state,
+        RunState::Working,
+        "its turn at last"
+    );
+}
+
+#[test]
+fn a_run_that_took_too_long_is_not_sent_again() {
+    // What the service sent after the run's message: nothing, "Continue", the
+    // same message once more, or news of what the chat watches.
+    for more in 0..4 {
+        let bench = Bench::new();
+        let id = bench.schedule(daily(false));
+        bench.tick(NINE);
+        let message = bench.sent.borrow()[0].1.clone();
+        let thread = bench.take_message(id);
+        match more {
+            1 => {
+                let stop = "INSERT INTO turn_stops (thread_id, provider, cause, stopped_at)
+                            VALUES (?1, 'claude', 'interrupted', 1)";
+                bench.store.conn.execute(stop, [thread]).unwrap();
+                bench.give(thread, CONTINUE_INPUT);
+            }
+            2 => bench.give(thread, &message),
+            3 => bench.give(thread, &format!("{WATCH_PREFIX} one chat is done")),
+            _ => {}
+        }
+        bench.look_on(NINE, 181);
+        assert_eq!(bench.last(id).state, RunState::Failed, "case {more}");
+        assert_eq!(*bench.stopped.borrow(), [thread]);
+        assert_eq!(bench.store.schedule_failures(id).unwrap(), 1);
+        let left = bench.queued(thread);
+        assert!(
+            left.iter()
+                .all(|text| *text != message && text != CONTINUE_INPUT),
+            "case {more}: {left:?}"
+        );
+        assert!(bench.store.list_chat_stops(false).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn only_time_at_work_counts_towards_the_three_hours() {
+    let bench = Bench::new();
+    let id = bench.schedule(daily(false));
+    bench.tick(NINE);
+    bench.take_message(id);
+    let mut at = bench.look_on(NINE, 100);
+    // Asleep for a night, then waiting for an answer.
+    at += 9 * HOUR;
+    bench.agent.set(Agent::Asking);
+    at = bench.look_on(at, 300);
+    bench.agent.set(Agent::Busy);
+    at = bench.look_on(at, 70);
+    assert_eq!(bench.last(id).state, RunState::Working);
+    bench.look_on(at, 10);
+    assert_eq!(bench.last(id).state, RunState::Failed);
+}
+
+#[test]
+fn work_of_the_person_is_never_stopped() {
+    // What the agent was given, and how the run ends.
+    let cases: [(bool, &[&str], RunState); 5] = [
+        (false, &[], RunState::Missed),
+        (false, &["Mine"], RunState::Missed),
+        (true, &["Mine"], RunState::Stopped),
+        (true, &[CONTINUE_INPUT, "Mine"], RunState::Stopped),
+        (true, &["Mine", CONTINUE_INPUT], RunState::Stopped),
+    ];
+    for (taken, given, state) in cases {
+        for unreadable in [false, true] {
+            let bench = Bench::new();
+            bench
+                .store
+                .create_from_prompt("demo", "mine", None, None, None)
+                .unwrap();
+            let thread = bench.create_chat("mine", "claude", "Mine").unwrap();
+            bench.give(thread, "Mine, from before");
+            let id = bench.schedule(ScheduleSpec {
+                target: Target::Chat { thread_id: thread },
+                ..daily(false)
+            });
+            bench.tick(NINE);
+            if taken {
+                bench.take_message(id);
+            }
+            for text in given {
+                bench.give(thread, text);
+            }
+            bench.unreadable.set(unreadable.then_some(thread));
+            bench.look_on(NINE, 181);
+            let run = bench.last(id);
+            assert_eq!(run.state, state, "{given:?}: {}", run.note);
+            assert!(bench.stopped.borrow().is_empty());
+            assert!(bench.queued(thread).is_empty());
+            assert_eq!(bench.store.schedule_failures(id).unwrap(), 0);
+        }
+    }
+}
+
+#[test]
+fn a_review_the_person_asked_for_is_never_stopped() {
+    let bench = Bench::new();
+    let id = bench.schedule(daily(false));
+    bench.tick(NINE);
+    let thread = bench.take_message(id);
+    bench.give(thread, "Look at the comments");
+    let kind = "UPDATE provider_inputs SET input_kind = 'review_prompt'
+                 WHERE provider_input = 'Look at the comments'";
+    assert_eq!(bench.store.conn.execute(kind, []).unwrap(), 1);
+    bench.look_on(NINE, 181);
+    assert_eq!(bench.last(id).state, RunState::Stopped);
+    assert!(bench.stopped.borrow().is_empty());
+}
+
+#[test]
+fn a_message_taken_out_of_the_queue_does_not_stop_the_chat() {
+    let bench = Bench::new();
+    let id = bench.schedule(daily(false));
+    bench.tick(NINE);
+    let thread = bench.last(id).thread_id.unwrap();
+    let queued = bench.store.list_queued_chat_inputs(thread).unwrap();
+    bench.store.delete_queued_chat_input(queued[0].id).unwrap();
+    bench.look_on(NINE, 181);
+    let run = bench.last(id);
+    assert_eq!(run.state, RunState::Missed, "{}", run.note);
+    assert!(bench.stopped.borrow().is_empty());
 }

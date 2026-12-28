@@ -737,6 +737,8 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           started_at INTEGER,
           ended_at INTEGER,
           idle_since INTEGER,
+          worked INTEGER NOT NULL DEFAULT 0,
+          looked_at INTEGER,
           workspace_id INTEGER REFERENCES workspaces(id) ON DELETE SET NULL,
           thread_id INTEGER REFERENCES chat_threads(id) ON DELETE SET NULL,
           result TEXT
@@ -813,6 +815,20 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
     // Discovery is a toy; it does not get to fail opening the database. A miss
     // here is retried on the next open.
     remove_chat_events_exact_unique_constraint(conn)?;
+    // How long a scheduled run has been at work, in seconds, when that was last
+    // added to, and when its chat had taken its message.
+    ensure_column(
+        conn,
+        "schedule_runs",
+        "worked",
+        "ALTER TABLE schedule_runs ADD COLUMN worked INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(
+        conn,
+        "schedule_runs",
+        "looked_at",
+        "ALTER TABLE schedule_runs ADD COLUMN looked_at INTEGER",
+    )?;
     // When the messages waiting behind a usage limit were let go, and when the
     // person stopped the chat, which means they are not let go by themselves.
     ensure_column(

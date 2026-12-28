@@ -206,6 +206,9 @@ archductor schedule delete "Morning look"
 - The computer is not kept awake. A run that was due while it slept begins when
   it is back, up to 12 hours late, and only the latest one. Older ones are
   noted as missed.
+- An agent that is still at work after three hours counts as stuck: it is
+  stopped, the run has failed, and its workspace stays. Time that it waited for
+  a usage limit or for you does not count.
 - After three failures in a row a schedule pauses itself and tells you. It also
   does when its repository or chat is gone.
 - Of the workspaces its runs made, the newest and the last five with changes

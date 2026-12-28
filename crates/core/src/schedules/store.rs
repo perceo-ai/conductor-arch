@@ -495,6 +495,25 @@ impl WorkspaceStore {
         Ok(since.map_or(0, |since| now - since))
     }
 
+    /// For how long a run has been at work. The time since the last look is
+    /// added if it `counts`, but no more than a minute of it: the machine may
+    /// have slept.
+    pub(super) fn run_worked(&self, run: i64, counts: bool, now: i64) -> Result<i64> {
+        self.conn.execute(
+            "UPDATE schedule_runs
+                SET worked = worked + CASE WHEN ?2
+                        THEN MAX(0, MIN(60, ?3 - COALESCE(looked_at, started_at, ?3))) ELSE 0 END,
+                    looked_at = ?3
+              WHERE id = ?1",
+            params![run, counts, now],
+        )?;
+        Ok(self.conn.query_row(
+            "SELECT worked FROM schedule_runs WHERE id = ?1",
+            [run],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Ends a run at work, and counts the failures in a row.
     pub(super) fn end_schedule_run(
         &self,
