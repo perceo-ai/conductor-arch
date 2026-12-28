@@ -21,6 +21,11 @@ use crate::archcar::protocol::{ArchcarResponse, ArchcarTurnTiming};
 /// session is gone. When that was noticed says nothing about the work.
 const RECOVERED: &str = "archcar/session-interrupted";
 
+/// How much of a turn may be counted in the next one without its start being
+/// wrong to a reader. A turn's end is timed when it is heard of, so two that
+/// follow each other can seem to overlap a little.
+const OVERLAP_UNSEEN_MS: i64 = 1_000;
+
 struct TurnRecord {
     /// Pairs a turn's start with its end.
     key: Option<String>,
@@ -151,7 +156,7 @@ pub fn turn_timings(
                 duration_ms,
                 // A reader takes the one from the other to know when it
                 // began, which is right only for a turn counted in full.
-                ended_at_ms: (own == turn.took).then_some(turn.at_ms),
+                ended_at_ms: (turn.took - own <= OVERLAP_UNSEEN_MS).then_some(turn.at_ms),
                 model: turn.model,
             });
         }
@@ -384,6 +389,22 @@ mod tests {
         assert_eq!(
             said.collect::<Vec<_>>(),
             [(5_000, None), (15_000, Some(20_000))]
+        );
+    }
+
+    #[test]
+    fn a_turn_heard_of_late_still_says_when_it_ended() {
+        let mut chat = Chat::new();
+        let ends = |at_ms| (at_ms, json!({"duration_ms": 5_000}));
+        // The second began before the first was heard to have ended.
+        for (at_ms, raw) in [ends(10_020), ends(15_000)] {
+            chat.record("r", "completed", at_ms, raw, json!({}));
+        }
+        let timings = turn_timings(&chat.conn, 7, 0).unwrap();
+        let said = timings.iter().map(|t| (t.duration_ms, t.ended_at_ms));
+        assert_eq!(
+            said.collect::<Vec<_>>(),
+            [(4_980, Some(10_020)), (5_000, Some(15_000))]
         );
     }
 
