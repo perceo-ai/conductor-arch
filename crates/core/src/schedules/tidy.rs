@@ -79,12 +79,13 @@ impl WorkspaceStore {
         Ok(workspaces)
     }
 
-    /// Whether an agent had another turn in the workspace since its run, or
-    /// there is another chat.
+    /// Whether an agent had another turn in the workspace since its run, there
+    /// is another chat, or "Ship it" was started, which only a person can do.
     fn person_worked_in(&self, workspace: &RunWorkspace) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM chat_threads
                              WHERE workspace_id = ?1 AND id IS NOT ?2)
+                 OR EXISTS (SELECT 1 FROM ship_runs WHERE workspace_id = ?1)
                  OR EXISTS (SELECT 1 FROM chat_queued_inputs q
                               JOIN chat_threads t ON t.id = q.thread_id
                              WHERE t.workspace_id = ?1)

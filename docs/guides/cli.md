@@ -215,7 +215,7 @@ archductor schedule delete "Morning look"
   stay. Older ones are archived. The folder is removed only when nothing in it
   is just on this computer and no pull request is open; notes in `.context` and
   files that git ignores do not count. A workspace whose agent worked again
-  after the run stays.
+  after the run stays, and so does one you started "Ship it" on.
 
 ## Repositories
 

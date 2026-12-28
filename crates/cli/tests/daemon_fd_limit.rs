@@ -7,10 +7,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Every `ArchcarServer::bind(` under `crates/*/src` sits in a function that
+/// Every `ArchcarServer::start(` or `bind(` under `crates/*/src` sits in a function that
 /// called `fd_limit::raise_for_daemon()` first, so a daemon entrypoint added
-/// later cannot skip it unnoticed. None sits inside a `#[cfg(test)]` module
-/// today; one added there is flagged too rather than silently skipped.
+/// later cannot skip it unnoticed. Files of tests (`*_tests.rs`) are left out;
+/// one inside a `#[cfg(test)]` module elsewhere is flagged rather than silently
+/// skipped. An entrypoint uses `start`: `bind` alone does not look after what
+/// an earlier daemon left, and doing that apart from it once came first.
 #[test]
 fn every_daemon_entrypoint_raises_the_open_file_limit_before_binding() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -20,19 +22,33 @@ fn every_daemon_entrypoint_raises_the_open_file_limit_before_binding() {
     }
     let mut entrypoints = Vec::new();
     let mut missing = Vec::new();
+    let mut only_binding = Vec::new();
     for source in sources {
+        if source.to_string_lossy().ends_with("_tests.rs") {
+            continue;
+        }
         let text = fs::read_to_string(&source).unwrap();
         // Test modules do NOT reliably sit at the end of a file (archcar's own
-        // server.rs has one 41% in), so scan the whole text. No
-        // ArchcarServer::bind( sits in a test module under crates/*/src today;
-        // one added later fails here loudly instead of going unchecked.
+        // server.rs has one 41% in), so scan the whole text. None starts a
+        // server under crates/*/src today; one added later fails here loudly
+        // instead of going unchecked.
         let code = text.as_str();
-        for (at, _) in code.match_indices("ArchcarServer::bind(") {
+        let starts = code.match_indices("ArchcarServer::start(");
+        let binds = code.match_indices("ArchcarServer::bind(");
+        for (at, call) in starts.chain(binds) {
             let function = code[..at].rfind("fn ").unwrap_or(0);
             let name = code[function..].split('(').next().unwrap_or_default();
             let entry = format!("{}: {name}", source.display());
             if !code[function..at].contains("raise_for_daemon()") {
                 missing.push(entry.clone());
+            }
+            // The desktop app's test harness binds one with nothing behind it.
+            if call.contains("bind")
+                && !source
+                    .components()
+                    .any(|part| part.as_os_str() == "testing")
+            {
+                only_binding.push(entry.clone());
             }
             entrypoints.push(entry);
         }
@@ -46,6 +62,10 @@ fn every_daemon_entrypoint_raises_the_open_file_limit_before_binding() {
     assert!(
         missing.is_empty(),
         "daemon entrypoints that bind without fd_limit::raise_for_daemon(): {missing:?}"
+    );
+    assert!(
+        only_binding.is_empty(),
+        "daemon entrypoints that bind and do not start: {only_binding:?}"
     );
 }
 
