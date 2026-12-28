@@ -88,6 +88,13 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
         .footer(rows::page(
             ui,
             route,
+            Route::Schedules,
+            copy::SCHEDULES,
+            &icons::CALENDAR_CLOCK,
+        ))
+        .footer(rows::page(
+            ui,
+            route,
             Route::Usage,
             copy::USAGE,
             &icons::GAUGE,

@@ -18,6 +18,7 @@ use archductor_core::session_state::AgentSessionState;
 use super::{mark, on_screen, viewing, workspace_finished};
 use crate::domain::alerts::Mark;
 use crate::os::alerts::{AlertCall, Notice};
+use crate::screens::schedules::tests as schedules;
 use crate::state::Route;
 use crate::testing::chat::FakeChat;
 use crate::testing::{Harness, HarnessBuilder, fixtures};
@@ -151,6 +152,23 @@ fn task(status: &str) -> ArchcarEvent {
             updated_at: "1".to_owned(),
         },
     }
+}
+
+#[test]
+fn a_schedule_that_paused_itself_is_said_whatever_is_on_screen() {
+    let mut app = open(&chat());
+    app.set_window_focused(false);
+    let mut schedule = schedules::list().schedules.remove(2);
+    if let Some(run) = &mut schedule.last_run {
+        run.thread_id = Some(THREAD);
+    }
+    app.emit(ArchcarEvent::SchedulePausedItself { schedule });
+    app.settle();
+    let notices = notices(&app);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].title, "Dependency check");
+    assert!(notices[0].body.contains("It failed 3 times in a row"));
+    assert_eq!(notices[0].thread_id, Some(THREAD), "a click opens the run");
 }
 
 #[test]

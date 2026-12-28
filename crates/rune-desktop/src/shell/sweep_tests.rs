@@ -176,6 +176,11 @@ fn usage_works_from_the_keyboard_alone() {
 }
 
 #[test]
+fn schedules_works_from_the_keyboard_alone() {
+    sweep("schedules", Route::Schedules);
+}
+
+#[test]
 fn a_workspace_works_from_the_keyboard_alone() {
     let name = fixtures::FIRST_WORKSPACE.to_owned();
     sweep("workspace", Route::Workspace { name });

@@ -1,5 +1,5 @@
 //! The repository and workspace dialogs: add repository, new workspace,
-//! workspace actions and new background task (WP-20).
+//! workspace actions, new background task (WP-20), and a schedule.
 //!
 //! These are not a page. This module sits in the screen registry for what
 //! the registry gives every screen: a state slot at `app.screens.dialogs`
@@ -21,12 +21,14 @@ mod background_task;
 pub mod form;
 mod new_workspace;
 pub mod picker;
+mod schedule;
 mod workspace_actions;
 
 #[cfg(test)]
 mod tests;
 
 use archductor_core::archcar::protocol::ArchcarEvent;
+use archductor_core::schedules::Schedule;
 use rune::{Cx, El};
 
 use crate::daemon::DaemonError;
@@ -48,6 +50,8 @@ pub enum Dialog {
     NewWorkspace { repository: String },
     WorkspaceActions { workspace: String },
     BackgroundTask { repository: String },
+    /// Change `schedule`, or make a new one.
+    Schedule { schedule: Option<Box<Schedule>> },
 }
 
 impl Dialog {
@@ -59,6 +63,7 @@ impl Dialog {
             Self::NewWorkspace { .. } => new_workspace::KEY,
             Self::WorkspaceActions { .. } => workspace_actions::KEY,
             Self::BackgroundTask { .. } => background_task::KEY,
+            Self::Schedule { .. } => schedule::KEY,
         }
     }
 }
@@ -69,6 +74,7 @@ enum Form {
     NewWorkspace(Box<new_workspace::Form>),
     WorkspaceActions(Box<workspace_actions::Form>),
     BackgroundTask(Box<background_task::Form>),
+    Schedule(Box<schedule::Form>),
 }
 
 impl Form {
@@ -78,6 +84,7 @@ impl Form {
             Self::NewWorkspace(_) => new_workspace::KEY,
             Self::WorkspaceActions(_) => workspace_actions::KEY,
             Self::BackgroundTask(_) => background_task::KEY,
+            Self::Schedule(_) => schedule::KEY,
         }
     }
 }
@@ -141,6 +148,10 @@ pub fn open(app: &mut AppState, dialog: Dialog, opener: Option<&str>) {
             Form::BackgroundTask(Box::new(background_task::Form::new(&repository))),
             agents::load,
         ),
+        Dialog::Schedule { schedule } => {
+            let form = schedule::Form::new(schedule);
+            (Form::Schedule(Box::new(form)), schedule::on_open)
+        }
     };
     state.form = Some(form);
     overlay::update(app, Overlay::OpenDialog(key.to_owned()));
@@ -163,6 +174,9 @@ pub fn on_show(app: &AppState) -> Option<Dialog> {
         },
         Form::BackgroundTask(form) => Dialog::BackgroundTask {
             repository: form.repository.clone(),
+        },
+        Form::Schedule(form) => Dialog::Schedule {
+            schedule: form.was.clone(),
         },
     };
     app.overlays.is_open(dialog.key()).then_some(dialog)
@@ -218,6 +232,7 @@ pub fn view(app: &AppState, ui: &mut Ui) {
         Some(Form::NewWorkspace(form)) => new_workspace::view(app, form, opener, ui),
         Some(Form::WorkspaceActions(form)) => workspace_actions::view(app, form, opener, ui),
         Some(Form::BackgroundTask(form)) => background_task::view(app, form, opener, ui),
+        Some(Form::Schedule(form)) => schedule::view(app, form, opener, ui),
     }
 }
 

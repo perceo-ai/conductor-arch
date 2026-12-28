@@ -179,7 +179,7 @@ archductor archductor delete Captain   # closes its chat; watched work untouched
 ## Schedules
 
 A schedule runs a prompt at set times on this machine, in a new workspace each
-time or in one chat.
+time or in one chat. The desktop app has the same on its Schedules page.
 
 ```bash
 archductor schedule create "Morning look" --every weekday --at 09:00 --repo app \
@@ -196,8 +196,9 @@ archductor schedule delete "Morning look"
 
 - Only you can create, change, delete, run or resume a schedule. Agents, and
   requests over `POST /rpc`, may look and pause.
-- A run never merges anything and cannot start "Ship it". With `--draft-pr` it
-  opens a draft pull request when something changed.
+- A schedule cannot start "Ship it", and its agent is told not to merge
+  anything. With `--draft-pr` a run opens a draft pull request when something
+  changed.
 - A schedule never has two runs at once: a time that comes while the last run
   is still at work is skipped. Over all schedules, two runs work at a time and
   the others wait. A run that waits for a usage limit or for your answer lets
