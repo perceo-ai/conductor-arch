@@ -500,6 +500,13 @@ enum ArchcarCommand {
         #[arg(long)]
         cancel: bool,
     },
+    /// How full a chat's context is, and what the chat has used in all.
+    ChatUsage {
+        /// The chat's id, as `archductor chat` and `archcar stops` show it.
+        thread_id: i64,
+        #[arg(long)]
+        json: bool,
+    },
     /// Everything that needs you across every workspace, most urgent first.
     Attention {
         /// Print the queue as JSON instead of one line per item.
@@ -2757,6 +2764,15 @@ fn run_cli() -> Result<()> {
                         response => print_archcar_response(response),
                     }
                 }
+                ArchcarCommand::ChatUsage { thread_id, json } => {
+                    let response = client.send(ArchcarRequest::GetChatUsage { thread_id })?;
+                    match response {
+                        ArchcarResponse::ChatUsage { usage } if json => {
+                            println!("{}", serde_json::to_string_pretty(&usage)?);
+                        }
+                        other => print_archcar_response(other),
+                    }
+                }
                 ArchcarCommand::Attention { json } => {
                     let response = client.send(ArchcarRequest::ListAttention {})?;
                     match response {
@@ -5008,6 +5024,52 @@ fn confirmed_session_stop(response: ArchcarResponse) -> Result<ArchcarResponse> 
     }
 }
 
+fn chat_usage_text(usage: &archductor_core::chat_usage::ChatUsage) -> String {
+    const MISSING: &str = "not reported";
+    let context = match &usage.context {
+        Some(context) => match (context.window_tokens, context.percent) {
+            (Some(window), Some(percent)) => {
+                format!("{} of {window} tokens ({percent}%)", context.used_tokens)
+            }
+            _ => format!("{} tokens; window size {MISSING}", context.used_tokens),
+        },
+        None => MISSING.to_owned(),
+    };
+    let tokens = match &usage.tokens {
+        Some(tokens) => format!(
+            "{} input, {} cache read, {}, {} output{}",
+            tokens.input,
+            tokens.cache_read,
+            match tokens.cache_write {
+                Some(written) => format!("{written} cache write"),
+                None => format!("cache write {MISSING}"),
+            },
+            tokens.output,
+            tokens
+                .thinking
+                .map(|thinking| format!(" ({thinking} thinking)"))
+                .unwrap_or_default()
+        ),
+        None => MISSING.to_owned(),
+    };
+    let cost = match usage.estimated_cost_micros {
+        Some(micros) => format!(
+            "${:.2} estimated at pay-per-use prices{}",
+            micros as f64 / 1_000_000.0,
+            if usage.cost_complete {
+                ""
+            } else {
+                "; some of the tokens have no price"
+            }
+        ),
+        None => MISSING.to_owned(),
+    };
+    format!(
+        "chat {}\n  context  {context}\n  tokens   {tokens}\n  cost     {cost}\n",
+        usage.thread_id
+    )
+}
+
 fn print_archcar_response(response: ArchcarResponse) {
     match response {
         ArchcarResponse::Ack => println!("ok"),
@@ -5914,6 +5976,7 @@ fn print_archcar_response(response: ArchcarResponse) {
                 println!("continue one with `archductor archcar continue <chat>`, for example {thread_id}");
             }
         }
+        ArchcarResponse::ChatUsage { usage } => print!("{}", chat_usage_text(&usage)),
         ArchcarResponse::BackgroundTasks { tasks } => {
             println!("background_tasks count={}", tasks.len());
             for task in tasks {
@@ -8761,6 +8824,57 @@ mod tests {
                 }
             }
         ));
+    }
+
+    #[test]
+    fn chat_usage_shows_what_is_missing_as_not_reported() {
+        use archductor_core::chat_usage::{ChatUsage, ContextUsage, UsageTokens};
+        assert!(matches!(
+            command_of(&["archductor", "archcar", "chat-usage", "12", "--json"]),
+            Command::Archcar {
+                command: ArchcarCommand::ChatUsage {
+                    thread_id: 12,
+                    json: true
+                }
+            }
+        ));
+        let mut usage = ChatUsage {
+            thread_id: 12,
+            context: None,
+            tokens: None,
+            estimated_cost_micros: None,
+            cost_complete: false,
+        };
+        assert_eq!(
+            chat_usage_text(&usage),
+            "chat 12\n  context  not reported\n  tokens   not reported\n  cost     not reported\n"
+        );
+        usage.context = Some(ContextUsage {
+            used_tokens: 500,
+            window_tokens: Some(1_000),
+            percent: Some(50),
+            measured_at: 1,
+        });
+        usage.tokens = Some(UsageTokens {
+            input: 1,
+            cache_read: 2,
+            cache_write: Some(3),
+            output: 4,
+            thinking: Some(2),
+        });
+        usage.estimated_cost_micros = Some(500_000);
+        assert_eq!(
+            chat_usage_text(&usage),
+            "chat 12\n  context  500 of 1000 tokens (50%)\n  tokens   1 input, 2 cache read, \
+             3 cache write, 4 output (2 thinking)\n  cost     $0.50 estimated at pay-per-use \
+             prices; some of the tokens have no price\n"
+        );
+        if let Some(tokens) = usage.tokens.as_mut() {
+            tokens.cache_write = None;
+        }
+        assert!(
+            chat_usage_text(&usage).contains("2 cache read, cache write not reported, 4 output")
+        );
     }
 
     #[test]

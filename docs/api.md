@@ -256,6 +256,15 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   takes it back, with the `id` of the stop that made the offer, and fails when
   the chat has stopped anew since. `continuing` is set in between. CLI:
   `archductor archcar stops` and `archductor archcar continue`.
+- Chat usage: `get_chat_usage { thread_id }` returns `chat_usage { usage }`:
+  `context` (`used_tokens`, `window_tokens`, `percent`, `measured_at`), `tokens`
+  (`input`, `cache_read`, `cache_write`, `output`, `thinking`),
+  `estimated_cost_micros` (millionths of a US dollar at pay-per-use prices) and
+  `cost_complete`, which is false when the cost misses a part of the tokens. A
+  part the agent has not told is left out, never zero; Claude states its window
+  only at the end of a chat's first turn, and of the first one after a change of
+  model. `chat_usage_changed { thread_id }`
+  says to read it again. CLI: `archductor archcar chat-usage <chat>`.
 - Attention: `list_attention` returns `attention { queue }`, one ranked list of
   what needs a human across every workspace on this daemon (read-only; cost
   grows with active workspaces, so the daemon serves one derivation to every

@@ -365,6 +365,22 @@ archductor archcar usage             # one block per provider
 archductor archcar usage --refresh   # skip the cache
 ```
 
+### What a chat has used
+
+The daemon records what each Claude Code and Codex turn used:
+
+```bash
+archductor archcar chat-usage 12          # chat 12: context, tokens, cost
+archductor archcar chat-usage 12 --json
+```
+
+The context is what the agent sent with its last request, against the size of
+the model's window. It goes down when a conversation is compacted. The tokens
+and the cost are for the whole chat, counted from the first turn after the
+update that added this. The cost is the agent's own estimate at pay-per-use
+prices; on a subscription it is not what you pay. Figures an agent does not
+report are shown as not reported, not as zero.
+
 ### When a chat stops at a limit
 
 When Claude Code or Codex refuses to go on with a turn, the daemon keeps the

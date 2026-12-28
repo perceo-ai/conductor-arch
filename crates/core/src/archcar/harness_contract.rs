@@ -400,6 +400,8 @@ pub enum HarnessEffect {
     /// What the agent says it has used so far. Comes before the
     /// `TurnCompleted` of the turn it was reported with.
     UsageReported(crate::usage_records::UsageReport),
+    /// How full the chat's context is, or how large it can be.
+    ContextMeasured(crate::chat_usage::ContextFill),
     Warning(String),
     Fatal(String),
     ResumeRequired,

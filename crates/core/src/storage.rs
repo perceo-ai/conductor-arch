@@ -699,6 +699,15 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           PRIMARY KEY (thread_id, conversation, counter)
         );
 
+        -- How full a chat's context was when its agent last said (chat_usage.rs).
+        CREATE TABLE IF NOT EXISTS chat_context (
+          thread_id INTEGER PRIMARY KEY REFERENCES chat_threads(id) ON DELETE CASCADE,
+          used_tokens INTEGER,
+          window_tokens INTEGER,
+          model TEXT,
+          measured_at INTEGER NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS layout_presets (
           id TEXT PRIMARY KEY,
           name TEXT NOT NULL,
