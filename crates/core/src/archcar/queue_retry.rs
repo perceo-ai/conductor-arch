@@ -13,7 +13,7 @@
 
 use crate::workspace::WorkspaceStore;
 use anyhow::Result;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -21,7 +21,8 @@ use std::time::{Duration, Instant};
 const FIRST_DELAY: Duration = Duration::from_secs(1);
 const LONGEST_DELAY: Duration = Duration::from_secs(30);
 
-/// Puts a message that was already off the queue back on it. Must do so in one
+/// A write the queue has to wait for: it puts a message that was already off
+/// the queue back on it, or marks one as answered. Must do so in one
 /// transaction: it is called again after an error, and a message half put back
 /// would then be sent twice.
 pub(crate) type PutBack = Box<dyn FnMut(&WorkspaceStore) -> Result<()> + Send>;
@@ -39,27 +40,30 @@ struct Entry {
     putting_back: bool,
 }
 
-/// Whether `err` says the database could not be used just now, which is worth
-/// another try. Anything else, such as a message its table will never accept,
-/// fails the same way every time, and retrying it would block the chat.
-pub(crate) fn database_unavailable(err: &anyhow::Error) -> bool {
-    use rusqlite::ErrorCode;
-    err.chain().any(|cause| {
-        if let Some(err) = cause.downcast_ref::<rusqlite::Error>() {
-            return matches!(
-                err.sqlite_error_code(),
-                Some(
-                    ErrorCode::DatabaseBusy
-                        | ErrorCode::DatabaseLocked
-                        | ErrorCode::CannotOpen
-                        | ErrorCode::SystemIoFailure
-                        | ErrorCode::DiskFull
-                        | ErrorCode::ReadOnly
-                        | ErrorCode::OutOfMemory
-                )
-            );
-        }
-        cause.is::<std::io::Error>()
+/// A write the database would never accept, whatever its state: a message with
+/// no text, or a step an input's row is already past.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct NeverAccepted(pub(crate) String);
+
+/// Whether what failed with `err` may work another time. Only errors that lie
+/// in the data itself are listed, as retrying those would block the chat.
+/// Any other gets another try: given up on, a message is stuck or lost, and
+/// SQLite has more ways to be unavailable for a moment than a list can name.
+pub(crate) fn worth_another_try(err: &anyhow::Error) -> bool {
+    use rusqlite::{Error, ErrorCode};
+    !err.chain().any(|cause| {
+        cause.is::<NeverAccepted>()
+            || match cause.downcast_ref::<Error>() {
+                Some(Error::SqliteFailure(failure, _)) => matches!(
+                    failure.code,
+                    ErrorCode::ConstraintViolation | ErrorCode::TypeMismatch | ErrorCode::TooBig
+                ),
+                // Not from SQLite but about a row it returned: a value that
+                // cannot be read, or no row at all.
+                Some(_) => true,
+                None => false,
+            }
     })
 }
 
@@ -67,6 +71,8 @@ pub(crate) fn database_unavailable(err: &anyhow::Error) -> bool {
 #[derive(Default)]
 pub(crate) struct QueueRetries {
     chats: Mutex<BTreeMap<i64, Entry>>,
+    /// Inputs whose turn is over although their row does not say so yet.
+    finished: Mutex<HashSet<String>>,
 }
 
 /// A chat whose retry is due.
@@ -92,7 +98,7 @@ impl QueueRetries {
         self.chats.lock().unwrap_or_else(|err| err.into_inner())
     }
 
-    /// Keep a message that could not be put back until it can be.
+    /// Keep a write that failed until it can be done.
     pub(crate) fn hold(&self, thread_id: i64, put_back: PutBack) {
         let mut chats = self.chats();
         let entry = chats.entry(thread_id).or_default();
@@ -100,6 +106,24 @@ impl QueueRetries {
         entry
             .due
             .get_or_insert_with(|| Instant::now() + FIRST_DELAY);
+    }
+
+    /// The turn that answered this input is over, but its row could not say so.
+    /// The row looks like a message the agent never read; this is what keeps
+    /// the exit sweep from sending it again.
+    pub(crate) fn note_finished(&self, local_input_id: &str) {
+        self.finished_inputs().insert(local_input_id.to_owned());
+    }
+
+    /// The input's row says it is finished, or there is none any more.
+    pub(crate) fn forget_finished(&self, local_input_id: &str) {
+        self.finished_inputs().remove(local_input_id);
+    }
+
+    /// The inputs [`Self::note_finished`] named. Ask before reading their rows:
+    /// an input leaves here only once its row is right or gone.
+    pub(crate) fn finished_inputs(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.finished.lock().unwrap_or_else(|err| err.into_inner())
     }
 
     pub(crate) fn take_held(&self, thread_id: i64) -> VecDeque<PutBack> {
@@ -187,6 +211,37 @@ impl QueueRetries {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_error_in_the_data_itself_is_final() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, x TEXT NOT NULL)")
+            .unwrap();
+        let refused = |sql: &str| anyhow::Error::from(conn.execute(sql, []).unwrap_err());
+        let sqlite = |code| {
+            let failure = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None);
+            anyhow::Error::from(failure).context("while doing something")
+        };
+        for never in [
+            refused("INSERT INTO t (x) VALUES (NULL)"),
+            refused("INSERT INTO t (id, x) VALUES ('no number', 'a')"),
+            rusqlite::Error::QueryReturnedNoRows.into(),
+            anyhow::Error::from(NeverAccepted("no text".to_owned())).context("put back"),
+        ] {
+            assert!(!worth_another_try(&never), "{never:?}");
+        }
+        for later in [
+            sqlite(rusqlite::ffi::SQLITE_BUSY),
+            sqlite(rusqlite::ffi::SQLITE_LOCKED),
+            sqlite(rusqlite::ffi::SQLITE_PROTOCOL),
+            sqlite(rusqlite::ffi::SQLITE_FULL),
+            sqlite(rusqlite::ffi::SQLITE_IOERR),
+            std::io::Error::other("no more files").into(),
+            anyhow::anyhow!("something nobody listed"),
+        ] {
+            assert!(worth_another_try(&later), "{later:?}");
+        }
+    }
 
     fn delay(retries: &QueueRetries, thread_id: i64, since: Instant) -> Duration {
         retries.chats()[&thread_id].due.unwrap() - since

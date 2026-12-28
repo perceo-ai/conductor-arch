@@ -413,7 +413,11 @@ pub enum HarnessEffect {
     ContextMeasured(crate::chat_usage::ContextFill),
     Warning(String),
     /// The turn failed, but the session goes on and takes the next message.
-    TurnFailed(String),
+    TurnFailed {
+        /// Tells this failure from the session's other ones.
+        id: String,
+        message: String,
+    },
     Fatal(String),
     ResumeRequired,
     /// A stop we asked for has been accepted, and the provider has told us
