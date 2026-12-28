@@ -45,7 +45,7 @@ public struct ChatStopCard: Sendable, Equatable {
             title = "The agent was cut off"
             lines = [
                 stop.continuing
-                    ? "It continues now."
+                    ? "It is about to continue."
                     : stop.cutOffAgain
                         ? "It was cut off again soon after it was resumed."
                         : "It ended before it had finished its turn."
