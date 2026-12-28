@@ -239,6 +239,9 @@ const MID_TURN_CONTEXT_INTERVAL: Duration = Duration::from_secs(2);
 struct QueueDrainGuard {
     state: Arc<Mutex<ServerState>>,
     thread_id: i64,
+    /// The thread is already released, so dropping this must not release it
+    /// again: another drain may be running by then.
+    released: bool,
 }
 
 impl QueueDrainGuard {
@@ -255,12 +258,31 @@ impl QueueDrainGuard {
         Some(Self {
             state: Arc::clone(state),
             thread_id,
+            released: false,
         })
+    }
+
+    /// Whether another drain was asked for while this one ran. If not, the
+    /// thread is released under the same lock: a request that landed between
+    /// the check and the release would be recorded for a drain that is over.
+    fn must_run_again(&mut self) -> bool {
+        let Ok(mut state) = self.state.lock() else {
+            return false;
+        };
+        if state.drain_reruns.remove(&self.thread_id) {
+            return true;
+        }
+        state.draining_threads.remove(&self.thread_id);
+        self.released = true;
+        false
     }
 }
 
 impl Drop for QueueDrainGuard {
     fn drop(&mut self) {
+        if self.released {
+            return;
+        }
         if let Ok(mut state) = self.state.lock() {
             state.draining_threads.remove(&self.thread_id);
         }
@@ -6475,16 +6497,12 @@ fn queue_chat_input(
 }
 
 fn drain_queued_input_for_thread(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
-    let Some(_guard) = QueueDrainGuard::begin(state, thread_id) else {
+    let Some(mut guard) = QueueDrainGuard::begin(state, thread_id) else {
         return;
     };
     loop {
         drain_queued_input_once(state, thread_id);
-        let rerun = state
-            .lock()
-            .map(|mut guard| guard.drain_reruns.remove(&thread_id))
-            .unwrap_or(false);
-        if !rerun {
+        if !guard.must_run_again() {
             return;
         }
     }
@@ -7184,6 +7202,62 @@ fn context_maintenance_is_due(thread_id: i64) -> bool {
     }
 }
 
+/// Run slow work an event asked for without holding the event pump.
+///
+/// Unit tests run it in place: they delete their database as they return, and
+/// a thread still reading it then takes the whole test process down (SIGBUS).
+fn run_off_the_event_pump(work: impl FnOnce() + Send + 'static) {
+    if cfg!(test) {
+        work();
+    } else {
+        std::thread::spawn(work);
+    }
+}
+
+/// Apply the names an agent gave its chat, then rebuild the summaries, on a
+/// thread of its own.
+///
+/// The summary runs git over the worktree and every sibling workspace. On the
+/// event pump that held back everything behind it, including the turn boundary
+/// that sends the next queued message. One run per chat at a time: a request
+/// that arrives during a run makes it go once more, so the last one counts.
+fn maintain_context_in_background(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
+    /// Chats with a run in progress, and whether each must go once more. Keyed
+    /// by daemon state as well, because unit tests hold several in one process.
+    static RUNS: Mutex<BTreeMap<(usize, i64), bool>> = Mutex::new(BTreeMap::new());
+
+    let key = (Arc::as_ptr(state) as usize, thread_id);
+    {
+        let mut runs = RUNS.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some(run_again) = runs.get_mut(&key) {
+            *run_again = true;
+            return;
+        }
+        runs.insert(key, false);
+    }
+    let state = Arc::clone(state);
+    run_off_the_event_pump(move || loop {
+        // A panic must not leave the chat marked as running for good.
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            apply_agent_metadata_for_thread(&state, thread_id);
+            if let Some(workspace) = workspace_name_for_thread(&state, thread_id) {
+                refresh_workspace_context_after_change(&state, &workspace, Some(thread_id));
+            }
+        }));
+        if run.is_err() {
+            warn!(thread_id, "context maintenance panicked");
+        }
+        let mut runs = RUNS.lock().unwrap_or_else(|err| err.into_inner());
+        match runs.get_mut(&key) {
+            Some(run_again) if *run_again => *run_again = false,
+            _ => {
+                runs.remove(&key);
+                return;
+            }
+        }
+    });
+}
+
 fn handle_session_event(state: &Arc<Mutex<ServerState>>, event: ArchcarEvent) {
     let session_ready = matches!(event, ArchcarEvent::SessionReady { .. });
     let drain_thread_id = match &event {
@@ -7248,10 +7322,7 @@ fn handle_session_event(state: &Arc<Mutex<ServerState>>, event: ArchcarEvent) {
         crate::archcar::test_hooks::note_session_ready_handled();
     }
     if let Some(thread_id) = refresh_thread_id {
-        apply_agent_metadata_for_thread(state, thread_id);
-        if let Some(workspace) = workspace_name_for_thread(state, thread_id) {
-            refresh_workspace_context_after_change(state, &workspace, Some(thread_id));
-        }
+        maintain_context_in_background(state, thread_id);
     }
     // A finished turn may have changed GitHub without telling us: agents run
     // `gh pr create` / `gh pr merge` in their own shell at least as often as
@@ -7261,7 +7332,7 @@ fn handle_session_event(state: &Arc<Mutex<ServerState>>, event: ArchcarEvent) {
     // spawned thread: `gh` goes to the network and this pump feeds live chats.
     if let Some(thread_id) = pr_sync_thread_id {
         let state = Arc::clone(state);
-        std::thread::spawn(move || {
+        run_off_the_event_pump(move || {
             if let Some(workspace) = workspace_name_for_thread(&state, thread_id) {
                 sync_pull_request_state_after_turn(&state, &workspace);
             }
@@ -14883,9 +14954,22 @@ exit 1
         drop(guard);
 
         // The rerun flag is cleared when the next drain actually starts.
-        let guard = QueueDrainGuard::begin(&state, thread.id).expect("drain runs again");
+        let mut guard = QueueDrainGuard::begin(&state, thread.id).expect("drain runs again");
         assert!(!state.lock().unwrap().drain_reruns.contains(&thread.id));
+
+        // A request during the drain makes it repeat. Once it finds none, the
+        // thread is free at once, so the next request drains for itself
+        // instead of being left for a drain that is over.
+        assert!(QueueDrainGuard::begin(&state, thread.id).is_none());
+        assert!(guard.must_run_again());
+        assert!(!guard.must_run_again());
+        let next = QueueDrainGuard::begin(&state, thread.id).expect("the thread is free");
         drop(guard);
+        assert!(
+            QueueDrainGuard::begin(&state, thread.id).is_none(),
+            "the finished drain must not release the one that followed it"
+        );
+        drop(next);
     }
 
     #[test]

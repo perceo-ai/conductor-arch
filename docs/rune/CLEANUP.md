@@ -505,7 +505,10 @@ Not numbered, so parallel packages do not collide on the next number.
   wording. Open (core): prefer the caller's context for Archductor chats.
 - **The notification id was built and dropped** by Electron's main process.
   Rune posts with it, so a repeat replaces the banner, and carries the chat
-  id as user info (`os::alerts::CHAT_KEY`) for whoever adds click-through.
+  id and its machine as user info, which a click hands back
+  (`os::alerts::answer_clicks`, `workspace::alerts::open`). Windows and Linux
+  deliver a click only while the app that posted it is still running; macOS
+  starts the app.
 - **No switch for system notifications in the app.** Unchanged and flagged:
   the operating system's own setting is the only one. Rune notifications are
   silent, because the app has its own sound for a finished chat; Electron's

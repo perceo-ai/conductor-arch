@@ -15,6 +15,20 @@ public protocol ChatInventory: AnyObject {
 
 extension WorkspacesStore: ChatInventory {}
 
+/// The other list a tap is looked up in: Archductors, whose chats are never in
+/// the workspace list. `ArchductorsStore` in the app; a fake in tests.
+@MainActor
+public protocol ArchductorInventory: AnyObject {
+    var archductors: [Archductor] { get }
+    /// Refetches the list. False when it could not be had, and what is listed
+    /// must then not be taken to mean an Archductor is gone.
+    func reload() async -> Bool
+}
+
+extension ArchductorsStore: ArchductorInventory {
+    public func reload() async -> Bool { await loadCurrent() }
+}
+
 /// Turns a tapped notification into a chat to open, or a "no longer exists".
 ///
 /// A tap often arrives when there is nothing to look in yet: it cold-launched
@@ -30,6 +44,8 @@ public final class NotificationTapRouter {
     /// The list to resolve against: the active daemon's, or nil when none is
     /// connected.
     @ObservationIgnored public var inventory: @MainActor () -> (any ChatInventory)? = { nil }
+    /// The same daemon's Archductors, or nil when none is connected.
+    @ObservationIgnored public var archductors: @MainActor () -> (any ArchductorInventory)? = { nil }
     /// The daemon `inventory` belongs to; stamped taps from any other daemon
     /// resolve as not found.
     @ObservationIgnored public var activeDaemonID: @MainActor () -> String? = { nil }
@@ -90,17 +106,24 @@ public final class NotificationTapRouter {
             var answer = resolution(of: tap, in: store, selfID: selfID)
             // A miss refetches once before concluding the chat is gone: the
             // snapshot may predate the chat. A wrong-daemon tap needs no fetch.
+            // Archductors go first: a workspace refetch that succeeds calls
+            // back into `resolve()`, so holding the tap after one would spin.
+            var archductorsKnown = true
             let isActiveDaemons = !ChatThreadLookup.isFromAnotherDaemon(
                 tap, activeDaemonID: activeDaemonID(), activeDaemonSelfID: selfID)
             if store.lastError == nil, isActiveDaemons, case .notFound = answer {
-                await store.refresh()
+                if let managers = archductors() { archductorsKnown = await managers.reload() }
+                if archductorsKnown {
+                    answer = resolution(of: tap, in: store, selfID: selfID)
+                    if case .notFound = answer { await store.refresh() }
+                }
                 selfID = await activeDaemonSelfID()
                 answer = resolution(of: tap, in: store, selfID: selfID)
             }
             // A reconnect or a newer tap during a fetch makes this answer
             // stale: go round again against the current list and tap.
             guard inventory() === store, pending == tap else { continue }
-            guard store.lastError == nil else { return }
+            guard store.lastError == nil, archductorsKnown else { return }
             pending = nil
             request = answer
         }
@@ -109,6 +132,7 @@ public final class NotificationTapRouter {
     private func resolution(of tap: NotificationTap, in store: any ChatInventory, selfID: String?) -> ChatThreadLookup.Resolution {
         ChatThreadLookup.resolve(
             tap, activeDaemonID: activeDaemonID(), activeDaemonSelfID: selfID,
-            workspaces: store.workspaces, chatThreads: store.chatThreads)
+            workspaces: store.workspaces, chatThreads: store.chatThreads,
+            archductors: archductors()?.archductors ?? [])
     }
 }

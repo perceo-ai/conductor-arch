@@ -76,9 +76,11 @@ public struct EventNotificationDescriptor: Sendable, Equatable, Hashable {
         switch event {
         case .providerInteractionRequested(let interaction):
             // The interaction carries its own workspace; the chat title and
-            // agent come from the chat list, when it has loaded them.
+            // agent come from the chat list, when it has loaded them. An
+            // Archductor's is the hidden one, which says nothing to a person.
+            let ofArchductor = interaction.workspace == Archductor.homeWorkspace
             let merged = NotificationContext(
-                workspace: nonEmpty(interaction.workspace) ?? context.workspace,
+                workspace: ofArchductor ? "Archductor" : nonEmpty(interaction.workspace) ?? context.workspace,
                 chatTitle: context.chatTitle,
                 model: context.model,
                 provider: nonEmpty(interaction.providerKey) ?? context.provider)

@@ -290,6 +290,13 @@ Constraints worth knowing before you rely on it:
 
 ## Knowing when a chat is done
 
+The desktop app posts a system notification when a chat finishes, fails or
+asks for something and you are not looking at it. The title names the
+workspace and chat, or the Archductor. Click it to open that chat. On macOS
+this also works after the app was quit; on Windows and Linux a click is only
+heard while the app that posted it is still running. A notification about a
+chat on another machine says so instead of opening a chat here.
+
 The desktop app plays a short chime when a chat stops generating, in any
 chat, including ones you are not looking at and while the window is in the
 background. "Stopped" means nothing in the chat is working any more:

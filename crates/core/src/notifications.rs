@@ -621,9 +621,15 @@ fn interaction_notification(
     context: NotificationContext<'_>,
 ) -> EventNotification {
     // The interaction carries its own workspace; the chat title and agent
-    // come from the surface's inventory, when it has one.
+    // come from the surface's inventory, when it has one. An Archductor's is
+    // the hidden home, which says nothing to a person.
+    let workspace = if interaction.workspace == crate::archductors::HOME_WORKSPACE {
+        Some("Archductor")
+    } else {
+        nonempty(Some(interaction.workspace.as_str())).or(context.workspace)
+    };
     let context = NotificationContext {
-        workspace: nonempty(Some(interaction.workspace.as_str())).or(context.workspace),
+        workspace,
         provider: nonempty(Some(interaction.provider_key.as_str())).or(context.provider),
         ..context
     };
@@ -1039,6 +1045,22 @@ mod tests {
             resolved_at: None,
             consumed_at: None,
         };
+
+        // An Archductor asking is named, not placed in its hidden workspace.
+        let asked = event_notification_in(
+            &ArchcarEvent::ProviderInteractionRequested {
+                interaction: ProviderInteractionRecord {
+                    workspace: crate::archductors::HOME_WORKSPACE.to_owned(),
+                    ..interaction.clone()
+                },
+            },
+            NotificationContext {
+                workspace: Some("Archductor"),
+                chat_title: Some("Release Captain"),
+                ..NotificationContext::default()
+            },
+        );
+        assert_eq!(asked.unwrap().title, "Archductor \u{b7} Release Captain");
 
         assert_eq!(
             event_notification(&ArchcarEvent::ProviderInteractionRequested { interaction }),

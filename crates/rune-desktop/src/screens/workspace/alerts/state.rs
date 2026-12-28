@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use super::open::Opening;
 use crate::domain::chat::busy::Edges;
 
 #[derive(Debug, Default)]
@@ -19,4 +20,6 @@ pub struct State {
     /// Chats the app has not opened that are being read to see whether they
     /// finished. The flag says another read is owed once this one lands.
     pub(super) probes: HashMap<i64, bool>,
+    /// The chat a clicked notification is about, until it is on show.
+    pub(super) opening: Option<Opening>,
 }

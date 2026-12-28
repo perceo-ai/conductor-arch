@@ -182,6 +182,9 @@ pub fn run() -> ExitCode {
     }
     let app = build(launch);
     let ui = app.handle();
+    if !rune::is_headless() {
+        os::alerts::answer_clicks(ui.clone());
+    }
     let outcome = app
         .on_ready(move |_: &WindowHandle| {
             ui.update(|state: &mut AppState, _: &mut Tx| {
