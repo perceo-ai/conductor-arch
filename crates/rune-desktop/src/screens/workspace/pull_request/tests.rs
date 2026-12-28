@@ -647,3 +647,24 @@ fn return_after_the_action_opens_nothing() {
         "a second press asks for nothing"
     );
 }
+
+#[test]
+fn return_after_a_request_went_through_does_not_send_it_again() {
+    for button in ["pull-request-action", "review-button"] {
+        let bench = Bench::new().pull_request("open", "failing", counts(10, 2, 0));
+        let mut harness = bench.open_checks();
+        let queued =
+            || bench.asked(|request| matches!(request, ArchcarRequest::QueueChatInput { .. }));
+        harness.click(button);
+        assert_eq!(queued(), 1, "{button}");
+        let state = &harness.state().screens.workspace.pull_request;
+        assert!(state.entry(WORKSPACE).unwrap().asking.is_none(), "{button}: it went through");
+        harness.press(rune::Key::Enter, rune::Mods::NONE);
+        harness.press(rune::Key::Enter, rune::Mods::NONE);
+        assert_eq!(queued(), 1, "{button}: Return sent it again");
+        // Pressing it on purpose still works.
+        harness.focus(button);
+        harness.press(rune::Key::Text(" ".to_owned()), rune::Mods::NONE);
+        assert_eq!(queued(), 2, "{button}: Space");
+    }
+}

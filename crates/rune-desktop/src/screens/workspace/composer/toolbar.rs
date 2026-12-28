@@ -50,10 +50,7 @@ pub fn view(app: &AppState, ui: &mut Ui, target: &Target) -> El {
             copy::ASK_HELP,
             chat.is_some_and(|chat| chat.approval == Approval::Ask),
             |thread_id| Msg::ToggleAsk { thread_id },
-        )
-        // Off, the agent works unattended. Return, which sends a message
-        // everywhere else in the composer, must not be what turns it off.
-        .no_press_on_return())
+        ))
     } else {
         bar
     };
@@ -88,6 +85,9 @@ pub fn view(app: &AppState, ui: &mut Ui, target: &Target) -> El {
 
 /// A mode that is on or off. Its name says what it is; being pressed says
 /// that it is on.
+///
+/// Clicked, it keeps the keyboard, and Return is what sends a message
+/// everywhere else in the composer: it must not turn a mode back. Space does.
 fn toggle(
     ui: &Ui,
     target: &Target,
@@ -104,6 +104,7 @@ fn toggle(
         .help(help)
         .on_press(move |app: &mut AppState| update(app, msg(thread_id)))
         .build(&ui.kit)
+        .no_press_on_return()
         .key(keys::control(thread_id, control));
     handoff::to_message_field(thread_id, toggle)
 }

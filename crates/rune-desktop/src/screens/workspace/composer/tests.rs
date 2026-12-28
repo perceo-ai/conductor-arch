@@ -468,13 +468,19 @@ fn after_send_is_clicked_the_message_field_has_the_keyboard() {
 }
 
 #[test]
-fn return_never_presses_ask() {
-    let mut harness = Desk::default().open();
-    harness.focus(&control(keys::ASK));
-    harness.press(Key::Enter, Mods::NONE);
-    assert_eq!(modes_set(&harness), 0);
-    harness.press(Key::Text(" ".to_owned()), Mods::NONE);
-    assert_eq!(modes_set(&harness), 1, "Space still does");
+fn return_never_presses_a_mode() {
+    for toggle in [keys::FAST, keys::PLAN, keys::ASK] {
+        let mut harness = Desk::default().open();
+        type_text(&mut harness, "Fix the retry timer");
+        let on = |harness: &Harness| harness.tree().find(&control(toggle)).unwrap().has_state("checked");
+        let before = on(&harness);
+        harness.click(&control(toggle));
+        assert_ne!(on(&harness), before, "{toggle}: a click presses it");
+        harness.press(Key::Enter, Mods::NONE);
+        assert_ne!(on(&harness), before, "{toggle}: Return leaves it as it was put");
+        harness.press(Key::Text(" ".to_owned()), Mods::NONE);
+        assert_eq!(on(&harness), before, "{toggle}: Space still does");
+    }
 }
 
 #[test]

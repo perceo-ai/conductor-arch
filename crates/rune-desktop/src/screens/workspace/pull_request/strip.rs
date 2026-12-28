@@ -152,5 +152,7 @@ fn button(ui: &Ui, workspace: &str, strip: &Strip, asking: Option<Asking>) -> El
     // link beside it, and Return would open the browser.
     let off = asking.is_some() || strip.action().is_none();
     let button = built.build(&ui.kit).disabled(false).aria_disabled(off);
-    button.focusable(true).key("pull-request-action")
+    // Once the request has gone through it can be pressed again, still with
+    // the keyboard: another Return must not send another. Space presses it.
+    button.focusable(true).no_press_on_return().key("pull-request-action")
 }
