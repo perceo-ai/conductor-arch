@@ -773,6 +773,68 @@ fn a_released_message_that_is_refused_goes_back_to_the_front() {
     }
 }
 
+/// Failure this guards: the limit was reported and nothing after it, so
+/// nobody put the refused message back and it was gone.
+#[test]
+fn a_message_refused_without_a_result_goes_back_after_a_moment() {
+    let alone = TurnStop {
+        not_begun: true,
+        ..limit_until(Some(epoch_now() + 5000))
+    };
+    let confirmed = TurnStop {
+        not_begun: false,
+        nothing_done: true,
+        ..alone.clone()
+    };
+    let refused_chat = |temp: &tempfile::TempDir| {
+        let (store, thread_id) = store_with_chat(temp);
+        store.record_turn_stop(thread_id, &confirmed).unwrap();
+        store.release_held_queue(thread_id).unwrap();
+        written_input(&store, thread_id, "refused", "refused in full");
+        store.clear_turn_stop(thread_id).unwrap();
+        store.record_turn_stop(thread_id, &alone).unwrap();
+        assert!(queued(&store, thread_id).is_empty(), "not certain yet");
+        (store, thread_id)
+    };
+    let later = epoch_now() + 60;
+
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = refused_chat(&temp);
+    assert!(store
+        .put_back_refused_messages(epoch_now())
+        .unwrap()
+        .is_empty());
+    // "Continue" keeps its place in front.
+    accept(&store, thread_id, epoch_now()).unwrap();
+    let put_back = store.put_back_refused_messages(later).unwrap();
+    assert_eq!(put_back, [thread_id]);
+    let both = [CONTINUE_INPUT, "refused in full"];
+    assert_eq!(queued(&store, thread_id), both);
+    assert!(store.chat_queue_is_held(thread_id).unwrap());
+    // Once only, also when the turn's end is reported after all.
+    assert!(store.put_back_refused_messages(later).unwrap().is_empty());
+    store.record_turn_stop(thread_id, &confirmed).unwrap();
+    assert_eq!(queued(&store, thread_id), both);
+
+    // The turn went on, or its end came as usual: nothing more to do.
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = refused_chat(&temp);
+    store.clear_turn_stop(thread_id).unwrap();
+    assert!(store.put_back_refused_messages(later).unwrap().is_empty());
+    assert!(queued(&store, thread_id).is_empty());
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = refused_chat(&temp);
+    store.record_turn_stop(thread_id, &confirmed).unwrap();
+    assert!(store.put_back_refused_messages(later).unwrap().is_empty());
+    assert_eq!(queued(&store, thread_id), ["refused in full"]);
+
+    // The person does not wait that long: it goes out before what they send.
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = refused_chat(&temp);
+    store.resume_held_queue(thread_id).unwrap();
+    assert_eq!(queued(&store, thread_id), ["refused in full"]);
+}
+
 /// Failure this guards: recording the stop read first and asked for the write
 /// lock later. Another write in between made it fail, and the refused message
 /// was in neither the queue nor the agent's hands.

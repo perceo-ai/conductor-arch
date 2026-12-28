@@ -674,6 +674,14 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         "parked_at",
         "ALTER TABLE turn_stops ADD COLUMN parked_at INTEGER",
     )?;
+    // The message this stop refused, while it is not certain that the turn is
+    // over; see `put_back_refused_messages`.
+    ensure_column(
+        conn,
+        "turn_stops",
+        "refused_input_id",
+        "ALTER TABLE turn_stops ADD COLUMN refused_input_id TEXT",
+    )?;
     ensure_column(
         conn,
         "processes",

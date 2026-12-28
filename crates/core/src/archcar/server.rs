@@ -1575,6 +1575,12 @@ fn release_queues_after_reset(
 ) -> Result<()> {
     let db_path = state.lock().unwrap().db_path.clone();
     let store = WorkspaceStore::open_app(&db_path)?;
+    for thread_id in store.put_back_refused_messages(now)? {
+        info!(thread_id, "put a message back that a usage limit refused");
+        let mut state = state.lock().unwrap();
+        broadcast(&mut state, ArchcarEvent::ChatQueueUpdated { thread_id });
+        broadcast(&mut state, ArchcarEvent::ChatStopChanged { thread_id });
+    }
     for (thread_id, provider) in store.held_queues_due(now)? {
         if released
             .get(&provider)

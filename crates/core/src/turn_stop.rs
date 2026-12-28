@@ -42,6 +42,9 @@ const LATEST_RELEASE_SECONDS: i64 = 12 * 60 * 60;
 /// How long a refusal after the reset, which names no new time, keeps the
 /// provider's other chats from trying.
 const REFUSED_AGAIN_SECONDS: i64 = 60 * 60;
+/// How long a refused turn may take to end or go on before its message goes
+/// back to the queue. Claude's own end of the turn normally follows at once.
+const REFUSED_TURN_ENDS_SECONDS: i64 = 10;
 /// What the agent is told when the person accepts the offer to continue. The
 /// refused message is already in the provider's own history. A row in the queue
 /// with this text is how an accepted offer is recognised.
@@ -103,6 +106,9 @@ pub struct TurnStop {
     /// The turn was refused before the agent did anything, so its message can
     /// be sent again without repeating work. Not stored.
     pub nothing_done: bool,
+    /// The agent had done nothing so far, but the refusal came alone: the turn
+    /// may still go on. Not stored.
+    pub not_begun: bool,
 }
 
 impl TurnStop {
@@ -113,6 +119,7 @@ impl TurnStop {
             resets_at: None,
             shapes: vec![redacted_shape(message)],
             nothing_done: false,
+            not_begun: false,
         }
     }
 
@@ -666,10 +673,17 @@ impl WorkspaceStore {
             &self.conn,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        let refused = if stop.nothing_done && stop.cause == TurnStopCause::UsageLimit {
+        let limited = stop.cause == TurnStopCause::UsageLimit;
+        let refused = if limited && (stop.nothing_done || stop.not_begun) {
             self.released_message(thread_id)?
         } else {
             None
+        };
+        // Certain now, or only if nothing more is heard of the turn.
+        let (refused, unsure) = if stop.nothing_done {
+            (refused, None)
+        } else {
+            (None, refused.map(|(input_id, ..)| input_id))
         };
         let tried_again = self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM turn_stops
@@ -684,15 +698,16 @@ impl WorkspaceStore {
         }
         tx.execute(
             "INSERT INTO turn_stops
-               (thread_id, provider, cause, limit_window, resets_at, shapes_json, stopped_at)
-             SELECT id, provider, ?2, ?3, ?4, ?5, ?6 FROM chat_threads WHERE id = ?1
+               (thread_id, provider, cause, limit_window, resets_at, shapes_json, stopped_at,
+                refused_input_id)
+             SELECT id, provider, ?2, ?3, ?4, ?5, ?6, ?7 FROM chat_threads WHERE id = ?1
              ON CONFLICT(thread_id) WHERE cleared_at IS NULL DO UPDATE SET
                id = CASE WHEN released_at IS NULL THEN id
                          ELSE (SELECT MAX(id) + 1 FROM turn_stops) END,
                cause = excluded.cause, limit_window = excluded.limit_window,
                resets_at = excluded.resets_at, shapes_json = excluded.shapes_json,
                stopped_at = CASE WHEN released_at IS NULL THEN stopped_at ELSE excluded.stopped_at END,
-               released_at = NULL",
+               released_at = NULL, refused_input_id = excluded.refused_input_id",
             params![
                 thread_id,
                 stop.cause.as_str(),
@@ -700,6 +715,7 @@ impl WorkspaceStore {
                 stop.resets_at,
                 serde_json::to_string(&stop.shapes)?,
                 epoch_now(),
+                unsure,
             ],
         )?;
         tx.execute(
@@ -730,6 +746,80 @@ impl WorkspaceStore {
         }
         tx.commit()?;
         Ok(refused.is_some() || answer)
+    }
+
+    /// Put back the messages of turns that a usage limit refused and that were
+    /// not heard of again since. Returns the chats whose queue changed.
+    pub fn put_back_refused_messages(&self, now: i64) -> Result<Vec<i64>> {
+        self.put_back_refused_before(None, now - REFUSED_TURN_ENDS_SECONDS)
+    }
+
+    /// Those of `thread_id`, or of every chat, stopped at `latest` or before.
+    fn put_back_refused_before(&self, thread_id: Option<i64>, latest: i64) -> Result<Vec<i64>> {
+        // Read first: this runs every few seconds and rarely has anything to do.
+        let waiting: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM turn_stops
+              WHERE cleared_at IS NULL AND refused_input_id IS NOT NULL)",
+            [],
+            |row| row.get(0),
+        )?;
+        if !waiting {
+            return Ok(Vec::new());
+        }
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        // One that is still open, or that a dying session's sweep has put
+        // back, is not ours to take.
+        let refused = tx
+            .prepare(
+                "SELECT s.thread_id, i.id, i.provider_input, i.visible_input, s.provider
+                   FROM turn_stops s JOIN provider_inputs i ON i.id = s.refused_input_id
+                  WHERE s.cleared_at IS NULL AND s.cause = 'usage_limit'
+                    AND s.stopped_at <= ?1 AND (?2 IS NULL OR s.thread_id = ?2)
+                    AND i.state = 'terminal'",
+            )?
+            .query_map(params![latest, thread_id], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut chats = Vec::new();
+        for (thread_id, input_id, input, visible_input, provider) in refused {
+            // A request to continue stays in front, as when the limit is
+            // certain at once.
+            let continues = self.drop_acceptance(thread_id)?;
+            self.enqueue_chat_input_front(
+                thread_id,
+                &input,
+                visible_input.as_deref(),
+                ArchcarInputKind::User,
+                SessionKind::new(&provider),
+            )?;
+            if continues {
+                self.enqueue_continue(thread_id, &provider)?;
+            }
+            // Failed, so that a very late end of the turn finds nothing more
+            // to put back.
+            tx.execute(
+                "UPDATE provider_inputs SET state = 'failed', updated_at = ?2 WHERE id = ?1",
+                params![input_id, timestamp()],
+            )?;
+            tx.execute(
+                "UPDATE turn_stops SET refused_input_id = NULL
+                  WHERE thread_id = ?1 AND cleared_at IS NULL",
+                [thread_id],
+            )?;
+            chats.push(thread_id);
+        }
+        tx.commit()?;
+        Ok(chats)
     }
 
     /// Whether the chat is held by a usage limit with a reset still to come
@@ -832,6 +922,8 @@ impl WorkspaceStore {
     /// parking: should the limit still be there, the chat waits for it again.
     /// Returns whether the queue was held.
     pub fn resume_held_queue(&self, thread_id: i64) -> Result<bool> {
+        // Before what the person says now, as it was said before.
+        self.put_back_refused_before(Some(thread_id), i64::MAX)?;
         let held = self.chat_queue_is_held(thread_id)?;
         self.conn.execute(
             "UPDATE turn_stops SET parked_at = NULL
