@@ -102,9 +102,13 @@ final class LiveDaemonUITests: XCTestCase {
               let cutOff = environment["ARCHDUCTOR_UITEST_CUT_OFF_CHAT"] else {
             throw XCTSkip("No stopped chats configured for this run.")
         }
+        // The helpers need the sidebar beside the pane.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
         let app = pair(XCUIApplication(), with: config)
         app.openWorkspace(config.workspace)
 
+        XCUIDevice.shared.orientation = .portrait
         app.openChat(titled: limited)
         let proceed = app.buttons["Continue after the reset"]
         XCTAssertTrue(proceed.waitForExistence(timeout: 10), "the limited chat has no card")
@@ -118,11 +122,15 @@ final class LiveDaemonUITests: XCTestCase {
         takeBack.tap()
         XCTAssertTrue(proceed.waitForExistence(timeout: 10), "it could not be taken back")
 
-        app.openChat(titled: cutOff)
+        // Touched by place: the side panel, out of sight and out of reach over
+        // the tabs, is still in the element tree, and XCTest finds no point to
+        // tap on this tab because of it.
+        app.buttons[cutOff].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["Resume"].waitForExistence(timeout: 10), "the cut off chat has no card")
         XCTAssertFalse(proceed.exists)
         attach(app, "cut-off")
 
+        XCUIDevice.shared.orientation = .landscapeLeft
         app.buttons["Settings"].firstMatch.tap()
         app.buttons["Usage"].firstMatch.tap()
         let always = app.switches["Continue chats after a usage limit"]
