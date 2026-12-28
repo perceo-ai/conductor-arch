@@ -28,6 +28,7 @@ on:
       - "scripts/rune-package.sh"
       - "scripts/rune-tools.sh"
       - "scripts/rune-macos-signing.sh"
+      - "scripts/rune-macos-step.sh"
       - "crates/rune-desktop/packaging/**"
       - ".github/actions/rune-packaging-setup/**"
       - ".github/workflows/rune-mac-package.yml"
