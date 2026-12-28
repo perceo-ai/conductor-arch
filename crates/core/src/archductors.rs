@@ -139,11 +139,51 @@ pub struct Archductor {
     /// change state. The person can still talk to it.
     #[serde(default)]
     pub watch_paused: bool,
+    /// Whether its agent is running and its last turn did not fail. Only the
+    /// daemon knows, and says so when asked for one or all of them; `None`
+    /// anywhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running: Option<bool>,
     /// The folder the agent runs in, holding its instruction files.
     #[serde(default)]
     pub directory: String,
     pub created_at: String,
     pub updated_at: String,
+}
+
+/// Whether an Archductor whose watch is not paused has chat `thread_id` of
+/// `workspace` among its targets. An Archductor's own chat never counts.
+pub fn watched(archductors: &[Archductor], workspace: &str, thread_id: i64) -> bool {
+    watchers(archductors, workspace, thread_id).next().is_some()
+}
+
+/// Whether an Archductor that is running looks after chat `thread_id` of
+/// `workspace`. Such a chat makes no sound and sends no notification of its
+/// own: its Archductor is told what happens in it, and the person hears from
+/// the Archductor. One that is not running, or has failed, may never pass a
+/// question on, so under it the chat speaks for itself.
+///
+/// The desktop app and the phone's pushes both follow this one rule.
+pub fn looked_after(archductors: &[Archductor], workspace: &str, thread_id: i64) -> bool {
+    watchers(archductors, workspace, thread_id).any(|one| one.running == Some(true))
+}
+
+fn watchers<'a>(
+    archductors: &'a [Archductor],
+    workspace: &'a str,
+    thread_id: i64,
+) -> impl Iterator<Item = &'a Archductor> {
+    let own_chat = archductors.iter().any(|one| one.thread_id == thread_id);
+    archductors.iter().filter(move |one| {
+        !own_chat
+            && !one.watch_paused
+            && one.targets.iter().any(|target| match target {
+                ArchductorTarget::Workspace { workspace: target } => target == workspace,
+                ArchductorTarget::Chat {
+                    thread_id: target, ..
+                } => *target == thread_id,
+            })
+    })
 }
 
 /// The raw `(workspace_id, thread_id)` row behind one target; exactly one
@@ -350,6 +390,7 @@ impl WorkspaceStore {
             workspace: HOME_WORKSPACE.to_owned(),
             targets: self.archductor_targets(id)?,
             watch_paused: watch_paused != 0,
+            running: None,
             directory: self.archductor_directory(id).to_string_lossy().into_owned(),
             created_at,
             updated_at,
@@ -1027,6 +1068,51 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_is_looked_after_while_a_running_archductor_watches_it() {
+        let manager = |thread_id, watch_paused, targets| Archductor {
+            id: thread_id,
+            thread_id,
+            name: "Release watch".into(),
+            provider: "claude".into(),
+            workspace: HOME_WORKSPACE.into(),
+            targets,
+            watch_paused,
+            running: Some(true),
+            directory: String::new(),
+            created_at: "1".into(),
+            updated_at: "1".into(),
+        };
+        let berlin = || ArchductorTarget::Workspace {
+            workspace: "berlin".into(),
+        };
+        let one_chat = ArchductorTarget::Chat {
+            workspace: "oslo".into(),
+            thread_id: 20,
+            title: None,
+        };
+        let watching = [manager(1, false, vec![berlin(), one_chat])];
+        assert!(looked_after(&watching, "berlin", 10));
+        assert!(looked_after(&watching, "oslo", 20));
+        assert!(!looked_after(&watching, "oslo", 21), "only that one chat");
+        assert!(!looked_after(&watching, "lima", 30));
+        assert!(!looked_after(&watching, HOME_WORKSPACE, 1), "its own chat");
+
+        let paused = [manager(1, true, vec![berlin()])];
+        assert!(!looked_after(&paused, "berlin", 10), "nobody is told");
+
+        // Down, failed or unknown: still watched, but not spoken for.
+        for running in [Some(false), None] {
+            let mut down = manager(1, false, vec![berlin()]);
+            down.running = running;
+            assert!(watched(&[down.clone()], "berlin", 10));
+            assert!(!looked_after(&[down.clone()], "berlin", 10), "{running:?}");
+            // Another one that is up is enough.
+            let up = manager(2, false, vec![berlin()]);
+            assert!(looked_after(&[down, up], "berlin", 10));
+        }
+    }
+
+    #[test]
     fn snapshot_covers_whole_workspaces_and_single_chats_only() {
         let report = report(vec![
             workspace(
@@ -1363,6 +1449,7 @@ mod tests {
                 },
             ],
             watch_paused: false,
+            running: None,
             directory: String::new(),
             created_at: "0".into(),
             updated_at: "0".into(),
@@ -1406,6 +1493,7 @@ mod tests {
                 workspace: "berlin".into(),
             }],
             watch_paused: paused,
+            running: None,
             directory: String::new(),
             created_at: "0".into(),
             updated_at: "0".into(),

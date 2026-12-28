@@ -133,20 +133,20 @@ fn duplicating_asks_for_a_name_and_starts_from_a_copy_name() {
 fn an_archive_can_be_undone_from_its_toast() {
     let mut app = Harness::builder().daemon(agreeable()).start();
     choose(&mut app, "workspace-daemon-logs", "archive");
-    app.click("prompt-confirm");
+    assert!(!app.has("prompt-confirm"));
     let tree = app.tree();
     let undo = tree
         .walk()
         .find(|node| {
             node.role == "button"
-                && node.name.as_deref() == Some(copy::RESTORE)
+                && node.name.as_deref() == Some(crate::strings::workspaces::UNDO)
                 && node
                     .key
                     .as_deref()
                     .is_some_and(|key| key.starts_with("toast-"))
         })
         .and_then(|node| node.key.clone())
-        .expect("the toast's restore button");
+        .expect("the toast's undo button");
     app.click(&undo);
     assert_eq!(
         changes(&app).last(),

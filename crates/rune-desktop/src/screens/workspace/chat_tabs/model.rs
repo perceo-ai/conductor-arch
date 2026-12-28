@@ -86,6 +86,16 @@ pub fn needs_input(app: &AppState, chat: ChatId) -> bool {
     }
 }
 
+/// The open chats of the named workspace whose agents wait on an answer.
+#[must_use]
+pub fn asking_in(app: &AppState, workspace: &str) -> Vec<i64> {
+    let open = id_of(app, workspace).map_or(&[][..], |id| open_chats(app, id));
+    open.iter()
+        .filter(|chat| needs_input(app, chat.id))
+        .map(|chat| chat.id.0)
+        .collect()
+}
+
 #[must_use]
 pub fn facts(app: &AppState, chat: ChatId, showing: bool) -> TabFacts {
     TabFacts {

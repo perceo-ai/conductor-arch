@@ -28,6 +28,9 @@ pub const NO_REPOSITORIES: &str = "No repositories yet";
 pub const LOADING: &str = "Loading workspaces…";
 
 pub const AWAITING_INPUT: &str = "An agent is waiting for your answer";
+pub const HAS_A_QUESTION: &str = "An agent has a question for you";
+pub const HAS_A_PLAN: &str = "A plan is ready for your approval";
+pub const WANTS_PERMISSION: &str = "An agent asks for your permission";
 pub const PINNED: &str = "Pinned";
 /// The group for workspaces whose repository the service no longer lists.
 pub const OTHER_WORKSPACES: &str = "Other workspaces";
@@ -57,11 +60,11 @@ pub fn deletions(lines: usize) -> String {
 pub fn workspace_summary(
     git: GitState,
     pinned: bool,
-    awaiting_input: bool,
+    waiting: Option<&str>,
     running: Option<Activity>,
 ) -> String {
     let pinned = pinned.then(|| PINNED.to_owned());
-    let waiting = awaiting_input.then(|| AWAITING_INPUT.to_owned());
+    let waiting = waiting.map(str::to_owned);
     let running = running.filter(|running| running.at_work()).map(activity);
     let parts: Vec<String> = std::iter::once(git_state(git))
         .chain(waiting)

@@ -23,8 +23,8 @@ use crate::archcar::protocol::{
     ArchcarChatLiveSession, ArchcarChatSnapshot, ArchcarChatThread, ArchcarChatTranscriptMessage,
     ArchcarChatTranscriptSummary, ArchcarChecksSummary, ArchcarContextPlan, ArchcarEvent,
     ArchcarMessage, ArchcarProcessSummary, ArchcarRepositorySummary, ArchcarRequest,
-    ArchcarResponse, ArchcarRunScript, ArchcarWorkspaceSummary, QueuedArchcarInput, RpcEnvelope,
-    WorkspaceChangeScope, WorkspaceGitAction,
+    ArchcarResponse, ArchcarRunScript, ArchcarWaiting, ArchcarWorkspaceSummary, QueuedArchcarInput,
+    RpcEnvelope, WorkspaceChangeScope, WorkspaceGitAction,
 };
 use crate::archcar::queue_retry::{worth_another_try, QueueRetries};
 use crate::archcar::remote;
@@ -4393,6 +4393,23 @@ fn dispatch_request_with_auth(
                 },
             }
         }
+        ArchcarRequest::ContinueOnNewBranch { workspace, branch } => {
+            // The files change under whoever is working in the folder.
+            if busy_agent_workspaces(state).contains(&workspace) {
+                return ArchcarResponse::Error {
+                    message: format!("an agent is still working in {workspace}"),
+                };
+            }
+            let db_path = state.lock().unwrap().db_path.clone();
+            match WorkspaceStore::open_app(&db_path)
+                .and_then(|s| s.continue_on_new_branch(&workspace, branch.as_deref()))
+            {
+                Ok(w) => ArchcarResponse::WorkspaceUpdated { name: w.name },
+                Err(err) => ArchcarResponse::Error {
+                    message: format!("{err:#}"),
+                },
+            }
+        }
         ArchcarRequest::DeleteBranch { workspace, branch } => {
             let db_path = state.lock().unwrap().db_path.clone();
             match WorkspaceStore::open_app(&db_path)
@@ -5004,14 +5021,14 @@ fn dispatch_request_with_auth(
             cancel,
         } => continue_chat(state, thread_id, stop_id, cancel),
         ArchcarRequest::ListArchductors {} => with_store(state, |store| {
-            Ok(ArchcarResponse::Archductors {
-                archductors: store.list_archductors()?,
-            })
+            let mut archductors = store.list_archductors()?;
+            note_running_archductors(state, &mut archductors);
+            Ok(ArchcarResponse::Archductors { archductors })
         }),
         ArchcarRequest::GetArchductor { id } => with_store(state, |store| {
-            Ok(ArchcarResponse::Archductor {
-                archductor: store.get_archductor(id)?,
-            })
+            let mut archductor = store.get_archductor(id)?;
+            note_running_archductors(state, std::slice::from_mut(&mut archductor));
+            Ok(ArchcarResponse::Archductor { archductor })
         }),
         ArchcarRequest::CreateArchductor {
             name,
@@ -5975,6 +5992,23 @@ fn event_changes_archductor_targets(event: &ArchcarEvent) -> bool {
             | ArchcarEvent::ProviderInteractionResolved { .. }
             | ArchcarEvent::ArchductorsChanged {}
     )
+}
+
+/// Say which of `archductors` are running, from the live session table.
+fn note_running_archductors(
+    state: &Arc<Mutex<ServerState>>,
+    archductors: &mut [crate::archductors::Archductor],
+) {
+    let (sessions, transcripts, db_path) = {
+        let guard = state.lock().unwrap();
+        let sessions: Vec<SessionHandle> = guard.sessions.values().cloned().collect();
+        (
+            sessions,
+            Arc::clone(&guard.transcript_facts),
+            guard.db_path.clone(),
+        )
+    };
+    super::duty::note_running(archductors, &sessions, &transcripts, &db_path);
 }
 
 /// Run a change to one Archductor, answer with its new state, and tell clients.
@@ -8541,28 +8575,40 @@ fn workspace_processes_text(store: &WorkspaceStore, name: &str) -> String {
     out
 }
 
-/// Workspaces whose agents are parked on a question or permission prompt.
-/// Resolved once per listing rather than per row — a pending interaction knows
+/// Workspaces whose agents are parked on a question, a plan or a permission
+/// prompt, each with the ask that has waited longest. Resolved once per listing rather than per row — a pending interaction knows
 /// its thread, and the thread knows its workspace.
-fn workspaces_awaiting_input(db_path: &Path, store: &WorkspaceStore) -> HashSet<String> {
-    let Ok(pending) = ProviderInteractionStore::new(db_path.to_path_buf()).list(None, true) else {
-        return HashSet::new();
+fn workspaces_awaiting_input(
+    db_path: &Path,
+    store: &WorkspaceStore,
+) -> HashMap<String, ArchcarWaiting> {
+    let Ok(mut pending) = ProviderInteractionStore::new(db_path.to_path_buf()).list(None, true)
+    else {
+        return HashMap::new();
     };
-    pending
-        .into_iter()
-        .filter_map(|record| {
-            let thread = store.get_chat_thread_record(record.thread_id).ok()?;
-            let workspace = store.get_workspace_record(thread.workspace_id).ok()?;
-            Some(workspace.name)
-        })
-        .collect()
+    // Epoch seconds as text; the sort is stable for asks of one second.
+    pending.sort_by_key(|record| record.created_at.parse::<u64>().unwrap_or(u64::MAX));
+    let mut waiting = HashMap::new();
+    for record in pending {
+        let Ok(thread) = store.get_chat_thread_record(record.thread_id) else {
+            continue;
+        };
+        let Ok(workspace) = store.get_workspace_record(thread.workspace_id) else {
+            continue;
+        };
+        waiting.entry(workspace.name).or_insert(ArchcarWaiting {
+            thread_id: record.thread_id,
+            kind: record.kind,
+        });
+    }
+    waiting
 }
 
 fn workspace_summary_from_status_line(
     line: WorkspaceStatusLine,
     changed_files: usize,
     tasks: crate::workspace_intel::TaskCounts,
-    awaiting_input: bool,
+    waiting: Option<ArchcarWaiting>,
 ) -> ArchcarWorkspaceSummary {
     let WorkspaceStatusLine {
         workspace,
@@ -8587,7 +8633,8 @@ fn workspace_summary_from_status_line(
         open_tasks: tasks.open,
         blocked_tasks: tasks.blocked,
         active_sessions,
-        awaiting_input,
+        awaiting_input: waiting.is_some(),
+        waiting,
         run_running,
         changed_files,
         diff_additions,
@@ -8622,8 +8669,8 @@ fn workspace_summaries(
                     .get(&line.workspace.id)
                     .copied()
                     .unwrap_or_default();
-                let awaiting_input = awaiting.contains(&line.workspace.name);
-                workspace_summary_from_status_line(line, changed_files, tasks, awaiting_input)
+                let waiting = awaiting.get(&line.workspace.name).copied();
+                workspace_summary_from_status_line(line, changed_files, tasks, waiting)
             })
             .collect())
     })
@@ -10132,7 +10179,15 @@ fn broadcast(state: &mut ServerState, event: ArchcarEvent) {
     if crate::notifications::event_notification(&event).is_some() {
         let db_path = state.db_path.clone();
         let notification_event = event.clone();
-        std::thread::spawn(move || crate::notifications::notify_event(db_path, notification_event));
+        let sessions: Vec<SessionHandle> = state.sessions.values().cloned().collect();
+        let transcripts = Arc::clone(&state.transcript_facts);
+        // Off this thread: whoever broadcasts may hold a session's snapshot.
+        std::thread::spawn(move || {
+            let store_path = db_path.clone();
+            crate::notifications::notify_event(db_path, notification_event, |archductors| {
+                super::duty::note_running(archductors, &sessions, &transcripts, &store_path);
+            });
+        });
     }
     crate::keep_awake::poke();
     state
@@ -12039,6 +12094,7 @@ mod tests {
                     blocked_tasks: 0,
                     active_sessions: 0,
                     awaiting_input: false,
+                    waiting: None,
                     run_running: false,
                     changed_files: 0,
                     diff_additions: 0,
@@ -14816,6 +14872,38 @@ exit 1
             [(DIGEST.to_owned(), ArchcarInputDelivery::Auto)]
         );
         assert_eq!(queued_inputs(&idle.store, idle.thread_id), ["follow up"]);
+    }
+
+    /// A watched chat is silent only under an Archductor that is running, so
+    /// one that is gone, stopped or failed must not read as running.
+    #[test]
+    fn an_archductor_is_running_only_while_its_agent_is_up_and_has_not_failed() {
+        let temp = tempfile::tempdir().unwrap();
+        let busy = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        let created = busy.store.create_archductor("Captain", None).unwrap();
+        let running = || {
+            let listed = dispatch_request(ArchcarRequest::ListArchductors {}, &busy.state);
+            let ArchcarResponse::Archductors { archductors } = listed else {
+                panic!("unexpected answer: {listed:?}");
+            };
+            archductors[0].running
+        };
+        assert_eq!(running(), Some(false), "no session of its own");
+
+        busy.snapshot.lock().unwrap().thread_id = created.thread_id;
+        assert_eq!(running(), Some(true), "in a turn");
+        busy.snapshot.lock().unwrap().runtime_state = AgentSessionState::WaitingForInput;
+        assert_eq!(running(), Some(true), "between turns");
+        for down in [
+            AgentSessionState::Failed,
+            AgentSessionState::Interrupted,
+            AgentSessionState::Exited,
+        ] {
+            busy.snapshot.lock().unwrap().runtime_state = down;
+            assert_eq!(running(), Some(false), "{down:?}");
+        }
+        busy.state.lock().unwrap().sessions.clear();
+        assert_eq!(running(), Some(false), "session gone");
     }
 
     /// An agent that takes one prompt at a time cannot be steered. Its watch
@@ -20885,6 +20973,62 @@ default = true
 
         // Taking the dirty set clears it: the refresher has accepted the work.
         assert!(cache.dirty_workspaces().is_empty());
+    }
+
+    #[test]
+    fn a_workspace_says_which_chat_waits_and_for_what() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = app_paths(temp.path());
+        let store = seeded_workspace_store(&paths.database_path, &paths.logs_dir, temp.path());
+        let interactions = ProviderInteractionStore::new(paths.database_path.clone());
+        let berlin = |facts: &GitFactCache| {
+            workspace_summaries(&paths.database_path, facts)
+                .unwrap()
+                .into_iter()
+                .find(|workspace| workspace.name == "berlin")
+                .unwrap()
+        };
+        let facts = GitFactCache::default();
+        assert_eq!(
+            (berlin(&facts).awaiting_input, berlin(&facts).waiting),
+            (false, None)
+        );
+
+        let ask = |kind, native_id: &str| {
+            let thread = store
+                .create_chat_thread("berlin", "claude", native_id, None)
+                .unwrap();
+            let ask = interactions
+                .register(interaction_draft_for(thread.id, 9, kind, native_id))
+                .unwrap();
+            (thread.id, ask.id)
+        };
+        let (planner, _) = ask(ProviderInteractionKind::PlanApproval, "req-1");
+        let (asker, asked) = ask(ProviderInteractionKind::UserQuestion, "req-2");
+        // The question has waited longer, whatever order they were stored in.
+        rusqlite::Connection::open(&paths.database_path)
+            .unwrap()
+            .execute(
+                "UPDATE provider_interactions SET created_at = '5' WHERE id = ?1",
+                [&asked],
+            )
+            .unwrap();
+        let waiting = berlin(&facts).waiting.unwrap();
+        assert_eq!(waiting.thread_id, asker);
+        assert_eq!(waiting.kind, ProviderInteractionKind::UserQuestion);
+
+        interactions
+            .resolve(
+                &asked,
+                InteractionResolution::Deny {
+                    reason: Some("no".to_owned()),
+                },
+            )
+            .unwrap();
+        let waiting = berlin(&facts).waiting.unwrap();
+        assert_eq!(waiting.thread_id, planner);
+        assert_eq!(waiting.kind, ProviderInteractionKind::PlanApproval);
+        assert!(berlin(&facts).awaiting_input);
     }
 
     #[test]

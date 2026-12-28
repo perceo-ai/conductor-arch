@@ -3,8 +3,10 @@
 
 use rune::{El, col, row};
 
+use super::marks::Mark;
 use crate::daemon::DaemonId;
 use crate::domain::WorkspaceFacts;
+use crate::screens::workspace::alerts;
 use crate::state::AppState;
 use crate::strings::sidebar as rows;
 use crate::strings::sidebar_peeks as copy;
@@ -33,7 +35,8 @@ pub fn workspace(app: &AppState, ui: &Ui, name: &str) -> El {
             typography::SMALL,
             theme.text.label,
         ))
-        .children(marks(ui, facts))
+        .children(pills(ui, facts))
+        .children(asked(app, ui, facts))
         .child(
             row()
                 .w_full()
@@ -125,15 +128,27 @@ fn card() -> El {
 }
 
 /// The pills at the top of a workspace card: what wants attention now.
-fn marks(ui: &Ui, facts: &WorkspaceFacts) -> Option<El> {
-    let waiting = facts
-        .awaiting_input
-        .then(|| ui::status_pill(ui, StatusTone::Warning, copy::NEEDS_INPUT));
+fn pills(ui: &Ui, facts: &WorkspaceFacts) -> Option<El> {
+    let waiting = Mark::of(
+        facts.awaiting_input,
+        facts.waiting.map(|waiting| waiting.kind),
+    )
+    .map(|mark| ui::status_pill_with(ui, StatusTone::Warning, mark.glyph(), mark.word()));
     let active = facts
         .at_work()
         .then(|| ui::status_pill(ui, StatusTone::Active, copy::ACTIVE));
     let pills: Vec<El> = waiting.into_iter().chain(active).collect();
     (!pills.is_empty()).then(|| row().items_center().gap(space::SM).children(pills))
+}
+
+/// The question, the plan's title or the command an agent waits on.
+fn asked(app: &AppState, ui: &Ui, facts: &WorkspaceFacts) -> Option<El> {
+    let words = alerts::asked_in(app, facts)?;
+    Some(
+        label(words, typography::BODY, ui.theme.text.heading)
+            .wrap()
+            .key("peek-asked"),
+    )
 }
 
 /// One named fact: its name, quietly, above the value.

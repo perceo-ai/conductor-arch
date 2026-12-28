@@ -3,6 +3,7 @@
 use rune::{El, Icon, Tx, el, icon, row};
 use rune_kit::shell::{RowStatus, SidebarRow};
 
+use super::marks::{self, Mark};
 use super::model::{ArchductorRow, Watch, WorkspaceRow};
 use super::{ask, menus, peeks};
 use crate::domain::{Activity, WorkspaceDrag};
@@ -17,6 +18,19 @@ use crate::update::{Msg, update};
 
 fn go(route: Route) -> impl Fn(&mut AppState, &mut Tx) + 'static {
     move |state, _| update(state, Msg::Navigate(route.clone()))
+}
+
+/// A click on a workspace opens it. On the one already open, it goes to the
+/// chat there that has waited longest for the person.
+fn select(row: &WorkspaceRow) -> impl Fn(&mut AppState, &mut Tx) + 'static {
+    let (name, open) = (row.name.clone(), row.selected);
+    move |app, _| {
+        if open {
+            alerts::go_to_unread_in(app, &name);
+        } else {
+            update(app, Msg::Navigate(Route::Workspace { name: name.clone() }));
+        }
+    }
 }
 
 /// A top-level page: Dashboard, Settings and the like.
@@ -77,7 +91,12 @@ pub fn archductor(ui: &Ui, row: &ArchductorRow) -> El {
 }
 
 pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
-    let summary = copy::workspace_summary(row.git, row.pinned, row.awaiting_input, row.activity);
+    let summary = copy::workspace_summary(
+        row.git,
+        row.pinned,
+        row.mark().map(Mark::sentence),
+        row.activity,
+    );
     let finished = alerts::workspace_finished(app, &row.name);
     let summary = if finished {
         strings::alerts::with_finished(&summary)
@@ -92,7 +111,7 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
         summary
     };
     // An agent waiting for an answer is not at work: the row keeps its
-    // branch glyph and says so with the dot at its end. Nor is one that is
+    // branch glyph and says so with the mark at its end. Nor is one that is
     // alive and parked after its turn: the daemon counts it among the
     // workspace's sessions for as long as its process lives.
     let working = row.activity.is_some_and(Activity::at_work) && !row.awaiting_input;
@@ -111,17 +130,14 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
         .avatar(lead)
         .height(ui.theme.density.row)
         .selected(row.selected)
-        .on_select(go(Route::Workspace {
-            name: row.name.clone(),
-        }));
-    let built = match marks(ui, row, unsent) {
-        Some(marks) => built.trailing(marks),
+        .on_select(select(row));
+    let built = match extras(ui, row, unsent) {
+        Some(extras) => built.trailing(extras),
         None => built,
     };
-    let built = if row.awaiting_input {
-        built.status(RowStatus::Attention)
-    } else {
-        built
+    let built = match row.mark() {
+        Some(mark) => built.status(marks::status(ui, mark)),
+        None => built,
     };
     let key = ask::workspace_key(&row.name);
     let name = row.name.clone();
@@ -168,10 +184,10 @@ fn finished_dot(ui: &Ui) -> El {
         .key("finished")
 }
 
-/// What sits at the end of a workspace row, before its status dot: the
-/// pencil of an unsent message, the pin, and how much it changes. Decoration only; the row's description says the
-/// same in words.
-fn marks(ui: &Ui, workspace: &WorkspaceRow, unsent: bool) -> Option<El> {
+/// What sits at the end of a workspace row, before its mark: the pencil of an
+/// unsent message, the pin, and how much it changes. Decoration only; the
+/// row's description says the same in words.
+fn extras(ui: &Ui, workspace: &WorkspaceRow, unsent: bool) -> Option<El> {
     let theme = &ui.theme;
     let pencil = unsent.then(|| mark(&icons::PENCIL, theme.text.faint).key("unsent"));
     let pin = workspace

@@ -19,6 +19,9 @@ pub const REMOTE_MACHINE: &str = "Another machine";
 
 pub const WORKSPACE_DETAILS: &str = "Workspace details";
 pub const NEEDS_INPUT: &str = "Needs input";
+pub const QUESTION: &str = "Question for you";
+pub const PLAN: &str = "Plan to approve";
+pub const PERMISSION: &str = "Needs permission";
 pub const ACTIVE: &str = "Active";
 pub const BRANCH: &str = "Branch";
 pub const CHANGES: &str = "Changes";

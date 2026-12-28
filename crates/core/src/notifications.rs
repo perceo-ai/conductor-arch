@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::{debug, warn};
 
 use crate::archcar::protocol::ArchcarEvent;
+use crate::archductors::{looked_after, Archductor};
 use crate::background_tasks::BackgroundTask;
 use crate::provider_interactions::ProviderInteractionRecord;
 
@@ -447,7 +448,13 @@ fn truncated(value: &str, max: usize) -> String {
     format!("{}\u{2026}", kept.trim_end())
 }
 
-pub fn notify_event(db_path: PathBuf, event: ArchcarEvent) {
+/// Push `event` to the registered phones. `note_running` fills in which
+/// Archductors are running, which only the daemon's session table can say.
+pub fn notify_event(
+    db_path: PathBuf,
+    event: ArchcarEvent,
+    note_running: impl FnOnce(&mut [Archductor]),
+) {
     // A token that expired since it registered its phone must stop that
     // phone's pushes; expiry fires no revoke RPC, so the send path sweeps.
     let paths = crate::paths::AppPaths::from_env();
@@ -494,8 +501,36 @@ pub fn notify_event(db_path: PathBuf, event: ArchcarEvent) {
         debug!("APNs config missing; remote notification skipped");
         return;
     };
+    if let (Some(thread_id), Some(chat)) = (thread_id, chat.as_ref()) {
+        if has_a_manager(&db_path, &chat.workspace, thread_id, note_running) {
+            debug!("chat {thread_id} is looked after by an Archductor; push skipped");
+            return;
+        }
+    }
     if let Err(err) = send_apns_notification(&db_path, &config, &notification) {
         warn!("APNs notification failed: {err:#}");
+    }
+}
+
+/// Whether a running Archductor looks after this chat, so that the person
+/// hears from it instead. When that cannot be read the push is sent.
+fn has_a_manager(
+    db_path: &Path,
+    workspace: &str,
+    thread_id: i64,
+    note_running: impl FnOnce(&mut [Archductor]),
+) -> bool {
+    let listed =
+        crate::workspace::WorkspaceStore::open(db_path).and_then(|store| store.list_archductors());
+    match listed {
+        Ok(mut archductors) => {
+            note_running(&mut archductors);
+            looked_after(&archductors, workspace, thread_id)
+        }
+        Err(err) => {
+            debug!("Archductors unreadable for thread {thread_id}: {err:#}");
+            false
+        }
     }
 }
 
@@ -1256,6 +1291,45 @@ mod tests {
         let chat = chat_context(&db_path, 9).unwrap();
         assert_eq!(chat.workspace, "Archductor");
         assert_eq!(chat.title, "Release Captain");
+    }
+
+    #[test]
+    fn a_chat_sends_no_push_of_its_own_while_its_archductor_is_running() {
+        let (_temp, db_path) = migrated_db();
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "INSERT INTO repositories (id, name, root_path, default_branch, workspace_parent_path, created_at, updated_at)
+               VALUES (1, 'repo', '/repo', 'main', '/ws', '1', '1');
+             INSERT INTO workspaces (id, repository_id, name, path, branch, base_ref, port_base, status, created_at, updated_at)
+               VALUES (5, 1, 'checkout', '/ws/checkout', 'b', 'main', 4000, 'active', '1', '1');
+             INSERT INTO chat_threads (id, workspace_id, provider, title, status, created_at, updated_at)
+               VALUES (9, 5, 'claude', 'fix the parser', 'idle', '1', '1');",
+        )
+        .unwrap();
+        let noting = |running| {
+            move |archductors: &mut [Archductor]| {
+                for one in archductors {
+                    one.running = Some(running);
+                }
+            }
+        };
+        assert!(!has_a_manager(&db_path, "checkout", 9, noting(true)));
+
+        let store = crate::workspace::WorkspaceStore::open(&db_path).unwrap();
+        let manager = store
+            .create_archductor_with_targets(
+                "Release Captain",
+                None,
+                &[crate::archductors::ArchductorTargetSpec::Workspace {
+                    workspace: "checkout".into(),
+                }],
+            )
+            .unwrap();
+        assert!(has_a_manager(&db_path, "checkout", 9, noting(true)));
+        // Not running, or failed: the chat's own push goes out again.
+        assert!(!has_a_manager(&db_path, "checkout", 9, noting(false)));
+        let own = manager.thread_id;
+        assert!(!has_a_manager(&db_path, "Archductor", own, noting(true)));
     }
 
     #[test]

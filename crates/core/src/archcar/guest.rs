@@ -235,6 +235,9 @@ fn guest_workspace(
         blocked_tasks: workspace.blocked_tasks,
         active_sessions: workspace.active_sessions,
         awaiting_input: workspace.awaiting_input,
+        // Which chat, and whether it is a question or a plan: a status, with
+        // none of the ask's words in it.
+        waiting: workspace.waiting,
         run_running: workspace.run_running,
         changed_files: workspace.changed_files,
         diff_additions: workspace.diff_additions,

@@ -297,6 +297,14 @@ this also works after the app was quit; on Windows and Linux a click is only
 heard while the app that posted it is still running. A notification about a
 chat on another machine says so instead of opening a chat here.
 
+A chat an Archductor watches, by itself or with its whole workspace, posts no
+notification, plays no sound and sends nothing to your phone. The Archductor is
+told what happens in it, and you hear from the Archductor. This holds for
+messages you send such a chat yourself too. The marks in the sidebar still
+show. The notifications come back while the Archductor's watch is paused, and
+whenever the Archductor is not running or its last turn failed. Questions that
+were still open when it went down are announced then, about half a minute later.
+
 The desktop app plays a short chime when a chat stops generating, in any
 chat, including ones you are not looking at and while the window is in the
 background. "Stopped" means nothing in the chat is working any more:

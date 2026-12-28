@@ -5,8 +5,8 @@
 //!
 //! One set of entries, offered two ways so nothing needs a right-click:
 //! [`context`] on the row (also the Menu key and Shift+F10), and
-//! [`button`], a "more" button beside it. Anything that hides or discards
-//! work asks first.
+//! [`button`], a "more" button beside it. Anything that discards work asks
+//! first.
 
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use rune::El;
@@ -15,7 +15,7 @@ use super::menu::{self, Entry, Item, Menu};
 use super::overlay;
 use super::prompt::Prompt;
 use super::toast::Toast;
-use super::{Ui, icon_button, icons};
+use super::{Ui, archive, icon_button, icons};
 use crate::daemon::DaemonError;
 use crate::domain::Lifecycle;
 use crate::domain::text::workspace_title;
@@ -45,7 +45,10 @@ pub fn entries(app: &AppState, name: &str, opener: &str) -> Vec<Entry> {
     let lifecycle = if is_archived {
         Item::new("restore", copy::RESTORE, act(restore)).icon(&icons::HISTORY)
     } else {
-        Item::new("archive", copy::ARCHIVE_ITEM, act(ask_archive))
+        Item::new("archive", copy::ARCHIVE, {
+            let (name, opener) = (name.to_owned(), opener.to_owned());
+            move |app: &mut AppState| archive::archive(app, &name, Some(&opener))
+        })
     };
     let mut entries: Vec<Entry> = vec![Item::new("open", copy::OPEN, act(open)).into()];
     // An archived workspace cannot be opened in a split.
@@ -110,8 +113,15 @@ fn open(app: &mut AppState, name: &str) {
 }
 
 /// Bring an archived workspace back. Nothing is lost by it, so it does not
-/// ask.
+/// ask. The daemon refuses while it is still archiving it, so then this says
+/// to wait.
 pub fn restore(app: &mut AppState, name: &str) {
+    if app.inventory.archiving(name) {
+        let title = copy::still_archiving(&workspace_title(name));
+        let toast = Toast::info(&title).detail(copy::STILL_ARCHIVING_DETAIL);
+        overlay::toast(app, toast);
+        return;
+    }
     let done = copy::restored(&workspace_title(name));
     send(
         app,
@@ -121,30 +131,6 @@ pub fn restore(app: &mut AppState, name: &str) {
         move |_| done,
         copy::RESTORE_FAILED,
     );
-}
-
-fn ask_archive(app: &mut AppState, name: &str) {
-    let title = workspace_title(name);
-    let name = name.to_owned();
-    let prompt = Prompt::confirm(
-        &copy::archive_title(&title),
-        copy::ARCHIVE_DETAIL,
-        copy::ARCHIVE,
-        move |app| {
-            let done = copy::archived(&workspace_title(&name));
-            send(
-                app,
-                ArchcarRequest::ArchiveWorkspace {
-                    workspace: name.clone(),
-                    remove_worktree: false,
-                },
-                move |_| done,
-                copy::ARCHIVE_FAILED,
-            );
-        },
-    )
-    .start_on_cancel();
-    overlay::ask(app, prompt);
 }
 
 fn ask_delete(app: &mut AppState, name: &str) {
