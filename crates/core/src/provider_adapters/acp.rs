@@ -514,6 +514,13 @@ impl AcpAdapter {
                 "the agent stopped early: {stop_reason}"
             )));
         }
+        // A refusal is a failed turn, and unlike a failed request it comes with
+        // no words of its own. The turn's failed row is already in place.
+        if stop_reason == "refusal" {
+            effects.push(HarnessEffect::Warning(
+                "The agent refused to answer this message.".to_owned(),
+            ));
+        }
         effects.push(HarnessEffect::TurnSettled { status });
         // ACP has no idle notification, so the end of a turn is the only moment
         // the session can be declared ready again. Without this it stays
@@ -1007,12 +1014,15 @@ mod tests {
                 )),
                 "{stop_reason} did not map to {expected:?}"
             );
-            // A truncated turn says why rather than looking like a clean finish.
-            if stop_reason == "max_tokens" {
-                assert!(effects
+            // A truncated or refused turn says why rather than looking like a
+            // clean finish.
+            assert_eq!(
+                effects
                     .iter()
-                    .any(|effect| matches!(effect, HarnessEffect::Warning(_))));
-            }
+                    .any(|effect| matches!(effect, HarnessEffect::Warning(_))),
+                matches!(stop_reason, "max_tokens" | "refusal"),
+                "{stop_reason}"
+            );
         }
     }
 

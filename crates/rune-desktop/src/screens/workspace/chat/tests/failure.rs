@@ -1,6 +1,8 @@
 //! A turn that failed, and an agent waiting to try its API again.
 
-use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarProjectionItem};
+use archductor_core::archcar::protocol::{
+    ArchcarEvent, ArchcarProjectionItem, ORIGIN_ARCHDUCTOR_WATCH,
+};
 use archductor_core::session_state::AgentSessionState;
 
 use super::{THREAD, conversation, keys, open};
@@ -173,6 +175,49 @@ fn a_first_read_that_ends_with_a_newer_message_does_not_keep_the_failure() {
     let (mut opened, daemon) = failed_during_the_first_read(&chat);
     read(&mut opened, &daemon);
     assert_eq!(opened.phase, Phase::Ready);
+}
+
+/// A new chat fails before anyone has said anything. The first message, from
+/// the phone, is newer than that.
+#[test]
+fn the_first_message_of_an_empty_chat_takes_the_failure_down() {
+    let chat = conversation(0);
+    let (mut opened, daemon) = failed_during_the_first_read(&chat);
+    assert_eq!(opened.phase, Phase::Failed(WHY.to_owned()));
+    chat.user("Hello.");
+    read(&mut opened, &daemon);
+    assert_eq!(opened.phase, Phase::Ready);
+}
+
+/// The first message of a new chat, sent from here, fails before a read has
+/// it. When it arrives it is still the message that failed.
+#[test]
+fn a_failure_of_the_first_message_sent_from_here_stays() {
+    let chat = conversation(0);
+    let daemon = chat.daemon();
+    let mut opened = Chat::new(THREAD);
+    opened.sync.flush();
+    let _ = opened.sync.poll(0.0);
+    opened.add_pending("Hello.");
+    opened.fail(WHY.to_owned());
+    read(&mut opened, &daemon);
+    chat.user("Hello.");
+    read(&mut opened, &daemon);
+    read(&mut opened, &daemon);
+    assert_eq!(opened.phase, Phase::Failed(WHY.to_owned()));
+}
+
+/// The daemon marks a watch update; its words can change.
+#[test]
+fn a_marked_watch_update_is_nobodys_message() {
+    let chat = conversation(1);
+    let (mut opened, daemon) = failed_during_the_first_read(&chat);
+    chat.push_item(ArchcarProjectionItem {
+        origin: Some(ORIGIN_ARCHDUCTOR_WATCH.to_owned()),
+        ..item("watch-1", "user_chat", "docs-site finished")
+    });
+    read(&mut opened, &daemon);
+    assert_eq!(opened.phase, Phase::Failed(WHY.to_owned()));
 }
 
 #[test]

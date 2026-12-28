@@ -3486,6 +3486,15 @@ fn run_codex_app_server_session_loop(
                             } else {
                                 FinishedTurn::Inputs(&finished_input_ids)
                             };
+                        if let Some(error) =
+                            codex_turn_failure(&message, provider_thread_id.as_deref())
+                        {
+                            let _ = event_tx.send(ArchcarEvent::SessionError {
+                                session_id: Some(started.session_id),
+                                thread_id: Some(started.thread_id),
+                                message: error,
+                            });
+                        }
                         send_turn_completed(
                             &snapshot,
                             &event_tx,
@@ -5344,6 +5353,31 @@ fn codex_turn_completed_status(message: &CodexAppServerMessage) -> Option<String
         }
     }
     None
+}
+
+/// Why the turn this `turn/completed` ends failed, or `None` when it did not.
+/// Codex reports its sub-agents' turns over the same connection; `own_thread`
+/// is the chat's, and only its turns count. The turn's failed row is stored
+/// before this, with the message itself.
+fn codex_turn_failure(message: &CodexAppServerMessage, own_thread: Option<&str>) -> Option<String> {
+    let status = codex_turn_completed_status(message)?;
+    if !matches!(status.as_str(), "failed" | "error") {
+        return None;
+    }
+    let text = |pointer: &str| {
+        let text = message.value.pointer(pointer)?.as_str()?.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    };
+    if let (Some(thread), Some(own)) = (text("/params/threadId"), own_thread) {
+        if thread != own {
+            return None;
+        }
+    }
+    Some(
+        text("/params/turn/error/message")
+            .or_else(|| text("/params/error/message"))
+            .unwrap_or_else(|| "Codex could not finish this turn.".to_owned()),
+    )
 }
 
 fn harness_turn_status_label(status: HarnessTurnStatus) -> &'static str {
@@ -9189,78 +9223,101 @@ mod tests {
         assert_eq!(queued_texts(&store, thread.id), ["use the other file"]);
     }
 
-    /// Codex refusing to start a message leaves the agent ready, and the only
-    /// trace of the refusal used to be an event. A reader that had not seen
-    /// the message yet could then not tell that it was the one that failed.
-    #[test]
-    fn a_refused_codex_start_leaves_a_failed_row_after_its_message() {
-        let temp = tempfile::tempdir().unwrap();
-        let store = seeded_workspace_store(temp.path());
-        let thread = store
-            .create_chat_thread("berlin", "codex", "Codex", None)
-            .unwrap();
-        let mut child = ProcessCommand::new("cat")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-            .unwrap();
-        let pid = child.id();
-        let stdin = child.stdin.take().unwrap();
-        let process = record_thread_session_with_port_and_pid(&store, &thread, 43988, pid);
-        let (native_tx, native_rx) = mpsc::channel();
-        let connection = ProviderProcessConnection {
-            child,
-            stdin,
-            stdout_rx: native_rx,
-            next_read_line: 0,
-            native_thread_id: None,
-            program: PathBuf::from("bash"),
-            env: Vec::new(),
-            cwd: PathBuf::from("/tmp/workspace"),
-            model: None,
-            approval_policy: None,
-            reasoning_mode: None,
-            effort_mode: None,
-            personality: None,
-            fast_mode: false,
-            pending_recovery_context: None,
-        };
-        let snapshot = Arc::new(Mutex::new(running_session_snapshot(
-            process.id,
-            thread.id,
-            "berlin".to_owned(),
-            SessionKind::CODEX,
-            pid,
-            false,
-        )));
-        let (command_tx, command_rx) = mpsc::channel();
-        let (event_tx, event_rx) = mpsc::channel();
-        let db_path = temp.path().join("state.db");
-        let loop_db_path = db_path.clone();
-        let loop_thread = thread::spawn(move || {
-            run_codex_app_server_session_loop(
-                loop_db_path,
-                snapshot,
-                connection,
-                command_rx,
-                event_tx,
-            )
-        });
-        native_tx
-            .send(r#"{"id":1,"result":{}}"#.to_owned())
-            .unwrap();
-        native_tx
-            .send(r#"{"id":2,"result":{"thread":{"id":"thr-fixture"}}}"#.to_owned())
-            .unwrap();
-        recv_archcar_event_until(
-            &event_rx,
-            |event| matches!(event, ArchcarEvent::SessionReady { session_id, .. } if *session_id == process.id),
-        );
+    /// The real Codex session loop, with its agent's side played by the test.
+    struct CodexLoop {
+        _temp: tempfile::TempDir,
+        db_path: PathBuf,
+        session_id: i64,
+        agent: Sender<String>,
+        commands: Sender<SessionCommand>,
+        events: Receiver<ArchcarEvent>,
+        thread: thread::JoinHandle<()>,
+    }
 
-        // Two refusals in one session: each has a row.
-        for (request, text) in [(11, "the first"), (12, "the second")] {
+    impl CodexLoop {
+        /// Started, with Codex's own thread `thr-fixture`, and ready.
+        fn start(port: u16) -> Self {
+            let temp = tempfile::tempdir().unwrap();
+            let store = seeded_workspace_store(temp.path());
+            let thread = store
+                .create_chat_thread("berlin", "codex", "Codex", None)
+                .unwrap();
+            let mut child = ProcessCommand::new("cat")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            let pid = child.id();
+            let stdin = child.stdin.take().unwrap();
+            let process = record_thread_session_with_port_and_pid(&store, &thread, port, pid);
+            let (agent, stdout_rx) = mpsc::channel();
+            let connection = ProviderProcessConnection {
+                child,
+                stdin,
+                stdout_rx,
+                next_read_line: 0,
+                native_thread_id: None,
+                program: PathBuf::from("bash"),
+                env: Vec::new(),
+                cwd: PathBuf::from("/tmp/workspace"),
+                model: None,
+                approval_policy: None,
+                reasoning_mode: None,
+                effort_mode: None,
+                personality: None,
+                fast_mode: false,
+                pending_recovery_context: None,
+            };
+            let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+                process.id,
+                thread.id,
+                "berlin".to_owned(),
+                SessionKind::CODEX,
+                pid,
+                false,
+            )));
+            let (commands, command_rx) = mpsc::channel();
+            let (event_tx, events) = mpsc::channel();
+            let db_path = temp.path().join("state.db");
+            let loop_db_path = db_path.clone();
+            let started = Self {
+                _temp: temp,
+                db_path,
+                session_id: process.id,
+                agent,
+                commands,
+                events,
+                thread: thread::spawn(move || {
+                    run_codex_app_server_session_loop(
+                        loop_db_path,
+                        snapshot,
+                        connection,
+                        command_rx,
+                        event_tx,
+                    )
+                }),
+            };
+            started.say(r#"{"id":1,"result":{}}"#);
+            started.say(r#"{"id":2,"result":{"thread":{"id":"thr-fixture"}}}"#);
+            started.wait_ready();
+            started
+        }
+
+        /// One line from the agent.
+        fn say(&self, line: &str) {
+            self.agent.send(line.to_owned()).unwrap();
+        }
+
+        fn wait_ready(&self) {
+            recv_archcar_event_until(
+                &self.events,
+                |event| matches!(event, ArchcarEvent::SessionReady { session_id, .. } if *session_id == self.session_id),
+            );
+        }
+
+        fn send(&self, text: &str) {
             let (ack_tx, ack_rx) = mpsc::channel();
-            command_tx
+            self.commands
                 .send(SessionCommand::SendInput {
                     input: text.to_owned(),
                     visible_input: None,
@@ -9273,35 +9330,116 @@ mod tests {
                 ack_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
                 Ok(InputWriteOutcome::Written)
             );
-            native_tx
-                .send(format!(
-                    r#"{{"id":{request},"error":{{"message":"refused {text}"}}}}"#
-                ))
+        }
+
+        /// The errors announced before the session is ready again.
+        fn errors_until_ready(&self) -> Vec<String> {
+            let mut errors = Vec::new();
+            loop {
+                match self.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+                    ArchcarEvent::SessionError { message, .. } => errors.push(message),
+                    ArchcarEvent::SessionReady { .. } => return errors,
+                    _ => {}
+                }
+            }
+        }
+
+        fn items(&self) -> Vec<crate::provider_projection::ProviderProjectionItem> {
+            let records = crate::provider_events::ProviderEventStore::new(&self.db_path)
+                .list_for_process(self.session_id)
                 .unwrap();
+            crate::provider_projection::provider_projection_from_records(&records).items
+        }
+
+        fn stop(self) {
+            self.commands.send(SessionCommand::Kill(None)).unwrap();
+            drop(self.agent);
+            self.thread.join().unwrap();
+        }
+    }
+
+    fn failed(item: &crate::provider_projection::ProviderProjectionItem) -> bool {
+        item.render_class == crate::provider_projection::ProjectionRenderClass::StatusCard
+            && item.status == crate::provider_projection::ProviderProjectionStatus::Failed
+    }
+
+    /// Codex refusing to start a message leaves the agent ready, and the only
+    /// trace of the refusal used to be an event. A reader that had not seen
+    /// the message yet could then not tell that it was the one that failed.
+    #[test]
+    fn a_refused_codex_start_leaves_a_failed_row_after_its_message() {
+        let codex = CodexLoop::start(43988);
+        // Two refusals in one session: each has a row.
+        for (request, text) in [(11, "the first"), (12, "the second")] {
+            let refusal = format!("refused {text}");
+            codex.send(text);
+            codex.say(&format!(
+                r#"{{"id":{request},"error":{{"message":"{refusal}"}}}}"#
+            ));
             recv_archcar_event_until(
-                &event_rx,
-                |event| matches!(event, ArchcarEvent::SessionError { message, .. } if message == &format!("refused {text}")),
+                &codex.events,
+                |event| matches!(event, ArchcarEvent::SessionError { message, .. } if *message == refusal),
             );
             // Already stored when the event says so, and after the message.
-            let records = crate::provider_events::ProviderEventStore::new(&db_path)
-                .list_for_process(process.id)
-                .unwrap();
-            let projection =
-                crate::provider_projection::provider_projection_from_records(&records).items;
-            let said = projection.iter().position(|item| item.body == text);
-            let refused = projection.iter().position(|item| {
-                item.body == format!("refused {text}")
-                    && item.status == crate::provider_projection::ProviderProjectionStatus::Failed
-            });
-            assert!(said.is_some() && said < refused, "{projection:#?}");
-            recv_archcar_event_until(
-                &event_rx,
-                |event| matches!(event, ArchcarEvent::SessionReady { session_id, .. } if *session_id == process.id),
-            );
+            let items = codex.items();
+            let said = items.iter().position(|item| item.body == text);
+            let refused = items
+                .iter()
+                .position(|item| failed(item) && item.body == refusal);
+            assert!(said.is_some() && said < refused, "{items:#?}");
+            codex.wait_ready();
         }
-        command_tx.send(SessionCommand::Kill(None)).unwrap();
-        drop(native_tx);
-        loop_thread.join().unwrap();
+        codex.stop();
+    }
+
+    /// A Codex turn that starts and then fails used to end with a row and no
+    /// event, so nothing told the reader that the chat had stopped.
+    #[test]
+    fn a_failed_codex_turn_announces_its_error_once() {
+        let codex = CodexLoop::start(43987);
+        codex.send("do it");
+        codex.say(r#"{"id":11,"result":{"turn":{"id":"turn-1"}}}"#);
+        codex.say(r#"{"method":"turn/started","params":{"threadId":"thr-fixture","turn":{"id":"turn-1"}}}"#);
+        codex.say(r#"{"method":"turn/completed","params":{"threadId":"thr-fixture","turn":{"id":"turn-1","status":"failed","error":{"message":"the model is overloaded"}}}}"#);
+        assert_eq!(codex.errors_until_ready(), ["the model is overloaded"]);
+        let items = codex.items();
+        let said = items.iter().position(|item| item.body == "do it");
+        let ended = items
+            .iter()
+            .position(|item| failed(item) && item.body.ends_with("the model is overloaded"));
+        assert!(said.is_some() && said < ended, "{items:#?}");
+
+        // One that goes well says nothing.
+        codex.send("again");
+        codex.say(r#"{"id":12,"result":{"turn":{"id":"turn-2"}}}"#);
+        codex.say(r#"{"method":"turn/completed","params":{"threadId":"thr-fixture","turn":{"id":"turn-2","status":"completed"}}}"#);
+        assert_eq!(codex.errors_until_ready(), [""; 0]);
+        codex.stop();
+    }
+
+    #[test]
+    fn only_a_failed_turn_of_the_chats_own_thread_is_an_error() {
+        let failure = |params: &str| {
+            let line = format!(r#"{{"method":"turn/completed","params":{params}}}"#);
+            codex_turn_failure(&parse_jsonl_message(&line, 1).unwrap(), Some("own"))
+        };
+        assert_eq!(
+            failure(r#"{"threadId":"own","turn":{"id":"t","status":"failed"}}"#).as_deref(),
+            Some("Codex could not finish this turn.")
+        );
+        assert_eq!(
+            failure(r#"{"turn":{"id":"t","status":"failed","error":{"message":"why"}}}"#)
+                .as_deref(),
+            Some("why")
+        );
+        for quiet in [
+            r#"{"threadId":"child","turn":{"id":"t","status":"failed"}}"#,
+            r#"{"threadId":"own","turn":{"id":"t","status":"interrupted"}}"#,
+            r#"{"threadId":"own","turn":{"id":"t","status":"completed"}}"#,
+            r#"{"threadId":"own","turn":{"id":"t"}}"#,
+        ] {
+            assert_eq!(failure(quiet), None, "{quiet}");
+        }
     }
 
     /// A stop's answer settles only what was written before the stop. A

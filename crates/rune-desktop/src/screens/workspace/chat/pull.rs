@@ -11,8 +11,8 @@ use archductor_core::archcar::protocol::{
 use archductor_core::provider_interactions::ProviderInteractionRecord;
 
 use crate::daemon::{DaemonError, Transport};
-use crate::domain::chat::card::watch;
 use crate::domain::chat::rail::{self, Mark};
+use crate::domain::chat::row::is_watch_update;
 use crate::domain::chat::{
     Approval, AskKind, Plan, RowKind, RowStatus, SessionFacts, Timeline,
 };
@@ -65,7 +65,7 @@ fn last_said(items: &[ArchcarProjectionItem]) -> Option<LastSaid> {
     let (mut failed, mut answered) = (false, false);
     for item in items.iter().rev() {
         match RowKind::from_wire(&item.render_class) {
-            RowKind::User if watch::parse(&item.body).is_none() => {
+            RowKind::User if !is_watch_update(item) => {
                 if found.is_some() {
                     break;
                 }
