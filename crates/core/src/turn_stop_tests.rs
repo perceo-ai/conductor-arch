@@ -912,6 +912,16 @@ fn a_turn_that_was_cut_off_can_be_resumed_once() {
         "pressed twice"
     );
     assert_eq!(queued(&store, thread_id).len(), 1);
+    // The person takes it back, or its agent does not start.
+    cancel(&store, thread_id).unwrap();
+    assert!(cancel(&store, thread_id).is_err(), "nothing to take back");
+    assert!(!store.withdraw_continue(thread_id).unwrap());
+    assert!(stop_of(&store, thread_id).can_continue);
+    accept(&store, thread_id, epoch_now()).unwrap();
+    assert!(store.withdraw_continue(thread_id).unwrap());
+    assert!(queued(&store, thread_id).is_empty());
+    assert!(stop_of(&store, thread_id).can_continue, "asked again");
+    accept(&store, thread_id, epoch_now()).unwrap();
     // The turn that starts ends it.
     store.clear_turn_stop(thread_id).unwrap();
     assert!(store.list_chat_stops(false).unwrap().is_empty());
