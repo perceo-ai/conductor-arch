@@ -9,6 +9,7 @@ use super::super::keys;
 use super::Ctx;
 use crate::domain::chat::Row;
 use crate::domain::chat::tunables::IMAGE_AUTO_LOAD_BYTES;
+use crate::screens::workspace::composer::handoff;
 use crate::state::AppState;
 use crate::strings::chat as chat_copy;
 use crate::strings::chat_cards as copy;
@@ -54,12 +55,13 @@ fn waiting(ctx: Ctx<'_>, alt: &str) -> El {
 }
 
 fn ask(ctx: Ctx<'_>, label: &str, thread_id: i64, id: (String, usize)) -> El {
-    Button::new(label)
+    let button = Button::new(label)
         .variant(ButtonVariant::Outline)
         .on_press(move |app: &mut AppState, _: &mut Tx| {
             update(app, Msg::LoadImage { thread_id, picture: id.clone() });
         })
-        .build(ctx.kit)
+        .build(ctx.kit);
+    handoff::to_message_field(thread_id, button)
 }
 
 fn failed(ctx: Ctx<'_>, reason: &str, thread_id: i64, id: (String, usize)) -> El {

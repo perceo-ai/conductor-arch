@@ -31,5 +31,8 @@ pub fn button(app: &AppState, ui: &Ui, workspace: &str) -> El {
                 .on_press(move |app: &mut AppState| update(app, Msg::Review(name.clone())))
         }
     };
-    built.build(&ui.kit).key("review-button")
+    // As the strip's button: it keeps the keyboard while the agent is asked,
+    // and Return never presses it, so one click is one review.
+    let button = built.build(&ui.kit).disabled(false).aria_disabled(asking.is_some());
+    button.focusable(true).no_press_on_return().key("review-button")
 }

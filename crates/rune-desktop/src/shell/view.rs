@@ -1,7 +1,7 @@
 //! The root view: builds the per-frame [`Ui`], asks the registry for the
 //! current screen, and frames it.
 
-use rune::{Cx, El, Tx};
+use rune::{Anim, Cx, El, Tx};
 use rune_kit::shell::SplitView;
 
 use super::{confirm, hints, palette, shortcuts, sidebar, titlebar};
@@ -17,6 +17,9 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         dark: cx.system_dark(),
         reduced_motion: cx.is_reduced_motion(),
     };
+    // Return presses the button that has focus, as Space does. A text field,
+    // the terminal and any handler that takes Return itself come first.
+    cx.press_on_return();
     let mut ui = Ui::new(app.appearance.theme(system));
     let main = screens::view(app, cx, &mut ui);
     let placement = titlebar::Placement::of(app);
@@ -58,7 +61,11 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     // The one place menus, dialogs and toasts are drawn. Exactly one call:
     // none and they never appear, two and each is drawn twice.
     ui::overlay::host(app, &mut ui);
-    commands::attach(rune_kit::root(frame, ui.overlays)).on_window_focus(
+    let overlays = ui::overlay::in_one_motion(ui.overlays, ui.theme.motion);
+    // A hover lands and leaves at once, so sweeping over a list leaves no
+    // trail of fading rows. The overlays take it from the frame.
+    let frame = frame.hover_motion_within(Anim::INSTANT, Anim::INSTANT);
+    commands::attach(rune_kit::root(frame, overlays)).on_window_focus(
         |app: &mut AppState, focused: bool, _: &mut Tx| os::window::focus_changed(app, focused),
     )
 }

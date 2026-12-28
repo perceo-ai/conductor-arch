@@ -183,6 +183,7 @@ fn name(
         .focus_ring(size::FOCUS_RING, 0.0, theme.accent.fill.into())
         .radius(radius::XS)
         .hover_fill(theme.overlay.hover_soft.into())
+        .press_fill(theme.overlay.selected.into())
         .on_press(move |app: &mut AppState| {
             let msg = Msg::SetOpen { thread_id, row: id.clone(), open: !open };
             super::super::cards::update(app, msg);

@@ -98,7 +98,6 @@ fn item(app: &AppState, ui: &mut Ui, one: &Row) -> El {
         // No label of its own: the name is the text on the row, so what is
         // read out is what is seen. Return opens it.
         .role("button")
-        .press_on_return()
         .description(meta.clone())
         .focusable(true)
         .on_press(move |app: &mut AppState| {
@@ -124,7 +123,8 @@ fn item(app: &AppState, ui: &mut Ui, one: &Row) -> El {
         opens
     };
     let opens = opens.child(ui::timestamp(ui, &one.updated_at));
-    let opens = workspace_menu::context(opens, &key, &one.name).key(key);
+    let opens = ui::split_row::opens(opens, &key);
+    let opens = workspace_menu::context(opens, &key, &one.name).key(key.clone());
     let line = row()
         .w_full()
         .items_center()
@@ -132,9 +132,8 @@ fn item(app: &AppState, ui: &mut Ui, one: &Row) -> El {
         .pr(space::MD)
         .radius(radius::MD)
         .fill(theme.surface.raised.into())
-        .border(size::BORDER, theme.border.hairline.into())
-        .hover_fill(theme.overlay.hover.into())
-        .child(opens);
+        .border(size::BORDER, theme.border.hairline.into());
+    let line = ui::split_row::surface(app, &theme, line, &key).child(opens);
     // Restoring is what History is for, so an archived row offers it
     // outright instead of only inside the menu.
     let line = if one.stage.is_archived() {

@@ -206,6 +206,18 @@ fn permission_buttons_answer_too() {
 }
 
 #[test]
+fn return_on_the_back_arrow_goes_back() {
+    let (_, mut harness) = asked(questions("ask-back"));
+    arm(&mut harness);
+    key(&mut harness, "2");
+    harness.press(Key::Enter, Mods::default());
+    assert!(harness.has_text(&copy::question_count(1, 3)));
+    harness.focus(&keys::prompt_previous(THREAD));
+    harness.press(Key::Enter, Mods::default());
+    assert!(harness.has_text(&copy::question_count(0, 3)));
+}
+
+#[test]
 fn the_wizard_is_walked_by_keyboard_and_sends_one_answer() {
     let record = questions("ask-2");
     let (chat, mut harness) = asked(record);
@@ -397,4 +409,58 @@ fn the_answer_a_plan_came_from_is_hidden_while_its_card_is_up() {
     harness.advance(0.5);
     assert!(!harness.has(&keys::plan(THREAD)));
     assert!(harness.has(&source), "{:?}", harness.keys());
+}
+
+/// The message field, which has the keyboard whenever a button in the chat
+/// that had it goes away.
+fn message_field() -> String {
+    crate::screens::workspace::composer::keys::input(THREAD)
+}
+
+#[test]
+fn an_answered_permission_gives_the_keyboard_to_the_message_field() {
+    let record = permission("ask-1");
+    let (chat, mut harness) = asked(record.clone());
+    harness.click(&format!("chat-prompt-{THREAD}-allow"));
+    resolved(&chat, &mut harness, &record);
+    assert!(!harness.has(&keys::prompt(THREAD)));
+    assert_eq!(harness.focused(), Some(message_field()));
+    harness.press(Key::Enter, Mods::NONE);
+    assert_eq!(chat.answers().len(), 1);
+}
+
+#[test]
+fn answered_questions_give_the_keyboard_to_the_message_field() {
+    let record = ProviderInteractionRecord {
+        questions: vec![question("scope", "How far?", &["The timer", "The queue"])],
+        ..questions("ask-2")
+    };
+    let (chat, mut harness) = asked(record.clone());
+    harness.click(&format!("chat-prompt-{THREAD}-option-0"));
+    harness.click(&format!("chat-prompt-{THREAD}-advance"));
+    assert_eq!(chat.answers().len(), 1);
+    resolved(&chat, &mut harness, &record);
+    assert!(!harness.has(&keys::prompt(THREAD)));
+    assert_eq!(harness.focused(), Some(message_field()));
+}
+
+#[test]
+fn a_button_switched_off_while_questions_wait_leaves_the_keyboard_with_them() {
+    let (_, mut harness) = asked(questions("ask-3"));
+    let next = format!("chat-prompt-{THREAD}-next");
+    harness.click(&next);
+    harness.click(&next);
+    assert!(harness.has_text(&copy::question_count(2, 3)));
+    assert_eq!(harness.focused(), Some(keys::prompt(THREAD)));
+}
+
+#[test]
+fn an_approved_plan_gives_the_keyboard_to_the_message_field() {
+    let record = plan("ask-4");
+    let (chat, mut harness) = asked(record.clone());
+    harness.click(&format!("chat-plan-{THREAD}-approve"));
+    assert_eq!(chat.answers().len(), 1);
+    resolved(&chat, &mut harness, &record);
+    assert!(!harness.has(&keys::plan(THREAD)));
+    assert_eq!(harness.focused(), Some(message_field()));
 }
