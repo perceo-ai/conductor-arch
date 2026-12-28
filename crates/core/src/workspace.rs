@@ -1,3 +1,4 @@
+use crate::checkout_files;
 use crate::codex_tui::{
     merge_message_content, parse_codex_screen_delta, CodexFileChangeAction, CodexParseBenchmark,
     CodexParseCursor, CodexParsedItem, CodexTranscriptEvent, ScreenMessageRole,
@@ -4367,62 +4368,18 @@ impl WorkspaceStore {
         }
     }
 
-    /// Resolve a workspace-relative path to an absolute path inside the
-    /// checkout, rejecting anything that would escape the root (absolute
-    /// components, `..`, or symlinked parents that point outside).
-    fn resolve_in_workspace(root: &Path, relative: &str) -> Result<PathBuf> {
-        let rel = Path::new(relative);
-        if rel.is_absolute() {
-            return Err(anyhow!("path must be workspace-relative: {relative}"));
-        }
-        for component in rel.components() {
-            match component {
-                Component::Normal(_) => {}
-                _ => return Err(anyhow!("path escapes workspace: {relative}")),
-            }
-        }
-        let joined = root.join(rel);
-        // The parent directory must exist and canonicalize within the root so a
-        // symlinked directory cannot redirect writes outside the checkout.
-        let root_canon = root
-            .canonicalize()
-            .with_context(|| format!("canonicalize workspace root {}", root.display()))?;
-        if let Some(parent) = joined.parent() {
-            if let Ok(parent_canon) = parent.canonicalize() {
-                if !parent_canon.starts_with(&root_canon) {
-                    return Err(anyhow!("path escapes workspace: {relative}"));
-                }
-            }
-        }
-        Ok(joined)
-    }
-
-    /// Read a UTF-8 text file from the workspace checkout. Rejects paths that
-    /// escape the root, files larger than 2 MiB, and binary content.
+    /// Read a UTF-8 text file from the workspace checkout. Rejects paths and
+    /// links that lead outside it, files larger than 2 MiB, and binary content.
     pub fn read_file(&self, name: &str, relative: &str) -> Result<String> {
         let workspace = self.get_by_name(name)?;
-        let path = Self::resolve_in_workspace(&workspace.path, relative)?;
-        let metadata = fs::metadata(&path).with_context(|| format!("stat {}", path.display()))?;
-        if !metadata.is_file() {
-            return Err(anyhow!("not a file: {relative}"));
-        }
-        const MAX_BYTES: u64 = 2 * 1024 * 1024;
-        if metadata.len() > MAX_BYTES {
-            return Err(anyhow!("file too large to edit ({} bytes)", metadata.len()));
-        }
-        let bytes = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-        if bytes.contains(&0) {
-            return Err(anyhow!("binary file cannot be edited: {relative}"));
-        }
-        String::from_utf8(bytes).map_err(|_| anyhow!("file is not valid UTF-8: {relative}"))
+        checkout_files::resolve(&workspace.path, relative)?.read()
     }
 
     /// Overwrite a text file inside the workspace checkout with new content.
+    /// Rejects paths and links that lead outside it.
     pub fn write_file(&self, name: &str, relative: &str, content: &str) -> Result<()> {
         let workspace = self.get_by_name(name)?;
-        let path = Self::resolve_in_workspace(&workspace.path, relative)?;
-        fs::write(&path, content).with_context(|| format!("write {}", path.display()))?;
-        Ok(())
+        checkout_files::resolve(&workspace.path, relative)?.write(content)
     }
 
     /// Derive a workspace's git facts, paying the six subprocesses once.
@@ -33176,6 +33133,22 @@ spotlight_testing = true
         assert!(store.read_file("berlin", "../demo/README.md").is_err());
         assert!(store.write_file("berlin", "/etc/passwd", "x").is_err());
         assert!(store.read_file("berlin", "../../escape.txt").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_linked_to_one_outside_is_neither_read_nor_written() {
+        let (temp, store) = test_workspace_store();
+        let root = store.get_by_name("berlin").unwrap().path;
+        let secret = temp.path().join("secret.txt");
+        fs::write(&secret, "secret\n").unwrap();
+        std::os::unix::fs::symlink(&secret, root.join("notes.txt")).unwrap();
+
+        let said = "path escapes workspace: notes.txt is a link to a file outside it";
+        let read = store.read_file("berlin", "notes.txt").unwrap_err();
+        let write = store.write_file("berlin", "notes.txt", "x").unwrap_err();
+        assert_eq!([read.to_string(), write.to_string()], [said, said]);
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "secret\n");
     }
 
     #[test]
