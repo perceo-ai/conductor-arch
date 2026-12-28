@@ -109,6 +109,7 @@ fn run_managed_harness_conformance(
             effect,
             HarnessEffect::Retry { .. }
                 | HarnessEffect::RateLimited { .. }
+                | HarnessEffect::TurnFailed(_)
                 | HarnessEffect::Fatal(_)
         )
     }) && !matches!(
