@@ -3488,7 +3488,17 @@ fn run_cli() -> Result<()> {
                         "{}",
                         store.merge_pull_request(&workspace, method.as_deref())?
                     );
-                    println!("Merged pull request for {workspace}");
+                    let merged = store
+                        .pull_request(&workspace)?
+                        .is_some_and(|pr| pr.state == "merged");
+                    if merged {
+                        println!("Merged pull request for {workspace}");
+                    } else {
+                        println!(
+                            "GitHub accepted the merge for {workspace} but has not merged it yet; \
+                             run `archductor pr view {workspace}` to check again"
+                        );
+                    }
                 }
             }
         }
