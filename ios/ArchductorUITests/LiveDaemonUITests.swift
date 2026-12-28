@@ -130,11 +130,16 @@ final class LiveDaemonUITests: XCTestCase {
         XCTAssertFalse(proceed.exists)
         attach(app, "cut-off")
 
-        XCUIDevice.shared.orientation = .landscapeLeft
+        app.buttons["Show sidebar"].firstMatch.tap()
         app.buttons["Settings"].firstMatch.tap()
+        let hide = app.buttons["Hide sidebar"].firstMatch
+        if hide.waitForExistence(timeout: 3), hide.isHittable { hide.tap() }
         app.buttons["Usage"].firstMatch.tap()
         let always = app.switches["Continue chats after a usage limit"]
         XCTAssertTrue(always.waitForExistence(timeout: 10))
+        for _ in 0..<4 where !always.isHittable { app.swipeUp() }
+        XCTAssertTrue(always.isHittable, "the switch cannot be reached")
+        XCTAssertEqual(always.value as? String, "0", "it starts off")
         attach(app, "always-continue")
     }
 
