@@ -4934,10 +4934,13 @@ fn chat_usage_text(usage: &archductor_core::chat_usage::ChatUsage) -> String {
     };
     let tokens = match &usage.tokens {
         Some(tokens) => format!(
-            "{} input, {} cache read, {} cache write, {} output{}",
+            "{} input, {} cache read, {}, {} output{}",
             tokens.input,
             tokens.cache_read,
-            tokens.cache_write,
+            match tokens.cache_write {
+                Some(written) => format!("{written} cache write"),
+                None => format!("cache write {MISSING}"),
+            },
             tokens.output,
             tokens
                 .thinking
@@ -8663,7 +8666,7 @@ mod tests {
         usage.tokens = Some(UsageTokens {
             input: 1,
             cache_read: 2,
-            cache_write: 3,
+            cache_write: Some(3),
             output: 4,
             thinking: Some(2),
         });
@@ -8673,6 +8676,12 @@ mod tests {
             "chat 12\n  context  500 of 1000 tokens (50%)\n  tokens   1 input, 2 cache read, \
              3 cache write, 4 output (2 thinking)\n  cost     $0.50 estimated at pay-per-use \
              prices; some of the tokens have no price\n"
+        );
+        if let Some(tokens) = usage.tokens.as_mut() {
+            tokens.cache_write = None;
+        }
+        assert!(
+            chat_usage_text(&usage).contains("2 cache read, cache write not reported, 4 output")
         );
     }
 

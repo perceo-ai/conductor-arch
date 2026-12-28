@@ -3174,6 +3174,22 @@ fn run_codex_app_server_session_loop(
             );
             match parse_jsonl_message(&line, connection.next_read_line) {
                 Ok(message) => {
+                    // First, and for every thread: a sub-agent's tokens count
+                    // for the chat, whatever else is done with its messages.
+                    for report in usage.observe(
+                        &message.value,
+                        provider_thread_id.as_deref(),
+                        connection.model.as_deref(),
+                    ) {
+                        record_usage(&runtime_store, &event_tx, started.thread_id, &report);
+                    }
+                    if let Some(fill) = codex_context(
+                        &message.value,
+                        provider_thread_id.as_deref(),
+                        connection.model.as_deref(),
+                    ) {
+                        record_context_fill(&runtime_store, &event_tx, started.thread_id, fill);
+                    }
                     persist_codex_app_server_message(&runtime_store, &message, &started);
                     if startup_phase == CodexStartupPhase::InitializePending
                         && codex_response_id(&message) == Some(1)
@@ -3414,17 +3430,6 @@ fn run_codex_app_server_session_loop(
                                 }
                             }
                         }
-                    }
-                    for report in usage.observe(
-                        &message.value,
-                        provider_thread_id.as_deref(),
-                        connection.model.as_deref(),
-                    ) {
-                        record_usage(&runtime_store, &event_tx, started.thread_id, &report);
-                    }
-                    if let Some(fill) = codex_context(&message.value, provider_thread_id.as_deref())
-                    {
-                        record_context_fill(&runtime_store, &event_tx, started.thread_id, fill);
                     }
                     match turn_stops.observe(&message.value, provider_thread_id.as_deref()) {
                         Some(CodexStopSignal::TurnStarted) => {
@@ -9282,7 +9287,8 @@ mod tests {
         assert_eq!(queued_texts(&store, thread.id), ["use the other file"]);
     }
 
-    /// What codex says it used is on record once the session has ended.
+    /// What codex and its sub-agents say they used is on record once the
+    /// session has ended.
     #[test]
     fn codex_turn_records_what_it_used() {
         let temp = tempfile::tempdir().unwrap();
@@ -9345,6 +9351,10 @@ mod tests {
             r#"{"id":2,"result":{"thread":{"id":"thr-fixture"}}}"#,
             r#"{"method":"turn/started","params":{"threadId":"thr-fixture","turn":{"id":"turn-1"}}}"#,
             r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"thr-fixture","turnId":"turn-1","tokenUsage":{"total":{"inputTokens":100,"cachedInputTokens":60,"outputTokens":9,"reasoningOutputTokens":4,"totalTokens":109},"last":{"inputTokens":100,"cachedInputTokens":60,"outputTokens":9,"reasoningOutputTokens":4,"totalTokens":109}}}}"#,
+            r#"{"method":"thread/started","params":{"thread":{"id":"child","parentThreadId":"thr-fixture","model":"gpt-small"}}}"#,
+            r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"turn-c"}}}"#,
+            r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"child","turnId":"turn-c","tokenUsage":{"total":{"inputTokens":7,"cachedInputTokens":0,"outputTokens":2,"reasoningOutputTokens":0,"totalTokens":9},"last":{"inputTokens":7,"cachedInputTokens":0,"outputTokens":2,"reasoningOutputTokens":0,"totalTokens":9}}}}"#,
+            r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"turn-c","status":"completed"}}}"#,
             r#"{"method":"turn/completed","params":{"threadId":"thr-fixture","turn":{"id":"turn-1","status":"completed"}}}"#,
         ] {
             native_tx.send(line.to_owned()).unwrap();
@@ -9356,22 +9366,31 @@ mod tests {
             |event| matches!(event, ArchcarEvent::SessionExited { session_id, .. } if *session_id == process.id),
         );
         loop_thread.join().unwrap();
-        let recorded = rusqlite::Connection::open(temp.path().join("state.db"))
-            .unwrap()
-            .query_row(
-                "SELECT model, input_tokens, cache_read_tokens, output_tokens FROM usage_records",
-                [],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, i64>(3)?,
-                    ))
-                },
+        let conn = rusqlite::Connection::open(temp.path().join("state.db")).unwrap();
+        let recorded = conn
+            .prepare(
+                "SELECT model, input_tokens, cache_read_tokens, output_tokens
+                   FROM usage_records ORDER BY model",
             )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap();
-        assert_eq!(recorded, ("gpt-fixture".to_owned(), 40, 60, 9));
+        assert_eq!(
+            recorded,
+            [
+                ("gpt-fixture".to_owned(), 40, 60, 9),
+                ("gpt-small".to_owned(), 7, 0, 2),
+            ]
+        );
     }
 
     /// A stop's answer settles only what was written before the stop. A

@@ -44,7 +44,12 @@ fn result(turn_input: i64, totals: &[(&str, i64, i64, f64)]) -> Value {
 }
 
 fn claude(store: &WorkspaceStore, thread: i64, session: &str, resumed: bool, result: &Value) {
-    if let Some(report) = claude_usage(result, session, Some(OPUS), resumed) {
+    let start = if resumed {
+        ClaudeStart::JustResumed
+    } else {
+        ClaudeStart::New
+    };
+    if let Some(report) = claude_usage(result, session, Some(OPUS), start) {
         store.record_usage(thread, &report).unwrap();
     }
 }
@@ -89,17 +94,20 @@ fn only_what_a_turn_added_is_recorded() {
     // A sub-agent on another model joins in the second turn.
     let second = result(50, &[(OPUS, 150, 15, 0.75), (HAIKU, 40, 4, 0.01)]);
     claude(&store, thread, "s1", false, &second);
-    // The same report again, and again after a resume.
+    // The same report again.
     claude(&store, thread, "s1", false, &second);
-    claude(&store, thread, "s1", true, &second);
+    // A turn after a resume goes on from the same totals.
+    let third = result(7, &[(OPUS, 157, 16, 0.8), (HAIKU, 40, 4, 0.01)]);
+    claude(&store, thread, "s1", true, &third);
     let mut found = records(&store);
-    found[1..].sort();
+    found[1..3].sort();
     assert_eq!(
         found,
         [
             row(OPUS, 100, 10, Some(500)),
             row(HAIKU, 40, 4, Some(10)),
             row(OPUS, 50, 5, Some(250)),
+            row(OPUS, 7, 1, Some(50)),
         ]
     );
 }
@@ -120,7 +128,7 @@ fn totals_that_start_again_are_counted_from_zero() {
         &store,
         thread,
         "s1",
-        true,
+        false,
         &result(30, &[(OPUS, 30, 3, 0.1)]),
     );
     // More tokens, but the model seen before is gone.
@@ -128,7 +136,7 @@ fn totals_that_start_again_are_counted_from_zero() {
         &store,
         thread,
         "s1",
-        true,
+        false,
         &result(90, &[(HAIKU, 90, 9, 0.2)]),
     );
     // `/clear` begins a new conversation in the same process.
@@ -148,6 +156,75 @@ fn totals_that_start_again_are_counted_from_zero() {
             row(HAIKU, 95, 9, Some(300)),
         ]
     );
+}
+
+/// Claude saves its totals when it exits by itself. Killed, it goes on from
+/// the ones it saved before, here those of the first turn.
+#[test]
+fn a_resume_after_a_kill_counts_only_its_own_turn() {
+    for (own, total, output, cost) in [
+        // Fewer than the 150 known.
+        (30, 130, 11, 0.6),
+        // More than those known, but less more than the turn used.
+        (80, 180, 16, 0.9),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, thread) = store_with_chat(&temp);
+        claude(
+            &store,
+            thread,
+            "s1",
+            false,
+            &result(100, &[(OPUS, 100, 10, 0.5)]),
+        );
+        claude(
+            &store,
+            thread,
+            "s1",
+            false,
+            &result(50, &[(OPUS, 150, 15, 0.75)]),
+        );
+        // `result` gives the turn 1 token of output.
+        let after = result(own, &[(OPUS, total, output, cost)]);
+        claude(&store, thread, "s1", true, &after);
+        // From here on the totals can be compared again.
+        let next = result(5, &[(OPUS, total + 5, output + 1, cost + 0.1)]);
+        let report = claude_usage(&next, "s1", Some(OPUS), ClaudeStart::Resumed).unwrap();
+        store.record_usage(thread, &report).unwrap();
+        assert_eq!(
+            records(&store),
+            [
+                row(OPUS, 100, 10, Some(500)),
+                row(OPUS, 50, 5, Some(250)),
+                row(OPUS, own, 1, None),
+                row(OPUS, 5, 1, Some(100)),
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_database_in_use_is_waited_for() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread) = store_with_chat(&temp);
+    let other = WorkspaceStore::open(temp.path().join("state.db")).unwrap();
+    other.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let writer = std::thread::spawn(move || {
+        claude(
+            &store,
+            thread,
+            "s1",
+            false,
+            &result(1, &[(OPUS, 1, 1, 0.1)]),
+        );
+        records(&store).len()
+    });
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    other
+        .conn
+        .execute_batch("UPDATE chat_threads SET title = 'Renamed'; COMMIT")
+        .unwrap();
+    assert_eq!(writer.join().unwrap(), 1);
 }
 
 #[test]
@@ -268,7 +345,7 @@ fn codex_counts_a_turn_once_and_cached_input_apart() {
             row("gpt-fixture", 20, 4, None)
         ]
     );
-    let kinds: (i64, i64, i64) = store
+    let kinds: (i64, Option<i64>, i64) = store
         .conn
         .query_row(
             "SELECT cache_read_tokens, cache_write_tokens, thinking_tokens FROM usage_records",
@@ -276,7 +353,8 @@ fn codex_counts_a_turn_once_and_cached_input_apart() {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .unwrap();
-    assert_eq!(kinds, (150, 0, 15));
+    // This Codex does not mention cache writes: not the same as none.
+    assert_eq!(kinds, (150, None, 15));
 }
 
 #[test]
@@ -386,7 +464,13 @@ fn records_outlive_their_chat_workspace_and_repository() {
 fn usage_of_a_chat_that_is_gone_is_not_an_error() {
     let temp = tempfile::tempdir().unwrap();
     let (store, thread) = store_with_chat(&temp);
-    let report = claude_usage(&result(1, &[(OPUS, 1, 1, 0.1)]), "s1", None, false).unwrap();
+    let report = claude_usage(
+        &result(1, &[(OPUS, 1, 1, 0.1)]),
+        "s1",
+        None,
+        ClaudeStart::New,
+    )
+    .unwrap();
     assert!(!store.record_usage(thread + 1, &report).unwrap());
     assert_eq!(records(&store), []);
 }
