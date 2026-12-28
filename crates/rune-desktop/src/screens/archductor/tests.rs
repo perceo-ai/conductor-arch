@@ -12,6 +12,8 @@ use self::fake::Served;
 use super::Registration;
 use crate::commands::CommandId;
 use crate::screens::Screen;
+use crate::domain::ChatId;
+use crate::screens::workspace::chat_tabs::{fork::fork, turn_footer::menu_key};
 use crate::screens::workspace::composer;
 use crate::state::Route;
 use crate::strings::archductor as copy;
@@ -286,6 +288,35 @@ fn watch_updates_are_cards_in_its_chat() {
     assert!(!app.has("archductor-intro"));
     assert!(app.snapshot("archductor-watch-update-dark").exists());
     app.assert_accessible();
+}
+
+/// An Archductor is one chat: its turns say how long they took and can be
+/// copied, and nothing on the page or behind it forks them.
+#[test]
+fn an_archductors_chat_cannot_be_forked() {
+    let (daemon, _) = daemon();
+    FakeChat::conversation("archductor-1", FIRST, 1).serve(&daemon);
+    let mut app = Harness::builder()
+        .daemon(daemon)
+        .route(Route::Archductor { id: FIRST })
+        .start();
+    assert!(app.has_text("1m 12s"), "{:?}", app.texts());
+    let menu = menu_key(FIRST, "item-5");
+    app.click(&format!("{menu}-trigger"));
+    assert!(app.has(&format!("{menu}-copy")));
+    assert!(!app.has(&format!("{menu}-fork-chat")));
+    assert!(!app.has(&format!("{menu}-fork-workspace")));
+    assert!(app.snapshot("archductor-turn-menu-dark").exists());
+    app.click(&format!("{menu}-copy"));
+    assert!(app.take_copied().is_some_and(|copied| copied.starts_with("Answer 1.")));
+
+    // Asked for some other way, it is still not sent.
+    app.change(|state| fork(state, ChatId(FIRST), 5, false));
+    let requests = app.daemon.requests();
+    let forks = requests
+        .iter()
+        .filter(|request| matches!(request, ArchcarRequest::ForkChatThread { .. }));
+    assert_eq!(forks.count(), 0);
 }
 
 #[test]

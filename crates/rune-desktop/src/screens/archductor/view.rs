@@ -161,7 +161,7 @@ fn watching(app: &AppState, ui: &Ui, archductor: &Archductor) -> El {
     strip.key("archductor-watching")
 }
 
-fn chat(app: &AppState, ui: &Ui, archductor: &Archductor) -> El {
+fn chat(app: &AppState, ui: &mut Ui, archductor: &Archductor) -> El {
     let thread_id = archductor.thread_id;
     let new = app
         .screens

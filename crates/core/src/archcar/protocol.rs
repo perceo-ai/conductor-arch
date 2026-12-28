@@ -1268,6 +1268,11 @@ pub enum ArchcarResponse {
         active_subagent_count: usize,
         #[serde(default)]
         leading_user_turn: bool,
+        /// How long the finished turns among `items` took, oldest first. A
+        /// turn nothing timed is left out, and so are all of them by a
+        /// daemon from before this field.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        turns: Vec<ArchcarTurnTiming>,
     },
     ChatImage {
         thread_id: i64,
@@ -1867,6 +1872,15 @@ pub struct ArchcarWorkspaceSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_behind: Option<usize>,
     pub updated_at: String,
+}
+
+/// How long one finished turn took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchcarTurnTiming {
+    /// Where in the timeline the turn ended: its rows have a `timeline_seq`
+    /// at or below this.
+    pub ended_seq: i64,
+    pub duration_ms: u64,
 }
 
 /// Render-ready projected timeline item (flat projection of

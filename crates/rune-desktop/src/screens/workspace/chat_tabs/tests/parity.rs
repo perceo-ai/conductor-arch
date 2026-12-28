@@ -5,7 +5,7 @@
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
 use archductor_core::archcar::harness_contract::ProviderInteractionKind;
 
-use super::super::fork::action_key;
+use super::super::turn_footer::menu_key;
 use super::super::run_command;
 use super::{NEXT, TALKED, open, shown, tab, thread};
 use crate::commands::CommandId;
@@ -82,7 +82,9 @@ fn forking_into_a_workspace_goes_to_it_on_the_forked_chat() {
         }
         _ => None,
     });
-    harness.click(&action_key("workspace", "item-10"));
+    let menu = menu_key(TALKED, "item-10");
+    harness.click(&format!("{menu}-trigger"));
+    harness.click(&format!("{menu}-fork-workspace"));
     let asked = harness.daemon.requests().into_iter().find_map(|request| match request {
         ArchcarRequest::ForkChatThread {
             thread_id,
