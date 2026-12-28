@@ -66,7 +66,7 @@ use walkdir::WalkDir;
 
 use crate::archcar::protocol::ArchcarInputKind;
 
-const ARCHDUCTOR_METADATA_OPEN: &str = "<archductor_metadata>";
+pub(crate) const ARCHDUCTOR_METADATA_OPEN: &str = "<archductor_metadata>";
 const ARCHDUCTOR_METADATA_CLOSE: &str = "</archductor_metadata>";
 const ARCHDUCTOR_HIDDEN_INSTRUCTION_OPEN: &str = "<archductor_hidden_instruction>";
 const ARCHDUCTOR_HIDDEN_INSTRUCTION_CLOSE: &str = "</archductor_hidden_instruction>";
