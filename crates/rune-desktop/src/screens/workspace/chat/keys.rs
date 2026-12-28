@@ -86,6 +86,12 @@ pub fn prompt(thread_id: i64) -> String {
     format!("chat-prompt-{thread_id}")
 }
 
+/// The button that folds that banner to one line and opens it again.
+#[must_use]
+pub fn prompt_fold(thread_id: i64) -> String {
+    format!("chat-prompt-{thread_id}-fold")
+}
+
 /// The field for the reader's own answer to a question.
 #[must_use]
 pub fn prompt_other(thread_id: i64) -> String {

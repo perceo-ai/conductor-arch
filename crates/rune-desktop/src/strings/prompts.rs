@@ -10,11 +10,15 @@ pub const PERMISSION: &str = "Permission needed";
 pub const QUESTION: &str = "Question";
 pub const PLAN: &str = "Proposed plan";
 
+/// The button that makes room for the chat behind an ask.
+pub const FOLD: &str = "Fold to read the chat";
+pub const UNFOLD: &str = "Open to answer";
+
 pub const ALLOW_ONCE: &str = "Allow once";
 pub const ALLOW_SESSION: &str = "Allow for this session";
 pub const ALLOW_SESSION_HELP: &str = "Allow this and anything like it until the agent session ends";
 pub const DENY: &str = "Deny";
-pub const PERMISSION_KEYS: &str = "Press 1, 2 or 3 to answer";
+pub const PERMISSION_KEYS: &str = "Press 1, 2 or 3 to answer. Escape shows the chat";
 
 pub const PREVIOUS_QUESTION: &str = "Previous question";
 pub const NEXT_QUESTION: &str = "Next question";
@@ -23,7 +27,7 @@ pub const OTHER_LABEL: &str = "Your own answer";
 pub const OTHER_PLACEHOLDER: &str = "Type your own answer";
 pub const PICK_ONE: &str = "Pick an option";
 pub const PICK_SEVERAL: &str = "Pick one or more options";
-pub const QUESTION_KEYS: &str = "Press a number to pick, Return to go on";
+pub const QUESTION_KEYS: &str = "Press a number to pick, Return to go on. Escape shows the chat";
 pub const NEXT: &str = "Next";
 pub const SUBMIT: &str = "Submit";
 pub const SUBMIT_BLOCKED: &str = "Answer every question first";

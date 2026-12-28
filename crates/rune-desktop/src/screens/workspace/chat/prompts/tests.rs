@@ -464,3 +464,56 @@ fn an_approved_plan_gives_the_keyboard_to_the_message_field() {
     assert!(!harness.has(&keys::plan(THREAD)));
     assert_eq!(harness.focused(), Some(message_field()));
 }
+
+#[test]
+fn a_question_folds_to_one_line_and_keeps_what_was_picked() {
+    let (chat, mut harness) = asked(questions("ask-2"));
+    arm(&mut harness);
+    key(&mut harness, "2");
+    let open = harness.rect(&keys::prompt(THREAD)).expect("the banner");
+    harness.press(Key::Escape, Mods::default());
+    let folded = harness.rect(&keys::prompt(THREAD)).expect("the banner stays");
+    assert!(folded[3] < open[3] / 2.0, "{folded:?} makes room for the chat, from {open:?}");
+    assert!(harness.has_text("A few choices before I start"), "it still says what is asked");
+    assert!(harness.snapshot("prompt-question-folded-dark").exists());
+    harness.assert_accessible();
+
+    // Nothing answers what cannot be read, and the keyboard is still there.
+    key(&mut harness, "1");
+    harness.press(Key::Enter, Mods::default());
+    assert!(harness.has_text(&copy::question_count(0, 3)), "Return only opened it");
+    assert_eq!(chat.answers(), []);
+    let prompt = &harness.state().screens.workspace.chat.chat(THREAD).unwrap().prompt;
+    let all = questions("ask-2").questions;
+    assert_eq!(prompt.wizard.values(&all, 0), ["The whole queue"]);
+}
+
+#[test]
+fn the_fold_button_folds_and_the_next_ask_is_open() {
+    let chat = chat();
+    let record = permission("ask-1");
+    let _ = chat.ask(record.clone());
+    let mut harness = open(&chat);
+    arm(&mut harness);
+    let allow = format!("chat-prompt-{THREAD}-allow");
+    harness.click(&keys::prompt_fold(THREAD));
+    assert!(!harness.has(&allow));
+    key(&mut harness, "1");
+    assert!(chat.answers().is_empty(), "a folded permission is not given by a key");
+    harness.click(&keys::prompt_fold(THREAD));
+    assert!(harness.has(&allow));
+    harness.click(&keys::prompt_fold(THREAD));
+    resolved(&chat, &mut harness, &record);
+    harness.emit(chat.ask(permission("ask-2")));
+    assert!(harness.has(&allow), "the next ask is read before anything else");
+}
+
+#[test]
+fn numbers_at_an_ask_never_start_a_message() {
+    let (_chat, mut harness) = asked(permission("ask-1"));
+    arm(&mut harness);
+    key(&mut harness, "7");
+    let tree = harness.tree();
+    let field = tree.find(&format!("composer-input-{THREAD}")).expect("the message field");
+    assert_eq!(field.value.as_deref().unwrap_or_default(), "");
+}
