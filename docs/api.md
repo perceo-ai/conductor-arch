@@ -254,7 +254,8 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   `estimated_cost_micros` (millionths of a US dollar at pay-per-use prices) and
   `cost_complete`, which is false when the cost misses a part of the tokens. A
   part the agent has not told is left out, never zero; Claude states its window
-  only at the end of a chat's first turn. `chat_usage_changed { thread_id }`
+  only at the end of a chat's first turn, and of the first one after a change of
+  model. `chat_usage_changed { thread_id }`
   says to read it again. CLI: `archductor archcar chat-usage <chat>`.
 - Usage over time: `get_usage_summary { days, by }` (`days` 1 to 366, `by` one of
   `day`, `agent`, `model`, `workspace`, `chat`) returns `usage_summary { summary }`:

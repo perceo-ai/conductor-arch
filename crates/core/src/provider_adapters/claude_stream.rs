@@ -10,13 +10,13 @@ use crate::archcar::harness_contract::{
     NativeWrite, ProviderInteractionDraft, ProviderInteractionKind, ProviderInteractionResolution,
     SupportMode, CORE_HARNESS_FEATURES, MANAGED_HARNESS_CONTRACT_VERSION,
 };
-use crate::chat_usage::{claude_context, claude_window};
+use crate::chat_usage::{claude_context, claude_model, claude_window};
 use crate::provider_events::{
     ProviderEventContext, ProviderEventDraft, ProviderEventKind, ProviderEventPhase,
 };
 use crate::provider_projection::{BACKGROUND_AGENT_LAUNCH_BODY, BACKGROUND_AGENT_TASK_SUBTYPE};
 use crate::turn_stop::{claude_failed_result, claude_refusal, claude_result_is_429, TurnStop};
-use crate::usage_records::{claude_usage, UsageReport};
+use crate::usage_records::{claude_usage, ClaudeStart, UsageReport};
 use crate::workspace::SessionKind;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -116,6 +116,8 @@ pub(crate) struct ClaudeManagedAdapter {
     refusal: Option<TurnStop>,
     /// The conversation this process picked up, if it did not begin a new one.
     resumed_session_id: Option<String>,
+    /// Whether that conversation has reported its usage in this process.
+    resume_reported: bool,
     /// The model claude last said it runs.
     model: Option<String>,
 }
@@ -344,6 +346,7 @@ impl ClaudeManagedAdapter {
     pub(crate) fn new(context: HarnessAdapterContext) -> Self {
         Self {
             resumed_session_id: context.native_session_id.clone(),
+            resume_reported: false,
             model: context.controls.model.clone(),
             context,
             parser: ClaudeStreamParser::default(),
@@ -357,17 +360,19 @@ impl ClaudeManagedAdapter {
         }
     }
 
-    fn usage_report(&self, event: &ClaudeProviderEventDraft) -> Option<UsageReport> {
+    fn usage_report(&mut self, event: &ClaudeProviderEventDraft) -> Option<UsageReport> {
         let session = event
             .session_id
             .as_deref()
             .or(self.context.native_session_id.as_deref())?;
-        claude_usage(
-            &event.raw_json,
-            session,
-            self.model.as_deref(),
-            self.resumed_session_id.as_deref() == Some(session),
-        )
+        let start = match self.resumed_session_id.as_deref() {
+            Some(resumed) if resumed == session && self.resume_reported => ClaudeStart::Resumed,
+            Some(resumed) if resumed == session => ClaudeStart::JustResumed,
+            _ => ClaudeStart::New,
+        };
+        let report = claude_usage(&event.raw_json, session, self.model.as_deref(), start)?;
+        self.resume_reported |= start == ClaudeStart::JustResumed;
+        Some(report)
     }
 
     fn provider_context(&self) -> ProviderEventContext {
@@ -778,7 +783,8 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                 Some(ClaudeLifecycleSignal::Initialized(init)) => {
                     self.tracker.note_initialized();
                     self.context.native_session_id = Some(init.session_id.clone());
-                    if init.model.is_some() {
+                    if let Some(model) = init.model.as_deref() {
+                        effects.push(HarnessEffect::ContextMeasured(claude_model(model)));
                         self.model.clone_from(&init.model);
                     }
                     effects.push(HarnessEffect::Initialized {
@@ -5152,6 +5158,12 @@ mod tests {
                 .position(|effect| matches!(effect, HarnessEffect::TurnCompleted { .. }))
                 .expect("the turn ends");
             assert!(usage < ended);
+            // The model is known before anything the turn measures.
+            let measured = effects.iter().find_map(|effect| match effect {
+                HarnessEffect::ContextMeasured(fill) => Some(fill.clone()),
+                _ => None,
+            });
+            assert_eq!(measured, Some(claude_model("fixture")));
             match &effects[usage] {
                 HarnessEffect::UsageReported(report) => report.clone(),
                 _ => unreachable!(),

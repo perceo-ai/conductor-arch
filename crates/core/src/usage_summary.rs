@@ -75,21 +75,26 @@ pub struct UsageSum {
     pub cost_complete: bool,
 }
 
+/// Missing only when it is missing on both sides.
+fn add_known(one: Option<i64>, two: Option<i64>) -> Option<i64> {
+    match (one, two) {
+        (None, None) => None,
+        (one, two) => Some(one.unwrap_or(0) + two.unwrap_or(0)),
+    }
+}
+
 impl UsageTokens {
     pub fn add(&mut self, other: &Self) {
         self.input += other.input;
         self.cache_read += other.cache_read;
-        self.cache_write += other.cache_write;
+        self.cache_write = add_known(self.cache_write, other.cache_write);
         self.output += other.output;
-        self.thinking = match (self.thinking, other.thinking) {
-            (None, None) => None,
-            (one, two) => Some(one.unwrap_or(0) + two.unwrap_or(0)),
-        };
+        self.thinking = add_known(self.thinking, other.thinking);
     }
 
     /// `thinking` is part of `output`.
     pub fn total(&self) -> i64 {
-        self.input + self.cache_read + self.cache_write + self.output
+        self.input + self.cache_read + self.cache_write.unwrap_or(0) + self.output
     }
 }
 
@@ -103,11 +108,8 @@ impl UsageSum {
 
     fn add(&mut self, part: &Self) {
         self.tokens.add(&part.tokens);
-        self.estimated_cost_micros = match (self.estimated_cost_micros, part.estimated_cost_micros)
-        {
-            (None, None) => None,
-            (one, two) => Some(one.unwrap_or(0) + two.unwrap_or(0)),
-        };
+        self.estimated_cost_micros =
+            add_known(self.estimated_cost_micros, part.estimated_cost_micros);
         self.cost_complete &= part.cost_complete;
     }
 }

@@ -60,7 +60,8 @@ pub fn estimated_cost_micros(model: &str, tokens: &UsageTokens) -> Option<i64> {
     let sum: i128 = [
         (tokens.input, input),
         (tokens.cache_read, cache_read),
-        (tokens.cache_write, cache_write),
+        // An agent that does not report them counts them as input.
+        (tokens.cache_write.unwrap_or(0), cache_write),
         (tokens.output, output),
     ]
     .into_iter()
@@ -86,7 +87,7 @@ mod tests {
         let tokens = UsageTokens {
             input: 1_000_000,
             cache_read: 10_000_000,
-            cache_write: 2_000_000,
+            cache_write: Some(2_000_000),
             output: 500_000,
             // Part of the output, so not charged again.
             thinking: Some(400_000),

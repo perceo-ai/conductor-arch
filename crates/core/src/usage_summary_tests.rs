@@ -37,7 +37,8 @@ fn store(temp: &tempfile::TempDir, used: &[Used<'_>]) -> WorkspaceStore {
                     input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, cost_usd)
                  SELECT CAST(strftime('%s', datetime(date('now', 'localtime'), ?1), 'utc')
                              AS INTEGER),
-                        ?2, ?3, name, 'demo', ?4, ?5, ?6, 0, 0, 0, ?7
+                        ?2, ?3, name, 'demo', ?4, ?5, ?6, 0,
+                        CASE ?4 WHEN 'claude' THEN 3 END, 0, ?7
                    FROM workspaces WHERE id = ?3",
                 params![
                     used.at,
@@ -199,6 +200,13 @@ fn every_grouping_adds_up_to_the_same_total() {
         assert_eq!(total.estimated_cost_micros, Some(2_750_000), "{by:?}");
         assert!(!total.cost_complete, "{by:?}");
     }
+    // Cache writes that an agent does not report are not zero.
+    let written: Vec<_> = summary(UsageGroup::Agent)
+        .rows
+        .iter()
+        .map(|row| row.sum.tokens.cache_write)
+        .collect();
+    assert_eq!(written, [None, Some(6)]);
     // One chat's own figures come from the same sums and the same prices.
     let chat = store.chat_usage(2).unwrap();
     assert_eq!(chat.estimated_cost_micros, Some(2_000_000));

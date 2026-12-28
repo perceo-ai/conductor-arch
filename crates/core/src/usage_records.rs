@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::Value;
 
 use crate::workspace::{timestamp, WorkspaceStore};
@@ -26,21 +26,36 @@ const COST_ROUNDING: f64 = 1e-6;
 pub struct TokenCounts {
     pub input: i64,
     pub cache_read: i64,
-    pub cache_write: i64,
+    /// `None` when the agent does not say, here and below.
+    pub cache_write: Option<i64>,
     pub output: i64,
-    /// `None` when the agent does not say.
     pub thinking: Option<i64>,
 }
 
 impl TokenCounts {
     fn is_zero(&self) -> bool {
-        self.input == 0 && self.cache_read == 0 && self.cache_write == 0 && self.output == 0
+        self.input == 0
+            && self.cache_read == 0
+            && self.cache_write.unwrap_or(0) == 0
+            && self.output == 0
+    }
+
+    fn add(&mut self, other: &Self) {
+        let sum = |one: Option<i64>, two: Option<i64>| match (one, two) {
+            (None, None) => None,
+            (one, two) => Some(one.unwrap_or(0) + two.unwrap_or(0)),
+        };
+        self.input += other.input;
+        self.cache_read += other.cache_read;
+        self.cache_write = sum(self.cache_write, other.cache_write);
+        self.output += other.output;
+        self.thinking = sum(self.thinking, other.thinking);
     }
 
     fn less_than(&self, earlier: &Self) -> bool {
         self.input < earlier.input
             || self.cache_read < earlier.cache_read
-            || self.cache_write < earlier.cache_write
+            || matches!((self.cache_write, earlier.cache_write), (Some(now), Some(then)) if now < then)
             || self.output < earlier.output
     }
 
@@ -48,7 +63,9 @@ impl TokenCounts {
         Self {
             input: (self.input - earlier.input).max(0),
             cache_read: (self.cache_read - earlier.cache_read).max(0),
-            cache_write: (self.cache_write - earlier.cache_write).max(0),
+            cache_write: self
+                .cache_write
+                .map(|now| (now - earlier.cache_write.unwrap_or(0)).max(0)),
             output: (self.output - earlier.output).max(0),
             thinking: self
                 .thinking
@@ -76,26 +93,45 @@ pub struct UsageReport {
     pub conversation: String,
     /// Running totals. Empty when the agent only stated the turn's figures.
     pub totals: Vec<UsageFigure>,
-    /// What to record when no earlier totals of this conversation are known.
+    /// What to record when the totals cannot be compared with earlier ones:
+    /// none are known, or they went down.
     pub when_unknown: Vec<UsageFigure>,
+    /// In the first report after a resume: what the turn itself used. The
+    /// totals began from whatever the agent had saved, which may be older than
+    /// the ones known here, so the difference can turn out too small.
+    pub at_least: Option<TokenCounts>,
+}
+
+/// What a Claude process picked up when it started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaudeStart {
+    /// Nothing: the conversation began in this process.
+    New,
+    /// An earlier conversation, and this is the first report since.
+    JustResumed,
+    /// An earlier conversation, reported on before.
+    Resumed,
 }
 
 // ---- Claude Code ---------------------------------------------------------
 
-/// Read a `result` message. `resumed` says that the conversation began before
-/// this process, so its totals may include turns nobody recorded.
+/// Read a `result` message.
+///
+/// A resumed conversation's totals may include turns nobody recorded. They may
+/// also miss turns that were: Claude saves its totals only when it exits by
+/// itself, so after a kill a resume goes on from older ones.
 pub fn claude_usage(
     result: &Value,
     conversation: &str,
     model: Option<&str>,
-    resumed: bool,
+    start: ClaudeStart,
 ) -> Option<UsageReport> {
     let turn = || {
         let usage = result.get("usage")?;
         let tokens = TokenCounts {
             input: count(usage, "input_tokens"),
             cache_read: count(usage, "cache_read_input_tokens"),
-            cache_write: count(usage, "cache_creation_input_tokens"),
+            cache_write: said(usage, "cache_creation_input_tokens"),
             output: count(usage, "output_tokens"),
             thinking: None,
         };
@@ -111,6 +147,7 @@ pub fn claude_usage(
             conversation: conversation.to_owned(),
             totals: Vec::new(),
             when_unknown: vec![figure],
+            at_least: None,
         });
     };
     let totals: Vec<UsageFigure> = by_model
@@ -121,7 +158,7 @@ pub fn claude_usage(
             tokens: TokenCounts {
                 input: count(usage, "inputTokens"),
                 cache_read: count(usage, "cacheReadInputTokens"),
-                cache_write: count(usage, "cacheCreationInputTokens"),
+                cache_write: said(usage, "cacheCreationInputTokens"),
                 output: count(usage, "outputTokens"),
                 thinking: None,
             },
@@ -135,13 +172,16 @@ pub fn claude_usage(
     if totals.iter().all(|figure| figure.tokens.is_zero()) {
         return None;
     }
-    let when_unknown = if resumed {
-        turn().into_iter().collect()
-    } else {
-        totals.clone()
+    let when_unknown: Vec<UsageFigure> = match start {
+        ClaudeStart::New => totals.clone(),
+        ClaudeStart::JustResumed | ClaudeStart::Resumed => turn().into_iter().collect(),
     };
     Some(UsageReport {
         conversation: conversation.to_owned(),
+        at_least: match start {
+            ClaudeStart::JustResumed => when_unknown.first().map(|figure| figure.tokens),
+            ClaudeStart::New | ClaudeStart::Resumed => None,
+        },
         totals,
         when_unknown,
     })
@@ -251,6 +291,8 @@ impl CodexThread {
             conversation: id.to_owned(),
             totals: vec![figure(total)],
             when_unknown: vec![figure(total.since(&self.before.unwrap_or_default()))],
+            // Codex saves its totals as it goes.
+            at_least: None,
         })
     }
 }
@@ -258,16 +300,14 @@ impl CodexThread {
 /// Codex counts cached tokens as part of the input; here they are apart.
 fn codex_tokens(usage: &Value) -> TokenCounts {
     let cache_read = count(usage, "cachedInputTokens");
-    let cache_write = count(usage, "cacheWriteInputTokens");
+    // Older versions do not say.
+    let cache_write = said(usage, "cacheWriteInputTokens");
     TokenCounts {
-        input: (count(usage, "inputTokens") - cache_read - cache_write).max(0),
+        input: (count(usage, "inputTokens") - cache_read - cache_write.unwrap_or(0)).max(0),
         cache_read,
         cache_write,
         output: count(usage, "outputTokens"),
-        thinking: usage
-            .get("reasoningOutputTokens")
-            .and_then(Value::as_i64)
-            .map(|tokens| tokens.max(0)),
+        thinking: said(usage, "reasoningOutputTokens"),
     }
 }
 
@@ -278,7 +318,12 @@ fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 fn count(value: &Value, key: &str) -> i64 {
-    value.get(key).and_then(Value::as_i64).unwrap_or(0).max(0)
+    said(value, key).unwrap_or(0)
+}
+
+fn said(value: &Value, key: &str) -> Option<i64> {
+    let count = value.get(key).and_then(Value::as_i64);
+    count.map(|count| count.max(0))
 }
 
 // ---- Storage -------------------------------------------------------------
@@ -287,7 +332,9 @@ impl WorkspaceStore {
     /// Record what a chat used since the last report about the conversation.
     /// Returns whether there was anything new.
     pub fn record_usage(&self, thread_id: i64, report: &UsageReport) -> Result<bool> {
-        let tx = self.conn.unchecked_transaction()?;
+        // It reads first, so it takes the write lock up front: see
+        // `storage::begin_write_transaction`.
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let Some((agent, workspace_id, workspace, repository)) = tx
             .query_row(
                 "SELECT t.provider, w.id, w.name, r.name FROM chat_threads t
@@ -332,26 +379,7 @@ impl WorkspaceStore {
             })?
             .collect::<rusqlite::Result<HashMap<_, _>>>()?;
 
-        let used = if known.is_empty() || report.totals.is_empty() {
-            report.when_unknown.clone()
-        } else if restarted(&known, &report.totals) {
-            report.totals.clone()
-        } else {
-            report
-                .totals
-                .iter()
-                .map(|figure| match known.get(&figure.counter) {
-                    Some((tokens, cost)) => UsageFigure {
-                        tokens: figure.tokens.since(tokens),
-                        cost_usd: figure
-                            .cost_usd
-                            .map(|now| (now - cost.unwrap_or(0.0)).max(0.0)),
-                        ..figure.clone()
-                    },
-                    None => figure.clone(),
-                })
-                .collect()
-        };
+        let used = used_since(&known, report);
 
         let now: i64 = timestamp().parse().unwrap_or_default();
         let mut recorded = false;
@@ -408,6 +436,36 @@ impl WorkspaceStore {
         }
         tx.commit()?;
         Ok(recorded)
+    }
+}
+
+type KnownTotals = HashMap<String, (TokenCounts, Option<f64>)>;
+
+fn used_since(known: &KnownTotals, report: &UsageReport) -> Vec<UsageFigure> {
+    if known.is_empty() || report.totals.is_empty() || restarted(known, &report.totals) {
+        return report.when_unknown.clone();
+    }
+    let used: Vec<UsageFigure> = report
+        .totals
+        .iter()
+        .map(|figure| match known.get(&figure.counter) {
+            Some((tokens, cost)) => UsageFigure {
+                tokens: figure.tokens.since(tokens),
+                cost_usd: figure
+                    .cost_usd
+                    .map(|now| (now - cost.unwrap_or(0.0)).max(0.0)),
+                ..figure.clone()
+            },
+            None => figure.clone(),
+        })
+        .collect();
+    let mut sum = TokenCounts::default();
+    for figure in &used {
+        sum.add(&figure.tokens);
+    }
+    match &report.at_least {
+        Some(turn) if sum.less_than(turn) => report.when_unknown.clone(),
+        _ => used,
     }
 }
 

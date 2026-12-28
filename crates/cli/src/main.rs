@@ -4974,9 +4974,14 @@ fn usage_summary_text(summary: &archductor_core::usage_summary::UsageSummary) ->
             None if sum.tokens.total() == 0 => "-".to_owned(),
             None => "no price".to_owned(),
         };
+        let cache_write = match sum.tokens.cache_write {
+            Some(written) => written.to_string(),
+            None if sum.tokens.total() == 0 => "-".to_owned(),
+            None => "not reported".to_owned(),
+        };
         format!(
             "{name:<40} {:>14} {:>14} {:>14} {:>12} {cost:>12}\n",
-            sum.tokens.input, sum.tokens.cache_read, sum.tokens.cache_write, sum.tokens.output
+            sum.tokens.input, sum.tokens.cache_read, cache_write, sum.tokens.output
         )
     };
     let mut text = format!(
@@ -5042,10 +5047,13 @@ fn chat_usage_text(usage: &archductor_core::chat_usage::ChatUsage) -> String {
     };
     let tokens = match &usage.tokens {
         Some(tokens) => format!(
-            "{} input, {} cache read, {} cache write, {} output{}",
+            "{} input, {} cache read, {}, {} output{}",
             tokens.input,
             tokens.cache_read,
-            tokens.cache_write,
+            match tokens.cache_write {
+                Some(written) => format!("{written} cache write"),
+                None => format!("cache write {MISSING}"),
+            },
             tokens.output,
             tokens
                 .thinking
@@ -8772,7 +8780,7 @@ mod tests {
         usage.tokens = Some(UsageTokens {
             input: 1,
             cache_read: 2,
-            cache_write: 3,
+            cache_write: Some(3),
             output: 4,
             thinking: Some(2),
         });
@@ -8782,6 +8790,12 @@ mod tests {
             "chat 12\n  context  500 of 1000 tokens (50%)\n  tokens   1 input, 2 cache read, \
              3 cache write, 4 output (2 thinking)\n  cost     $0.50 estimated at pay-per-use \
              prices; some of the tokens have no price\n"
+        );
+        if let Some(tokens) = usage.tokens.as_mut() {
+            tokens.cache_write = None;
+        }
+        assert!(
+            chat_usage_text(&usage).contains("2 cache read, cache write not reported, 4 output")
         );
     }
 
@@ -8838,6 +8852,7 @@ mod tests {
         };
         assert!(line("demo/berlin (deleted)").ends_with("$1.50"));
         assert!(line("demo/oslo (deleted)").ends_with("no price"));
+        assert!(line("demo/oslo (deleted)").contains(" not reported "));
         assert!(line("total").ends_with("$1.50+"));
         line("since 2026-12-21");
         line("and 3 more");

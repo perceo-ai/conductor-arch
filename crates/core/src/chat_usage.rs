@@ -48,18 +48,22 @@ pub struct ContextUsage {
 pub struct UsageTokens {
     pub input: i64,
     pub cache_read: i64,
-    pub cache_write: i64,
+    /// Not every agent reports it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<i64>,
     pub output: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<i64>,
 }
 
 /// What an agent said about its context. A part it did not mention is `None`
-/// and leaves the stored one as it is.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// and leaves the stored one as it is, but a window belongs to its model: once
+/// another model is named, the stored window is forgotten.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ContextFill {
     pub used: Option<i64>,
     pub window: Option<i64>,
+    pub model: Option<String>,
 }
 
 /// An `assistant` message of the chat itself: a sub-agent has its own context.
@@ -82,7 +86,7 @@ pub fn claude_context(message: &Value) -> Option<ContextFill> {
     // Claude writes some messages itself, without a request: all zeros.
     (used > 0).then_some(ContextFill {
         used: Some(used),
-        window: None,
+        ..ContextFill::default()
     })
 }
 
@@ -105,11 +109,25 @@ pub fn claude_window(result: &Value, model: Option<&str>) -> Option<ContextFill>
     positive(usage.get("contextWindow")).map(|window| ContextFill {
         used: None,
         window: Some(window),
+        model: model.map(str::to_owned),
     })
 }
 
+/// The model a conversation goes on with. Claude names it as a turn starts, but
+/// states its window only as the turn ends.
+pub fn claude_model(model: &str) -> ContextFill {
+    ContextFill {
+        model: Some(model.to_owned()),
+        ..ContextFill::default()
+    }
+}
+
 /// A Codex token report about the chat's own thread.
-pub fn codex_context(message: &Value, own_thread: Option<&str>) -> Option<ContextFill> {
+pub fn codex_context(
+    message: &Value,
+    own_thread: Option<&str>,
+    model: Option<&str>,
+) -> Option<ContextFill> {
     if message.get("method").and_then(Value::as_str) != Some("thread/tokenUsage/updated") {
         return None;
     }
@@ -120,8 +138,9 @@ pub fn codex_context(message: &Value, own_thread: Option<&str>) -> Option<Contex
     let fill = ContextFill {
         used: positive(params.pointer("/tokenUsage/last/totalTokens")),
         window: positive(params.pointer("/tokenUsage/modelContextWindow")),
+        model: model.map(str::to_owned),
     };
-    (fill != ContextFill::default()).then_some(fill)
+    (fill.used.is_some() || fill.window.is_some()).then_some(fill)
 }
 
 fn positive(value: Option<&Value>) -> Option<i64> {
@@ -137,18 +156,24 @@ impl WorkspaceStore {
     /// Returns whether it changed what is stored.
     pub fn record_context_fill(&self, thread_id: i64, fill: ContextFill) -> Result<bool> {
         let changed = self.conn.execute(
-            "INSERT INTO chat_context (thread_id, used_tokens, window_tokens, measured_at)
-             SELECT id, ?2, ?3, ?4 FROM chat_threads WHERE id = ?1
+            "INSERT INTO chat_context (thread_id, used_tokens, window_tokens, model, measured_at)
+             SELECT id, ?2, ?3, ?4, ?5 FROM chat_threads WHERE id = ?1
              ON CONFLICT(thread_id) DO UPDATE SET
                used_tokens = COALESCE(excluded.used_tokens, used_tokens),
-               window_tokens = COALESCE(excluded.window_tokens, window_tokens),
+               window_tokens = CASE
+                 WHEN excluded.window_tokens IS NOT NULL THEN excluded.window_tokens
+                 WHEN COALESCE(excluded.model, model) IS model THEN window_tokens
+               END,
+               model = COALESCE(excluded.model, model),
                measured_at = excluded.measured_at
              WHERE COALESCE(excluded.used_tokens, used_tokens) IS NOT used_tokens
-                OR COALESCE(excluded.window_tokens, window_tokens) IS NOT window_tokens",
+                OR COALESCE(excluded.window_tokens, window_tokens) IS NOT window_tokens
+                OR COALESCE(excluded.model, model) IS NOT model",
             params![
                 thread_id,
                 fill.used,
                 fill.window,
+                fill.model,
                 timestamp().parse::<i64>().unwrap_or_default()
             ],
         )?;
