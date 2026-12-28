@@ -18,6 +18,7 @@ use crate::provider_projection::{BACKGROUND_AGENT_LAUNCH_BODY, BACKGROUND_AGENT_
 use crate::turn_stop::{
     claude_failed_result, claude_refusal, claude_result_is_429, TurnStop, TurnStopCause,
 };
+use crate::usage_records::{claude_usage, ClaudeStart, UsageReport};
 use crate::workspace::SessionKind;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -115,6 +116,12 @@ pub(crate) struct ClaudeManagedAdapter {
     /// Why the provider refused the running turn, until its `result` arrives
     /// or another turn begins: the `result` may never come.
     refusal: Option<PendingRefusal>,
+    /// The conversation this process picked up, if it did not begin a new one.
+    resumed_session_id: Option<String>,
+    /// Whether that conversation has reported its usage in this process.
+    resume_reported: bool,
+    /// The model claude last said it runs.
+    model: Option<String>,
 }
 
 /// What the provider's answer to one stop means, in our own ids.
@@ -355,6 +362,9 @@ impl ClaudeTurnTracker {
 impl ClaudeManagedAdapter {
     pub(crate) fn new(context: HarnessAdapterContext) -> Self {
         Self {
+            resumed_session_id: context.native_session_id.clone(),
+            resume_reported: false,
+            model: context.controls.model.clone(),
             context,
             parser: ClaudeStreamParser::default(),
             tracker: ClaudeTurnTracker::default(),
@@ -365,6 +375,21 @@ impl ClaudeManagedAdapter {
             pending_interrupts: HashMap::new(),
             refusal: None,
         }
+    }
+
+    fn usage_report(&mut self, event: &ClaudeProviderEventDraft) -> Option<UsageReport> {
+        let session = event
+            .session_id
+            .as_deref()
+            .or(self.context.native_session_id.as_deref())?;
+        let start = match self.resumed_session_id.as_deref() {
+            Some(resumed) if resumed == session && self.resume_reported => ClaudeStart::Resumed,
+            Some(resumed) if resumed == session => ClaudeStart::JustResumed,
+            _ => ClaudeStart::New,
+        };
+        let report = claude_usage(&event.raw_json, session, self.model.as_deref(), start)?;
+        self.resume_reported |= start == ClaudeStart::JustResumed;
+        Some(report)
     }
 
     fn provider_context(&self) -> ProviderEventContext {
@@ -773,6 +798,9 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                     self.refusal = None;
                     self.tracker.note_initialized();
                     self.context.native_session_id = Some(init.session_id.clone());
+                    if init.model.is_some() {
+                        self.model.clone_from(&init.model);
+                    }
                     effects.push(HarnessEffect::Initialized {
                         native_session_id: init.session_id,
                         model: init.model,
@@ -800,6 +828,9 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                         if let Some(message) = claude_terminal_failure_message(&event) {
                             effects.push(HarnessEffect::Fatal(message));
                         }
+                    }
+                    if let Some(report) = self.usage_report(&event) {
+                        effects.push(HarnessEffect::UsageReported(report));
                     }
                     let refusal = self.refusal.take();
                     // Not when it was interrupted: that the person stopped a
@@ -5136,6 +5167,63 @@ mod tests {
             r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"s1","uuid":"r4"}"#,
         ))
         .is_empty());
+    }
+
+    #[test]
+    fn a_result_reports_usage_before_the_turn_ends() {
+        let reports = |resumed: Option<&str>| {
+            let mut adapter = ClaudeManagedAdapter::new(HarnessAdapterContext {
+                session_id: 7,
+                thread_id: 11,
+                workspace: "fixture-workspace".to_owned(),
+                native_session_id: resumed.map(str::to_owned),
+                controls: Default::default(),
+            });
+            adapter.tracker.initialized = true;
+            adapter
+                .encode_input(HarnessInput {
+                    local_input_id: "i1".to_owned(),
+                    content: "hello".to_owned(),
+                    visible_content: None,
+                    kind: crate::archcar::protocol::ArchcarInputKind::User,
+                    delivery: crate::archcar::protocol::ArchcarInputDelivery::Auto,
+                })
+                .unwrap();
+            let effects = adapter
+                .observe_native(NativeRecord {
+                    provider_key: CLAUDE_PROVIDER_NAME,
+                    payload: br#"{"type":"system","subtype":"init","session_id":"s1","model":"fixture"}
+{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"s1","uuid":"r1","usage":{"input_tokens":2,"output_tokens":1},"modelUsage":{"fixture":{"inputTokens":50,"outputTokens":5,"costUSD":0.5}}}
+"#
+                    .to_vec(),
+                })
+                .unwrap();
+            let usage = effects
+                .iter()
+                .position(|effect| matches!(effect, HarnessEffect::UsageReported(_)))
+                .expect("usage is reported");
+            let ended = effects
+                .iter()
+                .position(|effect| matches!(effect, HarnessEffect::TurnCompleted { .. }))
+                .expect("the turn ends");
+            assert!(usage < ended);
+            match &effects[usage] {
+                HarnessEffect::UsageReported(report) => report.clone(),
+                _ => unreachable!(),
+            }
+        };
+        let new = reports(None);
+        assert_eq!(new.conversation, "s1");
+        assert_eq!(new.when_unknown, new.totals);
+        assert_eq!(new.totals[0].tokens.input, 50);
+        // Picked up where another process left off: the totals include turns
+        // this one never saw.
+        let resumed = reports(Some("s1"));
+        assert_eq!(resumed.totals, new.totals);
+        assert_eq!(resumed.when_unknown[0].tokens.input, 2);
+        assert_eq!(resumed.when_unknown[0].model.as_deref(), Some("fixture"));
+        // `/clear` in a resumed process: another conversation, all of it new.
+        assert_eq!(reports(Some("s0")), new);
     }
 
     /// Feeds a refusal for one turn, then `after`, and returns the last stop.
