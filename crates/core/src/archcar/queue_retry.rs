@@ -34,6 +34,33 @@ struct Entry {
     drain: bool,
     /// Messages in no table at all, oldest first.
     held: VecDeque<PutBack>,
+    /// [`QueueRetries::take_held`] gave the messages out to be written, so for
+    /// a moment they are neither here nor, visibly, in the queue.
+    putting_back: bool,
+}
+
+/// Whether `err` says the database could not be used just now, which is worth
+/// another try. Anything else, such as a message its table will never accept,
+/// fails the same way every time, and retrying it would block the chat.
+pub(crate) fn database_unavailable(err: &anyhow::Error) -> bool {
+    use rusqlite::ErrorCode;
+    err.chain().any(|cause| {
+        if let Some(err) = cause.downcast_ref::<rusqlite::Error>() {
+            return matches!(
+                err.sqlite_error_code(),
+                Some(
+                    ErrorCode::DatabaseBusy
+                        | ErrorCode::DatabaseLocked
+                        | ErrorCode::CannotOpen
+                        | ErrorCode::SystemIoFailure
+                        | ErrorCode::DiskFull
+                        | ErrorCode::ReadOnly
+                        | ErrorCode::OutOfMemory
+                )
+            );
+        }
+        cause.is::<std::io::Error>()
+    })
 }
 
 /// The chats of one database that need another look.
@@ -78,17 +105,30 @@ impl QueueRetries {
     pub(crate) fn take_held(&self, thread_id: i64) -> VecDeque<PutBack> {
         self.chats()
             .get_mut(&thread_id)
-            .map(|entry| std::mem::take(&mut entry.held))
+            .map(|entry| {
+                entry.putting_back = !entry.held.is_empty();
+                std::mem::take(&mut entry.held)
+            })
             .unwrap_or_default()
     }
 
-    /// Return what [`Self::take_held`] gave out and could not be put back,
-    /// ahead of anything held since.
+    /// Whether a message of this chat is still on its way back to the queue.
+    /// Ask before reading the queue itself: a message leaves here only once
+    /// the queue has it.
+    pub(crate) fn is_holding(&self, thread_id: i64) -> bool {
+        self.chats()
+            .get(&thread_id)
+            .is_some_and(|entry| entry.putting_back || !entry.held.is_empty())
+    }
+
+    /// End what [`Self::take_held`] began: `held` is what could not be put
+    /// back, and stays ahead of anything held since.
     pub(crate) fn return_held(&self, thread_id: i64, mut held: VecDeque<PutBack>) {
         let mut chats = self.chats();
         let entry = chats.entry(thread_id).or_default();
         held.append(&mut entry.held);
         entry.held = held;
+        entry.putting_back = false;
     }
 
     /// A look at the chat's queue failed: look again, later each time.

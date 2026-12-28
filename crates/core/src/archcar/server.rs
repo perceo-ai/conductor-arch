@@ -26,7 +26,7 @@ use crate::archcar::protocol::{
     ArchcarResponse, ArchcarRunScript, ArchcarWorkspaceSummary, QueuedArchcarInput, RpcEnvelope,
     WorkspaceChangeScope, WorkspaceGitAction,
 };
-use crate::archcar::queue_retry::QueueRetries;
+use crate::archcar::queue_retry::{database_unavailable, QueueRetries};
 use crate::archcar::remote;
 use crate::archcar::session::{
     restore_managed_session, spawn_managed_session, spawn_managed_session_for_thread,
@@ -2329,6 +2329,11 @@ fn dispatch_request_with_auth(
                 if let Err(err) = validate_send_input_delivery(&handle, &kind, delivery) {
                     return ArchcarResponse::Error {
                         message: err.to_string(),
+                    };
+                }
+                if kind.is_message() && input.trim().is_empty() && is_managed(&handle) {
+                    return ArchcarResponse::Error {
+                        message: "the message is empty".to_owned(),
                     };
                 }
                 // A send that is not steering must not overtake messages the
@@ -6377,6 +6382,13 @@ fn send_input_and_await_write(
     }
 }
 
+fn is_managed(handle: &SessionHandle) -> bool {
+    handle
+        .snapshot
+        .lock()
+        .is_ok_and(|snapshot| managed_harness_for_kind(snapshot.kind).is_some())
+}
+
 /// Send a non-steering input to the back of the queue when the thread already
 /// has one waiting, so messages arrive in the order they were written.
 ///
@@ -6403,10 +6415,13 @@ fn queue_behind_waiting_chat_input(
     // Only a managed harness has a queue to wait behind.
     managed_harness_for_kind(session_kind)?;
     let db_path = state.lock().ok()?.db_path.clone();
-    let waiting = WorkspaceStore::open_app(&db_path)
-        .and_then(|store| store.list_queued_chat_inputs(thread_id))
-        .map(|queued| !queued.is_empty())
-        .unwrap_or(false);
+    // A message that could not be put back yet waits as well, ahead of the
+    // rest. Looked at first, because it moves from there to the queue.
+    let waiting = QueueRetries::of(&db_path).is_holding(thread_id)
+        || WorkspaceStore::open_app(&db_path)
+            .and_then(|store| store.list_queued_chat_inputs(thread_id))
+            .map(|queued| !queued.is_empty())
+            .unwrap_or(false);
     if !waiting {
         return None;
     }
@@ -6525,9 +6540,13 @@ fn work_queue_of_thread(state: &Arc<Mutex<ServerState>>, thread_id: i64, mut dra
         });
         match worked {
             Ok(()) => retries.succeeded(thread_id),
-            Err(err) => {
+            Err(err) if database_unavailable(&err) => {
                 warn!(thread_id, error = %format!("{err:#}"), "archcar could not work a chat's queue; it will try again");
                 retries.failed(thread_id, drain);
+            }
+            Err(err) => {
+                error!(thread_id, error = %format!("{err:#}"), "archcar could not work a chat's queue");
+                retries.succeeded(thread_id);
             }
         }
         if !guard.must_run_again() {
@@ -6547,42 +6566,32 @@ fn put_back_held_inputs(
         return Ok(());
     }
     let db_path = state.lock().unwrap().db_path.clone();
-    let mut result = WorkspaceStore::open_app(&db_path).and_then(|store| {
+    let result = WorkspaceStore::open_app(&db_path).and_then(|store| {
         while let Some(put_back) = held.front_mut() {
             match put_back(&store) {
                 Ok(()) => {}
-                // The chat was deleted meanwhile, and its queue with it.
-                Err(err)
-                    if store.get_chat_thread_record(thread_id).is_err()
-                        && is_constraint_error(&err) =>
-                {
-                    warn!(
-                        thread_id,
-                        "archcar dropped a held message of a deleted chat"
-                    );
-                }
-                Err(err) => return Err(err),
+                Err(err) if database_unavailable(&err) => return Err(err),
+                // It would fail the same way every time and keep everything
+                // behind it waiting. Its chat was deleted, for example.
+                Err(err) => error!(
+                    thread_id,
+                    error = %format!("{err:#}"),
+                    "archcar dropped a message its chat's queue does not accept"
+                ),
             }
             held.pop_front();
         }
         Ok(())
     });
-    if !held.is_empty() {
-        retries.return_held(thread_id, held);
-        result = result.context("put back a message that is off the queue");
-    }
+    retries.return_held(thread_id, held);
     let mut guard = state.lock().unwrap();
     broadcast(&mut guard, ArchcarEvent::ChatQueueUpdated { thread_id });
-    result
-}
-
-fn is_constraint_error(err: &anyhow::Error) -> bool {
-    err.chain().any(|cause| {
-        cause
-            .downcast_ref::<rusqlite::Error>()
-            .and_then(rusqlite::Error::sqlite_error_code)
-            == Some(rusqlite::ErrorCode::ConstraintViolation)
-    })
+    // The chat showed the message as sent until now.
+    broadcast(
+        &mut guard,
+        ArchcarEvent::SessionMessagesUpdated { thread_id },
+    );
+    result.context("put back a message that is off the queue")
 }
 
 /// Look again at the queues the database refused. One thread for the daemon:
@@ -12895,7 +12904,7 @@ mod tests {
             )
             .unwrap();
 
-        drain_queued_input_once(&state, thread.id);
+        drain_queued_input_once(&state, thread.id).unwrap();
 
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -15171,6 +15180,74 @@ exit 1
         handle_session_event(&busy.state, completed);
         assert_eq!(sent_inputs(&busy.command_rx), ["follow up"]);
         assert_eq!(queued_inputs(&busy.store, busy.thread_id), ["after that"]);
+    }
+
+    #[test]
+    fn a_new_message_waits_behind_a_held_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let busy = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        let (events_tx, events) = mpsc::channel();
+        busy.state.lock().unwrap().subscribers.push(events_tx);
+        let claimed = busy
+            .store
+            .claim_next_queued_chat_input(busy.thread_id)
+            .unwrap()
+            .unwrap();
+        let lock = lock_database_past_the_wait(&busy.store);
+        crate::archcar::session::put_claimed_input_back(busy.store.db_path(), claimed);
+        lock.execute_batch("COMMIT").unwrap();
+        loop_turn_completed(&busy.snapshot, FinishedTurn::Latest);
+        {
+            let mut snapshot = busy.snapshot.lock().unwrap();
+            snapshot.ready = true;
+            snapshot.runtime_state = crate::session_state::AgentSessionState::WaitingForInput;
+        }
+
+        // The queue is empty and the session ready, but the older message has
+        // not been written back yet. Also while that write is going on.
+        let retries = QueueRetries::of(busy.store.db_path());
+        let held = retries.take_held(busy.thread_id);
+        assert!(retries.is_holding(busy.thread_id));
+        retries.return_held(busy.thread_id, held);
+        let send = |input: &str| {
+            dispatch_request(
+                ArchcarRequest::SendInput {
+                    session_id: 9,
+                    input: input.to_owned(),
+                    visible_input: None,
+                    kind: ArchcarInputKind::User,
+                    delivery: crate::archcar::protocol::ArchcarInputDelivery::Auto,
+                },
+                &busy.state,
+            )
+        };
+        assert!(matches!(send("  "), ArchcarResponse::Error { .. }));
+        let response = send("typed later");
+        assert!(
+            matches!(response, ArchcarResponse::QueuedChatInput { .. }),
+            "{response:?}"
+        );
+        assert_eq!(sent_inputs(&busy.command_rx), ["follow up"]);
+        assert_eq!(queued_inputs(&busy.store, busy.thread_id), ["typed later"]);
+        assert!(!retries.is_holding(busy.thread_id));
+        assert!(events
+            .try_iter()
+            .any(|event| matches!(event, ArchcarEvent::SessionMessagesUpdated { .. })));
+    }
+
+    #[test]
+    fn a_message_that_can_never_be_put_back_does_not_block_its_chat() {
+        let temp = tempfile::tempdir().unwrap();
+        let busy = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        let retries = QueueRetries::of(busy.store.db_path());
+        retries.hold(
+            busy.thread_id,
+            Box::new(|_| anyhow::bail!("queued chat input cannot be empty")),
+        );
+        let completed = loop_turn_completed(&busy.snapshot, FinishedTurn::Latest);
+        handle_session_event(&busy.state, completed);
+        assert_eq!(sent_inputs(&busy.command_rx), ["follow up"]);
+        assert!(retries.holding().is_empty());
     }
 
     #[test]

@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::archcar::harness::{
     controller_for_kind, ensure_thread_for_kind, managed_harness_for_kind, provider_name,
@@ -26,7 +26,7 @@ use crate::archcar::protocol::{
     session_harness_capabilities_for_descriptor, ArchcarEvent, ArchcarInputDelivery,
     ArchcarInputKind, SessionHarnessCapabilities,
 };
-use crate::archcar::queue_retry::QueueRetries;
+use crate::archcar::queue_retry::{database_unavailable, QueueRetries};
 use crate::codex_tui::codex_screen_ready_for_input;
 use crate::harness::{normalize_agent_harness_options, FORCED_APPROVAL_MODE};
 use crate::provider_adapters::acp::AcpAdapter;
@@ -5865,6 +5865,12 @@ fn reclaim_unsettled_session_inputs(
             let _ = event_tx.send(ArchcarEvent::ChatQueueUpdated { thread_id });
             let _ = event_tx.send(ArchcarEvent::SessionMessagesUpdated { thread_id });
         }
+        Err(err) if !database_unavailable(&err) => error!(
+            session_id = started.session_id,
+            thread_id,
+            error = %format!("{err:#}"),
+            "archcar could not requeue what a session was holding"
+        ),
         Err(err) => {
             warn!(
                 session_id = started.session_id,
@@ -5922,7 +5928,7 @@ fn try_reclaim_unsettled_session_inputs(
         // a question this session asked, and it means nothing to its
         // replacement.
         let replayable = input.input_kind == input_kind_storage_label(&ArchcarInputKind::User);
-        store.in_transaction(|store| {
+        let recovered = store.in_transaction(|store| {
             store.mark_provider_input_failed(&input.id, reason)?;
             if replayable {
                 // `provider_input` is the exact text `enqueue_provider_input`
@@ -5944,8 +5950,25 @@ fn try_reclaim_unsettled_session_inputs(
                 )?;
             }
             Ok(())
-        })?;
-        requeued += usize::from(replayable);
+        });
+        match recovered {
+            Ok(()) => requeued += usize::from(replayable),
+            Err(err) if database_unavailable(&err) => return Err(err),
+            // The queue will never accept this one. Settle it alone, so it
+            // does not keep the ones before it from coming back.
+            Err(err) => {
+                error!(
+                    session_id = started.session_id,
+                    local_input_id = %input.id,
+                    error = %format!("{err:#}"),
+                    "archcar dropped an input a dead session was holding"
+                );
+                match store.mark_provider_input_failed(&input.id, reason) {
+                    Err(err) if database_unavailable(&err) => return Err(err),
+                    _ => {}
+                }
+            }
+        }
     }
     Ok(requeued)
 }
@@ -6115,6 +6138,15 @@ pub(crate) fn put_claimed_input_back(
     };
     match WorkspaceStore::open_app(db_path).and_then(|store| put_back(&store)) {
         Ok(()) => true,
+        Err(err) if !database_unavailable(&err) => {
+            error!(
+                thread_id,
+                queue_id,
+                error = %format!("{err:#}"),
+                "archcar dropped a message its chat's queue does not accept"
+            );
+            false
+        }
         Err(err) => {
             warn!(
                 thread_id,
@@ -6663,7 +6695,23 @@ mod tests {
                 .unwrap();
         }
         let mut claims = Vec::new();
-        for text in ["first", "second"] {
+        // The queue refuses a blank message for good. It must not keep the
+        // others from coming back.
+        for text in ["first", " ", "second"] {
+            if text == " " {
+                enqueue_provider_input(
+                    &runtime_store,
+                    &started,
+                    "blank",
+                    text,
+                    None,
+                    &ArchcarInputKind::User,
+                    ArchcarInputDelivery::Auto,
+                    None,
+                )
+                .unwrap();
+                continue;
+            }
             claims.push(store.claim_next_queued_chat_input(thread.id).unwrap());
             enqueue_provider_input(
                 &runtime_store,
@@ -6712,6 +6760,10 @@ mod tests {
             .map(|input| input.input)
             .collect();
         assert_eq!(queued, ["first", "second"]);
+        assert!(runtime_store
+            .unsettled_provider_inputs(process.id)
+            .unwrap()
+            .is_empty());
     }
 
     /// An ACP agent never says how long a turn took, so the turn's record
