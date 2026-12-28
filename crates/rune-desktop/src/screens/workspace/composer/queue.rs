@@ -69,6 +69,7 @@ fn heading(chat: &Chat) -> &'static str {
 }
 
 /// Which ways a message can move.
+#[derive(Clone, Copy)]
 struct Moves {
     up: bool,
     down: bool,
