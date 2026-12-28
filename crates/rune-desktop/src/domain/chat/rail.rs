@@ -19,12 +19,13 @@ pub struct Mark {
     pub preview: String,
 }
 
-/// Every message the reader sent, oldest first.
+/// Every message the reader sent, oldest first. What the background service
+/// wrote in their place is not one.
 #[must_use]
 pub fn marks(rows: &[Row]) -> Vec<Mark> {
     rows.iter()
         .enumerate()
-        .filter(|(_, row)| row.kind == RowKind::User)
+        .filter(|(_, row)| row.kind == RowKind::User && !row.automatic)
         .map(|(index, row)| Mark {
             row: index,
             row_id: row.id.clone(),
@@ -126,6 +127,34 @@ mod tests {
         assert_eq!(positions, [0, 3, 5]);
         assert_eq!(marks[0].preview, "First question with two lines");
         assert_eq!(marks[1].preview, "");
+    }
+
+    /// An Archductor's watch updates are stored as user messages. They say
+    /// where they come from, except those from before that was recorded.
+    #[test]
+    fn a_watch_update_is_not_the_readers_message() {
+        let digest =
+            "[Archductor watch] Your monitored chats changed:\n- berlin \u{b7} chat (#4) failed";
+        let mut marked = item("marked", "user_chat", digest);
+        marked.origin = Some("archductor_watch".to_owned());
+        let mut reworded = item("reworded", "user_chat", "Two chats finished");
+        reworded.origin = Some("archductor_watch".to_owned());
+        let rows: Vec<Row> = [
+            item("typed", "user_chat", "Keep the lanes moving"),
+            marked,
+            reworded,
+            item("stored", "user_chat", digest),
+            item(
+                "about",
+                "user_chat",
+                "What is an [Archductor watch] message?",
+            ),
+        ]
+        .into_iter()
+        .map(Row::from_item)
+        .collect();
+        let ids: Vec<String> = marks(&rows).into_iter().map(|mark| mark.row_id).collect();
+        assert_eq!(ids, ["typed", "about"]);
     }
 
     #[test]

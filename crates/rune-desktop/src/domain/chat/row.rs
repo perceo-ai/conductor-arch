@@ -7,11 +7,14 @@
 
 use std::hash::{Hash, Hasher};
 
-use archductor_core::archcar::protocol::{ArchcarProjectionImage, ArchcarProjectionItem};
+use archductor_core::archcar::protocol::{
+    ArchcarProjectionImage, ArchcarProjectionItem, ORIGIN_ARCHDUCTOR_WATCH,
+};
 use archductor_core::provider_projection::{
     ProjectionRenderClass, ProviderProjectionStatus, ProviderProjectionStreamState,
 };
 
+use super::card::watch;
 use super::text;
 
 /// Every class the daemon can send. Decoding compares against core's own
@@ -297,6 +300,8 @@ pub struct Row {
     /// A background task that is a subagent, not a shell command.
     pub background_agent: bool,
     pub images: Vec<RowImage>,
+    /// A user message the person did not write: an Archductor's watch update.
+    pub automatic: bool,
     /// Rows that belong under this one: a subagent's own messages and tools.
     pub children: Vec<Row>,
     /// Changes whenever anything a row view reads changes, children
@@ -311,6 +316,7 @@ impl Row {
     pub fn from_item(item: ArchcarProjectionItem) -> Self {
         let kind = RowKind::from_wire(&item.render_class);
         let mut row = Self {
+            automatic: kind == RowKind::User && is_watch_update(&item),
             body: body_for(kind, &item.body),
             id: item.id,
             kind,
@@ -344,6 +350,7 @@ impl Row {
             took_ms: None,
             background_agent: false,
             images: Vec::new(),
+            automatic: false,
             children: Vec::new(),
             revision: 0,
         };
@@ -375,11 +382,22 @@ impl Row {
         self.took_ms.hash(&mut hasher);
         self.background_agent.hash(&mut hasher);
         self.images.hash(&mut hasher);
+        self.automatic.hash(&mut hasher);
         for child in &self.children {
             child.id.hash(&mut hasher);
             child.revision.hash(&mut hasher);
         }
         self.revision = hasher.finish();
+    }
+}
+
+/// Whether the background service wrote `item` to say what an Archductor's
+/// chats did. It says so on the item; one stored before it did is known by
+/// how it starts.
+fn is_watch_update(item: &ArchcarProjectionItem) -> bool {
+    match item.origin.as_deref() {
+        Some(origin) => origin == ORIGIN_ARCHDUCTOR_WATCH,
+        None => item.body.trim_start().starts_with(watch::PREFIX),
     }
 }
 

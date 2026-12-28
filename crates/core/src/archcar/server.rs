@@ -20045,6 +20045,7 @@ default = true
                 nested_thread_id: Some("nested".to_owned()),
                 raw_payload: Some("redacted".to_owned()),
                 inspectable: true,
+                origin: None,
                 images: vec![ProjectionImage {
                     media_type: "image/png".to_owned(),
                     bytes: 4,
@@ -20096,6 +20097,7 @@ default = true
                     timeline_seq: item.timeline_seq,
                     parent_id: item.parent_id,
                     background_agent: item.background_agent,
+                    origin: item.origin,
                     images: item
                         .images
                         .into_iter()
