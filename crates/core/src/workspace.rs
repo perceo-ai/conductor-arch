@@ -11992,23 +11992,29 @@ fn before_front_queue_insert() {
 fn before_front_queue_insert() {}
 
 fn row_to_queued_chat_input(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueuedChatInputRecord> {
+    let input: String = row.get(2)?;
     let input_kind: String = row.get(4)?;
     let session_kind: String = row.get(5)?;
+    let mut input_kind = archcar_input_kind_from_str(&input_kind).map_err(|message| {
+        rusqlite::Error::FromSqlConversionFailure(
+            4,
+            rusqlite::types::Type::Text,
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                message,
+            )),
+        )
+    })?;
+    // Stored as `user`, so its opening is what tells a watch update apart.
+    if input_kind == ArchcarInputKind::User && input.starts_with(crate::archductors::WATCH_PREFIX) {
+        input_kind = ArchcarInputKind::WatchUpdate;
+    }
     Ok(QueuedChatInputRecord {
         id: row.get(0)?,
         thread_id: row.get(1)?,
-        input: row.get(2)?,
+        input,
         visible_input: row.get(3)?,
-        input_kind: archcar_input_kind_from_str(&input_kind).map_err(|message| {
-            rusqlite::Error::FromSqlConversionFailure(
-                4,
-                rusqlite::types::Type::Text,
-                Box::new(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    message,
-                )),
-            )
-        })?,
+        input_kind,
         session_kind: session_kind_from_str(&session_kind).map_err(|message| {
             rusqlite::Error::FromSqlConversionFailure(
                 5,
@@ -12042,8 +12048,9 @@ fn row_to_chat_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatEventRecor
 
 fn archcar_input_kind_as_str(kind: ArchcarInputKind) -> &'static str {
     match kind {
-        ArchcarInputKind::User => "user",
-        ArchcarInputKind::WatchUpdate => "watch_update",
+        // Released daemons refuse to read a queue holding a kind they do not
+        // know, so a watch update is stored under the name they always used.
+        ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => "user",
         ArchcarInputKind::ReviewPrompt => "review_prompt",
         ArchcarInputKind::ControlCommand => "control_command",
         ArchcarInputKind::RawTerminal => "raw_terminal",
@@ -12053,7 +12060,6 @@ fn archcar_input_kind_as_str(kind: ArchcarInputKind) -> &'static str {
 fn archcar_input_kind_from_str(value: &str) -> Result<ArchcarInputKind, String> {
     match value {
         "user" => Ok(ArchcarInputKind::User),
-        "watch_update" => Ok(ArchcarInputKind::WatchUpdate),
         "review_prompt" => Ok(ArchcarInputKind::ReviewPrompt),
         "control_command" => Ok(ArchcarInputKind::ControlCommand),
         "raw_terminal" => Ok(ArchcarInputKind::RawTerminal),
@@ -17081,6 +17087,56 @@ branch_prefix = "team"
             .unwrap();
 
         assert_eq!(workspace.branch, "team/build-source-defaults");
+    }
+
+    /// A rollback leaves the queue to an older daemon. One row it cannot read
+    /// stops it reading, delivering or removing anything in that chat.
+    #[test]
+    fn queued_inputs_stay_readable_by_released_daemons() {
+        // `archcar_input_kind_from_str` as released in 1.0.11.
+        fn readable_by_1_0_11(value: &str) -> bool {
+            matches!(
+                value,
+                "user" | "review_prompt" | "control_command" | "raw_terminal"
+            )
+        }
+        const DIGEST: &str = "[Archductor watch] You are no longer monitoring anything.";
+        let (_temp, store) = test_workspace_store();
+        let thread = store
+            .create_chat_thread("berlin", "codex", "New Chat", None)
+            .unwrap();
+        for kind in [
+            ArchcarInputKind::User,
+            ArchcarInputKind::ReviewPrompt,
+            ArchcarInputKind::ControlCommand,
+            ArchcarInputKind::RawTerminal,
+        ] {
+            store
+                .enqueue_chat_input(thread.id, "typed", None, kind, SessionKind::CODEX)
+                .unwrap();
+        }
+        store
+            .enqueue_watch_message(thread.id, DIGEST, SessionKind::CODEX)
+            .unwrap();
+        // Claimed, then put back after a failed delivery.
+        let claimed = store.claim_next_watch_message(thread.id).unwrap().unwrap();
+        assert_eq!(claimed.input_kind, ArchcarInputKind::WatchUpdate);
+        store.requeue_claimed_chat_input_front(&claimed).unwrap();
+
+        let mut stmt = store
+            .conn
+            .prepare("SELECT input, input_kind FROM chat_queued_inputs ORDER BY id")
+            .unwrap();
+        let stored = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<(String, String)>>>()
+            .unwrap();
+        assert_eq!(stored.len(), 5);
+        assert_eq!(stored[0], (DIGEST.to_owned(), "user".to_owned()));
+        for (_, kind) in &stored {
+            assert!(readable_by_1_0_11(kind), "1.0.11 cannot read {kind}");
+        }
     }
 
     #[test]

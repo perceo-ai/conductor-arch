@@ -5514,13 +5514,10 @@ fn session_kind_provider_key(kind: SessionKind) -> &'static str {
     kind.as_str()
 }
 
-/// How a watch update is told apart in `provider_inputs`.
-const WATCH_UPDATE_LABEL: &str = "watch_update";
-
 fn input_kind_storage_label(kind: &ArchcarInputKind) -> &'static str {
     match kind {
-        ArchcarInputKind::User => "user",
-        ArchcarInputKind::WatchUpdate => WATCH_UPDATE_LABEL,
+        // An older daemon sends again only what is stored as `user`.
+        ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => "user",
         ArchcarInputKind::ReviewPrompt => "review_prompt",
         ArchcarInputKind::ControlCommand => "control_command",
         ArchcarInputKind::RawTerminal => "raw_terminal",
@@ -5887,12 +5884,7 @@ fn reclaim_unsettled_session_inputs(
     // question this session asked, and it means nothing to its replacement.
     let replayable = lost
         .into_iter()
-        .filter_map(|input| {
-            [ArchcarInputKind::User, ArchcarInputKind::WatchUpdate]
-                .into_iter()
-                .find(|kind| input.input_kind == input_kind_storage_label(kind))
-                .map(|kind| (input, kind))
-        })
+        .filter(|input| input.input_kind == input_kind_storage_label(&ArchcarInputKind::User))
         .collect::<Vec<_>>();
     if replayable.is_empty() {
         return;
@@ -5911,7 +5903,7 @@ fn reclaim_unsettled_session_inputs(
     // Front-insert reverses order, so walk backwards: the first thing the user
     // said ends up first in the queue again.
     let mut requeued = 0usize;
-    for (input, kind) in replayable.iter().rev() {
+    for input in replayable.iter().rev() {
         // `provider_input` is the exact text `enqueue_provider_input` was
         // given for this turn -- Composer's file chips and picked context
         // included. It is NOT the wire text a provider connection sends
@@ -5926,7 +5918,7 @@ fn reclaim_unsettled_session_inputs(
             started.thread_id,
             text,
             input.visible_input.as_deref(),
-            kind.clone(),
+            ArchcarInputKind::User,
             started.kind,
         ) {
             Ok(_) => requeued += 1,
@@ -6595,6 +6587,9 @@ mod tests {
             None,
         )
         .unwrap();
+        // Stored as `user`, which is all a released daemon will send again.
+        let held = runtime_store.unsettled_provider_inputs(process.id).unwrap();
+        assert_eq!(held[0].input_kind, "user");
         let (event_tx, _event_rx) = mpsc::channel();
         reclaim_unsettled_session_inputs(&runtime_store, &event_tx, &started, "exited", &[], None);
         let again = store.list_queued_chat_inputs(thread.id).unwrap();
