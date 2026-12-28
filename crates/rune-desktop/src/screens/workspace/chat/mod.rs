@@ -8,6 +8,8 @@
 //!   person, the daemon, the passing of a frame.
 //! - `view`, `list`, `rows`, `rail`, `loader`: drawing.
 //! - `cards`: what the reader has opened, and the pictures fetched.
+//! - `viewer`: one picture, large.
+//! - `subagent`: a subagent's work on its own, for its tab.
 //! - `links`: where a link or a file name goes when pressed.
 //! - `prompts`: what the agent asks mid-turn (permissions, questions,
 //!   plans) and the answers (WP-13).
@@ -23,7 +25,7 @@ mod estimate;
 mod events;
 pub mod find;
 mod frame;
-mod keys;
+pub(super) mod keys;
 mod links;
 mod list;
 mod loader;
@@ -33,9 +35,11 @@ mod rail;
 mod rows;
 mod scroll;
 mod state;
+pub mod subagent;
 mod sync;
 mod update;
 mod view;
+mod viewer;
 
 #[cfg(test)]
 mod tests;
@@ -44,6 +48,6 @@ pub use commands::{can_run, run_command};
 pub use state::{Chat, Load, Phase, State};
 pub use events::{on_daemon_event, on_resync};
 pub use frame::on_tick;
-pub use pull::{Limit, Pulled, read, waiting};
+pub use pull::{CutOff, Limit, Pulled, read, waiting};
 pub use update::{MarkStep, Msg, showing, update};
 pub use view::view;

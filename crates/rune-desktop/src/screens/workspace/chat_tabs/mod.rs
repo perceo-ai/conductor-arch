@@ -4,6 +4,7 @@
 //!
 //! - `model`: what a tab shows, worked out from state.
 //! - `background`: what a tab knows of a chat the timeline has not opened.
+//! - `stopped`: which chats stopped and wait for a person.
 //! - `update`: opening, choosing and closing a chat.
 //! - `closed`, `closed_menu`: the closed chats of a workspace.
 //! - `context`, `intro`: what a new chat can start with, and picking it.
@@ -28,6 +29,7 @@ mod intro;
 mod model;
 pub mod seams;
 mod state;
+pub mod stopped;
 mod strip;
 pub mod turn_footer;
 mod update;
@@ -44,3 +46,10 @@ pub use hooks::{
 pub use model::asking_in;
 pub use state::State;
 pub use update::{Msg, go_to, update};
+
+/// Whether `chat` is a tab of an open workspace, so that a subagent's work
+/// can open in one beside it.
+#[must_use]
+pub fn has_tabs(app: &crate::state::AppState, chat: crate::domain::ChatId) -> bool {
+    model::workspace_of(app, chat).is_some()
+}

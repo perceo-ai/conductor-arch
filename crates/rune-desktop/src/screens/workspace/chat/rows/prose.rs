@@ -7,6 +7,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rune::{El, Tx, col};
 use rune_kit::{Kit, Markdown, MarkdownStyle, MissingImage, TextLink};
@@ -62,7 +63,15 @@ pub fn markdown(ctx: Ctx<'_>, id: &str, source: &str, voice: Voice) -> El {
         .wrap_anywhere(true)
         .tasks_read_only()
         .missing_image(MissingImage::AltText)
-        .link_help(links::help)
+        .link_help({
+            let known = Arc::clone(ctx.pull_requests);
+            move |href| links::help(href, &known)
+        })
+        .link_pill({
+            let (known, theme) = (Arc::clone(ctx.pull_requests), *theme);
+            move |href| links::pill(&theme, href, &known).map(|style| (style, None))
+        })
+        .link_pill_key((ctx.pull_requests, theme.mode))
         .on_link_tx(move |app: &mut AppState, href: &str, tx: &mut Tx| {
             links::follow(app, tx, thread_id, href);
         })

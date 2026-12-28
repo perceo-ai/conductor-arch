@@ -14,12 +14,13 @@
 mod body;
 mod card;
 mod nested;
-mod pictures;
+pub(super) mod pictures;
 mod prose;
 pub mod transcript;
 mod watch;
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rune::{El, col, row};
 use rune_kit::Kit;
@@ -27,12 +28,13 @@ use rune_kit::Kit;
 use super::keys;
 use super::state::Chat;
 use crate::domain::chat::card::{self as facts, Card};
-use crate::domain::chat::timeline::{Spacing, spacing};
+use crate::domain::chat::timeline::{Spacing, is_running, spacing};
 use crate::domain::chat::tunables::ROW_LABEL_CHARS;
+use crate::domain::pull_request::PullRequestLinks;
 use crate::domain::chat::{Row, RowKind, RowOrigin, RowShape, text};
 use crate::strings::chat as copy;
 use crate::strings::chat_cards as card_copy;
-use crate::theme::{Theme, radius, size, space, typography};
+use crate::theme::{Motion, Theme, radius, size, space, typography};
 use crate::ui::{self, Copied};
 
 /// What every row view reads.
@@ -43,6 +45,28 @@ pub struct Ctx<'a> {
     pub chat: &'a Chat,
     /// The copy button that is showing its check mark.
     pub copied: &'a Copied,
+    /// The pull requests a link can lead to.
+    pub pull_requests: &'a Arc<PullRequestLinks>,
+    /// The chat has tabs, so a subagent's work can open in one of them.
+    pub tabs: bool,
+}
+
+/// All of a subagent's work, as its own tab shows it: what it did and said,
+/// its report, and whether it is still at it.
+#[must_use]
+pub fn subagent(ctx: Ctx<'_>, this: &Row) -> El {
+    let working = is_running(this, ctx.chat.session.as_ref()).then(|| {
+        ui::working_spinner_sized(ctx.theme, ctx.kit, ctx.kit.text_size(size::ICON_SM))
+            .role("status")
+            .label(copy::RUNNING)
+            .key(keys::card_working(&this.id))
+    });
+    col()
+        .w_full()
+        .gap(space::XL)
+        .child(nested::list(ctx, this))
+        .children(body::view(ctx, this))
+        .children(working)
 }
 
 /// The row at its place in the list: the room above it, and a name a
@@ -73,7 +97,8 @@ fn label(this: &Row) -> String {
     }
     let preview = text::preview(&this.body, ROW_LABEL_CHARS);
     let preview = if preview.is_empty() { &this.title } else { &preview };
-    copy::row_label(this.kind, preview)
+    let label = copy::row_label(this.kind, preview);
+    if this.unread { copy::unread_label(&label) } else { label }
 }
 
 /// What a subagent said: an event by class, prose by nature.
@@ -150,12 +175,17 @@ fn user(ctx: Ctx<'_>, this: &Row) -> El {
         .border(size::BORDER, theme.border.hairline.into())
         .child(said)
         .key(keys::bubble(&this.id));
+    let bubble = if this.unread {
+        bubble.opacity(Motion::UNREAD_OPACITY).help(copy::UNREAD)
+    } else {
+        bubble
+    };
     let mut message = col()
         .w_full()
         .items_end()
         .gap(space::XS)
         .child(row().w_full().justify_end().child(bubble));
-    if let Some(strip) = pictures::strip(ctx, this, copy::speaker(this.kind.speaker())) {
+    if let Some(strip) = pictures::strip(ctx, this) {
         message = message.child(strip);
     }
     if this.origin == RowOrigin::Local {

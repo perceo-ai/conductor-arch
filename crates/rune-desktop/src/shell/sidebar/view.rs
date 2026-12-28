@@ -84,6 +84,13 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
         .footer(rows::page(
             ui,
             route,
+            Route::Usage,
+            copy::USAGE,
+            &icons::GAUGE,
+        ))
+        .footer(rows::page(
+            ui,
+            route,
             Route::Achievements,
             copy::ACHIEVEMENTS,
             &icons::TROPHY,

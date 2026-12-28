@@ -493,13 +493,22 @@ enum ArchcarCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Continue a chat that a usage limit stopped: after the reset, or now if it has passed.
+    /// Continue a chat whose turn was cut off, or that a usage limit stopped: then after the reset.
     Continue {
         /// The chat's number, as `stops` prints it.
-        thread_id: i64,
+        #[arg(required_unless_present = "interrupted")]
+        thread_id: Option<i64>,
         /// Take it back before it has happened.
         #[arg(long)]
         cancel: bool,
+        /// Every chat whose turn was cut off by a crash or a restart.
+        #[arg(long, conflicts_with_all = ["thread_id", "cancel"])]
+        interrupted: bool,
+    },
+    /// Show whether chats continue by themselves after a usage limit, or turn that on or off.
+    AlwaysContinue {
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
     },
     /// How full a chat's context is, and what the chat has used in all.
     ChatUsage {
@@ -556,6 +565,12 @@ enum ArchcarCommand {
     },
     Interrupt {
         session_id: i64,
+    },
+    /// Stop one background command or sub-agent of a chat. `chat-projection`
+    /// shows the id of each one still running.
+    StopTask {
+        thread_id: i64,
+        task_id: String,
     },
     Resize {
         session_id: i64,
@@ -1256,6 +1271,12 @@ enum ArchcarQueueCommand {
     },
     List {
         thread_id: i64,
+    },
+    /// Replace the text of a queued message; its place in the queue stays.
+    Edit {
+        queue_id: i64,
+        #[arg(required = true)]
+        input: Vec<String>,
     },
     Remove {
         queue_id: i64,
@@ -2122,7 +2143,20 @@ fn run_cli() -> Result<()> {
                             ArchcarResponse::Error { message } => anyhow::bail!(message),
                             ArchcarResponse::QueuedChatInputs { inputs, .. } => {
                                 print!("{}", render_queued_archcar_inputs(&inputs));
+                                if !inputs.is_empty() && chat_waits_for_limit(&client, thread_id) {
+                                    println!("waiting for the usage limit");
+                                }
                             }
+                            response => print_archcar_response(response),
+                        }
+                    }
+                    ArchcarQueueCommand::Edit { queue_id, input } => {
+                        match client.send(ArchcarRequest::SaveQueuedChatInput {
+                            queue_id,
+                            input: input.join(" "),
+                            visible_input: None,
+                        })? {
+                            ArchcarResponse::Error { message } => anyhow::bail!(message),
                             response => print_archcar_response(response),
                         }
                     }
@@ -2239,6 +2273,13 @@ fn run_cli() -> Result<()> {
                     match client
                         .send(ArchcarRequest::SetSessionPermissionMode { session_id, mode })?
                     {
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        response => print_archcar_response(response),
+                    }
+                }
+                ArchcarCommand::StopTask { thread_id, task_id } => {
+                    let request = ArchcarRequest::StopBackgroundTask { thread_id, task_id };
+                    match client.send(request)? {
                         ArchcarResponse::Error { message } => anyhow::bail!(message),
                         response => print_archcar_response(response),
                     }
@@ -2782,7 +2823,17 @@ fn run_cli() -> Result<()> {
                         other => print_archcar_response(other),
                     }
                 }
-                ArchcarCommand::Continue { thread_id, cancel } => {
+                ArchcarCommand::Continue {
+                    thread_id: None, ..
+                } => match client.send(ArchcarRequest::ResumeInterruptedChats)? {
+                    ArchcarResponse::Error { message } => anyhow::bail!(message),
+                    response => print_archcar_response(response),
+                },
+                ArchcarCommand::Continue {
+                    thread_id: Some(thread_id),
+                    cancel,
+                    ..
+                } => {
                     let stops = match client.send(ArchcarRequest::ListChatStops {
                         include_past: false,
                     })? {
@@ -2799,6 +2850,18 @@ fn run_cli() -> Result<()> {
                         stop_id,
                         cancel,
                     })? {
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        response => print_archcar_response(response),
+                    }
+                }
+                ArchcarCommand::AlwaysContinue { state } => {
+                    let request = match state {
+                        Some(state) => ArchcarRequest::SetAlwaysContinue {
+                            enabled: state == "on",
+                        },
+                        None => ArchcarRequest::GetAlwaysContinue,
+                    };
+                    match client.send(request)? {
                         ArchcarResponse::Error { message } => anyhow::bail!(message),
                         response => print_archcar_response(response),
                     }
@@ -4943,6 +5006,19 @@ fn format_chat_projection_item(item: &ArchcarProjectionItem, depth: usize, full:
         line.push(' ');
         line.push_str(title.lines().next().unwrap_or_default());
     }
+    if item.unread {
+        line.push_str(" (not read yet)");
+    }
+    if let Some(code) = item.exit_code.filter(|code| *code != 0) {
+        line.push_str(&format!(" (exit code {code})"));
+    }
+    if let Some(task) = item
+        .background_task
+        .as_ref()
+        .filter(|_| item.status == "running")
+    {
+        line.push_str(&format!(" (background task {})", task.id));
+    }
     // A terminal cannot draw the image, so say it is there and how big it is.
     // The desktop timeline renders the same bytes inline.
     for image in &item.images {
@@ -5127,14 +5203,19 @@ fn usage_summary_text(summary: &archductor_core::usage_summary::UsageSummary) ->
             None if sum.tokens.total() == 0 => "-".to_owned(),
             None => "no price".to_owned(),
         };
+        let count = |tokens: i64, complete| format!("{tokens}{}", if complete { "" } else { "+" });
+        let whole = sum.tokens_complete;
         let cache_write = match sum.tokens.cache_write {
-            Some(written) => written.to_string(),
+            Some(written) => count(written, whole && sum.cache_write_complete),
             None if sum.tokens.total() == 0 => "-".to_owned(),
             None => "not reported".to_owned(),
         };
         format!(
             "{name:<40} {:>14} {:>14} {:>14} {:>12} {cost:>12}\n",
-            sum.tokens.input, sum.tokens.cache_read, cache_write, sum.tokens.output
+            count(sum.tokens.input, whole),
+            count(sum.tokens.cache_read, whole),
+            cache_write,
+            count(sum.tokens.output, whole)
         )
     };
     let mut text = format!(
@@ -5178,6 +5259,19 @@ fn usage_summary_text(summary: &archductor_core::usage_summary::UsageSummary) ->
     if !summary.total.cost_complete {
         text.push_str("A cost with + leaves out tokens without a known price.\n");
     }
+    if !summary.total.tokens_complete {
+        text.push_str(
+            "Tokens with + leave out sub-agents of the first Claude turn after a cut-off one.\n",
+        );
+    }
+    if !summary.total.cache_write_complete {
+        text.push_str("Cache writes with + leave out agents that do not report them.\n");
+    }
+    if let Some(day) = &summary.counted_since {
+        text.push_str(&format!(
+            "Counting began on {day}. A Claude turn that is cut off is not counted.\n"
+        ));
+    }
     if !summary.not_reported.is_empty() {
         text.push_str(&format!(
             "Not reported by: {}\n",
@@ -5198,13 +5292,20 @@ fn chat_usage_text(usage: &archductor_core::chat_usage::ChatUsage) -> String {
         },
         None => MISSING.to_owned(),
     };
+    let at_least = |complete| if complete { "" } else { "at least " };
     let tokens = match &usage.tokens {
         Some(tokens) => format!(
-            "{} input, {} cache read, {}, {} output{}",
+            "{}{} input, {} cache read, {}, {} output{}",
+            at_least(usage.tokens_complete),
             tokens.input,
             tokens.cache_read,
             match tokens.cache_write {
-                Some(written) => format!("{written} cache write"),
+                Some(written) => {
+                    format!(
+                        "{}{written} cache write",
+                        at_least(usage.cache_write_complete)
+                    )
+                }
                 None => format!("cache write {MISSING}"),
             },
             tokens.output,
@@ -6111,6 +6212,14 @@ fn print_archcar_response(response: ArchcarResponse) {
                 eprintln!("error: {error}");
             }
         }
+        ArchcarResponse::AlwaysContinue { enabled } => println!(
+            "{}",
+            if enabled {
+                "on: a chat stopped by a usage limit continues after the reset"
+            } else {
+                "off: a chat stopped by a usage limit asks first"
+            }
+        ),
         ArchcarResponse::ChatStops { stops } => {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -6472,12 +6581,18 @@ fn render_queued_archcar_inputs(inputs: &[QueuedArchcarInput]) -> String {
             .unwrap_or(&input.input)
             .replace('\n', " ");
         output.push_str(&format!(
-            "{} thread={} kind={:?} session_kind={:?} chars={} {}\n",
+            "{} thread={} kind={:?} session_kind={:?} chars={}{} {}\n",
             input.id,
             input.thread_id,
             input.kind,
             input.session_kind,
             input.input.chars().count(),
+            // It and what is behind it wait until the edit ends.
+            if input.editing_until.is_some() {
+                " being-edited"
+            } else {
+                ""
+            },
             preview
         ));
     }
@@ -8633,6 +8748,9 @@ mod tests {
             background_agent: false,
             images: Vec::new(),
             origin: None,
+            unread: false,
+            exit_code: None,
+            background_task: None,
         }
     }
 
@@ -8769,6 +8887,16 @@ mod tests {
              [user_chat] complete text\n\
              [assistant_chat] complete text\n\
              [turn] took 1.5s\n"
+        );
+    }
+
+    #[test]
+    fn chat_projection_says_which_message_the_agent_has_not_read() {
+        let mut item = projection_item("q1", "user_chat", "", "text", None);
+        item.unread = true;
+        assert_eq!(
+            format_chat_projection_item(&item, 0, false),
+            "[user_chat] complete (not read yet) text\n"
         );
     }
 
@@ -9016,11 +9144,45 @@ mod tests {
             command_of(&["archductor", "archcar", "continue", "7", "--cancel"]),
             Command::Archcar {
                 command: ArchcarCommand::Continue {
-                    thread_id: 7,
-                    cancel: true
+                    thread_id: Some(7),
+                    cancel: true,
+                    interrupted: false
                 }
             }
         ));
+        assert!(matches!(
+            command_of(&["archductor", "archcar", "continue", "--interrupted"]),
+            Command::Archcar {
+                command: ArchcarCommand::Continue {
+                    thread_id: None,
+                    interrupted: true,
+                    ..
+                }
+            }
+        ));
+        for unclear in [&["continue"][..], &["continue", "7", "--interrupted"]] {
+            assert!(try_parse([&["archductor", "archcar"][..], unclear].concat()).is_err());
+        }
+    }
+
+    #[test]
+    fn always_continue_shows_or_takes_on_or_off() {
+        for (arguments, expected) in [
+            (vec!["archductor", "archcar", "always-continue"], None),
+            (
+                vec!["archductor", "archcar", "always-continue", "on"],
+                Some("on"),
+            ),
+        ] {
+            let Command::Archcar {
+                command: ArchcarCommand::AlwaysContinue { state },
+            } = command_of(&arguments)
+            else {
+                panic!("{arguments:?} is the always-continue command");
+            };
+            assert_eq!(state.as_deref(), expected);
+        }
+        assert!(try_parse(["archductor", "archcar", "always-continue", "maybe"]).is_err());
     }
 
     #[test]
@@ -9041,6 +9203,8 @@ mod tests {
             tokens: None,
             estimated_cost_micros: None,
             cost_complete: false,
+            tokens_complete: true,
+            cache_write_complete: true,
         };
         assert_eq!(
             chat_usage_text(&usage),
@@ -9072,6 +9236,8 @@ mod tests {
         assert!(
             chat_usage_text(&usage).contains("2 cache read, cache write not reported, 4 output")
         );
+        usage.tokens_complete = false;
+        assert!(chat_usage_text(&usage).contains("tokens   at least 1 input"));
     }
 
     #[test]
@@ -9095,6 +9261,8 @@ mod tests {
             },
             estimated_cost_micros: cost,
             cost_complete: complete,
+            tokens_complete: complete,
+            cache_write_complete: true,
         };
         let row = |name: Option<&str>, sum| UsageRow {
             name: name.map(str::to_owned),
@@ -9107,6 +9275,7 @@ mod tests {
             days: 7,
             by: UsageGroup::Workspace,
             since: "2026-12-21".to_owned(),
+            counted_since: Some("2026-12-23".to_owned()),
             total: sum(30, Some(1_500_000), false),
             rows: vec![
                 row(Some("berlin"), sum(10, Some(1_500_000), true)),
@@ -9132,6 +9301,9 @@ mod tests {
         line("since 2026-12-21");
         line("and 3 more");
         line("A cost with + leaves out");
+        assert!(line("total").contains(" 30+ "));
+        line("Tokens with + leave out");
+        line("Counting began on 2026-12-23.");
         line("Not reported by: devin");
         line("Prices for codex: https://example.com/prices (checked 2026-12-01)");
     }
@@ -10079,6 +10251,27 @@ text = "#f0f0f0"
             panic!("expected archcar queue remove");
         };
         assert_eq!(queue_id, 99);
+
+        let edit = try_parse([
+            "archductor",
+            "archcar",
+            "queue",
+            "edit",
+            "99",
+            "fix",
+            "both",
+        ]);
+        let Command::Archcar {
+            command:
+                ArchcarCommand::Queue {
+                    command: ArchcarQueueCommand::Edit { queue_id, input },
+                },
+        } = edit.unwrap().command
+        else {
+            panic!("expected archcar queue edit");
+        };
+        assert_eq!((queue_id, input.join(" ").as_str()), (99, "fix both"));
+        assert!(try_parse(["archductor", "archcar", "queue", "edit", "99"]).is_err());
     }
 
     #[test]

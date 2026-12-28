@@ -212,6 +212,15 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
 - Agent sessions: chat threads (with first-class `model`), spawn/ensure
   session, prompt queue, immediate delivery, interrupts, provider
   interactions, per-session run history (`list_session_runs`).
+- Commands and background work on a timeline card: `exit_code` is how a command
+  ended, when the agent said. `background_task { id, started_at_ms, session_id }`
+  is on the card of a command or sub-agent Claude left running. It is still
+  going only while the card is `running` and `session_id` is the chat's live
+  session: work ends with its agent, often without a word.
+  `stop_background_task { thread_id, task_id }` stops that one and leaves the
+  turn and the session alone; it refuses work the live agent did not start.
+  CLI: `archductor archcar chat-projection <chat>` shows both,
+  `archductor archcar stop-task <chat> <task>` stops one.
 - Tasks: CRUD with status, human `owner`, `owner_session_id`, linked
   sessions, intended areas, blocked reason, review notes.
 - Summaries: workspace/session/task/review/handoff scopes, drafting.
@@ -243,6 +252,12 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   staged concatenated under headings), whose sections overlapped. `scope`
   defaults to `"all"`, so clients that omit it keep the old default view.
   `get_commit_diff` takes an optional `path` to narrow a commit to one file.
+- Queue edits: `edit_queued_chat_input { queue_id, editing }` keeps a queued
+  message and those behind it from being sent while a person edits it, for half
+  an hour at most; `save_queued_chat_input { queue_id, input, visible_input }`
+  replaces the text and ends that. Both answer `queued_chat_input` and fail once
+  the message was sent, or if a person did not write it. `editing_until` is set
+  on a queued message meanwhile, and it cannot be moved.
 - Stopped chats: `list_chat_stops { include_past }` returns `chat_stops { stops }`,
   one per chat whose provider refused to go on, with `cause` (`usage_limit`,
   `spend_cap`, `sign_in`, `rate_limit`, `unclear`), `window` and `resets_at`.
@@ -255,8 +270,17 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   continuing; `continue_chat { thread_id, stop_id, cancel }` accepts that or
   takes it back, with the `id` of the stop that made the offer, and fails when
   the chat has stopped anew since. `continues_at` says when it would, absent
-  for at once. `continuing` is set in between. CLI:
-  `archductor archcar stops` and `archductor archcar continue`.
+  for at once. `continuing` is set in between. A chat whose turn was cut off
+  because its agent or the daemon ended has the cause `interrupted` and
+  continues at once; `resume_interrupted_chats` does that for all of them,
+  except those with `cut_off_again`: cut off within ten minutes of being
+  resumed. They continue only one at a time, with `continue_chat`. The agents
+  start one per provider every 20 seconds. If one cannot be started,
+  `continuing` ends and the offer is open again.
+  Treat a cause you do not know as `unclear`. `get_always_continue` and
+  `set_always_continue { enabled }` answer `always_continue { enabled }`: whether
+  later limits are accepted without asking. CLI: `archductor archcar stops`,
+  `archductor archcar continue` and `archductor archcar always-continue`.
 - Chat usage: `get_chat_usage { thread_id }` returns `chat_usage { usage }`:
   `context` (`used_tokens`, `window_tokens`, `percent`, `measured_at`), `tokens`
   (`input`, `cache_read`, `cache_write`, `output`, `thinking`),
@@ -273,7 +297,11 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   otherwise the most expensive first, at most 200, with `rows_left_out`.
   `not_reported` names agents that had a chat and report no figures. `prices`
   says where the price list was read (`source`), when (`checked_on`), and for
-  which `agents` it is used.
+  which `agents` it is used. `counted_since` is the day of the oldest record;
+  nothing is known about the time before it. In a sum and in chat usage,
+  `tokens_complete` is false when the first Claude turn after a cut-off one left
+  out its sub-agents, and `cache_write_complete` is false when an agent did not
+  report its cache writes. A Claude turn that is cut off is not recorded at all.
   CLI: `archductor archcar usage-summary --days 30 --by model`.
 - Attention: `list_attention` returns `attention { queue }`, one ranked list of
   what needs a human across every workspace on this daemon (read-only; cost

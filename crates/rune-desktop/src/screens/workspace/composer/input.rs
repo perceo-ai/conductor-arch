@@ -18,7 +18,6 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target, open_menu: Option<&Menu>) 
     let thread_id = target.thread_id;
     let key = model::draft_key(app, thread_id);
     let draft = app.screens.workspace.composer.draft(&key);
-    let active = open_menu.map(|menu| keys::menu_row(thread_id, menu.cursor));
     let field = rune::text_input(&draft.edit, typography::BODY.into())
         .key(keys::input(thread_id))
         .label(copy::INPUT_LABEL)
@@ -56,12 +55,14 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target, open_menu: Option<&Menu>) 
             open_chip(app, thread_id, id)
         });
     // The input keeps focus while the menu is open, so it is the input that
-    // tells assistive technology which row is highlighted.
-    let field = match active {
-        Some(active) => field
-            .expanded(true)
-            .controls(keys::menu(thread_id))
-            .active_descendant(active),
+    // tells assistive technology whose rows they are and which one is
+    // highlighted, if any is.
+    let field = match open_menu {
+        Some(_) => field.role("combobox").expanded(true).controls(keys::menu(thread_id)),
+        None => field,
+    };
+    let field = match open_menu.and_then(|menu| menu.cursor) {
+        Some(row) => field.active_descendant(keys::menu_row(thread_id, row)),
         None => field,
     };
     rune::auto_grow(field, INPUT_ROWS.0, INPUT_ROWS.1)
@@ -78,21 +79,30 @@ pub(super) fn placeholder(app: &AppState, thread_id: i64) -> &'static str {
     }
 }
 
-/// The keys an open mention menu takes before the editor sees them. With
-/// no menu open, or while an input method is composing, it takes none.
+/// The keys an open mention menu takes before the editor sees them. With no
+/// menu open, only Escape, which ends the edit of a queued message. None while
+/// an input method is composing.
 fn menu_key(app: &mut AppState, thread_id: i64, event: &KeyEvent) -> bool {
     let key = model::draft_key(app, thread_id);
     if app.screens.workspace.composer.draft(&key).edit.is_composing() {
         return false;
     }
-    let open = model::target(app, thread_id).is_some_and(|target| model::menu(app, &target).is_some());
-    if !open {
-        return false;
-    }
+    let open = model::target(app, thread_id).and_then(|target| model::menu(app, &target));
     let plain = event.mods == Mods::NONE;
+    let Some(menu) = open else {
+        let leaves = plain
+            && event.key == Key::Escape
+            && app.screens.workspace.composer.editing(thread_id).is_some();
+        if leaves {
+            update(app, Msg::CancelEdit { thread_id });
+        }
+        return leaves;
+    };
     let msg = match event.key {
         Key::Down => Msg::MenuStep { thread_id, step: 1 },
         Key::Up => Msg::MenuStep { thread_id, step: -1 },
+        // With nothing highlighted, Return is for the message.
+        Key::Enter if menu.cursor.is_none() => return false,
         Key::Enter | Key::Tab if plain => Msg::MenuPick { thread_id, row: None },
         Key::Escape => Msg::MenuDismiss { thread_id },
         _ => return false,

@@ -3,6 +3,7 @@ use std::hash::{Hash, Hasher};
 
 use serde_json::Value;
 
+use crate::archcar::protocol::ArchcarBackgroundTask;
 use crate::provider_events::{ProviderEventKind, ProviderEventPhase, ProviderEventRecord};
 use crate::redaction::redact_sensitive_text;
 
@@ -294,6 +295,10 @@ pub struct ProviderProjectionEvent {
     /// tool card that started it. The task and the tool call are one piece of
     /// work, so the card for the task folds into the tool's card.
     pub background_agent_card_for: Option<String>,
+    /// How a command ended, when the provider says.
+    pub exit_code: Option<i32>,
+    /// The background work this card stands for, when it is that.
+    pub background_task: Option<ArchcarBackgroundTask>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -318,6 +323,10 @@ pub struct ProviderProjectionItem {
     pub background_agent: bool,
     /// Who wrote a user message, when it was not the person.
     pub origin: Option<String>,
+    /// How a command ended, when the provider says.
+    pub exit_code: Option<i32>,
+    /// The background work this card stands for, when it is that.
+    pub background_task: Option<ArchcarBackgroundTask>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -464,6 +473,11 @@ pub(crate) fn merge_projection_events(events: Vec<ProviderProjectionEvent>) -> M
                 timeline_seq: items[index].timeline_seq.or(item.timeline_seq),
                 background_agent: items[index].background_agent || item.background_agent,
                 origin: items[index].origin.take().or(item.origin),
+                exit_code: item.exit_code.or(items[index].exit_code),
+                background_task: merge_background_task(
+                    items[index].background_task.take(),
+                    item.background_task,
+                ),
                 ..item
             };
         } else {
@@ -471,7 +485,40 @@ pub(crate) fn merge_projection_events(events: Vec<ProviderProjectionEvent>) -> M
             items.push(item);
         }
     }
+    for item in &mut items {
+        explain_empty_error(item);
+    }
     MergedProjection { items, folds }
+}
+
+/// The first record says when the work started, the newest whose it is.
+fn merge_background_task(
+    first: Option<ArchcarBackgroundTask>,
+    next: Option<ArchcarBackgroundTask>,
+) -> Option<ArchcarBackgroundTask> {
+    match (first, next) {
+        (Some(first), Some(next)) => Some(ArchcarBackgroundTask {
+            session_id: next.session_id.or(first.session_id),
+            ..first
+        }),
+        (first, next) => first.or(next),
+    }
+}
+
+/// What an error card says when the provider sent an error and no reason.
+pub const NO_REASON_BODY: &str = "The agent gave no reason.";
+
+/// Titles that say only that something went wrong.
+const BARE_ERROR_TITLES: [&str; 2] = ["Error", "Provider event"];
+
+/// An error with nothing to read would leave the reader looking for more.
+fn explain_empty_error(item: &mut ProviderProjectionItem) {
+    if item.category == ProviderProjectionCategory::Error
+        && item.body.trim().is_empty()
+        && BARE_ERROR_TITLES.contains(&item.title.as_str())
+    {
+        item.body = NO_REASON_BODY.to_owned();
+    }
 }
 
 /// Apply background folds and put the cards in timeline order.
@@ -592,6 +639,7 @@ pub(crate) fn apply_background_fold(
     .then(|| task.body.trim().to_owned())
     .filter(|report| !report.is_empty());
     agent.background_agent = true;
+    agent.background_task = task.background_task.clone();
     agent.status = status;
     agent.stream_state = stream_state;
     if let Some(report) = report {
@@ -759,7 +807,9 @@ fn provider_projection_event_from_record(
             .unwrap_or_default()
             .to_owned(),
         body,
-        status: provider_projection_status(record.phase),
+        status: command_status(record).unwrap_or_else(|| provider_projection_status(record.phase)),
+        exit_code: provider_projection_exit_code(record),
+        background_task: background_task(record),
         stream_state: provider_projection_stream_state(record.phase),
         parent_id: provider_projection_parent_id(record),
         nested_thread_id: record.parent_provider_thread_id.clone(),
@@ -776,6 +826,67 @@ fn provider_projection_event_from_record(
             .flatten()
             .map(|tool_use_id| provider_projection_item_canonical_id(record, tool_use_id)),
     }
+}
+
+/// How a Codex command ended. Codex reports every command that is over as
+/// `item/completed`, and says on the item whether it worked.
+fn command_status(record: &ProviderEventRecord) -> Option<ProviderProjectionStatus> {
+    if record.kind != ProviderEventKind::CommandProcess {
+        return None;
+    }
+    match record.raw_json.pointer("/params/item/status")?.as_str()? {
+        "failed" => Some(ProviderProjectionStatus::Failed),
+        "declined" => Some(ProviderProjectionStatus::Canceled),
+        _ => None,
+    }
+}
+
+/// The background work a record is about. Only Claude names its own, with a
+/// `task_id` that [`HarnessControl::StopTask`] takes.
+///
+/// [`HarnessControl::StopTask`]: crate::archcar::harness_contract::HarnessControl::StopTask
+fn background_task(record: &ProviderEventRecord) -> Option<ArchcarBackgroundTask> {
+    let subtype = record.provider_subtype.as_deref()?;
+    if record.kind != ProviderEventKind::GoalTask || !subtype.contains("background_task") {
+        return None;
+    }
+    Some(ArchcarBackgroundTask {
+        id: record.raw_json.get("task_id")?.as_str()?.to_owned(),
+        started_at_ms: record.occurred_at_ms,
+        session_id: record.process_id,
+    })
+}
+
+/// The exit code of the command a record is about.
+///
+/// Codex sends it as a number. Claude writes it into the text: a failed
+/// command's result starts with `Exit code 1`, and the notice that a
+/// background command is over ends with `(exit code 0)` or `exit code 1`.
+fn provider_projection_exit_code(record: &ProviderEventRecord) -> Option<i32> {
+    let raw = &record.raw_json;
+    let sent = ["/params/item/exitCode", "/params/exitCode"]
+        .iter()
+        .find_map(|pointer| raw.pointer(pointer)?.as_i64());
+    if let Some(code) = sent {
+        return i32::try_from(code).ok();
+    }
+    let is_background = record
+        .provider_subtype
+        .as_deref()
+        .is_some_and(|subtype| subtype.contains("background_task"));
+    if is_background {
+        let summary = raw.get("summary")?.as_str()?.trim_end();
+        let (_, code) = summary.trim_end_matches(')').rsplit_once("exit code ")?;
+        return code.parse().ok();
+    }
+    if record.kind != ProviderEventKind::CommandProcess
+        || record.phase != ProviderEventPhase::Failed
+    {
+        return None;
+    }
+    let body = record.normalized_payload.get("body")?.as_str()?;
+    let first = body.trim_start().lines().next()?;
+    first.strip_prefix("Exit code ")?.trim_end().parse().ok()
 }
 
 /// The canonical id a record with this provider item id would project to.
@@ -1212,6 +1323,8 @@ fn projection_item_from_event(
         images: event.images,
         background_agent: event.background_agent,
         origin: event.origin,
+        exit_code: event.exit_code,
+        background_task: event.background_task,
     }
 }
 
@@ -1448,6 +1561,127 @@ mod tests {
             projection.items[0].status,
             ProviderProjectionStatus::Complete
         );
+    }
+
+    /// The one card of a record of `kind`.
+    fn card(
+        kind: ProviderEventKind,
+        edit: impl FnOnce(&mut ProviderEventRecord),
+    ) -> ProviderProjectionItem {
+        let mut only = record(kind, ProviderEventPhase::Completed, "command");
+        edit(&mut only);
+        provider_projection_from_records(&[only]).items.remove(0)
+    }
+
+    #[test]
+    fn a_failed_codex_command_reads_as_failed_with_its_exit_code() {
+        let command = |status: &str, code: Value| {
+            let card = card(ProviderEventKind::CommandProcess, |record| {
+                record.raw_json = json!({"method": "item/completed", "params": {"item": {
+                    "type": "commandExecution", "status": status, "exitCode": code,
+                }}});
+            });
+            (card.status, card.exit_code)
+        };
+        use ProviderProjectionStatus::{Canceled, Complete, Failed};
+        assert_eq!(command("failed", json!(101)), (Failed, Some(101)));
+        assert_eq!(command("failed", Value::Null), (Failed, None));
+        assert_eq!(command("completed", json!(0)), (Complete, Some(0)));
+        assert_eq!(command("declined", Value::Null), (Canceled, None));
+    }
+
+    #[test]
+    fn claude_writes_the_exit_code_into_the_text() {
+        let code = |body: &str, phase| {
+            let card = card(ProviderEventKind::CommandProcess, |record| {
+                record.phase = phase;
+                record.normalized_payload = json!({"title": "Bash make", "body": body});
+            });
+            card.exit_code
+        };
+        use ProviderEventPhase::{Completed, Failed};
+        assert_eq!(code("Exit code 2\nmake: no rule", Failed), Some(2));
+        assert_eq!(code("Command timed out", Failed), None);
+        // Printed by a command that worked: not its own exit code.
+        assert_eq!(code("Exit code 2\nis what we expect", Completed), None);
+
+        let notice = |summary: &str| {
+            let card = card(ProviderEventKind::GoalTask, |record| {
+                record.provider_subtype = Some("background_task".to_owned());
+                record.raw_json = json!({"subtype": "task_notification", "summary": summary});
+            });
+            card.exit_code
+        };
+        assert_eq!(
+            notice(r#"Background command "make" completed (exit code 0)"#),
+            Some(0)
+        );
+        assert_eq!(
+            notice(r#"Background command "make" failed with exit code 143"#),
+            Some(143)
+        );
+        assert_eq!(
+            notice(r#"Background command "echo exit code 3" was stopped"#),
+            None
+        );
+    }
+
+    #[test]
+    fn background_work_keeps_its_id_and_the_time_it_started() {
+        let items = chat_items_for_claude_fixture(BACKGROUND_AGENT_AND_COMMAND);
+        let tasks: Vec<_> = items
+            .iter()
+            .filter_map(|item| item.background_task.as_ref())
+            .collect();
+        let ids: Vec<_> = tasks.iter().map(|task| task.id.as_str()).collect();
+        assert_eq!(ids, ["agent_task", "bash_task"]);
+        // Nothing here says which session it was, so none can claim it.
+        assert!(tasks.iter().all(|task| task.session_id.is_none()));
+        // The sub-agent reported progress later; it still started when it did.
+        let started: Vec<_> = tasks.iter().map(|task| task.started_at_ms).collect();
+        assert!(started[0] < started[1], "{started:?}");
+    }
+
+    #[test]
+    fn background_work_belongs_to_the_newest_session_that_reported_it() {
+        let task = |started_at_ms, session_id| {
+            Some(ArchcarBackgroundTask {
+                id: "task".to_owned(),
+                started_at_ms,
+                session_id,
+            })
+        };
+        assert_eq!(
+            merge_background_task(task(10, Some(1)), task(20, Some(2))),
+            task(10, Some(2))
+        );
+        assert_eq!(
+            merge_background_task(task(10, Some(1)), task(20, None)),
+            task(10, Some(1))
+        );
+        assert_eq!(merge_background_task(None, task(20, None)), task(20, None));
+
+        let card = card(ProviderEventKind::GoalTask, |record| {
+            record.provider_subtype = Some("background_task".to_owned());
+            record.process_id = Some(7);
+            record.raw_json = json!({"subtype": "task_started", "task_id": "task"});
+        });
+        assert_eq!(card.background_task.unwrap().session_id, Some(7));
+    }
+
+    #[test]
+    fn an_error_without_a_reason_says_so() {
+        let error = |title: &str, body: &str| {
+            let card = card(ProviderEventKind::LimitFailure, |record| {
+                record.provider_subtype = Some("error".to_owned());
+                record.normalized_payload = json!({"title": title, "body": body});
+            });
+            card.body
+        };
+        assert_eq!(error("Provider event", " "), NO_REASON_BODY);
+        assert_eq!(error("", ""), NO_REASON_BODY);
+        assert_eq!(error("", "overloaded"), "overloaded");
+        assert_eq!(error("The model is overloaded", ""), "");
     }
 
     #[test]

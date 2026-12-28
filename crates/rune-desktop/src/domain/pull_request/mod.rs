@@ -7,6 +7,7 @@
 
 mod cadence;
 mod checks;
+mod links;
 mod outcome;
 mod readiness;
 mod standing;
@@ -15,6 +16,7 @@ pub(crate) mod tests;
 
 pub use cadence::{SUMMARY_BUSY_EVERY, SUMMARY_IDLE_EVERY, SYNC_EVERY, summary_due, worth_syncing};
 pub use checks::ChecksSummary;
+pub use links::PullRequestLinks;
 pub use outcome::{Outcome, SHOWN_RUNS, run_outcome};
 pub use readiness::{Readiness, ReadinessCheck, ReviewDecision};
 pub use standing::{Action, Standing, Strip};

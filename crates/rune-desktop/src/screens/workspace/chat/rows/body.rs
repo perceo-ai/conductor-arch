@@ -1,13 +1,15 @@
 //! What an open card shows under its line.
 
+use archductor_core::provider_projection::BACKGROUND_AGENT_LAUNCH_BODY;
 use rune::{El, ScrollSpec, col, el, icon, row};
 use rune_kit::{AnsiLog, AnsiLogView};
 
 use super::super::keys;
 use super::{Ctx, prose, with_copy};
-use crate::domain::chat::{Row, RowKind};
+use crate::domain::chat::{Row, RowKind, RowStatus};
 use crate::domain::chat::card::todo::{State, Todo};
 use crate::domain::chat::card::{self as facts, Body};
+use crate::domain::chat::timeline::is_running;
 use crate::domain::patch::Patch;
 use crate::strings::{chat_cards as copy, copied};
 use crate::theme::{Theme, radius, size, space, typography};
@@ -15,6 +17,15 @@ use crate::ui::{self, copy_button, icons};
 
 /// The body of `this`, or `None` when it has none.
 pub fn view(ctx: Ctx<'_>, this: &Row) -> Option<El> {
+    // Its agent died with it, so nothing ever marked it as ended or replaced
+    // what it said while it worked.
+    if this.status == RowStatus::Running
+        && this.body == BACKGROUND_AGENT_LAUNCH_BODY
+        && !is_running(this, ctx.chat.session.as_ref())
+    {
+        let ended = copy::SUBAGENT_CUT_OFF;
+        return Some(ui::label(ended, typography::SMALL, ctx.theme.text.label).wrap());
+    }
     match facts::body(this) {
         Body::None => None,
         Body::Output(output) => Some(terminal(ctx, &this.id, &output)),

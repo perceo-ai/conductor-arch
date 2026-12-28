@@ -1,9 +1,13 @@
 //! The composer in the running app, against a fake daemon.
 
+mod cut_off;
 mod desk;
+mod editing;
 mod limit;
 mod parity;
 mod saved;
+mod signed_out;
+mod tasks;
 
 use std::path::Path;
 
@@ -74,7 +78,7 @@ fn sent(harness: &Harness) -> Vec<ArchcarRequest> {
 #[test]
 fn an_empty_composer_names_its_parts() {
     let desk = Desk::default();
-    desk.set_context_used(42);
+    desk.set_context_used(84_000, Some(200_000));
     let mut harness = desk.open();
     assert!(harness.snapshot("composer-empty-dark").exists());
     let tree = harness.dump_tree("composer");
@@ -93,6 +97,87 @@ fn an_empty_composer_names_its_parts() {
 
     let mut light = desk.open_in(Harness::builder().light());
     assert!(light.snapshot("composer-empty-light").exists());
+}
+
+#[test]
+fn the_ring_opens_what_the_chat_has_used() {
+    let desk = Desk::default();
+    desk.set_context_used(84_000, Some(200_000));
+    let mut harness = desk.open();
+    let ring = control(keys::CONTEXT);
+    let spoken = |harness: &Harness| {
+        let tree = harness.dump_tree("composer-context");
+        tree.find(&ring).and_then(|node| node.name.clone()).unwrap_or_default()
+    };
+    assert_eq!(spoken(&harness), copy::context_used_label(42));
+    harness.hover(&ring);
+    harness.advance(1.0);
+    for text in [
+        "84,000 of 200,000 tokens used",
+        "Estimated cost: $1.84",
+        "1,200 input, 640,000 cache read, cache write not reported, 9,300 output",
+    ] {
+        assert!(harness.has_text(text), "{text}: {:?}", harness.texts());
+    }
+    harness.snapshot("composer-context-dark");
+    harness.assert_accessible();
+
+    // The agent moved to a model whose window it has not stated.
+    desk.set_context_used(260_000, None);
+    harness.emit(ArchcarEvent::ChatUsageChanged { thread_id: THREAD });
+    assert!(harness.has_text("260K"), "{:?}", harness.texts());
+    assert!(spoken(&harness).contains("has not said yet"));
+
+    let light = Harness::builder().light();
+    desk.set_context_used(182_000, Some(200_000));
+    let mut light = desk.open_in(light);
+    light.hover(&ring);
+    light.advance(1.0);
+    light.snapshot("composer-context-light");
+}
+
+#[test]
+fn pressing_the_ring_opens_its_card_at_once() {
+    let desk = Desk::default();
+    desk.set_context_used(84_000, Some(200_000));
+    let mut harness = desk.open();
+    let full = "84,000 of 200,000 tokens used";
+    assert!(!harness.has_text(full));
+    harness.click(&control(keys::CONTEXT));
+    assert!(harness.has_text(full), "{:?}", harness.texts());
+}
+
+#[test]
+fn opening_the_card_reads_the_plan_limits_again_when_they_are_old() {
+    let desk = Desk::default();
+    desk.set_context_used(84_000, Some(200_000));
+    desk.set_plan_used(20);
+    let mut harness = desk.open();
+    let ring = control(keys::CONTEXT);
+    let reads = |harness: &Harness| {
+        let requests = harness.daemon.requests();
+        requests.iter().filter(|request| matches!(request, ArchcarRequest::GetProviderUsage { .. })).count()
+    };
+    let before = reads(&harness);
+    desk.set_plan_used(65);
+    harness.click(&ring);
+    assert!(harness.has_text("Session: 20% used"), "{:?}", harness.texts());
+    assert_eq!(reads(&harness), before, "they were just read");
+
+    harness.press(Key::Escape, Mods::NONE);
+    harness.change(|app| app.screens.host_setup.usage.now -= 10 * 60);
+    harness.advance(1.0);
+    assert_eq!(reads(&harness), before, "nothing shows them");
+    harness.click(&ring);
+    harness.advance(1.0);
+    assert!(harness.has_text("Session: 65% used"), "{:?}", harness.texts());
+    assert_eq!(reads(&harness), before + 1, "once, not on every frame");
+}
+
+#[test]
+fn a_chat_whose_agent_has_said_nothing_shows_no_ring() {
+    let harness = Desk::default().open();
+    assert!(!harness.has(&control(keys::CONTEXT)));
 }
 
 #[test]
@@ -398,7 +483,7 @@ fn a_draft_stays_with_its_chat_and_its_machine() {
     harness.daemon.set_identity(DaemonId::Local);
     harness.dispatch(ShellMsg::SwitchMachine(DaemonId::Local));
     assert_eq!(composer(&harness), "Half a thought");
-    let other = (DaemonId::Local, OTHER_THREAD);
+    let other = (DaemonId::Local, OTHER_THREAD, None);
     assert!(harness.state().screens.workspace.composer.draft(&other).is_blank());
 }
 

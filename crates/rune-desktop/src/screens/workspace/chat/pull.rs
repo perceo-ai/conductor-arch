@@ -47,6 +47,8 @@ pub struct Pulled {
     /// The usage limit that stops the chat. `None` too when the daemon
     /// cannot say, so that a failure is never hidden behind a guess.
     pub limit: Option<Limit>,
+    /// The turn that was cut off, when nobody has resumed it.
+    pub cut_off: Option<CutOff>,
 }
 
 /// The messages that wait in a chat's queue. An accepted offer to continue
@@ -74,6 +76,31 @@ impl Limit {
         })?;
         let utc_offset = stop.resets_at.and_then(local_utc_offset);
         Some(Self { stop, utc_offset })
+    }
+}
+
+/// A chat whose turn was cut off because its agent or the service ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CutOff {
+    pub stop: ChatStop,
+    /// How many other chats are resumed when all are.
+    pub others: usize,
+}
+
+impl CutOff {
+    /// That of chat `thread_id`, among `stops`.
+    #[must_use]
+    pub fn among(stops: &[ChatStop], thread_id: i64) -> Option<Self> {
+        let cut_off = |stop: &&ChatStop| {
+            stop.cause == TurnStopCause::Interrupted && stop.cleared_at.is_none()
+        };
+        let own = |stop: &&ChatStop| stop.thread_id == thread_id;
+        let stop = stops.iter().filter(cut_off).find(own)?.clone();
+        let others = stops.iter().filter(cut_off);
+        let others = others
+            .filter(|stop| !own(stop) && stop.can_continue && !stop.cut_off_again)
+            .count();
+        Some(Self { stop, others })
     }
 }
 
@@ -176,13 +203,14 @@ pub fn read(transport: &dyn Transport, thread_id: i64, limit: usize) -> Result<P
             )
         })
         .ok();
-    let limit = transport
+    let stops = transport
         .send(ArchcarRequest::ListChatStops { include_past: false })
         .and_then(|response| {
             expect_response!(response, ArchcarResponse::ChatStops { stops } => stops)
         })
-        .ok()
-        .and_then(|stops| Limit::among(stops, thread_id));
+        .unwrap_or_default();
+    let cut_off = CutOff::among(&stops, thread_id);
+    let limit = Limit::among(stops, thread_id);
 
     let pending_plan = interactions
         .iter()
@@ -220,6 +248,7 @@ pub fn read(transport: &dyn Transport, thread_id: i64, limit: usize) -> Result<P
         interactions,
         plan,
         limit,
+        cut_off,
     })
 }
 

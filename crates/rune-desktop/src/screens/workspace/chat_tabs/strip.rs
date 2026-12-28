@@ -6,8 +6,9 @@
 //! they are heard as well as seen.
 //!
 //! A tab is marked as the Electron app marks it: a dot when its agent
-//! waits on an answer, a quieter one when a turn ended unseen, and nothing
-//! while the agent works.
+//! waits on an answer, a red one when it stopped and will not go on by
+//! itself, a quieter one when a turn ended unseen, and nothing while the
+//! agent works.
 //!
 //! A tab is one compact shell, as in the Electron app: its title, cut short
 //! when it is long, and its close button inside it at the end. The button
@@ -30,10 +31,11 @@ use crate::theme::{Motion, Rgba, Theme, radius, size, space, typography};
 use crate::ui::{self, Ui, icons, label};
 
 /// What a tab in the strip shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
     File,
     Chat(ChatId),
+    Subagent(ChatId, String),
 }
 
 fn send(msg: Msg) -> impl Fn(&mut AppState) + 'static {
@@ -64,11 +66,22 @@ pub fn view(app: &AppState, ui: &mut Ui, pane: &Pane<'_>) -> El {
         }
     }
     for chat in model::open_chats(app, workspace) {
-        let showing = shown == Some(chat.id);
+        let subagents = app.screens.workspace.chat_tabs.subagents.get(&chat.id);
+        let in_front = subagents.and_then(|subagents| subagents.showing.as_deref());
+        let on_chat = shown == Some(chat.id);
+        let showing = on_chat && in_front.is_none();
         order.push(Target::Chat(chat.id));
         slots.push(chat_tab(app, ui, workspace, chat, showing));
         if showing {
             active = model::tab_key(chat.id);
+        }
+        for (row, task) in subagents.iter().flat_map(|subagents| &subagents.open) {
+            let showing = on_chat && in_front == Some(row.as_str());
+            order.push(Target::Subagent(chat.id, row.clone()));
+            slots.push(subagent_tab(ui, chat.id, row, task, showing));
+            if showing {
+                active = model::subagent_key(row);
+            }
         }
     }
     let list = row()
@@ -89,6 +102,13 @@ pub fn view(app: &AppState, ui: &mut Ui, pane: &Pane<'_>) -> El {
                     Msg::Select {
                         workspace,
                         chat: *chat,
+                    },
+                ),
+                Some(Target::Subagent(chat, row)) => update(
+                    app,
+                    Msg::ShowSubagent {
+                        chat: *chat,
+                        row: row.clone(),
                     },
                 ),
                 None => {}
@@ -206,12 +226,37 @@ fn chat_tab(
     shell.build(ui, (dot, ends), select, close)
 }
 
+/// A subagent's tab, after the tab of the chat it works for.
+fn subagent_tab(ui: &Ui, chat: ChatId, row: &str, task: &str, showing: bool) -> El {
+    let shell = Shell {
+        key: format!("chat-tab-subagent-slot-{row}"),
+        tab: model::subagent_key(row),
+        name: copy::subagent_tab_label(task),
+        help: copy::subagent_tab_label(task),
+        text: task,
+        selected: showing,
+        close: Close {
+            key: format!("chat-tab-subagent-close-{row}"),
+            label: copy::close_label(task),
+        },
+    };
+    let glyph = icon(&icons::USERS, size::ICON_SM);
+    let row = row.to_owned();
+    shell.build(
+        ui,
+        (Some(glyph), Vec::new()),
+        send(Msg::ShowSubagent { chat, row: row.clone() }),
+        send(Msg::CloseSubagent { chat, row }),
+    )
+}
+
 /// A mark is a colour and, in the tab's name, a word. Work under way has
 /// no dot, as in the Electron app; the tab's name still says it.
 fn mark_color(theme: &Theme, mark: TabMark) -> Option<Rgba> {
     match mark {
         TabMark::None | TabMark::Working => None,
         TabMark::NeedsInput => Some(theme.status.warning),
+        TabMark::Stopped(_) => Some(theme.status.error),
         TabMark::Finished => Some(theme.text.faint),
     }
 }

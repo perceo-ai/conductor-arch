@@ -308,6 +308,14 @@ impl Dock {
     }
 }
 
+/// A terminal with something on its screen, for what offers its output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Output<'a> {
+    pub id: TerminalId,
+    pub number: usize,
+    pub last_line: &'a str,
+}
+
 /// Every dock, by workspace name.
 #[derive(Default)]
 pub struct State {
@@ -343,6 +351,30 @@ impl State {
                 .find(|terminal| terminal.session == Some(session))
                 .map(|terminal| (workspace.clone(), terminal.id))
         })
+    }
+
+    /// The terminals of `workspace` that show something, in tab order.
+    #[must_use]
+    pub fn outputs(&self, workspace: &str) -> Vec<Output<'_>> {
+        let terminals = self.dock(workspace).map(|dock| &dock.terminals);
+        let shown = terminals.into_iter().flatten().filter_map(|terminal| {
+            let written = terminal.screen.rows().filter(|line| !line.trim().is_empty());
+            Some(Output {
+                id: terminal.id,
+                number: terminal.number,
+                last_line: written.last()?,
+            })
+        });
+        shown.collect()
+    }
+
+    /// The last `lines` lines of a terminal, history included.
+    #[must_use]
+    pub fn shown(&self, workspace: &str, id: TerminalId, lines: usize) -> Option<String> {
+        let screen = &self.dock(workspace)?.terminal(id)?.screen;
+        let skipped = screen.len().saturating_sub(lines);
+        let rows: Vec<&str> = screen.rows().skip(skipped).map(str::trim_end).collect();
+        Some(rows.join("\n"))
     }
 
     /// Follow a workspace the daemon renamed.

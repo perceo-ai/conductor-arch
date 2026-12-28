@@ -177,6 +177,9 @@ pub mod size {
     pub const DIALOG: f32 = 420.0;
     /// A dialog holding a list or two columns.
     pub const DIALOG_WIDE: f32 = 640.0;
+    /// A dialog holding one picture: as big as a large window has room for,
+    /// and never bigger than the window.
+    pub const DIALOG_PICTURE: (f32, f32) = (1040.0, 760.0);
     /// The gap between a peek card and what it describes.
     pub const PEEK_GAP: f32 = 10.0;
     pub const PEEK_WIDTH: f32 = 300.0;
@@ -201,6 +204,12 @@ pub mod size {
     pub const PROSE_MAX: f32 = 760.0;
     /// The widest a column of cards or prose grows before it stops.
     pub const READABLE: f32 = 760.0;
+    /// A column of token counts, and the cost column, in the usage tables.
+    pub const USAGE_COUNT: f32 = 76.0;
+    pub const USAGE_COST: f32 = 84.0;
+    /// The chart of cost by day, and its widest bar.
+    pub const USAGE_CHART: f32 = 120.0;
+    pub const USAGE_BAR: f32 = 24.0;
     /// The name column of a name-and-value fact row.
     pub const FACT_NAME: f32 = 132.0;
     /// A usage meter's bar.

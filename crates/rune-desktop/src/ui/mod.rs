@@ -48,7 +48,7 @@ pub use copied::{Copied, copy_button};
 pub use diff_stat::diff_stat;
 pub use empty_state::{EmptyState, empty_state};
 pub use file_icons::{file_icon, folder_icon};
-pub use git_glyph::git_glyph;
+pub use git_glyph::{git_glyph, git_paint};
 pub use page_header::PageHeader;
 pub use peek::{Peek, PeekCard};
 pub use resize::Split;

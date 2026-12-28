@@ -74,8 +74,11 @@ fn change_line(theme: &Theme, change: &Change) -> El {
         .child(label(&change.workspace, typography::SMALL_STRONG, theme.text.heading))
         .child(ui::line(&chat, typography::SMALL, theme.text.label).shrink())
         .child(
-            ui::line(&change.what, typography::SMALL, theme.text.body)
+            // Why a worker failed may take more than a line.
+            label(&change.what, typography::SMALL, theme.text.body)
+                .wrap()
                 .shrink()
+                .min_w(0.0)
                 .grow(1.0),
         )
 }

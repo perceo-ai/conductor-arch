@@ -692,7 +692,8 @@ impl ManagedHarnessAdapter for AcpAdapter {
             }
             // Declared unsupported in the descriptor; refusing here keeps the
             // two statements consistent instead of silently doing nothing.
-            HarnessControl::SetModel(_)
+            HarnessControl::StopTask(_)
+            | HarnessControl::SetModel(_)
             | HarnessControl::SetEffort(_)
             | HarnessControl::SetFastMode(_)
             | HarnessControl::SetPermissionMode(_) => HarnessControlPlan::Unsupported {

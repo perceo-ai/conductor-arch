@@ -29,9 +29,26 @@ pub fn relative(value: &str, now: i64) -> String {
     parse_timestamp(value).map_or_else(|| value.to_owned(), |then| age(Age::between(then, now)))
 }
 
+/// How long something has been going: `8s`, `4m 05s`, `2h 10m`.
+#[must_use]
+pub fn elapsed(seconds: u64) -> String {
+    let (hours, minutes) = (seconds / 3_600, seconds / 60 % 60);
+    match (hours, minutes) {
+        (0, 0) => format!("{seconds}s"),
+        (0, _) => format!("{minutes}m {:02}s", seconds % 60),
+        _ => format!("{hours}h {minutes:02}m"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::relative;
+    use super::{elapsed, relative};
+
+    #[test]
+    fn elapsed_time_drops_what_no_longer_matters() {
+        let shown = [0, 59, 60, 245, 3_600, 7_859].map(elapsed);
+        assert_eq!(shown, ["0s", "59s", "1m 00s", "4m 05s", "1h 00m", "2h 10m"]);
+    }
 
     const NOW: i64 = 1_766_400_000;
 

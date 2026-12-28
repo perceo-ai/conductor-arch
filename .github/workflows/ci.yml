@@ -46,6 +46,7 @@ jobs:
       docs_changed: ${{ steps.scope.outputs.docs_changed }}
       run_rust: ${{ steps.scope.outputs.run_rust }}
       run_rune: ${{ steps.scope.outputs.run_rune }}
+      run_ios: ${{ steps.scope.outputs.run_ios }}
     steps:
       - name: Resolve checkout ref
         id: checkout-ref
@@ -75,6 +76,9 @@ jobs:
           docs_only=false
           docs_changed=true
           rune_only=false
+          # Mac machines are scarce at GitHub. A pull request needs one only when
+          # it can affect the iOS app; every other run always tests it.
+          run_ios=true
 
           if [ "$EVENT_NAME" != "workflow_dispatch" ]; then
             base="$PR_BASE"
@@ -86,13 +90,16 @@ jobs:
               if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
                 git fetch --no-tags --depth=1 origin "$base"
               fi
-              mapfile -t changed < <(git diff --name-only "$base" HEAD)
+              mapfile -t changed < <(git diff --no-renames --name-only "$base" HEAD)
               docs_changed=false
               docs_only=true
               rune_only=true
               if [ "${#changed[@]}" -eq 0 ]; then
                 docs_only=false
                 rune_only=false
+              fi
+              if [ "$EVENT_NAME" = "pull_request" ] && [ "${#changed[@]}" -gt 0 ]; then
+                run_ios="$(printf '%s\n' "${changed[@]}" | scripts/ci-ios-scope.sh)"
               fi
               for path in "${changed[@]}"; do
                 case "$path" in
@@ -122,7 +129,7 @@ jobs:
           fi
 
           # A change only to the Rune desktop crate (plus docs) runs the Rune lane alone: the
-          # crate is its own Cargo workspace, so the core, CLI, GTK, iOS and release jobs
+          # crate is its own Cargo workspace, so the core, CLI, GTK and release jobs
           # cannot be affected by it.
           run_rune=true
           run_rust=true
@@ -138,6 +145,7 @@ jobs:
             echo "run_rune=$run_rune"
             echo "docs_changed=$docs_changed"
             echo "run_rust=$run_rust"
+            echo "run_ios=$run_ios"
           } >> "$GITHUB_OUTPUT"
 
   pr-description:
@@ -228,6 +236,11 @@ jobs:
       # that rots silently; these pin it without touching the network.
       - name: Refresh parser tests
         run: node --test tests/refresh-model-corpus.test.mjs
+
+      - name: CI script tests
+        run: |
+          bash tests/ci-ios-scope-test.sh
+          bash tests/mac-package-test.sh
 
       # Only on the weekly run: neither provider CLI can enumerate its models,
       # so the one freshness signal available is how long ago a human last read
@@ -1014,7 +1027,7 @@ jobs:
   ios-tests:
     name: "iOS: build ArchcarKit and run Swift tests"
     needs: [preflight]
-    if: needs.preflight.outputs.run_rust == 'true'
+    if: needs.preflight.outputs.run_ios == 'true'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -1109,6 +1122,8 @@ jobs:
             preflight=${{ needs.preflight.result }}
             workflow-audit=${{ needs.workflow-audit.result }}
             model-corpus=${{ needs.model-corpus.result }}
+          RUN_IOS: ${{ needs.preflight.outputs.run_ios }}
+          IOS_RESULT: ${{ needs.ios-tests.result }}
           SELECTED_RESULTS: |
             dependency-scan=${{ needs.dependency-scan.result }}
             codeql=${{ needs.codeql.result }}
@@ -1151,5 +1166,11 @@ jobs:
                 ;;
             esac
           done <<< "$SELECTED_RESULTS"
+
+          # The iOS job may only be missing when preflight decided so.
+          if [ "$RUN_IOS" != "false" ] && [ "$IOS_RESULT" = "skipped" ]; then
+            echo "::error title=iOS tests did not run::they were skipped, but preflight asked for them"
+            failures=1
+          fi
 
           exit "$failures"

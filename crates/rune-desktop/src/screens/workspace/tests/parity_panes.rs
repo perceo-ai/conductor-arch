@@ -20,11 +20,12 @@ use crate::testing::{Harness, fixtures};
 use crate::update::Msg as ShellMsg;
 
 /// The key of each page's screen, to tell which one is drawn.
-const SCREENS: [&str; 7] = [
+const SCREENS: [&str; 8] = [
     "dashboard",
     "attention",
     "history",
     "achievements",
+    "usage",
     "settings",
     "archductor",
     "workspace-panes",
@@ -97,6 +98,7 @@ fn each_page_opens_its_own_screen_and_only_that_one() {
         ("page-attention", Route::Attention, "attention"),
         ("page-history", Route::History, "history"),
         ("page-achievements", Route::Achievements, "achievements"),
+        ("page-usage", Route::Usage, "usage"),
         ("page-settings", Route::Settings, "settings"),
         ("archductor-1", archductor, "archductor"),
         (

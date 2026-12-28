@@ -1,8 +1,10 @@
 //! Chat rows and cards: what each row says about itself.
 
+use crate::domain::GitStateKind;
 use crate::domain::chat::card::Verb;
 use crate::domain::chat::card::todo::State as TodoState;
 use crate::domain::chat::card::watch::Tone;
+use crate::strings::chat::FAILED;
 
 pub const SHOW_DETAILS: &str = "Show details";
 pub const HIDE_DETAILS: &str = "Hide details";
@@ -11,11 +13,50 @@ pub const OUTPUT_LABEL: &str = "Command output";
 pub const RESULT_LABEL: &str = "Result";
 pub const TODO_LIST_LABEL: &str = "To-do list";
 pub const NESTED_LABEL: &str = "Subagent activity";
+pub const OPEN_IN_TAB: &str = "Open in a tab";
+pub const SUBAGENT_GONE: &str = "This subagent's work is not loaded";
+pub const SUBAGENT_GONE_DETAIL: &str = "Show earlier messages in the chat to bring it back.";
+/// A subagent whose agent ended before it could report.
+pub const SUBAGENT_CUT_OFF: &str = "Ended with the chat's agent, before it reported back.";
 pub const NO_CHANGES: &str = "No changes.";
 pub const IMAGE_LOADING: &str = "Loading image…";
-pub const IMAGE_ENLARGE: &str = "Show at full size";
-pub const IMAGE_SHRINK: &str = "Show smaller";
+pub const IMAGE_ENLARGE: &str = "Show larger";
+pub const IMAGE_PREVIOUS: &str = "Previous image";
+pub const IMAGE_NEXT: &str = "Next image";
+pub const IMAGE_COPY: &str = "Copy image";
+pub const IMAGE_SAVE: &str = "Save as…";
+pub const IMAGE_COPIED: &str = "Image copied";
+pub const IMAGE_SAVED: &str = "Image saved";
+pub const IMAGE_NOT_COPIED: &str = "The image could not be copied";
+pub const IMAGE_NOT_SAVED: &str = "The image could not be saved";
+
+/// Where the picture on show is among all of the chat's.
+#[must_use]
+pub fn image_place(index: usize, total: usize) -> String {
+    format!("{} of {total} in this chat", index + 1)
+}
+
+/// The name offered for a saved picture.
+#[must_use]
+pub fn image_file(extension: &str) -> String {
+    format!("image.{extension}")
+}
 pub const OPEN_FILE: &str = "Open this file";
+
+/// `#311 · checks failed`: what a link to a pull request says of it.
+#[must_use]
+pub fn pull_request(number: i64, standing: GitStateKind) -> String {
+    let standing = match standing {
+        GitStateKind::Merged => "merged",
+        GitStateKind::Closed => "closed",
+        GitStateKind::ChecksFailed => "checks failed",
+        GitStateKind::ChecksRunning => "checks running",
+        GitStateKind::Ready => "checks passed",
+        _ => "open",
+    };
+    format!("#{number} \u{b7} {standing}")
+}
+
 pub const WATCH_TITLE: &str = "Watch update";
 pub const WATCH_TARGETS: &str = "Targets changed";
 pub const WATCH_STOPPED: &str = "No longer monitoring anything.";
@@ -74,6 +115,25 @@ pub const fn todo_state(state: TodoState) -> &'static str {
 #[must_use]
 pub fn todo_item(state: TodoState, text: &str) -> String {
     format!("{}: {text}", todo_state(state))
+}
+
+/// What a failed card says beside its title. A command that says it failed
+/// and ended with 0 was stopped by something other than itself.
+#[must_use]
+pub fn failed(exit_code: Option<i32>) -> String {
+    match exit_code {
+        Some(code) if code != 0 => format!("Exit code {code}"),
+        _ => FAILED.to_owned(),
+    }
+}
+
+/// The same for a screen reader, which has no colour to go by.
+#[must_use]
+pub fn failed_aloud(exit_code: Option<i32>) -> String {
+    match exit_code {
+        Some(code) if code != 0 => format!("{FAILED}, exit code {code}"),
+        _ => FAILED.to_owned(),
+    }
 }
 
 /// How many things a subagent did.

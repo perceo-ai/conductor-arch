@@ -139,7 +139,7 @@ fn days_begin_at_local_midnight_and_none_is_left_out() {
 
     let week = store.usage_summary(7, UsageGroup::Day).unwrap();
     assert_eq!(week.rows.len(), 7);
-    assert_eq!(week.rows[0].sum, UsageSum::nothing());
+    assert_eq!(week.rows[0].sum, UsageSum::default());
     assert_eq!(week.total.tokens.input, 1_111);
 }
 
@@ -207,6 +207,13 @@ fn every_grouping_adds_up_to_the_same_total() {
         .map(|row| row.sum.tokens.cache_write)
         .collect();
     assert_eq!(written, [None, Some(6)]);
+    let whole = |by| {
+        let sums = summary(by).rows.into_iter().map(|row| row.sum);
+        sums.map(|sum| sum.cache_write_complete).collect::<Vec<_>>()
+    };
+    assert_eq!(whole(UsageGroup::Agent), [false, true]);
+    assert!(!summary(UsageGroup::Agent).total.cache_write_complete);
+    assert!(summary(UsageGroup::Agent).total.tokens_complete);
     // One chat's own figures come from the same sums and the same prices.
     let chat = store.chat_usage(2).unwrap();
     assert_eq!(chat.estimated_cost_micros, Some(2_000_000));
@@ -238,6 +245,27 @@ fn a_renamed_workspace_is_one_row_and_a_deleted_one_keeps_its_name() {
 }
 
 #[test]
+fn it_says_since_when_it_counts_and_which_totals_miss_something() {
+    let temp = tempfile::tempdir().unwrap();
+    let killed = Used {
+        cost: None,
+        ..claude("+1 hour", 5, 0.0)
+    };
+    let store = store(&temp, &[claude("-3 days", 5, 0.5), killed]);
+    let today = store.usage_summary(1, UsageGroup::Agent).unwrap();
+    let days = store.usage_summary(4, UsageGroup::Day).unwrap();
+    assert_eq!(today.counted_since.as_deref(), Some(days.since.as_str()));
+    let whole: Vec<_> = days
+        .rows
+        .iter()
+        .map(|day| day.sum.tokens_complete)
+        .collect();
+    assert_eq!(whole, [true, true, true, false]);
+    assert!(!today.total.tokens_complete && !days.total.tokens_complete);
+    assert!(!store.chat_usage(1).unwrap().tokens_complete);
+}
+
+#[test]
 fn agents_that_state_nothing_are_named() {
     let temp = tempfile::tempdir().unwrap();
     let store = store(&temp, &[]);
@@ -254,8 +282,9 @@ fn agents_that_state_nothing_are_named() {
         .unwrap();
     let summary = store.usage_summary(30, UsageGroup::Agent).unwrap();
     assert_eq!(summary.not_reported, ["devin"]);
+    assert_eq!(summary.counted_since, None);
     assert_eq!(summary.rows, []);
-    assert_eq!(summary.total, UsageSum::nothing());
+    assert_eq!(summary.total, UsageSum::default());
 }
 
 #[test]
@@ -266,4 +295,64 @@ fn a_period_that_makes_no_sense_is_refused() {
     assert!(store.usage_summary(MAX_DAYS + 1, UsageGroup::Day).is_err());
     let longest = store.usage_summary(MAX_DAYS, UsageGroup::Day).unwrap();
     assert_eq!(longest.rows.len(), MAX_DAYS as usize);
+}
+
+/// Where the clocks go forward at midnight, that day begins at 01:00, and
+/// the hour before it still belongs to the day before.
+#[cfg(unix)]
+#[test]
+fn a_day_without_a_midnight_leaves_out_the_hour_before_it() {
+    // Such a zone every year on day 115, spelled out so that no change of a
+    // country's rules can break this. It holds for a whole process, so this
+    // test runs itself again in one of its own.
+    const ZONE: &str = "AAA-2BBB,J115/0,J300/24";
+    if std::env::var("TZ").as_deref() != Ok(ZONE) {
+        let name = "usage_summary::tests::a_day_without_a_midnight_leaves_out_the_hour_before_it";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env("TZ", ZONE)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && said.contains("1 passed"),
+            "{said}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let store = store(&temp, &[]);
+    let (back, day, from): (u32, String, i64) = store
+        .conn
+        .query_row(
+            "WITH RECURSIVE days(back, day) AS (
+               SELECT 0, date('now', 'localtime') UNION ALL
+               SELECT back + 1, date(day, '-1 day') FROM days WHERE back < 365)
+             SELECT back, day, CAST(strftime('%s', day, 'utc') AS INTEGER) FROM days
+              WHERE datetime(day, 'utc', 'localtime') != datetime(day)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    for (after, input) in [(30 * 60, 7), (61 * 60, 5)] {
+        store
+            .conn
+            .execute(
+                "INSERT INTO usage_records
+                   (recorded_at, thread_id, workspace_id, workspace, repository, agent, model,
+                    input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, cost_usd)
+                 VALUES (?1, 1, 1, 'berlin', 'demo', 'claude', 'claude-fixture', ?2, 0, 0, 0, 1)",
+                params![from + after, input],
+            )
+            .unwrap();
+    }
+    let summary = store.usage_summary(back + 1, UsageGroup::Day).unwrap();
+    assert_eq!(summary.total.tokens.input, 5);
+    let on_the_day = summary
+        .rows
+        .iter()
+        .find(|row| row.name.as_deref() == Some(day.as_str()))
+        .unwrap();
+    assert_eq!(on_the_day.sum.tokens.input, 5);
 }

@@ -6,20 +6,26 @@ use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
 use archductor_core::session_kind::SessionKind;
 use rune::Tx;
 
-use super::controls;
-use super::mention::{self, Kind};
+use super::limits::TERMINAL_LINES;
+use super::mention::{self, Kind, Pick};
+use super::{context, controls};
 use super::model;
+use super::paste;
+use super::quote;
 use super::saved;
 use super::send::{self, Delivery};
 use super::sources;
 use super::state::Problem;
-use super::usage_limit;
+use super::tasks;
+use super::{cut_off, edit, usage_limit};
 use crate::commands::CommandId;
 use crate::daemon::DaemonError;
 use crate::domain::chat::Effort;
+use crate::screens::host_setup::{self, usage as limits};
 use crate::screens::workspace::chat::{self, Phase};
 use super::keys;
 use crate::screens::workspace::chats;
+use crate::screens::workspace::terminal::{self, TerminalId};
 use crate::state::AppState;
 use crate::strings::composer as copy;
 use crate::ui::overlay;
@@ -33,6 +39,8 @@ pub enum QueueAction {
     MoveDown,
     /// Send it into the running turn instead of waiting.
     SendNow,
+    /// Put it in the input to change it. It is not sent meanwhile.
+    Edit,
     Remove,
 }
 
@@ -63,10 +71,20 @@ pub enum Msg {
         queue_id: i64,
         action: QueueAction,
     },
+    /// Leave the queued message being edited as it was.
+    CancelEdit { thread_id: i64 },
     /// Continue after the usage limit that stopped the chat, or take that
     /// back.
     Continue { thread_id: i64, stop_id: i64, cancel: bool },
+    /// Stop one thing the agent left running in the background.
+    StopTask { thread_id: i64, task_id: String },
+    /// Show one of them, by the id of its row.
+    ShowTask { thread_id: i64, row: String },
+    /// Go on with the turn that was cut off, or with `all` of them.
+    Resume { thread_id: i64, stop_id: i64, all: bool },
     RestartAgent { thread_id: i64 },
+    /// Run the agent's own sign-in in a terminal of the workspace.
+    SignIn { thread_id: i64 },
     DismissProblem { thread_id: i64 },
 }
 
@@ -76,27 +94,33 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::Edited { thread_id } => edited(app, thread_id),
         Msg::Send { thread_id, delivery } => send::send(app, thread_id, delivery),
         Msg::Stop { thread_id } => stop(app, thread_id),
+        Msg::CancelEdit { thread_id } => edit::cancel(app, thread_id),
         Msg::MenuStep { thread_id, step } => {
             let Some(menu) = menu(app, thread_id) else {
                 return;
             };
             let cursor = mention::step(menu.cursor, step, menu.choices.len());
-            app.screens.workspace.composer.chat_mut(thread_id).menu_cursor = cursor;
+            app.screens.workspace.composer.chat_mut(thread_id).menu_cursor = Some(cursor);
         }
         Msg::MenuPick { thread_id, row } => {
             let Some(menu) = menu(app, thread_id) else {
                 return;
             };
-            let Some(choice) = menu.choices.get(row.unwrap_or(menu.cursor)) else {
+            let Some(choice) = menu.choices.get(row.or(menu.cursor).unwrap_or_default()) else {
                 return;
             };
             let key = model::draft_key(app, thread_id);
             let composer = &mut app.screens.workspace.composer;
-            composer
-                .draft_mut(key)
-                .insert_chip(Some(menu.range), choice.chip.clone());
-            composer.chat_mut(thread_id).menu_cursor = 0;
             composer.touched();
+            composer.chat_mut(thread_id).menu_cursor = None;
+            let draft = composer.draft_mut(key);
+            match choice.pick.clone() {
+                Pick::Chip(chip) => draft.insert_chip(Some(menu.range), chip),
+                Pick::Terminal(terminal) => {
+                    draft.remove(menu.range);
+                    attach_terminal(app, thread_id, terminal);
+                }
+            }
         }
         Msg::MenuDismiss { thread_id } => {
             app.screens.workspace.composer.chat_mut(thread_id).menu_dismissed = true;
@@ -112,13 +136,28 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::Continue { thread_id, stop_id, cancel } => {
             usage_limit::answer(app, thread_id, stop_id, cancel);
         }
+        Msg::StopTask { thread_id, task_id } => tasks::stop(app, thread_id, task_id),
+        Msg::ShowTask { thread_id, row } => tasks::show(app, thread_id, row),
+        Msg::Resume { thread_id, stop_id, all } => cut_off::resume(app, thread_id, stop_id, all),
         Msg::RestartAgent { thread_id } => restart(app, thread_id),
+        Msg::SignIn { thread_id } => sign_in(app, thread_id),
         Msg::DismissProblem { thread_id } => {
             app.screens.workspace.composer.chat_mut(thread_id).problem = None;
             if model::session_failure(app, thread_id).is_some() {
                 send::set_phase(app, thread_id, Phase::Ready);
             }
         }
+    }
+}
+
+/// Put what `terminal` shows in the message, as a file.
+fn attach_terminal(app: &mut AppState, thread_id: i64, terminal: TerminalId) {
+    let Some(target) = model::target(app, thread_id) else {
+        return;
+    };
+    let terminals = &app.screens.workspace.terminal;
+    if let Some(shown) = terminals.shown(&target.workspace, terminal, TERMINAL_LINES) {
+        paste::save_text(app, thread_id, shown);
     }
 }
 
@@ -133,7 +172,7 @@ fn edited(app: &mut AppState, thread_id: i64) {
     let key = model::draft_key(app, thread_id);
     let trigger = app.screens.workspace.composer.draft(&key).trigger();
     let state = app.screens.workspace.composer.chat_mut(thread_id);
-    state.menu_cursor = 0;
+    state.menu_cursor = None;
     let Some(trigger) = trigger else {
         state.menu_dismissed = false;
         return;
@@ -142,6 +181,8 @@ fn edited(app: &mut AppState, thread_id: i64) {
     // the mention, and again only if nothing has been read yet.
     let starting = trigger.query.is_empty();
     match trigger.kind {
+        // Known already: the workspaces are always kept current.
+        Kind::PullRequest => {}
         Kind::Command => {
             if starting || !app.screens.workspace.composer.skills.has_answered() {
                 sources::load_skills(app);
@@ -197,6 +238,10 @@ fn queue(app: &mut AppState, thread_id: i64, queue_id: i64, action: QueueAction)
             send_queued_now(app, thread_id, queue_id);
             return;
         }
+        QueueAction::Edit => {
+            edit::begin(app, thread_id, queue_id);
+            return;
+        }
     };
     app.daemon.request(request, move |app, response| refresh(app, response.err()));
 }
@@ -233,6 +278,16 @@ fn send_queued_now(app: &mut AppState, thread_id: i64, queue_id: i64) {
     );
 }
 
+fn sign_in(app: &mut AppState, thread_id: i64) {
+    let Some(target) = model::target(app, thread_id) else {
+        return;
+    };
+    if let Some(command) = model::sign_in(app, &target) {
+        let (workspace, command) = (target.workspace, command.to_owned());
+        terminal::update(app, terminal::Msg::RunInTerminal { workspace, command });
+    }
+}
+
 fn restart(app: &mut AppState, thread_id: i64) {
     let Some(target) = model::target(app, thread_id) else {
         return;
@@ -256,16 +311,26 @@ fn restart(app: &mut AppState, thread_id: i64) {
 }
 
 /// Which composers are on screen, once a frame: a chat that just came on
-/// screen reads what its composer shows.
+/// screen reads what its composer shows, and an open context card the plan's
+/// limits when they are old.
 pub fn showing(app: &mut AppState) {
     let on_screen = chats::drawn(app);
+    if on_screen.iter().any(|thread_id| context::is_open(app, *thread_id)) {
+        limits::load_if_stale(app);
+    }
+    for thread_id in &on_screen {
+        edit::settle(app, *thread_id);
+    }
     if app.screens.workspace.composer.on_screen == on_screen {
         return;
     }
     let before = std::mem::replace(&mut app.screens.workspace.composer.on_screen, on_screen.clone());
+    if on_screen.iter().any(|thread_id| !before.contains(thread_id)) {
+        host_setup::load_limits(app);
+    }
     for thread_id in on_screen {
         if !before.contains(&thread_id) {
-            sources::load_context_used(app, thread_id);
+            sources::load_usage(app, thread_id);
             saved::restore(app, thread_id);
         }
     }
@@ -279,18 +344,22 @@ pub fn showing(app: &mut AppState) {
     app.screens.workspace.composer.prune();
 }
 
-/// The frame hook: save what was typed, a moment after it was.
-pub fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) {
+/// The frame hook: save what was typed, a moment after it was, and keep the
+/// times of the background work going. Returns whether there is something
+/// new to draw.
+pub fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
     if app.screens.workspace.composer.save_is_due(now, tx) {
         save_prefs(app);
     }
+    tasks::on_tick(app, now, tx)
 }
 
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
     match event {
-        ArchcarEvent::TurnCompleted { thread_id, .. } => {
+        ArchcarEvent::ChatUsageChanged { thread_id }
+        | ArchcarEvent::TurnCompleted { thread_id, .. } => {
             if app.screens.workspace.composer.on_screen.contains(thread_id) {
-                sources::load_context_used(app, *thread_id);
+                sources::load_usage(app, *thread_id);
             }
         }
         ArchcarEvent::SessionStarted { thread_id, session_id, kind, .. } if !kind.is_shell() => {
@@ -308,7 +377,7 @@ pub fn on_resync(app: &mut AppState) {
     sources::load_skills(app);
     sources::load_agents(app);
     for thread_id in app.screens.workspace.composer.on_screen.clone() {
-        sources::load_context_used(app, thread_id);
+        sources::load_usage(app, thread_id);
     }
 }
 
@@ -339,7 +408,10 @@ pub fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
         return;
     };
     match command {
-        CommandId::FocusComposer => tx.focus(keys::input(thread_id), true),
+        CommandId::FocusComposer => match quote::selected(thread_id, tx) {
+            Some(text) => quote::add(app, thread_id, &text, tx),
+            None => tx.focus(keys::input(thread_id), true),
+        },
         CommandId::TogglePlanMode => update(app, Msg::TogglePlan { thread_id }),
         CommandId::SendImmediately => {
             let delivery = Delivery::Now;

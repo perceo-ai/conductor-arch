@@ -33,6 +33,8 @@ archductor archcar chat-usage 12     # how full chat 12's context is, and what i
 archductor archcar usage-summary --by model  # tokens and estimated cost; --days 30, --by day/agent/workspace/chat, --json
 archductor archcar stops             # chats stopped by a usage limit, spending or sign-in; --all for past ones
 archductor archcar continue 12       # continue chat 12 after its usage limit resets; --cancel to take it back
+archductor archcar continue --interrupted  # continue every chat whose turn a crash or restart cut off
+archductor archcar always-continue on  # do that for every limit from now on; `off` by default
 archductor archcar inventory-snapshot  # repositories, workspaces, and active chats in one request
 ```
 
@@ -80,7 +82,8 @@ archductor chat fix-auth --session 9 --since 2026-09-30T08:00:00Z --json
 ```
 
 `status` separates the workspace **run script** (`run:stopped`) from the
-**agents** (`agent working`, `agents 1 working, 2 finished`). Liveness comes from
+**agents** (`agent working`, `agents 1 working, 2 finished`). A chat whose
+last turn failed gets a line of its own with the reason. Liveness comes from
 the daemon, which holds each agent process; if the daemon cannot be reached the
 recorded PID is checked instead and `liveness_source` says `pid`.
 
@@ -278,6 +281,7 @@ archductor archcar reopen-chat <thread-id>              # bring one back with it
 archductor archcar fork-chat <thread-id> --through-message-id <id>
 
 archductor archcar queue list <thread-id>
+archductor archcar queue edit <queue-id> <text>
 archductor archcar queue remove <queue-id>
 archductor archcar interactions list --all
 archductor archcar interactions allow <id> --always

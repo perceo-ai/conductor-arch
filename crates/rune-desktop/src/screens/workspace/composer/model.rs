@@ -1,15 +1,19 @@
 //! What the composer of one chat shows, worked out from state.
 
 use archductor_core::archcar::harness_contract::ProviderInteractionKind;
+use archductor_core::agent_tools::login_command;
 use archductor_core::session_kind::SessionKind;
+use archductor_core::turn_stop::TurnStopCause;
 
-use super::mention::{self, Choice, Kind};
+use super::limits::MENU_ROWS;
+use super::mention::{self, Choice, Kind, Mentionable};
 use super::state::{Agent, DraftKey};
 use crate::domain::chat::{Effort, Generation, SessionFacts};
 use crate::domain::models;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::screens::workspace::chat::{Limit, Phase};
 use crate::screens::workspace::ChatSummary;
+use crate::screens::workspace::chat_tabs::stopped;
 use crate::state::AppState;
 
 /// The chat a composer writes to, and where it stands.
@@ -73,10 +77,12 @@ pub fn target(app: &AppState, thread_id: i64) -> Option<Target> {
     })
 }
 
-/// The draft of chat `thread_id` on the machine in use.
+/// What is in the input of chat `thread_id` on the machine in use: its draft,
+/// or the queued message being edited.
 #[must_use]
 pub fn draft_key(app: &AppState, thread_id: i64) -> DraftKey {
-    (app.daemon.identity(), thread_id)
+    let editing = app.screens.workspace.composer.editing(thread_id);
+    (app.daemon.identity(), thread_id, editing.map(|editing| editing.queue_id))
 }
 
 /// Whether there is anything in the input of chat `thread_id` to send.
@@ -94,10 +100,12 @@ pub fn can_stop(app: &AppState, thread_id: i64) -> bool {
 }
 
 /// Whether the composer's one button is Stop: a turn is running and there
-/// is nothing typed to send. In every other case it is Send.
+/// is nothing typed to send. In every other case it is Send, or Save for a
+/// queued message.
 #[must_use]
 pub fn shows_stop(app: &AppState, thread_id: i64) -> bool {
-    can_stop(app, thread_id) && !can_send(app, thread_id)
+    let editing = app.screens.workspace.composer.editing(thread_id).is_some();
+    can_stop(app, thread_id) && !can_send(app, thread_id) && !editing
 }
 
 /// The plan waiting for approval, by the id of its request. While there is
@@ -138,12 +146,23 @@ pub fn shown_failure(app: &AppState, thread_id: i64) -> Option<&str> {
     session_failure(app, thread_id)
 }
 
+/// The command that signs in to the chat's agent, when the chat stopped
+/// because that is needed and its workspace has a terminal to run it in.
+#[must_use]
+pub fn sign_in(app: &AppState, target: &Target) -> Option<&'static str> {
+    target.workspace_id?;
+    let cause = stopped::cause(app, ChatId(target.thread_id))?;
+    (cause == TurnStopCause::SignIn).then(|| login_command(target.agent.as_str()))?
+}
+
 /// An open mention menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Menu {
     pub kind: Kind,
     pub choices: Vec<Choice>,
-    pub cursor: usize,
+    /// The highlighted row, which Return picks. `None` when what is typed
+    /// is a whole number no row has: Return sends the message then.
+    pub cursor: Option<usize>,
     /// The mention the pick replaces, as bytes of the draft's text.
     pub range: std::ops::Range<usize>,
     /// How many files were searched, when the workspace has more.
@@ -160,14 +179,28 @@ pub fn menu(app: &AppState, target: &Target) -> Option<Menu> {
     }
     let trigger = composer.draft(&draft_key(app, target.thread_id)).trigger()?;
     let mut files_cut = None;
+    let mut only_guesses = false;
     let choices = match trigger.kind {
         Kind::File => {
-            let known = composer.files.get(&target.workspace)?.value()?;
-            let paths = &known.files.paths;
-            files_cut = known.files.truncated.then_some(paths.len());
-            known
-                .offered
-                .get(&trigger.query, || mention::files(paths, &trigger.query))
+            let open = app.screens.workspace.terminal.outputs(&target.workspace);
+            let mut choices = mention::terminals(&open, &trigger.query);
+            let files = composer.files.get(&target.workspace);
+            if let Some(known) = files.and_then(|files| files.value()) {
+                let paths = &known.files.paths;
+                files_cut = known.files.truncated.then_some(paths.len());
+                choices.extend(
+                    known
+                        .offered
+                        .get(&trigger.query, || mention::files(paths, &trigger.query)),
+                );
+            }
+            choices.truncate(MENU_ROWS);
+            choices
+        }
+        Kind::PullRequest => {
+            let known = mentionable(app, &target.workspace);
+            only_guesses = mention::is_unknown_number(&known, &trigger.query);
+            mention::pull_requests(&known, &trigger.query)
         }
         Kind::Command => mention::commands(
             composer.skills.value()?,
@@ -178,7 +211,10 @@ pub fn menu(app: &AppState, target: &Target) -> Option<Menu> {
     if choices.is_empty() {
         return None;
     }
-    let cursor = state.map_or(0, |state| state.menu_cursor).min(choices.len() - 1);
+    let cursor = state
+        .and_then(|state| state.menu_cursor)
+        .or((!only_guesses).then_some(0))
+        .map(|cursor| cursor.min(choices.len() - 1));
     Some(Menu {
         kind: trigger.kind,
         choices,
@@ -186,6 +222,22 @@ pub fn menu(app: &AppState, target: &Target) -> Option<Menu> {
         range: trigger.range,
         files_cut,
     })
+}
+
+/// Every pull request of a workspace, as a chat in `workspace` sees them.
+fn mentionable<'a>(app: &'a AppState, workspace: &str) -> Vec<Mentionable<'a>> {
+    let inventory = &app.inventory;
+    let own = inventory.workspace_summary(workspace).map(|home| &home.repository_name);
+    let known = inventory.workspaces().iter().filter_map(|facts| {
+        let summary = inventory.workspace_summary(&facts.name)?;
+        Some(Mentionable {
+            pull_request: facts.pull_request.as_ref()?,
+            url: summary.pull_request_url.as_deref()?,
+            workspace: &facts.name,
+            is_own: own == Some(&summary.repository_name),
+        })
+    });
+    known.collect()
 }
 
 /// One row of the agent and model list.

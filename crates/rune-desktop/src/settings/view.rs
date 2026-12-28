@@ -48,6 +48,15 @@ pub enum DraftRun {
     Command {
         name: String,
     },
+    /// Something said earlier in the chat.
+    Quote {
+        text: String,
+    },
+    /// The pull request of a workspace.
+    PullRequest {
+        number: i64,
+        url: String,
+    },
     /// Something a newer build can put in a message and this one cannot.
     #[serde(other)]
     Unknown,

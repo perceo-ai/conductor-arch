@@ -41,6 +41,10 @@ fn chat(app: &AppState, ui: &mut Ui, pane: &Pane<'_>) -> El {
     let tabs = &app.screens.workspace.chat_tabs;
     match pane.chat {
         ChatLine::Showing(chat) => {
+            // A subagent takes no messages, so there is no box to write in.
+            if let Some(row) = model::subagent_showing(app, chat.id) {
+                return timeline::subagent::view(app, ui, chat.id.0, row);
+            }
             let said = if model::is_blank(app, chat.id) {
                 intro::view(app, ui, pane, chat.id)
             } else {

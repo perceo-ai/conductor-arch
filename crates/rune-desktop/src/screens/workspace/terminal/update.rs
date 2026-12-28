@@ -17,6 +17,8 @@ use crate::daemon::DaemonError;
 use crate::expect_response;
 use crate::state::AppState;
 use crate::strings::terminal as copy;
+use crate::ui::overlay;
+use crate::ui::toast::Toast;
 use crate::update::save_prefs;
 
 pub enum Msg {
@@ -25,6 +27,8 @@ pub enum Msg {
     SetExpanded(bool),
     Select { workspace: String, tab: Tab },
     OpenTerminal { workspace: String },
+    /// Open a terminal and run `command` in it once its shell is up.
+    RunInTerminal { workspace: String, command: String },
     /// Close a terminal, asking first when its shell is still running.
     Close { workspace: String, id: TerminalId },
     ConfirmClose { workspace: String },
@@ -102,7 +106,20 @@ pub fn update(app: &mut AppState, msg: Msg) {
                 console::update(app, console::Msg::ReadLog { workspace });
             }
         }
-        Msg::OpenTerminal { workspace } => open_terminal(app, workspace),
+        Msg::OpenTerminal { workspace } => {
+            open_terminal(app, workspace);
+        }
+        Msg::RunInTerminal { workspace, command } => {
+            let Some(id) = open_terminal(app, workspace.clone()) else {
+                overlay::toast(app, Toast::error(copy::TERMINAL_LIMIT));
+                return;
+            };
+            with_dock(app, &workspace, |dock| {
+                if let Some(terminal) = dock.terminal_mut(id) {
+                    terminal.input.push(&format!("{command}\r"));
+                }
+            });
+        }
         Msg::Close { workspace, id } => {
             let Some(dock) = docks(app).existing_mut(&workspace) else {
                 return;
@@ -203,12 +220,11 @@ pub(super) fn with_dock(app: &mut AppState, workspace: &str, change: impl FnOnce
     }
 }
 
-fn open_terminal(app: &mut AppState, workspace: String) {
+/// None when no more terminals fit.
+fn open_terminal(app: &mut AppState, workspace: String) -> Option<TerminalId> {
     let scrollback = usize::try_from(app.appearance.terminal_scrollback).unwrap_or(usize::MAX);
     let state = docks(app);
-    if state.dock_mut(&workspace).open_terminal(scrollback).is_none() {
-        return;
-    }
+    let id = state.dock_mut(&workspace).open_terminal(scrollback)?;
     set_expanded(app, true);
     let request = ArchcarRequest::SpawnSession {
         workspace: workspace.clone(),
@@ -225,6 +241,7 @@ fn open_terminal(app: &mut AppState, workspace: String) {
             start_failed(app, &workspace, error.to_string());
         }
     });
+    Some(id)
 }
 
 /// A request for a shell failed. The failure does not say which request, so

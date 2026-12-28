@@ -790,3 +790,159 @@ fn bench_writer_starvation() {
         ms[10], ms[19]
     );
 }
+
+/// What the first start after a new [`FORMAT`] costs, on made-up chats: how
+/// long each chat's rebuild takes, and how long another chat's writes and
+/// window reads wait meanwhile. Needs about 6 GB in `TMPDIR`:
+/// `ARCH_BENCH_REBUILD=1 cargo test -p archductor-core --lib \
+///   projection_index::tests::bench_new_format_rebuild -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn bench_new_format_rebuild() {
+    if std::env::var_os("ARCH_BENCH_REBUILD").is_none() {
+        return;
+    }
+    // Events per chat: a dozen long ones, and many of ordinary length.
+    let mut sizes = vec![
+        28_273, 20_443, 14_874, 13_275, 11_622, 10_916, 10_683, 10_665, 10_420, 10_190, 7_861,
+        7_848,
+    ];
+    sizes.extend([2_432; 47]);
+    let rebuilt = 15;
+    let Fixture { _temp, db, store } = fixture();
+    let mut conn = Connection::open(&db).unwrap();
+    crate::storage::configure_workspace_db(&conn).unwrap();
+    let started = std::time::Instant::now();
+    for (index, size) in sizes.iter().enumerate() {
+        let thread_id = index as i64 + 1;
+        let tx = conn.transaction().unwrap();
+        tx.execute(
+            "INSERT OR IGNORE INTO chat_threads (id, workspace_id, provider, title, status, created_at, updated_at)
+             VALUES (?1, 1, 'claude', 'Claude', 'active', '1', '1')",
+            [thread_id],
+        )
+        .unwrap();
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO provider_events (identity_key, provider, provider_item_id,
+                    provider_thread_id, provider_turn_id, chat_thread_id, phase, kind,
+                    received_sequence, timeline_seq, occurred_at_ms, normalized_payload_json,
+                    raw_json, schema_version, adapter_version, created_at, updated_at)
+                 VALUES (?1, 'claude', ?2, 'session', ?3, ?4, ?5, ?6, ?7, ?7, ?7, ?8, ?9, 1,
+                    'test', '1', '1')",
+            )
+            .unwrap();
+        for step in 0..*size {
+            // A tool call and its result share a card; every fifth is prose.
+            let (item, kind, phase) = match step % 5 {
+                4 => (
+                    step,
+                    ProviderEventKind::AssistantOutput,
+                    ProviderEventPhase::Completed,
+                ),
+                odd if odd % 2 == 1 => (
+                    step - 1,
+                    ProviderEventKind::Tool,
+                    ProviderEventPhase::Completed,
+                ),
+                _ => (step, ProviderEventKind::Tool, ProviderEventPhase::Started),
+            };
+            let text = format!("line {step} of made-up output\n");
+            insert
+                .execute(params![
+                    format!("{thread_id}-{step}"),
+                    format!("item-{item}"),
+                    format!("turn-{}", step / 60),
+                    thread_id,
+                    phase.as_str(),
+                    kind.as_str(),
+                    step,
+                    json!({"title": "ls", "body": text.repeat(4_000 / text.len())}).to_string(),
+                    json!({"output": text.repeat(6_000 / text.len())}).to_string(),
+                ])
+                .unwrap();
+        }
+        drop(insert);
+        tx.commit().unwrap();
+    }
+    println!("filled in {:.0} s", started.elapsed().as_secs_f64());
+    // The chat someone is working in meanwhile, and the old format's rows.
+    let busy = sizes.len() as i64;
+    for thread_id in (1..=rebuilt).chain([busy]) {
+        rebuild_thread(&db, thread_id).unwrap();
+    }
+    conn.execute(
+        "UPDATE chat_projection_state SET format = ?1 WHERE thread_id != ?2",
+        params![FORMAT - 1, busy],
+    )
+    .unwrap();
+    println!(
+        "{:.2} GB",
+        std::fs::metadata(&db).unwrap().len() as f64 / 1e9
+    );
+
+    let summary = |label: &str, mut ms: Vec<f64>| {
+        ms.sort_by(f64::total_cmp);
+        println!(
+            "  {label}: {} times, p50 {:.0} ms  p95 {:.0} ms  max {:.0} ms",
+            ms.len(),
+            ms[ms.len() / 2],
+            ms[ms.len() * 95 / 100],
+            ms[ms.len() - 1]
+        );
+    };
+    let probe = |stop: &std::sync::atomic::AtomicBool| {
+        let (mut writes, mut reads) = (Vec::new(), Vec::new());
+        let mut conn = Connection::open(&db).unwrap();
+        while writes.is_empty() || !stop.load(std::sync::atomic::Ordering::SeqCst) {
+            let mut e = event(
+                "meanwhile",
+                ProviderEventKind::AssistantOutput,
+                ProviderEventPhase::Delta,
+                "word ",
+            );
+            e.at = 9_000_000 + writes.len() as u64;
+            let mut d = draft(busy, &e);
+            d.workspace_id = None;
+            let at = std::time::Instant::now();
+            store.upsert_event(&d).unwrap();
+            writes.push(at.elapsed().as_secs_f64() * 1000.0);
+            let at = std::time::Instant::now();
+            load_window(&mut conn, busy, 150).unwrap();
+            reads.push(at.elapsed().as_secs_f64() * 1000.0);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (writes, reads)
+    };
+    let quiet = std::sync::atomic::AtomicBool::new(false);
+    let (writes, reads) = std::thread::scope(|scope| {
+        let probing = scope.spawn(|| probe(&quiet));
+        std::thread::sleep(Duration::from_secs(3));
+        quiet.store(true, std::sync::atomic::Ordering::SeqCst);
+        probing.join().unwrap()
+    });
+    println!("nothing else going on");
+    summary("writes", writes);
+    summary("window reads", reads);
+
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let probing = scope.spawn(|| probe(&done));
+        let all = std::time::Instant::now();
+        for thread_id in 1..=rebuilt {
+            let at = std::time::Instant::now();
+            let outcome = rebuild_thread(&db, thread_id).unwrap();
+            println!(
+                "chat of {} events: {outcome:?} in {:.1} s",
+                sizes[thread_id as usize - 1],
+                at.elapsed().as_secs_f64()
+            );
+        }
+        println!("{rebuilt} chats in {:.1} s", all.elapsed().as_secs_f64());
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (writes, reads) = probing.join().unwrap();
+        println!("while rebuilding");
+        summary("writes", writes);
+        summary("window reads", reads);
+    });
+}

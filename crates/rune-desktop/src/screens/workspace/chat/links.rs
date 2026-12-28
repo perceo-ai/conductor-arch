@@ -6,17 +6,19 @@
 //! found when the name is pressed, not guessed when it is drawn.
 
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
-use rune::Tx;
+use rune::{PillStyle, Tx};
 
 use super::super::file_tab;
 use crate::domain::chat::card::marker::{self, Source};
 use crate::domain::text::base_name;
-use crate::domain::ChatId;
+use crate::domain::pull_request::PullRequestLinks;
+use crate::domain::{ChatId, GitStateKind};
 use crate::expect_response;
 use crate::os;
 use crate::state::AppState;
 use crate::strings::chat_cards as copy;
-use crate::ui::overlay;
+use crate::theme::{Theme, radius, size};
+use crate::ui::{self, overlay};
 use crate::ui::toast::Toast;
 
 /// The scheme a file marker's link carries. It never leaves the app: the
@@ -36,10 +38,29 @@ pub fn is_file_href(href: &str) -> bool {
 }
 
 /// What a link says it will do, for its tooltip. A file marker has no
-/// address worth showing.
+/// address worth showing, and a pull request says how it is doing.
 #[must_use]
-pub fn help(href: &str) -> Option<String> {
-    is_file_href(href).then(|| copy::OPEN_FILE.to_owned())
+pub fn help(href: &str, pull_requests: &PullRequestLinks) -> Option<String> {
+    if is_file_href(href) {
+        return Some(copy::OPEN_FILE.to_owned());
+    }
+    let found = pull_requests.find(href)?;
+    Some(copy::pull_request(found.number, GitStateKind::of_pull_request(found)))
+}
+
+/// How a link to a pull request the app knows is drawn: with the icon and
+/// the colour the sidebar has for it. Any other link stays a link.
+#[must_use]
+pub fn pill(theme: &Theme, href: &str, pull_requests: &PullRequestLinks) -> Option<PillStyle> {
+    let kind = GitStateKind::of_pull_request(pull_requests.find(href)?);
+    let (icon, color) = ui::git_paint(theme, kind);
+    let style = PillStyle::new()
+        .bg(theme.surface.raised.into())
+        .fg(color.into())
+        .icon(icon)
+        .ring(theme.border.strong.into(), size::BORDER)
+        .radius(radius::SM);
+    Some(style)
 }
 
 /// The workspace chat `thread_id` belongs to, by name.

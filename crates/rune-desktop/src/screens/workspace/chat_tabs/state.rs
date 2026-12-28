@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{at_work, background, context};
+use super::{at_work, background, context, stopped};
 use crate::domain::chat::ThreadFacts;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::state::Resource;
@@ -17,8 +17,20 @@ pub struct Landing {
     pub chat: ChatId,
 }
 
+/// The subagents of one chat that have a tab.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Subagents {
+    /// The card each one works under, and what it was asked to do, in the
+    /// order they were opened.
+    pub open: Vec<(String, String)>,
+    /// The one on show in place of its chat.
+    pub showing: Option<String>,
+}
+
 #[derive(Default)]
 pub struct State {
+    /// The subagents opened in a tab, by chat. Kept while the app runs.
+    pub subagents: BTreeMap<ChatId, Subagents>,
     /// The closed chats of each open workspace, newest first.
     pub closed: BTreeMap<WorkspaceId, Resource<Vec<ThreadFacts>>>,
     /// Workspaces with a new chat on its way.
@@ -35,6 +47,8 @@ pub struct State {
     pub background: background::State,
     /// What every live agent session is doing, for the sidebar's rows.
     pub at_work: at_work::State,
+    /// Which chats stopped and wait for a person.
+    pub stopped: stopped::State,
     /// Chats with a fork on its way.
     pub forking: BTreeSet<ChatId>,
     pub landing: Option<Landing>,

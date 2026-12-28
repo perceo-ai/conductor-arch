@@ -90,6 +90,12 @@ impl Draft {
         self.edit.insert(AFTER_A_CHIP);
     }
 
+    /// Take the text in `range` out and leave the caret there.
+    pub fn remove(&mut self, range: Range<usize>) {
+        self.edit.set_selection(range.start, range.end);
+        self.edit.insert("");
+    }
+
     /// Add `document` to the end.
     pub fn append(&mut self, document: &Document) {
         self.edit.set_caret(self.edit.text.len());

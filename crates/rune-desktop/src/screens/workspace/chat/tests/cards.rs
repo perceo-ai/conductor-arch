@@ -3,12 +3,14 @@
 mod sweep;
 
 use archductor_core::archcar::protocol::{
-    ArchcarProjectionImage, ArchcarProjectionItem, ArchcarRequest, ArchcarResponse,
+    ArchcarBackgroundTask, ArchcarProjectionImage, ArchcarProjectionItem, ArchcarRequest, ArchcarResponse,
 };
+use archductor_core::provider_projection::BACKGROUND_AGENT_LAUNCH_BODY;
 use archductor_core::session_state::AgentSessionState;
 use base64::Engine;
 use rune::{Key, Mods, Tx};
 
+use super::super::{links, viewer};
 use super::{THREAD, keys, open_in};
 use crate::state::AppState;
 use crate::strings::chat as copy;
@@ -76,6 +78,26 @@ fn nested(chat: &FakeChat, parent: &str, class: &str, title: &str, body: &str) -
         ..item(&id, class, body)
     });
     id
+}
+
+#[test]
+fn a_failed_command_shows_its_exit_code() {
+    let chat = chat();
+    chat.user("Run them.");
+    for (id, code) in [("made", Some(2)), ("quiet", None), ("ended", Some(0))] {
+        chat.push_item(ArchcarProjectionItem {
+            title: format!("make {id}"),
+            status: "failed".to_owned(),
+            exit_code: code,
+            ..item(id, "command_card", "")
+        });
+    }
+    let mut harness = open_in(&chat, builder(false));
+    assert!(harness.has_text("Exit code 2"), "{:?}", harness.texts());
+    let failed = harness.texts().iter().filter(|text| *text == copy::FAILED).count();
+    assert_eq!(failed, 2, "{:?}", harness.texts());
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-exit-code-dark").exists());
 }
 
 fn toggle(harness: &mut Harness, id: &str) {
@@ -221,7 +243,7 @@ fn every_row_kind_and_state_renders_dark_and_light() {
         wait_for_pictures(&mut harness);
         assert!(harness.snapshot(&format!("chat-pictures-{mode}")).exists());
         harness.click(&keys::picture(&id, 0));
-        assert!(harness.snapshot(&format!("chat-pictures-enlarged-{mode}")).exists());
+        assert!(harness.snapshot(&format!("chat-picture-viewer-{mode}")).exists());
 
         let chat = self::chat();
         chat.user("Show me everything markdown can do.");
@@ -399,6 +421,120 @@ fn a_subagents_rows_show_fifty_at_a_time() {
 }
 
 #[test]
+fn the_line_beside_a_subagents_rows_closes_the_card() {
+    let (chat, parent) = delegation(3);
+    let mut harness = open_in(&chat, builder(false));
+    let line = keys::nested_line(&parent);
+    let [_, _, _, height] = harness.rect(&line).expect("the line");
+    let [_, _, _, body] = harness.rect(&keys::card_body(&parent)).expect("the open card");
+    assert!(height > 60.0 && height <= body, "as tall as the rows: {height} of {body}");
+    harness.click(&line);
+    assert!(!harness.has(&keys::card_body(&parent)));
+    assert!(harness.has(&keys::card_toggle(&parent)), "the card itself stays");
+}
+
+#[test]
+fn a_subagents_work_opens_in_a_tab_of_its_own() {
+    let (chat, parent) = delegation(3);
+    chat.agent("The audit is done.");
+    let mut harness = open_in(&chat, builder(false));
+    harness.click(&keys::open_in_tab(&parent));
+    harness.settle();
+    assert!(harness.has(&keys::subagent(&parent)), "{:?}", harness.keys());
+    let texts = harness.texts().join("\n");
+    assert!(texts.contains("rg -n step_2 crates/") && texts.contains("Findings"), "{texts}");
+    assert!(!texts.contains("The audit is done."), "only the subagent's work: {texts}");
+    let tree = harness.tree();
+    let tab = tree.find_role("tab", "Subagent Audit the retry path").expect("the tab");
+    assert!(tab.has_state("selected"), "{:?}", tab.states);
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-subagent-tab-dark").exists());
+
+    // Closing the tab brings the chat back; the chat itself stays open.
+    harness.click(&format!("chat-tab-subagent-close-{parent}"));
+    harness.settle();
+    assert!(!harness.has(&keys::subagent(&parent)));
+    assert!(harness.texts().join("\n").contains("The audit is done."));
+
+    let mut light = open_in(&chat, builder(true));
+    light.click(&keys::open_in_tab(&parent));
+    light.settle();
+    assert!(light.snapshot("chat-subagent-tab-light").exists());
+}
+
+/// The timeline is not drawn behind a subagent's tab, so the tab has to draw
+/// the viewer itself.
+#[test]
+fn a_picture_in_a_subagents_tab_opens_there_and_closes_with_escape() {
+    let (chat, parent) = delegation(1);
+    chat.push_item(ArchcarProjectionItem {
+        title: "Read dashboard.png".to_owned(),
+        parent_id: Some(parent.clone()),
+        images: vec![ArchcarProjectionImage { media_type: "image/png".to_owned(), bytes: 900 }],
+        ..item("nested-picture", "file_card", "")
+    });
+    let daemon = chat.daemon();
+    serve_pictures(&daemon, png(640, 360));
+    let mut harness = start(&daemon, false);
+    harness.click(&keys::open_in_tab(&parent));
+    harness.settle();
+    wait_for_pictures(&mut harness);
+
+    let key = keys::picture("nested-picture", 0);
+    harness.click(&key);
+    assert!(shown_large(&harness).is_some(), "{:?}", harness.keys());
+    assert!(harness.has(&keys::subagent(&parent)), "the tab stays under it");
+    harness.assert_accessible();
+    harness.press(Key::Escape, Mods::NONE);
+    assert_eq!(shown_large(&harness), None);
+    assert_eq!(harness.focused(), Some(key), "back where it was opened");
+
+    // Nothing is left open for the chat to show.
+    harness.click(&format!("chat-tab-subagent-close-{parent}"));
+    harness.settle();
+    assert!(!harness.has(&keys::subagent(&parent)));
+    assert_eq!(shown_large(&harness), None);
+}
+
+#[test]
+fn a_subagent_whose_agent_died_is_not_said_to_be_working() {
+    let chat = chat();
+    let ready = Some((AgentSessionState::WaitingForInput, true));
+    chat.set_session(ready);
+    chat.push_item(ArchcarProjectionItem {
+        title: "Agent Audit the retry path".to_owned(),
+        status: "running".to_owned(),
+        background_agent: true,
+        background_task: Some(ArchcarBackgroundTask {
+            id: "audit".to_owned(),
+            started_at_ms: 0,
+            session_id: Some(chat.session_id()),
+        }),
+        ..item("audit", "tool_card", BACKGROUND_AGENT_LAUNCH_BODY)
+    });
+    nested(&chat, "audit", "command_card", "rg -n retry crates/", "");
+    nested(&chat, "audit", "nested_transcript_card", "", "Reading the timer first.");
+    let shown = |chat: &FakeChat| {
+        let mut harness = open_in(chat, builder(false));
+        harness.click(&keys::open_in_tab("audit"));
+        harness.settle();
+        harness.texts().join("\n")
+    };
+    let texts = shown(&chat);
+    assert!(texts.contains(BACKGROUND_AGENT_LAUNCH_BODY), "{texts}");
+
+    chat.set_session_as(chat.session_id() + 1, ready);
+    let texts = shown(&chat);
+    assert!(texts.contains(card_copy::SUBAGENT_CUT_OFF), "{texts}");
+    assert!(!texts.contains(BACKGROUND_AGENT_LAUNCH_BODY), "{texts}");
+
+    // One that ended without a report was not cut off.
+    chat.set_status("audit", "complete");
+    let texts = shown(&chat);
+    assert!(!texts.contains(card_copy::SUBAGENT_CUT_OFF), "{texts}");
+}
+
+#[test]
 fn a_file_name_in_a_message_is_a_link_that_opens_the_file() {
     let chat = messages();
     let daemon = chat.daemon();
@@ -461,7 +597,6 @@ fn pictures_load_by_size_have_real_descriptions_and_enlarge() {
     let picture = tree.find(&key).expect("the picture");
     assert_eq!(picture.role, "button");
     assert_eq!(picture.name, Some(card_copy::image_action(alt, card_copy::IMAGE_ENLARGE)));
-    assert!(picture.has_state("collapsed"), "{:?}", picture.states);
     let thumb = picture.bounds;
     assert!(harness.has_text(&card_copy::show_image(5 * 1024 * 1024)), "{:?}", harness.texts());
     assert!(
@@ -471,11 +606,70 @@ fn pictures_load_by_size_have_real_descriptions_and_enlarge() {
     );
 
     harness.click(&key);
-    let tree = harness.tree();
-    let picture = tree.find(&key).expect("the picture, enlarged");
-    assert_eq!(picture.name, Some(card_copy::image_action(alt, card_copy::IMAGE_SHRINK)));
-    assert!(picture.bounds[2] > thumb[2], "{:?} -> {:?}", thumb, picture.bounds);
+    let large = shown_large(&harness).expect("the picture, large");
+    assert_eq!(large.0, alt);
+    assert!(large.1[2] > thumb[2], "{thumb:?} -> {:?}", large.1);
+    assert!(!harness.has(&keys::viewer_part(THREAD, viewer::NEXT)), "it is the only one");
     harness.assert_accessible();
+    harness.press(Key::Escape, Mods::NONE);
+    assert_eq!(shown_large(&harness), None);
+    assert_eq!(harness.focused(), Some(key), "back where it was opened");
+}
+
+/// The description and the bounds of the picture in the viewer.
+fn shown_large(harness: &Harness) -> Option<(String, [f32; 4])> {
+    let tree = harness.tree();
+    let picture = tree.find(&keys::viewer_part(THREAD, viewer::PICTURE))?;
+    Some((picture.name.clone()?, picture.bounds))
+}
+
+/// The arrows go through every picture of the chat and around its ends,
+/// and the one on show can be copied and saved as the file it was.
+#[test]
+fn the_viewer_steps_through_the_chat_and_copies_and_saves() {
+    let chat = chat();
+    let image = || ArchcarProjectionImage { media_type: "image/jpeg".to_owned(), bytes: 900 };
+    for (id, title, count) in [("item-1", "Read before.png", 1), ("item-2", "Read after.png", 2)] {
+        chat.push_item(ArchcarProjectionItem {
+            title: title.to_owned(),
+            images: (0..count).map(|_| image()).collect(),
+            ..item(id, "file_card", "")
+        });
+    }
+    let daemon = chat.daemon();
+    let bytes = png(320, 200);
+    serve_pictures(&daemon, bytes.clone());
+    let mut harness = start(&daemon, false);
+    wait_for_pictures(&mut harness);
+    harness.click(&keys::picture("item-1", 0));
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        seen.push(shown_large(&harness).expect("a picture").0);
+        harness.press(Key::Right, Mods::NONE);
+    }
+    let named = |place: &str, file: &str| format!("Image {place}from “Read {file}.png”");
+    assert_eq!(seen, [named("", "before"), named("1 of 2 ", "after"), named("2 of 2 ", "after")]);
+    assert_eq!(shown_large(&harness).expect("around the end").0, seen[0]);
+    harness.press(Key::Left, Mods::NONE);
+    assert_eq!(shown_large(&harness).expect("and back").0, seen[2]);
+    harness.click(&keys::viewer_part(THREAD, viewer::PREVIOUS));
+    assert_eq!(shown_large(&harness).expect("by the button").0, seen[1]);
+    assert!(harness.snapshot("chat-picture-viewer-several-dark").exists());
+
+    harness.click(&keys::viewer_part(THREAD, viewer::COPY));
+    assert!(harness.runtime().take_copy_request().is_some(), "the picture is copied");
+
+    harness.click(&keys::viewer_part(THREAD, viewer::SAVE));
+    let path = std::path::PathBuf::from("/pictures/after.jpg");
+    let runtime = harness.runtime();
+    let name = runtime.file_dialog().and_then(|(_, options)| options.file_name.clone());
+    assert_eq!(name.as_deref(), Some("image.jpg"));
+    runtime.resolve_file_dialog(Some(path.clone())).expect("a place to save it");
+    harness.advance(0.1);
+    let host = harness.state().os.host.clone();
+    assert_eq!(host.read_file(&path, u64::MAX), Ok(bytes));
+    let toasts = harness.state().overlays.toasts.messages().join("|");
+    assert!(toasts.contains(card_copy::IMAGE_SAVED), "{toasts}");
 }
 
 #[test]
@@ -576,4 +770,60 @@ fn a_file_name_nothing_in_the_workspace_has_says_so() {
     assert!(tabs.tab(fixtures::FIRST_WORKSPACE).open.is_none());
     let toasts = harness.state().overlays.toasts.messages().join("|");
     assert!(toasts.contains(&card_copy::file_not_found("notes.md")), "{toasts}");
+}
+
+/// A link to a pull request of one of the workspaces says how it is doing.
+#[test]
+fn a_link_to_a_known_pull_request_is_a_pill_with_its_standing() {
+    let chat = chat();
+    chat.user("Which are left?");
+    chat.agent(
+        "[The log change](https://example.invalid/pull/311) fails, \
+         [the sync fix](https://example.invalid/pull/318) is ready, \
+         [the experiment](https://example.invalid/pull/290) is in. \
+         [Another one](https://example.invalid/pull/9) is not ours.",
+    );
+    let mut harness = open_in(&chat, builder(false));
+    let known = harness.state().inventory.pull_requests();
+    let help = |number: i64| links::help(&format!("https://example.invalid/pull/{number}"), known);
+    assert_eq!(help(311).as_deref(), Some("#311 \u{b7} checks failed"));
+    assert_eq!(help(318).as_deref(), Some("#318 \u{b7} checks passed"));
+    assert_eq!(help(290).as_deref(), Some("#290 \u{b7} merged"));
+    assert_eq!(help(9), None);
+    let tree = harness.tree();
+    let shown = tree.walk().filter(|node| node.role == "link").count();
+    assert_eq!(shown, 4, "a pill is still a link");
+    assert!(harness.snapshot("chat-pull-request-links-dark").exists());
+}
+
+/// A message sent while the agent works is faded until the agent has read
+/// it, and says so to a screen reader.
+#[test]
+fn a_message_the_agent_has_not_read_is_faded_until_it_has() {
+    let send = |unread| {
+        let chat = chat();
+        chat.user("Fix the retry timer.");
+        card(&chat, "command_card", "cargo test -p payments", "", "running");
+        chat.push_item(ArchcarProjectionItem {
+            unread,
+            ..item("late", "user_chat", "And add a test for a deploy.")
+        });
+        chat.set_session(Some((AgentSessionState::Running, false)));
+        chat
+    };
+    let said = |harness: &Harness| {
+        let tree = harness.tree();
+        let rows = tree.walk().filter(|node| node.role == "article");
+        rows.filter_map(|row| row.name.clone())
+            .filter(|name| name.contains(copy::UNREAD))
+            .collect::<Vec<_>>()
+    };
+    let mut harness = open_in(&send(true), builder(false));
+    let unread = said(&harness);
+    assert_eq!(unread.len(), 1, "{unread:?}");
+    assert!(unread[0].contains("And add a test for a deploy."), "{unread:?}");
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-message-unread-dark").exists());
+    let harness = open_in(&send(false), builder(false));
+    assert_eq!(said(&harness), Vec::<String>::new());
 }

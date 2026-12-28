@@ -76,6 +76,7 @@ command_ids! {
     GoToDashboard => "go-dashboard",
     GoToAttention => "go-attention",
     GoToHistory => "go-history",
+    GoToUsage => "go-usage",
     GoToAchievements => "go-achievements",
     GoToSettings => "go-settings",
 

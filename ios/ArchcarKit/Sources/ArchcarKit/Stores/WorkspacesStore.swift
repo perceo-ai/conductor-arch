@@ -68,7 +68,7 @@ public final class WorkspacesStore {
              .providerInteractionRequested, .providerInteractionResolved:
             return true
         case .sessionScreenUpdated, .sessionMessagesUpdated, .chatQueueUpdated,
-             .chatPlanUpdated, .chatThreadRenamed, .sessionCapabilitiesChanged,
+             .chatPlanUpdated, .chatStopChanged, .chatThreadRenamed, .sessionCapabilitiesChanged,
              .archductorsChanged, .unknown:
             return false
         }

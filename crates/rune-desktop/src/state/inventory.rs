@@ -2,9 +2,12 @@
 //! workspaces and Archductors. The daemon is the source of truth; this is a
 //! cache that is replaced whole whenever the daemon says it changed.
 
+use std::sync::Arc;
+
 use archductor_core::archcar::protocol::{ArchcarRepositorySummary, ArchcarWorkspaceSummary};
 use archductor_core::archductors::{Archductor, ArchductorTarget, watched};
 
+use crate::domain::pull_request::PullRequestLinks;
 use crate::domain::{Lifecycle, WorkspaceFacts};
 
 /// Whether a list has been read from the daemon yet.
@@ -43,6 +46,7 @@ pub struct Inventory {
     repositories: Vec<ArchcarRepositorySummary>,
     workspaces: Vec<ArchcarWorkspaceSummary>,
     facts: Vec<WorkspaceFacts>,
+    pull_requests: Arc<PullRequestLinks>,
     archductors: Vec<Archductor>,
     /// Workspaces the person archived that the daemon still lists as open:
     /// it is on its way, and the lists here do not wait for it.
@@ -101,6 +105,12 @@ impl Inventory {
         self.facts.iter().find(|workspace| workspace.name == name)
     }
 
+    /// The pull requests of the workspaces, by address.
+    #[must_use]
+    pub const fn pull_requests(&self) -> &Arc<PullRequestLinks> {
+        &self.pull_requests
+    }
+
     #[must_use]
     pub fn archductors(&self) -> &[Archductor] {
         &self.archductors
@@ -142,6 +152,7 @@ impl Inventory {
             .iter()
             .map(WorkspaceFacts::from_summary)
             .collect();
+        self.pull_requests = Arc::new(PullRequestLinks::of(&workspaces));
         self.workspaces = workspaces;
         let facts = &mut self.facts;
         self.put_away.retain(|name| {

@@ -10,7 +10,8 @@ use archductor_core::session_kind::SessionKind;
 use super::super::{ChatSummary, chats, file_tab};
 use super::{background, closed, model, seams};
 use crate::daemon::DaemonError;
-use crate::domain::chat::{Effort, Generation};
+use crate::domain::chat::card::subagent;
+use crate::domain::chat::{Effort, Generation, timeline};
 use crate::domain::{ChatId, WorkspaceId};
 use crate::expect_response;
 use crate::state::{AppState, Load, Route};
@@ -40,6 +41,10 @@ pub enum Msg {
         workspace: WorkspaceId,
         chat: ChatId,
     },
+    /// Show the work of the subagent under this card, in a tab beside its
+    /// chat's.
+    ShowSubagent { chat: ChatId, row: String },
+    CloseSubagent { chat: ChatId, row: String },
     /// Bring the workspace's open file back in front of its chat.
     ShowFile(WorkspaceId),
     CloseFile(WorkspaceId),
@@ -68,6 +73,8 @@ pub fn update(app: &mut AppState, msg: Msg) {
             result,
         } => started(app, workspace, asked, *result),
         Msg::Select { workspace, chat } => show(app, workspace, chat),
+        Msg::ShowSubagent { chat, row } => show_subagent(app, chat, row),
+        Msg::CloseSubagent { chat, row } => close_subagent(app, chat, &row),
         Msg::ShowFile(workspace) => {
             app.screens.workspace.chat_tabs.file_behind.remove(&workspace);
         }
@@ -91,9 +98,40 @@ pub fn update(app: &mut AppState, msg: Msg) {
 pub(super) fn show(app: &mut AppState, workspace: WorkspaceId, chat: ChatId) {
     chats::select(app, workspace, chat);
     let tabs = &mut app.screens.workspace.chat_tabs;
+    if let Some(subagents) = tabs.subagents.get_mut(&chat) {
+        subagents.showing = None;
+    }
     tabs.file_behind.insert(workspace);
     // The whole shell, so the tab's close button comes into view with it.
     tabs.reveal = Some(model::shell_key(chat));
+}
+
+fn show_subagent(app: &mut AppState, chat: ChatId, row: String) {
+    let Some(workspace) = model::workspace_of(app, chat) else {
+        return;
+    };
+    let rows = app.screens.workspace.chat.chat(chat.0).map(|chat| chat.rows.as_slice());
+    let task = rows
+        .and_then(|rows| timeline::find(rows, &row))
+        .map(|card| subagent::task(&card.title));
+    show(app, workspace, chat);
+    let tabs = &mut app.screens.workspace.chat_tabs;
+    let subagents = tabs.subagents.entry(chat).or_default();
+    if !subagents.open.iter().any(|(open, _)| *open == row) {
+        subagents.open.push((row.clone(), task.unwrap_or_default()));
+    }
+    tabs.reveal = Some(model::subagent_key(&row));
+    subagents.showing = Some(row);
+}
+
+fn close_subagent(app: &mut AppState, chat: ChatId, row: &str) {
+    let Some(subagents) = app.screens.workspace.chat_tabs.subagents.get_mut(&chat) else {
+        return;
+    };
+    subagents.open.retain(|(open, _)| open != row);
+    if subagents.showing.as_deref() == Some(row) {
+        subagents.showing = None;
+    }
 }
 
 /// Go to `chat` in the named workspace, from anywhere in the app. False, and
@@ -112,6 +150,9 @@ pub fn go_to(app: &mut AppState, workspace: &str, chat: ChatId) -> bool {
     app.prefs.view_mut(&daemon).last_chats.insert(id, chat);
     save_prefs(app);
     let tabs = &mut app.screens.workspace.chat_tabs;
+    if let Some(subagents) = tabs.subagents.get_mut(&chat) {
+        subagents.showing = None;
+    }
     tabs.file_behind.insert(id);
     tabs.reveal = Some(model::shell_key(chat));
     let name = workspace.to_owned();
@@ -260,6 +301,7 @@ fn closed_chat(
     chats::remove(app, workspace, chat);
     let tabs = &mut app.screens.workspace.chat_tabs;
     tabs.asked.remove(&chat);
+    tabs.subagents.remove(&chat);
     tabs.context.forget(chat);
     // `CloseChatThread` only marks the chat closed; it does not stop its
     // agent. `forget` keeps a live session's facts rather than losing them

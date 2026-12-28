@@ -14,6 +14,7 @@ fn the_page_commands_reach_every_page() {
         (Id::GoToAttention, Route::Attention),
         (Id::GoToHistory, Route::History),
         (Id::GoToAchievements, Route::Achievements),
+        (Id::GoToUsage, Route::Usage),
         (Id::GoToSettings, Route::Settings),
         (Id::GoToDashboard, Route::Dashboard),
     ];

@@ -92,6 +92,17 @@ pub fn picture(id: &str, index: usize) -> String {
     format!("{}-picture-{index}", row(id))
 }
 
+/// The dialog that shows one picture large, and what is in it.
+#[must_use]
+pub fn viewer(thread_id: i64) -> String {
+    format!("chat-viewer-{thread_id}")
+}
+
+#[must_use]
+pub fn viewer_part(thread_id: i64, part: &str) -> String {
+    format!("{}-{part}", viewer(thread_id))
+}
+
 /// The banner holding a permission or a question.
 #[must_use]
 pub fn prompt(thread_id: i64) -> String {
@@ -132,4 +143,22 @@ pub fn find(thread_id: i64) -> String {
 #[must_use]
 pub fn find_input(thread_id: i64) -> String {
     format!("chat-find-{thread_id}-input")
+}
+
+/// The line beside a subagent's rows, which closes the card.
+#[must_use]
+pub fn nested_line(row: &str) -> String {
+    format!("chat-nested-line-{row}")
+}
+
+/// The button that opens a subagent's work in a tab.
+#[must_use]
+pub fn open_in_tab(row: &str) -> String {
+    format!("chat-open-tab-{row}")
+}
+
+/// The viewport of a subagent's tab.
+#[must_use]
+pub fn subagent(row: &str) -> String {
+    format!("chat-subagent-{row}")
 }

@@ -68,6 +68,9 @@ impl Motion {
     /// The opacity of a control that keeps out of the way inside a row or a
     /// tab: shown at this once the pointer or the keyboard reaches its row.
     pub const QUIET_OPACITY: f32 = 0.55;
+    /// The opacity of a message the agent has not read yet: plainly less
+    /// than the others, and still easy to read.
+    pub const UNREAD_OPACITY: f32 = 0.7;
 }
 
 /// The chat's generation loader: a wave crossing a grid of dots.

@@ -45,6 +45,9 @@ pub fn item(id: &str, class: &str, body: &str) -> ArchcarProjectionItem {
         background_agent: false,
         images: Vec::new(),
         origin: None,
+        unread: false,
+        exit_code: None,
+        background_task: None,
     }
 }
 
@@ -219,6 +222,13 @@ impl FakeChat {
         inner.items.push(ArchcarProjectionItem { sequence, ..item });
     }
 
+    /// Row `id` now stands at `status`.
+    pub fn set_status(&self, id: &str, status: &str) {
+        for item in self.lock().items.iter_mut().filter(|item| item.id == id) {
+            status.clone_into(&mut item.status);
+        }
+    }
+
     /// The reader says `text`.
     pub fn user(&self, text: &str) {
         {
@@ -256,8 +266,19 @@ impl FakeChat {
 
     /// The agent's session, or `None` for no session.
     pub fn set_session(&self, session: Option<(AgentSessionState, bool)>) {
+        let session_id = self.session_id();
+        self.set_session_as(session_id, session);
+    }
+
+    /// The id of the session [`Self::set_session`] sets.
+    #[must_use]
+    pub fn session_id(&self) -> i64 {
+        self.lock().thread_id + 1_000
+    }
+
+    /// The same for a session of another id, such as the one after a restart.
+    pub fn set_session_as(&self, session_id: i64, session: Option<(AgentSessionState, bool)>) {
         let mut inner = self.lock();
-        let session_id = inner.thread_id + 1_000;
         inner.session = session.map(|(runtime_state, ready)| ArchcarChatLiveSession {
             session_id,
             status: "running".to_owned(),

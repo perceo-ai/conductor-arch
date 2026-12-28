@@ -62,6 +62,8 @@ public enum ArchcarResponse: Sendable {
     case providerUsage([ProviderUsageReport])
     case workspaceLifecycleRecovery(recovered: Int, reconciledProcesses: Int)
     case updateStatus(UpdateStatus)
+    case chatStops([ChatStop])
+    case alwaysContinue(Bool)
     case workspaceCreated(name: String)
     case workspaceUpdated(name: String)
     case workspaceRemoved(name: String)
@@ -99,6 +101,7 @@ extension ArchcarResponse: Decodable {
         case prompt
         case visibleInput = "visible_input"
         case summaries, result, tasks, overlaps, briefing, scripts, process, log
+        case stops, enabled
         case scope, toml, layer, report, clients, skills, recovered, status
         case bodyMarkdown = "body_markdown"
         case reconciledProcesses = "reconciled_processes"
@@ -320,6 +323,10 @@ extension ArchcarResponse: Decodable {
             self = .workspaceLifecycleRecovery(
                 recovered: try container.decode(Int.self, forKey: .recovered),
                 reconciledProcesses: try container.decode(Int.self, forKey: .reconciledProcesses))
+        case "chat_stops":
+            self = .chatStops(try container.decode([ChatStop].self, forKey: .stops))
+        case "always_continue":
+            self = .alwaysContinue(try container.decode(Bool.self, forKey: .enabled))
         case "update_status":
             self = .updateStatus(try container.decode(UpdateStatus.self, forKey: .status))
         case "error":

@@ -68,6 +68,8 @@ public enum ArchcarEvent: Sendable {
     case sessionScreenUpdated(sessionID: Int64)
     case sessionMessagesUpdated(threadID: Int64)
     case chatQueueUpdated(threadID: Int64)
+    /// A chat stopped, was told to continue, or went on.
+    case chatStopChanged(threadID: Int64)
     case chatPlanUpdated(threadID: Int64, planMode: Bool, planPath: String?)
     case sessionExited(sessionID: Int64, exitCode: Int?)
     case sessionError(sessionID: Int64?, threadID: Int64?, message: String)
@@ -90,7 +92,7 @@ public enum ArchcarEvent: Sendable {
         "session_exited", "session_error", "provider_interaction_requested",
         "provider_interaction_resolved", "background_task_updated", "summary_updated",
         "task_updated", "workspace_renamed", "chat_thread_renamed", "inventory_changed",
-        "archductors_changed"
+        "archductors_changed", "chat_stop_changed"
     ]
 }
 
@@ -144,6 +146,8 @@ extension ArchcarEvent: Decodable {
             self = .sessionMessagesUpdated(threadID: try c.decode(Int64.self, forKey: .threadID))
         case "chat_queue_updated":
             self = .chatQueueUpdated(threadID: try c.decode(Int64.self, forKey: .threadID))
+        case "chat_stop_changed":
+            self = .chatStopChanged(threadID: try c.decode(Int64.self, forKey: .threadID))
         case "chat_plan_updated":
             self = .chatPlanUpdated(
                 threadID: try c.decode(Int64.self, forKey: .threadID),

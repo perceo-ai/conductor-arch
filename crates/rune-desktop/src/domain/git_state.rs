@@ -6,7 +6,7 @@
 
 use archductor_core::github_pr::PullRequestCheckCounts;
 
-use super::workspace::{CheckVerdict, PullRequestState, WorkspaceFacts};
+use super::workspace::{CheckVerdict, PullRequest, PullRequestState, WorkspaceFacts};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GitStateKind {
@@ -66,6 +66,21 @@ impl GitStateKind {
                 | Self::BehindBase
                 | Self::Ready
         )
+    }
+}
+
+impl GitStateKind {
+    /// Where `pull_request` stands on GitHub, whatever its workspace holds.
+    #[must_use]
+    pub const fn of_pull_request(pull_request: &PullRequest) -> Self {
+        match (pull_request.state, pull_request.checks) {
+            (PullRequestState::Merged, _) => Self::Merged,
+            (PullRequestState::Closed, _) => Self::Closed,
+            (PullRequestState::Open, CheckVerdict::Failed) => Self::ChecksFailed,
+            (PullRequestState::Open, CheckVerdict::Running) => Self::ChecksRunning,
+            (PullRequestState::Open, CheckVerdict::Unknown) => Self::ChecksUnknown,
+            (PullRequestState::Open, CheckVerdict::Passed) => Self::Ready,
+        }
     }
 }
 

@@ -58,6 +58,14 @@ the accepted values are the provider's, not Archductor's.
 `session open` prints or runs the equivalent command for an external terminal
 instead of a managed session — useful when you want the agent's own TUI.
 
+## When an agent stops
+
+A chat that stopped and will not go on by itself has a red mark on its tab. Rest
+on the tab to see why: signed out, a usage limit, out of credits, or cut off.
+When the agent is signed out, its chat offers **Sign in**, which runs the
+agent's own sign-in command in a terminal of the workspace, on the machine the
+agent runs on. `archductor archcar stops` lists the same chats.
+
 ## Queueing versus steering
 
 This is the part worth internalising.
@@ -74,8 +82,15 @@ typed into a terminal. Consequences:
 ```bash
 archductor session send fix-auth --kind codex "Also add a regression test"
 archductor archcar queue list <thread-id>
+archductor archcar queue edit <queue-id> "Also add two regression tests"
 archductor archcar queue remove <queue-id>
 ```
+
+You can change a message while it waits. In the app, press the pencil on it:
+its text opens in the message box, and your own draft comes back once you save
+or cancel. Until then that message and the ones behind it are not sent, for
+half an hour at most. After that they go out as they were. The line above the
+queue says what it waits for: the running turn, a usage limit, or your edit.
 
 `session send` to an agent that is mid-turn does not wait for it: the message
 goes into that queue and the command says so (`queued claude message #7 ...
@@ -420,6 +435,7 @@ archductor archcar stops --all --json
 | Spending | Credits or a spending limit ran out. Waiting does not help. |
 | Signed out | The provider no longer accepts this machine's sign-in. |
 | Too many requests | A short rate limit, which the agent's own CLI retries. |
+| Cut off | The agent crashed, or Archductor was closed or restarted, in the middle of the turn. |
 | Not recognised | Anything else. Archductor does not guess from the wording of a message. |
 
 At a usage limit, messages waiting in the chat's queue stay there instead of
@@ -450,10 +466,36 @@ archductor archcar continue 12            # after the reset, or now if it has pa
 archductor archcar continue 12 --cancel   # before it has happened
 ```
 
+A turn that was cut off can be continued the same way, at once. This continues
+all of them, for example after a restart:
+
+```bash
+archductor archcar continue --interrupted
+```
+
+It leaves out a chat that was cut off again within ten minutes of being resumed,
+because that chat may be the reason. Continue it by its number if you want to.
+The agents start one after the other, 20 seconds apart for each provider. If one
+cannot be started, its chat is offered to you again. That holds after a usage
+limit too, also for a chat that was to continue without being asked.
+
 The agent is then told to continue where it left off, ahead of anything else in
 the queue. The offer is made for each limit anew, and never for the other
 reasons. Stopping or closing the chat ends an accepted offer. Taking it back
 leaves the chat as it was: one you had stopped stays stopped.
+
+To have every chat continue without being asked:
+
+```bash
+archductor archcar always-continue        # is it on
+archductor archcar always-continue on     # `off` turns it back off
+```
+
+It is off until you turn it on, and is also under Settings, General in the
+desktop app. It counts for limits reached from then on: a chat that is stopped
+already keeps the answer it has. You can still take each "Continue" back, and
+stopping a chat ends it as before. When the provider names no usable reset time,
+or the computer slept more than twelve hours past it, the chat asks after all.
 
 `--json` includes the shape of what the provider sent: field names, codes and
 numbers, never message text. The last 200 past stops are kept. The desktop and

@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use archductor_core::archcar::harness_contract::ProviderInteractionKind;
 use archductor_core::archcar::protocol::{
     AgentProviderSummary, ArchcarChatLiveSession, ArchcarChatSnapshot, ArchcarChatThread,
-    ArchcarInputKind, ArchcarMessage, ArchcarRequest, ArchcarResponse, QueuedArchcarInput,
+    ArchcarInputKind, ArchcarRequest, ArchcarResponse, QueuedArchcarInput,
 };
-use archductor_core::codex_tui::CodexContextUsage;
+use archductor_core::chat_usage::{ChatUsage, ContextUsage, UsageTokens};
 use archductor_core::provider_interactions::{ProviderInteractionRecord, ProviderInteractionStatus};
+use archductor_core::provider_usage::{ProviderUsageReport, UsageMeter};
 use archductor_core::session_kind::SessionKind;
 use archductor_core::session_state::AgentSessionState;
 use archductor_core::skills::Skill;
@@ -32,9 +33,12 @@ struct Inner {
     approval_mode: Option<String>,
     session: Option<AgentSessionState>,
     pending_plan: bool,
-    context_used: Option<u8>,
+    context_used: Option<(i64, Option<i64>)>,
     refuse: bool,
     limit: Option<ChatStop>,
+    plan_used: Option<i64>,
+    /// Other chats that stopped.
+    others: Vec<ChatStop>,
 }
 
 /// Cheap to clone; clones share one desk.
@@ -53,6 +57,7 @@ fn queued(id: i64, text: &str) -> QueuedArchcarInput {
         session_kind: SessionKind::CLAUDE,
         created_at: WHEN.to_owned(),
         updated_at: WHEN.to_owned(),
+        editing_until: None,
     }
 }
 
@@ -88,6 +93,26 @@ fn skill(name: &str, description: &str) -> Skill {
         description: description.to_owned(),
         providers: vec!["claude".to_owned()],
         plugin: false,
+    }
+}
+
+fn plan(percent_used: i64) -> ProviderUsageReport {
+    ProviderUsageReport {
+        provider_key: "claude".to_owned(),
+        display_name: "Claude".to_owned(),
+        status: "ok".to_owned(),
+        plan: None,
+        account: None,
+        message: None,
+        meters: vec![UsageMeter {
+            label: "Session".to_owned(),
+            percent_used,
+            detail: None,
+            resets_at: None,
+            severity: "normal".to_owned(),
+        }],
+        manage_url: None,
+        checked_at: 0,
     }
 }
 
@@ -137,6 +162,7 @@ pub fn five_hour_limit(resets_at: i64) -> ChatStop {
         parked: false,
         continuing: false,
         can_continue: true,
+        cut_off_again: false,
         continues_at: Some(resets_at + 60),
         shapes: Vec::new(),
     }
@@ -157,6 +183,19 @@ impl Desk {
         }
     }
 
+    /// Queue a message that says one thing to the agent and another to people.
+    pub fn queue_as(&self, input: &str, visible: &str) {
+        self.queue(&[input]);
+        let mut inner = self.lock();
+        let queued = inner.queue.last_mut().expect("just queued");
+        queued.visible_input = Some(visible.to_owned());
+    }
+
+    /// The first message leaves the queue.
+    pub fn send_first(&self) {
+        self.lock().queue.remove(0);
+    }
+
     pub fn queued(&self) -> Vec<String> {
         self.lock().queue.iter().map(|queued| queued.input.clone()).collect()
     }
@@ -175,12 +214,21 @@ impl Desk {
         self.lock().limit = limit;
     }
 
+    pub fn set_other_stops(&self, others: Vec<ChatStop>) {
+        self.lock().others = others;
+    }
+
     pub fn set_pending_plan(&self, pending: bool) {
         self.lock().pending_plan = pending;
     }
 
-    pub fn set_context_used(&self, percent: u8) {
-        self.lock().context_used = Some(percent);
+    pub fn set_context_used(&self, used: i64, window: Option<i64>) {
+        self.lock().context_used = Some((used, window));
+    }
+
+    /// How much of the Claude plan's session limit is used, in percent.
+    pub fn set_plan_used(&self, percent: i64) {
+        self.lock().plan_used = Some(percent);
     }
 
     /// The fixture inventory, with this desk's chat in its first workspace.
@@ -255,11 +303,17 @@ impl Desk {
                 | ArchcarRequest::EnsureChatThreadSession { .. }
                 | ArchcarRequest::SaveChatPaste { .. }
                 | ArchcarRequest::ContinueChat { .. }
+                | ArchcarRequest::ResumeInterruptedChats
+                | ArchcarRequest::SaveQueuedChatInput { .. }
         );
         if changes && inner.refuse {
             return Some(Self::refused());
         }
         match request {
+            ArchcarRequest::GetProviderUsage { .. } => {
+                let percent = inner.plan_used?;
+                Some(ArchcarResponse::ProviderUsage { providers: vec![plan(percent)], collected_at: 0 })
+            }
             ArchcarRequest::ListChatThreads { workspace } if workspace == fixtures::FIRST_WORKSPACE => {
                 Some(ArchcarResponse::ChatThreads {
                     workspace: workspace.clone(),
@@ -278,7 +332,17 @@ impl Desk {
                 })
             }
             ArchcarRequest::ListChatStops { .. } => {
-                Some(ArchcarResponse::ChatStops { stops: inner.limit.iter().cloned().collect() })
+                Some(ArchcarResponse::ChatStops {
+                    stops: inner.limit.iter().chain(&inner.others).cloned().collect(),
+                })
+            }
+            ArchcarRequest::ResumeInterruptedChats => {
+                let Inner { limit, others, .. } = &mut *inner;
+                for stop in limit.iter_mut().chain(others) {
+                    stop.continuing = true;
+                    stop.can_continue = false;
+                }
+                Some(ArchcarResponse::ChatStops { stops: limit.iter().cloned().collect() })
             }
             ArchcarRequest::ContinueChat { cancel, .. } => {
                 let limit = inner.limit.as_mut()?;
@@ -328,6 +392,18 @@ impl Desk {
                     inputs: inner.queue.clone(),
                 })
             }
+            ArchcarRequest::EditQueuedChatInput { queue_id, editing } => {
+                let queued = inner.queue.iter_mut().find(|queued| queued.id == *queue_id)?;
+                queued.editing_until = editing.then_some(1);
+                Some(ArchcarResponse::QueuedChatInput { input: queued.clone() })
+            }
+            ArchcarRequest::SaveQueuedChatInput { queue_id, input, visible_input } => {
+                let queued = inner.queue.iter_mut().find(|queued| queued.id == *queue_id)?;
+                queued.editing_until = None;
+                queued.input.clone_from(input);
+                queued.visible_input.clone_from(visible_input);
+                Some(ArchcarResponse::QueuedChatInput { input: queued.clone() })
+            }
             ArchcarRequest::RemoveQueuedChatInput { queue_id } => {
                 let at = inner.queue.iter().position(|queued| queued.id == *queue_id)?;
                 let input = inner.queue.remove(at);
@@ -340,6 +416,9 @@ impl Desk {
             | ArchcarRequest::SetSessionFastMode { .. }
             | ArchcarRequest::EnsureChatThreadSession { .. }
             | ArchcarRequest::ResolveProviderInteraction { .. } => Some(ArchcarResponse::Ack),
+            ArchcarRequest::SpawnSession { workspace, kind, .. } => {
+                Some(ArchcarResponse::SessionSpawnQueued { workspace: workspace.clone(), kind: *kind })
+            }
             ArchcarRequest::SaveChatPaste { .. } => Some(ArchcarResponse::ChatPasteSaved {
                 relative_path: ".context/archductor/7/paste-1.txt".to_owned(),
                 label: "paste-1.txt".to_owned(),
@@ -370,20 +449,28 @@ impl Desk {
                 .map(str::to_owned)
                 .to_vec(),
             }),
-            ArchcarRequest::GetSessionMessages { thread_id } => Some(ArchcarResponse::SessionMessages {
-                thread_id: *thread_id,
-                messages: vec![ArchcarMessage {
-                    id: 1,
-                    role: "assistant".to_owned(),
-                    content: String::new(),
-                    source: "agent".to_owned(),
-                    inline_event: None,
-                    context_usage: inner.context_used.map(|percent| CodexContextUsage {
-                        percent: Some(percent),
-                        used_tokens: None,
-                        total_tokens: None,
+            ArchcarRequest::GetChatUsage { thread_id } => Some(ArchcarResponse::ChatUsage {
+                usage: ChatUsage {
+                    thread_id: *thread_id,
+                    context: inner.context_used.map(|(used_tokens, window_tokens)| ContextUsage {
+                        used_tokens,
+                        window_tokens,
+                        percent: window_tokens
+                            .and_then(|window| u8::try_from(used_tokens * 100 / window).ok()),
+                        measured_at: 1,
                     }),
-                }],
+                    tokens: Some(UsageTokens {
+                        input: 1_200,
+                        cache_read: 640_000,
+                        cache_write: None,
+                        output: 9_300,
+                        thinking: None,
+                    }),
+                    estimated_cost_micros: Some(1_840_000),
+                    cost_complete: true,
+                    tokens_complete: true,
+                    cache_write_complete: true,
+                },
             }),
             _ => None,
         }

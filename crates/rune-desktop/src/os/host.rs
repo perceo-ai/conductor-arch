@@ -237,6 +237,20 @@ impl Host {
         Ok(bytes)
     }
 
+    /// Write a file where a person asked for it, over any that is there.
+    ///
+    /// # Errors
+    /// The reason, as the operating system gave it.
+    pub fn save_file(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        match self {
+            Self::System(_) => std::fs::write(path, bytes).map_err(|error| error.to_string()),
+            Self::Scripted(_) => {
+                self.write(path, bytes);
+                Ok(())
+            }
+        }
+    }
+
     #[must_use]
     pub fn exists(&self, path: &Path) -> bool {
         self.script(|script| script.paths.contains(path))

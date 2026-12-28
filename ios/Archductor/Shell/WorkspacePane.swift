@@ -483,11 +483,20 @@ private struct ChatTab: View {
     let marks: Namespace.ID
     let action: () -> Void
 
+    private func color(of tone: ChatTabIndicator.Tone) -> Color {
+        switch tone {
+        case .warning: palette.warning
+        case .failure: palette.danger
+        case .quiet: palette.textQuiet
+        }
+    }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: ShellMetrics.tight) {
                 // The desktop's marks: a spinner while the agent works, a
-                // question's dot in the warning colour, unseen work faint.
+                // question's dot in the warning colour, a
+                // stopped chat's in the error colour, unseen work faint.
                 switch mark.indicator {
                 case .spinner:
                     ProgressView()
@@ -496,7 +505,7 @@ private struct ChatTab: View {
                         .accessibilityHidden(true)
                 case .dot(let tone):
                     Circle()
-                        .fill(tone == .warning ? palette.warning : palette.textQuiet)
+                        .fill(color(of: tone))
                         .frame(width: ShellMetrics.dot, height: ShellMetrics.dot)
                 case .none:
                     EmptyView()

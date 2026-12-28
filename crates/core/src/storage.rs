@@ -736,6 +736,28 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         "parked_at",
         "ALTER TABLE turn_stops ADD COLUMN parked_at INTEGER",
     )?;
+    // Set while a person edits a queued message, which keeps it in the queue.
+    ensure_column(
+        conn,
+        "chat_queued_inputs",
+        "editing_until",
+        "ALTER TABLE chat_queued_inputs ADD COLUMN editing_until INTEGER",
+    )?;
+    // When the person last resumed the turn that was cut off.
+    ensure_column(
+        conn,
+        "turn_stops",
+        "resumed_at",
+        "ALTER TABLE turn_stops ADD COLUMN resumed_at INTEGER",
+    )?;
+    // The message this stop refused, while it is not certain that the turn is
+    // over; see `put_back_refused_messages`.
+    ensure_column(
+        conn,
+        "turn_stops",
+        "refused_input_id",
+        "ALTER TABLE turn_stops ADD COLUMN refused_input_id TEXT",
+    )?;
     ensure_column(
         conn,
         "processes",

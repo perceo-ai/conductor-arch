@@ -109,7 +109,10 @@ fn parts_not_known_are_missing_and_an_unknown_chat_is_an_error() {
     let usage = store.chat_usage(thread).unwrap();
     assert_eq!(
         serde_json::to_value(&usage).unwrap(),
-        json!({"thread_id": thread, "cost_complete": false})
+        json!({
+            "thread_id": thread, "cost_complete": false,
+            "tokens_complete": true, "cache_write_complete": true,
+        })
     );
     assert!(store.chat_usage(thread + 1).is_err());
     assert!(!store.record_context_fill(thread + 1, used(1)).unwrap());

@@ -15,7 +15,7 @@ use crate::state::AppState;
 /// Put the saved message of a chat that just came on screen back in its
 /// input. Once per chat: after that, what is in the input is the message.
 pub fn restore(app: &mut AppState, thread_id: i64) {
-    let key = model::draft_key(app, thread_id);
+    let key = (app.daemon.identity(), thread_id);
     if app.screens.workspace.composer.home(&key).is_some() {
         return;
     }
@@ -30,7 +30,7 @@ pub fn restore(app: &mut AppState, thread_id: i64) {
     if let Some(saved) = saved {
         let mut unsent = Draft::default();
         unsent.append(&saved);
-        composer.draft_mut(key).restore(unsent);
+        composer.draft_mut((key.0, thread_id, None)).restore(unsent);
         composer.chat_mut(thread_id).menu_dismissed = true;
     }
 }
@@ -39,8 +39,9 @@ pub fn restore(app: &mut AppState, thread_id: i64) {
 /// those that were sent or cleared.
 pub fn collect(app: &mut AppState) {
     let composer = &app.screens.workspace.composer;
-    for ((daemon, chat), home) in composer.homes() {
-        let document = composer.draft(&(daemon.clone(), *chat)).document();
+    for (key, home) in composer.homes() {
+        let (daemon, chat) = key;
+        let document = composer.own_draft(key).document();
         let runs = if document.is_blank() { Vec::new() } else { runs(document) };
         app.prefs.daemons.keep_draft(daemon, *home, ChatId(*chat), runs);
     }
@@ -55,8 +56,9 @@ pub fn drop_forgotten(app: &mut AppState) {
     let composer = &app.screens.workspace.composer;
     let gone: Vec<_> = composer
         .homes()
-        .filter(|((on, chat), home)| {
-            let blank = composer.draft(&(on.clone(), *chat)).is_blank();
+        .filter(|(key, home)| {
+            let (on, chat) = key;
+            let blank = composer.own_draft(key).is_blank();
             *on == daemon && home.is_some() && !blank && view.draft(**home, ChatId(*chat)).is_none()
         })
         .map(|(key, _)| key.clone())
@@ -69,10 +71,10 @@ pub fn drop_forgotten(app: &mut AppState) {
 /// Whether chat `chat` holds a message that was not sent.
 #[must_use]
 pub fn has_draft(app: &AppState, workspace: WorkspaceId, chat: ChatId) -> bool {
-    let key = model::draft_key(app, chat.0);
+    let key = (app.daemon.identity(), chat.0);
     let composer = &app.screens.workspace.composer;
     if composer.home(&key).is_some() {
-        !composer.draft(&key).is_blank()
+        !composer.own_draft(&key).is_blank()
     } else {
         app.prefs.view(&key.0).draft(Some(workspace), chat).is_some()
     }
@@ -104,9 +106,10 @@ pub fn workspace_has_draft(app: &AppState, workspace: WorkspaceId) -> bool {
 pub fn is_writing(app: &AppState) -> bool {
     let composer = &app.screens.workspace.composer;
     composer.changed_lately()
-        && composer
-            .homes()
-            .any(|(key, _)| !composer.draft(key).is_blank())
+        && (composer.is_editing()
+            || composer
+                .homes()
+                .any(|(key, _)| !composer.own_draft(key).is_blank()))
 }
 
 fn runs(document: Document) -> Vec<DraftRun> {
@@ -114,16 +117,23 @@ fn runs(document: Document) -> Vec<DraftRun> {
         Node::Text(text) => DraftRun::Text { text },
         Node::Chip(Chip::File { path }) => DraftRun::File { path },
         Node::Chip(Chip::Command { name }) => DraftRun::Command { name },
+        Node::Chip(Chip::Quote { text }) => DraftRun::Quote { text },
+        Node::Chip(Chip::PullRequest { number, url }) => DraftRun::PullRequest { number, url },
     };
     document.0.into_iter().map(run).collect()
 }
 
 fn document(runs: &[DraftRun]) -> Document {
-    let node = |run: &DraftRun| match run {
-        DraftRun::Text { text } => Some(Node::Text(text.clone())),
-        DraftRun::File { path } => Some(Node::Chip(Chip::File { path: path.clone() })),
-        DraftRun::Command { name } => Some(Node::Chip(Chip::Command { name: name.clone() })),
-        DraftRun::Unknown => None,
+    let node = |run: &DraftRun| {
+        let chip = match run.clone() {
+            DraftRun::Text { text } => return Some(Node::Text(text)),
+            DraftRun::File { path } => Chip::File { path },
+            DraftRun::Command { name } => Chip::Command { name },
+            DraftRun::Quote { text } => Chip::Quote { text },
+            DraftRun::PullRequest { number, url } => Chip::PullRequest { number, url },
+            DraftRun::Unknown => return None,
+        };
+        Some(Node::Chip(chip))
     };
     Document(runs.iter().filter_map(node).collect())
 }
