@@ -1,14 +1,14 @@
 use archductor_core::archcar::protocol::WorkspaceChangeScope;
-use rune::{El, Tx, col, row};
+use rune::{El, Tx, col, icon, row};
 use rune_kit::shell::SidebarRow;
-use rune_kit::{Button, ButtonVariant};
+use rune_kit::{Button, ButtonVariant, TextInput};
 
 use super::super::{Fetch, diff_viewer, file_tab};
-use super::{Msg, Panel, scope_picker, update};
+use super::{Msg, Panel, next_button, scope_picker, update};
 use crate::domain::changes::{ChangedFile, LineCounts};
 use crate::state::AppState;
 use crate::strings::{self, changes as copy};
-use crate::theme::{space, typography};
+use crate::theme::{size, space, typography};
 use crate::ui::{self, Ui, icons};
 use crate::ui::ScrollFaded as _;
 
@@ -29,6 +29,7 @@ pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
         .min_h(0.0)
         .fill(ui.theme.surface.panel.into())
         .child(header(ui, workspace, panel))
+        .children(tools(ui, workspace, panel))
         .child(body)
         .role("region")
         .label(copy::TITLE)
@@ -44,7 +45,7 @@ fn header(ui: &mut Ui, workspace: &str, panel: &Panel) -> El {
     let title = match panel.files.ready() {
         Some(files) if !files.is_empty() => title.child(
             ui::label(
-                &copy::file_count(files.len()),
+                &tally(files),
                 typography::CAPTION,
                 theme.text.faint,
             )
@@ -85,6 +86,52 @@ fn header(ui: &mut Ui, workspace: &str, panel: &Panel) -> El {
     }
 }
 
+/// `5 files`, or `2 of 5 viewed` once someone has begun to mark them.
+fn tally(files: &[ChangedFile]) -> String {
+    match files.iter().filter(|file| file.viewed).count() {
+        0 => copy::file_count(files.len()),
+        viewed => copy::viewed_count(viewed, files.len()),
+    }
+}
+
+/// The filter, and the way to the next comment.
+fn tools(ui: &Ui, workspace: &str, panel: &Panel) -> Option<El> {
+    let next = next_button(ui, workspace, panel, "changes-next-comment");
+    let has_files = panel.files.ready().is_some_and(|files| !files.is_empty());
+    if !has_files && next.is_none() {
+        return None;
+    }
+    let (lens, clear) = (workspace.to_owned(), Msg::ClearFilter(workspace.to_owned()));
+    let filter = TextInput::new(&panel.filter)
+        .label(copy::FILTER)
+        .placeholder(copy::FILTER)
+        .leading_icon(&icons::SEARCH)
+        .width(None)
+        .on_edit(move |app: &mut AppState| {
+            &mut app.screens.workspace.changes.panel_mut(&lens).filter
+        });
+    let filter = if panel.filter.text.is_empty() {
+        filter
+    } else {
+        filter.trailing(
+            ui::icon_button(&icons::X, copy::CLEAR_FILTER)
+                .on_press(move |app: &mut AppState| update(app, clear.clone()))
+                .build(&ui.kit)
+                .key("changes-filter-clear"),
+        )
+    };
+    let filter = filter.build(&ui.kit).key("changes-filter");
+    let line = row()
+        .w_full()
+        .px(space::LG)
+        .pb(space::MD)
+        .gap(space::SM)
+        .items_center()
+        .child(col().grow(1.0).min_w(0.0).child(filter))
+        .children(next);
+    Some(line)
+}
+
 fn list(
     ui: &Ui,
     workspace: &str,
@@ -92,7 +139,11 @@ fn list(
     files: &[ChangedFile],
     open: Option<(&str, &WorkspaceChangeScope)>,
 ) -> El {
-    let rows = files.iter().map(|file| {
+    let listed: Vec<&ChangedFile> = files.iter().filter(|file| panel.lists(file)).collect();
+    if listed.is_empty() {
+        return note(ui, copy::NO_MATCH).key("changes-no-match");
+    }
+    let rows = listed.into_iter().map(|file| {
         let selected = open == Some((file.path.as_str(), &panel.scope));
         file_row(ui, workspace, &panel.scope, file, selected)
     });
@@ -149,6 +200,11 @@ fn counts(ui: &Ui, file: &ChangedFile) -> El {
     let trailing = match copy::staging(file.staging) {
         Some(label) => trailing.child(ui::label(label, typography::CAPTION, theme.text.faint)),
         None => trailing,
+    };
+    let trailing = if file.viewed {
+        trailing.child(icon(&icons::CHECK, size::ICON_SM).color(theme.status.success.into()))
+    } else {
+        trailing
     };
     match file.counts {
         // A file that only moved has no lines to count.

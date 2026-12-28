@@ -72,6 +72,7 @@ pub mod update_check;
 pub mod usage_prices;
 pub mod usage_records;
 pub mod usage_summary;
+pub mod viewed_files;
 pub mod workflow_actions;
 pub mod workspace;
 pub mod workspace_base;

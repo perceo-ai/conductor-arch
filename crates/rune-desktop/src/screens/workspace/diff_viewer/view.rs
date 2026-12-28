@@ -90,6 +90,15 @@ fn content(app: &AppState, ui: &Ui, workspace: &str, viewer: &Viewer) -> El {
         Fetch::Ready(()) if viewer.pane.has_files() || viewer.pane.commit().is_some() => {
             pane(app, ui, workspace)
         }
+        Fetch::Ready(()) if viewer.ignore_whitespace && viewer.open_file().is_some() => {
+            ui::empty_state(
+                ui,
+                &icons::PILCROW,
+                copy::ONLY_WHITESPACE,
+                copy::ONLY_WHITESPACE_DETAIL,
+            )
+            .key("diff-viewer-only-whitespace")
+        }
         Fetch::Ready(()) => ui::empty_state(
             ui,
             &icons::CIRCLE_CHECK,

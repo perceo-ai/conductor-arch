@@ -1,10 +1,11 @@
 use rune::{El, col, el, icon, row};
 
 use super::state::{Mode, OpenFile};
-use super::super::diff_viewer;
+use super::super::{changes, diff_viewer};
 use super::{Msg, comments, editor, preview, update};
 use crate::state::AppState;
 use crate::strings::changes as changes_copy;
+use crate::strings::diff_viewer as diff_copy;
 use crate::strings::files as copy;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Segments, Ui, icons};
@@ -62,7 +63,7 @@ pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
         .h_full()
         .min_h(0.0)
         .fill(ui.theme.surface.content.into())
-        .child(header(ui, workspace, file))
+        .child(header(app, ui, workspace, file))
         .child(hairline(ui))
         // Each workspace's file is drawn in a place of its own, so the kit
         // never carries one file's drawn rows over to another's.
@@ -93,7 +94,43 @@ const fn mode_label(mode: Mode) -> &'static str {
     }
 }
 
-fn header(ui: &Ui, workspace: &str, file: &OpenFile) -> El {
+/// What helps to read the file's changes, while they are on show.
+fn review_tools(app: &AppState, ui: &Ui, workspace: &str, file: &OpenFile) -> Vec<El> {
+    if file.mode != Mode::Diff {
+        return Vec::new();
+    }
+    let state = &app.screens.workspace;
+    let panel = state.changes.panel(workspace);
+    let next = changes::next_button(ui, workspace, panel, "file-next-comment");
+    let on = state.diff_viewer.viewer(workspace).ignore_whitespace;
+    let spaces = diff_viewer::Msg::IgnoreWhitespace {
+        workspace: workspace.to_owned(),
+        on: !on,
+    };
+    let spaces = ui::icon_toggle(
+        ui,
+        &icons::PILCROW,
+        diff_copy::IGNORE_WHITESPACE,
+        on,
+        move |app| diff_viewer::update(app, spaces.clone()),
+    )
+    .key("file-ignore-whitespace");
+    let viewed = panel.viewed(&file.path).map(|viewed| {
+        let mark = changes::Msg::SetViewed {
+            workspace: workspace.to_owned(),
+            path: file.path.clone(),
+            viewed: !viewed,
+        };
+        ui::toggle_button(ui, changes_copy::VIEWED, viewed, move |app| {
+            changes::update(app, mark.clone());
+        })
+        .help(changes_copy::VIEWED_HELP)
+        .key("file-viewed")
+    });
+    next.into_iter().chain([spaces]).chain(viewed).collect()
+}
+
+fn header(app: &AppState, ui: &Ui, workspace: &str, file: &OpenFile) -> El {
     let theme = &ui.theme;
     let modes = file.modes();
     let selected = modes
@@ -157,6 +194,7 @@ fn header(ui: &Ui, workspace: &str, file: &OpenFile) -> El {
     };
     header
         .child(el().grow(1.0))
+        .children(review_tools(app, ui, workspace, file))
         .child(switch)
         .child(
             ui::icon_button(&icons::X, copy::CLOSE)

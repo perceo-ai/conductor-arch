@@ -2,7 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use rune_kit::diff::{DiffState, FileDiff, LineRange};
+use rune::Tx;
+use rune_kit::diff::{DiffState, FileDiff, LineRange, LineRef, Side};
 
 use crate::domain::patch::{CommitHeader, Patch, Truncation, signed_text};
 
@@ -92,6 +93,15 @@ impl DiffPane {
     /// The file's whole text could not be read: its folds stay closed.
     pub fn text_unavailable(&mut self, index: usize) {
         self.state.fail_file_text(index);
+    }
+
+    /// Scroll to `line` of the first file as it is now.
+    pub fn scroll_to_line(&mut self, line: u32, tx: &mut Tx) {
+        let at = LineRef {
+            side: Side::New,
+            line,
+        };
+        self.state.scroll_to_line(0, at, tx);
     }
 
     /// How many lines are selected by their numbers.

@@ -334,7 +334,9 @@ archductor diff fix-auth --uncommitted          # staged and unstaged, vs HEAD
 archductor diff fix-auth --file src/auth.rs
 archductor diff fix-auth --name-only
 archductor archcar workspace-diff fix-auth      # everything vs the review base
+archductor archcar workspace-diff fix-auth --ignore-whitespace
 archductor archcar workspace-changes fix-auth --all
+archductor archcar mark-viewed fix-auth src/auth.rs          # until the file changes; --undo takes it back
 
 archductor conflicts fix-auth                   # sibling workspaces touching the same files
 archductor archcar commits fix-auth

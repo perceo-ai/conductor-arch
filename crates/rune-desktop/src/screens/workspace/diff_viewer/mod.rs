@@ -9,6 +9,7 @@ mod update;
 mod view;
 
 pub use state::{State, Target, Viewer};
+pub(super) use update::{on_tick, reveal};
 pub use update::{Msg, came_back, update};
 pub use view::{body, view};
 

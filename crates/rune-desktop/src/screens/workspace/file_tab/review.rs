@@ -3,6 +3,7 @@
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use archductor_core::workspace::ReviewComment;
 
+use super::super::changes;
 use super::update::{Msg, open_file, update};
 use crate::daemon::DaemonError;
 use crate::domain::workspace_file::{FileComment, LineEntry};
@@ -90,6 +91,7 @@ pub(super) fn comment_added(
             list.push(FileComment::from_record(&record));
             list.sort_by_key(|comment| (comment.line, comment.id));
             comments.load.settle(Ok(list));
+            changes::update(app, changes::Msg::CommentsMoved(workspace.to_owned()));
             return;
         }
         Err(DaemonError::Superseded) => return,

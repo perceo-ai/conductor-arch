@@ -297,6 +297,7 @@ mod tests {
             "restore_checkpoint",
             "delete_checkpoint",
             "write_workspace_file",
+            "set_file_viewed",
             "commit_workspace_changes",
             "create_branch",
             "checkout_branch",

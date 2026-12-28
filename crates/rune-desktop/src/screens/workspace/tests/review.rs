@@ -33,6 +33,7 @@ pub(in crate::screens::workspace) fn file(path: &str, counts: Option<(usize, usi
         staged: false,
         unstaged: false,
         untracked: false,
+        viewed: false,
     }
 }
 
@@ -124,6 +125,10 @@ pub(in crate::screens::workspace) fn daemon() -> FakeDaemon {
             workspace: workspace.clone(),
             commit: commit.clone(),
             diff: COMMIT_SHOW.to_owned(),
+        }),
+        ArchcarRequest::ListReviewComments { workspace, .. } => Some(ArchcarResponse::ReviewComments {
+            workspace: workspace.clone(),
+            comments: Vec::new(),
         }),
         ArchcarRequest::ReadWorkspaceFile { workspace, path } => {
             Some(ArchcarResponse::WorkspaceFileContent {

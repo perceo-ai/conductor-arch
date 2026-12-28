@@ -1,5 +1,7 @@
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse, WorkspaceChangeScope};
 
+use rune::Tx;
+
 use super::super::{Fetch, file_tab, is_showing};
 use super::Target;
 use crate::daemon::DaemonError;
@@ -19,6 +21,11 @@ pub enum Msg {
         sha: String,
     },
     Close(String),
+    /// Show or leave out changes that are only in spaces.
+    IgnoreWhitespace {
+        workspace: String,
+        on: bool,
+    },
     /// Read again after a failure, from the "Try again" button.
     Retry(String),
     /// The daemon says the workspace's files or commits moved.
@@ -58,6 +65,12 @@ pub fn update(app: &mut AppState, msg: Msg) {
             viewer.pane.clear();
             // A commit was in front of the open file: its diff comes back.
             file_tab::show_diff(app, &workspace);
+        }
+        Msg::IgnoreWhitespace { workspace, on } => {
+            let viewer = app.screens.workspace.diff_viewer.viewer_mut(&workspace);
+            viewer.ignore_whitespace = on;
+            viewer.load = Fetch::Loading;
+            read(app, &workspace);
         }
         Msg::Retry(workspace) => {
             app.screens.workspace.diff_viewer.viewer_mut(&workspace).load = Fetch::Loading;
@@ -112,12 +125,35 @@ pub fn came_back(app: &mut AppState, workspace: &str) {
     app.screens.workspace.diff_viewer.viewer_mut(workspace).shown += 1;
 }
 
+/// Scroll the open file's diff to `line` of the file as it is now, as soon
+/// as the diff is here.
+pub fn reveal(app: &mut AppState, workspace: &str, line: u32) {
+    app.screens.workspace.diff_viewer.viewer_mut(workspace).reveal = Some(line);
+}
+
+/// Once a frame: scroll to the line asked for. Returns whether it moved.
+pub fn on_tick(app: &mut AppState, tx: &mut Tx) -> bool {
+    let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
+        return false;
+    };
+    let viewer = app.screens.workspace.diff_viewer.viewer(&workspace);
+    if viewer.reveal.is_none() || viewer.load != Fetch::Ready(()) {
+        return false;
+    }
+    let viewer = app.screens.workspace.diff_viewer.viewer_mut(&workspace);
+    if let Some(line) = viewer.reveal.take() {
+        viewer.pane.scroll_to_line(line, tx);
+    }
+    true
+}
+
 fn open(app: &mut AppState, workspace: &str, target: Target) {
     let viewer = app.screens.workspace.diff_viewer.viewer_mut(workspace);
     if viewer.target.as_ref() == Some(&target) {
         return;
     }
     viewer.target = Some(target);
+    viewer.reveal = None;
     viewer.load = Fetch::Loading;
     viewer.shown += 1;
     viewer.pane.clear();
@@ -137,6 +173,7 @@ fn read(app: &mut AppState, workspace: &str) {
             workspace: workspace.clone(),
             path: Some(path.clone()),
             scope: scope.clone(),
+            ignore_whitespace: viewer.ignore_whitespace,
         },
         Target::Commit { sha } => ArchcarRequest::GetCommitDiff {
             workspace: workspace.clone(),

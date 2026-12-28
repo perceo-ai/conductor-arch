@@ -3377,12 +3377,16 @@ fn dispatch_request_with_auth(
         }
         ArchcarRequest::GetWorkspaceChanges { workspace, scope } => {
             let db_path = note_workspace_viewed(state, &workspace);
-            match WorkspaceStore::open_app(&db_path).and_then(|store| match &scope {
-                WorkspaceChangeScope::All => store.all_file_change_summaries(&workspace),
-                WorkspaceChangeScope::Uncommitted => store.diff_file_summaries(&workspace),
-                WorkspaceChangeScope::Commit { sha } => {
-                    store.file_summaries_for_commit(&workspace, sha)
-                }
+            match WorkspaceStore::open_app(&db_path).and_then(|store| {
+                let mut files = match &scope {
+                    WorkspaceChangeScope::All => store.all_file_change_summaries(&workspace)?,
+                    WorkspaceChangeScope::Uncommitted => store.diff_file_summaries(&workspace)?,
+                    WorkspaceChangeScope::Commit { sha } => {
+                        return store.file_summaries_for_commit(&workspace, sha);
+                    }
+                };
+                store.note_viewed(&workspace, &mut files)?;
+                Ok(files)
             }) {
                 Ok(files) => ArchcarResponse::WorkspaceChanges {
                     workspace,
@@ -3398,10 +3402,17 @@ fn dispatch_request_with_auth(
             workspace,
             path,
             scope,
+            ignore_whitespace,
         } => {
             let db_path = note_workspace_viewed(state, &workspace);
             match WorkspaceStore::open_app(&db_path).and_then(|store| {
-                scoped_workspace_diff(&store, &workspace, path.as_deref(), &scope)
+                scoped_workspace_diff(
+                    &store,
+                    &workspace,
+                    path.as_deref(),
+                    &scope,
+                    ignore_whitespace,
+                )
             }) {
                 Ok(diff) => ArchcarResponse::WorkspaceDiff { workspace, diff },
                 Err(err) => ArchcarResponse::Error {
@@ -3409,6 +3420,14 @@ fn dispatch_request_with_auth(
                 },
             }
         }
+        ArchcarRequest::SetFileViewed {
+            workspace,
+            path,
+            viewed,
+        } => with_store(state, |store| {
+            store.set_file_viewed(&workspace, &path, viewed)?;
+            Ok(ArchcarResponse::Ack)
+        }),
         ArchcarRequest::ListTodos { workspace } => {
             let db_path = state.lock().unwrap().db_path.clone();
             match WorkspaceStore::open_app(&db_path).and_then(|s| s.list_todos(&workspace)) {
@@ -8783,9 +8802,11 @@ fn scoped_workspace_diff(
     name: &str,
     path: Option<&str>,
     scope: &WorkspaceChangeScope,
+    ignore_whitespace: bool,
 ) -> Result<String> {
     let path_ref = path.map(Path::new);
     let diff = match scope {
+        _ if ignore_whitespace => store.diff_without_whitespace(name, path_ref, scope)?,
         WorkspaceChangeScope::All => store.unified_diff_against_base(name, path_ref)?,
         WorkspaceChangeScope::Uncommitted => store.uncommitted_diff(name, path_ref)?,
         WorkspaceChangeScope::Commit { sha } => store.commit_diff(name, sha, path_ref)?,

@@ -931,6 +931,17 @@ enum ArchcarCommand {
         /// Diff one commit's changes. Takes precedence over --uncommitted.
         #[arg(long, value_name = "SHA")]
         commit: Option<String>,
+        /// Leave out changes that are only in spaces and tabs.
+        #[arg(long)]
+        ignore_whitespace: bool,
+    },
+    /// Mark a changed file as viewed. The mark goes when the file changes.
+    MarkViewed {
+        workspace: String,
+        path: String,
+        /// Take the mark back.
+        #[arg(long)]
+        undo: bool,
     },
     /// List todos for a workspace.
     Todos {
@@ -2706,6 +2717,7 @@ fn run_cli() -> Result<()> {
                     path,
                     uncommitted,
                     commit,
+                    ignore_whitespace,
                 } => {
                     let scope = change_scope(
                         commit,
@@ -2719,6 +2731,18 @@ fn run_cli() -> Result<()> {
                         workspace,
                         path,
                         scope,
+                        ignore_whitespace,
+                    })?);
+                }
+                ArchcarCommand::MarkViewed {
+                    workspace,
+                    path,
+                    undo,
+                } => {
+                    print_archcar_response(client.send(ArchcarRequest::SetFileViewed {
+                        workspace,
+                        path,
+                        viewed: !undo,
                     })?);
                 }
                 ArchcarCommand::Todos { workspace } => {
@@ -5703,7 +5727,8 @@ fn print_archcar_response(response: ArchcarResponse) {
                     (Some(a), Some(d)) => format!("+{a} -{d}"),
                     _ => "binary".to_owned(),
                 };
-                println!("{} {}", f.path, counts);
+                let viewed = if f.viewed { " viewed" } else { "" };
+                println!("{} {}{}", f.path, counts, viewed);
             }
         }
         ArchcarResponse::WorkspaceDiff { workspace, diff } => {

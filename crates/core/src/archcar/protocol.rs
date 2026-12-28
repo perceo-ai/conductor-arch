@@ -406,6 +406,16 @@ pub enum ArchcarRequest {
         /// Defaults to `All` so older clients keep their previous behaviour.
         #[serde(default)]
         scope: WorkspaceChangeScope,
+        /// Leave out changes that are only in spaces and tabs.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ignore_whitespace: bool,
+    },
+    /// Mark a file as viewed, or take the mark back. The mark goes by itself
+    /// when the file changes.
+    SetFileViewed {
+        workspace: String,
+        path: String,
+        viewed: bool,
     },
     ListTodos {
         workspace: String,
@@ -2521,7 +2531,12 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::GetWorkspaceChanges { workspace, scope } => {
             format!("get_workspace_changes workspace={workspace} scope={}", scope.label())
         }
-        ArchcarRequest::GetWorkspaceDiff { workspace, path, scope } => format!(
+        ArchcarRequest::SetFileViewed {
+            workspace,
+            path,
+            viewed,
+        } => format!("set_file_viewed workspace={workspace} path={path} viewed={viewed}"),
+        ArchcarRequest::GetWorkspaceDiff { workspace, path, scope, .. } => format!(
             "get_workspace_diff workspace={workspace} path={} scope={}",
             path.as_deref().unwrap_or("*"),
             scope.label()
@@ -4934,6 +4949,7 @@ mod tests {
                 workspace: "ws".to_owned(),
                 path: None,
                 scope: WorkspaceChangeScope::All,
+                ignore_whitespace: false,
             }
         );
     }
@@ -4946,6 +4962,7 @@ mod tests {
             scope: WorkspaceChangeScope::Commit {
                 sha: "abc123".to_owned(),
             },
+            ignore_whitespace: true,
         };
         assert_eq!(
             serde_json::from_str::<ArchcarRequest>(&serde_json::to_string(&req).unwrap()).unwrap(),

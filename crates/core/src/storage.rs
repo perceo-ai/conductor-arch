@@ -217,6 +217,13 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           updated_at TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS viewed_files (
+          workspace_id INTEGER NOT NULL REFERENCES workspaces(id),
+          path TEXT NOT NULL,
+          digest TEXT NOT NULL,
+          PRIMARY KEY (workspace_id, path)
+        );
+
         CREATE TABLE IF NOT EXISTS checkpoints (
           id INTEGER PRIMARY KEY,
           workspace_id INTEGER NOT NULL REFERENCES workspaces(id),

@@ -1299,6 +1299,10 @@ pub struct DiffFileSummary {
     pub staged: bool,
     pub unstaged: bool,
     pub untracked: bool,
+    /// Someone marked the file as viewed and it has not changed since. Never
+    /// set in one commit's list: the mark is about the file as it is now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub viewed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3145,6 +3149,10 @@ impl WorkspaceStore {
             .execute("DELETE FROM todos WHERE workspace_id = ?1", [workspace_id])?;
         self.conn.execute(
             "DELETE FROM review_comments WHERE workspace_id = ?1",
+            [workspace_id],
+        )?;
+        self.conn.execute(
+            "DELETE FROM viewed_files WHERE workspace_id = ?1",
             [workspace_id],
         )?;
         self.conn.execute(
@@ -12710,6 +12718,7 @@ fn parse_diff_numstat_line(line: &str) -> Option<DiffFileSummary> {
         staged: false,
         unstaged: false,
         untracked: false,
+        viewed: false,
     })
 }
 
@@ -12734,6 +12743,7 @@ fn provider_file_change_summaries(
                 staged: false,
                 unstaged: false,
                 untracked: false,
+                viewed: false,
             });
         }
     }
@@ -12774,6 +12784,7 @@ fn provider_raw_file_change_summaries(raw_json: &Value) -> Vec<DiffFileSummary> 
                         staged: false,
                         unstaged: false,
                         untracked: false,
+                        viewed: false,
                     })
                 })
                 .collect()
@@ -12796,6 +12807,7 @@ fn provider_normalized_file_change_summaries(normalized_payload: &Value) -> Vec<
                         staged: false,
                         unstaged: false,
                         untracked: false,
+                        viewed: false,
                     })
                 })
                 .collect()
@@ -13015,7 +13027,7 @@ fn workspace_base_ref(workspace: &Workspace) -> &str {
 /// branch's fork point from its base ref, not the base ref's live tip. Once
 /// the base moves on, diffing against its tip would list — or patch — the
 /// base's own later commits as if this branch had written them.
-fn workspace_diff_base_ref(workspace: &Workspace) -> String {
+pub(crate) fn workspace_diff_base_ref(workspace: &Workspace) -> String {
     let base_ref = workspace_base_ref(workspace);
     workspace_merge_base_ref(workspace, base_ref).unwrap_or_else(|| base_ref.to_owned())
 }
@@ -13032,6 +13044,7 @@ fn merge_diff_summaries(summaries: Vec<DiffFileSummary>) -> Vec<DiffFileSummary>
                 staged: false,
                 unstaged: false,
                 untracked: false,
+                viewed: false,
             });
         entry.additions = match (entry.additions, summary.additions) {
             (Some(left), Some(right)) => Some(left + right),
@@ -13075,6 +13088,7 @@ fn file_change_summaries_from_numstat(
             staged: false,
             unstaged: false,
             untracked: true,
+            viewed: false,
         });
     }
     summaries.sort_by(|left, right| left.path.cmp(&right.path));
@@ -13241,7 +13255,7 @@ fn validate_workspace_relative_path(relative_path: &str) -> Result<&Path> {
 /// is not a commit in this workspace. The leading-dash check matters because
 /// git reads a `-`-prefixed revision argument as a flag, so an unchecked value
 /// could turn `git show <commit>` into `git show --some-option`.
-fn validate_commit_ref(cwd: &Path, commit: &str) -> Result<String> {
+pub(crate) fn validate_commit_ref(cwd: &Path, commit: &str) -> Result<String> {
     let commit = commit.trim();
     anyhow::ensure!(!commit.is_empty(), "commit is required");
     anyhow::ensure!(
@@ -14276,7 +14290,7 @@ fn git_dynamic(cwd: &Path, args: &[&str]) -> Result<()> {
 /// refreshes and writes the index under `index.lock`, flag or not. Those go
 /// through [`git_worktree_diff_output`] instead. Some writes (`commit`) also
 /// come through here; the flag never drops a lock an operation needs.
-fn git_output_dynamic(cwd: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git_output_dynamic(cwd: &Path, args: &[&str]) -> Result<String> {
     let mut with_flag = Vec::with_capacity(args.len() + 1);
     with_flag.push("--no-optional-locks");
     with_flag.extend_from_slice(args);
@@ -14291,7 +14305,7 @@ fn git_output_dynamic(cwd: &Path, args: &[&str]) -> Result<String> {
 /// live index it made a concurrent `git add`/`git commit` fail. Against the
 /// copy, the only lock it can take is the copy's. The output is the same: the
 /// copy holds the same entries the live index did when it was read.
-fn git_worktree_diff_output(cwd: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git_worktree_diff_output(cwd: &Path, args: &[&str]) -> Result<String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let live = cwd.join(git_output_dynamic(cwd, &["rev-parse", "--git-path", "index"])?.trim());
     if !live.exists() {
@@ -14379,7 +14393,7 @@ fn git_diff_untracked_file(cwd: &Path, relative_path: &str) -> Result<String> {
 /// path. The summaries built by `file_change_summaries_from_numstat` list
 /// untracked files, so the scope's diff has to carry them or the viewer offers
 /// a row that opens to nothing. Filtering matches those summaries exactly.
-fn untracked_patch(workspace_path: &Path, only: Option<&Path>) -> Result<String> {
+pub(crate) fn untracked_patch(workspace_path: &Path, only: Option<&Path>) -> Result<String> {
     let only = only.map(|path| path.to_string_lossy().to_string());
     let status = git_output(
         workspace_path,
@@ -26083,6 +26097,7 @@ general = "Keep changes focused."
                     staged: false,
                     unstaged: true,
                     untracked: false,
+                    viewed: false,
                 },
                 DiffFileSummary {
                     path: "notes.txt".to_owned(),
@@ -26091,6 +26106,7 @@ general = "Keep changes focused."
                     staged: false,
                     unstaged: false,
                     untracked: true,
+                    viewed: false,
                 },
             ]
         );

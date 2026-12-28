@@ -1,11 +1,17 @@
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse, WorkspaceChangeScope};
 
+use archductor_core::workspace::ReviewComment;
+
 use super::super::{Fetch, is_showing};
+use super::comments;
 use crate::daemon::DaemonError;
 use crate::domain::changes::ChangedFile;
 use crate::domain::commits;
 use crate::expect_response;
 use crate::state::AppState;
+use crate::strings::changes as copy;
+use crate::ui::overlay;
+use crate::ui::toast::Toast;
 
 /// How many recent commits the scope picker offers.
 const RECENT_COMMITS: u32 = 15;
@@ -31,6 +37,20 @@ pub enum Msg {
         workspace: String,
         result: Result<String, DaemonError>,
     },
+    /// Mark a file as viewed, or take the mark back.
+    SetViewed {
+        workspace: String,
+        path: String,
+        viewed: bool,
+    },
+    ClearFilter(String),
+    CommentsLoaded {
+        workspace: String,
+        result: Result<Vec<ReviewComment>, DaemonError>,
+    },
+    /// The workspace's review comments are not what they were.
+    CommentsMoved(String),
+    NextComment(String),
 }
 
 pub fn update(app: &mut AppState, msg: Msg) {
@@ -83,12 +103,56 @@ pub fn update(app: &mut AppState, msg: Msg) {
                 app.screens.workspace.changes.panel_mut(&workspace).commits = commits;
             }
         }
+        Msg::SetViewed {
+            workspace,
+            path,
+            viewed,
+        } => set_viewed(app, &workspace, path, viewed),
+        Msg::ClearFilter(workspace) => {
+            app.screens.workspace.changes.panel_mut(&workspace).filter.clear();
+        }
+        Msg::CommentsLoaded { workspace, result } => {
+            // A failed read keeps the comments already known.
+            if let Ok(records) = result {
+                let stops = comments::stops(&records);
+                app.screens.workspace.changes.panel_mut(&workspace).comments = stops;
+            }
+        }
+        Msg::CommentsMoved(workspace) => comments::read(app, &workspace),
+        Msg::NextComment(workspace) => comments::go_to_next(app, &workspace),
     }
 }
 
 fn read(app: &mut AppState, workspace: &str) {
     read_files(app, workspace);
     read_commits(app, workspace);
+    comments::read(app, workspace);
+}
+
+/// The mark shows at once. The list is read again whatever the answer: it
+/// says how the file stands, also when it changed in the meantime.
+fn set_viewed(app: &mut AppState, workspace: &str, path: String, viewed: bool) {
+    let panel = app.screens.workspace.changes.panel_mut(workspace);
+    panel.set_viewed(&path, viewed);
+    let request = ArchcarRequest::SetFileViewed {
+        workspace: workspace.to_owned(),
+        path,
+        viewed,
+    };
+    let workspace = workspace.to_owned();
+    app.daemon.request(request, move |app, response| {
+        let result = response
+            .and_then(|response| expect_response!(response, ArchcarResponse::Ack => ()));
+        match result {
+            Ok(()) => {}
+            Err(DaemonError::Superseded) => return,
+            Err(error) => {
+                let toast = Toast::error(copy::NOT_MARKED).detail(&error.to_string());
+                overlay::toast(app, toast);
+            }
+        }
+        read_files(app, &workspace);
+    });
 }
 
 fn read_files(app: &mut AppState, workspace: &str) {

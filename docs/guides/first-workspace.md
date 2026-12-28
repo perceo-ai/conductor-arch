@@ -200,6 +200,12 @@ review comments, sibling-workspace conflicts, PR checks, and GitHub PR
 comments — and any of them can be pushed straight back into the agent's input
 queue instead of being copy-pasted.
 
+To read through a long list, filter it by path, and press "Viewed" on a file's
+diff when you are done with it. The mark shows in the list and goes away by
+itself when the file changes. The button beside it hides changes that are only
+in spaces, and "Next comment" goes from one open review comment to the next,
+across files.
+
 The panel, an open diff, the PR strip and the sidebar's +/- badge keep
 themselves current. The daemon watches each active workspace's files and git
 state, skips anything `.gitignore` excludes (so a build writing to `target/` or

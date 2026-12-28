@@ -1009,6 +1009,7 @@ pub fn tools() -> Vec<ToolSpec> {
                         "path": {"type": "string"},
                         "scope": {"type": "string", "enum": ["all", "uncommitted"]},
                         "commit": {"type": "string", "description": "Limit to one commit's changes."},
+                        "ignore_whitespace": {"type": "boolean", "description": "Leave out changes that are only in spaces and tabs."},
                     }),
                     &["workspace"],
                 )
@@ -1019,6 +1020,7 @@ pub fn tools() -> Vec<ToolSpec> {
                     workspace: string_arg(args, "workspace")?,
                     path: optional_string(args, "path"),
                     scope: scope_arg(args),
+                    ignore_whitespace: bool_arg(args, "ignore_whitespace", false),
                 })
             },
         },
