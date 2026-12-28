@@ -1792,6 +1792,10 @@ fn send_resumed_chats(state: &Arc<Mutex<ServerState>>, chats: Vec<(i64, String)>
                 });
                 if wanted {
                     send_queue_now(&state, thread_id);
+                } else {
+                    // Something else may wait there, and nothing looked at the
+                    // queue while the chat waited for its turn.
+                    drain_queued_input_for_thread(&state, thread_id);
                 }
             }
         }

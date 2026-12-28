@@ -468,7 +468,8 @@ archductor archcar continue --interrupted
 It leaves out a chat that was cut off again within ten minutes of being resumed,
 because that chat may be the reason. Continue it by its number if you want to.
 The agents start one after the other, 20 seconds apart for each provider. If one
-cannot be started, its chat is offered to you again.
+cannot be started, its chat is offered to you again. That holds after a usage
+limit too, also for a chat that was to continue without being asked.
 
 The agent is then told to continue where it left off, ahead of anything else in
 the queue. The offer is made for each limit anew, and never for the other
