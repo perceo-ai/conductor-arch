@@ -604,7 +604,10 @@ impl WorkspaceStore {
                SELECT id FROM turn_stops WHERE cleared_at IS NOT NULL ORDER BY id DESC LIMIT ?1)",
             [KEPT_CLEARED_STOPS],
         )?;
-        if let Some((input, visible_input, provider)) = &refused {
+        if let Some((input_id, input, visible_input, provider)) = &refused {
+            // Together with the new row: a session that dies in between would
+            // otherwise put back what it still counts as undelivered.
+            crate::provider_inputs::settle_on(&tx, input_id)?;
             self.enqueue_chat_input_front(
                 thread_id,
                 input,
@@ -617,13 +620,17 @@ impl WorkspaceStore {
         Ok(refused.is_some())
     }
 
-    /// The chat's last message as `(text, visible text, provider)`, if it was
-    /// sent while the queue was released from a usage limit.
-    fn released_message(&self, thread_id: i64) -> Result<Option<(String, Option<String>, String)>> {
+    /// The chat's last message as `(input id, text, visible text, provider)`,
+    /// if it was sent while the queue was released from a usage limit.
+    #[allow(clippy::type_complexity)]
+    fn released_message(
+        &self,
+        thread_id: i64,
+    ) -> Result<Option<(String, String, Option<String>, String)>> {
         Ok(self
             .conn
             .query_row(
-                "SELECT i.provider_input, i.visible_input, t.provider
+                "SELECT i.id, i.provider_input, i.visible_input, t.provider
                    FROM provider_inputs i JOIN chat_threads t ON t.id = i.thread_id
                   WHERE i.rowid = (SELECT MAX(rowid) FROM provider_inputs WHERE thread_id = ?1)
                     AND i.input_kind = 'user' AND i.state != 'failed'
@@ -634,7 +641,7 @@ impl WorkspaceStore {
                          AND (s.cleared_at IS NULL
                               OR s.cleared_at >= CAST(i.created_at AS INTEGER)))",
                 [thread_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?)
     }

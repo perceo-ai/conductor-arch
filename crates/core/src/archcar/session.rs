@@ -6724,6 +6724,75 @@ mod tests {
         assert_eq!(said, [("typed", None), (DIGEST, Some("archductor_watch"))]);
     }
 
+    /// A chat whose messages were let out after a usage limit, with `text`
+    /// written to its agent, which has not taken it in.
+    fn released_and_written(
+        store: &WorkspaceStore,
+        runtime_store: &RuntimeSessionStore,
+        text: &str,
+    ) -> SessionSnapshot {
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let process = record_running_thread_session_with_port(store, &thread, 43994);
+        let started = running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            process.pid,
+            false,
+        );
+        store.record_turn_stop(thread.id, &refused_turn()).unwrap();
+        store.release_held_queue(thread.id).unwrap();
+        enqueue_provider_input(
+            runtime_store,
+            &started,
+            "held",
+            text,
+            None,
+            &ArchcarInputKind::User,
+            ArchcarInputDelivery::Auto,
+            None,
+        )
+        .unwrap();
+        runtime_store.mark_provider_input_written("held").unwrap();
+        started
+    }
+
+    fn refused_turn() -> crate::turn_stop::TurnStop {
+        crate::turn_stop::TurnStop {
+            nothing_done: true,
+            ..crate::turn_stop::claude_refusal(&json!({
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "rejected", "rateLimitType": "five_hour", "resetsAt": 4_000_000_000_i64,
+                },
+            }))
+        }
+    }
+
+    /// Failure this guards: the refused message was put back in one write and
+    /// settled in a later one. When that one never came, the exit sweep put the
+    /// message back a second time.
+    #[test]
+    fn a_refused_message_is_put_back_once_even_if_the_session_dies_then() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+        let started = released_and_written(&store, &runtime_store, "do it");
+        store.clear_turn_stop(started.thread_id).unwrap();
+        assert!(store
+            .record_turn_stop(started.thread_id, &refused_turn())
+            .unwrap());
+
+        let (event_tx, _event_rx) = mpsc::channel();
+        reclaim_unsettled_session_inputs(&runtime_store, &event_tx, &started, "exited", &[], None);
+        assert_eq!(queued_texts(&store, started.thread_id), ["do it"]);
+        // The turn's own end, when it does come, finds it settled.
+        runtime_store.mark_provider_input_terminal("held").unwrap();
+    }
+
     /// An ACP agent never says how long a turn took, so the turn's record
     /// keeps what was measured. One that states its own is left alone.
     #[test]
