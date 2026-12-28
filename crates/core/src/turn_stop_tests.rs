@@ -773,6 +773,37 @@ fn a_released_message_that_is_refused_goes_back_to_the_front() {
     }
 }
 
+/// Failure this guards: recording the stop read first and asked for the write
+/// lock later. Another write in between made it fail, and the refused message
+/// was in neither the queue nor the agent's hands.
+#[test]
+fn a_write_in_between_does_not_lose_the_refused_message() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    let refused = TurnStop {
+        nothing_done: true,
+        ..limit_until(Some(epoch_now() + 5000))
+    };
+    store.record_turn_stop(thread_id, &refused).unwrap();
+    store.release_held_queue(thread_id).unwrap();
+    written_input(&store, thread_id, "refused", "refused in full");
+    store.clear_turn_stop(thread_id).unwrap();
+
+    let other = rusqlite::Connection::open(temp.path().join("state.db")).unwrap();
+    other
+        .execute_batch("BEGIN IMMEDIATE; UPDATE chat_threads SET title = 'Other';")
+        .unwrap();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    let recorded = store.record_turn_stop(thread_id, &refused);
+    writer.join().unwrap();
+
+    assert!(recorded.unwrap(), "the message was not put back");
+    assert_eq!(queued(&store, thread_id), ["refused in full"]);
+}
+
 #[test]
 fn codex_tells_a_turn_that_did_nothing_from_one_that_worked() {
     let started = json!({"method": "turn/started", "params": {"threadId": "own"}});

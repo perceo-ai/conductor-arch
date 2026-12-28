@@ -629,7 +629,12 @@ impl WorkspaceStore {
     /// A message that had been let out of the queue and was refused before the
     /// agent did anything goes back to the front of it. Returns whether one did.
     pub fn record_turn_stop(&self, thread_id: i64, stop: &TurnStop) -> Result<bool> {
-        let tx = self.conn.unchecked_transaction()?;
+        // It reads before it writes, so it takes the write lock first: another
+        // write in between would otherwise make it fail.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         let refused = if stop.nothing_done && stop.cause == TurnStopCause::UsageLimit {
             self.released_message(thread_id)?
         } else {
