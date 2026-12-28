@@ -601,6 +601,9 @@ impl TranscriptFacts {
 
 /// The last error of the newest turn, on one line, if that turn failed. The
 /// transcript has already shortened it and taken its secrets out.
+///
+/// A tool call that failed, or a subagent's error, is not why the turn did,
+/// and a tool call's text still has its secrets.
 fn failure(turns: &[TranscriptTurn]) -> Option<String> {
     let turn = turns.last()?;
     if turn.outcome != TurnOutcome::Failed {
@@ -610,7 +613,7 @@ fn failure(turns: &[TranscriptTurn]) -> Option<String> {
         .entries
         .iter()
         .rev()
-        .find(|entry| entry.kind == EntryKind::Error)?;
+        .find(|entry| entry.kind == EntryKind::Error && !entry.from_tool && !entry.nested)?;
     let line = error.text.split_whitespace().collect::<Vec<_>>().join(" ");
     // How a turn's own result is titled says nothing about what went wrong.
     let line = line.strip_prefix("Turn result: ").unwrap_or(&line);
@@ -1272,6 +1275,48 @@ mod tests {
             assert!(said.contains("chars]"), "it was cut: {said}");
             assert!(!said.contains("ada:") && !said.contains("mad"), "{said}");
         }
+    }
+
+    #[test]
+    fn a_failed_command_is_not_why_a_turn_failed() {
+        let temp = tempfile::tempdir().unwrap();
+        let result = r#"{"type":"result","subtype":"success","is_error":true,"session_id":"s1","uuid":"r-failed","result":"the turn's own error"}"#;
+        // The command is reported after the turn's own error.
+        let command = concat!(
+            r#"{"type":"assistant","session_id":"s1","message":{"id":"m5","role":"assistant","content":[{"type":"tool_use","id":"toolu_9","name":"Bash","input":{"command":"curl --token madeup-flag-3"}}]}}"#,
+            "\n",
+            r#"{"type":"user","session_id":"s1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","is_error":true,"content":"exit 1"}]}}"#,
+            "\n",
+        );
+        let (_, db_path, process, _) = board_with_a_stale_pid(temp.path());
+        let ended = format!("{FINISHED_TURN}{MID_TOOL_CALL_TURN}{result}\n{command}");
+        store_claude_records(&db_path, process.chat_thread_id, &ended, 1_790_757_000_000);
+        let records = ProviderEventStore::new(&db_path)
+            .list_for_chat_thread(process.chat_thread_id.unwrap())
+            .unwrap();
+        let options = TranscriptOptions {
+            workspace_root: None,
+            include_thinking: false,
+            full: false,
+        };
+        let mut turns = build_chat_transcript(&records, &options);
+        let turn = turns.last_mut().unwrap();
+        assert_eq!(turn.outcome, TurnOutcome::Failed);
+        let last = turn.entries.last().unwrap();
+        assert_eq!(last.kind, EntryKind::Error);
+        assert!(last.text.contains("madeup-flag-3"), "{last:?}");
+        assert_eq!(failure(&turns).as_deref(), Some("the turn's own error"));
+
+        // Without that error there is no reason to give, whether or not the
+        // tool has a name.
+        let turn = turns.last_mut().unwrap();
+        turn.entries
+            .retain(|entry| entry.kind != EntryKind::Error || entry.from_tool);
+        assert_eq!(failure(&turns), None);
+        for entry in &mut turns.last_mut().unwrap().entries {
+            entry.tool = None;
+        }
+        assert_eq!(failure(&turns), None);
     }
 
     #[test]

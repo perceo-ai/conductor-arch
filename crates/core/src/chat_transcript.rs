@@ -88,6 +88,10 @@ pub struct TranscriptEntry {
     /// Work done by a subagent, under the Agent call that spawned it.
     #[serde(skip_serializing_if = "is_false")]
     pub nested: bool,
+    /// This is a tool call, whether or not it is named and however it ended.
+    /// Its text is what the tool was given, with no secrets taken out.
+    #[serde(skip)]
+    pub from_tool: bool,
     #[serde(skip)]
     pub at_ms: Option<u64>,
 }
@@ -363,6 +367,7 @@ fn transcript_entry(
         result: None,
         truncated,
         nested: false,
+        from_tool: false,
         at_ms: None,
     };
     let clip_line = |text: &str, limit| clip(&one_line(text), limit, options.full);
@@ -517,6 +522,7 @@ fn tool_entry(
         result,
         truncated: arg_clipped || result_clipped,
         nested: false,
+        from_tool: true,
         at_ms: None,
     }
 }
@@ -1109,6 +1115,7 @@ pub(crate) mod tests {
             result: None,
             truncated: false,
             nested: false,
+            from_tool: false,
             at_ms: None,
         };
         let mut entries = vec![entry(EntryKind::User, "do it")];

@@ -490,6 +490,7 @@ mod tests {
             result: None,
             truncated: false,
             nested: false,
+            from_tool: false,
             at_ms: None,
         }
     }
