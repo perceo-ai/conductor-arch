@@ -19,6 +19,8 @@ use anyhow::{anyhow, Context, Result};
 use serde_json::Value;
 use tracing::warn;
 
+use crate::message_sender::{Sender, MARKS_ENV};
+
 /// How long a naming call may take before it is abandoned. Naming is a
 /// side-quest; it must never hold up a turn or leak a process.
 pub const NAMING_CALL_TIMEOUT: Duration = Duration::from_secs(90);
@@ -58,6 +60,9 @@ pub struct NamingCall<'a> {
 /// existing metadata block used so names stay consistent with what the agent
 /// path produced, and never mentions tools or the repository, because the model
 /// only needs the request text to name the work.
+///
+/// It opens with the line that says Archductor wrote it: the provider keeps a
+/// transcript of this run too, and there it would pass for the person's.
 pub fn naming_prompt(call: &NamingCall<'_>) -> String {
     let mut fields = Vec::new();
     let mut rules = Vec::new();
@@ -72,7 +77,7 @@ pub fn naming_prompt(call: &NamingCall<'_>) -> String {
     fields.push("\"chat_title\":\"…\"");
     rules.push("- chat_title: at most 48 characters, title case");
 
-    format!(
+    Sender::Automatic.mark(&format!(
         "Name a coding task from the request below. Answer with one JSON object \
          and no other text, no explanation, and no code fence.\n\n\
          {{{fields}}}\n\n\
@@ -83,7 +88,7 @@ pub fn naming_prompt(call: &NamingCall<'_>) -> String {
         fields = fields.join(","),
         rules = rules.join("\n"),
         request = call.request.trim(),
-    )
+    ))
 }
 
 /// Run the naming call and parse what came back.
@@ -143,6 +148,7 @@ fn run_codex(call: &NamingCall<'_>, prompt: &str) -> Result<String> {
 /// Spawn, wait with a cap, and never leave the child behind.
 fn run_with_timeout(command: &mut Command) -> Result<Vec<u8>> {
     let mut child = command
+        .env(MARKS_ENV, "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -251,6 +257,7 @@ mod tests {
     #[test]
     fn prompt_asks_for_every_requested_field() {
         let prompt = naming_prompt(&call("Fix the billing webhook retries"));
+        assert!(prompt.starts_with("[Archductor] Sent automatically\n\nName a coding task"));
         assert!(prompt.contains("\"workspace_name\""));
         assert!(prompt.contains("\"branch_name\""));
         assert!(prompt.contains("\"chat_title\""));

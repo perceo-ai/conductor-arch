@@ -19,6 +19,7 @@ use crate::local_chat::{
     local_chat_agent_type, parse_local_chat_transcript, session_events_to_local_chat_messages,
     truncate_chars,
 };
+use crate::message_sender;
 use crate::provider_events::ProviderEventStore;
 use crate::provider_projection::{provider_projection_from_records, ProjectionRenderClass};
 use crate::redaction::redact_sensitive_text;
@@ -9690,11 +9691,18 @@ mutation($threadId: ID!) {{
                 params![now, id],
             )?;
             let old = store.editable_queued_input(id)?;
-            let (_, request) = split_context_request(&old.input);
-            let visible = visible_input.or_else(|| (!request.is_empty()).then_some(input));
+            let (old_line, old_text) = message_sender::split(&old.input);
+            let (_, request) = split_context_request(old_text);
+            // An edit by an agent says so itself. The person's leaves the
+            // message with whoever sent it.
+            let (new_line, text) = message_sender::split(input);
+            let line = new_line.or(old_line);
+            let hidden = line.is_some() || !request.is_empty();
+            let visible = visible_input.or_else(|| hidden.then_some(text));
+            let written = message_sender::attach(line, &format!("{text}{request}"));
             store.conn.execute(
                 "UPDATE chat_queued_inputs SET input = ?1, visible_input = ?2 WHERE id = ?3",
-                params![format!("{input}{request}"), visible, id],
+                params![written, visible, id],
             )?;
             store.touch_chat_thread(old.thread_id, &now)?;
             store.editable_queued_input(id)
@@ -10243,9 +10251,10 @@ mutation($threadId: ID!) {{
             naming: None,
             summary: self.workspace_summary_ask(thread_id)?,
         };
+        let (_, asked) = message_sender::split(input);
         // The floor runs whether or not we ask: a chat should never sit on "New
         // chat" while we wait for a model that may never answer.
-        self.apply_naming_floor(thread_id, input)?;
+        self.apply_naming_floor(thread_id, asked)?;
         let thread = self.get_chat_thread(thread_id)?;
         self.bump_summary_turns(thread.workspace_id)?;
         self.bump_chat_summary_turns(thread_id)?;
@@ -10260,10 +10269,9 @@ mutation($threadId: ID!) {{
             // full interval whether or not this one is answered.
             self.reset_summary_turns(thread.workspace_id)?;
         }
-        Ok(Some(format!(
-            "{input}\n\n{}",
-            archductor_context_instruction(&request)
-        )))
+        Ok(Some(message_sender::rewrite(input, |asked| {
+            format!("{asked}\n\n{}", archductor_context_instruction(&request))
+        })))
     }
 
     /// Name what the agent has not. The chat title comes from the request itself
@@ -11115,13 +11123,18 @@ mutation($threadId: ID!) {{
 
         let messages = self.recent_chat_messages(thread_id, 24)?;
         if !messages.is_empty() {
-            append_recovery_context_line(&mut context, "\nPrior visible messages:\n");
+            append_recovery_context_line(
+                &mut context,
+                "\nPrior visible messages. A \"received\" one came from the person, another \
+                 agent or Archductor; which of them is not recorded:\n",
+            );
             for message in &messages {
-                let line = format!(
-                    "- {}: {}\n",
-                    message.role,
-                    recovery_context_snippet(&message.content)
-                );
+                let role = if message.role == "user" {
+                    "received"
+                } else {
+                    message.role.as_str()
+                };
+                let line = format!("- {role}: {}\n", recovery_context_snippet(&message.content));
                 if !append_recovery_context_line(&mut context, &line) {
                     return Ok(context);
                 }
@@ -11373,7 +11386,7 @@ mutation($threadId: ID!) {{
             .with_context(|| format!("load workspace {name}"))
     }
 
-    fn get_by_id(&self, id: i64) -> Result<Workspace> {
+    pub(crate) fn get_by_id(&self, id: i64) -> Result<Workspace> {
         self.conn
             .query_row(
                 "SELECT id, repository_id, name, path, branch, base_ref, port_base, status, archived_at, created_at, updated_at
@@ -18072,6 +18085,20 @@ branch_prefix = "team"
         assert_eq!(saved.input, format!("see @a/b.rs\n\n{request}"));
         assert_eq!(saved.visible_input.as_deref(), Some("see {b.rs}"));
         assert!(store.save_queued_edit(id, "  ", None).is_err());
+
+        // Both the request and the line that says who sent it stay.
+        let agent = message_sender::Sender::UnknownAgent;
+        let id = queue(
+            &agent.mark(&decorated),
+            Some("fix it"),
+            ArchcarInputKind::User,
+        );
+        let saved = store.save_queued_edit(id, "fix both", None).unwrap();
+        assert_eq!(saved.input, agent.mark(&format!("fix both\n\n{request}")));
+        assert_eq!(saved.visible_input.as_deref(), Some("fix both"));
+        let saved = store.save_queued_edit(id, "/fix", None).unwrap();
+        assert_eq!(saved.input, agent.mark(&format!("/fix\n\n{request}")));
+        store.delete_queued_chat_input(id).unwrap();
 
         let watch = format!("{}\nchat 1 finished", crate::archductors::WATCH_PREFIX);
         for id in [
@@ -33354,7 +33381,8 @@ spotlight_testing = true
 
         assert!(context.contains("Missing Codex rollout thread id: missing-rollout"));
         assert!(context.contains("Workspace: berlin"));
-        assert!(context.contains("- user: fix auth with token=[redacted]"));
+        assert!(context.contains("- received: fix auth with token=[redacted]"));
+        assert!(!context.contains("- user:"), "{context}");
         assert!(context.contains("- agent: started the fix"));
         assert!(context.contains("cargo test"));
         assert!(!context.contains("secret-value"));

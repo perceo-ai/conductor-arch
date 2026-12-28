@@ -1,3 +1,4 @@
+mod sender;
 mod start_workspace;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1337,14 +1338,15 @@ fn handle_http_rpc(
     // A bare request does not say who sends it, so nothing here shows that a
     // person asked. It gets what an agent gets.
     let sender = RequestSender {
-        archductor_id: None,
         from_agent: true,
+        ..RequestSender::default()
     };
     if let Some(message) = refuse_agent(sender, &request, &state) {
         let reply = serde_json::to_vec(&ArchcarResponse::Error { message })?;
         http::respond(writer, 403, "application/json", &reply)?;
         return Ok(());
     }
+    let request = sender::mark_request(sender, request, &state);
     let response = dispatch_request_with_auth(request, &state, &auth);
     // Below full, the reply is rebuilt from the guest shapes.
     let response = super::guest::guest_response(response, access);
@@ -2368,6 +2370,7 @@ fn handle_connection<S: DuplexStream>(
         archcar_request_summary(&envelope.payload),
         line.trim_end(),
     );
+    let sender = RequestSender::of(&envelope, &state);
     // Enforce the credential's level before anything dispatches. The refusal
     // is a normal error envelope, so every client renders the reason.
     let needed = super::access::required_access(&envelope.payload);
@@ -2439,10 +2442,6 @@ fn handle_connection<S: DuplexStream>(
             }
         }
         request => {
-            let sender = RequestSender {
-                archductor_id: envelope.archductor_id,
-                from_agent: envelope.from_agent || envelope.archductor_id.is_some(),
-            };
             let response = dispatch_for(sender, request, &state, &auth);
             // Below full, the reply is rebuilt from the guest shapes: only
             // ids, names, status, counts and timestamps survive.
@@ -2720,6 +2719,10 @@ struct RequestSender {
     archductor_id: Option<i64>,
     /// An agent, which an Archductor always is.
     from_agent: bool,
+    /// The chat whose agent it is, when its token proves it.
+    chat: Option<i64>,
+    /// Not an agent as far as it says, but no terminal belongs to it either.
+    unattended: bool,
 }
 
 /// Why `request` is refused unless a person asks for it: it approves a merge.
@@ -2801,11 +2804,16 @@ fn dispatch_for(
         auth.access.allows(super::access::AccessLevel::Full)
             && archcar_request_is_mutating(&request)
     }) else {
-        return dispatch_request_with_auth(request, state, auth);
+        return dispatch_request_with_auth(
+            sender::mark_request(sender, request, state),
+            state,
+            auth,
+        );
     };
     let db_path = state.lock().unwrap().db_path.clone();
     let pending = WorkspaceStore::open_app(&db_path)
         .and_then(|store| store.pending_archductor_action(archductor_id, &request));
+    let request = sender::mark_request(sender, request, state);
     let response = dispatch_request_with_auth(request, state, auth);
     let noted = pending.and_then(|pending| match pending {
         Some(pending) => {
@@ -5968,8 +5976,12 @@ fn remote_access_response(rotate: bool, state: &Arc<Mutex<ServerState>>) -> Arch
 /// session so the work actually runs without a human at the keyboard.
 fn start_background_task(
     state: &Arc<Mutex<ServerState>>,
-    input: crate::background_tasks::StartBackgroundTask,
+    mut input: crate::background_tasks::StartBackgroundTask,
 ) -> ArchcarResponse {
+    // The task keeps what was asked; only its agents read who asked.
+    let (line, asked) = crate::message_sender::split(&input.prompt);
+    let (first_prompt, asked) = (line.map(|_| input.prompt.clone()), asked.to_owned());
+    input.prompt = asked;
     let (db_path, logs_dir) = {
         let guard = state.lock().unwrap();
         (guard.db_path.clone(), guard.logs_dir.clone())
@@ -6011,11 +6023,12 @@ fn start_background_task(
 
     // The strategy allows one or more agents per background task: the primary
     // provider plus any extra specs, each with its own session and prompt.
-    let mut agents = vec![(provider.clone(), task.prompt.clone(), task.title.clone())];
+    let first_prompt = first_prompt.unwrap_or_else(|| task.prompt.clone());
+    let mut agents = vec![(provider.clone(), first_prompt.clone(), task.title.clone())];
     for (index, agent) in extra_agents.iter().enumerate() {
         agents.push((
             agent.provider.clone(),
-            agent.prompt.clone().unwrap_or_else(|| task.prompt.clone()),
+            agent.prompt.clone().unwrap_or_else(|| first_prompt.clone()),
             format!("{} (agent {})", task.title, index + 2),
         ));
     }
@@ -6081,7 +6094,7 @@ fn start_background_task(
             ArchcarRequest::QueueChatInput {
                 thread_id,
                 input: prompt.clone(),
-                visible_input: Some(prompt.clone()),
+                visible_input: Some(crate::message_sender::split(prompt).1.to_owned()),
                 kind: crate::archcar::protocol::ArchcarInputKind::User,
                 session_kind: kind,
                 verbatim: false,
@@ -7940,7 +7953,8 @@ fn start_building_approved_plan(
     let Some(plan_path) = interaction.plan_path.clone() else {
         return;
     };
-    let input = format!("Implement the plan at {plan_path}.");
+    let input = crate::message_sender::Sender::Automatic
+        .mark(&format!("Implement the plan at {plan_path}."));
     if let Err(err) = store.resume_held_queue(interaction.thread_id) {
         warn!(error = %format!("{err:#}"), "archcar could not release the queue for the approved plan");
     }
@@ -8560,7 +8574,8 @@ fn queued_archcar_input_from_record(
     QueuedArchcarInput {
         id: input.id,
         thread_id: input.thread_id,
-        input: input.input,
+        // Who sent it is for the agent to read.
+        input: crate::message_sender::split(&input.input).1.to_owned(),
         visible_input: input.visible_input,
         kind: input.input_kind,
         session_kind: input.session_kind,
@@ -11815,6 +11830,173 @@ mod tests {
         answer
     }
 
+    /// Messages say who sent them, as the daemon found out, not as they claim.
+    #[test]
+    fn a_message_says_who_sent_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let busy = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        let captain = busy.store.create_archductor("Captain", None).unwrap();
+        let token = |chat| crate::message_sender::token_for(busy.store.db_path(), chat).unwrap();
+        let send = |payload: ArchcarRequest, sign: &dyn Fn(&mut RequestEnvelope)| {
+            let mut envelope = RequestEnvelope {
+                id: "1".to_owned(),
+                payload,
+                archductor_id: None,
+                from_agent: false,
+                sender_token: None,
+                unattended: false,
+            };
+            sign(&mut envelope);
+            let line = serde_json::to_string(&envelope).unwrap();
+            serve_line(&busy.state, &line, AccessLevel::Full)
+        };
+        let queue = |text: &str, from_agent: bool| ArchcarRequest::QueueChatInput {
+            thread_id: busy.thread_id,
+            input: text.to_owned(),
+            visible_input: None,
+            kind: ArchcarInputKind::User,
+            session_kind: SessionKind::CLAUDE,
+            verbatim: true,
+            from_agent,
+        };
+        let last = || {
+            let mut queued = busy.store.list_queued_chat_inputs(busy.thread_id).unwrap();
+            queued.pop().unwrap()
+        };
+
+        // The person's message is stored exactly as it was sent.
+        send(queue("mine\n\nas is", false), &|_| {});
+        assert_eq!(last().input, "mine\n\nas is");
+        assert_eq!(last().visible_input, None);
+
+        let manager = format!(
+            "[Archductor] Sent by manager: Captain (chat #{})\n\ngo",
+            captain.thread_id
+        );
+        let agent = format!(
+            "[Archductor] Sent by agent: berlin (chat #{})\n\ngo",
+            busy.thread_id
+        );
+        let unknown_agent = "[Archductor] Sent by agent: unknown\n\ngo";
+        let by_captain = token(captain.thread_id);
+        let by_berlin = token(busy.thread_id);
+        let forged = format!("{}.0", captain.thread_id);
+        type Sign<'a> = &'a dyn Fn(&mut RequestEnvelope);
+        let cases: [(Sign, &str); 6] = [
+            (
+                &|envelope| envelope.sender_token = Some(by_captain.clone()),
+                &manager,
+            ),
+            (
+                &|envelope| envelope.sender_token = Some(by_berlin.clone()),
+                &agent,
+            ),
+            // A claim without proof does not name anybody.
+            (
+                &|envelope| envelope.archductor_id = Some(captain.id),
+                unknown_agent,
+            ),
+            (
+                &|envelope| envelope.sender_token = Some(forged.clone()),
+                unknown_agent,
+            ),
+            (&|envelope| envelope.from_agent = true, unknown_agent),
+            (
+                &|envelope| envelope.unattended = true,
+                "[Archductor] Sent by: unknown\n\ngo",
+            ),
+        ];
+        for (sign, stored) in cases {
+            let answer = send(queue("go", false), sign);
+            assert_eq!(last().input, stored);
+            // The person and the apps read the message alone.
+            assert_eq!(last().visible_input.as_deref(), Some("go"));
+            assert!(!answer.contains("Sent by"), "{answer}");
+        }
+        send(queue("go", true), &|_| {});
+        assert_eq!(last().input, unknown_agent);
+
+        // An edit by the person keeps the line; an agent's puts its own.
+        let queue_id = last().id;
+        let save = |text: &str| ArchcarRequest::SaveQueuedChatInput {
+            queue_id,
+            input: text.to_owned(),
+            visible_input: None,
+        };
+        send(save("stop"), &|_| {});
+        assert_eq!(last().input, "[Archductor] Sent by agent: unknown\n\nstop");
+        assert_eq!(last().visible_input.as_deref(), Some("stop"));
+        send(save("go"), &|envelope| {
+            envelope.sender_token = Some(by_berlin.clone())
+        });
+        assert_eq!(last().input, agent);
+        assert_eq!(last().visible_input.as_deref(), Some("go"));
+    }
+
+    #[test]
+    fn prompts_behind_a_button_are_marked_and_terminals_are_not() {
+        let temp = tempfile::tempdir().unwrap();
+        let busy = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        let agent = RequestSender {
+            from_agent: true,
+            ..RequestSender::default()
+        };
+        let input_of = |sender, input: &str, visible: Option<&str>, kind| {
+            let request = ArchcarRequest::SendInput {
+                session_id: 9,
+                input: input.to_owned(),
+                visible_input: visible.map(str::to_owned),
+                kind,
+                delivery: ArchcarInputDelivery::Auto,
+            };
+            match sender::mark_request(sender, request, &busy.state) {
+                ArchcarRequest::SendInput { input, .. } => input,
+                other => panic!("{other:?}"),
+            }
+        };
+        let person = RequestSender::default();
+        let automatic = "[Archductor] Sent automatically\n\nbody";
+        let review = ArchcarInputKind::ReviewPrompt;
+        let control = ArchcarInputKind::ControlCommand;
+        assert_eq!(input_of(person, "body", None, review), automatic);
+        assert_eq!(
+            input_of(person, "body", Some("Push"), control.clone()),
+            automatic
+        );
+        assert_eq!(input_of(person, "y", None, control.clone()), "y");
+        assert_eq!(
+            input_of(person, "/compact", Some("Compact"), control),
+            "/compact"
+        );
+        let user = ArchcarInputKind::User;
+        assert_eq!(
+            input_of(person, "full", Some("short"), user.clone()),
+            "full"
+        );
+        assert_eq!(
+            input_of(agent, "/review it", None, user.clone()),
+            "/review it\n\n[Archductor] Sent by agent: unknown"
+        );
+        assert_eq!(input_of(agent, "  ", None, user.clone()), "  ");
+        // A command without a terminal may say it wrote the text itself. An
+        // agent that says so is still named first.
+        let unattended = RequestSender {
+            unattended: true,
+            ..person
+        };
+        assert_eq!(
+            input_of(unattended, automatic, None, user.clone()),
+            automatic
+        );
+        assert_eq!(
+            input_of(agent, automatic, None, user.clone()),
+            format!("[Archductor] Sent by agent: unknown\n\n{automatic}")
+        );
+
+        busy.snapshot.lock().unwrap().kind = SessionKind::SHELL;
+        assert_eq!(input_of(agent, "ls", None, user), "ls");
+    }
+
     /// The daemon notes what an Archductor changes, and nothing it only
     /// reads or that somebody else changes.
     #[test]
@@ -11830,6 +12012,8 @@ mod tests {
                 payload,
                 archductor_id: sender,
                 from_agent: false,
+                sender_token: None,
+                unattended: false,
             };
             let line = serde_json::to_string(&envelope).unwrap();
             serve_line(&state, &line, access);
@@ -12039,6 +12223,7 @@ mod tests {
         let own = RequestSender {
             archductor_id: Some(captain.id),
             from_agent: true,
+            ..RequestSender::default()
         };
         let asked = dispatch_for(
             own,

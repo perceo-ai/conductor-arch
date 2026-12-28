@@ -63,6 +63,21 @@ fn an_answer_settles_it_and_reaches_the_chat() {
 }
 
 #[test]
+fn an_answer_nobody_can_vouch_for_says_so_in_the_chat() {
+    let install = install();
+    let asked = install.ask("Merge now?");
+    let marked = crate::message_sender::Sender::Unknown.mark("Wait");
+    let reply = answer(&marked);
+    let reply_to = |id| install.store.reply_to_archductor_decision(id, &reply);
+    reply_to(asked.id).unwrap();
+    assert_eq!(
+        install.queued(),
+        ["[Archductor] Sent by: unknown\n\n\
+          My answer to decision 1 (\u{201c}Merge now?\u{201d}):\n\nWait"]
+    );
+}
+
+#[test]
 fn a_comment_leaves_it_open() {
     let install = install();
     let asked = install.ask("Merge now?");

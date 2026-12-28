@@ -45,6 +45,13 @@ pub struct RequestEnvelope {
     /// An agent sends this, not the person. Absent means `false`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_agent: bool,
+    /// Proves which chat's agent sends this. See [`crate::message_sender`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_token: Option<String>,
+    /// A command sends this that no terminal belongs to, so it may not be
+    /// the person's. Absent means `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unattended: bool,
 }
 
 /// One agent CLI's view of the Archductor MCP server: whether that client is on

@@ -15,6 +15,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::archcar::protocol::ArchcarInputKind;
+use crate::message_sender;
 use crate::workspace::{timestamp, SessionKind, WorkspaceStore};
 
 const QUESTION_CHARS: usize = 300;
@@ -72,6 +73,22 @@ pub enum DecisionReply {
 }
 
 impl DecisionReply {
+    pub(crate) fn text_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Self::Answer { text } | Self::Comment { text } => Some(text),
+            Self::Ignore {} => None,
+        }
+    }
+
+    /// Take off the line that says who sent this, if there is one.
+    fn take_sender(&mut self) -> Option<String> {
+        let text = self.text_mut()?;
+        let (line, said) = message_sender::split(text);
+        let (line, said) = (line?.to_owned(), said.to_owned());
+        *text = said;
+        Some(line)
+    }
+
     /// The message the Archductor gets, in the person's voice. It also
     /// stands in the chat, so it reads on its own.
     fn message(&self, decision: &ArchductorDecision) -> String {
@@ -206,15 +223,18 @@ impl WorkspaceStore {
         if let DecisionReply::Answer { text } | DecisionReply::Comment { text } = reply {
             anyhow::ensure!(!text.trim().is_empty(), "the reply is empty");
         }
+        let mut reply = reply.clone();
+        let sender = reply.take_sender();
         self.in_transaction(|store| {
-            let (archductor_id, decision) = store.settle(id, reply)?;
+            let (archductor_id, decision) = store.settle(id, &reply)?;
             let archductor = store.get_archductor(archductor_id)?;
             // The person asks to go on now, as when they write in the chat.
             store.resume_held_queue(archductor.thread_id)?;
+            let message = reply.message(&decision);
             store.enqueue_chat_input(
                 archductor.thread_id,
-                &reply.message(&decision),
-                None,
+                &message_sender::attach(sender.as_deref(), &message),
+                sender.is_some().then_some(message.as_str()),
                 ArchcarInputKind::User,
                 SessionKind::new(&archductor.provider),
             )?;

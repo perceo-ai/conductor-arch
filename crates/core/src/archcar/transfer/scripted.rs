@@ -234,12 +234,14 @@ impl ScriptedDaemon {
             Q::QueueChatInput {
                 thread_id,
                 input,
+                visible_input,
                 kind,
                 session_kind,
                 ..
             } => {
                 // The session takes it at once.
-                self.messages.push(message("user", &input, "user"));
+                let shown = visible_input.as_deref().unwrap_or(&input);
+                self.messages.push(message("user", shown, "user"));
                 (
                     "queue",
                     A::QueuedChatInput {

@@ -344,6 +344,11 @@ impl ArchcarClient {
                 .then(crate::archductors::acting_archductor)
                 .flatten(),
             from_agent: self.from_agent,
+            sender_token: self
+                .from_agent
+                .then(crate::message_sender::token_from_env)
+                .flatten(),
+            unattended: crate::message_sender::unattended(),
         };
         let line = serde_json::to_string(&envelope)?;
         log_archcar_rpc(
@@ -604,6 +609,8 @@ impl ArchcarClient {
                 // The daemon is nobody's agent, whoever starts it.
                 .env_remove(crate::mcp_server::AGENT_ENV)
                 .env_remove(crate::archductors::ARCHDUCTOR_ENV)
+                .env_remove(crate::message_sender::TOKEN_ENV)
+                .env_remove(crate::message_sender::MARKS_ENV)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

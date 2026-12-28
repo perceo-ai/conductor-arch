@@ -62,7 +62,8 @@ pub(super) fn start(state: &Arc<Mutex<ServerState>>, start: WorkspaceStart) -> A
         announce(&state, Some(&workspace.name));
         if let (Some(thread_id), Some(message)) = (chat, &start.first_message) {
             // Only now: naming renames the branch, which has to be there.
-            spawn_deterministic_naming(&state, thread_id, &message.text);
+            let asked = crate::message_sender::split(&message.text).1;
+            spawn_deterministic_naming(&state, thread_id, asked);
             drain_queued_input_for_thread(&state, thread_id);
         }
     });

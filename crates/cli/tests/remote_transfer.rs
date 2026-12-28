@@ -157,7 +157,10 @@ fn remote_transfer_force_stops_the_source_before_pushing_then_resumes_on_the_tar
     let delivered = wait_for_captured_turns(&fixture.target.capture, 1);
     let first = delivered.first().expect("the target provider took no turn");
     assert!(
-        first.starts_with("This conversation moved from daemon src to dst; the branch is at "),
+        first.starts_with(
+            "[Archductor] Sent automatically\n\n\
+             This conversation moved from daemon src to dst; the branch is at "
+        ),
         "the target's provider did not receive the transfer preamble; got:\n{first}"
     );
     // The preamble carries the sha abbreviated, as the daemon reports it, so
@@ -536,7 +539,10 @@ fn remote_transfer_resumes_a_chat_that_already_carries_an_earlier_hops_preamble(
     let delivered = wait_for_captured_turns(&fixture.target.capture, 1);
     let first = delivered.first().unwrap();
     assert!(
-        first.starts_with("This conversation moved from daemon src to dst; the branch is at "),
+        first.starts_with(
+            "[Archductor] Sent automatically\n\n\
+             This conversation moved from daemon src to dst; the branch is at "
+        ),
         "hop two did not deliver its own handover; got:\n{first}"
     );
     assert_eq!(
