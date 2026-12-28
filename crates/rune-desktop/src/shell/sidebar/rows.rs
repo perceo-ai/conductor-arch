@@ -6,7 +6,7 @@ use rune_kit::shell::{RowStatus, SidebarRow};
 use super::model::{ArchductorRow, Watch, WorkspaceRow};
 use super::{ask, menus, peeks};
 use crate::domain::{Activity, WorkspaceDrag};
-use crate::screens::workspace::alerts;
+use crate::screens::workspace::{alerts, composer};
 use crate::state::{AppState, Route};
 use crate::strings::{self, sidebar as copy};
 use crate::strings::{sidebar_menus, sidebar_peeks};
@@ -84,6 +84,13 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
     } else {
         summary
     };
+    // The workspace on show says it itself: in the message, or on its tab.
+    let unsent = !row.selected && composer::workspace_has_draft(app, row.id);
+    let summary = if unsent {
+        copy::with_unsent(&summary)
+    } else {
+        summary
+    };
     // An agent waiting for an answer is not at work: the row keeps its
     // branch glyph and says so with the dot at its end. Nor is one that is
     // alive and parked after its turn: the daemon counts it among the
@@ -107,7 +114,7 @@ pub fn workspace(app: &AppState, ui: &mut Ui, row: &WorkspaceRow) -> El {
         .on_select(go(Route::Workspace {
             name: row.name.clone(),
         }));
-    let built = match marks(ui, row) {
+    let built = match marks(ui, row, unsent) {
         Some(marks) => built.trailing(marks),
         None => built,
     };
@@ -161,11 +168,12 @@ fn finished_dot(ui: &Ui) -> El {
         .key("finished")
 }
 
-/// What sits at the end of a workspace row, before its status dot: the pin,
-/// and how much it changes. Decoration only; the row's description says the
+/// What sits at the end of a workspace row, before its status dot: the
+/// pencil of an unsent message, the pin, and how much it changes. Decoration only; the row's description says the
 /// same in words.
-fn marks(ui: &Ui, workspace: &WorkspaceRow) -> Option<El> {
+fn marks(ui: &Ui, workspace: &WorkspaceRow, unsent: bool) -> Option<El> {
     let theme = &ui.theme;
+    let pencil = unsent.then(|| mark(&icons::PENCIL, theme.text.faint).key("unsent"));
     let pin = workspace
         .pinned
         .then(|| mark(&icons::ARROW_UP, theme.text.faint));
@@ -183,7 +191,12 @@ fn marks(ui: &Ui, workspace: &WorkspaceRow) -> Option<El> {
             theme.diff.removed.accent,
         )
     });
-    let parts: Vec<El> = pin.into_iter().chain(added).chain(removed).collect();
+    let parts: Vec<El> = pencil
+        .into_iter()
+        .chain(pin)
+        .chain(added)
+        .chain(removed)
+        .collect();
     (!parts.is_empty()).then(|| {
         row()
             .items_center()

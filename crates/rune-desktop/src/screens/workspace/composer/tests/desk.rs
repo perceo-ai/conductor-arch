@@ -170,6 +170,18 @@ impl Desk {
         builder.daemon(self.daemon()).route(Route::Workspace { name }).start()
     }
 
+    /// Open with no agent at work anywhere.
+    pub fn open_idle(&self) -> Harness {
+        let daemon = self.daemon();
+        daemon.update_inventory(|inventory| {
+            for workspace in &mut inventory.workspaces {
+                workspace.active_sessions = 0;
+            }
+        });
+        let name = fixtures::FIRST_WORKSPACE.to_owned();
+        Harness::builder().daemon(daemon).route(Route::Workspace { name }).start()
+    }
+
     fn snapshot(inner: &Inner) -> ArchcarResponse {
         ArchcarResponse::ChatSnapshot {
             snapshot: ArchcarChatSnapshot {

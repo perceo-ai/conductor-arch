@@ -200,7 +200,7 @@ impl PrefsStore {
 
     /// What the timer does when it fires.
     #[cfg(test)]
-    pub(super) fn fire_timer(&self) {
+    pub(crate) fn fire_timer(&self) {
         if let Some(file) = &self.file {
             file.write_waiting();
         }

@@ -2,6 +2,7 @@
 
 mod desk;
 mod parity;
+mod saved;
 
 use std::path::Path;
 

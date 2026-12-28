@@ -503,6 +503,15 @@ fn the_fold_button_folds_and_the_next_ask_is_open() {
     harness.click(&keys::prompt_fold(THREAD));
     assert!(harness.has(&allow));
     harness.click(&keys::prompt_fold(THREAD));
+    // Answered elsewhere, such as on a phone, while it is folded here.
+    harness.change(|app| {
+        let answer = super::Msg::Resolve {
+            thread_id: THREAD,
+            interaction: "ask-1".to_owned(),
+            resolution: ProviderInteractionResolution::Approve,
+        };
+        super::update(app, answer);
+    });
     resolved(&chat, &mut harness, &record);
     harness.emit(chat.ask(permission("ask-2")));
     assert!(harness.has(&allow), "the next ask is read before anything else");

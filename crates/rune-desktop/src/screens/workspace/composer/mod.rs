@@ -1,7 +1,8 @@
 //! The composer: where a person writes to a chat's agent.
 //!
 //! - `document`, `draft`: what is typed. Text with chips in it, one draft
-//!   per chat and machine, kept while the app runs.
+//!   per chat and machine.
+//! - `saved`: keeping drafts over a restart, and which chats have one.
 //! - `mention`: what `@` and `/` offer.
 //! - `send`: the one path a message takes out.
 //! - `controls`: model, effort, fast, plan and ask.
@@ -31,6 +32,7 @@ mod model;
 mod paste;
 mod queue;
 mod recall;
+mod saved;
 mod seams;
 mod send;
 mod sources;
@@ -43,8 +45,9 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+pub use saved::{collect, drop_forgotten, has_draft, is_writing, workspace_has_draft};
 pub use send::Delivery;
 pub use state::State;
 pub use typing::typed_elsewhere;
-pub use update::{Msg, QueueAction, can_run, on_daemon_event, on_resync, run_command, showing, update};
+pub use update::{Msg, QueueAction, can_run, on_daemon_event, on_resync, on_tick, run_command, showing, update};
 pub use view::view;

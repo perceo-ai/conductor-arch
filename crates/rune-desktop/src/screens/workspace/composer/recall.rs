@@ -74,6 +74,7 @@ pub fn key(app: &mut AppState, thread_id: i64, event: &KeyEvent) -> bool {
     fresh.append(&document);
     fresh.edit.focused = draft.edit.focused;
     *draft = fresh;
+    composer.touched();
     let chat = composer.chat_mut(thread_id);
     chat.recall = recall;
     // A message that ends in a mention does not open the mention menu, which

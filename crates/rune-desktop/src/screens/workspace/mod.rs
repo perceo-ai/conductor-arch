@@ -189,6 +189,7 @@ impl Screen for Registration {
         // The Archductor page shows a chat too, through the same timeline.
         chat::showing(app, &chats::drawn(app));
         composer::showing(app);
+        composer::on_tick(app, now, tx);
         let chat = chat::on_tick(app, now, tx);
         let chat = chat_tabs::on_tick(app, tx) || chat;
         let alerts = alerts::on_tick(app);
