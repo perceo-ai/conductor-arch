@@ -46,6 +46,65 @@ fn a_failure_stays_through_reads_and_goes_with_a_message_from_anywhere() {
     assert!(!harness.has_text(composer_copy::TURN_FAILED), "{:?}", harness.texts());
 }
 
+fn failed(harness: &Harness) -> bool {
+    harness.has_text(composer_copy::TURN_FAILED)
+}
+
+/// What the daemon stores when a turn fails.
+fn push_failed_turn(chat: &FakeChat) {
+    chat.push_item(ArchcarProjectionItem {
+        title: "Turn result".to_owned(),
+        status: "failed".to_owned(),
+        ..item(&format!("failed-{}", chat.len()), "status_card", WHY)
+    });
+}
+
+/// The queue sends its next message as soon as the agent is ready, which is
+/// at once, so the first read after the failure already has it.
+#[test]
+fn a_queued_message_already_sent_at_the_first_read_takes_the_failure_down() {
+    let chat = conversation(1);
+    chat.user("This one fails.");
+    live(&chat);
+    let mut harness = open(&chat);
+    push_failed_turn(&chat);
+    chat.user("Next in the queue.");
+    fail(&mut harness);
+    harness.advance(1.0);
+    assert!(!failed(&harness), "{:?}", harness.texts());
+}
+
+/// An agent that is not signed in fails before this window has read the
+/// message it failed on. That message is not a new one.
+#[test]
+fn a_failure_quicker_than_the_first_read_of_its_message_stays() {
+    let chat = conversation(1);
+    live(&chat);
+    let mut harness = open(&chat);
+    chat.user("Fails at once.");
+    push_failed_turn(&chat);
+    fail(&mut harness);
+    harness.emit(chat.updated());
+    harness.advance(1.0);
+    assert!(failed(&harness), "{:?}", harness.texts());
+    chat.user("Again.");
+    harness.emit(chat.updated());
+    harness.advance(1.0);
+    assert!(!failed(&harness), "{:?}", harness.texts());
+}
+
+#[test]
+fn a_watch_update_does_not_take_the_failure_down() {
+    let chat = conversation(1);
+    live(&chat);
+    let mut harness = open(&chat);
+    fail(&mut harness);
+    chat.user("[Archductor watch] 1 change\n- docs-site · chat (#4) finished");
+    harness.emit(chat.updated());
+    harness.advance(1.0);
+    assert!(failed(&harness), "{:?}", harness.texts());
+}
+
 #[test]
 fn a_retry_notice_reads_as_waiting_and_not_as_an_error() {
     let chat = conversation(1);
