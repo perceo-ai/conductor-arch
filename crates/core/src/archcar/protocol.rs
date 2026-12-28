@@ -998,6 +998,10 @@ pub enum ArchcarRequest {
         #[serde(default)]
         cancel: bool,
     },
+    /// How full a chat's context is, and what the chat has used in all.
+    GetChatUsage {
+        thread_id: i64,
+    },
     /// Every open Archductor (a manager chat that belongs to no workspace).
     ListArchductors {},
     GetArchductor {
@@ -1659,6 +1663,9 @@ pub enum ArchcarResponse {
     },
     ChatStops {
         stops: Vec<crate::turn_stop::ChatStop>,
+    },
+    ChatUsage {
+        usage: crate::chat_usage::ChatUsage,
     },
     PullRequestDraft {
         workspace: String,
@@ -2835,6 +2842,9 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         } => {
             format!("continue_chat thread_id={thread_id} stop_id={stop_id} cancel={cancel}")
         }
+        ArchcarRequest::GetChatUsage { thread_id } => {
+            format!("get_chat_usage thread_id={thread_id}")
+        }
         ArchcarRequest::ListArchductors {} => "list_archductors".to_owned(),
         ArchcarRequest::GetArchductor { id } => format!("get_archductor id={id}"),
         ArchcarRequest::CreateArchductor {
@@ -3482,6 +3492,9 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             format!("background_tasks count={}", tasks.len())
         }
         ArchcarResponse::ChatStops { stops } => format!("chat_stops count={}", stops.len()),
+        ArchcarResponse::ChatUsage { usage } => {
+            format!("chat_usage thread_id={}", usage.thread_id)
+        }
         ArchcarResponse::Tasks { workspace, tasks } => {
             format!("tasks workspace={workspace} count={}", tasks.len())
         }
@@ -3640,6 +3653,9 @@ pub fn archcar_event_summary(event: &ArchcarEvent) -> String {
         ArchcarEvent::ChatStopChanged { thread_id } => {
             format!("chat_stop_changed thread_id={thread_id}")
         }
+        ArchcarEvent::ChatUsageChanged { thread_id } => {
+            format!("chat_usage_changed thread_id={thread_id}")
+        }
         ArchcarEvent::ChatQueueUpdated { thread_id } => {
             format!("chat_queue_updated thread_id={thread_id}")
         }
@@ -3787,6 +3803,11 @@ pub enum ArchcarEvent {
     /// A chat's provider refused to go on, or the chat went on again. Read
     /// `list_chat_stops` for the reason.
     ChatStopChanged {
+        thread_id: i64,
+    },
+    /// `get_chat_usage` has something new for this chat. Comes with every
+    /// answer of a working agent, so read it only for a chat on screen.
+    ChatUsageChanged {
         thread_id: i64,
     },
     /// A chat entered or left plan mode, or its plan file changed.

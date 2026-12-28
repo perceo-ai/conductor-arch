@@ -9,6 +9,7 @@ pub mod background_tasks;
 pub mod chat_attachments;
 pub mod chat_store;
 pub mod chat_transcript;
+pub mod chat_usage;
 mod checkout_files;
 pub mod codex_tui;
 pub mod doctor;

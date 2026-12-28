@@ -11,6 +11,7 @@ use crate::archcar::harness_contract::{
     NativeWrite, ProviderInteractionDraft, ProviderInteractionKind, ProviderInteractionResolution,
     SupportMode, CORE_HARNESS_FEATURES, MANAGED_HARNESS_CONTRACT_VERSION,
 };
+use crate::chat_usage::{claude_context, claude_model, claude_window};
 use crate::provider_events::{
     ProviderEventContext, ProviderEventDraft, ProviderEventKind, ProviderEventPhase,
 };
@@ -792,13 +793,18 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                 );
             }
 
+            if let Some(fill) = claude_context(&event.raw_json) {
+                effects.push(HarnessEffect::ContextMeasured(fill));
+            }
+
             match lifecycle_signal {
                 Some(ClaudeLifecycleSignal::Initialized(init)) => {
                     // Claude says this at the start of every turn.
                     self.refusal = None;
                     self.tracker.note_initialized();
                     self.context.native_session_id = Some(init.session_id.clone());
-                    if init.model.is_some() {
+                    if let Some(model) = init.model.as_deref() {
+                        effects.push(HarnessEffect::ContextMeasured(claude_model(model)));
                         self.model.clone_from(&init.model);
                     }
                     effects.push(HarnessEffect::Initialized {
@@ -831,6 +837,9 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                     }
                     if let Some(report) = self.usage_report(&event) {
                         effects.push(HarnessEffect::UsageReported(report));
+                    }
+                    if let Some(window) = claude_window(&event.raw_json, self.model.as_deref()) {
+                        effects.push(HarnessEffect::ContextMeasured(window));
                     }
                     let refusal = self.refusal.take();
                     // Not when it was interrupted: that the person stopped a
@@ -5207,6 +5216,12 @@ mod tests {
                 .position(|effect| matches!(effect, HarnessEffect::TurnCompleted { .. }))
                 .expect("the turn ends");
             assert!(usage < ended);
+            // The model is known before anything the turn measures.
+            let measured = effects.iter().find_map(|effect| match effect {
+                HarnessEffect::ContextMeasured(fill) => Some(fill.clone()),
+                _ => None,
+            });
+            assert_eq!(measured, Some(claude_model("fixture")));
             match &effects[usage] {
                 HarnessEffect::UsageReported(report) => report.clone(),
                 _ => unreachable!(),
