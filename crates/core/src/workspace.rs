@@ -2958,6 +2958,9 @@ impl WorkspaceStore {
         )?;
         anyhow::ensure!(changed > 0, "workspace {name} not found");
         let archived = self.get_by_name(name)?;
+        for thread in self.list_chat_threads(name)? {
+            self.park_closed_chat(thread.id)?;
+        }
         self.record_workspace_event(
             archived.id,
             &archived.name,
@@ -10403,6 +10406,9 @@ mutation($threadId: ID!) {{
             params![status, now, archived_at, thread_id],
         )?;
         anyhow::ensure!(changed > 0, "chat thread {thread_id} not found");
+        if archived {
+            self.park_closed_chat(thread_id)?;
+        }
         Ok(())
     }
 

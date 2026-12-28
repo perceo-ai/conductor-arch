@@ -1543,7 +1543,7 @@ fn build_thread_session_launch(
             provider_port_reservation: None,
         }
     };
-    bind_session_to_workspace(&mut launch.launch, workspace, thread_record.id);
+    bind_session_to_workspace(&mut launch.launch, workspace, thread_record.id, kind);
     bind_session_to_archductor(store, &mut launch.launch, thread_record.id)?;
     persist_thread_launch_options(
         store,
@@ -1680,7 +1680,17 @@ fn prepend_to_path(launch: &mut SessionLaunch, dir: &std::path::Path) {
 /// agent spawns from its own device-wide configuration — which workspace and
 /// chat it is working in. Without this the agent would have to name a workspace
 /// it never chose.
-fn bind_session_to_workspace(launch: &mut SessionLaunch, workspace: &str, thread_id: i64) {
+fn bind_session_to_workspace(
+    launch: &mut SessionLaunch,
+    workspace: &str,
+    thread_id: i64,
+    kind: SessionKind,
+) {
+    // Set either way, so that a terminal does not inherit it.
+    launch.env.push((
+        crate::mcp_server::AGENT_ENV.to_owned(),
+        OsString::from(if kind == SessionKind::SHELL { "0" } else { "1" }),
+    ));
     launch.env.push((
         crate::mcp_server::WORKSPACE_ENV.to_owned(),
         OsString::from(workspace),
@@ -3433,6 +3443,14 @@ fn run_codex_app_server_session_loop(
                                     );
                                 }
                                 CodexInputResponseAction::ReportError => {
+                                    // Before the input counts as failed: the
+                                    // message may go back to the queue.
+                                    record_turn_stop(
+                                        &runtime_store,
+                                        &event_tx,
+                                        &started,
+                                        &turn_stops.refused_start(&message.value),
+                                    );
                                     if let Some(error) = response_error.as_deref() {
                                         let _ = runtime_store.mark_provider_input_failed(
                                             &pending.local_input_id,
@@ -3447,12 +3465,6 @@ fn run_codex_app_server_session_loop(
                                         response_error.unwrap_or_else(|| {
                                             "Codex app-server input request failed".to_owned()
                                         }),
-                                    );
-                                    record_turn_stop(
-                                        &runtime_store,
-                                        &event_tx,
-                                        &started,
-                                        &turn_stops.refused_start(&message.value),
                                     );
                                     // A rejected start, or a refused steer's
                                     // rejected fallback start: no turn has
@@ -6350,10 +6362,13 @@ fn record_turn_stop(
         "provider refused to go on with the turn"
     );
     match runtime_store.record_turn_stop(started.thread_id, stop) {
-        Ok(()) => {
-            let _ = event_tx.send(ArchcarEvent::ChatStopChanged {
-                thread_id: started.thread_id,
-            });
+        Ok(put_back) => {
+            let thread_id = started.thread_id;
+            let _ = event_tx.send(ArchcarEvent::ChatStopChanged { thread_id });
+            if put_back {
+                info!(thread_id, "the refused message waits in the queue again");
+                let _ = event_tx.send(ArchcarEvent::ChatQueueUpdated { thread_id });
+            }
         }
         Err(err) => warn!(
             thread_id = started.thread_id,
@@ -6966,6 +6981,75 @@ mod tests {
             .unsettled_provider_inputs(process.id)
             .unwrap()
             .is_empty());
+    }
+
+    /// A chat whose messages were let out after a usage limit, with `text`
+    /// written to its agent, which has not taken it in.
+    fn released_and_written(
+        store: &WorkspaceStore,
+        runtime_store: &RuntimeSessionStore,
+        text: &str,
+    ) -> SessionSnapshot {
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let process = record_running_thread_session_with_port(store, &thread, 43994);
+        let started = running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            process.pid,
+            false,
+        );
+        store.record_turn_stop(thread.id, &refused_turn()).unwrap();
+        store.release_held_queue(thread.id).unwrap();
+        enqueue_provider_input(
+            runtime_store,
+            &started,
+            "held",
+            text,
+            None,
+            &ArchcarInputKind::User,
+            ArchcarInputDelivery::Auto,
+            None,
+        )
+        .unwrap();
+        runtime_store.mark_provider_input_written("held").unwrap();
+        started
+    }
+
+    fn refused_turn() -> crate::turn_stop::TurnStop {
+        crate::turn_stop::TurnStop {
+            nothing_done: true,
+            ..crate::turn_stop::claude_refusal(&json!({
+                "type": "rate_limit_event",
+                "rate_limit_info": {
+                    "status": "rejected", "rateLimitType": "five_hour", "resetsAt": 4_000_000_000_i64,
+                },
+            }))
+        }
+    }
+
+    /// Failure this guards: the refused message was put back in one write and
+    /// settled in a later one. When that one never came, the exit sweep put the
+    /// message back a second time.
+    #[test]
+    fn a_refused_message_is_put_back_once_even_if_the_session_dies_then() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+        let started = released_and_written(&store, &runtime_store, "do it");
+        store.clear_turn_stop(started.thread_id).unwrap();
+        assert!(store
+            .record_turn_stop(started.thread_id, &refused_turn())
+            .unwrap());
+
+        let (event_tx, _event_rx) = mpsc::channel();
+        reclaim_unsettled_session_inputs(&runtime_store, &event_tx, &started, "exited", &[], None);
+        assert_eq!(queued_texts(&store, started.thread_id), ["do it"]);
+        // The turn's own end, when it does come, finds it settled.
+        runtime_store.mark_provider_input_terminal("held").unwrap();
     }
 
     /// An ACP agent never says how long a turn took, so the turn's record
@@ -11554,6 +11638,17 @@ printf '%s\n' '{"type":"result","subtype":"success","session_id":"fake-session",
         );
         // Fields the caller left out still come from the record.
         assert_eq!(arg_pair(&launch.args, "--effort").as_deref(), Some("high"));
+        // What an agent sends with the CLI is told from what the person sends.
+        let by_agent = |launch: &SessionLaunch| {
+            let set = launch.env.iter().rev();
+            set.into_iter()
+                .find(|(key, _)| key == crate::mcp_server::AGENT_ENV)
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(by_agent(&launch), Some(OsString::from("1")));
+        let mut terminal = launch.clone();
+        bind_session_to_workspace(&mut terminal, "berlin", thread.id, SessionKind::SHELL);
+        assert_eq!(by_agent(&terminal), Some(OsString::from("0")));
         assert_eq!(
             store
                 .get_chat_thread_record(thread.id)

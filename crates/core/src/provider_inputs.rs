@@ -174,6 +174,17 @@ impl ProviderInputStore {
     }
 }
 
+/// Marks an input the provider is done with, unless it is settled already, on
+/// `conn`: in the same transaction as the write that recovers its message.
+pub(crate) fn settle_on(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE provider_inputs SET state = 'terminal', updated_at = ?2
+          WHERE id = ?1 AND state IN ('queued', 'written', 'acknowledged')",
+        params![id, timestamp()],
+    )?;
+    Ok(())
+}
+
 /// Settles an input as failed on `conn`, so a caller can do it in the same
 /// transaction as the write that recovers the message.
 pub(crate) fn mark_failed_on(conn: &Connection, id: &str, error: &str) -> Result<()> {
@@ -192,7 +203,8 @@ fn update_state_on(
         ProviderInputState::Queued => &[][..],
         ProviderInputState::Written => &["queued"][..],
         ProviderInputState::Acknowledged => &["written"][..],
-        ProviderInputState::Terminal => &["written", "acknowledged"][..],
+        // Again is fine: a refused input is settled before its turn ends.
+        ProviderInputState::Terminal => &["written", "acknowledged", "terminal"][..],
         ProviderInputState::Failed => &["queued", "written", "acknowledged"][..],
     };
     if valid_prior_states.is_empty() {
