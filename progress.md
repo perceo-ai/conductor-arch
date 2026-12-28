@@ -1,5 +1,18 @@
 # Progress
 
+## Each Finished Turn Says How Long It Took (2026-12-27)
+
+- Rune: the line under a finished turn is the time the agent worked and a
+  three-dots menu (copy last message, fork to new chat, fork to new
+  workspace), in place of two always-visible fork buttons.
+- `GetChatProjection` carries `turns` (where each turn ended, how long it
+  took), worked out in `core::turn_timing` from what each provider leaves.
+  `archductor archcar chat-projection` prints it too. ACP turns are timed from
+  now on; older ones have no record to go by.
+- An Archductor's chat cannot be forked: no menu items, and the daemon refuses
+  `ForkChatThread` for it whichever client asks.
+- Not done: the iPhone app does not show turn times.
+
 ## OAuth On Top Of The Named Tokens (2026-12-26)
 
 - Step 4 (last) of the remote-access track (design:

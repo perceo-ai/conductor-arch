@@ -285,6 +285,9 @@ pub struct Row {
     pub stream: StreamState,
     /// The handle a chat is forked at. Only rows that have one can be.
     pub timeline_seq: Option<i64>,
+    /// On the answer that ends a turn, how long the agent worked on it.
+    /// Set by [`Timeline::time_turns`](super::Timeline::time_turns).
+    pub took_ms: Option<u64>,
     /// A background task that is a subagent, not a shell command.
     pub background_agent: bool,
     pub images: Vec<RowImage>,
@@ -310,6 +313,7 @@ impl Row {
             status: RowStatus::from_wire(&item.status),
             stream: StreamState::from_wire(&item.stream_state),
             timeline_seq: item.timeline_seq,
+            took_ms: None,
             background_agent: item.background_agent,
             images: item.images.into_iter().map(RowImage::from).collect(),
             children: Vec::new(),
@@ -331,6 +335,7 @@ impl Row {
             status: RowStatus::Pending,
             stream: StreamState::Complete,
             timeline_seq: None,
+            took_ms: None,
             background_agent: false,
             images: Vec::new(),
             children: Vec::new(),
@@ -361,6 +366,7 @@ impl Row {
         self.status.hash(&mut hasher);
         self.stream.hash(&mut hasher);
         self.timeline_seq.hash(&mut hasher);
+        self.took_ms.hash(&mut hasher);
         self.background_agent.hash(&mut hasher);
         self.images.hash(&mut hasher);
         for child in &self.children {
