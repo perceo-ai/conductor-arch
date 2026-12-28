@@ -305,6 +305,80 @@ fn file_activity_rereads_the_list_only_for_the_workspace_on_screen() {
     assert_eq!(lists(&app), shown + 1);
 }
 
+/// An agent at work moves files every second. A list nobody is looking at
+/// is read once, when somebody looks.
+#[test]
+fn file_activity_behind_another_tab_waits_until_the_list_is_shown() {
+    let (mut app, _) = start();
+    let changed = |app: &mut Harness| {
+        for _ in 0..5 {
+            app.emit(ArchcarEvent::WorkspaceGitChanged {
+                workspace: WORKSPACE.to_owned(),
+            });
+        }
+    };
+    let show = |app: &mut Harness, panel| {
+        app.change(move |state| workbench::update(state, workbench::Msg::Activate(panel)));
+    };
+
+    show(&mut app, PanelId::Changes);
+    let before = lists(&app);
+    changed(&mut app);
+    assert_eq!(lists(&app), before, "the tab in front is another one");
+    show(&mut app, PanelId::Files);
+    assert_eq!(lists(&app), before + 1);
+    show(&mut app, PanelId::Changes);
+    show(&mut app, PanelId::Files);
+    assert_eq!(lists(&app), before + 1, "nothing changed in between");
+
+    let side = |app: &mut Harness| {
+        app.change(|state| workbench::update(state, workbench::Msg::ToggleSide));
+    };
+    side(&mut app);
+    changed(&mut app);
+    assert_eq!(lists(&app), before + 1, "its group is folded");
+    side(&mut app);
+    assert_eq!(lists(&app), before + 2);
+}
+
+#[test]
+fn the_palette_reads_a_list_that_went_out_of_date_behind_another_tab() {
+    let (mut app, _) = start();
+    app.change(|state| {
+        workbench::update(state, workbench::Msg::Activate(PanelId::Changes));
+    });
+    app.emit(ArchcarEvent::WorkspaceGitChanged {
+        workspace: WORKSPACE.to_owned(),
+    });
+    let before = lists(&app);
+    let palette = |app: &mut Harness| app.change_with(crate::shell::palette::toggle);
+    palette(&mut app);
+    assert_eq!(lists(&app), before + 1);
+    palette(&mut app);
+    palette(&mut app);
+    assert_eq!(lists(&app), before + 1, "nothing changed since");
+}
+
+#[test]
+fn changes_during_a_read_ask_for_one_more_read_after_it() {
+    let (mut app, _) = start();
+    let reading = |app: &mut Harness, on| {
+        app.change(move |state| {
+            state.screens.workspace.files.listing_mut(WORKSPACE).reading = on;
+        });
+    };
+    let before = lists(&app);
+    reading(&mut app, true);
+    for _ in 0..5 {
+        app.emit(ArchcarEvent::WorkspaceGitChanged {
+            workspace: WORKSPACE.to_owned(),
+        });
+    }
+    assert_eq!(lists(&app), before, "one read at a time");
+    reading(&mut app, false);
+    assert_eq!(lists(&app), before + 1);
+}
+
 #[test]
 fn a_gap_in_events_rereads_what_is_on_screen() {
     let (mut app, _) = start();

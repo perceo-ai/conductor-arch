@@ -45,6 +45,8 @@ pub struct Model {
     pub entries: Vec<Entry>,
     /// The highlighted entry. Meaningless when there are none.
     pub cursor: usize,
+    /// How many files were searched, when the workspace has more.
+    pub files_cut: Option<usize>,
 }
 
 impl Model {
@@ -75,7 +77,17 @@ impl Model {
             ranked.into_iter().map(|(_, entry)| entry).collect()
         };
         let cursor = palette.cursor().min(entries.len().saturating_sub(1));
-        Self { entries, cursor }
+        let files_cut = app
+            .nav
+            .workspace()
+            .map(|workspace| app.screens.workspace.files.listing(workspace))
+            .filter(|listing| listing.truncated && !query.is_empty())
+            .map(|listing| listing.paths.len());
+        Self {
+            entries,
+            cursor,
+            files_cut,
+        }
     }
 }
 
@@ -139,14 +151,20 @@ fn files(app: &AppState, query: &str) -> Vec<(u32, Entry)> {
         return Vec::new();
     };
     let listing = app.screens.workspace.files.listing(workspace);
-    let mut ranked: Vec<(u32, &String)> = listing
-        .paths
-        .iter()
-        .filter_map(|path| Some((fuzzy::score(query, path)?, path)))
-        .collect();
-    ranked.sort_by_key(|(rank, _)| *rank);
-    ranked.truncate(FILES_SHOWN);
-    ranked
+    let found = listing.found.get(query, || {
+        let mut ranked: Vec<(u32, &String)> = listing
+            .paths
+            .iter()
+            .filter_map(|path| Some((fuzzy::score(query, path)?, path)))
+            .collect();
+        ranked.sort_by_key(|(rank, _)| *rank);
+        ranked.truncate(FILES_SHOWN);
+        ranked
+            .into_iter()
+            .map(|(rank, path)| (rank, path.clone()))
+            .collect()
+    });
+    found
         .into_iter()
         .map(|(rank, path)| {
             let entry = Entry {
@@ -154,7 +172,7 @@ fn files(app: &AppState, query: &str) -> Vec<(u32, Entry)> {
                     workspace: workspace.to_owned(),
                     path: path.clone(),
                 },
-                title: path.clone(),
+                title: path,
                 hint: copy::FILE.to_owned(),
                 keys: None,
                 recent: false,

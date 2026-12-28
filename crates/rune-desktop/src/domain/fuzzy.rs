@@ -1,5 +1,36 @@
 //! Subsequence matching for the sidebar filter and the command palette.
 
+use std::cell::RefCell;
+
+/// The answer to the last query. A menu is drawn many times for each letter
+/// typed, and searching a long list for every frame would hold them all up.
+/// Kept beside the list it was found in, and cleared with it.
+#[derive(Debug, Clone)]
+pub struct Memo<T>(RefCell<Option<(String, T)>>);
+
+impl<T> Default for Memo<T> {
+    fn default() -> Self {
+        Self(RefCell::new(None))
+    }
+}
+
+impl<T: Clone> Memo<T> {
+    /// What `find` found for `query`, looked for only if the query is new.
+    pub fn get(&self, query: &str, find: impl FnOnce() -> T) -> T {
+        if let Ok(last) = self.0.try_borrow()
+            && let Some((asked, found)) = &*last
+            && asked == query
+        {
+            return found.clone();
+        }
+        let found = find();
+        if let Ok(mut last) = self.0.try_borrow_mut() {
+            *last = Some((query.to_owned(), found.clone()));
+        }
+        found
+    }
+}
+
 /// Whether every character of `query` appears in `text`, in order, ignoring
 /// case. An empty query matches everything.
 #[must_use]
@@ -37,7 +68,26 @@ pub fn score(query: &str, text: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{matches, score};
+    use super::{Memo, matches, score};
+
+    #[test]
+    fn a_memo_looks_again_only_for_another_query() {
+        let memo = Memo::default();
+        let looked = std::cell::Cell::new(0);
+        let get = |query: &str| {
+            memo.get(query, || {
+                looked.set(looked.get() + 1);
+                query.len()
+            })
+        };
+        assert_eq!((get("ab"), get("ab"), looked.get()), (2, 2, 1));
+        assert_eq!((get("abc"), looked.get()), (3, 2));
+        assert_eq!(
+            (get("ab"), looked.get()),
+            (2, 3),
+            "only the last one is kept"
+        );
+    }
 
     #[test]
     fn subsequences_match_in_order_only() {

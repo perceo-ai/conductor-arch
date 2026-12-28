@@ -10,7 +10,7 @@ mod update;
 mod view;
 
 pub use state::{Listing, State, TREE_KEY};
-pub use update::{Files, Msg, update};
+pub use update::{Files, Msg, sync, update};
 pub use view::view;
 
 #[cfg(test)]

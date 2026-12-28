@@ -275,7 +275,7 @@ fn a_file_far_down_a_long_list_is_found_and_a_broad_search_is_cut() {
     daemon.respond(|request| match request {
         ArchcarRequest::ListWorkspaceFiles { workspace } => Some(ArchcarResponse::WorkspaceFiles {
             workspace: workspace.clone(),
-            truncated: false,
+            truncated: true,
             files: (0..3000)
                 .map(|n| format!("src/file_{n:04}.rs"))
                 .chain(["zz/last_one.md".to_owned()])
@@ -290,7 +290,11 @@ fn a_file_far_down_a_long_list_is_found_and_a_broad_search_is_cut() {
         })
         .start();
     harness.press(Key::Command('p'), PRIMARY);
+    assert!(!harness.has("palette-files-cut"), "no files are listed yet");
     type_text(&mut harness, "l");
+    assert!(harness.has_text(&crate::strings::files::first_searched(3001)));
+    harness.assert_accessible();
+    assert!(harness.snapshot("palette-files-cut-dark").exists());
     let files = Model::build(harness.state())
         .entries
         .iter()

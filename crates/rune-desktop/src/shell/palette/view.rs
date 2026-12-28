@@ -7,7 +7,7 @@ use rune_kit::{Dialog, Keybind};
 use super::{INPUT, LIST, Model, option_key};
 use crate::commands::{self, CommandId};
 use crate::state::AppState;
-use crate::strings::palette as copy;
+use crate::strings::{files, palette as copy};
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Ui};
 
@@ -29,6 +29,18 @@ pub fn view(app: &AppState, ui: &mut Ui) {
             .min_h(0.0)
             .child(field(app, ui, &model))
             .child(results(ui, &model))
+            .children(model.files_cut.map(|count| {
+                ui::label(
+                    &files::first_searched(count),
+                    typography::CAPTION,
+                    ui.theme.text.label,
+                )
+                .wrap()
+                .px(space::XL)
+                .py(space::SM)
+                .role("status")
+                .key("palette-files-cut")
+            }))
             .on_action_id(
                 CommandId::OpenPalette.id(),
                 |app: &mut AppState, tx: &mut Tx| commands::invoke(app, tx, CommandId::OpenPalette),

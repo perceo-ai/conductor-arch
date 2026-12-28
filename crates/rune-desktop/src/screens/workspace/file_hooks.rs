@@ -15,7 +15,6 @@ pub(super) fn is_showing(app: &AppState, workspace: &str) -> bool {
 
 pub fn on_enter(app: &mut AppState) {
     if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
-        files::update(app, files::Msg::Show(workspace.clone()));
         file_tab::update(app, file_tab::Msg::Refresh(workspace));
     }
 }

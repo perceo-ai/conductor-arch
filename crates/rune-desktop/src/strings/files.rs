@@ -12,6 +12,11 @@ pub const NO_FILES_DETAIL: &str = "This workspace has no files yet.";
 pub fn first_files(count: usize) -> String {
     format!("This workspace has more files. Only the first {count} are listed.")
 }
+/// Under a search of a list the background service had to cut.
+#[must_use]
+pub fn first_searched(count: usize) -> String {
+    format!("This workspace has more files. Only the first {count} are searched.")
+}
 pub const NOT_LISTED: &str = "The files could not be listed";
 /// What a screen reader calls a row's context menu.
 pub const OPEN_MENU: &str = "Open with";
