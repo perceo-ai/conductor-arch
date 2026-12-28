@@ -131,6 +131,12 @@ Three things that surprise people:
 > described here; the inspector's `active_file_patterns` is a UI label, not what
 > runs.
 
+Copy such files rather than linking them from a setup script. Archductor does
+not open or save a file through a symbolic link that leads outside the
+workspace, such as `ln -s "$ARCHDUCTOR_ROOT_PATH/.env" .env`, and says so when
+you try. Scripts and agents can still use the link. Links that stay inside the
+workspace open as usual.
+
 Only gitignored files are copied. Dependencies and build output are
 deliberately excluded — reproducing them with `[scripts] setup` is faster and
 does not carry stale artifacts between branches.
