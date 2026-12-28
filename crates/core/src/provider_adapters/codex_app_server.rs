@@ -1369,7 +1369,17 @@ impl CodexProviderEventDraft {
         let phase = if is_mcp_startup_status_event(&self.name) {
             codex_mcp_startup_status_phase(&self.payload)
         } else {
-            codex_phase_for(&self.name, self.message_kind)
+            match codex_phase_for(&self.name, self.message_kind) {
+                // `turn/completed` ends every turn; how it ended is inside.
+                ProviderEventPhase::Completed if kind == ProviderEventKind::Turn => {
+                    match managed_codex_turn_status(&self.payload) {
+                        HarnessTurnStatus::Failed => ProviderEventPhase::Failed,
+                        HarnessTurnStatus::Interrupted => ProviderEventPhase::Interrupted,
+                        _ => ProviderEventPhase::Completed,
+                    }
+                }
+                phase => phase,
+            }
         };
         let provider_event_id = self.correlation_id.clone().or_else(|| {
             string_at_any(
@@ -1581,6 +1591,7 @@ fn codex_payload_body(payload: &Value) -> String {
             "/params/item/result",
             "/params/item/error/message",
             "/params/item/status",
+            "/params/turn/error/message",
             "/params/error/message",
             "/error/message",
         ],
@@ -2522,6 +2533,37 @@ mod tests {
         );
         assert_eq!(provider_event.provider_turn_id.as_deref(), Some("turn-1"));
         assert_eq!(provider_event.phase, ProviderEventPhase::Completed);
+    }
+
+    /// Codex ends every turn with `turn/completed`, a failed one too.
+    #[test]
+    fn the_end_of_a_codex_turn_is_stored_as_it_ended() {
+        for (status, phase) in [
+            ("completed", ProviderEventPhase::Completed),
+            ("failed", ProviderEventPhase::Failed),
+            ("interrupted", ProviderEventPhase::Interrupted),
+        ] {
+            let mut adapter = CodexManagedAdapter::new(HarnessAdapterContext {
+                session_id: 7,
+                thread_id: 11,
+                workspace: "berlin".to_owned(),
+                native_session_id: Some("codex-thread-1".to_owned()),
+                controls: Default::default(),
+            });
+            let line = format!(
+                r#"{{"method":"turn/completed","params":{{"turn":{{"id":"turn-1","status":"{status}","error":{{"message":"why"}}}}}}}}"#
+            );
+            let effects = adapter.observe_native(managed_record(&line)).unwrap();
+            let stored = effects
+                .iter()
+                .find_map(|effect| match effect {
+                    HarnessEffect::ProviderEvent(event) => Some(event),
+                    _ => None,
+                })
+                .expect("provider event is emitted");
+            assert_eq!(stored.phase, phase, "{status}");
+            assert_eq!(stored.normalized_payload["body"], "why");
+        }
     }
 
     fn managed_input(local_input_id: &str, content: &str, immediate: bool) -> HarnessInput {

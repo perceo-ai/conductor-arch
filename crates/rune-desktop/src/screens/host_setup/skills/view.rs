@@ -11,7 +11,7 @@ use crate::state::AppState;
 use crate::strings::host_setup as shared;
 use crate::strings::host_setup::skills as copy;
 use crate::theme::{size, space, typography};
-use crate::ui::{EmptyState, StatusTone, Ui, icons, label};
+use crate::ui::{self, EmptyState, StatusTone, Ui, icons, label};
 
 pub fn view(app: &AppState, ui: &mut Ui) -> El {
     let state = &app.screens.host_setup.skills;
@@ -76,7 +76,7 @@ fn one(app: &AppState, ui: &Ui, skill: &Skill) -> El {
         .w_full()
         .items_center()
         .gap(space::MD)
-        .child(label(&skill.name, typography::BODY_STRONG, theme.text.heading).truncate())
+        .child(ui::line(&skill.name, typography::BODY_STRONG, theme.text.heading))
         .children(
             skill
                 .plugin

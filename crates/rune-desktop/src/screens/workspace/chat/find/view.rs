@@ -58,8 +58,7 @@ pub fn view(ui: &Ui, chat: &Chat) -> Option<El> {
     });
     if let Some((text, color, role)) = line {
         column = column.child(
-            ui::label(&text, typography::SMALL, color)
-                .truncate()
+            ui::line(&text, typography::SMALL, color)
                 .w_full()
                 .px(space::PAGE)
                 .py(space::XS)

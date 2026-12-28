@@ -290,6 +290,13 @@ Constraints worth knowing before you rely on it:
 
 ## Knowing when a chat is done
 
+The desktop app posts a system notification when a chat finishes, fails or
+asks for something and you are not looking at it. The title names the
+workspace and chat, or the Archductor. Click it to open that chat. On macOS
+this also works after the app was quit; on Windows and Linux a click is only
+heard while the app that posted it is still running. A notification about a
+chat on another machine says so instead of opening a chat here.
+
 The desktop app plays a short chime when a chat stops generating, in any
 chat, including ones you are not looking at and while the window is in the
 background. "Stopped" means nothing in the chat is working any more:
@@ -357,6 +364,36 @@ From the CLI:
 archductor archcar usage             # one block per provider
 archductor archcar usage --refresh   # skip the cache
 ```
+
+### What a chat has used
+
+The daemon records what each Claude Code and Codex turn used:
+
+```bash
+archductor archcar chat-usage 12          # chat 12: context, tokens, cost
+archductor archcar chat-usage 12 --json
+```
+
+The context is what the agent sent with its last request, against the size of
+the model's window. It goes down when a conversation is compacted. The tokens
+and the cost are for the whole chat, counted from the first turn after the
+update that added this. Figures an agent does not report are shown as not
+reported, not as zero.
+
+For everything over a time, by day, agent, model, workspace or chat:
+
+```bash
+archductor archcar usage-summary                      # last 30 days, by day
+archductor archcar usage-summary --days 7 --by model
+archductor archcar usage-summary --days 90 --by workspace --json
+```
+
+The cost is an estimate at pay-per-use prices. On a subscription it is not what
+you pay. Claude Code states its own estimate. For Codex it is the tokens times
+the prices in `model-corpus.json`, at the standard rates; Codex does not say
+which requests were charged at another rate. Tokens of a model without a price
+are counted, and the cost says that it is incomplete. A deleted workspace keeps
+its name and figures. Agents run outside Archductor are not counted.
 
 ### When a chat stops at a limit
 

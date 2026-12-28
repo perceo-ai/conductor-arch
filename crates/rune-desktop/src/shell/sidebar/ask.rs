@@ -68,6 +68,7 @@ pub fn archive(app: &mut AppState, workspace: &str) {
         copy::ARCHIVE_CONFIRM,
         move |app| update(app, Msg::Archive(name.clone())),
     )
+    .start_on_cancel()
     .opener(&workspace_key(workspace));
     overlay::ask(app, prompt);
 }

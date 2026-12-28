@@ -30,7 +30,7 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> Option<El> {
     let standing = copy::standing(&strip);
 
     let tally = tally(ui, &strip);
-    let title = ui::label(&copy::title(&strip), typography::CAPTION, ink(theme, strip.standing.tone())).truncate();
+    let title = ui::line(&copy::title(&strip), typography::CAPTION, ink(theme, strip.standing.tone()));
     // Beside a tally the words keep their width and the tally is cut short
     // instead: where things stand matters more than the count behind it.
     let title = if tally.is_some() { title.shrink_by(0.0) } else { title };
@@ -110,8 +110,7 @@ fn number(app: &AppState, ui: &Ui, workspace: &str, strip: &Strip) -> Option<El>
 fn tally(ui: &Ui, strip: &Strip) -> Option<El> {
     let tally = strip.counts.map(copy::tally).filter(|tally| !tally.is_empty())?;
     Some(
-        ui::label(&tally, typography::CAPTION, ui.theme.text.label)
-            .truncate()
+        ui::line(&tally, typography::CAPTION, ui.theme.text.label)
             .min_w(0.0)
             .key("pull-request-tally"),
     )
@@ -147,5 +146,12 @@ fn button(ui: &Ui, workspace: &str, strip: &Strip, asking: Option<Asking>) -> El
                 .on_press(move |app: &mut AppState| update(app, Msg::Act(name.clone())))
         }
     };
-    built.build(&ui.kit).key("pull-request-action")
+    // It keeps the keyboard while the agent is asked, with nothing to press.
+    // Switched off (as the kit's loading look is) it would hand it to the
+    // link beside it, and Return would open the browser.
+    let off = asking.is_some() || strip.action().is_none();
+    let button = built.build(&ui.kit).disabled(false).aria_disabled(off);
+    // Once the request has gone through it can be pressed again, still with
+    // the keyboard: another Return must not send another. Space presses it.
+    button.focusable(true).no_press_on_return().key("pull-request-action")
 }

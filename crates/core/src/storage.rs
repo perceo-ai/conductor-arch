@@ -7,8 +7,24 @@ use std::time::Duration;
 
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(15);
 
+#[cfg(test)]
+thread_local! {
+    /// A shorter wait for the connections this thread opens, so a test can hold
+    /// the database locked past it without taking 15 seconds per attempt.
+    pub(crate) static TEST_BUSY_TIMEOUT: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn busy_timeout() -> Duration {
+    #[cfg(test)]
+    if let Some(timeout) = TEST_BUSY_TIMEOUT.get() {
+        return timeout;
+    }
+    SQLITE_BUSY_TIMEOUT
+}
+
 pub(crate) fn configure_workspace_db(conn: &Connection) -> Result<()> {
-    conn.busy_timeout(SQLITE_BUSY_TIMEOUT)?;
+    conn.busy_timeout(busy_timeout())?;
     conn.execute_batch("PRAGMA foreign_keys = ON")?;
     Ok(())
 }
@@ -645,6 +661,52 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
 
         CREATE UNIQUE INDEX IF NOT EXISTS idx_turn_stops_current
           ON turn_stops(thread_id) WHERE cleared_at IS NULL;
+
+        -- What each turn used (see usage_records.rs): numbers and names only.
+        -- The names are copies, because the rows outlive chat and workspace.
+        CREATE TABLE IF NOT EXISTS usage_records (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          recorded_at INTEGER NOT NULL,
+          thread_id INTEGER REFERENCES chat_threads(id) ON DELETE SET NULL,
+          workspace_id INTEGER REFERENCES workspaces(id) ON DELETE SET NULL,
+          workspace TEXT NOT NULL,
+          repository TEXT NOT NULL,
+          agent TEXT NOT NULL,
+          model TEXT,
+          input_tokens INTEGER NOT NULL,
+          cache_read_tokens INTEGER NOT NULL,
+          cache_write_tokens INTEGER,
+          output_tokens INTEGER NOT NULL,
+          thinking_tokens INTEGER,
+          cost_usd REAL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_usage_records_time ON usage_records(recorded_at);
+        CREATE INDEX IF NOT EXISTS idx_usage_records_thread ON usage_records(thread_id);
+        CREATE INDEX IF NOT EXISTS idx_usage_records_workspace ON usage_records(workspace_id);
+
+        -- The last running totals an agent reported for a conversation.
+        CREATE TABLE IF NOT EXISTS usage_totals (
+          thread_id INTEGER NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+          conversation TEXT NOT NULL,
+          counter TEXT NOT NULL,
+          input_tokens INTEGER NOT NULL,
+          cache_read_tokens INTEGER NOT NULL,
+          cache_write_tokens INTEGER,
+          output_tokens INTEGER NOT NULL,
+          thinking_tokens INTEGER,
+          cost_usd REAL,
+          PRIMARY KEY (thread_id, conversation, counter)
+        );
+
+        -- How full a chat's context was when its agent last said (chat_usage.rs).
+        CREATE TABLE IF NOT EXISTS chat_context (
+          thread_id INTEGER PRIMARY KEY REFERENCES chat_threads(id) ON DELETE CASCADE,
+          used_tokens INTEGER,
+          window_tokens INTEGER,
+          model TEXT,
+          measured_at INTEGER NOT NULL
+        );
 
         CREATE TABLE IF NOT EXISTS layout_presets (
           id TEXT PRIMARY KEY,

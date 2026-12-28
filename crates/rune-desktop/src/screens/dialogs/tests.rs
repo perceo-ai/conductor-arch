@@ -936,6 +936,7 @@ fn archive_and_delete_ask_first() {
     let mut harness = actions();
     harness.click("workspace-actions-archive");
     assert_eq!(sent(&harness, is_change), None);
+    assert_eq!(harness.focused().as_deref(), Some("prompt-cancel"));
     harness.click_role("button", copy::workspace_actions::ARCHIVE_CONFIRM);
     assert_eq!(
         sent(&harness, is_change),

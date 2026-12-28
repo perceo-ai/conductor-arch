@@ -388,15 +388,15 @@ private func connectedStore(
     // The handshake has its own round trip; wait it out before the resync's clock starts.
     #expect(await eventually { await session.connectionState == .connected })
 
-    // Everything on screen is refetched once the stream is back.
+    // Everything on screen is refetched once the stream is back. The requests
+    // go out together, so any of them can be the last to arrive.
+    let expected: Set = [
+        "subscribe", "list_chat_threads", "get_chat_projection", "list_queued_chat_inputs",
+        "list_provider_interactions",
+    ]
     #expect(await eventually(within: resyncBudget) {
-        await daemon.receivedLines.dropFirst(before).compactMap(requestType).contains("get_chat_projection")
+        await expected.isSubset(of: daemon.receivedLines.dropFirst(before).compactMap(requestType))
     })
-    let sent = await daemon.receivedLines.dropFirst(before).compactMap(requestType)
-    #expect(sent.contains("subscribe"))
-    #expect(sent.contains("list_chat_threads"))
-    #expect(sent.contains("list_queued_chat_inputs"))
-    #expect(sent.contains("list_provider_interactions"))
     #expect(await eventually { @MainActor in !store.isStale })
 
     observing.cancel()

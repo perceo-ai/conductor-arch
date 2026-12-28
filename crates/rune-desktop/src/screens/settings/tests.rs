@@ -4,6 +4,7 @@
 //! `tests/repository.rs`.
 
 mod advanced;
+mod always_continue;
 mod appearance;
 mod fake;
 mod general;

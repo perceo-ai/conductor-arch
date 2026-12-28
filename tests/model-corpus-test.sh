@@ -34,6 +34,7 @@ make_sandbox() {
         archive/desktop/src/lib/models.ts \
         ios/ArchcarKit/Sources/ArchcarKit/Stores/AgentModels.swift \
         crates/core/src/model_registry.rs \
+        crates/core/src/usage_prices.rs \
         crates/core/src/notifications.rs \
         crates/core/tests/fixtures/model_labels.json) | (cd "$dir" && tar -xf -)
 }
@@ -104,11 +105,26 @@ const fs = require("fs");
 const path = process.argv[1];
 const corpus = JSON.parse(fs.readFileSync(path, "utf8"));
 corpus.checked_on = new Date().toISOString().slice(0, 10);
+corpus.prices.checked_on = corpus.checked_on;
 fs.writeFileSync(path, JSON.stringify(corpus, null, 2) + "\n");
 ' "$fresh_dir/model-corpus.json"
 node "$script" --repo "$fresh_dir" >/dev/null 2>&1
 node "$script" --check --max-age 60 --repo "$fresh_dir" >"$work_dir/fresh.log" 2>&1 ||
     fail "a corpus checked today failed --max-age 60: $(cat "$work_dir/fresh.log")"
+
+# Fresh models with old prices are stale too, and the message says which.
+node -e '
+const fs = require("fs");
+const path = process.argv[1];
+const corpus = JSON.parse(fs.readFileSync(path, "utf8"));
+corpus.prices.checked_on = "2020-01-01";
+fs.writeFileSync(path, JSON.stringify(corpus, null, 2) + "\n");
+' "$fresh_dir/model-corpus.json"
+if node "$script" --check --max-age 60 --repo "$fresh_dir" >"$work_dir/prices.log" 2>&1; then
+    fail "prices last checked in 2020 passed --max-age 60"
+fi
+grep -q "prices were last checked" "$work_dir/prices.log" ||
+    fail "staleness failure does not name the prices: $(cat "$work_dir/prices.log")"
 
 # 6. The generated desktop mirror really carries the corpus ids.
 first_codex="$(node -e '

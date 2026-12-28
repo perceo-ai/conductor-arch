@@ -1,7 +1,7 @@
 //! The Checks panel: the review decision, the pull request's checks, and
 //! the branch's workflow runs.
 
-use rune::{El, ScrollSpec, Tx, col, row};
+use rune::{El, Tx, col, row};
 use rune_kit::{Button, ButtonVariant};
 
 use super::rows::{self, Row};
@@ -16,6 +16,7 @@ use crate::strings::pull_request::checks as copy;
 use crate::strings::pull_request::tally;
 use crate::theme::{space, typography};
 use crate::ui::{self, StatusTone, Ui, icons};
+use crate::ui::ScrollFaded as _;
 
 pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
     let theme = &ui.theme;
@@ -65,7 +66,7 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll_faded()
                 .child(body)
                 .key("checks-scroll"),
         )

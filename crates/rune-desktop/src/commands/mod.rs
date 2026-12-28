@@ -104,6 +104,7 @@ command_ids! {
     PreviousPanel => "view-previous-panel",
     ShowChanges => "view-show-changes",
     ShowFiles => "view-show-files",
+    ShowSearch => "view-show-search",
     ShowChecks => "view-show-checks",
     ShowSummary => "view-show-summary",
     ShowTodos => "view-show-todos",

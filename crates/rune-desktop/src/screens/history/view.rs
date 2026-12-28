@@ -1,6 +1,6 @@
 //! Draws History: header, the filter, and the list.
 
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, col, row};
 use rune_kit::{Button, ButtonVariant};
 
 use super::model::{self, Row};
@@ -10,6 +10,7 @@ use crate::state::{AppState, Load, Route};
 use crate::strings::{self, history as copy, workspaces};
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, PageHeader, Segments, Ui, icons, label, workspace_menu};
+use crate::ui::ScrollFaded as _;
 
 pub fn view(app: &AppState, ui: &mut Ui) -> El {
     let filter = app.screens.history.filter;
@@ -35,9 +36,7 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
             .grow(1.0)
             .min_h(0.0)
             .gap(space::SM)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
+            .scroll_faded()
             .role("list")
             .label(copy::LIST)
             .children(rows)
@@ -84,8 +83,9 @@ fn item(app: &AppState, ui: &mut Ui, one: &Row) -> El {
         .grow(1.0)
         .shrink()
         .gap(space::HAIR)
-        .child(label(&one.title, typography::BODY_STRONG, theme.text.heading).truncate())
-        .child(label(&meta, typography::SMALL, theme.text.label).truncate());
+        .child(ui::line(&one.title, typography::BODY_STRONG, theme.text.heading)
+                .key(format!("history-title-{}", one.name)))
+        .child(ui::line(&meta, typography::SMALL, theme.text.label));
     let name = one.name.clone();
     let opens = row()
         .grow(1.0)
@@ -98,7 +98,6 @@ fn item(app: &AppState, ui: &mut Ui, one: &Row) -> El {
         // No label of its own: the name is the text on the row, so what is
         // read out is what is seen. Return opens it.
         .role("button")
-        .press_on_return()
         .description(meta.clone())
         .focusable(true)
         .on_press(move |app: &mut AppState| {
@@ -124,7 +123,8 @@ fn item(app: &AppState, ui: &mut Ui, one: &Row) -> El {
         opens
     };
     let opens = opens.child(ui::timestamp(ui, &one.updated_at));
-    let opens = workspace_menu::context(opens, &key, &one.name).key(key);
+    let opens = ui::split_row::opens(opens, &key);
+    let opens = workspace_menu::context(opens, &key, &one.name).key(key.clone());
     let line = row()
         .w_full()
         .items_center()
@@ -132,9 +132,8 @@ fn item(app: &AppState, ui: &mut Ui, one: &Row) -> El {
         .pr(space::MD)
         .radius(radius::MD)
         .fill(theme.surface.raised.into())
-        .border(size::BORDER, theme.border.hairline.into())
-        .hover_fill(theme.overlay.hover.into())
-        .child(opens);
+        .border(size::BORDER, theme.border.hairline.into());
+    let line = ui::split_row::surface(app, &theme, line, &key).child(opens);
     // Restoring is what History is for, so an archived row offers it
     // outright instead of only inside the menu.
     let line = if one.stage.is_archived() {

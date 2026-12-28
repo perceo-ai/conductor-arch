@@ -117,6 +117,7 @@ fn archiving_asks_first() {
     choose(&mut app, "workspace-daemon-logs", "archive");
     assert!(app.has("prompt-confirm"));
     assert!(app.has_text(&copy::archive_title("daemon-logs")));
+    assert_eq!(app.focused().as_deref(), Some("prompt-cancel"));
     assert!(
         changes(&app).is_empty(),
         "nothing is sent before the answer"

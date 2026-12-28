@@ -22,6 +22,8 @@ public enum ChatFormat {
         "process_card": "Ran",
         "background_card": "Ran",
         "error_card": "Error",
+        // The agent is waiting to ask its API again. Titled "API retry".
+        "retry_card": "Waiting",
         "file_card": "Read",
         "diff_card": "Edited",
         "skill_card": "Used",

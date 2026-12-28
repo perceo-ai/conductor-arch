@@ -7,9 +7,9 @@ use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, Workspace
 use rune::{Key, Mods};
 
 use super::super::file_tests::{
-    DUMP, LEGACY, LOGO, OTHER_WORKSPACE, README, RETRY, WORKSPACE, asked, open, start, start_with,
+    DUMP, Disk, LEGACY, LOGO, OTHER_WORKSPACE, README, RETRY, WORKSPACE, asked, open, start, start_with,
 };
-use super::{Mode, Msg, OpenFile};
+use super::{Mode, Msg, OpenFile, Place};
 use crate::screens::workspace::file_tab;
 use crate::state::Route;
 use crate::update::Msg as ShellMsg;
@@ -368,4 +368,83 @@ fn a_diff_left_behind_is_read_again_on_return() {
     }));
     assert_eq!(diffs(&app), away + 1, "the patch it shows may be out of date");
     assert!(app.has("diff"));
+}
+
+fn open_at(app: &mut Harness, path: &str, place: Place) {
+    let path = path.to_owned();
+    app.change(move |state| {
+        file_tab::update(
+            state,
+            Msg::OpenAt {
+                workspace: WORKSPACE.to_owned(),
+                path,
+                place,
+            },
+        );
+    });
+}
+
+/// Where the marked text is, against the editor's own viewport.
+fn found_in_view(app: &Harness) -> bool {
+    let (Some(found), Some(tab), Some(footer)) =
+        (app.rect("file-found"), app.rect("file-tab"), app.rect("file-status"))
+    else {
+        return false;
+    };
+    // The mark is painted a little past its letters.
+    let slack = 1.0;
+    found[0] >= tab[0]
+        && found[0] + found[2] <= tab[0] + tab[2] + slack
+        && found[1] >= tab[1]
+        && found[1] + found[3] <= footer[1]
+}
+
+/// A file far taller and wider than the window, with `needle` on two lines.
+fn tall(disk: &Disk) {
+    let mut lines: Vec<String> = (1..=900).map(|line| format!("line {line}")).collect();
+    lines[699] = format!("{} é needle", "wide ".repeat(100));
+    lines[9] = "a needle".to_owned();
+    disk.write(RETRY, &lines.join("\n"));
+}
+
+const FAR: Place = Place {
+    line: 700,
+    column: 504,
+    length: 6,
+};
+
+#[test]
+fn a_file_opened_at_a_place_shows_it_marked_and_in_view() {
+    let (mut app, disk) = start();
+    tall(&disk);
+    open_at(&mut app, RETRY, FAR);
+    app.settle();
+    let editor = &file(&app).editor;
+    assert_eq!(file(&app).mode, Mode::Edit);
+    assert_eq!(editor.buffer.selected(), "needle");
+    assert_eq!(&editor.buffer.text[editor.found().unwrap()], "needle");
+    app.snapshot("file-opened-at-a-place");
+    assert!(found_in_view(&app), "{:?}", app.rect("file-found"));
+
+    // The same file again, at another place: nothing is read twice.
+    open_at(
+        &mut app,
+        RETRY,
+        Place {
+            line: 10,
+            column: 3,
+            length: 6,
+        },
+    );
+    app.settle();
+    assert!(found_in_view(&app), "{:?}", app.rect("file-found"));
+    let reads = asked(&app, |request| {
+        matches!(request, ArchcarRequest::ReadWorkspaceFile { .. })
+    });
+    assert_eq!(reads, 1);
+
+    // It is gone to once: scrolling away stays away.
+    app.wheel("file-tab", 4000.0);
+    app.settle();
+    assert!(!found_in_view(&app));
 }

@@ -35,6 +35,7 @@
 //!   from its own events plus each task that folds into it;
 //! * echoed user messages — the run of user rows between the two assistant
 //!   rows around a change is re-evaluated;
+//! * retry notices — one is visible only while no visible row is newer;
 //! * nesting — a row is a root when it is visible and its parent is not.
 //!
 //! Anything the local patch cannot prove correct (a fold chain) rolls back to a
@@ -62,7 +63,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::archcar::protocol::{ArchcarProjectionImage, ArchcarProjectionItem};
 use crate::provider_events::ProviderEventRecord;
 use crate::provider_projection::{
-    apply_background_fold, drop_echoed_user_messages, finish_projection,
+    apply_background_fold, drop_echoed_user_messages, drop_settled_retries, finish_projection,
     merge_chat_projection_records, provider_projection_item_id,
     provider_projection_item_is_relevant_chat_event, ProjectionRenderClass, ProviderProjectionItem,
     ProviderProjectionStatus,
@@ -70,7 +71,7 @@ use crate::provider_projection::{
 
 /// Bump whenever the projection, the chat filters, or the row layout change:
 /// rows written under another format are a miss and get rebuilt.
-pub(crate) const FORMAT: i64 = 2;
+pub(crate) const FORMAT: i64 = 3;
 
 /// Tables, indexes and triggers. Run by the workspace schema migration.
 pub(crate) const SCHEMA: &str = "
@@ -129,6 +130,10 @@ CREATE INDEX IF NOT EXISTS idx_chat_projection_turns
   WHERE render_class IN ('user_chat', 'assistant_chat');
 CREATE INDEX IF NOT EXISTS idx_chat_projection_active
   ON chat_projection_rows(thread_id) WHERE is_active = 1;
+CREATE INDEX IF NOT EXISTS idx_chat_projection_visible
+  ON chat_projection_rows(thread_id, sequence, id) WHERE visible = 1;
+CREATE INDEX IF NOT EXISTS idx_chat_projection_retries
+  ON chat_projection_rows(thread_id, sequence, id) WHERE render_class = 'retry_card';
 
 CREATE TRIGGER IF NOT EXISTS chat_projection_event_insert
 AFTER INSERT ON provider_events WHEN NEW.chat_thread_id IS NOT NULL
@@ -200,15 +205,18 @@ pub(crate) struct IndexedWindow {
 }
 
 /// The chat-visible cards of a finished projection, in order: echoed user
-/// messages dropped, then the rows the chat never shows filtered out. The one
-/// definition both the in-memory path and the index build from.
+/// messages dropped, then the rows the chat never shows filtered out, then the
+/// retry notices whose wait is over. The one definition both the in-memory
+/// path and the index build from.
 pub(crate) fn chat_timeline_items(
     items: Vec<ProviderProjectionItem>,
 ) -> Vec<ProviderProjectionItem> {
-    drop_echoed_user_messages(items)
-        .into_iter()
-        .filter(provider_projection_item_is_relevant_chat_event)
-        .collect()
+    drop_settled_retries(
+        drop_echoed_user_messages(items)
+            .into_iter()
+            .filter(provider_projection_item_is_relevant_chat_event)
+            .collect(),
+    )
 }
 
 /// The wire form of a projected card.
@@ -459,6 +467,7 @@ fn insert_rows(conn: &Connection, thread_id: i64, rows: &[Row]) -> Result<()> {
             row.item_json,
         ])?;
     }
+    hide_settled_retries(conn, thread_id)?;
     conn.execute(
         "UPDATE chat_projection_rows AS r SET
             is_root = r.visible AND (
@@ -560,6 +569,41 @@ fn invalidate(conn: &Connection, thread_id: i64) -> Result<()> {
         [thread_id],
     )?;
     Ok(())
+}
+
+/// Hide every visible retry notice that a newer visible row has followed.
+/// The index form of [`drop_settled_retries`].
+fn hide_settled_retries(conn: &Connection, thread_id: i64) -> Result<()> {
+    conn.prepare_cached(
+        "UPDATE chat_projection_rows AS r SET visible = 0
+         WHERE r.thread_id = ?1 AND r.render_class = 'retry_card' AND r.visible = 1
+           AND EXISTS (
+             SELECT 1 FROM chat_projection_rows AS n
+             WHERE n.thread_id = r.thread_id AND n.visible = 1
+               AND (n.sequence, n.id) > (r.sequence, r.id)
+           )",
+    )?
+    .execute([thread_id])?;
+    Ok(())
+}
+
+/// The retry notices a change elsewhere in the chat can show or hide: those
+/// on show, and the newest, which returns if what followed it went away.
+fn unsettled_retries(conn: &Connection, thread_id: i64) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id FROM chat_projection_rows
+         WHERE thread_id = ?1 AND render_class = 'retry_card' AND visible = 1
+         UNION
+         SELECT id FROM (
+             SELECT id FROM chat_projection_rows
+             WHERE thread_id = ?1 AND render_class = 'retry_card'
+             ORDER BY sequence DESC, id DESC LIMIT 1
+         )",
+    )?;
+    let rows = stmt
+        .query_map([thread_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 fn load_record(conn: &Connection, event_id: i64) -> Result<Option<ProviderEventRecord>> {
@@ -834,7 +878,9 @@ fn update_items(conn: &Connection, thread_id: i64, affected: &BTreeSet<String>) 
         touched.extend(recompute_echoes(conn, thread_id, *sequence, id)?);
     }
 
-    // 4. Visibility, then nesting for each touched card and its children.
+    // 4. Visibility, then nesting for each touched card and its children. Any
+    //    change can settle a retry notice, so those are always among them.
+    touched.extend(unsettled_retries(conn, thread_id)?);
     for id in &touched {
         conn.execute(
             "UPDATE chat_projection_rows
@@ -843,6 +889,7 @@ fn update_items(conn: &Connection, thread_id: i64, affected: &BTreeSet<String>) 
             params![thread_id, id],
         )?;
     }
+    hide_settled_retries(conn, thread_id)?;
     // Two statements rather than `id = ? OR parent_id = ?`, which the planner
     // answered by walking the whole thread.
     for key in ["id", "parent_id"] {

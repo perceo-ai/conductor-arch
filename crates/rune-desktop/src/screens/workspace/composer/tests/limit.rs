@@ -1,6 +1,6 @@
 //! The card of a chat that a usage limit stopped.
 
-use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
+use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarProjectionItem, ArchcarRequest};
 use archductor_core::session_state::AgentSessionState;
 use archductor_core::turn_stop::{ChatStop, TurnStopCause};
 use rune::{Key, Mods};
@@ -9,7 +9,9 @@ use super::desk::{Desk, SESSION, THREAD, five_hour_limit};
 use super::{control, input, keys, sent};
 use crate::strings::composer as composer_copy;
 use crate::strings::usage_limit as copy;
-use crate::testing::Harness;
+use crate::state::Route;
+use crate::testing::chat::{FakeChat, item};
+use crate::testing::{Harness, fixtures};
 use crate::ui;
 
 /// A chat stopped until two hours from now, whose turn failed as it does.
@@ -32,10 +34,15 @@ fn changed(harness: &mut Harness) {
 
 /// What the daemon reports when the refused turn ends.
 fn turn_failed(harness: &mut Harness) {
+    session_error(harness, "the turn failed", true);
+}
+
+fn session_error(harness: &mut Harness, message: &str, usage_limit: bool) {
     harness.emit(ArchcarEvent::SessionError {
         session_id: Some(SESSION),
         thread_id: Some(THREAD),
-        message: "the turn failed".to_owned(),
+        message: message.to_owned(),
+        usage_limit,
     });
     harness.settle();
 }
@@ -68,6 +75,74 @@ fn a_limit_is_said_once_with_its_reset_and_what_waits() {
 
     let mut light = desk.open_in(Harness::builder().light());
     assert!(light.snapshot("usage-limit-offer-light").exists());
+}
+
+/// Whichever of the two is reported first.
+#[test]
+fn another_failure_shows_beside_the_limit() {
+    let (desk, _) = stopped();
+    desk.queue(&["Run the linter too"]);
+    for limit_first in [true, false] {
+        let mut harness = desk.open();
+        let mut errors = [("the turn failed", true), ("the agent exited", false)];
+        if !limit_first {
+            errors.reverse();
+        }
+        for (message, usage_limit) in errors {
+            session_error(&mut harness, message, usage_limit);
+        }
+        assert!(harness.has(&control(keys::LIMIT)));
+        assert!(harness.has(&control(keys::CONTINUE)));
+        assert!(harness.has(&control(keys::BANNER)), "limit first: {limit_first}");
+        assert!(harness.has_text("the agent exited"), "{:?}", harness.texts());
+        assert!(harness.has(&control(keys::RESTART)));
+        assert!(!harness.has_text("the turn failed"));
+        harness.assert_accessible();
+        assert!(harness.snapshot("usage-limit-and-failure-dark").exists());
+        // Putting the failure away leaves the limit.
+        harness.click(&control(keys::DISMISS));
+        harness.settle();
+        assert!(!harness.has(&control(keys::BANNER)));
+        assert!(harness.has(&control(keys::LIMIT)));
+    }
+}
+
+/// Failure this guards: the message of a limit that was over came back as a
+/// failure once its card had gone.
+#[test]
+fn a_limit_that_is_over_leaves_no_failure_behind() {
+    for failed_before in [false, true] {
+        let (desk, _) = stopped();
+        let chat = FakeChat::new(fixtures::FIRST_WORKSPACE, THREAD);
+        chat.user("Fix the parser");
+        let name = fixtures::FIRST_WORKSPACE.to_owned();
+        let builder = Harness::builder().daemon(desk.daemon_with(&chat));
+        let mut harness = builder.route(Route::Workspace { name }).start();
+        let read = |harness: &mut Harness| {
+            harness.emit(chat.updated());
+            harness.advance(1.0);
+        };
+        if failed_before {
+            // The next message, not read here yet, then runs into the limit.
+            session_error(&mut harness, "the agent exited", false);
+            chat.user("Again");
+        }
+        chat.push_item(ArchcarProjectionItem {
+            status: "failed".to_owned(),
+            ..item("limit-1", "status_card", "limit reached")
+        });
+        session_error(&mut harness, "limit reached", true);
+        read(&mut harness);
+        assert!(harness.has(&control(keys::LIMIT)));
+        assert!(!harness.has(&control(keys::BANNER)), "{:?}", harness.texts());
+
+        chat.user("Run the linter too");
+        read(&mut harness);
+        desk.set_limit(None);
+        changed(&mut harness);
+        assert!(!harness.has(&control(keys::LIMIT)));
+        assert!(!harness.has(&control(keys::BANNER)), "{:?}", harness.texts());
+    }
 }
 
 #[test]

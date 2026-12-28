@@ -10,7 +10,7 @@ use crate::screens::dialogs::picker::Fetch;
 use crate::state::AppState;
 use crate::strings::dialogs::{self as shared, workspace_actions as copy};
 use crate::theme::{space, typography};
-use crate::ui::{Select, Ui, label};
+use crate::ui::{self, Select, Ui, label};
 
 fn run(action: Action) -> impl Fn(&mut AppState) + 'static {
     move |app| update(app, Msg::Run(action.clone()))
@@ -204,12 +204,10 @@ pub fn links(app: &AppState, form: &Form, ui: &mut Ui) -> El {
                         .shrink()
                         .gap(space::HAIR)
                         .child(
-                            label(&link.target_workspace, typography::BODY, ui.theme.text.body)
-                                .truncate(),
+                            ui::line(&link.target_workspace, typography::BODY, ui.theme.text.body),
                         )
                         .child(
-                            label(&link.link_path, typography::SMALL, ui.theme.text.label)
-                                .truncate(),
+                            ui::path(&link.link_path, typography::SMALL, ui.theme.text.label),
                         ),
                 )
                 .child(form::action(

@@ -11,6 +11,7 @@ use crate::archcar::harness_contract::{
     NativeWrite, ProviderInteractionDraft, ProviderInteractionKind, ProviderInteractionResolution,
     SupportMode, CORE_HARNESS_FEATURES, MANAGED_HARNESS_CONTRACT_VERSION,
 };
+use crate::chat_usage::{claude_context, claude_model, claude_window};
 use crate::provider_events::{
     ProviderEventContext, ProviderEventDraft, ProviderEventKind, ProviderEventPhase,
 };
@@ -18,6 +19,7 @@ use crate::provider_projection::{BACKGROUND_AGENT_LAUNCH_BODY, BACKGROUND_AGENT_
 use crate::turn_stop::{
     claude_failed_result, claude_refusal, claude_result_is_429, TurnStop, TurnStopCause,
 };
+use crate::usage_records::{claude_usage, ClaudeStart, UsageReport};
 use crate::workspace::SessionKind;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -118,6 +120,12 @@ pub(crate) struct ClaudeManagedAdapter {
     /// When a message was last answered with "too many requests" and nothing
     /// else, for a limit that is only named afterwards.
     refused_result: Option<Instant>,
+    /// The conversation this process picked up, if it did not begin a new one.
+    resumed_session_id: Option<String>,
+    /// Whether that conversation has reported its usage in this process.
+    resume_reported: bool,
+    /// The model claude last said it runs.
+    model: Option<String>,
 }
 
 /// What the provider's answer to one stop means, in our own ids.
@@ -151,6 +159,10 @@ pub(crate) struct ClaudeTurnTracker {
     written_inputs: VecDeque<TrackedClaudeInput>,
     active_turn: Option<TrackedClaudeInput>,
     completed_result_ids: HashSet<(u64, String)>,
+    /// The open turn claude started by itself: a background task finished, or
+    /// another session wrote to it. No input of ours stands for it.
+    provider_turn: Option<String>,
+    next_provider_turn: u64,
 }
 
 impl ClaudeTurnTracker {
@@ -158,10 +170,22 @@ impl ClaudeTurnTracker {
         (self.initialized || self.transport_started)
             && self.written_inputs.is_empty()
             && self.active_turn.is_none()
+            && self.provider_turn.is_none()
     }
 
-    fn note_initialized(&mut self) {
-        self.initialized = true;
+    /// Claude sends `system/init` as every turn begins. With no input of ours
+    /// outstanding, the turn is one it started by itself.
+    ///
+    /// The first `init` is not taken as one: it may only say that the session
+    /// is up, and a turn that never ends would leave the chat busy for good.
+    fn note_initialized(&mut self, effects: &mut Vec<HarnessEffect>) {
+        let begins_a_turn = std::mem::replace(&mut self.initialized, true);
+        if begins_a_turn && self.ready() {
+            self.next_provider_turn += 1;
+            let turn_id = format!("provider-turn-{}", self.next_provider_turn);
+            self.provider_turn = Some(turn_id.clone());
+            effects.push(HarnessEffect::ProviderTurnStarted { turn_id });
+        }
     }
 
     fn note_transport_started(&mut self) {
@@ -284,6 +308,11 @@ impl ClaudeTurnTracker {
     }
 
     fn note_provider_turn_started(&mut self, effects: &mut Vec<HarnessEffect>) {
+        // Claude's own turn is under way. It takes a written input in only
+        // when it echoes it.
+        if self.active_turn.is_none() && self.provider_turn.is_some() {
+            return;
+        }
         if self.active_turn.is_none() {
             self.active_turn = self.written_inputs.pop_front();
         }
@@ -308,6 +337,10 @@ impl ClaudeTurnTracker {
     }
 
     fn result_completed(&self, result_id: &str) -> bool {
+        // Whatever its id, a result ends claude's own turn if one is open.
+        if self.active_turn.is_none() && self.provider_turn.is_some() {
+            return false;
+        }
         if let Some(turn_id) = self
             .active_turn
             .as_ref()
@@ -330,6 +363,14 @@ impl ClaudeTurnTracker {
         status: ClaudeResultStatus,
         effects: &mut Vec<HarnessEffect>,
     ) {
+        if let Some(turn_id) = self.provider_turn.take() {
+            // This ends claude's own turn. An input it did not take in gets a
+            // turn of its own; one it did is completed below, for both.
+            if self.active_turn.is_none() {
+                effects.push(HarnessEffect::ProviderTurnCompleted { turn_id });
+                return;
+            }
+        }
         if self.active_turn.is_none() {
             self.active_turn = self.written_inputs.pop_front();
             if let Some(active) = self.active_turn.as_mut().filter(|active| !active.started) {
@@ -358,6 +399,9 @@ impl ClaudeTurnTracker {
 impl ClaudeManagedAdapter {
     pub(crate) fn new(context: HarnessAdapterContext) -> Self {
         Self {
+            resumed_session_id: context.native_session_id.clone(),
+            resume_reported: false,
+            model: context.controls.model.clone(),
             context,
             parser: ClaudeStreamParser::default(),
             tracker: ClaudeTurnTracker::default(),
@@ -369,6 +413,21 @@ impl ClaudeManagedAdapter {
             refusal: None,
             refused_result: None,
         }
+    }
+
+    fn usage_report(&mut self, event: &ClaudeProviderEventDraft) -> Option<UsageReport> {
+        let session = event
+            .session_id
+            .as_deref()
+            .or(self.context.native_session_id.as_deref())?;
+        let start = match self.resumed_session_id.as_deref() {
+            Some(resumed) if resumed == session && self.resume_reported => ClaudeStart::Resumed,
+            Some(resumed) if resumed == session => ClaudeStart::JustResumed,
+            _ => ClaudeStart::New,
+        };
+        let report = claude_usage(&event.raw_json, session, self.model.as_deref(), start)?;
+        self.resume_reported |= start == ClaudeStart::JustResumed;
+        Some(report)
     }
 
     fn provider_context(&self) -> ProviderEventContext {
@@ -772,13 +831,21 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                 );
             }
 
+            if let Some(fill) = claude_context(&event.raw_json) {
+                effects.push(HarnessEffect::ContextMeasured(fill));
+            }
+
             match lifecycle_signal {
                 Some(ClaudeLifecycleSignal::Initialized(init)) => {
                     // Claude says this at the start of every turn.
                     self.refusal = None;
                     self.refused_result = None;
-                    self.tracker.note_initialized();
+                    self.tracker.note_initialized(&mut effects);
                     self.context.native_session_id = Some(init.session_id.clone());
+                    if let Some(model) = init.model.as_deref() {
+                        effects.push(HarnessEffect::ContextMeasured(claude_model(model)));
+                        self.model.clone_from(&init.model);
+                    }
                     effects.push(HarnessEffect::Initialized {
                         native_session_id: init.session_id,
                         model: init.model,
@@ -802,6 +869,12 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                     } else {
                         status
                     };
+                    if let Some(report) = self.usage_report(&event) {
+                        effects.push(HarnessEffect::UsageReported(report));
+                    }
+                    if let Some(window) = claude_window(&event.raw_json, self.model.as_deref()) {
+                        effects.push(HarnessEffect::ContextMeasured(window));
+                    }
                     let refusal = self.refusal.take();
                     let unexplained = refusal.is_none() && self.tracker.turn_not_begun();
                     // Not when it was interrupted: that the person stopped a
@@ -5174,6 +5247,69 @@ mod tests {
             r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"s1","uuid":"r4"}"#,
         ))
         .is_empty());
+    }
+
+    #[test]
+    fn a_result_reports_usage_before_the_turn_ends() {
+        let reports = |resumed: Option<&str>| {
+            let mut adapter = ClaudeManagedAdapter::new(HarnessAdapterContext {
+                session_id: 7,
+                thread_id: 11,
+                workspace: "fixture-workspace".to_owned(),
+                native_session_id: resumed.map(str::to_owned),
+                controls: Default::default(),
+            });
+            adapter.tracker.initialized = true;
+            adapter
+                .encode_input(HarnessInput {
+                    local_input_id: "i1".to_owned(),
+                    content: "hello".to_owned(),
+                    visible_content: None,
+                    kind: crate::archcar::protocol::ArchcarInputKind::User,
+                    delivery: crate::archcar::protocol::ArchcarInputDelivery::Auto,
+                })
+                .unwrap();
+            let effects = adapter
+                .observe_native(NativeRecord {
+                    provider_key: CLAUDE_PROVIDER_NAME,
+                    payload: br#"{"type":"system","subtype":"init","session_id":"s1","model":"fixture"}
+{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"s1","uuid":"r1","usage":{"input_tokens":2,"output_tokens":1},"modelUsage":{"fixture":{"inputTokens":50,"outputTokens":5,"costUSD":0.5}}}
+"#
+                    .to_vec(),
+                })
+                .unwrap();
+            let usage = effects
+                .iter()
+                .position(|effect| matches!(effect, HarnessEffect::UsageReported(_)))
+                .expect("usage is reported");
+            let ended = effects
+                .iter()
+                .position(|effect| matches!(effect, HarnessEffect::TurnCompleted { .. }))
+                .expect("the turn ends");
+            assert!(usage < ended);
+            // The model is known before anything the turn measures.
+            let measured = effects.iter().find_map(|effect| match effect {
+                HarnessEffect::ContextMeasured(fill) => Some(fill.clone()),
+                _ => None,
+            });
+            assert_eq!(measured, Some(claude_model("fixture")));
+            match &effects[usage] {
+                HarnessEffect::UsageReported(report) => report.clone(),
+                _ => unreachable!(),
+            }
+        };
+        let new = reports(None);
+        assert_eq!(new.conversation, "s1");
+        assert_eq!(new.when_unknown, new.totals);
+        assert_eq!(new.totals[0].tokens.input, 50);
+        // Picked up where another process left off: the totals include turns
+        // this one never saw.
+        let resumed = reports(Some("s1"));
+        assert_eq!(resumed.totals, new.totals);
+        assert_eq!(resumed.when_unknown[0].tokens.input, 2);
+        assert_eq!(resumed.when_unknown[0].model.as_deref(), Some("fixture"));
+        // `/clear` in a resumed process: another conversation, all of it new.
+        assert_eq!(reports(Some("s0")), new);
     }
 
     /// Feeds a refusal for one turn, then `after`, and returns the last stop.

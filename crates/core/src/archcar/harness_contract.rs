@@ -374,6 +374,15 @@ pub enum HarnessEffect {
         local_input_id: String,
         status: HarnessTurnStatus,
     },
+    /// The provider began a turn that answers no input of ours. It ends with
+    /// `ProviderTurnCompleted`, or with the `TurnCompleted` of an input it
+    /// took in on the way.
+    ProviderTurnStarted {
+        turn_id: String,
+    },
+    ProviderTurnCompleted {
+        turn_id: String,
+    },
     TurnSettled {
         status: HarnessTurnStatus,
     },
@@ -397,6 +406,11 @@ pub enum HarnessEffect {
     TurnStopped(crate::turn_stop::TurnStop),
     /// A turn ended well, so whatever stopped the chat before is over.
     TurnStopLifted,
+    /// What the agent says it has used so far. Comes before the
+    /// `TurnCompleted` of the turn it was reported with.
+    UsageReported(crate::usage_records::UsageReport),
+    /// How full the chat's context is, or how large it can be.
+    ContextMeasured(crate::chat_usage::ContextFill),
     Warning(String),
     /// The turn failed, but the session goes on and takes the next message.
     TurnFailed {

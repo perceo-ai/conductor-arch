@@ -72,6 +72,28 @@ pub fn guest_response(response: ArchcarResponse, access: AccessLevel) -> Archcar
             status.guidance = None;
             ArchcarResponse::UpdateStatus { status }
         }
+        ArchcarResponse::KeepAwakeStatus { status } => {
+            let crate::keep_awake::KeepAwakeStatus {
+                enabled,
+                supported,
+                held,
+                since,
+                workspaces,
+                reason,
+                battery_percent,
+            } = status;
+            ArchcarResponse::KeepAwakeStatus {
+                status: crate::keep_awake::KeepAwakeStatus {
+                    enabled,
+                    supported,
+                    held,
+                    since,
+                    workspaces,
+                    reason,
+                    battery_percent,
+                },
+            }
+        }
         ArchcarResponse::ServiceStatus { mut status } => {
             status.unit_path = None;
             status.listen = None;
@@ -180,6 +202,7 @@ pub fn guest_event(event: &ArchcarEvent, access: AccessLevel) -> Option<ArchcarE
         | ArchcarEvent::ChatQueueUpdated { .. }
         | ArchcarEvent::ChatPlanUpdated { .. }
         | ArchcarEvent::ChatStopChanged { .. }
+        | ArchcarEvent::ChatUsageChanged { .. }
         | ArchcarEvent::SessionError { .. }
         | ArchcarEvent::ProviderInteractionRequested { .. }
         | ArchcarEvent::ProviderInteractionResolved { .. }

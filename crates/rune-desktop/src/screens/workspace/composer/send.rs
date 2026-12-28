@@ -52,6 +52,8 @@ pub fn send(app: &mut AppState, thread_id: i64, delivery: Delivery) {
     let launching = route == Route::Queued && target.session.is_none();
     if launching {
         set_phase(app, thread_id, Phase::Launching);
+    } else if model::session_failure(app, thread_id).is_some() {
+        set_phase(app, thread_id, Phase::Ready);
     }
     let shown = document.for_reader();
     app.daemon.request(request, move |app, response| {

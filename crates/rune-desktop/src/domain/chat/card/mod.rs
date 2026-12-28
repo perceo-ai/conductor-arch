@@ -40,6 +40,8 @@ pub enum Verb {
     /// A task running behind the turn.
     Background,
     Error,
+    /// Waiting to ask the provider's API again.
+    Retrying,
     Hook,
     /// Work handed to another agent.
     Subagent,
@@ -58,6 +60,7 @@ pub enum Glyph {
     Subagent,
     Delegation,
     Error,
+    Retry,
     Todos,
 }
 
@@ -195,6 +198,7 @@ const fn glyph(kind: RowKind) -> Glyph {
         RowKind::HookFeedback => Glyph::Hook,
         RowKind::Subagent | RowKind::NestedTranscript => Glyph::Subagent,
         RowKind::Error => Glyph::Error,
+        RowKind::Retry => Glyph::Retry,
         _ => Glyph::Tool,
     }
 }

@@ -132,6 +132,10 @@ impl TurnStop {
         }
     }
 
+    pub fn is_usage_limit(&self) -> bool {
+        self.cause == TurnStopCause::UsageLimit
+    }
+
     /// Add what a later message about this same stop said. The caller has made
     /// sure that it is about the same one and names no other reason.
     #[must_use]
@@ -1068,13 +1072,18 @@ impl WorkspaceStore {
         visible_input: Option<&str>,
         session_kind: SessionKind,
     ) -> Result<bool> {
-        // One write transaction, so that a stop cannot come in between.
-        let tx = rusqlite::Transaction::new_unchecked(
-            &self.conn,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
+        // One write transaction, so that a stop cannot come in between. A
+        // caller that has one open has written in it, which locks as well.
+        let tx = if self.conn.is_autocommit() {
+            Some(rusqlite::Transaction::new_unchecked(
+                &self.conn,
+                rusqlite::TransactionBehavior::Immediate,
+            )?)
+        } else {
+            None
+        };
         let wanted = input != CONTINUE_INPUT
-            || tx.query_row(
+            || self.conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM turn_stops
                   WHERE thread_id = ?1 AND cause IN ('usage_limit', 'interrupted')
                     AND cleared_at IS NULL AND parked_at IS NULL)",
@@ -1090,7 +1099,9 @@ impl WorkspaceStore {
                 session_kind,
             )?;
         }
-        tx.commit()?;
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
         Ok(wanted)
     }
 

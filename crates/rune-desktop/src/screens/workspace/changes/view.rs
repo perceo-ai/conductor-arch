@@ -1,5 +1,5 @@
 use archductor_core::archcar::protocol::WorkspaceChangeScope;
-use rune::{El, ScrollSpec, Tx, col, row};
+use rune::{El, Tx, col, row};
 use rune_kit::shell::SidebarRow;
 use rune_kit::{Button, ButtonVariant};
 
@@ -10,6 +10,7 @@ use crate::state::AppState;
 use crate::strings::{self, changes as copy};
 use crate::theme::{space, typography};
 use crate::ui::{self, Ui, icons};
+use crate::ui::ScrollFaded as _;
 
 pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
     let state = &app.screens.workspace;
@@ -97,21 +98,17 @@ fn list(
     });
     col()
         .w_full()
+        // As tall as the panel leaves it, and no taller: a list that grew
+        // with its files would end below the panel and never scroll.
         .grow(1.0)
         .min_h(0.0)
-        .child(
-            col()
-                .w_full()
-                .px(space::SM)
-                .pb(space::MD)
-                .children(rows)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
-                .role("list")
-                .label(copy::FILES)
-                .key("changes-list"),
-        )
+        .px(space::SM)
+        .pb(space::MD)
+        .children(rows)
+        .scroll_faded()
+        .role("list")
+        .label(copy::FILES)
+        .key("changes-list")
 }
 
 fn file_row(
@@ -127,7 +124,7 @@ fn file_row(
         path: file.path.clone(),
         scope: scope.clone(),
     };
-    SidebarRow::new(&file.path)
+    let mut line = SidebarRow::new(&file.path)
         .icon(ui::file_icon(&file.path))
         .height(ui.theme.density.row)
         .selected(selected)
@@ -136,7 +133,12 @@ fn file_row(
         .build(&ui.kit)
         .description(summary.clone())
         .help(summary)
-        .key(format!("change-{}", file.path))
+        .key(format!("change-{}", file.path));
+    // The kit cuts a row's name at the end; a path's end says the most.
+    for name in line.children.iter_mut().filter(|child| child.key_ref() == Some("label")) {
+        name.set_truncate_middle_options(ui::path_cut());
+    }
+    line
 }
 
 /// `Untracked  +3 −1`: the staging label when there is one, then the counts,

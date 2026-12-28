@@ -7,11 +7,13 @@ use crate::archcar::harness_contract::{ProviderInteractionDraft, ProviderInterac
 use crate::background_tasks::{BackgroundTask, StartBackgroundTask};
 use crate::codex_tui::{CodexContextUsage, CodexInlineEvent};
 use crate::doctor::SetupReport;
+use crate::keep_awake::KeepAwakeStatus;
 use crate::provider_events::ProviderEventRecord;
 use crate::provider_interactions::ProviderInteractionRecord;
 use crate::self_update::{AppliedUpdate, UpdateStatus};
 use crate::service::{InstallService, ServiceDoctorReport, ServiceStatus};
 use crate::session_state::AgentSessionState;
+use crate::text_search::{TextSearchQuery, TextSearchResult};
 use crate::workspace::{
     ChatEventRecord, ChatMessageRecord, Checkpoint, DiffFileSummary, ReviewComment,
     SessionHarnessOptions, SessionKind, Todo,
@@ -350,6 +352,15 @@ pub enum ArchcarRequest {
     },
     ListWorkspaceFiles {
         workspace: String,
+    },
+    /// Find text in a workspace's files.
+    SearchWorkspaceText {
+        workspace: String,
+        query: TextSearchQuery,
+        /// Names where the search was typed, such as one window's search box.
+        /// A newer search from the same place stops an older one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<String>,
     },
     ReadWorkspaceFile {
         workspace: String,
@@ -911,6 +922,13 @@ pub enum ArchcarRequest {
     SetAutoUpdate {
         enabled: bool,
     },
+    /// Whether the daemon keeps its machine awake while agents work, and
+    /// whether it is doing so now.
+    GetKeepAwake,
+    /// Turn that on or off. It is on until someone turns it off.
+    SetKeepAwake {
+        enabled: bool,
+    },
     /// Resolve the tools the daemon needs against the *service's* PATH rather
     /// than the caller's, which is the difference that makes a service-hosted
     /// daemon fail where the shell succeeds.
@@ -978,8 +996,8 @@ pub enum ArchcarRequest {
         include_past: bool,
     },
     /// Accept the offer to continue a chat that a usage limit stopped or whose
-    /// turn was cut off, or take that back with `cancel`. It continues after the reset, or at once when
-    /// waiting would not help. `stop_id` is the stop the offer was read from;
+    /// turn was cut off, or take that back with `cancel`. It continues after the
+    /// reset, or at once when waiting would not help. `stop_id` is the stop the offer was read from;
     /// a chat that has stopped anew since is left alone. Answers `chat_stops`
     /// with that chat's stop.
     ContinueChat {
@@ -998,6 +1016,15 @@ pub enum ArchcarRequest {
     /// Turn that on or off. It is off until someone turns it on.
     SetAlwaysContinue {
         enabled: bool,
+    },
+    /// How full a chat's context is, and what the chat has used in all.
+    GetChatUsage {
+        thread_id: i64,
+    },
+    /// What was used over the last `days` days, today included.
+    GetUsageSummary {
+        days: u32,
+        by: crate::usage_summary::UsageGroup,
     },
     /// Every open Archductor (a manager chat that belongs to no workspace).
     ListArchductors {},
@@ -1346,6 +1373,16 @@ pub enum ArchcarResponse {
     WorkspaceFiles {
         workspace: String,
         files: Vec<String>,
+        /// The workspace has more files than are listed here.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        truncated: bool,
+    },
+    WorkspaceTextSearch {
+        workspace: String,
+        /// The query this answers, so a late reply to an older one can be told
+        /// apart.
+        query: TextSearchQuery,
+        result: TextSearchResult,
     },
     WorkspaceFileContent {
         workspace: String,
@@ -1606,6 +1643,9 @@ pub enum ArchcarResponse {
     UpdateStatus {
         status: UpdateStatus,
     },
+    KeepAwakeStatus {
+        status: KeepAwakeStatus,
+    },
     /// The update is in place and the daemon restarts right after answering;
     /// the service manager (or the desktop app) starts the new binary.
     UpdateApplied {
@@ -1653,6 +1693,12 @@ pub enum ArchcarResponse {
     },
     AlwaysContinue {
         enabled: bool,
+    },
+    ChatUsage {
+        usage: crate::chat_usage::ChatUsage,
+    },
+    UsageSummary {
+        summary: crate::usage_summary::UsageSummary,
     },
     PullRequestDraft {
         workspace: String,
@@ -2336,6 +2382,13 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ListWorkspaceFiles { workspace } => {
             format!("list_workspace_files workspace={workspace}")
         }
+        // Summaries reach the log, and people search for secrets.
+        ArchcarRequest::SearchWorkspaceText {
+            workspace, query, ..
+        } => format!(
+            "search_workspace_text workspace={workspace} chars={}",
+            query.text.chars().count()
+        ),
         ArchcarRequest::ReadWorkspaceFile { workspace, path } => {
             format!("read_workspace_file workspace={workspace} path={path}")
         }
@@ -2752,6 +2805,8 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
             version.as_deref().unwrap_or("latest")
         ),
         ArchcarRequest::SetAutoUpdate { enabled } => format!("set_auto_update enabled={enabled}"),
+        ArchcarRequest::GetKeepAwake => "get_keep_awake".to_owned(),
+        ArchcarRequest::SetKeepAwake { enabled } => format!("set_keep_awake enabled={enabled}"),
         ArchcarRequest::ServiceDoctor => "service_doctor".to_owned(),
         ArchcarRequest::InstallService { input } => format!(
             "install_service listen={}",
@@ -2826,6 +2881,12 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
             cancel,
         } => {
             format!("continue_chat thread_id={thread_id} stop_id={stop_id} cancel={cancel}")
+        }
+        ArchcarRequest::GetChatUsage { thread_id } => {
+            format!("get_chat_usage thread_id={thread_id}")
+        }
+        ArchcarRequest::GetUsageSummary { days, by } => {
+            format!("get_usage_summary days={days} by={by:?}")
         }
         ArchcarRequest::ListArchductors {} => "list_archductors".to_owned(),
         ArchcarRequest::GetArchductor { id } => format!("get_archductor id={id}"),
@@ -3168,9 +3229,23 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         ArchcarResponse::ContextPlans { workspace, plans } => {
             format!("context_plans workspace={workspace} count={}", plans.len())
         }
-        ArchcarResponse::WorkspaceFiles { workspace, files } => {
-            format!("workspace_files workspace={workspace} count={}", files.len())
+        ArchcarResponse::WorkspaceFiles {
+            workspace,
+            files,
+            truncated,
+        } => {
+            format!(
+                "workspace_files workspace={workspace} count={} truncated={truncated}",
+                files.len()
+            )
         }
+        ArchcarResponse::WorkspaceTextSearch {
+            workspace, result, ..
+        } => format!(
+            "workspace_text_search workspace={workspace} lines={} cut={:?}",
+            result.lines.len(),
+            result.cut
+        ),
         ArchcarResponse::WorkspaceFileContent {
             workspace,
             path,
@@ -3400,6 +3475,10 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             status.can_self_update,
             status.auto_update
         ),
+        ArchcarResponse::KeepAwakeStatus { status } => format!(
+            "keep_awake_status enabled={} held={} reason={:?}",
+            status.enabled, status.held, status.reason
+        ),
         ArchcarResponse::UpdateApplied { update } => format!(
             "update_applied from={} to={} downloaded={}",
             update.from_version, update.to_version, update.downloaded
@@ -3463,6 +3542,12 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             format!("always_continue enabled={enabled}")
         }
         ArchcarResponse::ChatStops { stops } => format!("chat_stops count={}", stops.len()),
+        ArchcarResponse::ChatUsage { usage } => {
+            format!("chat_usage thread_id={}", usage.thread_id)
+        }
+        ArchcarResponse::UsageSummary { summary } => {
+            format!("usage_summary rows={}", summary.rows.len())
+        }
         ArchcarResponse::Tasks { workspace, tasks } => {
             format!("tasks workspace={workspace} count={}", tasks.len())
         }
@@ -3621,6 +3706,9 @@ pub fn archcar_event_summary(event: &ArchcarEvent) -> String {
         ArchcarEvent::ChatStopChanged { thread_id } => {
             format!("chat_stop_changed thread_id={thread_id}")
         }
+        ArchcarEvent::ChatUsageChanged { thread_id } => {
+            format!("chat_usage_changed thread_id={thread_id}")
+        }
         ArchcarEvent::ChatQueueUpdated { thread_id } => {
             format!("chat_queue_updated thread_id={thread_id}")
         }
@@ -3640,6 +3728,7 @@ pub fn archcar_event_summary(event: &ArchcarEvent) -> String {
             session_id,
             thread_id,
             message,
+            ..
         } => format!(
             "session_error session_id={session_id:?} thread_id={thread_id:?} chars={}",
             message.chars().count()
@@ -3770,6 +3859,11 @@ pub enum ArchcarEvent {
     ChatStopChanged {
         thread_id: i64,
     },
+    /// `get_chat_usage` has something new for this chat. Comes with every
+    /// answer of a working agent, so read it only for a chat on screen.
+    ChatUsageChanged {
+        thread_id: i64,
+    },
     /// A chat entered or left plan mode, or its plan file changed.
     ChatPlanUpdated {
         thread_id: i64,
@@ -3785,6 +3879,10 @@ pub enum ArchcarEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread_id: Option<i64>,
         message: String,
+        /// A usage limit refused the turn, which [`Self::ChatStopChanged`]
+        /// tells as well. Nothing else is wrong with the session.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        usage_limit: bool,
     },
     ProviderInteractionRequested {
         interaction: ProviderInteractionRecord,
@@ -4439,6 +4537,18 @@ mod tests {
     #[test]
     fn file_and_settings_requests_round_trip_and_summarize() {
         let cases: Vec<(ArchcarRequest, &str, &str)> = vec![
+            (
+                ArchcarRequest::SearchWorkspaceText {
+                    workspace: "ws".to_owned(),
+                    query: TextSearchQuery {
+                        text: "secret".to_owned(),
+                        ..TextSearchQuery::default()
+                    },
+                    place: None,
+                },
+                "\"type\":\"search_workspace_text\"",
+                "search_workspace_text workspace=ws chars=6",
+            ),
             (
                 ArchcarRequest::ReadWorkspaceFile {
                     workspace: "ws".to_owned(),

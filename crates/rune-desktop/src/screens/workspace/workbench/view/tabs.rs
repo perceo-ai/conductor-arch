@@ -118,7 +118,7 @@ fn tab(frame: &Frame, ui: &Ui, panel: PanelId, selected: bool) -> El {
     let face = if selected {
         face.fill(theme.overlay.selected.into())
     } else {
-        face.hover(theme.overlay.hover.into())
+        ui::pressable(theme, face)
     };
     let face = face
         .role("tab")

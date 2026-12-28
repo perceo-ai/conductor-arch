@@ -153,6 +153,7 @@ fn a_fresh_list_keeps_folders_open_and_drops_what_is_gone() {
     app.daemon.respond(|request| match request {
         ArchcarRequest::ListWorkspaceFiles { workspace } => Some(ArchcarResponse::WorkspaceFiles {
             workspace: workspace.clone(),
+            truncated: false,
             files: vec!["src/lib.rs".to_owned(), "src/new.rs".to_owned()],
         }),
         _ => None,
@@ -196,6 +197,7 @@ fn a_workspace_with_no_files_says_so() {
     app.daemon.respond(|request| match request {
         ArchcarRequest::ListWorkspaceFiles { workspace } => Some(ArchcarResponse::WorkspaceFiles {
             workspace: workspace.clone(),
+            truncated: false,
             files: Vec::new(),
         }),
         _ => None,
@@ -203,4 +205,24 @@ fn a_workspace_with_no_files_says_so() {
     app.dispatch(crate::update::Msg::Resync);
     assert!(app.has("files-empty"));
     assert!(app.has_text(copy::NO_FILES));
+}
+
+#[test]
+fn a_list_the_daemon_cut_says_so_above_the_tree() {
+    let (mut app, _) = start();
+    assert!(!app.has("files-cut"), "a whole list says nothing");
+    app.daemon.respond(|request| match request {
+        ArchcarRequest::ListWorkspaceFiles { workspace } => Some(ArchcarResponse::WorkspaceFiles {
+            workspace: workspace.clone(),
+            truncated: true,
+            files: vec!["README.md".to_owned(), "src/lib.rs".to_owned()],
+        }),
+        _ => None,
+    });
+    app.dispatch(crate::update::Msg::Resync);
+    assert!(app.has("files-cut"));
+    assert!(app.has_text(&copy::first_files(2)));
+    assert!(app.has(&row("src")));
+    app.assert_accessible();
+    app.snapshot("files-cut-dark");
 }

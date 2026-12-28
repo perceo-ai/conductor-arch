@@ -5,7 +5,7 @@ use super::model::PanelId;
 use super::state;
 use super::update::{Msg, update};
 use crate::commands::CommandId;
-use crate::screens::workspace::terminal;
+use crate::screens::workspace::{search, terminal};
 use crate::state::AppState;
 use rune::Tx;
 
@@ -13,7 +13,8 @@ use rune::Tx;
 const fn revealed(command: CommandId) -> Option<PanelId> {
     match command {
         CommandId::ShowChanges => Some(PanelId::Changes),
-        CommandId::ShowFiles => Some(PanelId::Files),
+        // The search is at the top of the Files panel.
+        CommandId::ShowFiles | CommandId::ShowSearch => Some(PanelId::Files),
         CommandId::ShowChecks => Some(PanelId::Checks),
         CommandId::ShowSummary => Some(PanelId::Summary),
         CommandId::ShowTodos => Some(PanelId::Todos),
@@ -58,6 +59,10 @@ pub fn run(app: &mut AppState, command: CommandId, tx: &mut Tx) {
         other => match revealed(other) {
             Some(panel) => {
                 update(app, Msg::Reveal(panel));
+                if command == CommandId::ShowSearch {
+                    search::open(app, tx);
+                    return;
+                }
                 // The keyboard goes where the eye was sent: to the panel's
                 // tab, one Tab key away from what is in it.
                 tx.focus(format!("tab-{}", panel.id()), true);

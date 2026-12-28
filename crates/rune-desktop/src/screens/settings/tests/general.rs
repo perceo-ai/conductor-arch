@@ -6,17 +6,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 
-use super::fake::{Files, daemon, provider, reveal};
+use super::fake::{Files, daemon, keep_awake, provider, reveal};
 use crate::domain::models;
 use crate::state::Route;
 use crate::strings::settings::general as copy;
 use crate::testing::{FakeDaemon, Harness};
 
-fn general(daemon: FakeDaemon) -> Harness {
+pub(super) fn general(daemon: FakeDaemon) -> Harness {
     Harness::builder().route(Route::Settings).daemon(daemon).start()
 }
 
-fn says(harness: &Harness, text: &str) -> bool {
+pub(super) fn says(harness: &Harness, text: &str) -> bool {
     harness.texts().iter().any(|have| have.contains(text))
 }
 
@@ -102,11 +102,9 @@ fn one_list_picks_the_agent_and_the_model_together() {
     assert_eq!(choice.model, other.id);
 }
 
-const SWITCH: &str = "switch-always-continue";
-
-fn changes(harness: &Harness) -> Vec<bool> {
+fn keep_awake_changes(harness: &Harness) -> Vec<bool> {
     let set = |request: ArchcarRequest| match request {
-        ArchcarRequest::SetAlwaysContinue { enabled } => Some(enabled),
+        ArchcarRequest::SetKeepAwake { enabled } => Some(enabled),
         _ => None,
     };
     harness.daemon.requests().into_iter().filter_map(set).collect()
@@ -114,42 +112,52 @@ fn changes(harness: &Harness) -> Vec<bool> {
 
 fn is_on(harness: &Harness) -> bool {
     let tree = harness.tree();
-    tree.find(SWITCH).expect("the switch").has_state("checked")
+    tree.find("switch-keep-awake").expect("the switch").has_state("checked")
 }
 
 #[test]
-fn chats_ask_after_a_usage_limit_until_the_switch_says_otherwise() {
+fn the_machine_is_kept_awake_until_the_switch_says_otherwise() {
     for (dark, mode) in [(true, "dark"), (false, "light")] {
         let mut harness = super::fake::settings(dark, &Files::default());
-        reveal(&mut harness, SWITCH);
-        assert!(!is_on(&harness));
-        harness.click(SWITCH);
-        assert_eq!(changes(&harness), [true]);
+        reveal(&mut harness, "switch-keep-awake");
         assert!(is_on(&harness));
-        harness.snapshot(&format!("settings-general-always-continue-{mode}"));
+        harness.snapshot(&format!("settings-general-keep-awake-{mode}"));
         harness.assert_accessible();
-        harness.click(SWITCH);
-        assert_eq!(changes(&harness), [true, false]);
+        harness.click("switch-keep-awake");
+        assert_eq!(keep_awake_changes(&harness), [false]);
         assert!(!is_on(&harness));
+        harness.click("switch-keep-awake");
+        assert_eq!(keep_awake_changes(&harness), [false, true]);
+        assert!(is_on(&harness));
     }
 }
 
 #[test]
-fn a_change_the_service_refuses_leaves_the_switch_as_it_was() {
+fn a_change_the_machine_refuses_leaves_the_switch_as_it_was() {
     let daemon = daemon(&Files::default());
     daemon.respond(|request| {
-        matches!(request, ArchcarRequest::SetAlwaysContinue { .. }).then(|| {
-            ArchcarResponse::Error {
-                message: "the disk is full".to_owned(),
-            }
+        matches!(request, ArchcarRequest::SetKeepAwake { .. }).then(|| ArchcarResponse::Error {
+            message: "the disk is full".to_owned(),
         })
     });
     let mut harness = general(daemon);
-    reveal(&mut harness, SWITCH);
-    harness.click(SWITCH);
-    assert!(!is_on(&harness));
-    assert!(says(&harness, copy::ALWAYS_CONTINUE_NOT_SAVED), "{:?}", harness.texts());
+    reveal(&mut harness, "switch-keep-awake");
+    harness.click("switch-keep-awake");
+    assert!(is_on(&harness));
+    assert!(says(&harness, copy::KEEP_AWAKE_NOT_SAVED), "{:?}", harness.texts());
     assert!(says(&harness, "the disk is full"));
+}
+
+#[test]
+fn a_machine_that_cannot_be_kept_awake_offers_no_switch() {
+    let daemon = daemon(&Files::default());
+    daemon.respond(|request| {
+        matches!(request, ArchcarRequest::GetKeepAwake).then(|| keep_awake(true, false))
+    });
+    let mut harness = general(daemon);
+    reveal(&mut harness, "setting-keep-awake");
+    assert!(says(&harness, copy::KEEP_AWAKE_UNSUPPORTED));
+    assert!(!harness.has("switch-keep-awake"));
 }
 
 #[test]
@@ -158,16 +166,17 @@ fn an_older_service_is_told_apart_in_plain_words() {
     let old = Arc::new(AtomicBool::new(true));
     let answers = Arc::clone(&old);
     daemon.respond(move |request| {
-        (matches!(request, ArchcarRequest::GetAlwaysContinue) && answers.load(Ordering::SeqCst))
-            .then(|| ArchcarResponse::Error {
-                message: "unknown variant `get_always_continue`, expected one of".to_owned(),
-            })
+        (matches!(request, ArchcarRequest::GetKeepAwake) && answers.load(Ordering::SeqCst)).then(
+            || ArchcarResponse::Error {
+                message: "unknown variant `get_keep_awake`, expected one of".to_owned(),
+            },
+        )
     });
     let mut harness = general(daemon);
-    reveal(&mut harness, "always-continue-retry");
-    assert!(says(&harness, copy::ALWAYS_CONTINUE_FAILED));
+    reveal(&mut harness, "keep-awake-retry");
+    assert!(says(&harness, copy::KEEP_AWAKE_FAILED));
     assert!(!says(&harness, "unknown variant"));
     old.store(false, Ordering::SeqCst);
-    harness.click("always-continue-retry");
-    assert!(!is_on(&harness));
+    harness.click("keep-awake-retry");
+    assert!(is_on(&harness));
 }

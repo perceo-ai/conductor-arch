@@ -11,7 +11,7 @@ use super::super::keys;
 use super::{Ctx, body, nested, pictures};
 use crate::domain::chat::card::{self as facts, Card, Glyph, subagent};
 use crate::domain::chat::timeline::is_running;
-use crate::domain::chat::{Row, RowStatus};
+use crate::domain::chat::{Row, RowKind, RowStatus};
 use crate::state::AppState;
 use crate::strings::chat as copy;
 use crate::strings::chat_cards as card_copy;
@@ -146,9 +146,12 @@ fn name(
             standing.color(theme),
         ));
     if !card.target.is_empty() {
+        let target = match this.kind {
+            RowKind::File | RowKind::Diff => ui::path,
+            _ => ui::line,
+        };
         words = words.child(
-            ui::label(&card.target, typography::CODE_SMALL, theme.text.faint)
-                .truncate()
+            target(&card.target, typography::CODE_SMALL, theme.text.faint)
                 .min_w(0.0),
         );
     }
@@ -160,8 +163,7 @@ fn name(
         let latest = Card::of(latest);
         let latest = card_copy::card_title(latest.verb, &latest.target);
         words = words.child(
-            ui::label(&latest, typography::CAPTION, theme.text.faint)
-                .truncate()
+            ui::line(&latest, typography::CAPTION, theme.text.faint)
                 .min_w(0.0),
         );
     }
@@ -181,6 +183,7 @@ fn name(
         .focus_ring(size::FOCUS_RING, 0.0, theme.accent.fill.into())
         .radius(radius::XS)
         .hover_fill(theme.overlay.hover_soft.into())
+        .press_fill(theme.overlay.selected.into())
         .on_press(move |app: &mut AppState| {
             let msg = Msg::SetOpen { thread_id, row: id.clone(), open: !open };
             super::super::cards::update(app, msg);
@@ -229,6 +232,7 @@ const fn glyph(glyph: Glyph) -> &'static rune::Icon {
         Glyph::Subagent => &icons::BOLT,
         Glyph::Delegation => &icons::USERS,
         Glyph::Error => &icons::ALERT_CIRCLE,
+        Glyph::Retry => &icons::REFRESH,
         Glyph::Todos => &icons::LIST_CHECKS,
     }
 }

@@ -6,9 +6,9 @@ use crate::shell::sidebar::model::{SidebarInput, SidebarModel};
 use crate::state::AppState;
 use crate::strings::palette as copy;
 
-/// How many of a workspace's files are searched. A list this long is
-/// already past what a person reads; the Files panel shows the rest.
-const FILE_LIMIT: usize = 500;
+/// How many files are offered, best matches first. Every file is searched; a
+/// list this long is already past what a person reads.
+pub(super) const FILES_SHOWN: usize = 100;
 
 /// What a matched hint costs against a matched title, so a workspace found
 /// by its repository's name ranks below anything found by its own.
@@ -45,6 +45,8 @@ pub struct Model {
     pub entries: Vec<Entry>,
     /// The highlighted entry. Meaningless when there are none.
     pub cursor: usize,
+    /// How many files were searched, when the workspace has more.
+    pub files_cut: Option<usize>,
 }
 
 impl Model {
@@ -68,14 +70,24 @@ impl Model {
             // Files are found only by searching: listed unasked, they would
             // bury the commands.
             let mut ranked: Vec<(u32, Entry)> = everything(app)
-                .chain(files(app))
                 .filter_map(|entry| Some((rank(query, &entry)?, entry)))
+                .chain(files(app, query))
                 .collect();
             ranked.sort_by_key(|(rank, _)| *rank);
             ranked.into_iter().map(|(_, entry)| entry).collect()
         };
         let cursor = palette.cursor().min(entries.len().saturating_sub(1));
-        Self { entries, cursor }
+        let files_cut = app
+            .nav
+            .workspace()
+            .map(|workspace| app.screens.workspace.files.listing(workspace))
+            .filter(|listing| listing.truncated && !query.is_empty())
+            .map(|listing| listing.paths.len());
+        Self {
+            entries,
+            cursor,
+            files_cut,
+        }
     }
 }
 
@@ -131,24 +143,41 @@ fn everything(app: &AppState) -> impl Iterator<Item = Entry> {
     commands.into_iter().chain(workspaces).chain(archductors)
 }
 
-/// The files of the workspace on screen, once its list has been read.
-fn files(app: &AppState) -> Vec<Entry> {
+/// The files of the workspace on screen that match `query` best, once its
+/// list has been read. Only those become entries: a workspace can have many
+/// thousands of files, and this runs on every letter typed.
+fn files(app: &AppState, query: &str) -> Vec<(u32, Entry)> {
     let Some(workspace) = app.nav.workspace() else {
         return Vec::new();
     };
     let listing = app.screens.workspace.files.listing(workspace);
-    listing
-        .paths(FILE_LIMIT)
+    let found = listing.found.get(query, || {
+        let mut ranked: Vec<(u32, &String)> = listing
+            .paths
+            .iter()
+            .filter_map(|path| Some((fuzzy::score(query, path)?, path)))
+            .collect();
+        ranked.sort_by_key(|(rank, _)| *rank);
+        ranked.truncate(FILES_SHOWN);
+        ranked
+            .into_iter()
+            .map(|(rank, path)| (rank, path.clone()))
+            .collect()
+    });
+    found
         .into_iter()
-        .map(|path| Entry {
-            target: Target::File {
-                workspace: workspace.to_owned(),
-                path: path.clone(),
-            },
-            title: path,
-            hint: copy::FILE.to_owned(),
-            keys: None,
-            recent: false,
+        .map(|(rank, path)| {
+            let entry = Entry {
+                target: Target::File {
+                    workspace: workspace.to_owned(),
+                    path: path.clone(),
+                },
+                title: path,
+                hint: copy::FILE.to_owned(),
+                keys: None,
+                recent: false,
+            };
+            (rank, entry)
         })
         .collect()
 }

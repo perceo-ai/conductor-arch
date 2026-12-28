@@ -115,7 +115,7 @@ pub fn pending_plan(app: &AppState, thread_id: i64) -> Option<String> {
 #[must_use]
 pub fn session_failure(app: &AppState, thread_id: i64) -> Option<&str> {
     match &app.screens.workspace.chat.chat(thread_id)?.phase {
-        Phase::Failed(message) => Some(message),
+        Phase::Failed(message) | Phase::Limited(message) => Some(message),
         Phase::Ready | Phase::Launching => None,
     }
 }
@@ -126,11 +126,13 @@ pub fn limit(app: &AppState, thread_id: i64) -> Option<&Limit> {
     app.screens.workspace.chat.chat(thread_id)?.usage_limit.as_ref()
 }
 
-/// What the banner says about the agent session. A usage limit fails the
-/// turn too, but its card says so better.
+/// What the banner says about the agent session. The failure of a turn that
+/// a usage limit refused is left to the card about the limit, if there is one.
+/// Any other failure shows beside that card.
 #[must_use]
 pub fn shown_failure(app: &AppState, thread_id: i64) -> Option<&str> {
-    if limit(app, thread_id).is_some() {
+    let phase = &app.screens.workspace.chat.chat(thread_id)?.phase;
+    if matches!(phase, Phase::Limited(_)) && limit(app, thread_id).is_some() {
         return None;
     }
     session_failure(app, thread_id)
@@ -144,6 +146,8 @@ pub struct Menu {
     pub cursor: usize,
     /// The mention the pick replaces, as bytes of the draft's text.
     pub range: std::ops::Range<usize>,
+    /// How many files were searched, when the workspace has more.
+    pub files_cut: Option<usize>,
 }
 
 /// The mention menu of `target`'s composer, when it has anything to offer.
@@ -155,10 +159,15 @@ pub fn menu(app: &AppState, target: &Target) -> Option<Menu> {
         return None;
     }
     let trigger = composer.draft(&draft_key(app, target.thread_id)).trigger()?;
+    let mut files_cut = None;
     let choices = match trigger.kind {
         Kind::File => {
-            let paths = composer.files.get(&target.workspace)?.value()?;
-            mention::files(paths, &trigger.query)
+            let known = composer.files.get(&target.workspace)?.value()?;
+            let paths = &known.files.paths;
+            files_cut = known.files.truncated.then_some(paths.len());
+            known
+                .offered
+                .get(&trigger.query, || mention::files(paths, &trigger.query))
         }
         Kind::Command => mention::commands(
             composer.skills.value()?,
@@ -175,6 +184,7 @@ pub fn menu(app: &AppState, target: &Target) -> Option<Menu> {
         choices,
         cursor,
         range: trigger.range,
+        files_cut,
     })
 }
 
