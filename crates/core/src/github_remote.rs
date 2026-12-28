@@ -98,6 +98,10 @@ fn is_host(host: &str) -> bool {
 fn slug(path: &str) -> Option<String> {
     let mut parts = path.trim_matches('/').split('/');
     let (owner, name) = (parts.next()?, parts.next()?);
+    // A longer path is a page on GitHub, or a folder on some other server.
+    if parts.next().is_some() {
+        return None;
+    }
     let name = name.strip_suffix(".git").unwrap_or(name);
     // It goes into addresses, so only what GitHub allows in a name.
     let allowed = |part: &str| {
@@ -302,6 +306,7 @@ mod tests {
             "https://example.com/github.com/ada/engine",
             "https://github.com.example.com/ada/engine",
             "https://github.com/ada",
+            "https://github.com/ada/engine/tree",
             "https://github.com/../engine",
             "git@github.com:ada/engine?x=1",
             "/srv/git/github.com:ada/engine",
