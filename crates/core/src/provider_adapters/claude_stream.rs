@@ -886,6 +886,8 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                             None => failed,
                         }
                     });
+                    let result_id = terminal_result_id
+                        .unwrap_or_else(|| claude_fallback_event_id(&event.raw_json));
                     if !interrupted_on_request {
                         if let Some(message) = claude_terminal_failure_message(&event) {
                             // At a usage limit nothing is wrong with the
@@ -894,19 +896,18 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                                 .as_ref()
                                 .is_some_and(|stop| stop.cause == TurnStopCause::UsageLimit);
                             effects.push(if limited {
-                                HarnessEffect::TurnFailed(message)
+                                HarnessEffect::TurnFailed {
+                                    id: result_id.clone(),
+                                    message,
+                                }
                             } else {
                                 HarnessEffect::Fatal(message)
                             });
                         }
                     }
                     let before = effects.len();
-                    self.tracker.note_terminal_result(
-                        terminal_result_id
-                            .unwrap_or_else(|| claude_fallback_event_id(&event.raw_json)),
-                        status,
-                        &mut effects,
-                    );
+                    self.tracker
+                        .note_terminal_result(result_id, status, &mut effects);
                     if let Some(stop) = stop {
                         insert_turn_stop(&mut effects, before, stop);
                     }

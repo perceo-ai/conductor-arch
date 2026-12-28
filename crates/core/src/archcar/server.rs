@@ -26,7 +26,7 @@ use crate::archcar::protocol::{
     ArchcarResponse, ArchcarRunScript, ArchcarWorkspaceSummary, QueuedArchcarInput, RpcEnvelope,
     WorkspaceChangeScope, WorkspaceGitAction,
 };
-use crate::archcar::queue_retry::{database_unavailable, QueueRetries};
+use crate::archcar::queue_retry::{worth_another_try, QueueRetries};
 use crate::archcar::remote;
 use crate::archcar::session::{
     restore_managed_session, spawn_managed_session, spawn_managed_session_for_thread,
@@ -555,16 +555,16 @@ impl ArchcarServer {
         })
         .context("install archcar shutdown handler")?;
         self.listener.set_nonblocking(true)?;
-        let mut handlers = Vec::new();
+        let mut handlers = ConnectionHandlers::default();
         let mut serve_error = None;
 
         while !shutdown.load(Ordering::SeqCst) && !RESTART_REQUESTED.load(Ordering::SeqCst) {
             match transport::accept(&self.listener, &self.endpoint_path) {
                 Ok((stream, _)) => {
                     let state = self.state.clone();
-                    handlers.push(std::thread::spawn(move || {
+                    handlers.spawn(move || {
                         let _ = handle_connection(stream, state, None, ConnectionAuth::local());
-                    }));
+                    });
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                     // Wait on readiness rather than sleeping a fixed tick: the
@@ -588,9 +588,7 @@ impl ArchcarServer {
         shutdown.store(true, Ordering::SeqCst);
         begin_shutdown(&self.state);
         crate::text_search::stop_all();
-        for handler in handlers {
-            let _ = handler.join();
-        }
+        handlers.join();
         let shutdown_result = shutdown_managed_sessions(&self.state, "Archcar is shutting down.");
         put_back_held_inputs_at_shutdown(&self.state);
         crate::keep_awake::stop();
@@ -611,6 +609,26 @@ impl ArchcarServer {
                 Err(err.context(format!("archcar cleanup also failed: {cleanup_err:#}")))
             }
             (None, result) => result,
+        }
+    }
+}
+
+/// The threads that serve local connections, kept to wait for them on shutdown.
+#[derive(Default)]
+struct ConnectionHandlers(Vec<thread::JoinHandle<()>>);
+
+impl ConnectionHandlers {
+    /// Start one. The finished ones are let go first: the system keeps part of
+    /// a thread's stack until its handle is joined or dropped, and clients open
+    /// a connection per request, so holding every handle grew without end.
+    fn spawn(&mut self, work: impl FnOnce() + Send + 'static) {
+        self.0.retain(|handler| !handler.is_finished());
+        self.0.push(thread::spawn(work));
+    }
+
+    fn join(self) {
+        for handler in self.0 {
+            let _ = handler.join();
         }
     }
 }
@@ -6749,7 +6767,7 @@ fn work_queue_of_thread(state: &Arc<Mutex<ServerState>>, thread_id: i64, mut dra
         });
         match worked {
             Ok(()) => retries.succeeded(thread_id),
-            Err(err) if database_unavailable(&err) => {
+            Err(err) if worth_another_try(&err) => {
                 warn!(thread_id, error = %format!("{err:#}"), "archcar could not work a chat's queue; it will try again");
                 retries.failed(thread_id, drain);
             }
@@ -6779,13 +6797,13 @@ fn put_back_held_inputs(
         while let Some(put_back) = held.front_mut() {
             match put_back(&store) {
                 Ok(()) => {}
-                Err(err) if database_unavailable(&err) => return Err(err),
+                Err(err) if worth_another_try(&err) => return Err(err),
                 // It would fail the same way every time and keep everything
                 // behind it waiting. Its chat was deleted, for example.
                 Err(err) => error!(
                     thread_id,
                     error = %format!("{err:#}"),
-                    "archcar dropped a message its chat's queue does not accept"
+                    "archcar dropped a held write the database does not accept"
                 ),
             }
             held.pop_front();
@@ -10730,6 +10748,36 @@ mod tests {
     use crate::repository::{AddRepository, RepositoryStore};
     use crate::workspace::{CreateWorkspace, ProcessStatus};
     use serde_json::json;
+
+    /// The desktop opens a connection per request. The service kept a handle,
+    /// and with it part of a stack, for each one it had ever served.
+    #[test]
+    fn finished_connections_do_not_pile_up() {
+        let mut handlers = ConnectionHandlers::default();
+        let (release, held) = mpsc::channel::<()>();
+        let lasting_ended = Arc::new(AtomicBool::new(false));
+        let ended = Arc::clone(&lasting_ended);
+        handlers.spawn(move || {
+            let _ = held.recv();
+            ended.store(true, Ordering::SeqCst);
+        });
+
+        for _ in 0..2_000 {
+            handlers.spawn(|| {});
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !handlers.0.last().unwrap().is_finished() {
+                assert!(Instant::now() < deadline, "a short connection hangs");
+                thread::yield_now();
+            }
+            assert!(handlers.0.len() <= 2, "a finished connection was kept");
+        }
+
+        // The one still in use is waited for on shutdown.
+        assert!(!lasting_ended.load(Ordering::SeqCst));
+        release.send(()).unwrap();
+        handlers.join();
+        assert!(lasting_ended.load(Ordering::SeqCst));
+    }
 
     fn empty_state(temp: &Path) -> Arc<Mutex<ServerState>> {
         Arc::new(Mutex::new(ServerState {
@@ -15801,7 +15849,17 @@ exit 1
         let retries = QueueRetries::of(busy.store.db_path());
         retries.hold(
             busy.thread_id,
-            Box::new(|_| anyhow::bail!("queued chat input cannot be empty")),
+            Box::new(|store| {
+                store
+                    .enqueue_chat_input_front(
+                        1,
+                        " ",
+                        None,
+                        ArchcarInputKind::User,
+                        SessionKind::CLAUDE,
+                    )
+                    .map(|_| ())
+            }),
         );
         let completed = loop_turn_completed(&busy.snapshot, FinishedTurn::Latest);
         handle_session_event(&busy.state, completed);

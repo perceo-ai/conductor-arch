@@ -26,7 +26,7 @@ use crate::archcar::protocol::{
     session_harness_capabilities_for_descriptor, ArchcarEvent, ArchcarInputDelivery,
     ArchcarInputKind, SessionHarnessCapabilities,
 };
-use crate::archcar::queue_retry::{database_unavailable, QueueRetries};
+use crate::archcar::queue_retry::{worth_another_try, QueueRetries};
 use crate::chat_usage::{codex_context, ContextFill};
 use crate::codex_tui::codex_screen_ready_for_input;
 use crate::harness::{normalize_agent_harness_options, FORCED_APPROVAL_MODE};
@@ -1096,6 +1096,53 @@ fn note_turn_duration(event: &mut ProviderEventDraft, measured_ms: Option<u64>) 
     }
 }
 
+/// Save that the turn which answered this input is over.
+///
+/// The turn is over whether or not that can be saved, so the caller announces
+/// its end either way: held back, the end would leave the chat busy and its
+/// queue waiting. When the database refuses, the mark is held with the chat's
+/// other late writes, which its queue waits for.
+fn save_input_finished(
+    runtime_store: &RuntimeSessionStore,
+    event_tx: &Sender<ArchcarEvent>,
+    started: &SessionSnapshot,
+    local_input_id: &str,
+) {
+    let Err(err) = runtime_store.mark_provider_input_terminal(local_input_id) else {
+        return;
+    };
+    if !worth_another_try(&err) {
+        let _ = event_tx.send(ArchcarEvent::SessionError {
+            session_id: Some(started.session_id),
+            thread_id: Some(started.thread_id),
+            message: format!("Provider input terminal persistence failed: {err:#}"),
+        });
+        return;
+    }
+    warn!(
+        session_id = started.session_id,
+        thread_id = started.thread_id,
+        local_input_id,
+        error = %format!("{err:#}"),
+        "archcar could not save that a turn is over; it will try again"
+    );
+    let retries = QueueRetries::of(runtime_store.db_path());
+    retries.note_finished(local_input_id);
+    let (runtime_store, local_input_id) = (runtime_store.clone(), local_input_id.to_owned());
+    retries.hold(
+        started.thread_id,
+        Box::new(move |_| {
+            let saved = runtime_store.mark_provider_input_terminal(&local_input_id);
+            // Also once it can never be saved: the row is then settled or
+            // gone, and a later session can be given the same input id.
+            if !saved.as_ref().is_err_and(worth_another_try) {
+                QueueRetries::of(runtime_store.db_path()).forget_finished(&local_input_id);
+            }
+            saved
+        }),
+    );
+}
+
 fn apply_harness_effect(
     runtime_store: &RuntimeSessionStore,
     snapshot: &Arc<Mutex<SessionSnapshot>>,
@@ -1165,14 +1212,7 @@ fn apply_harness_effect(
                 status = harness_turn_status_label(status),
                 "managed harness turn completed"
             );
-            if let Err(err) = runtime_store.mark_provider_input_terminal(&local_input_id) {
-                let _ = event_tx.send(ArchcarEvent::SessionError {
-                    session_id: Some(started.session_id),
-                    thread_id: Some(started.thread_id),
-                    message: format!("Provider input terminal persistence failed: {err:#}"),
-                });
-                return;
-            }
+            save_input_finished(runtime_store, event_tx, started, &local_input_id);
             let duration_ms = send_turn_completed(
                 snapshot,
                 event_tx,
@@ -1278,8 +1318,8 @@ fn apply_harness_effect(
                 message,
             });
         }
-        HarnessEffect::TurnFailed(message) => {
-            report_session_error(runtime_store, event_tx, started, message);
+        HarnessEffect::TurnFailed { id, message } => {
+            report_session_error(runtime_store, event_tx, started, Some(&id), message);
         }
         HarnessEffect::Fatal(message) => {
             mark_provider_session_failed(runtime_store, snapshot, event_tx, started, message);
@@ -6123,7 +6163,7 @@ fn reclaim_unsettled_session_inputs(
             let _ = event_tx.send(ArchcarEvent::ChatQueueUpdated { thread_id });
             let _ = event_tx.send(ArchcarEvent::SessionMessagesUpdated { thread_id });
         }
-        Err(err) if !database_unavailable(&err) => error!(
+        Err(err) if !worth_another_try(&err) => error!(
             session_id = started.session_id,
             thread_id,
             error = %format!("{err:#}"),
@@ -6167,10 +6207,14 @@ fn try_reclaim_unsettled_session_inputs(
     retained: &[String],
     scope: Option<&[String]>,
 ) -> Result<usize> {
+    // Read before the rows: see `finished_inputs`.
+    let finished = QueueRetries::of(runtime_store.db_path())
+        .finished_inputs()
+        .clone();
     let lost = runtime_store
         .unsettled_provider_inputs(started.session_id)?
         .into_iter()
-        .filter(|input| !retained.contains(&input.id))
+        .filter(|input| !retained.contains(&input.id) && !finished.contains(&input.id))
         .filter(|input| scope.is_none_or(|scope| scope.contains(&input.id)))
         .collect::<Vec<_>>();
     if lost.is_empty() {
@@ -6209,7 +6253,7 @@ fn try_reclaim_unsettled_session_inputs(
         });
         match recovered {
             Ok(put_back) => requeued += usize::from(put_back),
-            Err(err) if database_unavailable(&err) => return Err(err),
+            Err(err) if worth_another_try(&err) => return Err(err),
             // The queue will never accept this one. Settle it alone, so it
             // does not keep the ones before it from coming back.
             Err(err) => {
@@ -6220,7 +6264,7 @@ fn try_reclaim_unsettled_session_inputs(
                     "archcar dropped an input a dead session was holding"
                 );
                 match store.mark_provider_input_failed(&input.id, reason) {
-                    Err(err) if database_unavailable(&err) => return Err(err),
+                    Err(err) if worth_another_try(&err) => return Err(err),
                     _ => {}
                 }
             }
@@ -6394,7 +6438,7 @@ pub(crate) fn put_claimed_input_back(
     };
     match WorkspaceStore::open_app(db_path).and_then(|store| put_back(&store)) {
         Ok(()) => true,
-        Err(err) if !database_unavailable(&err) => {
+        Err(err) if !worth_another_try(&err) => {
             error!(
                 thread_id,
                 queue_id,
@@ -6536,14 +6580,17 @@ fn mark_provider_session_failed(
     err: impl std::fmt::Display,
 ) {
     mark_snapshot_failed_now(snapshot);
-    report_session_error(runtime_store, event_tx, started, err.to_string());
+    report_session_error(runtime_store, event_tx, started, None, err.to_string());
 }
 
-/// Keep the error with the chat and tell every client.
+/// Keep the error with the chat and tell every client. An error the session
+/// outlives needs a `failure` of its own: without one the next error would
+/// take its row, and its place in the chat.
 fn report_session_error(
     runtime_store: &RuntimeSessionStore,
     event_tx: &Sender<ArchcarEvent>,
     started: &SessionSnapshot,
+    failure: Option<&str>,
     error_body: String,
 ) {
     append_runtime_provider_event(
@@ -6552,7 +6599,7 @@ fn report_session_error(
             kind: started.kind,
             session_id: started.session_id,
             thread_id: started.thread_id,
-            identity_suffix: None,
+            identity_suffix: failure,
             provider_sequence: None,
             phase: ProviderEventPhase::Failed,
             event_kind: ProviderEventKind::ThreadSession,
@@ -7346,6 +7393,82 @@ mod tests {
         runtime_store.mark_provider_input_terminal("held").unwrap();
     }
 
+    /// Failure this guards: the database was locked when a turn ended, so its
+    /// message could not be marked as answered. The end was then never
+    /// announced, and the chat stayed busy with its queue waiting.
+    #[test]
+    fn a_turn_ends_although_its_mark_cannot_be_saved_and_is_not_sent_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let db_path = temp.path().join("state.db");
+        let runtime_store = RuntimeSessionStore::new(db_path.clone());
+        let started = released_and_written(&store, &runtime_store, "do it");
+        let snapshot = Arc::new(Mutex::new(started.clone()));
+        {
+            let mut state = snapshot.lock().unwrap();
+            mark_session_busy_for_input(&mut state);
+            state.turns.note_input("held".to_owned());
+        }
+
+        crate::storage::TEST_BUSY_TIMEOUT.set(Some(Duration::from_millis(20)));
+        let lock = rusqlite::Connection::open(&db_path).unwrap();
+        lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let (event_tx, event_rx) = mpsc::channel();
+        apply_harness_effect(
+            &runtime_store,
+            &snapshot,
+            &event_tx,
+            &started,
+            &mut None,
+            &mut None,
+            HarnessEffect::TurnCompleted {
+                local_input_id: "held".to_owned(),
+                status: HarnessTurnStatus::Success,
+            },
+        );
+        let events = event_rx.try_iter().collect::<Vec<_>>();
+        assert!(
+            matches!(events[..], [ArchcarEvent::TurnCompleted { .. }]),
+            "{events:?}"
+        );
+        assert!(snapshot.lock().unwrap().turns.latest_turn_completed());
+        lock.execute_batch("COMMIT").unwrap();
+
+        // The session dies before the mark is saved. Its row still looks like
+        // a message the agent never read.
+        assert_eq!(runtime_store_input_state(&db_path, "held"), "written");
+        let sweep = || {
+            reclaim_unsettled_session_inputs(
+                &runtime_store,
+                &event_tx,
+                &started,
+                "exited",
+                &[],
+                None,
+            );
+            assert!(queued_texts(&store, started.thread_id).is_empty());
+        };
+        sweep();
+        let retries = QueueRetries::of(&db_path);
+        let mut held = retries.take_held(started.thread_id);
+        assert_eq!(held.len(), 1);
+        sweep();
+        held[0](&store).unwrap();
+        assert_eq!(runtime_store_input_state(&db_path, "held"), "terminal");
+        assert!(retries.finished_inputs().is_empty());
+        sweep();
+
+        // The chat was deleted before the mark was saved: its id can be used
+        // again, so it must not stay noted.
+        retries.note_finished("held");
+        rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .execute("DELETE FROM provider_inputs WHERE id = 'held'", [])
+            .unwrap();
+        assert!(!worth_another_try(&held[0](&store).unwrap_err()));
+        assert!(retries.finished_inputs().is_empty());
+    }
+
     /// Failure this guards: "Continue" had been written to the agent when the
     /// person stopped the chat. The sweep for messages the agent never read put
     /// it back, which counted as accepting the offer, and the chat ran again.
@@ -7492,6 +7615,45 @@ mod tests {
                 ArchcarEvent::SessionError { message, .. } if message == "limit reached"
             )));
         }
+    }
+
+    /// Failure this guards: the session goes on after a limit, but the error of
+    /// its second one took over the row of the first, and showed up there.
+    #[test]
+    fn each_usage_limit_of_a_session_leaves_an_error_of_its_own() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+        let started = released_and_written(&store, &runtime_store, "do it");
+        let snapshot = Arc::new(Mutex::new(started.clone()));
+        let (event_tx, _event_rx) = mpsc::channel();
+        // Claude repeating itself about one failure is still one error.
+        for (id, message) in [("r1", "first"), ("r1", "first"), ("r2", "second")] {
+            apply_harness_effect(
+                &runtime_store,
+                &snapshot,
+                &event_tx,
+                &started,
+                &mut None,
+                &mut None,
+                HarnessEffect::TurnFailed {
+                    id: id.to_owned(),
+                    message: message.to_owned(),
+                },
+            );
+        }
+        let conn = rusqlite::Connection::open(temp.path().join("state.db")).unwrap();
+        let bodies = conn
+            .prepare(
+                "SELECT json_extract(normalized_payload_json, '$.body') FROM provider_events
+                  WHERE provider_subtype = 'session_error' ORDER BY timeline_seq",
+            )
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(bodies, ["first", "second"]);
     }
 
     /// An ACP agent never says how long a turn took, so the turn's record
