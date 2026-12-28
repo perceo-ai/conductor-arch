@@ -10,11 +10,12 @@
 pub struct Motion {
     /// A press or toggle acknowledging itself.
     pub instant: f32,
-    /// Hover and focus changes.
+    /// Menus, dialogs and cards opening and closing, and a control changing
+    /// state. Short enough that the next key or click never waits for it.
     pub fast: f32,
-    /// Panels, rows and menus arriving.
+    /// Side panels and folded groups, which travel further.
     pub base: f32,
-    /// Dialogs and page changes.
+    /// The longest change there is.
     pub slow: f32,
     /// The delay between staggered list items.
     pub stagger: f32,
@@ -22,8 +23,6 @@ pub struct Motion {
     pub cycle: f32,
     pub cycle_fast: f32,
     pub cycle_slow: f32,
-    /// Overshoot for the spring used on things that arrive, `0.0` for none.
-    pub bounce: f32,
     /// Whether indicators animate at all. When `false`, draw them still:
     /// "working" is then said by presence and a label, not by movement.
     pub loops: bool,
@@ -39,12 +38,11 @@ impl Motion {
         cycle: 1.8,
         cycle_fast: 1.2,
         cycle_slow: 2.6,
-        bounce: 0.18,
         loops: true,
     };
 
     /// What a person who asked their system to reduce motion gets: every
-    /// change lands at once, nothing staggers, bounces or loops. Cycle
+    /// change lands at once, nothing staggers or loops. Cycle
     /// lengths are kept so code that divides by one stays finite.
     pub const REDUCED: Self = Self {
         instant: 0.0,
@@ -52,7 +50,6 @@ impl Motion {
         base: 0.0,
         slow: 0.0,
         stagger: 0.0,
-        bounce: 0.0,
         loops: false,
         ..Self::STANDARD
     };
@@ -122,7 +119,6 @@ mod tests {
             motion.base,
             motion.slow,
             motion.stagger,
-            motion.bounce,
         ] {
             assert!(duration.abs() < f32::EPSILON);
         }

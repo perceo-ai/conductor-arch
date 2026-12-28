@@ -47,7 +47,7 @@ pub fn view(ui: &mut Ui, target: &Target, menu: &Menu) {
 
 fn row(ui: &Ui, thread_id: i64, choice: &Choice, index: usize, count: usize, active: bool) -> El {
     let theme = &ui.theme;
-    let line = col()
+    let line = ui::pressable(theme, col())
         .key(keys::menu_row(thread_id, index))
         .role("option")
         .label(copy::menu_row(&choice.title, &choice.detail))
@@ -56,7 +56,6 @@ fn row(ui: &Ui, thread_id: i64, choice: &Choice, index: usize, count: usize, act
         .px(space::MD)
         .py(space::XS)
         .radius(radius::SM)
-        .hover_fill(theme.overlay.hover.into())
         .on_press(move |app: &mut AppState, tx: &mut Tx| {
             update(app, Msg::MenuPick { thread_id, row: Some(index) });
             // The press took focus from the input; typing carries on there.

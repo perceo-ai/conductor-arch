@@ -11,6 +11,8 @@ pub mod dialog;
 pub mod diff;
 mod diff_stat;
 mod empty_state;
+#[cfg(test)]
+mod feel_tests;
 mod file_icons;
 mod git_glyph;
 pub mod icons;
@@ -22,6 +24,7 @@ pub mod prompt;
 mod resize;
 mod segmented;
 mod select;
+pub mod split_row;
 mod stage;
 mod status_pill;
 mod syntax;
@@ -81,6 +84,16 @@ impl Ui {
             overlays: Vec::new(),
         }
     }
+}
+
+/// How a row or a tab we draw ourselves answers the pointer: a fill while it
+/// is pointed at and a stronger one while it is held down. Goes on the
+/// element that has the press handler.
+#[must_use]
+pub fn pressable(theme: &Theme, element: El) -> El {
+    element
+        .hover_fill(theme.overlay.hover.into())
+        .press_fill(theme.overlay.selected.into())
 }
 
 /// An icon-only button for an action that removes or discards something.

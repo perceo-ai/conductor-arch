@@ -206,6 +206,18 @@ fn permission_buttons_answer_too() {
 }
 
 #[test]
+fn return_on_the_back_arrow_goes_back() {
+    let (_, mut harness) = asked(questions("ask-back"));
+    arm(&mut harness);
+    key(&mut harness, "2");
+    harness.press(Key::Enter, Mods::default());
+    assert!(harness.has_text(&copy::question_count(1, 3)));
+    harness.focus(&keys::prompt_previous(THREAD));
+    harness.press(Key::Enter, Mods::default());
+    assert!(harness.has_text(&copy::question_count(0, 3)));
+}
+
+#[test]
 fn the_wizard_is_walked_by_keyboard_and_sends_one_answer() {
     let record = questions("ask-2");
     let (chat, mut harness) = asked(record);

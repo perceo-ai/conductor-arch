@@ -53,7 +53,7 @@ fn head(ui: &Ui, chat: &Chat, question: &InteractionQuestion, index: usize, tota
                     .disabled(index == 0)
                     .on_press(page(false))
                     .build(&ui.kit)
-                    .key(format!("chat-prompt-{thread_id}-previous")),
+                    .key(keys::prompt_previous(thread_id)),
             )
             .child(
                 ui::label(&copy::question_count(index, total), typography::SMALL, theme.text.label)

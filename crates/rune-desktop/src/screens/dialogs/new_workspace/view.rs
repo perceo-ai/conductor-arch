@@ -144,7 +144,7 @@ fn sources(app: &AppState, form: &Form, ui: &Ui) -> El {
         let card = if chosen {
             card
         } else {
-            card.hover_fill(theme.overlay.hover.into())
+            ui::pressable(theme, card)
         };
         RadioItem::new(source.slug(), source.name())
             .checked(chosen)

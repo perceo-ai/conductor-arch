@@ -116,6 +116,8 @@ fn on_key(app: &mut AppState, thread_id: i64, event: &KeyEvent, tx: &mut Tx) -> 
         Key::Text(text) => text.parse::<usize>().ok().filter(|digit| *digit > 0),
         _ => None,
     };
+    let previous = keys::prompt_previous(thread_id);
+    let on_previous = tx.focused().is_some_and(|focused| focused.ends_with(&previous));
     let msg = match (AskKind::of(record), &event.key, digit) {
         (AskKind::Permission, _, Some(digit)) => {
             let resolution = match digit {
@@ -142,7 +144,8 @@ fn on_key(app: &mut AppState, thread_id: i64, event: &KeyEvent, tx: &mut Tx) -> 
             thread_id,
             forward: true,
         },
-        (AskKind::Questions, Key::Enter, _) => Msg::Advance { thread_id },
+        // Return on the back arrow presses it instead of going on.
+        (AskKind::Questions, Key::Enter, _) if !on_previous => Msg::Advance { thread_id },
         _ => return false,
     };
     update(app, msg);

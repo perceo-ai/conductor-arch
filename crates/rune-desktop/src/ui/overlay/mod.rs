@@ -18,7 +18,7 @@ use super::prompt::Prompt;
 use super::toast::{Toast, Toasts};
 use crate::state::AppState;
 
-pub use host::host;
+pub use host::{host, in_one_motion};
 pub use stack::{CONTEXT_MENU_KEY, Layer, PROMPT_KEY, Stack};
 
 /// Something a menu item, toast button or dialog does when chosen.
@@ -35,6 +35,8 @@ pub struct Overlays {
     pub stack: Stack,
     pub toasts: Toasts,
     pub peek: Peek,
+    /// The row the pointer holds down, for `ui::split_row`.
+    pub(super) held_row: Option<String>,
 }
 
 impl Overlays {

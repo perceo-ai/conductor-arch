@@ -118,7 +118,7 @@ fn option(ui: &Ui, entry: &super::Entry, index: usize, count: usize, active: boo
     } else {
         entry.hint.clone()
     };
-    let line = row()
+    let line = ui::pressable(theme, row())
         .key(option_key(index))
         .role("option")
         .label(copy::option(&entry.title, &hint))
@@ -129,7 +129,6 @@ fn option(ui: &Ui, entry: &super::Entry, index: usize, count: usize, active: boo
         .gap(space::MD)
         .center_y()
         .radius(radius::SM)
-        .hover_fill(theme.overlay.hover.into())
         .on_press(move |app: &mut AppState, tx: &mut Tx| super::run(app, tx, index))
         .child(
             ui::label(&entry.title, typography::BODY, theme.text.heading)

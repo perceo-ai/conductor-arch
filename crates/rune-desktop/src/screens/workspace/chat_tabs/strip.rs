@@ -264,6 +264,7 @@ impl Shell<'_> {
             .help(self.help)
             .a11y_selected(self.selected)
             .focusable(true)
+            .press_fill(theme.overlay.selected.into())
             .on_press(on_press)
             .key(self.tab);
         let close = ui::icon_button(&icons::X, &self.close.label)

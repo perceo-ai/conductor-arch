@@ -68,14 +68,25 @@ impl Motion {
         Anim::new(Curve::tween(seconds, easing.into()))
     }
 
-    /// The spring for something arriving: a row, a panel, a selection rail.
+    /// The one motion of everything that opens over the page, and of a
+    /// control changing state: quick, and no overshoot.
     #[must_use]
-    pub fn arrive(self) -> Spring {
-        if self.base > 0.0 {
-            Spring::new(self.base, self.bounce)
-        } else {
-            Spring::NONE
-        }
+    pub fn quick(self) -> Spring {
+        settle(self.fast)
+    }
+
+    /// The same for a side panel or a folded group.
+    #[must_use]
+    pub fn panel(self) -> Spring {
+        settle(self.base)
+    }
+}
+
+fn settle(seconds: f32) -> Spring {
+    if seconds > 0.0 {
+        Spring::new(seconds, 0.0)
+    } else {
+        Spring::NONE
     }
 }
 
@@ -145,8 +156,9 @@ impl Theme {
         palette.danger.bg = self.tint.negative.background.into();
         palette.info.fg = self.accent.fill.into();
         palette.info.bg = self.accent.wash.into();
-        kit.motion.control = self.motion.arrive();
-        kit.motion.overlay = self.motion.arrive();
+        kit.motion.control = self.motion.quick();
+        kit.motion.overlay = self.motion.quick();
+        kit.motion.disclosure = self.motion.panel();
         kit.radius.xs = radius::XS;
         kit.radius.sm = radius::SM;
         kit.radius.md = radius::MD;
