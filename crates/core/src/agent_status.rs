@@ -21,7 +21,6 @@ use crate::chat_transcript::{
 };
 use crate::provider_events::{ProviderEventRecord, ProviderEventStore};
 use crate::provider_interactions::ProviderInteractionStore;
-use crate::redaction::redact_sensitive_text;
 use crate::session_state::AgentSessionState;
 use crate::turn_stop::TurnStopCause;
 use crate::workspace::{
@@ -600,12 +599,8 @@ impl TranscriptFacts {
     }
 }
 
-/// The longest reason a report carries. It is read at a glance, and by a
-/// manager's agent, for whom every character costs.
-const FAILURE_CHARS: usize = 240;
-
-/// The last error of the newest turn, on one line, if that turn failed.
-/// Secrets are taken out: it is sent into the chat of the worker's manager.
+/// The last error of the newest turn, on one line, if that turn failed. The
+/// transcript has already shortened it and taken its secrets out.
 fn failure(turns: &[TranscriptTurn]) -> Option<String> {
     let turn = turns.last()?;
     if turn.outcome != TurnOutcome::Failed {
@@ -619,14 +614,7 @@ fn failure(turns: &[TranscriptTurn]) -> Option<String> {
     let line = error.text.split_whitespace().collect::<Vec<_>>().join(" ");
     // How a turn's own result is titled says nothing about what went wrong.
     let line = line.strip_prefix("Turn result: ").unwrap_or(&line);
-    // Before the cut, which could leave half a token that no longer looks
-    // like one.
-    let line = redact_sensitive_text(line);
-    let mut short: String = line.chars().take(FAILURE_CHARS).collect();
-    if short.len() < line.len() {
-        short.push('\u{2026}');
-    }
-    (!short.is_empty()).then_some(short)
+    (!line.is_empty()).then(|| line.to_owned())
 }
 
 /// Why the chat's newest turn failed. A reason the service recognised is
@@ -1251,33 +1239,39 @@ mod tests {
             digest_message, targets_snapshot, transitions, ArchductorTarget, TargetSnapshot,
         };
 
-        let temp = tempfile::tempdir().unwrap();
-        let (store, db_path, process, last_ms) = board_with_a_stale_pid(temp.path());
-        let thread_id = process.chat_thread_id.unwrap();
-        // The last one straddles the cut at FAILURE_CHARS.
-        let start = "git push https://ada:madeup-pass-1@example.com failed\n\
-             API_KEY=madeup-key-2 --token madeup-flag-3 ghp_madeupmadeup4444";
-        let filler = "x".repeat(FAILURE_CHARS - start.len() - 10);
-        let error = format!("{start} {filler} sk-ant-madeupmadeup5555");
-        let failed = serde_json::json!({
-            "type": "result", "subtype": "success", "is_error": true,
-            "session_id": "s1", "uuid": "r-failed", "result": error,
-        });
-        let ended = format!("{FINISHED_TURN}{MID_TOOL_CALL_TURN}{failed}\n");
-        store_claude_records(&db_path, Some(thread_id), &ended, 1_790_757_000_000);
-
-        let report = collect_status(&store, &db_path, None, last_ms, &mut |_| None).unwrap();
-        let target = ArchductorTarget::Workspace {
-            workspace: report.workspaces[0].workspace.clone(),
+        let message = |error: &str| {
+            let temp = tempfile::tempdir().unwrap();
+            let (store, db_path, process, last_ms) = board_with_a_stale_pid(temp.path());
+            let failed = serde_json::json!({
+                "type": "result", "subtype": "success", "is_error": true,
+                "session_id": "s1", "uuid": "r-failed", "result": error,
+            });
+            let ended = format!("{FINISHED_TURN}{MID_TOOL_CALL_TURN}{failed}\n");
+            store_claude_records(&db_path, process.chat_thread_id, &ended, 1_790_757_000_000);
+            let report = collect_status(&store, &db_path, None, last_ms, &mut |_| None).unwrap();
+            let target = ArchductorTarget::Workspace {
+                workspace: report.workspaces[0].workspace.clone(),
+            };
+            let now = targets_snapshot(&report, &[target]);
+            digest_message(&transitions(&TargetSnapshot::new(), &now))
         };
-        let now = targets_snapshot(&report, &[target]);
-        let message = digest_message(&transitions(&TargetSnapshot::new(), &now));
+        let url = "https://ada:madeup-password-123456@example.com/demo.git";
+        let said = message(&format!(
+            "git push {url} failed\nAPI_KEY=madeup-key-2 --token madeup-flag-3 ghp_madeupmadeup4444"
+        ));
         assert!(
-            message.contains("failed: git push https://[redacted]@example.com failed"),
-            "{message}"
+            said.contains("failed: git push https://[redacted]@example.com/demo.git failed"),
+            "{said}"
         );
-        assert!(!message.contains("madeup"), "{message}");
-        assert!(!message.contains("sk-ant"), "{message}");
+        assert!(!said.contains("mad"), "{said}");
+        // The transcript cuts an error at 160 characters; these addresses
+        // lie across that.
+        for before in [100, 115, 130, 145, 155] {
+            let error = format!("{} {url} {}", "x".repeat(before), "y".repeat(160));
+            let said = message(&error);
+            assert!(said.contains("chars]"), "it was cut: {said}");
+            assert!(!said.contains("ada:") && !said.contains("mad"), "{said}");
+        }
     }
 
     #[test]

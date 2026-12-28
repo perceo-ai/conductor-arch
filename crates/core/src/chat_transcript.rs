@@ -20,6 +20,7 @@ use crate::provider_projection::{
     provider_projection_canonical_id, provider_projection_item_is_relevant_transcript_event,
     ProjectionRenderClass, ProviderProjectionItem, ProviderProjectionStatus,
 };
+use crate::redaction::redact_sensitive_text;
 
 /// Clip budgets for the default (non `--full`) transcript. Sized so a handful
 /// of turns stays inside a 4 KB-friendly reply.
@@ -406,8 +407,11 @@ fn transcript_entry(
         ProjectionRenderClass::ErrorCard
         | ProjectionRenderClass::HookCard
         | ProjectionRenderClass::StatusCard => {
+            // An error goes on to the chat of the worker's manager. Its
+            // secrets are taken out before the cut, which could leave half a
+            // token that no longer looks like one.
             let (text, truncated) = clip_line(
-                &join_title_body(&item.title, &item.body),
+                &redact_sensitive_text(&join_title_body(&item.title, &item.body)),
                 TOOL_ARG_LIMIT + TOOL_RESULT_LIMIT,
             );
             Some(entry(EntryKind::Error, None, text, truncated))
@@ -792,6 +796,51 @@ pub(crate) mod tests {
             records.push(store.upsert_event(&draft).unwrap());
         }
         records
+    }
+
+    /// Wherever the cut falls, no part of a secret is left before it.
+    #[test]
+    fn an_error_is_redacted_before_it_is_cut() {
+        let failed = concat!(
+            r#"{"type":"user","session_id":"s1","message":{"role":"user","content":[{"type":"text","text":"push"}]}}"#,
+            "\n",
+            r#"{"type":"result","subtype":"success","is_error":true,"session_id":"s1","uuid":"r","result":"ERROR_TEXT"}"#,
+            "\n",
+        );
+        let records = records_from_claude(failed, 1_000);
+        let error = |text: &str| {
+            let mut records = records.clone();
+            for record in &mut records {
+                let payload = record.normalized_payload.to_string();
+                record.normalized_payload =
+                    serde_json::from_str(&payload.replace("ERROR_TEXT", text)).unwrap();
+            }
+            let options = TranscriptOptions {
+                workspace_root: None,
+                include_thinking: false,
+                full: false,
+            };
+            let turns = build_chat_transcript(&records, &options);
+            let entries = &turns.last().unwrap().entries;
+            let entry = entries.iter().find(|entry| entry.kind == EntryKind::Error);
+            entry.unwrap().text.clone()
+        };
+        let limit = TOOL_ARG_LIMIT + TOOL_RESULT_LIMIT;
+        assert!(error(&"x".repeat(limit)).contains("chars]"), "it is cut");
+        for secret in [
+            "https://ada:madeup-password-123456@example.com/demo.git",
+            "ghp_madeupmadeupmadeup1234",
+            "sk-ant-madeupmadeupmadeup1234",
+            "API_KEY=madeup-key-123456",
+            "--token madeup-flag-123456",
+        ] {
+            for before in 0..=limit {
+                let text = error(&format!("{} {secret} and more", "x".repeat(before)));
+                for part in ["ada:", "mad", "ghp_", "sk-ant"] {
+                    assert!(!text.contains(part), "{secret} after {before}: {text}");
+                }
+            }
+        }
     }
 
     pub(crate) const FINISHED_TURN: &str = concat!(
