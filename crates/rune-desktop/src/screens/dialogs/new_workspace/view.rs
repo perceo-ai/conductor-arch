@@ -109,10 +109,9 @@ fn sources(app: &AppState, form: &Form, ui: &Ui) -> El {
             .items_center()
             .gap(space::MD)
             .child(
-                label(source.name(), typography::BODY_STRONG, theme.text.heading)
+                ui::line(source.name(), typography::BODY_STRONG, theme.text.heading)
                     .grow(1.0)
-                    .shrink()
-                    .truncate(),
+                    .shrink(),
             )
             .child(pill(ui, source, readiness));
         let (fill, edge) = if chosen {
@@ -336,10 +335,9 @@ fn summary(form: &Form, agent_name: Option<&str>, ui: &Ui) -> El {
                 .gap(space::LG)
                 .child(label(name, typography::SMALL, theme.text.label).w(size::SUMMARY_LABEL))
                 .child(
-                    label(&value, typography::SMALL_STRONG, theme.text.body)
+                    ui::line(&value, typography::SMALL_STRONG, theme.text.body)
                         .grow(1.0)
-                        .shrink()
-                        .truncate(),
+                        .shrink(),
                 )
         });
     col()

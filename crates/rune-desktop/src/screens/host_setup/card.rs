@@ -65,8 +65,7 @@ impl Card {
     #[must_use]
     pub fn build(self, ui: &Ui) -> El {
         let theme = &ui.theme;
-        let title = label(&self.title, typography::HEADING, theme.text.heading)
-            .truncate()
+        let title = ui::line(&self.title, typography::HEADING, theme.text.heading)
             .role("heading");
         let words = col().grow(1.0).shrink().gap(space::HAIR).child(title);
         let words = match &self.detail {

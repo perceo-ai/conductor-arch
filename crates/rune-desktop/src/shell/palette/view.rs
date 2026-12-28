@@ -1,7 +1,7 @@
 //! Draws the palette: a search field that keeps keyboard focus, and the
 //! results under it, with the highlighted one announced through the field.
 
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row};
+use rune::{El, Key, KeyEvent, Tx, col, row};
 use rune_kit::{Dialog, Keybind};
 
 use super::{INPUT, LIST, Model, option_key};
@@ -9,6 +9,7 @@ use crate::commands::{self, CommandId};
 use crate::state::AppState;
 use crate::strings::{files, palette as copy};
 use crate::theme::{radius, size, space, typography};
+use crate::ui::ScrollFaded as _;
 use crate::ui::{self, Ui};
 
 pub fn view(app: &AppState, ui: &mut Ui) {
@@ -107,9 +108,7 @@ fn results(ui: &Ui, model: &Model) -> El {
         .min_h(0.0)
         .padding(space::SM)
         .gap(space::HAIR)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        });
+        .scroll_faded();
     if model.entries.is_empty() {
         return list.child(
             ui::label(copy::NO_MATCHES, typography::SMALL, ui.theme.text.faint)
@@ -149,11 +148,7 @@ fn option(ui: &Ui, entry: &super::Entry, index: usize, count: usize, active: boo
         .radius(radius::SM)
         .hover_fill(theme.overlay.hover.into())
         .on_press(move |app: &mut AppState, tx: &mut Tx| super::run(app, tx, index))
-        .child(
-            ui::label(&entry.title, typography::BODY, theme.text.heading)
-                .truncate()
-                .grow(1.0),
-        )
+        .child(ui::line(&entry.title, typography::BODY, theme.text.heading).grow(1.0))
         .child(ui::label(&hint, typography::CAPTION, theme.text.faint));
     let line = match &entry.keys {
         Some(keys) => line.child(Keybind::new(keys).build(&ui.kit)),

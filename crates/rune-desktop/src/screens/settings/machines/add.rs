@@ -13,7 +13,7 @@ use crate::strings::{dialog, machines as copy};
 use crate::theme::{radius, size, space, typography};
 use crate::ui::dialog::Dialog;
 use crate::ui::overlay;
-use crate::ui::{StatusTone, Ui, label, status_pill};
+use crate::ui::{self, StatusTone, Ui, label, status_pill};
 
 fn submit(app: &mut AppState, _: &mut Tx) {
     update(app, Msg::Add);
@@ -146,8 +146,8 @@ fn nearby_row(ui: &Ui, index: usize, found: &Nearby) -> El {
         .grow(1.0)
         .shrink()
         .gap(space::HAIR)
-        .child(label(&found.name, typography::BODY_STRONG, theme.text.heading).truncate())
-        .child(label(&found.address, typography::CODE_SMALL, theme.text.label).truncate())
+        .child(ui::line(&found.name, typography::BODY_STRONG, theme.text.heading))
+        .child(ui::line(&found.address, typography::CODE_SMALL, theme.text.label))
         .child(label(hint, typography::CAPTION, theme.text.faint));
     let trailing = if found.saved {
         status_pill(ui, StatusTone::Neutral, copy::SAVED)

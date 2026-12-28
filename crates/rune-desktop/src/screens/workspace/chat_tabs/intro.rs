@@ -1,7 +1,7 @@
 //! The screen a new chat opens on: which branch it works on, and what it
 //! can start with.
 
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, col, row};
 
 use super::super::Fetch;
 use super::super::model::Pane;
@@ -11,6 +11,7 @@ use crate::state::AppState;
 use crate::strings::chat_tabs as copy;
 use crate::theme::{size, space, typography};
 use crate::ui::{self, Ui, label};
+use crate::ui::ScrollFaded as _;
 
 pub fn view(app: &AppState, ui: &Ui, pane: &Pane<'_>, chat: ChatId) -> El {
     let theme = &ui.theme;
@@ -92,7 +93,7 @@ pub fn view(app: &AppState, ui: &Ui, pane: &Pane<'_>, chat: ChatId) -> El {
         .h_full()
         .min_h(0.0)
         .items_center()
-        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_faded()
         .child(column)
         .key(format!("chat-intro-{}", chat.0))
 }

@@ -55,8 +55,7 @@ fn header(ui: &Ui, workspace: &str, target: &Target) -> El {
         .items_center()
         .child(icon(glyph, size::ICON).color(theme.text.label.into()))
         .child(
-            ui::label(&title, typography::BODY_STRONG, theme.text.heading)
-                .truncate()
+            ui::path(&title, typography::BODY_STRONG, theme.text.heading)
                 .grow(1.0)
                 .key("diff-viewer-title"),
         );

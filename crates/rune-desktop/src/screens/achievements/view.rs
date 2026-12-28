@@ -2,7 +2,7 @@
 //! view itself.
 
 use archductor_core::achievements::{AchievementsSummary, DiscoverySummary};
-use rune::{El, ScrollSpec, col, icon, row};
+use rune::{El, col, icon, row};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Callout};
 
 use super::cards;
@@ -14,6 +14,7 @@ use crate::state::AppState;
 use crate::strings::achievements as copy;
 use crate::theme::{size, space, typography};
 use crate::ui::{self, PageHeader, Segments, Ui, icons, label};
+use crate::ui::ScrollFaded as _;
 
 pub fn view(app: &AppState, ui: &Ui) -> El {
     let state = &app.screens.achievements;
@@ -152,7 +153,7 @@ fn body(ui: &Ui, state: &State, summary: &AchievementsSummary) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_faded()
         .child(content)
         .key("achievements-body")
 }

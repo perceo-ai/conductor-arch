@@ -7,6 +7,7 @@ use super::model::rows;
 use super::{Filter, Msg, update};
 use crate::daemon::fake::{FakeDaemon, FakeInventory};
 use crate::domain::Stage;
+use crate::domain::text::workspace_title;
 use crate::screens::dialogs::{self, Dialog};
 use crate::state::{Inventory, Route};
 use crate::strings::history as copy;
@@ -304,4 +305,28 @@ fn opening_a_dialog_from_a_history_row_returns_focus_to_that_row() {
         harness.focused().as_deref(),
         Some("history-menu-daemon-logs-button")
     );
+}
+
+/// A name that does not fit is shown whole when it is pointed at; one that
+/// does fit has nothing to add.
+#[test]
+fn only_a_name_that_is_cut_shows_whole_on_hover() {
+    let long = "persist-the-next-fire-time-of-every-retry-queue-across-deploys-and-restarts-of-the-payments-service-in-all-regions";
+    let daemon = fixture_daemon();
+    daemon.update_inventory(|inventory| {
+        inventory.workspaces = vec![
+            fixtures::workspace(1, long, "conductor"),
+            fixtures::workspace(2, "short", "conductor"),
+        ];
+    });
+    let mut app = history(daemon, true);
+    app.resize(760.0, 600.0);
+    app.settle();
+    let mut over = |name: &str| {
+        let [x, y, _, _] = app.rect(&format!("history-title-{name}")).unwrap();
+        app.tooltip_at(x + 4.0, y + 4.0)
+    };
+    assert_eq!(over(long).as_deref(), Some(workspace_title(long).as_str()));
+    assert_eq!(over("short"), None);
+    app.snapshot("names-history");
 }

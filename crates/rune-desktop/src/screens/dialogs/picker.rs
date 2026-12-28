@@ -4,7 +4,7 @@
 //! Electron had the same markup twice (`AddProjectForm`, `CreateWorkspaceForm`)
 //! with two copies of the loading, error and empty handling.
 
-use rune::{El, ScrollSpec, TextEdit, Tx, col, row};
+use rune::{El, TextEdit, Tx, col, row};
 use rune_kit::{ListRow, Spinner, TextInput};
 
 use super::form::{self, EditLens};
@@ -12,6 +12,7 @@ use crate::state::AppState;
 use crate::strings::dialogs as copy;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Ui, icons, label};
+use crate::ui::ScrollFaded as _;
 
 /// A list that is read once, when it is first needed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,7 +167,7 @@ impl Picker<'_> {
             col()
                 .w_full()
                 .max_h(size::PICKER_HEIGHT)
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll_faded()
                 .role("listbox")
                 .label(self.words.heading)
                 .children(rows)

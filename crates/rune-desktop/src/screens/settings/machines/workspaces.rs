@@ -39,8 +39,7 @@ pub fn list(app: &AppState, ui: &mut Ui) -> Option<El> {
                 .px(space::XL)
                 .py(space::MD)
                 .child(
-                    label(&workspace.name, typography::BODY_STRONG, theme.text.heading)
-                        .truncate()
+                    ui::line(&workspace.name, typography::BODY_STRONG, theme.text.heading)
                         .grow(1.0),
                 )
                 .child(menu)

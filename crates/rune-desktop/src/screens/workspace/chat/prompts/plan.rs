@@ -1,7 +1,7 @@
 //! The plan the agent proposed, drawn in the timeline as the message it
 //! is, with its own actions.
 
-use rune::{El, ScrollSpec, Tx, col, icon, row};
+use rune::{El, Tx, col, icon, row};
 use rune_kit::{Button, ButtonVariant, Markdown};
 
 use super::super::keys;
@@ -15,6 +15,7 @@ use crate::state::AppState;
 use crate::strings::prompts as copy;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Ui, icons};
+use crate::ui::ScrollFaded as _;
 
 /// The card for the plan waiting on chat `chat`, or `None`. `approve_keys`
 /// is the shortcut that approves it, as the keymap has it now.
@@ -33,8 +34,7 @@ pub fn view(ui: &Ui, chat: &Chat, approve_keys: Option<&str>) -> Option<El> {
         .child(ui::label(copy::PLAN, typography::SMALL_STRONG, theme.text.heading));
     if let Some(path) = &record.plan_path {
         head = head.child(
-            ui::label(path, typography::CODE_SMALL, theme.text.faint)
-                .truncate()
+            ui::path(path, typography::CODE_SMALL, theme.text.faint)
                 .grow(1.0)
                 .min_w(0.0),
         );
@@ -51,7 +51,7 @@ pub fn view(ui: &Ui, chat: &Chat, approve_keys: Option<&str>) -> Option<El> {
     let body = col()
         .w_full()
         .max_h(size::CHAT_PLAN_BODY)
-        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_faded()
         .role("document")
         .label(copy::PLAN_BODY)
         .key(format!("chat-plan-{thread_id}-body"))

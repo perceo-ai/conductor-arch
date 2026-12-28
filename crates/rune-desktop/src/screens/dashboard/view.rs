@@ -1,6 +1,6 @@
 //! Draws the Dashboard: header, repository tabs, the task strip, the board.
 
-use rune::{El, ScrollSpec, Transition, col, row};
+use rune::{El, Transition, col, row};
 use rune_kit::{Button, ButtonVariant};
 
 use super::model::{self, Body, Column};
@@ -12,6 +12,7 @@ use crate::state::AppState;
 use crate::strings::{self, dashboard as copy};
 use crate::theme::{radius, space, typography};
 use crate::ui::{self, EmptyState, PageHeader, Segments, Ui, icons, label};
+use crate::ui::ScrollFaded as _;
 
 /// A press handler that opens `dialog`. `opener` is the key of the button,
 /// which gets focus back when the dialog closes.
@@ -191,9 +192,7 @@ fn column(app: &AppState, ui: &mut Ui, column: &Column, index: usize) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .gap(space::MD)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
+                .scroll_faded()
                 .children(cards)
                 .key(format!("dashboard-cards-{stage}")),
         )

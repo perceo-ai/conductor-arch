@@ -1,7 +1,7 @@
 //! The stand-in page: a header, the section tabs, and the section's cards
 //! in one readable column.
 
-use rune::{Cx, El, ScrollSpec, col, row};
+use rune::{Cx, El, col, row};
 
 use super::{
     Section, daemon_update, mcp, pairing, readiness, service, show, skills, usage,
@@ -10,6 +10,7 @@ use crate::state::AppState;
 use crate::strings::host_setup as copy;
 use crate::theme::{size, space};
 use crate::ui::{PageHeader, Segments, Ui};
+use crate::ui::ScrollFaded as _;
 
 pub fn view(app: &AppState, _: &mut Cx<AppState>, ui: &mut Ui) -> El {
     let state = &app.screens.host_setup;
@@ -45,7 +46,7 @@ pub fn view(app: &AppState, _: &mut Cx<AppState>, ui: &mut Ui) -> El {
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll_faded()
                 .child(
                     col()
                         .w_full()

@@ -10,7 +10,7 @@ use crate::daemon::machines::Machines;
 use crate::state::{AppState, Load};
 use crate::strings::{connection, machines as copy};
 use crate::theme::{radius, size, space, typography};
-use crate::ui::{StatusTone, Ui, label, status_pill};
+use crate::ui::{self, StatusTone, Ui, label, status_pill};
 
 /// The key of the Forget button for a saved machine.
 pub(super) fn forget_key(id: &str) -> String {
@@ -175,8 +175,8 @@ fn machine_row(
         .grow(1.0)
         .shrink()
         .gap(space::HAIR)
-        .child(label(name, typography::BODY_STRONG, theme.text.heading).truncate())
-        .child(label(address, typography::CODE_SMALL, theme.text.label).truncate());
+        .child(ui::line(name, typography::BODY_STRONG, theme.text.heading))
+        .child(ui::line(address, typography::CODE_SMALL, theme.text.label));
     let actions = row().items_center().gap(space::MD).child(standing);
     let actions = match forget {
         Some(forget) => actions.child(forget),

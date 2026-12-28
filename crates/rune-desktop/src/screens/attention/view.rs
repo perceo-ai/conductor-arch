@@ -2,7 +2,7 @@
 //! the queue as headed tiers of rows on one surface.
 
 use archductor_core::attention::AttentionKind;
-use rune::{El, Icon, ScrollSpec, col, icon, row};
+use rune::{El, Icon, col, icon, row};
 use rune_kit::{Button, ButtonVariant, Callout, ListRow};
 
 use super::model::{Item, Queue, Section, Target, Tier};
@@ -13,6 +13,7 @@ use crate::state::AppState;
 use crate::strings::attention as copy;
 use crate::theme::{Rgba, Theme, size, space, typography};
 use crate::ui::{self, PageHeader, Ui, icons, label};
+use crate::ui::ScrollFaded as _;
 
 pub fn view(app: &AppState, ui: &Ui) -> El {
     let state = &app.screens.attention;
@@ -123,7 +124,7 @@ fn list(app: &AppState, ui: &Ui, queue: &Queue) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
+        .scroll_faded()
         .child(col().w_full().gap(space::XL).children(sections))
         .role("region")
         .label(copy::LIST)
@@ -185,8 +186,7 @@ fn item_row(app: &AppState, ui: &Ui, index: usize, item: &Item) -> El {
                 .gap(space::MD)
                 .child(label(&workspace, typography::BODY_STRONG, strong))
                 .child(
-                    label(&headline, typography::BODY, body)
-                        .truncate()
+                    ui::line(&headline, typography::BODY, body)
                         .grow(1.0)
                         .shrink(),
                 )
