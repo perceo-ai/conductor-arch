@@ -301,8 +301,7 @@ fn a_failed_agent_session_is_said_in_the_banner_and_can_be_dismissed() {
     harness.emit(ArchcarEvent::SessionError {
         session_id: Some(SESSION),
         thread_id: Some(THREAD),
-        message: "the agent exited with status 1".to_owned(),
-    });
+        message: "the agent exited with status 1".to_owned(), usage_limit: false });
     let tree = harness.tree();
     let banner = tree.find(&control(keys::BANNER)).expect("the banner");
     assert_eq!(banner.role, "alert", "{banner:?}");

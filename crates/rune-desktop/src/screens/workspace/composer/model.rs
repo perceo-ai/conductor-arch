@@ -115,7 +115,7 @@ pub fn pending_plan(app: &AppState, thread_id: i64) -> Option<String> {
 #[must_use]
 pub fn session_failure(app: &AppState, thread_id: i64) -> Option<&str> {
     match &app.screens.workspace.chat.chat(thread_id)?.phase {
-        Phase::Failed(message) => Some(message),
+        Phase::Failed(message) | Phase::Limited(message) => Some(message),
         Phase::Ready | Phase::Launching => None,
     }
 }
@@ -126,11 +126,13 @@ pub fn limit(app: &AppState, thread_id: i64) -> Option<&Limit> {
     app.screens.workspace.chat.chat(thread_id)?.usage_limit.as_ref()
 }
 
-/// What the banner says about the agent session. A usage limit fails the
-/// turn too, but its card says so better.
+/// What the banner says about the agent session. The failure of a turn that
+/// a usage limit refused is left to the card about the limit, if there is one.
+/// Any other failure shows beside that card.
 #[must_use]
 pub fn shown_failure(app: &AppState, thread_id: i64) -> Option<&str> {
-    if limit(app, thread_id).is_some() {
+    let phase = &app.screens.workspace.chat.chat(thread_id)?.phase;
+    if matches!(phase, Phase::Limited(_)) && limit(app, thread_id).is_some() {
         return None;
     }
     session_failure(app, thread_id)

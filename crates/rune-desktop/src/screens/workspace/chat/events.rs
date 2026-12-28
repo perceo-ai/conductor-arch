@@ -71,10 +71,15 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
         ArchcarEvent::SessionError {
             thread_id: Some(thread_id),
             message,
+            usage_limit,
             ..
         } => {
             if let Some(chat) = state.chats.get_mut(thread_id) {
-                chat.phase = Phase::Failed(message.clone());
+                if !usage_limit {
+                    chat.phase = Phase::Failed(message.clone());
+                } else if !matches!(chat.phase, Phase::Failed(_)) {
+                    chat.phase = Phase::Limited(message.clone());
+                }
             }
         }
         ArchcarEvent::ChatPlanUpdated {

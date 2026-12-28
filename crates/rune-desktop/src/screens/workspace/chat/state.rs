@@ -41,6 +41,8 @@ pub enum Phase {
     Launching,
     /// The session failed, with the daemon's message.
     Failed(String),
+    /// A usage limit refused the turn, with the daemon's message.
+    Limited(String),
 }
 
 /// A message typed here that the daemon has not shown back yet.

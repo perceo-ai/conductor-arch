@@ -1109,6 +1109,7 @@ fn apply_harness_effect(
                     session_id: Some(started.session_id),
                     thread_id: Some(started.thread_id),
                     message: format!("Provider input acknowledgement persistence failed: {err:#}"),
+                    usage_limit: false,
                 });
             }
         }
@@ -1129,6 +1130,7 @@ fn apply_harness_effect(
                     session_id: Some(started.session_id),
                     thread_id: Some(started.thread_id),
                     message: format!("Provider input terminal persistence failed: {err:#}"),
+                    usage_limit: false,
                 });
                 return;
             }
@@ -1190,6 +1192,7 @@ fn apply_harness_effect(
                         session_id: Some(started.session_id),
                         thread_id: Some(started.thread_id),
                         message: format!("Provider interaction registration failed: {err:#}"),
+                        usage_limit: false,
                     });
                 }
             }
@@ -1199,10 +1202,11 @@ fn apply_harness_effect(
                 session_id: Some(started.session_id),
                 thread_id: Some(started.thread_id),
                 message,
+                usage_limit: false,
             });
         }
         HarnessEffect::TurnFailed(message) => {
-            report_session_error(runtime_store, event_tx, started, message);
+            report_session_error(runtime_store, event_tx, started, true, message);
         }
         HarnessEffect::Fatal(message) => {
             mark_provider_session_failed(runtime_store, snapshot, event_tx, started, message);
@@ -2178,6 +2182,7 @@ fn apply_provider_control_plan(
                 session_id: Some(started.session_id),
                 thread_id: Some(started.thread_id),
                 message: reason,
+                usage_limit: false,
             });
         }
     }
@@ -2564,6 +2569,7 @@ fn run_session_loop(
                     session_id: Some(started.session_id),
                     thread_id: Some(started.thread_id),
                     message: format!("Could not seed runtime input sequence: {err:#}"),
+                    usage_limit: false,
                 });
                 return;
             }
@@ -2624,6 +2630,7 @@ fn run_session_loop(
                                     session_id: Some(current.session_id),
                                     thread_id: Some(current.thread_id),
                                     message,
+                                    usage_limit: false,
                                 });
                                 let stopped = pty
                                     .pid()
@@ -2995,6 +3002,7 @@ fn run_session_loop(
                     session_id: Some(current.session_id),
                     thread_id: Some(current.thread_id),
                     message: err.to_string(),
+                    usage_limit: false,
                 });
                 break;
             }
@@ -3086,6 +3094,7 @@ fn run_codex_app_server_session_loop(
                 session_id: Some(started.session_id),
                 thread_id: Some(started.thread_id),
                 message: format!("Could not resolve general prompt: {err:#}"),
+                usage_limit: false,
             });
             None
         }
@@ -3313,6 +3322,7 @@ fn run_codex_app_server_session_loop(
                                             message:
                                                 "Codex app-server thread is not initialized yet"
                                                     .to_owned(),
+                                            usage_limit: false,
                                         });
                                         retire_failed_codex_input(
                                             &runtime_store,
@@ -3386,12 +3396,8 @@ fn run_codex_app_server_session_loop(
                                 CodexInputResponseAction::ReportError => {
                                     // Before the input counts as failed: the
                                     // message may go back to the queue.
-                                    record_turn_stop(
-                                        &runtime_store,
-                                        &event_tx,
-                                        &started,
-                                        &turn_stops.refused_start(&message.value),
-                                    );
+                                    let stop = turn_stops.refused_start(&message.value);
+                                    record_turn_stop(&runtime_store, &event_tx, &started, &stop);
                                     if let Some(error) = response_error.as_deref() {
                                         let _ = runtime_store.mark_provider_input_failed(
                                             &pending.local_input_id,
@@ -3404,6 +3410,8 @@ fn run_codex_app_server_session_loop(
                                         message: response_error.unwrap_or_else(|| {
                                             "Codex app-server input request failed".to_owned()
                                         }),
+                                        usage_limit: stop.cause
+                                            == crate::turn_stop::TurnStopCause::UsageLimit,
                                     });
                                     // A rejected start, or a refused steer's
                                     // rejected fallback start: no turn has
@@ -3915,6 +3923,7 @@ fn run_claude_stream_session_loop(
                 session_id: Some(started.session_id),
                 thread_id: Some(started.thread_id),
                 message: format!("Could not resolve general prompt: {err:#}"),
+                usage_limit: false,
             });
             None
         }
@@ -4451,6 +4460,7 @@ fn run_acp_session_loop(
                 session_id: Some(started.session_id),
                 thread_id: Some(started.thread_id),
                 message: format!("Could not resolve general prompt: {err:#}"),
+                usage_limit: false,
             });
             None
         }
@@ -4973,8 +4983,7 @@ fn release_held_acp_inputs(
                     thread_id: Some(started.thread_id),
                     message: format!(
                         "A message was not delivered: the session ended and it could not be queued: {err:#}"
-                    ),
-                });
+                    ), usage_limit: false });
             }
         }
     }
@@ -6250,7 +6259,7 @@ fn mark_provider_session_failed(
     err: impl std::fmt::Display,
 ) {
     mark_snapshot_failed_now(snapshot);
-    report_session_error(runtime_store, event_tx, started, err.to_string());
+    report_session_error(runtime_store, event_tx, started, false, err.to_string());
 }
 
 /// Keep the error with the chat and tell every client.
@@ -6258,6 +6267,7 @@ fn report_session_error(
     runtime_store: &RuntimeSessionStore,
     event_tx: &Sender<ArchcarEvent>,
     started: &SessionSnapshot,
+    usage_limit: bool,
     error_body: String,
 ) {
     append_runtime_provider_event(
@@ -6280,6 +6290,7 @@ fn report_session_error(
         session_id: Some(started.session_id),
         thread_id: Some(started.thread_id),
         message: error_body,
+        usage_limit,
     });
 }
 
@@ -6941,10 +6952,11 @@ mod tests {
                 !usable,
                 "{lines:?}"
             );
-            // The person is told either way.
+            // The person is told either way, and whether it was the limit.
             assert!(event_rx.try_iter().any(|event| matches!(
                 event,
-                ArchcarEvent::SessionError { message, .. } if message == "limit reached"
+                ArchcarEvent::SessionError { message, usage_limit, .. }
+                    if message == "limit reached" && usage_limit == usable
             )));
         }
     }

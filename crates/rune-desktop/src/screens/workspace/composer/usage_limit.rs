@@ -1,6 +1,7 @@
 //! The card above the input of a chat that a usage limit stopped: which
 //! limit, when it resets, what is waiting, and the offer to continue. It
-//! stands in for the failure banner, so the limit is said once.
+//! stands in for the banner about the refused turn, so the limit is said once.
+//! Any other failure has its banner above this card.
 
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use rune::{El, col, icon, row};

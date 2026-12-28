@@ -32,11 +32,14 @@ fn changed(harness: &mut Harness) {
 
 /// What the daemon reports when the refused turn ends.
 fn turn_failed(harness: &mut Harness) {
+    session_error(harness, "the turn failed", true);
+}
+
+fn session_error(harness: &mut Harness, message: &str, usage_limit: bool) {
     harness.emit(ArchcarEvent::SessionError {
         session_id: Some(SESSION),
         thread_id: Some(THREAD),
-        message: "the turn failed".to_owned(),
-    });
+        message: message.to_owned(), usage_limit });
     harness.settle();
 }
 
@@ -68,6 +71,36 @@ fn a_limit_is_said_once_with_its_reset_and_what_waits() {
 
     let mut light = desk.open_in(Harness::builder().light());
     assert!(light.snapshot("usage-limit-offer-light").exists());
+}
+
+/// Whichever of the two is reported first.
+#[test]
+fn another_failure_shows_beside_the_limit() {
+    let (desk, _) = stopped();
+    desk.queue(&["Run the linter too"]);
+    for limit_first in [true, false] {
+        let mut harness = desk.open();
+        let mut errors = [("the turn failed", true), ("the agent exited", false)];
+        if !limit_first {
+            errors.reverse();
+        }
+        for (message, usage_limit) in errors {
+            session_error(&mut harness, message, usage_limit);
+        }
+        assert!(harness.has(&control(keys::LIMIT)));
+        assert!(harness.has(&control(keys::CONTINUE)));
+        assert!(harness.has(&control(keys::BANNER)), "limit first: {limit_first}");
+        assert!(harness.has_text("the agent exited"), "{:?}", harness.texts());
+        assert!(harness.has(&control(keys::RESTART)));
+        assert!(!harness.has_text("the turn failed"));
+        harness.assert_accessible();
+        assert!(harness.snapshot("usage-limit-and-failure-dark").exists());
+        // Putting the failure away leaves the limit.
+        harness.click(&control(keys::DISMISS));
+        harness.settle();
+        assert!(!harness.has(&control(keys::BANNER)));
+        assert!(harness.has(&control(keys::LIMIT)));
+    }
 }
 
 #[test]

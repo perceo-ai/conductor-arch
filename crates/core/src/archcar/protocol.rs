@@ -3618,6 +3618,7 @@ pub fn archcar_event_summary(event: &ArchcarEvent) -> String {
             session_id,
             thread_id,
             message,
+            ..
         } => format!(
             "session_error session_id={session_id:?} thread_id={thread_id:?} chars={}",
             message.chars().count()
@@ -3763,6 +3764,10 @@ pub enum ArchcarEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread_id: Option<i64>,
         message: String,
+        /// A usage limit refused the turn, which [`Self::ChatStopChanged`]
+        /// tells as well. Nothing else is wrong with the session.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        usage_limit: bool,
     },
     ProviderInteractionRequested {
         interaction: ProviderInteractionRecord,
