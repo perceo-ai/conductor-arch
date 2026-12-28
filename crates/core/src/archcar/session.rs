@@ -1031,6 +1031,29 @@ fn append_runtime_provider_event(
     }
 }
 
+/// Keep the measured duration of a turn on its own record, for an agent whose
+/// protocol never says it. Without this the figure is only in the
+/// `TurnCompleted` event, and a chat read later cannot show it.
+fn note_turn_duration(event: &mut ProviderEventDraft, measured_ms: Option<u64>) {
+    let ended = matches!(
+        event.phase,
+        ProviderEventPhase::Completed
+            | ProviderEventPhase::Failed
+            | ProviderEventPhase::Declined
+            | ProviderEventPhase::Interrupted
+    );
+    if event.kind != ProviderEventKind::Turn || !ended {
+        return;
+    }
+    if let (Some(measured_ms), Some(payload)) =
+        (measured_ms, event.normalized_payload.as_object_mut())
+    {
+        payload
+            .entry("duration_ms")
+            .or_insert_with(|| measured_ms.into());
+    }
+}
+
 fn apply_harness_effect(
     runtime_store: &RuntimeSessionStore,
     snapshot: &Arc<Mutex<SessionSnapshot>>,
@@ -1136,7 +1159,8 @@ fn apply_harness_effect(
                 carried_duration_ms,
             );
         }
-        HarnessEffect::ProviderEvent(draft) => {
+        HarnessEffect::ProviderEvent(mut draft) => {
+            note_turn_duration(&mut draft, *pending_turn_duration_ms);
             append_runtime_provider_event(runtime_store, draft, "provider_native_event");
             let _ = event_tx.send(ArchcarEvent::SessionMessagesUpdated {
                 thread_id: started.thread_id,
@@ -6611,6 +6635,48 @@ mod tests {
             .map(|item| (item.body.as_str(), item.origin.as_deref()))
             .collect();
         assert_eq!(said, [("typed", None), (DIGEST, Some("archductor_watch"))]);
+    }
+
+    /// An ACP agent never says how long a turn took, so the turn's record
+    /// keeps what was measured. One that states its own is left alone.
+    #[test]
+    fn a_finished_turns_record_keeps_its_measured_duration() {
+        let event = |kind, phase, payload| ProviderEventDraft {
+            provider: "gemini".to_owned(),
+            provider_event_id: None,
+            provider_item_id: None,
+            provider_thread_id: None,
+            provider_turn_id: Some("turn-1".to_owned()),
+            parent_provider_item_id: None,
+            parent_provider_thread_id: None,
+            workspace_id: None,
+            chat_thread_id: Some(1),
+            process_id: None,
+            phase,
+            kind,
+            provider_subtype: None,
+            provider_sequence: None,
+            occurred_at_ms: 1,
+            normalized_payload: payload,
+            raw_json: serde_json::json!({}),
+            schema_version: 1,
+            adapter_version: "test".to_owned(),
+        };
+        let noted = |kind, phase, payload, measured| {
+            let mut event = event(kind, phase, payload);
+            note_turn_duration(&mut event, measured);
+            event.normalized_payload["duration_ms"].as_u64()
+        };
+        let (turn, done) = (ProviderEventKind::Turn, ProviderEventPhase::Completed);
+        let blank = || serde_json::json!({"title": "Turn"});
+        assert_eq!(noted(turn, done, blank(), Some(900)), Some(900));
+        assert_eq!(noted(turn, done, blank(), None), None);
+        let stated = serde_json::json!({"duration_ms": 5});
+        assert_eq!(noted(turn, done, stated, Some(900)), Some(5));
+        let started = ProviderEventPhase::Started;
+        assert_eq!(noted(turn, started, blank(), Some(900)), None);
+        let answer = ProviderEventKind::AssistantOutput;
+        assert_eq!(noted(answer, done, blank(), Some(900)), None);
     }
 
     /// Drives the pair of effects every ACP result ends with and returns the

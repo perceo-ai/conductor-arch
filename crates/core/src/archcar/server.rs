@@ -2072,6 +2072,7 @@ fn chat_projection_response(
         total_top_level,
         active_subagent_count,
         leading_user_turn,
+        turns: Vec::new(),
     }
 }
 
@@ -2097,6 +2098,7 @@ fn indexed_chat_projection(
             total_top_level: window.total_top_level,
             active_subagent_count: window.active_subagent_count,
             leading_user_turn: window.leading_user_turn,
+            turns: Vec::new(),
         }),
         Ok(None) => {
             if crate::projection_index::schedule_rebuild_and_wait(
@@ -2117,6 +2119,7 @@ fn indexed_chat_projection(
                             total_top_level: window.total_top_level,
                             active_subagent_count: window.active_subagent_count,
                             leading_user_turn: window.leading_user_turn,
+                            turns: Vec::new(),
                         });
                     }
                     Ok(None) => {}
@@ -2182,7 +2185,8 @@ fn spawn_chat_projection_backfill(state: &Arc<Mutex<ServerState>>) {
 /// archiving, deleting or adding chats to it would strand every Archductor,
 /// and closing, reopening or renaming one of its chats by thread id would
 /// break that Archductor behind its own back (they have their own
-/// rename/delete requests). Archductors are full managers of real workspaces,
+/// rename/delete requests). Nor can its chat be forked: the copy would be an
+/// ordinary chat in a hidden workspace, or a worktree of it. Archductors are full managers of real workspaces,
 /// so this is the one place their reach is fenced, whichever client sends the
 /// request. Prompts to an Archductor's chat stay allowed: that is how people
 /// talk to it.
@@ -2196,7 +2200,18 @@ fn refuse_archductor_home(
              commands instead"
         ))
     };
+    let home_chat = |thread_id: i64| {
+        let db_path = state.lock().unwrap().db_path.clone();
+        WorkspaceStore::open_app(&db_path)
+            .and_then(|store| store.thread_in_archductor_home(thread_id))
+            .unwrap_or(false)
+    };
     let thread_id = match request {
+        ArchcarRequest::ForkChatThread { thread_id, .. } => {
+            return home_chat(*thread_id).then(|| {
+                format!("chat {thread_id} is an Archductor's, and an Archductor cannot be forked")
+            });
+        }
         ArchcarRequest::ArchiveWorkspace { workspace, .. }
         | ArchcarRequest::RestoreWorkspace { workspace }
         | ArchcarRequest::RenameWorkspace { workspace, .. }
@@ -2216,11 +2231,7 @@ fn refuse_archductor_home(
         } => *thread_id,
         _ => return None,
     };
-    let db_path = state.lock().unwrap().db_path.clone();
-    let in_home = WorkspaceStore::open_app(&db_path)
-        .and_then(|store| store.thread_in_archductor_home(thread_id))
-        .unwrap_or(false);
-    if in_home {
+    if home_chat(thread_id) {
         refusal(format!("chat {thread_id}"))
     } else {
         None
@@ -2743,7 +2754,8 @@ fn dispatch_request_with_auth(
         ArchcarRequest::GetChatProjection { thread_id, limit } => {
             let db_path = state.lock().unwrap().db_path.clone();
             if let Some(limit) = limit {
-                if let Some(response) = indexed_chat_projection(&db_path, thread_id, limit) {
+                if let Some(mut response) = indexed_chat_projection(&db_path, thread_id, limit) {
+                    crate::turn_timing::add_turn_timings(&db_path, &mut response);
                     return response;
                 }
             }
@@ -2754,7 +2766,11 @@ fn dispatch_request_with_auth(
             match projections.chat_projection(thread_id, || {
                 ProviderEventStore::new(&db_path).list_for_chat_thread(thread_id)
             }) {
-                Ok(items) => chat_projection_response(thread_id, items, limit),
+                Ok(items) => {
+                    let mut response = chat_projection_response(thread_id, items, limit);
+                    crate::turn_timing::add_turn_timings(&db_path, &mut response);
+                    response
+                }
                 Err(err) => ArchcarResponse::Error {
                     message: err.to_string(),
                 },
@@ -17452,6 +17468,30 @@ default = true
                 "{request:?} got {response:?}"
             );
         }
+        // Nor forked, into a chat beside it or a workspace of its own.
+        for new_workspace in [
+            None,
+            Some(crate::archcar::protocol::ForkWorkspaceRequest {
+                name: None,
+                branch: None,
+                base_ref: None,
+            }),
+        ] {
+            let response = dispatch_request(
+                ArchcarRequest::ForkChatThread {
+                    thread_id: archductor.thread_id,
+                    through_message_id: None,
+                    through_timeline_seq: None,
+                    new_workspace,
+                    title: None,
+                },
+                &state,
+            );
+            assert!(
+                matches!(&response, ArchcarResponse::Error { message } if message.contains("cannot be forked")),
+                "{response:?}"
+            );
+        }
         // A chat is renamed only through the workspace it belongs to.
         let ArchcarResponse::ChatThreadCreated { thread } = dispatch_request(
             ArchcarRequest::CreateChatThread {
@@ -20078,6 +20118,7 @@ default = true
                     Some(n) => crate::projection_window::tail_top_level(protocol.clone(), n),
                     None => protocol.clone(),
                 },
+                turns: Vec::new(),
             };
             let actual = chat_projection_response(42, items.clone(), limit);
             assert_eq!(
@@ -20190,6 +20231,40 @@ default = true
                 .collect::<Vec<_>>(),
             vec!["message 4", "message 5"]
         );
+
+        // A finished turn says how long it took, windowed or whole.
+        events
+            .upsert_event(&ProviderEventDraft {
+                raw_json: json!({"type": "result", "duration_ms": 72_000}),
+                ..provider_event(
+                    thread.id,
+                    "turn-end",
+                    ProviderEventKind::Turn,
+                    ProviderEventPhase::Completed,
+                    "success",
+                    "Turn result",
+                    "",
+                )
+            })
+            .unwrap();
+        for limit in [None, Some(2)] {
+            let response = dispatch_request(
+                ArchcarRequest::GetChatProjection {
+                    thread_id: thread.id,
+                    limit,
+                },
+                &state,
+            );
+            let ArchcarResponse::ChatProjection { turns, items, .. } = response else {
+                panic!("expected a chat projection");
+            };
+            let took: Vec<_> = turns.iter().map(|turn| turn.duration_ms).collect();
+            assert_eq!(took, [72_000], "limit {limit:?}");
+            assert!(items
+                .iter()
+                .filter(|item| item.render_class == "assistant_chat")
+                .all(|item| item.timeline_seq.unwrap() < turns[0].ended_seq));
+        }
     }
 
     fn provider_event(
