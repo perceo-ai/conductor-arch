@@ -61,7 +61,9 @@ pub fn redact_sensitive_text(value: &str) -> String {
         }
 
         if let Some(redacted) = redact_assignment_secret(part) {
-            output.push_str(&redacted);
+            // The word can hold another secret next to the assigned one.
+            let rest = redact_secret_shaped_repeatedly(&redacted);
+            output.push_str(rest.as_deref().unwrap_or(&redacted));
             continue;
         }
 
@@ -88,16 +90,67 @@ pub fn redact_sensitive_text(value: &str) -> String {
 }
 
 /// Apply [`redact_secret_shaped`] until the string stops changing: one
-/// token can hold several credentials (`user:ghp_…@host,sk-…`).
+/// token can hold several credentials (`user:ghp_…@host,sk-…`). Then take out
+/// what it cannot see, because it only looks at the first of each kind.
+///
+/// Runs on every word of every tool payload, so it first rules out the words
+/// that cannot hold one.
 fn redact_secret_shaped_repeatedly(part: &str) -> Option<String> {
-    let mut current = redact_secret_shaped(part)?;
-    while let Some(next) = redact_secret_shaped(&current) {
-        if next == current {
-            break;
-        }
-        current = next;
+    if !part.contains('@') && !contains_secret_prefix(part) {
+        return None;
     }
-    Some(current)
+    let mut current: Option<String> = None;
+    loop {
+        let text = current.as_deref().unwrap_or(part);
+        let next = redact_secret_shaped(text)
+            .filter(|next| next != text)
+            .or_else(|| redact_later_secret(text));
+        match next {
+            Some(next) => current = Some(next),
+            None => return current,
+        }
+    }
+}
+
+/// A credential behind another match of its kind: the userinfo of a later URL,
+/// or a token after one with the same prefix that is too short to count.
+fn redact_later_secret(part: &str) -> Option<String> {
+    for (scheme_end, separator) in part.match_indices("://") {
+        let start = scheme_end + separator.len();
+        let rest = &part[start..];
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        if let Some(at) = rest[..authority_end].rfind('@') {
+            if &rest[..at] != "[redacted]" {
+                return Some(format!("{}[redacted]{}", &part[..start], &rest[at..]));
+            }
+        }
+    }
+    if !contains_secret_prefix(part) {
+        return None;
+    }
+    SECRET_PREFIXES.iter().find_map(|prefix| {
+        part.match_indices(prefix).find_map(|(start, _)| {
+            let run = secret_run(&part[start + prefix.len()..]);
+            (run >= SECRET_RUN).then(|| {
+                format!(
+                    "{}[redacted]{}",
+                    &part[..start],
+                    &part[start + prefix.len() + run..]
+                )
+            })
+        })
+    })
+}
+
+/// Short matches are prose (`ghp_secret` in a sentence), not credentials; real
+/// tokens carry long random tails.
+const SECRET_RUN: usize = 8;
+
+/// How far a token reaches into what follows its prefix.
+fn secret_run(tail: &str) -> usize {
+    tail.bytes()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        .count()
 }
 
 /// Provider token prefixes whose long tails are credentials.
@@ -145,9 +198,6 @@ fn contains_secret_prefix(part: &str) -> bool {
 /// Known credential shapes that appear bare in prose or inside URLs:
 /// provider token prefixes (`ghp_…`, `sk-ant-…`) and the userinfo of a URL
 /// (`https://user:token@host`, the way git stores remotes).
-///
-/// Runs on every word of every tool payload, so both checks first rule out the
-/// words that cannot match.
 fn redact_secret_shaped(part: &str) -> Option<String> {
     // URL userinfo: everything between `://` and the authority's `@`.
     if part.contains('@') {
@@ -170,13 +220,8 @@ fn redact_secret_shaped(part: &str) -> Option<String> {
     for prefix in SECRET_PREFIXES {
         if let Some(start) = part.find(prefix) {
             let tail = &part[start + prefix.len()..];
-            let run = tail
-                .bytes()
-                .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-                .count();
-            // Short matches are prose (`ghp_secret` in a sentence), not
-            // credentials; real tokens carry long random tails.
-            if run >= 8 {
+            let run = secret_run(tail);
+            if run >= SECRET_RUN {
                 return Some(format!(
                     "{}[redacted]{}",
                     &part[..start],
@@ -384,12 +429,6 @@ fn find_embedded_assignment_secret(part: &str, start: usize) -> Option<(usize, u
 }
 
 fn embedded_assignment_value_end(part: &str, value_start: usize) -> usize {
-    let quote_or_whitespace_end = part[value_start..]
-        .char_indices()
-        .find(|(_, ch)| ch.is_whitespace() || matches!(ch, '"' | '\'' | '&' | '#'))
-        .map(|(offset, _)| value_start + offset)
-        .unwrap_or(part.len());
-
     let next_assignment_start =
         find_embedded_assignment_secret(part, value_start).map(|(key_start, _, _)| {
             // Only from the value on: a separator before it would send the
@@ -399,9 +438,56 @@ fn embedded_assignment_value_end(part: &str, value_start: usize) -> usize {
                 .map_or(key_start, |offset| value_start + offset)
         });
 
+    if let Some((inside, end)) = quoted_value(part, value_start) {
+        let end = next_assignment_start.map_or(end, |next| next.min(end));
+        if end > inside {
+            return end;
+        }
+    }
+
+    let quote_or_whitespace_end = part[value_start..]
+        .char_indices()
+        .find(|(_, ch)| ch.is_whitespace() || matches!(ch, '"' | '\'' | '&' | '#'))
+        .map(|(offset, _)| value_start + offset)
+        .unwrap_or(part.len());
+
     next_assignment_start
         .map(|index| index.min(quote_or_whitespace_end))
         .unwrap_or(quote_or_whitespace_end)
+}
+
+/// Where a value that opens with a quote starts and ends inside its quotes.
+/// The quotes can be escaped, once or more, when the text is stored in JSON.
+/// `None` when the quote closes something the assignment is in instead.
+fn quoted_value(part: &str, value_start: usize) -> Option<(usize, usize)> {
+    let value = &part[value_start..];
+    let escapes = value.bytes().take_while(|byte| *byte == b'\\').count();
+    let quote = value[escapes..]
+        .chars()
+        .next()
+        .filter(|ch| matches!(ch, '"' | '\''))?;
+    let inside = value_start + escapes + quote.len_utf8();
+    let first = part[inside..].chars().next()?;
+    if matches!(
+        first,
+        '"' | '\'' | '\\' | ',' | ';' | ':' | '&' | '#' | '}' | ']' | ')'
+    ) {
+        return None;
+    }
+    let end = part[inside..]
+        .match_indices(quote)
+        .map(|(offset, _)| inside + offset)
+        .find_map(|at| {
+            // Escaped more than the opening one: a quote inside the value.
+            let before = part[inside..at]
+                .bytes()
+                .rev()
+                .take_while(|byte| *byte == b'\\')
+                .count();
+            (before <= escapes).then_some(at - before)
+        })
+        .unwrap_or(part.len());
+    Some((inside, end))
 }
 
 fn is_sensitive_key_marker(part: &str) -> bool {
@@ -586,12 +672,14 @@ mod tests {
         assert_all_finish(inputs);
     }
 
-    /// The redaction as it was before the quick checks, kept word for word: the
-    /// output must stay the same for every input, or a secret could get out.
+    /// The redaction as it was before the quick checks and before it saw later
+    /// and quoted secrets, kept word for word. The output may differ from it
+    /// only where it left a secret visible.
     mod before_quick_checks {
         use super::super::{
-            is_bearer_marker, is_flag_secret, is_sensitive_key_marker, redact_assignment_secret,
-            redact_structured_secrets, split_preserving_whitespace,
+            find_embedded_assignment_secret, is_bearer_marker, is_flag_secret,
+            is_sensitive_key_marker, is_sensitive_key_or_flag, redact_structured_secrets,
+            split_preserving_whitespace,
         };
 
         pub fn redact_sensitive_text(value: &str) -> String {
@@ -711,15 +799,182 @@ mod tests {
             }
             None
         }
+
+        fn redact_assignment_secret(part: &str) -> Option<String> {
+            if part.contains('{')
+                || part.contains('[')
+                || part.contains(',')
+                || part.contains('?')
+                || part.contains('&')
+                || part.contains('#')
+            {
+                return redact_embedded_assignment_secret(part);
+            }
+            for separator in ['=', ':'] {
+                let Some((key, value)) = part.split_once(separator) else {
+                    continue;
+                };
+                if !value.is_empty() && is_sensitive_key_or_flag(key) {
+                    return Some(format!("{key}{separator}[redacted]"));
+                }
+            }
+            None
+        }
+
+        fn redact_embedded_assignment_secret(part: &str) -> Option<String> {
+            let mut output = String::with_capacity(part.len());
+            let mut cursor = 0;
+            let mut changed = false;
+
+            while let Some((_key_start, _separator_index, value_start)) =
+                find_embedded_assignment_secret(part, cursor)
+            {
+                output.push_str(&part[cursor..value_start]);
+                output.push_str("[redacted]");
+                cursor = embedded_assignment_value_end(part, value_start);
+                changed = true;
+            }
+
+            if changed {
+                output.push_str(&part[cursor..]);
+                Some(output)
+            } else {
+                None
+            }
+        }
+
+        fn embedded_assignment_value_end(part: &str, value_start: usize) -> usize {
+            let quote_or_whitespace_end = part[value_start..]
+                .char_indices()
+                .find(|(_, ch)| ch.is_whitespace() || matches!(ch, '"' | '\'' | '&' | '#'))
+                .map(|(offset, _)| value_start + offset)
+                .unwrap_or(part.len());
+
+            let next_assignment_start =
+                find_embedded_assignment_secret(part, value_start).map(|(key_start, _, _)| {
+                    // Only from the value on: a separator before it would send the
+                    // caller back to where it has been, for ever.
+                    part[value_start..key_start]
+                        .rfind([',', ';', '&', '#'])
+                        .map_or(key_start, |offset| value_start + offset)
+                });
+
+            next_assignment_start
+                .map(|index| index.min(quote_or_whitespace_end))
+                .unwrap_or(quote_or_whitespace_end)
+        }
+    }
+
+    /// Whether a text shows a secret of one of the kinds the old code missed.
+    fn shows_a_secret(text: &str) -> bool {
+        let in_a_url = text.match_indices("://").any(|(at, _)| {
+            let rest = &text[at + 3..];
+            let end = rest
+                .find(|ch: char| matches!(ch, '/' | '?' | '#') || ch.is_whitespace())
+                .unwrap_or(rest.len());
+            rest[..end]
+                .rfind('@')
+                .is_some_and(|at| &rest[..at] != "[redacted]")
+        });
+        let a_token = super::SECRET_PREFIXES.iter().any(|prefix| {
+            text.match_indices(prefix).any(|(at, _)| {
+                let tail = text[at + prefix.len()..].bytes();
+                tail.take_while(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(byte))
+                    .count()
+                    >= 8
+            })
+        });
+        let after_a_quote = text.match_indices("[redacted]").any(|(at, hidden)| {
+            let rest = text[at + hidden.len()..].trim_start_matches('\\');
+            rest.strip_prefix(['"', '\''])
+                .and_then(|rest| rest.chars().next())
+                .is_some_and(|ch| !ch.is_whitespace() && !"\"'\\,;:&#}])".contains(ch))
+        });
+        in_a_url || a_token || after_a_quote
     }
 
     #[track_caller]
     fn assert_unchanged(input: &str) {
+        let before = before_quick_checks::redact_sensitive_text(input);
         assert!(
-            redact_sensitive_text(input) == before_quick_checks::redact_sensitive_text(input),
-            "redaction changed for an input of {} bytes",
+            redact_sensitive_text(input) == before || shows_a_secret(&before),
+            "redaction changed for an input of {} bytes that showed no secret",
             input.len()
         );
+    }
+
+    /// Each of these showed `hidden` before.
+    #[test]
+    fn secrets_behind_or_next_to_another_are_redacted() {
+        let hidden = "Zq8Wv3Lm5Rt7";
+        let token = ["ghp_", hidden].concat();
+        let quoted = |quote: &str| ["x,token=", quote, hidden, quote, "}"].concat();
+        for (case, (input, expected)) in [
+            // A token in a URL that also has a password.
+            (
+                format!("https://me:pw@host/{token}/x"),
+                "https://[redacted]@host/[redacted]/x".to_owned(),
+            ),
+            // The password of a second URL.
+            (
+                format!("https://a/b,https://me:{hidden}@host"),
+                "https://a/b,https://[redacted]@host".to_owned(),
+            ),
+            (
+                format!("https://me:pw@a,https://me:{hidden}@b"),
+                "https://[redacted]@a,https://[redacted]@b".to_owned(),
+            ),
+            // A token after one with the same prefix that is too short.
+            (format!("ghp_x,{token}."), "ghp_x,[redacted].".to_owned()),
+            // A password or token next to an assigned secret.
+            (
+                format!("https://me:{hidden}@host/?token=abc&x=1"),
+                "https://[redacted]@host/?token=[redacted]&x=1".to_owned(),
+            ),
+            (
+                format!("token=abc&x={token}"),
+                "token=[redacted]&x=[redacted]".to_owned(),
+            ),
+            // A quoted value, plain and the way JSON stores it.
+            (quoted("\""), "x,token=[redacted]\"}".to_owned()),
+            (quoted("'"), "x,token=[redacted]'}".to_owned()),
+            (quoted("\\\""), "x,token=[redacted]\\\"}".to_owned()),
+            (quoted("\\\\\\\""), "x,token=[redacted]\\\\\\\"}".to_owned()),
+            // With an escaped quote and separators inside, and without an end.
+            (
+                format!("x,token=\"a\\\"b&{hidden}\",y=1"),
+                "x,token=[redacted]\",y=1".to_owned(),
+            ),
+            (
+                format!("x,token=\"{hidden}"),
+                "x,token=[redacted]".to_owned(),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let before = before_quick_checks::redact_sensitive_text(&input);
+            assert!(before.contains(hidden), "case {case} was hidden before");
+            assert!(shows_a_secret(&before), "case {case} is not noticed");
+            assert!(redact_sensitive_text(&input) == expected, "case {case}");
+        }
+    }
+
+    /// A quote after `=` can also close what the assignment is in.
+    #[test]
+    fn a_quote_that_closes_something_else_hides_nothing_more() {
+        for (case, input) in [
+            r#"{"input":"TOKEN=","safe":"visible"}"#,
+            r#"{"input":"a,TOKEN="}"#,
+            r#"["x,token=",1]"#,
+            r#"x,token="""#,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let before = before_quick_checks::redact_sensitive_text(input);
+            assert!(redact_sensitive_text(input) == before, "case {case}");
+        }
     }
 
     #[test]
@@ -979,7 +1234,7 @@ mod tests {
     /// An end before the value's start is what never finished. All others stay,
     /// so whatever was redacted before is redacted the same way.
     #[test]
-    fn only_the_endless_case_gets_another_value_end() {
+    fn only_the_endless_case_and_quoted_values_get_another_end() {
         let mut picks = Picks(0x2545_F491_4F6C_DD1D);
         let mut went_back = 0;
         for case in 0..30_000 {
@@ -990,7 +1245,7 @@ mod tests {
                 assert!(now >= value_start, "case {case} at {value_start}");
                 if before < value_start {
                     went_back += 1;
-                } else {
+                } else if super::quoted_value(&part, value_start).is_none() {
                     assert!(now == before, "case {case} at {value_start}");
                 }
             }
