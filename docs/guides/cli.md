@@ -80,7 +80,8 @@ archductor chat fix-auth --session 9 --since 2026-09-30T08:00:00Z --json
 ```
 
 `status` separates the workspace **run script** (`run:stopped`) from the
-**agents** (`agent working`, `agents 1 working, 2 finished`). Liveness comes from
+**agents** (`agent working`, `agents 1 working, 2 finished`). A chat whose
+last turn failed gets a line of its own with the reason. Liveness comes from
 the daemon, which holds each agent process; if the daemon cannot be reached the
 recorded PID is checked instead and `liveness_source` says `pid`.
 

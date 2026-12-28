@@ -981,6 +981,25 @@ impl WorkspaceStore {
         Ok(chats)
     }
 
+    /// Why this chat is stopped now, if it is. When its messages go out is left
+    /// out; see [`Self::list_chat_stops`].
+    pub(crate) fn current_chat_stop(&self, thread_id: i64) -> Result<Option<ChatStop>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!(
+                    "SELECT {COLUMNS} FROM turn_stops s
+                       JOIN chat_threads t ON t.id = s.thread_id
+                       JOIN workspaces w ON w.id = t.workspace_id
+                      WHERE s.thread_id = ?2 AND s.cleared_at IS NULL
+                      ORDER BY s.id DESC LIMIT 1"
+                ),
+                params![CONTINUE_INPUT, thread_id],
+                row_to_chat_stop,
+            )
+            .optional()?)
+    }
+
     /// Chats that are stopped now, newest first. With `include_past`, also the
     /// stops of chats that have since gone on or been archived.
     pub fn list_chat_stops(&self, include_past: bool) -> Result<Vec<ChatStop>> {

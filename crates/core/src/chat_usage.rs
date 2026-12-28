@@ -180,16 +180,9 @@ impl WorkspaceStore {
         Ok(changed > 0)
     }
 
-    pub fn chat_usage(&self, thread_id: i64) -> Result<ChatUsage> {
-        self.conn
-            .query_row(
-                "SELECT 1 FROM chat_threads WHERE id = ?1",
-                [thread_id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .with_context(|| format!("chat {thread_id} not found"))?;
-        let context = self
+    /// How full the chat's context is, once its agent has said.
+    pub fn context_usage(&self, thread_id: i64) -> Result<Option<ContextUsage>> {
+        Ok(self
             .conn
             .query_row(
                 "SELECT used_tokens, window_tokens, measured_at FROM chat_context
@@ -206,7 +199,19 @@ impl WorkspaceStore {
                     })
                 },
             )
-            .optional()?;
+            .optional()?)
+    }
+
+    pub fn chat_usage(&self, thread_id: i64) -> Result<ChatUsage> {
+        self.conn
+            .query_row(
+                "SELECT 1 FROM chat_threads WHERE id = ?1",
+                [thread_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .with_context(|| format!("chat {thread_id} not found"))?;
+        let context = self.context_usage(thread_id)?;
         let parts = self
             .conn
             .prepare(&format!(

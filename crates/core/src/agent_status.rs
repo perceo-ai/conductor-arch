@@ -16,12 +16,13 @@ use anyhow::Result;
 use serde::Serialize;
 
 use crate::chat_transcript::{
-    build_chat_transcript, current_tool, last_outcome, latest_pr_url, rfc3339_from_ms,
+    build_chat_transcript, current_tool, last_outcome, latest_pr_url, rfc3339_from_ms, EntryKind,
     TranscriptOptions, TranscriptTurn, TurnOutcome,
 };
 use crate::provider_events::{ProviderEventRecord, ProviderEventStore};
 use crate::provider_interactions::ProviderInteractionStore;
 use crate::session_state::AgentSessionState;
+use crate::turn_stop::TurnStopCause;
 use crate::workspace::{
     ChatThreadRecord, ProcessRecord, ProcessStatus, WorkspaceStatusLine, WorkspaceStore,
 };
@@ -211,6 +212,12 @@ pub struct SessionReport {
     pub turns: usize,
     pub pending_interactions: usize,
     pub queued_inputs: usize,
+    /// Why the newest turn failed, on one line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    /// How full the chat's context is, 0 to 100, once the agent has said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_percent: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pr_url: Option<String>,
 }
@@ -561,6 +568,8 @@ pub struct TranscriptFacts {
     /// The running tool, if the newest turn is open. Only shown while the
     /// session is working, which is decided later, against the live probe.
     current_tool: Option<String>,
+    /// What the agent said went wrong, when the newest turn failed.
+    failure: Option<String>,
     pr_url: Option<String>,
 }
 
@@ -571,6 +580,7 @@ impl TranscriptFacts {
             turns: turns.len(),
             outcome: last_outcome(turns),
             current_tool: current_tool(turns),
+            failure: failure(turns),
             pr_url: latest_pr_url(turns),
         }
     }
@@ -587,6 +597,45 @@ impl TranscriptFacts {
         );
         Ok(Self::from_transcript(&records, &turns))
     }
+}
+
+/// The longest reason a report carries. It is read at a glance, and by a
+/// manager's agent, for whom every character costs.
+const FAILURE_CHARS: usize = 240;
+
+/// The last error of the newest turn, on one line, if that turn failed.
+fn failure(turns: &[TranscriptTurn]) -> Option<String> {
+    let turn = turns.last()?;
+    if turn.outcome != TurnOutcome::Failed {
+        return None;
+    }
+    let error = turn
+        .entries
+        .iter()
+        .rev()
+        .find(|entry| entry.kind == EntryKind::Error)?;
+    let line = error.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut short: String = line.chars().take(FAILURE_CHARS).collect();
+    if short.len() < line.len() {
+        short.push('\u{2026}');
+    }
+    (!short.is_empty()).then_some(short)
+}
+
+/// Why the chat's newest turn failed. A reason the service recognised is
+/// clearer than the agent's own words, which are the next best.
+fn failure_reason(
+    store: &WorkspaceStore,
+    thread_id: Option<i64>,
+    facts: &TranscriptFacts,
+    now_ms: u64,
+) -> Option<String> {
+    let now = i64::try_from(now_ms / 1000).unwrap_or(i64::MAX);
+    thread_id
+        .and_then(|id| store.current_chat_stop(id).ok().flatten())
+        .filter(|stop| stop.cause != TurnStopCause::Unclear)
+        .map(|stop| stop.describe(now))
+        .or_else(|| facts.failure.clone())
 }
 
 /// The daemon's memo of [`TranscriptFacts`], one entry per chat thread.
@@ -809,6 +858,12 @@ fn session_report_from_facts(
         turns: facts.turns,
         pending_interactions,
         queued_inputs,
+        failure: (state == AgentActivity::Failed)
+            .then(|| failure_reason(store, thread_id, facts, now_ms))
+            .flatten(),
+        context_percent: thread_id
+            .and_then(|id| store.context_usage(id).ok().flatten())
+            .and_then(|context| context.percent),
         pr_url: facts.pr_url.clone(),
     }
 }
@@ -1132,6 +1187,55 @@ mod tests {
             assert_eq!(session.state, AgentActivity::Finished);
             assert_eq!(session.turn_outcome, Some(TurnOutcome::Success));
         }
+    }
+
+    #[test]
+    fn a_failed_turn_says_why_and_a_recognised_reason_comes_first() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, db_path, process, last_ms) = board_with_a_stale_pid(temp.path());
+        let thread_id = process.chat_thread_id.unwrap();
+        let failed = concat!(
+            r#"{"type":"result","subtype":"success","is_error":true,"session_id":"s1","#,
+            r#""uuid":"r-failed","result":"API Error: 500\nmade-up detail"}"#,
+            "\n"
+        );
+        let ended = format!("{FINISHED_TURN}{MID_TOOL_CALL_TURN}{failed}");
+        store_claude_records(&db_path, Some(thread_id), &ended, 1_790_757_000_000);
+        let read = || {
+            collect_status(&store, &db_path, None, last_ms, &mut |_| None)
+                .unwrap()
+                .workspaces[0]
+                .sessions[0]
+                .clone()
+        };
+        let session = read();
+        assert_eq!(session.state, AgentActivity::Failed);
+        assert_eq!(session.context_percent, None);
+        assert_eq!(
+            session.failure.as_deref(),
+            Some("API Error: 500 made-up detail")
+        );
+
+        let stop = crate::turn_stop::TurnStop {
+            cause: TurnStopCause::SignIn,
+            window: None,
+            resets_at: None,
+            shapes: Vec::new(),
+            nothing_done: false,
+        };
+        store.record_turn_stop(thread_id, &stop).unwrap();
+        let fill = crate::chat_usage::ContextFill {
+            used: Some(87),
+            window: Some(100),
+            model: None,
+        };
+        store.record_context_fill(thread_id, fill).unwrap();
+        let session = read();
+        assert_eq!(
+            session.failure.as_deref(),
+            Some("The agent is signed out; sign in again")
+        );
+        assert_eq!(session.context_percent, Some(87));
     }
 
     #[test]

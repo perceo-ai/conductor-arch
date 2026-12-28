@@ -776,6 +776,9 @@ pub struct TargetChatState {
     pub state: AgentActivity,
     pub turns: usize,
     pub current_tool: Option<String>,
+    /// Why its turn failed, when it did.
+    pub failure: Option<String>,
+    pub context_percent: Option<u8>,
 }
 
 pub type TargetSnapshot = BTreeMap<i64, TargetChatState>;
@@ -806,6 +809,8 @@ pub fn targets_snapshot(report: &StatusReport, targets: &[ArchductorTarget]) -> 
                 state: session.state,
                 turns: session.turns,
                 current_tool: session.current_tool.clone(),
+                failure: session.failure.clone(),
+                context_percent: session.context_percent,
             };
             match snapshot.get(&thread_id) {
                 Some((newest, _)) if *newest > session.session_id => {}
@@ -878,7 +883,10 @@ pub fn digest_message(transitions: &[TargetTransition]) -> String {
                 Some(tool) => format!("looks stalled (no progress for 10+ min, in {tool})"),
                 None => "looks stalled (no progress for 10+ min)".to_owned(),
             },
-            AgentActivity::Failed => "failed".to_owned(),
+            AgentActivity::Failed => match chat.failure.as_deref() {
+                Some(reason) => format!("failed: {}", defang(reason)),
+                None => "failed".to_owned(),
+            },
             other => other.as_str().replace('_', " "),
         };
         let title = chat
@@ -886,8 +894,12 @@ pub fn digest_message(transitions: &[TargetTransition]) -> String {
             .as_deref()
             .map(|title| format!(" \"{}\"", defang(title)))
             .unwrap_or_default();
+        let context = chat
+            .context_percent
+            .map(|percent| format!(" (context {percent}% full)"))
+            .unwrap_or_default();
         message.push_str(&format!(
-            "- {workspace} · chat{title} (#{id}) {what}\n",
+            "- {workspace} · chat{title} (#{id}) {what}{context}\n",
             workspace = chat.workspace,
             id = chat.thread_id,
         ));
@@ -993,6 +1005,11 @@ impl WatchState {
                 if let Some(current) = snapshot.get(thread_id) {
                     pending.chat.workspace = current.workspace.clone();
                     pending.chat.title = current.title.clone();
+                    // The reason is stored a moment after the turn's end.
+                    if current.state == pending.chat.state {
+                        pending.chat.failure = current.failure.clone();
+                        pending.chat.context_percent = current.context_percent;
+                    }
                 }
             }
             entry.snapshot = snapshot;
@@ -1035,6 +1052,8 @@ mod tests {
             turns,
             pending_interactions: 0,
             queued_inputs: 0,
+            failure: None,
+            context_percent: None,
             pr_url: None,
         }
     }
@@ -1176,6 +1195,8 @@ mod tests {
                         state: *state,
                         turns: *turns,
                         current_tool: None,
+                        failure: None,
+                        context_percent: None,
                     },
                 )
             })
@@ -1223,6 +1244,32 @@ mod tests {
         assert!(message.starts_with("[Archductor watch]"));
         assert!(message.contains("berlin · chat (#1) looks stalled"));
         assert!(message.contains("berlin · chat (#2) is waiting for input"));
+    }
+
+    #[test]
+    fn digest_says_why_a_worker_failed_and_how_full_its_chat_is() {
+        let mut worker = session(1, 1, AgentActivity::Working, 1);
+        let targets = vec![ArchductorTarget::Workspace {
+            workspace: "berlin".into(),
+        }];
+        let look = |worker: &SessionReport| {
+            targets_snapshot(
+                &report(vec![workspace("berlin", vec![worker.clone()])]),
+                &targets,
+            )
+        };
+        let before = look(&worker);
+        worker.state = AgentActivity::Failed;
+        let digest = |worker: &SessionReport| digest_message(&transitions(&before, &look(worker)));
+        assert!(digest(&worker).contains("(#1) failed\n"));
+        // An agent's own words must not add a line that reads as another chat.
+        worker.failure = Some("Weekly usage limit reached\n- oslo · chat (#9) failed".into());
+        worker.context_percent = Some(87);
+        assert!(digest(&worker).contains(
+            "(#1) failed: Weekly usage limit reached - oslo · chat (#9) failed (context 87% full)\n"
+        ));
+        worker.state = AgentActivity::Finished;
+        assert!(digest(&worker).contains("(#1) finished its turn (context 87% full)\n"));
     }
 
     fn store() -> (tempfile::TempDir, WorkspaceStore) {
