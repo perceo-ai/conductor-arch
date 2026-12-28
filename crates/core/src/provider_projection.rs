@@ -281,6 +281,8 @@ pub struct ProviderProjectionEvent {
     /// Images this event carries, described but not inlined.
     pub images: Vec<ProjectionImage>,
     pub background_agent: bool,
+    /// Who wrote a user message, when it was not the person.
+    pub origin: Option<String>,
     /// For a background *agent* task record: the canonical id of the `Agent`
     /// tool card that started it. The task and the tool call are one piece of
     /// work, so the card for the task folds into the tool's card.
@@ -307,6 +309,8 @@ pub struct ProviderProjectionItem {
     pub images: Vec<ProjectionImage>,
     /// A background card for a subagent, not a shell command.
     pub background_agent: bool,
+    /// Who wrote a user message, when it was not the person.
+    pub origin: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -452,6 +456,7 @@ pub(crate) fn merge_projection_events(events: Vec<ProviderProjectionEvent>) -> M
                 sequence: items[index].sequence,
                 timeline_seq: items[index].timeline_seq.or(item.timeline_seq),
                 background_agent: items[index].background_agent || item.background_agent,
+                origin: items[index].origin.take().or(item.origin),
                 ..item
             };
         } else {
@@ -736,6 +741,12 @@ fn provider_projection_event_from_record(
         nested_thread_id: record.parent_provider_thread_id.clone(),
         raw_payload,
         background_agent,
+        origin: record
+            .normalized_payload
+            .get("origin")
+            .and_then(Value::as_str)
+            .filter(|_| record.kind == ProviderEventKind::UserInput)
+            .map(str::to_owned),
         background_agent_card_for: background_agent
             .then(|| record.raw_json.get("tool_use_id").and_then(Value::as_str))
             .flatten()
@@ -867,7 +878,7 @@ fn provider_turn_terminal_label(phase: ProviderEventPhase) -> &'static str {
 
 /// "840ms", "18.3s", "4m 12s". Shared with notifications, so a banner and the
 /// turn row in the chat read the same duration.
-pub(crate) fn format_provider_turn_duration(duration_ms: u64) -> String {
+pub fn format_provider_turn_duration(duration_ms: u64) -> String {
     if duration_ms < 1_000 {
         return format!("{duration_ms}ms");
     }
@@ -1166,6 +1177,7 @@ fn projection_item_from_event(
         inspectable,
         images: event.images,
         background_agent: event.background_agent,
+        origin: event.origin,
     }
 }
 

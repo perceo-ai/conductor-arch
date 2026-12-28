@@ -1,6 +1,6 @@
 //! Tests for `timeline`.
 
-use archductor_core::archcar::protocol::ArchcarProjectionItem;
+use archductor_core::archcar::protocol::{ArchcarProjectionItem, ArchcarTurnTiming};
 use archductor_core::session_state::AgentSessionState;
 
 use super::{Spacing, Timeline, ends_turn, is_running, spacing, turn_ends};
@@ -200,4 +200,46 @@ fn asking_one_row_agrees_with_listing_every_turn_end() {
             assert_eq!(asked, listed, "idle {idle}, leading {leading}");
         }
     }
+}
+
+#[test]
+fn an_answer_says_how_long_its_turn_took() {
+    let at = |id: &str, class: &str, seq: i64| ArchcarProjectionItem {
+        timeline_seq: Some(seq),
+        ..item(id, class, id)
+    };
+    let mut timeline = Timeline::build(
+        vec![
+            at("u1", "user_chat", 1),
+            at("a1", "assistant_chat", 2),
+            at("t1", "command_card", 3),
+            at("a2", "assistant_chat", 4),
+            at("u2", "user_chat", 6),
+            // Answered twice: again once a background task was done.
+            at("a3", "assistant_chat", 7),
+            at("a4", "assistant_chat", 9),
+            at("u3", "user_chat", 11),
+            at("t2", "command_card", 12),
+        ],
+        None,
+    );
+    let turns = [(5, 1_000), (8, 200), (10, 30), (13, 4)];
+    let turns = turns.map(|(ended_seq, duration_ms)| ArchcarTurnTiming {
+        ended_seq,
+        duration_ms,
+    });
+    let before = timeline.rows.clone();
+    timeline.time_turns(&turns);
+    let took: Vec<_> = timeline
+        .rows
+        .iter()
+        .filter_map(|row| Some((row.id.as_str(), row.took_ms?)))
+        .collect();
+    // The last turn ended without an answer to put it under.
+    assert_eq!(took, [("a2", 1_000), ("a4", 230)]);
+    let changed = before
+        .iter()
+        .zip(&timeline.rows)
+        .filter(|(before, after)| before.revision != after.revision);
+    assert_eq!(changed.count(), 2, "only a timed row is drawn again");
 }

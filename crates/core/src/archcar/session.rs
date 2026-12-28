@@ -1031,6 +1031,29 @@ fn append_runtime_provider_event(
     }
 }
 
+/// Keep the measured duration of a turn on its own record, for an agent whose
+/// protocol never says it. Without this the figure is only in the
+/// `TurnCompleted` event, and a chat read later cannot show it.
+fn note_turn_duration(event: &mut ProviderEventDraft, measured_ms: Option<u64>) {
+    let ended = matches!(
+        event.phase,
+        ProviderEventPhase::Completed
+            | ProviderEventPhase::Failed
+            | ProviderEventPhase::Declined
+            | ProviderEventPhase::Interrupted
+    );
+    if event.kind != ProviderEventKind::Turn || !ended {
+        return;
+    }
+    if let (Some(measured_ms), Some(payload)) =
+        (measured_ms, event.normalized_payload.as_object_mut())
+    {
+        payload
+            .entry("duration_ms")
+            .or_insert_with(|| measured_ms.into());
+    }
+}
+
 fn apply_harness_effect(
     runtime_store: &RuntimeSessionStore,
     snapshot: &Arc<Mutex<SessionSnapshot>>,
@@ -1136,7 +1159,8 @@ fn apply_harness_effect(
                 carried_duration_ms,
             );
         }
-        HarnessEffect::ProviderEvent(draft) => {
+        HarnessEffect::ProviderEvent(mut draft) => {
+            note_turn_duration(&mut draft, *pending_turn_duration_ms);
             append_runtime_provider_event(runtime_store, draft, "provider_native_event");
             let _ = event_tx.send(ArchcarEvent::SessionMessagesUpdated {
                 thread_id: started.thread_id,
@@ -2328,7 +2352,7 @@ fn format_input_audit_log(
             "\n[staged review prompt]\n{}\n[/staged review prompt]\n",
             crate::redaction::redact_sensitive_text(input)
         ),
-        ArchcarInputKind::User => format!(
+        ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => format!(
             "\n[user input {}#{}]\n{}\n[/user input]\n",
             workspace,
             session_id,
@@ -2622,7 +2646,9 @@ fn run_session_loop(
                             // failed write requeues a queued input, and its
                             // retry must not show the message twice.
                             let (role, source) = match kind {
-                                ArchcarInputKind::User => ("user", "user_send"),
+                                ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => {
+                                    ("user", "user_send")
+                                }
                                 ArchcarInputKind::ReviewPrompt => ("user", "staged_review_send"),
                                 ArchcarInputKind::ControlCommand => ("system", "control_command"),
                                 ArchcarInputKind::RawTerminal => {
@@ -2657,7 +2683,9 @@ fn run_session_loop(
                                     phase: ProviderEventPhase::Started,
                                     event_kind: ProviderEventKind::UserInput,
                                     subtype: match kind {
-                                        ArchcarInputKind::User => "user_input",
+                                        ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => {
+                                            "user_input"
+                                        }
                                         ArchcarInputKind::ReviewPrompt => "review_prompt",
                                         ArchcarInputKind::ControlCommand => "control_command",
                                         ArchcarInputKind::RawTerminal => {
@@ -2665,7 +2693,9 @@ fn run_session_loop(
                                         }
                                     },
                                     title: match kind {
-                                        ArchcarInputKind::User => "User input",
+                                        ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => {
+                                            "User input"
+                                        }
                                         ArchcarInputKind::ReviewPrompt => "Review prompt",
                                         ArchcarInputKind::ControlCommand => "Control command",
                                         ArchcarInputKind::RawTerminal => {
@@ -5360,7 +5390,7 @@ fn persist_runtime_user_input(
 ) {
     let persisted_input = visible_input.unwrap_or(input);
     let (role, source) = match kind {
-        ArchcarInputKind::User => ("user", "user_send"),
+        ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => ("user", "user_send"),
         ArchcarInputKind::ReviewPrompt => ("user", "staged_review_send"),
         ArchcarInputKind::ControlCommand => ("system", "control_command"),
         ArchcarInputKind::RawTerminal => ("system", "raw_terminal"),
@@ -5379,27 +5409,38 @@ fn persist_runtime_user_input(
         source,
         &log_text,
     );
-    append_runtime_provider_event(
-        runtime_store,
-        runtime_provider_event(RuntimeProviderEventInput {
-            kind: started.kind,
-            session_id: started.session_id,
-            thread_id: started.thread_id,
-            identity_suffix: Some(&user_input_identity_suffix(sequence)),
-            provider_sequence: Some(sequence),
-            phase: ProviderEventPhase::Started,
-            event_kind: ProviderEventKind::UserInput,
-            subtype: source,
-            title: match kind {
-                ArchcarInputKind::User => "User input",
-                ArchcarInputKind::ReviewPrompt => "Review prompt",
-                ArchcarInputKind::ControlCommand => "Control command",
-                ArchcarInputKind::RawTerminal => "Raw terminal input",
-            },
-            body: persisted_input,
-        }),
-        "provider_native_user_input",
-    );
+    let mut event = runtime_provider_event(RuntimeProviderEventInput {
+        kind: started.kind,
+        session_id: started.session_id,
+        thread_id: started.thread_id,
+        identity_suffix: Some(&user_input_identity_suffix(sequence)),
+        provider_sequence: Some(sequence),
+        phase: ProviderEventPhase::Started,
+        event_kind: ProviderEventKind::UserInput,
+        subtype: source,
+        title: match kind {
+            ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => "User input",
+            ArchcarInputKind::ReviewPrompt => "Review prompt",
+            ArchcarInputKind::ControlCommand => "Control command",
+            ArchcarInputKind::RawTerminal => "Raw terminal input",
+        },
+        body: persisted_input,
+    });
+    note_input_origin(&mut event, kind);
+    append_runtime_provider_event(runtime_store, event, "provider_native_user_input");
+}
+
+/// Keep on a message's record that the person did not write it.
+fn note_input_origin(event: &mut ProviderEventDraft, kind: &ArchcarInputKind) {
+    if *kind != ArchcarInputKind::WatchUpdate {
+        return;
+    }
+    if let Some(payload) = event.normalized_payload.as_object_mut() {
+        payload.insert(
+            "origin".to_owned(),
+            crate::archcar::protocol::ORIGIN_ARCHDUCTOR_WATCH.into(),
+        );
+    }
 }
 
 /// Write a proposed plan into the workspace's `.context/plans/` and record the
@@ -5499,7 +5540,8 @@ fn session_kind_provider_key(kind: SessionKind) -> &'static str {
 
 fn input_kind_storage_label(kind: &ArchcarInputKind) -> &'static str {
     match kind {
-        ArchcarInputKind::User => "user",
+        // An older daemon sends again only what is stored as `user`.
+        ArchcarInputKind::User | ArchcarInputKind::WatchUpdate => "user",
         ArchcarInputKind::ReviewPrompt => "review_prompt",
         ArchcarInputKind::ControlCommand => "control_command",
         ArchcarInputKind::RawTerminal => "raw_terminal",
@@ -5956,7 +5998,7 @@ fn recover_unrecorded_input_write(
             let requeued = if let Some(claimed) = queued_handoff.as_ref() {
                 store.requeue_claimed_chat_input_front(claimed)?;
                 true
-            } else if *kind == ArchcarInputKind::User {
+            } else if kind.is_message() {
                 // `input` keeps the composer's file chips and picked context;
                 // `visible_input` is the shortened display text. Queuing
                 // `visible_input` into both columns (as this once did) hands
@@ -5966,7 +6008,7 @@ fn recover_unrecorded_input_write(
                     started.thread_id,
                     input,
                     visible_input,
-                    ArchcarInputKind::User,
+                    kind.clone(),
                     started.kind,
                 )?;
                 true
@@ -6002,7 +6044,7 @@ fn recover_unrecorded_input_write(
             // The sweep replays the user's own words, a direct send or a
             // claimed one alike. Anything else it only settles, so a claim on
             // one is restored here: the sweep will not put it back.
-            if *kind == ArchcarInputKind::User {
+            if kind.is_message() {
                 Ok(InputWriteOutcome::QueuedForNextSession)
             } else {
                 requeue_failed_queued_handoff(db_path, event_tx, queued_handoff);
@@ -6030,7 +6072,7 @@ fn requeue_failed_direct_input(
 ) -> bool {
     // A claimed input is restored by its own claim; replaying both would
     // deliver the message twice.
-    if claimed.is_some() || *kind != ArchcarInputKind::User {
+    if claimed.is_some() || !kind.is_message() {
         return false;
     }
     let requeued = WorkspaceStore::open_app(db_path).and_then(|store| {
@@ -6038,7 +6080,7 @@ fn requeue_failed_direct_input(
             started.thread_id,
             input,
             visible_input,
-            ArchcarInputKind::User,
+            kind.clone(),
             started.kind,
         )
     });
@@ -6518,6 +6560,123 @@ mod tests {
                 "a {step_ms}ms clock step reported a {duration_ms}ms turn"
             );
         }
+    }
+
+    /// A watch update is stored as a message to the agent, and says it is not
+    /// the person's: from the queue, through a lost session, to the timeline.
+    #[test]
+    fn a_watch_update_keeps_saying_who_wrote_it() {
+        const DIGEST: &str = "[Archductor watch] You are no longer monitoring anything.";
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let process = record_running_thread_session_with_port(&store, &thread, 43993);
+        let db_path = temp.path().join("state.db");
+        let runtime_store = RuntimeSessionStore::new(db_path.clone());
+        let started = running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            process.pid,
+            false,
+        );
+        store
+            .enqueue_watch_message(thread.id, DIGEST, SessionKind::CLAUDE)
+            .unwrap();
+        let claim = store
+            .claim_next_queued_chat_input(thread.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(claim.input_kind, ArchcarInputKind::WatchUpdate);
+        // Clients know it as a user message, and cannot claim to send one.
+        let wire = serde_json::to_value(&claim.input_kind).unwrap();
+        assert_eq!(wire, "user");
+        assert_eq!(
+            serde_json::from_value::<ArchcarInputKind>(wire).unwrap(),
+            ArchcarInputKind::User
+        );
+
+        // The session holding it dies: it is queued again as what it was.
+        enqueue_provider_input(
+            &runtime_store,
+            &started,
+            "held",
+            DIGEST,
+            None,
+            &claim.input_kind,
+            ArchcarInputDelivery::Auto,
+            None,
+        )
+        .unwrap();
+        // Stored as `user`, which is all a released daemon will send again.
+        let held = runtime_store.unsettled_provider_inputs(process.id).unwrap();
+        assert_eq!(held[0].input_kind, "user");
+        let (event_tx, _event_rx) = mpsc::channel();
+        reclaim_unsettled_session_inputs(&runtime_store, &event_tx, &started, "exited", &[], None);
+        let again = store.list_queued_chat_inputs(thread.id).unwrap();
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].input_kind, ArchcarInputKind::WatchUpdate);
+
+        for (sequence, text, kind) in [
+            (1, "typed", ArchcarInputKind::User),
+            (2, DIGEST, ArchcarInputKind::WatchUpdate),
+        ] {
+            persist_runtime_user_input(&runtime_store, &started, text, None, &kind, sequence);
+        }
+        let records = crate::provider_events::ProviderEventStore::new(&db_path)
+            .list_for_chat_thread(thread.id)
+            .unwrap();
+        let items = crate::provider_projection::provider_projection_from_records(&records).items;
+        let said: Vec<_> = items
+            .iter()
+            .map(|item| (item.body.as_str(), item.origin.as_deref()))
+            .collect();
+        assert_eq!(said, [("typed", None), (DIGEST, Some("archductor_watch"))]);
+    }
+
+    /// An ACP agent never says how long a turn took, so the turn's record
+    /// keeps what was measured. One that states its own is left alone.
+    #[test]
+    fn a_finished_turns_record_keeps_its_measured_duration() {
+        let event = |kind, phase, payload| ProviderEventDraft {
+            provider: "gemini".to_owned(),
+            provider_event_id: None,
+            provider_item_id: None,
+            provider_thread_id: None,
+            provider_turn_id: Some("turn-1".to_owned()),
+            parent_provider_item_id: None,
+            parent_provider_thread_id: None,
+            workspace_id: None,
+            chat_thread_id: Some(1),
+            process_id: None,
+            phase,
+            kind,
+            provider_subtype: None,
+            provider_sequence: None,
+            occurred_at_ms: 1,
+            normalized_payload: payload,
+            raw_json: serde_json::json!({}),
+            schema_version: 1,
+            adapter_version: "test".to_owned(),
+        };
+        let noted = |kind, phase, payload, measured| {
+            let mut event = event(kind, phase, payload);
+            note_turn_duration(&mut event, measured);
+            event.normalized_payload["duration_ms"].as_u64()
+        };
+        let (turn, done) = (ProviderEventKind::Turn, ProviderEventPhase::Completed);
+        let blank = || serde_json::json!({"title": "Turn"});
+        assert_eq!(noted(turn, done, blank(), Some(900)), Some(900));
+        assert_eq!(noted(turn, done, blank(), None), None);
+        let stated = serde_json::json!({"duration_ms": 5});
+        assert_eq!(noted(turn, done, stated, Some(900)), Some(5));
+        let started = ProviderEventPhase::Started;
+        assert_eq!(noted(turn, started, blank(), Some(900)), None);
+        let answer = ProviderEventKind::AssistantOutput;
+        assert_eq!(noted(answer, done, blank(), Some(900)), None);
     }
 
     /// Drives the pair of effects every ACP result ends with and returns the

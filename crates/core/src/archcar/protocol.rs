@@ -47,6 +47,11 @@ fn default_true() -> bool {
 #[serde(rename_all = "snake_case")]
 pub enum ArchcarInputKind {
     User,
+    /// What an Archductor's watched chats did, written by the daemon. It is
+    /// handled as a user message everywhere but in whose it is said to be.
+    /// Clients never send it, and are told `user`, which every version knows.
+    #[serde(rename = "user", skip_deserializing)]
+    WatchUpdate,
     ReviewPrompt,
     ControlCommand,
     RawTerminal,
@@ -58,6 +63,15 @@ pub enum ArchcarInputDelivery {
     #[default]
     Auto,
     Immediate,
+}
+
+impl ArchcarInputKind {
+    /// Whether the input is a message to the agent that is worth sending
+    /// again when the session holding it is lost. A control command answers a
+    /// question that session asked, and means nothing to the next one.
+    pub(crate) fn is_message(&self) -> bool {
+        matches!(self, Self::User | Self::WatchUpdate)
+    }
 }
 
 impl ArchcarInputDelivery {
@@ -1268,6 +1282,11 @@ pub enum ArchcarResponse {
         active_subagent_count: usize,
         #[serde(default)]
         leading_user_turn: bool,
+        /// How long the finished turns among `items` took, oldest first. A
+        /// turn nothing timed is left out, and so are all of them by a
+        /// daemon from before this field.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        turns: Vec<ArchcarTurnTiming>,
     },
     ChatImage {
         thread_id: i64,
@@ -1869,6 +1888,15 @@ pub struct ArchcarWorkspaceSummary {
     pub updated_at: String,
 }
 
+/// How long one finished turn took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchcarTurnTiming {
+    /// Where in the timeline the turn ended: its rows have a `timeline_seq`
+    /// at or below this.
+    pub ended_seq: i64,
+    pub duration_ms: u64,
+}
+
 /// Render-ready projected timeline item (flat projection of
 /// provider_projection::ProviderProjectionItem). The heavy projection/dedup
 /// logic stays in core so both surfaces render the same conversation.
@@ -1903,7 +1931,15 @@ pub struct ArchcarProjectionItem {
     /// predates it stays wire-compatible.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ArchcarProjectionImage>,
+    /// Who wrote a `user_chat` row when it was not the person:
+    /// [`ORIGIN_ARCHDUCTOR_WATCH`]. Absent for what the person sent, and for
+    /// every row stored before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
+
+/// [`ArchcarProjectionItem::origin`] of an Archductor's watch update.
+pub const ORIGIN_ARCHDUCTOR_WATCH: &str = "archductor_watch";
 
 /// An image a timeline card carries: what it is, not its bytes.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -3601,6 +3637,7 @@ fn session_kind_label(kind: SessionKind) -> &'static str {
 fn input_kind_label(kind: &ArchcarInputKind) -> &'static str {
     match kind {
         ArchcarInputKind::User => "user",
+        ArchcarInputKind::WatchUpdate => "watch_update",
         ArchcarInputKind::ReviewPrompt => "review_prompt",
         ArchcarInputKind::ControlCommand => "control_command",
         ArchcarInputKind::RawTerminal => "raw_terminal",
