@@ -74,7 +74,7 @@ fi
 # the Cargo package around the folder it runs in. A scratch folder outside
 # the repository gives it the installed name and nothing else to read.
 stage="$(mktemp -d)"
-trap 'rm -rf "$stage"' EXIT
+trap 'rm -rf "${stage:?}"' EXIT
 cp "$app" "$stage/$slug$exe"
 cp "$sidecars/archcar$exe" "$sidecars/archductor$exe" "$stage/"
 chmod +x "$stage/$slug$exe" "$stage/archcar$exe" "$stage/archductor$exe"

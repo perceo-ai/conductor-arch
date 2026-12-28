@@ -89,7 +89,7 @@ jobs:
             "$BUNDLE/share/fonts/archductor/"
           tar -czf "dist/archductor-${VERSION}-linux-x86_64.tar.gz" \
             -C dist "archductor-${VERSION}-linux-x86_64"
-          rm -rf "$BUNDLE"
+          rm -rf "${BUNDLE:?}"
 
       # .deb and .rpm via nfpm
       - name: Install nfpm

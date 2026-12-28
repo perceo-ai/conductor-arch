@@ -177,7 +177,13 @@ pub fn run() -> ExitCode {
         os::alerts::register(&log);
         log.write(
             Category::App,
-            &format!("started {}", os::updater::identity::current_version()),
+            // The process number is how scripts/rune-update-proof.sh knows
+            // which process to stop.
+            &format!(
+                "started {} (process {})",
+                os::updater::identity::current_version(),
+                std::process::id()
+            ),
         );
     }
     let app = build(launch);
