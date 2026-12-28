@@ -81,9 +81,9 @@ pub struct Chat {
     pub approval: Approval,
     pub session: Option<SessionFacts>,
     pub phase: Phase,
-    /// The usage limit that stops the chat, and whether its reset has passed.
+    /// The usage limit that stops the chat, and its reset once that has passed.
     pub usage_limit: Option<Limit>,
-    pub limit_over: bool,
+    pub limit_over: Option<i64>,
     pub sync: Sync,
     pub scroll: Scroll,
     /// The first row on screen.

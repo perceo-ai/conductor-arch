@@ -82,8 +82,8 @@ fn watch_start(chat: &mut Chat, clock: f64, tx: &mut Tx) -> bool {
 fn watch_limit(chat: &mut Chat, clock: f64, tx: &mut Tx) -> bool {
     let resets_at = chat.usage_limit.as_ref().and_then(|limit| limit.stop.resets_at);
     let left = resets_at.map(|at| at - ui::now());
-    let over = left.is_some_and(|left| left <= 0);
-    if let Some(left) = left.and_then(|left| i32::try_from(left).ok()).filter(|_| !over) {
+    let over = resets_at.filter(|_| left.is_some_and(|left| left <= 0));
+    if let Some(left) = left.and_then(|left| i32::try_from(left).ok()).filter(|_| over.is_none()) {
         tx.wake_at(clock + f64::from(left));
     }
     let changed = over != chat.limit_over;
