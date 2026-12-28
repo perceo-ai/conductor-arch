@@ -256,6 +256,16 @@ outline!(
     r#"<path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>"#
 );
 outline!(
+    CALENDAR_CLOCK,
+    "calendar-clock",
+    r#"<path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/>"#
+);
+outline!(
+    PAUSE,
+    "pause",
+    r#"<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>"#
+);
+outline!(
     PENCIL,
     "pencil",
     r#"<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>"#
@@ -342,6 +352,7 @@ pub static ALL: &[&Icon] = &[
     &ARROW_UP_CIRCLE,
     &BOLT,
     &BRAIN,
+    &CALENDAR_CLOCK,
     &CHECK,
     &CHEVRON_DOWN,
     &CHEVRON_LEFT,
@@ -381,6 +392,7 @@ pub static ALL: &[&Icon] = &[
     &PANEL_LEFT,
     &PANEL_RIGHT,
     &PAPERCLIP,
+    &PAUSE,
     &PENCIL,
     &PILCROW,
     &PIN,

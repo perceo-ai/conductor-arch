@@ -1,6 +1,6 @@
-//! The five events that become system notifications: an agent asking, an
-//! Archductor asking for a decision, a turn ending, a session failing, and a
-//! background task finishing.
+//! The six events that become system notifications: an agent asking, an
+//! Archductor asking for a decision, a turn ending, a session failing, a
+//! background task finishing, and a schedule that paused itself.
 //!
 //! What a notification says is built by core, the same function the phone's
 //! pushes come from, so the two read alike. This module supplies what the
@@ -34,7 +34,7 @@ struct Context {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Subject {
     Chat(i64),
-    /// A background task, or an error that names no chat.
+    /// A background task, a schedule, or an error that names no chat.
     NoChat,
 }
 
@@ -53,7 +53,8 @@ const fn subject(event: &ArchcarEvent) -> Option<Subject> {
         ArchcarEvent::SessionError {
             thread_id: None, ..
         }
-        | ArchcarEvent::BackgroundTaskUpdated { .. } => Some(Subject::NoChat),
+        | ArchcarEvent::BackgroundTaskUpdated { .. }
+        | ArchcarEvent::SchedulePausedItself { .. } => Some(Subject::NoChat),
         _ => None,
     }
 }

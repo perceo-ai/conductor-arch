@@ -22,6 +22,7 @@ pub const GO_TO_DASHBOARD: &str = "Go to dashboard";
 pub const GO_TO_ATTENTION: &str = "Go to attention";
 pub const GO_TO_HISTORY: &str = "Go to history";
 pub const GO_TO_ACHIEVEMENTS: &str = "Go to achievements";
+pub const GO_TO_SCHEDULES: &str = "Go to schedules";
 pub const GO_TO_USAGE: &str = "Go to usage";
 pub const NEXT_WORKSPACE: &str = "Next workspace";
 pub const PREVIOUS_WORKSPACE: &str = "Previous workspace";

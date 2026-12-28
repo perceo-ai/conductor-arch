@@ -11,6 +11,7 @@ pub enum Route {
     Settings,
     Achievements,
     Usage,
+    Schedules,
     /// A workspace, by name. Workspaces are addressed by name on the wire.
     Workspace {
         name: String,

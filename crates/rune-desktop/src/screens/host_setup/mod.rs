@@ -128,6 +128,11 @@ pub fn show(app: &mut AppState, section: Section) {
     load(app);
 }
 
+/// Read what this machine calls its agents, unless it is known.
+pub fn load_providers(app: &mut AppState) {
+    providers::load(app);
+}
+
 /// Read what [`limits`] shows, wherever it is drawn.
 pub fn load_limits(app: &mut AppState) {
     providers::load(app);

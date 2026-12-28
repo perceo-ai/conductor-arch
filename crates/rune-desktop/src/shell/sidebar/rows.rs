@@ -40,6 +40,7 @@ pub fn page(ui: &Ui, current: &Route, route: Route, label: &str, icon: &'static 
         Route::Settings => "page-settings",
         Route::Achievements => "page-achievements",
         Route::Usage => "page-usage",
+        Route::Schedules => "page-schedules",
         Route::Workspace { .. } | Route::Archductor { .. } | Route::Gallery | Route::HostSetup => {
             "page-other"
         }
