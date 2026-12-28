@@ -115,13 +115,13 @@ impl QueueRetries {
         self.finished_inputs().insert(local_input_id.to_owned());
     }
 
-    /// The input's row says it is finished.
+    /// The input's row says it is finished, or there is none any more.
     pub(crate) fn forget_finished(&self, local_input_id: &str) {
         self.finished_inputs().remove(local_input_id);
     }
 
     /// The inputs [`Self::note_finished`] named. Ask before reading their rows:
-    /// an input leaves here only once its row is right.
+    /// an input leaves here only once its row is right or gone.
     pub(crate) fn finished_inputs(&self) -> MutexGuard<'_, HashSet<String>> {
         self.finished.lock().unwrap_or_else(|err| err.into_inner())
     }

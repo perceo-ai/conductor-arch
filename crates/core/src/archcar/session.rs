@@ -1111,8 +1111,6 @@ fn save_input_finished(
     let Err(err) = runtime_store.mark_provider_input_terminal(local_input_id) else {
         return;
     };
-    let retries = QueueRetries::of(runtime_store.db_path());
-    retries.note_finished(local_input_id);
     if !worth_another_try(&err) {
         let _ = event_tx.send(ArchcarEvent::SessionError {
             session_id: Some(started.session_id),
@@ -1128,13 +1126,19 @@ fn save_input_finished(
         error = %format!("{err:#}"),
         "archcar could not save that a turn is over; it will try again"
     );
+    let retries = QueueRetries::of(runtime_store.db_path());
+    retries.note_finished(local_input_id);
     let (runtime_store, local_input_id) = (runtime_store.clone(), local_input_id.to_owned());
     retries.hold(
         started.thread_id,
         Box::new(move |_| {
-            runtime_store.mark_provider_input_terminal(&local_input_id)?;
-            QueueRetries::of(runtime_store.db_path()).forget_finished(&local_input_id);
-            Ok(())
+            let saved = runtime_store.mark_provider_input_terminal(&local_input_id);
+            // Also once it can never be saved: the row is then settled or
+            // gone, and a later session can be given the same input id.
+            if !saved.as_ref().is_err_and(worth_another_try) {
+                QueueRetries::of(runtime_store.db_path()).forget_finished(&local_input_id);
+            }
+            saved
         }),
     );
 }
@@ -7450,6 +7454,16 @@ mod tests {
         assert_eq!(runtime_store_input_state(&db_path, "held"), "terminal");
         assert!(retries.finished_inputs().is_empty());
         sweep();
+
+        // The chat was deleted before the mark was saved: its id can be used
+        // again, so it must not stay noted.
+        retries.note_finished("held");
+        rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .execute("DELETE FROM provider_inputs WHERE id = 'held'", [])
+            .unwrap();
+        assert!(!worth_another_try(&held[0](&store).unwrap_err()));
+        assert!(retries.finished_inputs().is_empty());
     }
 
     /// Failure this guards: "Continue" had been written to the agent when the
