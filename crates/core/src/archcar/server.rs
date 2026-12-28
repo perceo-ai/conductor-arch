@@ -4370,6 +4370,23 @@ fn dispatch_request_with_auth(
                 },
             }
         }
+        ArchcarRequest::ContinueOnNewBranch { workspace, branch } => {
+            // The files change under whoever is working in the folder.
+            if busy_agent_workspaces(state).contains(&workspace) {
+                return ArchcarResponse::Error {
+                    message: format!("an agent is still working in {workspace}"),
+                };
+            }
+            let db_path = state.lock().unwrap().db_path.clone();
+            match WorkspaceStore::open_app(&db_path)
+                .and_then(|s| s.continue_on_new_branch(&workspace, branch.as_deref()))
+            {
+                Ok(w) => ArchcarResponse::WorkspaceUpdated { name: w.name },
+                Err(err) => ArchcarResponse::Error {
+                    message: format!("{err:#}"),
+                },
+            }
+        }
         ArchcarRequest::DeleteBranch { workspace, branch } => {
             let db_path = state.lock().unwrap().db_path.clone();
             match WorkspaceStore::open_app(&db_path)
@@ -20545,7 +20562,10 @@ default = true
                 .unwrap()
         };
         let facts = GitFactCache::default();
-        assert_eq!((berlin(&facts).awaiting_input, berlin(&facts).waiting), (false, None));
+        assert_eq!(
+            (berlin(&facts).awaiting_input, berlin(&facts).waiting),
+            (false, None)
+        );
 
         let ask = |kind, native_id: &str| {
             let thread = store

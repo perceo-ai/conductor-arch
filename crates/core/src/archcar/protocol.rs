@@ -812,6 +812,14 @@ pub enum ArchcarRequest {
         workspace: String,
         new_branch: String,
     },
+    /// After the workspace's pull request was merged: a new branch from the
+    /// latest base, in the same workspace, with its chats. Without a
+    /// `branch` the daemon names it after the old one.
+    ContinueOnNewBranch {
+        workspace: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
     DeleteBranch {
         workspace: String,
         branch: String,
@@ -2699,6 +2707,10 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
             workspace,
             new_branch,
         } => format!("rename_workspace_branch workspace={workspace} new_branch={new_branch}"),
+        ArchcarRequest::ContinueOnNewBranch { workspace, branch } => format!(
+            "continue_on_new_branch workspace={workspace} branch={}",
+            branch.as_deref().unwrap_or("-")
+        ),
         ArchcarRequest::DeleteBranch { workspace, branch } => {
             format!("delete_branch workspace={workspace} branch={branch}")
         }
@@ -5241,6 +5253,14 @@ mod tests {
                 },
                 "\"type\":\"create_branch\"",
                 "create_branch workspace=ws branch=feat",
+            ),
+            (
+                ArchcarRequest::ContinueOnNewBranch {
+                    workspace: "ws".to_owned(),
+                    branch: None,
+                },
+                "\"type\":\"continue_on_new_branch\"",
+                "continue_on_new_branch workspace=ws branch=-",
             ),
             (
                 ArchcarRequest::CheckoutBranch {

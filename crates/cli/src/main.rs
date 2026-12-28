@@ -1570,10 +1570,24 @@ enum WorkspaceCommand {
 
 #[derive(Debug, Subcommand)]
 enum WorkspaceBranchCommand {
-    Create { branch: String },
-    Checkout { branch: String },
-    Rename { branch: String },
-    Delete { branch: String },
+    Create {
+        branch: String,
+    },
+    Checkout {
+        branch: String,
+    },
+    Rename {
+        branch: String,
+    },
+    /// After the pull request was merged, go on in the same workspace: a new
+    /// branch from the latest base, with the chats kept.
+    Continue {
+        /// The new branch. Left out, it is named after the old one.
+        branch: Option<String>,
+    },
+    Delete {
+        branch: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -3468,6 +3482,15 @@ fn run_cli() -> Result<()> {
                     WorkspaceBranchCommand::Rename { branch } => {
                         let updated = store.rename_branch(&workspace, &branch)?;
                         println!("Renamed workspace branch to {}", updated.branch);
+                    }
+                    WorkspaceBranchCommand::Continue { branch } => {
+                        let old = store.get_workspace_record_by_name(&workspace)?.branch;
+                        let updated =
+                            store.continue_on_new_branch(&workspace, branch.as_deref())?;
+                        println!(
+                            "{} is now on {}, from {}. {old} is still there.",
+                            updated.name, updated.branch, updated.base_ref
+                        );
                     }
                     WorkspaceBranchCommand::Delete { branch } => {
                         store.delete_branch(&workspace, &branch)?;
