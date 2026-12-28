@@ -110,6 +110,17 @@ impl ProviderInputStore {
         self.update_state(id, ProviderInputState::Acknowledged, acknowledgement, None)
     }
 
+    /// Whether nothing more is expected for this input: its turn is over, or
+    /// its message went back to the chat's queue.
+    pub fn is_settled(&self, id: &str) -> Result<bool> {
+        Ok(self.get(id)?.is_some_and(|input| {
+            matches!(
+                input.state,
+                ProviderInputState::Terminal | ProviderInputState::Failed
+            )
+        }))
+    }
+
     pub fn mark_terminal(&self, id: &str) -> Result<()> {
         self.update_state(id, ProviderInputState::Terminal, None, None)
     }

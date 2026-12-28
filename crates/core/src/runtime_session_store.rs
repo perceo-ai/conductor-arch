@@ -133,6 +133,11 @@ impl RuntimeSessionStore {
             .mark_acknowledged(id, acknowledgement)
     }
 
+    /// See [`ProviderInputStore::is_settled`].
+    pub fn provider_input_is_settled(&self, id: &str) -> Result<bool> {
+        self.provider_input_store.is_settled(id)
+    }
+
     pub fn mark_provider_input_terminal(&self, id: &str) -> Result<()> {
         self.provider_input_store.mark_terminal(id)
     }

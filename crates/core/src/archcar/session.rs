@@ -3249,7 +3249,19 @@ fn run_codex_app_server_session_loop(
                     if let Some(request_id) = codex_response_id(&message) {
                         if let Some(pending) = pending_input_requests.remove(&request_id) {
                             let response_error = codex_response_error(&message);
-                            match codex_input_response_action(&pending, response_error.is_some()) {
+                            let action =
+                                codex_input_response_action(&pending, response_error.is_some());
+                            // The message may be back in the queue already: a
+                            // usage limit refused its turn before Codex got to
+                            // answer this. The answer is about nothing then,
+                            // and starting it again would send it twice.
+                            let settled = runtime_store
+                                .provider_input_is_settled(&pending.local_input_id)
+                                .unwrap_or(false);
+                            match action {
+                                CodexInputResponseAction::Complete
+                                | CodexInputResponseAction::RetryStart
+                                    if settled => {}
                                 CodexInputResponseAction::Complete => {
                                     if let Err(err) = runtime_store
                                         .mark_provider_input_acknowledged(
@@ -9352,6 +9364,143 @@ mod tests {
             queued[0].visible_input.as_deref(),
             Some("please fix the parser bug")
         );
+    }
+
+    /// Failure this guards: a usage limit refused the turn before Codex
+    /// answered the request that carried the message. The message went back to
+    /// the queue, and the late answer then ended the session (a confirmation)
+    /// or sent the message a second time (a refused steer).
+    #[test]
+    fn a_late_codex_answer_about_a_message_put_back_is_ignored() {
+        for (how, late_answer) in [
+            ("confirmed", r#"{"id":11,"result":{"turnId":"turn-1"}}"#),
+            (
+                "refused",
+                r#"{"id":11,"error":{"message":"no active turn to steer"}}"#,
+            ),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let store = seeded_workspace_store(temp.path());
+            let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+            let thread = store
+                .create_chat_thread("berlin", "codex", "Codex", None)
+                .unwrap();
+            // What the session writes to Codex lands in this file.
+            let written = temp.path().join("written.jsonl");
+            let mut child = ProcessCommand::new("cat")
+                .stdin(Stdio::piped())
+                .stdout(fs::File::create(&written).unwrap())
+                .spawn()
+                .unwrap();
+            let pid = child.id();
+            let stdin = child.stdin.take().unwrap();
+            let process = record_thread_session_with_port_and_pid(&store, &thread, 43988, pid);
+            let (native_tx, native_rx) = mpsc::channel();
+            let connection = ProviderProcessConnection {
+                child,
+                stdin,
+                stdout_rx: native_rx,
+                next_read_line: 0,
+                native_thread_id: None,
+                program: PathBuf::from("bash"),
+                env: Vec::new(),
+                cwd: PathBuf::from("/tmp/workspace"),
+                model: None,
+                approval_policy: None,
+                reasoning_mode: None,
+                effort_mode: None,
+                personality: None,
+                fast_mode: false,
+                pending_recovery_context: None,
+            };
+            let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+                process.id,
+                thread.id,
+                "berlin".to_owned(),
+                SessionKind::CODEX,
+                pid,
+                false,
+            )));
+            let snapshot_for_loop = Arc::clone(&snapshot);
+            let (command_tx, command_rx) = mpsc::channel();
+            let (event_tx, event_rx) = mpsc::channel();
+            let db_path = temp.path().join("state.db");
+            let loop_thread = thread::spawn(move || {
+                run_codex_app_server_session_loop(
+                    db_path,
+                    snapshot_for_loop,
+                    connection,
+                    command_rx,
+                    event_tx,
+                )
+            });
+            let says = |line: &str| native_tx.send(line.to_owned()).unwrap();
+            says(r#"{"id":1,"result":{}}"#);
+            says(r#"{"id":2,"result":{"thread":{"id":"thr-fixture"}}}"#);
+            recv_archcar_event_until(
+                &event_rx,
+                |event| matches!(event, ArchcarEvent::SessionReady { session_id, .. } if *session_id == process.id),
+            );
+            says(r#"{"method":"turn/started","params":{"turn":{"id":"turn-1"}}}"#);
+            recv_archcar_event_until(
+                &event_rx,
+                |event| matches!(event, ArchcarEvent::SessionMessagesUpdated { thread_id } if *thread_id == thread.id),
+            );
+            let (ack_tx, ack_rx) = mpsc::channel();
+            command_tx
+                .send(SessionCommand::SendInput {
+                    input: "use the other file".to_owned(),
+                    visible_input: None,
+                    kind: ArchcarInputKind::User,
+                    delivery: ArchcarInputDelivery::Immediate,
+                    ack: Some(ack_tx),
+                })
+                .unwrap();
+            assert_eq!(
+                ack_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                Ok(InputWriteOutcome::Written)
+            );
+            let input = runtime_store
+                .unsettled_provider_inputs(process.id)
+                .unwrap()
+                .remove(0);
+
+            // The limit refused the turn, and the message is back in the queue.
+            runtime_store
+                .mark_provider_input_terminal(&input.id)
+                .unwrap();
+            store
+                .put_back_chat_input(thread.id, &input.provider_input, None, SessionKind::CODEX)
+                .unwrap();
+            assert_eq!(queued_texts(&store, thread.id), ["use the other file"]);
+            says(late_answer);
+            // Something the loop answers after it, so the answer was handled.
+            says(r#"{"method":"turn/completed","params":{"turn":{"id":"turn-1"}}}"#);
+            recv_archcar_event_until(
+                &event_rx,
+                |event| matches!(event, ArchcarEvent::SessionReady { session_id, .. } if *session_id == process.id),
+            );
+
+            assert_ne!(
+                snapshot.lock().unwrap().runtime_state,
+                AgentSessionState::Failed,
+                "{how}: the session goes on"
+            );
+            assert_eq!(
+                queued_texts(&store, thread.id),
+                ["use the other file"],
+                "{how}"
+            );
+            command_tx.send(SessionCommand::Kill(None)).unwrap();
+            drop(native_tx);
+            loop_thread.join().unwrap();
+            let sent = fs::read_to_string(&written).unwrap();
+            assert_eq!(
+                sent.matches("use the other file").count(),
+                1,
+                "{how}: sent once: {sent}"
+            );
+        }
     }
 
     /// Codex refuses a steer in the read that follows its exit. There is no
