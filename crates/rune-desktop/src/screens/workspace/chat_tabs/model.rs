@@ -102,6 +102,29 @@ pub fn is_blank(app: &AppState, chat: ChatId) -> bool {
         .is_some_and(|chat| chat.load == Load::Ready && chat.is_empty() && !chat.has_pending_plan())
 }
 
+/// The open workspace a chat is a tab of. The chat of an Archductor is not
+/// in any.
+#[must_use]
+pub fn workspace_of(app: &AppState, chat: ChatId) -> Option<WorkspaceId> {
+    let mut listed = app.screens.workspace.chats.iter();
+    listed.find_map(|(workspace, chats)| {
+        chats.threads.iter().any(|thread| thread.id == chat).then_some(*workspace)
+    })
+}
+
+/// The subagent on show in place of `chat`, by the card it works under.
+#[must_use]
+pub fn subagent_showing(app: &AppState, chat: ChatId) -> Option<&str> {
+    let subagents = app.screens.workspace.chat_tabs.subagents.get(&chat)?;
+    subagents.showing.as_deref()
+}
+
+/// The element key of a subagent's tab.
+#[must_use]
+pub fn subagent_key(row: &str) -> String {
+    format!("chat-tab-subagent-{row}")
+}
+
 /// The element key of a chat's tab.
 #[must_use]
 pub fn tab_key(chat: ChatId) -> String {

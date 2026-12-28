@@ -43,3 +43,10 @@ pub use hooks::{
 };
 pub use state::State;
 pub use update::{Msg, go_to, update};
+
+/// Whether `chat` is a tab of an open workspace, so that a subagent's work
+/// can open in one beside it.
+#[must_use]
+pub fn has_tabs(app: &crate::state::AppState, chat: crate::domain::ChatId) -> bool {
+    model::workspace_of(app, chat).is_some()
+}

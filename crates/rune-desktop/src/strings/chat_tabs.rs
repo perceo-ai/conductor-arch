@@ -60,6 +60,12 @@ pub fn close_label(chat: &str) -> String {
     format!("Close {chat}")
 }
 
+/// A subagent's tab: what it was asked to do.
+#[must_use]
+pub fn subagent_tab_label(task: &str) -> String {
+    format!("Subagent {task}")
+}
+
 /// The words for a tab's mark, or `None` when it has none.
 #[must_use]
 pub const fn mark(mark: TabMark) -> Option<&'static str> {

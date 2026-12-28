@@ -42,7 +42,11 @@ pub fn chat_covered(app: &AppState, workspace: WorkspaceId) -> bool {
     let Some(name) = model::name_of(app, workspace) else {
         return false;
     };
-    super::super::review::commit_open(app, &name) || model::file_showing(app, workspace, &name)
+    let subagent = model::selected(app, workspace)
+        .is_some_and(|chat| model::subagent_showing(app, chat.id).is_some());
+    subagent
+        || super::super::review::commit_open(app, &name)
+        || model::file_showing(app, workspace, &name)
 }
 
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
@@ -135,13 +139,16 @@ pub fn run_command(app: &mut AppState, command: CommandId) {
     }
 }
 
-/// What "close" closes: the file when it is in front, otherwise the chat
-/// on show.
+/// What "close" closes: the file when it is in front, then a subagent's
+/// tab, otherwise the chat on show.
 fn close_target(app: &AppState, workspace: WorkspaceId) -> Option<Msg> {
     let name = model::name_of(app, workspace)?;
     if model::file_showing(app, workspace, &name) {
         return Some(Msg::CloseFile(workspace));
     }
     let chat = model::selected(app, workspace)?.id;
+    if let Some(row) = model::subagent_showing(app, chat) {
+        return Some(Msg::CloseSubagent { chat, row: row.to_owned() });
+    }
     Some(Msg::Close { workspace, chat })
 }

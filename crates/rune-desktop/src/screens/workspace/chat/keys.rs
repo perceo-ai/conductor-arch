@@ -115,3 +115,21 @@ pub fn find(thread_id: i64) -> String {
 pub fn find_input(thread_id: i64) -> String {
     format!("chat-find-{thread_id}-input")
 }
+
+/// The line beside a subagent's rows, which closes the card.
+#[must_use]
+pub fn nested_line(row: &str) -> String {
+    format!("chat-nested-line-{row}")
+}
+
+/// The button that opens a subagent's work in a tab.
+#[must_use]
+pub fn open_in_tab(row: &str) -> String {
+    format!("chat-open-tab-{row}")
+}
+
+/// The viewport of a subagent's tab.
+#[must_use]
+pub fn subagent(row: &str) -> String {
+    format!("chat-subagent-{row}")
+}

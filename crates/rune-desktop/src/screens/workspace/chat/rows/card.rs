@@ -6,9 +6,11 @@
 
 use rune::{El, col, el, icon, row};
 
+use super::super::super::chat_tabs;
 use super::super::cards::Msg;
 use super::super::keys;
 use super::{Ctx, body, nested, pictures};
+use crate::domain::ChatId;
 use crate::domain::chat::card::{self as facts, Card, Glyph, subagent};
 use crate::domain::chat::timeline::is_running;
 use crate::domain::chat::{Row, RowKind, RowStatus};
@@ -98,12 +100,27 @@ fn header(
     if card.delegation {
         let count = card_copy::action_count(subagent::action_count(this));
         line = line.child(ui::label(&count, typography::CAPTION, theme.text.faint));
+        if ctx.tabs {
+            line = line.child(open_in_tab(ctx, this));
+        }
     }
     if let Some((done, total)) = card.progress {
         let progress = card_copy::todo_progress(done, total);
         line = line.child(ui::label(&progress, typography::CAPTION, theme.text.faint));
     }
     line
+}
+
+/// Opens a subagent's work in a tab of its own.
+fn open_in_tab(ctx: Ctx<'_>, this: &Row) -> El {
+    let chat = ChatId(ctx.chat.thread_id);
+    let row = this.id.clone();
+    ui::icon_button(&icons::EXTERNAL_LINK, card_copy::OPEN_IN_TAB)
+        .on_press(move |app: &mut AppState| {
+            chat_tabs::update(app, chat_tabs::Msg::ShowSubagent { chat, row: row.clone() });
+        })
+        .build(ctx.kit)
+        .key(keys::open_in_tab(&this.id))
 }
 
 /// The glyph, verb and target. When the card opens this is the button that

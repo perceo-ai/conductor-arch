@@ -25,7 +25,7 @@ use rune_kit::Kit;
 use super::keys;
 use super::state::Chat;
 use crate::domain::chat::card::{self as facts, Card};
-use crate::domain::chat::timeline::{Spacing, spacing};
+use crate::domain::chat::timeline::{Spacing, is_running, spacing};
 use crate::domain::chat::tunables::ROW_LABEL_CHARS;
 use crate::domain::chat::{Row, RowKind, RowOrigin, RowShape, text};
 use crate::strings::chat as copy;
@@ -39,6 +39,26 @@ pub struct Ctx<'a> {
     pub theme: &'a Theme,
     pub kit: &'a Kit,
     pub chat: &'a Chat,
+    /// The chat has tabs, so a subagent's work can open in one of them.
+    pub tabs: bool,
+}
+
+/// All of a subagent's work, as its own tab shows it: what it did and said,
+/// its report, and whether it is still at it.
+#[must_use]
+pub fn subagent(ctx: Ctx<'_>, this: &Row) -> El {
+    let working = is_running(this, ctx.chat.session.as_ref()).then(|| {
+        ui::working_spinner_sized(ctx.theme, ctx.kit, ctx.kit.text_size(size::ICON_SM))
+            .role("status")
+            .label(copy::RUNNING)
+            .key(keys::card_working(&this.id))
+    });
+    col()
+        .w_full()
+        .gap(space::XL)
+        .child(nested::list(ctx, this))
+        .children(body::view(ctx, this))
+        .children(working)
 }
 
 /// The row at its place in the list: the room above it, and a name a

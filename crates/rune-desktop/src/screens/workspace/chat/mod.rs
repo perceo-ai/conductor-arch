@@ -8,6 +8,7 @@
 //!   person, the daemon, the passing of a frame.
 //! - `view`, `list`, `rows`, `rail`, `loader`: drawing.
 //! - `cards`: what the reader has opened, and the pictures fetched.
+//! - `subagent`: a subagent's work on its own, for its tab.
 //! - `links`: where a link or a file name goes when pressed.
 //! - `prompts`: what the agent asks mid-turn (permissions, questions,
 //!   plans) and the answers (WP-13).
@@ -33,6 +34,7 @@ mod rail;
 mod rows;
 mod scroll;
 mod state;
+pub mod subagent;
 mod sync;
 mod update;
 mod view;

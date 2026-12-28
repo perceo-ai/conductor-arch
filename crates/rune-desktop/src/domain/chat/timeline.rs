@@ -184,6 +184,18 @@ pub fn is_running(row: &Row, session: Option<&SessionFacts>) -> bool {
     row.kind == RowKind::Background || row.background_agent || !session.ready
 }
 
+/// The row with this id, however deep it is nested.
+#[must_use]
+pub fn find<'a>(rows: &'a [Row], id: &str) -> Option<&'a Row> {
+    rows.iter().find_map(|row| {
+        if row.id == id {
+            Some(row)
+        } else {
+            find(&row.children, id)
+        }
+    })
+}
+
 /// Indexes of the rows that end a finished turn: the last whole answer
 /// before the reader's next message. A chat can be forked at these.
 ///

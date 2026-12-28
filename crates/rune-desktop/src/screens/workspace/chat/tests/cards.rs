@@ -418,6 +418,48 @@ fn a_subagents_rows_show_fifty_at_a_time() {
 }
 
 #[test]
+fn the_line_beside_a_subagents_rows_closes_the_card() {
+    let (chat, parent) = delegation(3);
+    let mut harness = open_in(&chat, builder(false));
+    let line = keys::nested_line(&parent);
+    let [_, _, _, height] = harness.rect(&line).expect("the line");
+    let [_, _, _, body] = harness.rect(&keys::card_body(&parent)).expect("the open card");
+    assert!(height > 60.0 && height <= body, "as tall as the rows: {height} of {body}");
+    harness.click(&line);
+    assert!(!harness.has(&keys::card_body(&parent)));
+    assert!(harness.has(&keys::card_toggle(&parent)), "the card itself stays");
+}
+
+#[test]
+fn a_subagents_work_opens_in_a_tab_of_its_own() {
+    let (chat, parent) = delegation(3);
+    chat.agent("The audit is done.");
+    let mut harness = open_in(&chat, builder(false));
+    harness.click(&keys::open_in_tab(&parent));
+    harness.settle();
+    assert!(harness.has(&keys::subagent(&parent)), "{:?}", harness.keys());
+    let texts = harness.texts().join("\n");
+    assert!(texts.contains("rg -n step_2 crates/") && texts.contains("Findings"), "{texts}");
+    assert!(!texts.contains("The audit is done."), "only the subagent's work: {texts}");
+    let tree = harness.tree();
+    let tab = tree.find_role("tab", "Subagent Audit the retry path").expect("the tab");
+    assert!(tab.has_state("selected"), "{:?}", tab.states);
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-subagent-tab-dark").exists());
+
+    // Closing the tab brings the chat back; the chat itself stays open.
+    harness.click(&format!("chat-tab-subagent-close-{parent}"));
+    harness.settle();
+    assert!(!harness.has(&keys::subagent(&parent)));
+    assert!(harness.texts().join("\n").contains("The audit is done."));
+
+    let mut light = open_in(&chat, builder(true));
+    light.click(&keys::open_in_tab(&parent));
+    light.settle();
+    assert!(light.snapshot("chat-subagent-tab-light").exists());
+}
+
+#[test]
 fn a_file_name_in_a_message_is_a_link_that_opens_the_file() {
     let chat = messages();
     let daemon = chat.daemon();
