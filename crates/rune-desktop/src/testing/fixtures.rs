@@ -121,6 +121,7 @@ pub fn workspace(id: i64, name: &str, repository: &str) -> ArchcarWorkspaceSumma
         blocked_tasks: 0,
         active_sessions: 0,
         awaiting_input: false,
+        waiting: None,
         run_running: false,
         changed_files: 0,
         diff_additions: 0,

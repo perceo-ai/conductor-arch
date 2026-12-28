@@ -23,8 +23,8 @@ use crate::archcar::protocol::{
     ArchcarChatLiveSession, ArchcarChatSnapshot, ArchcarChatThread, ArchcarChatTranscriptMessage,
     ArchcarChatTranscriptSummary, ArchcarChecksSummary, ArchcarContextPlan, ArchcarEvent,
     ArchcarMessage, ArchcarProcessSummary, ArchcarRepositorySummary, ArchcarRequest,
-    ArchcarResponse, ArchcarRunScript, ArchcarWorkspaceSummary, QueuedArchcarInput, RpcEnvelope,
-    WorkspaceChangeScope, WorkspaceGitAction,
+    ArchcarResponse, ArchcarRunScript, ArchcarWaiting, ArchcarWorkspaceSummary, QueuedArchcarInput,
+    RpcEnvelope, WorkspaceChangeScope, WorkspaceGitAction,
 };
 use crate::archcar::queue_retry::{database_unavailable, QueueRetries};
 use crate::archcar::remote;
@@ -8470,28 +8470,40 @@ fn workspace_processes_text(store: &WorkspaceStore, name: &str) -> String {
     out
 }
 
-/// Workspaces whose agents are parked on a question or permission prompt.
-/// Resolved once per listing rather than per row — a pending interaction knows
+/// Workspaces whose agents are parked on a question, a plan or a permission
+/// prompt, each with the ask that has waited longest. Resolved once per listing rather than per row — a pending interaction knows
 /// its thread, and the thread knows its workspace.
-fn workspaces_awaiting_input(db_path: &Path, store: &WorkspaceStore) -> HashSet<String> {
-    let Ok(pending) = ProviderInteractionStore::new(db_path.to_path_buf()).list(None, true) else {
-        return HashSet::new();
+fn workspaces_awaiting_input(
+    db_path: &Path,
+    store: &WorkspaceStore,
+) -> HashMap<String, ArchcarWaiting> {
+    let Ok(mut pending) = ProviderInteractionStore::new(db_path.to_path_buf()).list(None, true)
+    else {
+        return HashMap::new();
     };
-    pending
-        .into_iter()
-        .filter_map(|record| {
-            let thread = store.get_chat_thread_record(record.thread_id).ok()?;
-            let workspace = store.get_workspace_record(thread.workspace_id).ok()?;
-            Some(workspace.name)
-        })
-        .collect()
+    // Epoch seconds as text; the sort is stable for asks of one second.
+    pending.sort_by_key(|record| record.created_at.parse::<u64>().unwrap_or(u64::MAX));
+    let mut waiting = HashMap::new();
+    for record in pending {
+        let Ok(thread) = store.get_chat_thread_record(record.thread_id) else {
+            continue;
+        };
+        let Ok(workspace) = store.get_workspace_record(thread.workspace_id) else {
+            continue;
+        };
+        waiting.entry(workspace.name).or_insert(ArchcarWaiting {
+            thread_id: record.thread_id,
+            kind: record.kind,
+        });
+    }
+    waiting
 }
 
 fn workspace_summary_from_status_line(
     line: WorkspaceStatusLine,
     changed_files: usize,
     tasks: crate::workspace_intel::TaskCounts,
-    awaiting_input: bool,
+    waiting: Option<ArchcarWaiting>,
 ) -> ArchcarWorkspaceSummary {
     let WorkspaceStatusLine {
         workspace,
@@ -8516,7 +8528,8 @@ fn workspace_summary_from_status_line(
         open_tasks: tasks.open,
         blocked_tasks: tasks.blocked,
         active_sessions,
-        awaiting_input,
+        awaiting_input: waiting.is_some(),
+        waiting,
         run_running,
         changed_files,
         diff_additions,
@@ -8551,8 +8564,8 @@ fn workspace_summaries(
                     .get(&line.workspace.id)
                     .copied()
                     .unwrap_or_default();
-                let awaiting_input = awaiting.contains(&line.workspace.name);
-                workspace_summary_from_status_line(line, changed_files, tasks, awaiting_input)
+                let waiting = awaiting.get(&line.workspace.name).copied();
+                workspace_summary_from_status_line(line, changed_files, tasks, waiting)
             })
             .collect())
     })
@@ -11870,6 +11883,7 @@ mod tests {
                     blocked_tasks: 0,
                     active_sessions: 0,
                     awaiting_input: false,
+                    waiting: None,
                     run_running: false,
                     changed_files: 0,
                     diff_additions: 0,
@@ -20458,6 +20472,59 @@ default = true
 
         // Taking the dirty set clears it: the refresher has accepted the work.
         assert!(cache.dirty_workspaces().is_empty());
+    }
+
+    #[test]
+    fn a_workspace_says_which_chat_waits_and_for_what() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = app_paths(temp.path());
+        let store = seeded_workspace_store(&paths.database_path, &paths.logs_dir, temp.path());
+        let interactions = ProviderInteractionStore::new(paths.database_path.clone());
+        let berlin = |facts: &GitFactCache| {
+            workspace_summaries(&paths.database_path, facts)
+                .unwrap()
+                .into_iter()
+                .find(|workspace| workspace.name == "berlin")
+                .unwrap()
+        };
+        let facts = GitFactCache::default();
+        assert_eq!((berlin(&facts).awaiting_input, berlin(&facts).waiting), (false, None));
+
+        let ask = |kind, native_id: &str| {
+            let thread = store
+                .create_chat_thread("berlin", "claude", native_id, None)
+                .unwrap();
+            let ask = interactions
+                .register(interaction_draft_for(thread.id, 9, kind, native_id))
+                .unwrap();
+            (thread.id, ask.id)
+        };
+        let (planner, _) = ask(ProviderInteractionKind::PlanApproval, "req-1");
+        let (asker, asked) = ask(ProviderInteractionKind::UserQuestion, "req-2");
+        // The question has waited longer, whatever order they were stored in.
+        rusqlite::Connection::open(&paths.database_path)
+            .unwrap()
+            .execute(
+                "UPDATE provider_interactions SET created_at = '5' WHERE id = ?1",
+                [&asked],
+            )
+            .unwrap();
+        let waiting = berlin(&facts).waiting.unwrap();
+        assert_eq!(waiting.thread_id, asker);
+        assert_eq!(waiting.kind, ProviderInteractionKind::UserQuestion);
+
+        interactions
+            .resolve(
+                &asked,
+                InteractionResolution::Deny {
+                    reason: Some("no".to_owned()),
+                },
+            )
+            .unwrap();
+        let waiting = berlin(&facts).waiting.unwrap();
+        assert_eq!(waiting.thread_id, planner);
+        assert_eq!(waiting.kind, ProviderInteractionKind::PlanApproval);
+        assert!(berlin(&facts).awaiting_input);
     }
 
     #[test]

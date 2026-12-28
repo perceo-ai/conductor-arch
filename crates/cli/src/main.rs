@@ -3,11 +3,12 @@ use archductor_core::archcar::client::{
     configured_remote_endpoint, ArchcarClient, ArchcarEndpoint,
 };
 use archductor_core::archcar::harness_contract::{
-    InteractionAnswer, ProviderInteractionResolution,
+    InteractionAnswer, ProviderInteractionKind, ProviderInteractionResolution,
 };
 use archductor_core::archcar::protocol::{
     ArchcarInputDelivery, ArchcarInputKind, ArchcarMessage, ArchcarProjectionItem, ArchcarRequest,
-    ArchcarResponse, QueuedArchcarInput, WorkspaceChangeScope, WorkspaceGitAction,
+    ArchcarResponse, ArchcarWorkspaceSummary, QueuedArchcarInput, WorkspaceChangeScope,
+    WorkspaceGitAction,
 };
 use archductor_core::archcar::remote;
 use archductor_core::archcar::server::{reconcile_managed_sessions_on_startup, ArchcarServer};
@@ -4480,6 +4481,18 @@ fn run_cli() -> Result<()> {
     Ok(())
 }
 
+/// How a workspace's line says that an agent in it waits for an answer, and
+/// what sort of answer. An older service does not say which.
+fn awaiting_input_note(workspace: &ArchcarWorkspaceSummary) -> &'static str {
+    match workspace.waiting.map(|waiting| waiting.kind) {
+        Some(ProviderInteractionKind::UserQuestion) => " awaiting-input=question",
+        Some(ProviderInteractionKind::PlanApproval) => " awaiting-input=plan",
+        Some(ProviderInteractionKind::Permission) => " awaiting-input=permission",
+        None if workspace.awaiting_input => " awaiting-input",
+        None => "",
+    }
+}
+
 fn archive_workspace_command(
     store: &WorkspaceStore,
     name: &str,
@@ -5355,11 +5368,7 @@ fn print_archcar_response(response: ArchcarResponse) {
                     ws.active_sessions,
                     // A blocked agent reads as busy without this; it is the
                     // difference between "wait" and "go answer it".
-                    if ws.awaiting_input {
-                        " awaiting-input"
-                    } else {
-                        ""
-                    },
+                    awaiting_input_note(&ws),
                     ws.pull_request_number
                         .map(|n| format!(" pr=#{n}"))
                         .unwrap_or_default()

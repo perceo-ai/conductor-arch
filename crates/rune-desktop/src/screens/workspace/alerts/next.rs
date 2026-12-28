@@ -85,8 +85,11 @@ fn current(app: &AppState) -> Option<i64> {
 /// asked something, or else one that finished unseen. Nothing happens when
 /// there is none, or when it is on show already.
 pub fn go_to_unread_in(app: &mut AppState, name: &str) {
-    let waiting = chat_tabs::asking_in(app, name)
+    let listed = app.inventory.workspace(name).and_then(|facts| facts.waiting);
+    let waiting = listed
+        .map(|waiting| waiting.chat.0)
         .into_iter()
+        .chain(chat_tabs::asking_in(app, name))
         .chain(finished(app).filter(|thread_id| model::place(app, *thread_id) == Some(name)))
         .find(|thread_id| !model::on_screen(app, *thread_id));
     if let Some(thread_id) = waiting {

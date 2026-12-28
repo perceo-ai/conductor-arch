@@ -10,7 +10,7 @@ use archductor_core::session_state::AgentSessionState;
 
 use super::super::chat;
 use super::state::State;
-use super::{model, notify};
+use super::{asks, model, notify};
 use crate::daemon::DaemonError;
 use crate::domain::alerts::SoundGate;
 use crate::domain::chat::SessionFacts;
@@ -33,6 +33,7 @@ fn held(app: &AppState, thread_id: i64) -> bool {
 /// timeline has taken it in.
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
     notify::on_event(app, event);
+    asks::on_event(app, event);
     match event {
         ArchcarEvent::SessionStarted {
             session_id,

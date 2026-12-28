@@ -33,7 +33,7 @@ Local socket, SSH, and the legacy shared token are always `full`.
 | `get_service_status` | whether the service is installed and running | unit/listen/PATH, warnings, detail text |
 | `get_keep_awake` | whether the machine is kept awake while agents work, and why | — (setting, reason, battery level, names of workspaces with an agent mid-turn) |
 | `list_repositories` | repository names and workspace counts | filesystem root, remote URL (can embed credentials) |
-| `list_workspaces` | workspace names, branches, status, diff counts, PR state | worktree path |
+| `list_workspaces` | workspace names, branches, status, diff counts, PR state, which chat waits and whether for a question, a plan or a permission (never the words) | worktree path |
 | `get_session_status` | one session's status, readiness, pending-interaction count | — (already ids and counts) |
 | `get_checks_summary` | run/check/PR rollup: statuses and counts | — |
 | `subscribe` | the event stream | filtered to the guest event list below |

@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::archcar::harness_contract::HarnessDescriptor;
-use crate::archcar::harness_contract::{ProviderInteractionDraft, ProviderInteractionResolution};
+use crate::archcar::harness_contract::{
+    ProviderInteractionDraft, ProviderInteractionKind, ProviderInteractionResolution,
+};
 use crate::background_tasks::{BackgroundTask, StartBackgroundTask};
 use crate::codex_tui::{CodexContextUsage, CodexInlineEvent};
 use crate::doctor::SetupReport;
@@ -1936,6 +1938,10 @@ pub struct ArchcarWorkspaceSummary {
     /// unless it is called out.
     #[serde(default)]
     pub awaiting_input: bool,
+    /// What that agent asked for. The one that has waited longest, when
+    /// several do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<ArchcarWaiting>,
     pub run_running: bool,
     pub changed_files: usize,
     pub diff_additions: usize,
@@ -1957,6 +1963,17 @@ pub struct ArchcarWorkspaceSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch_behind: Option<usize>,
     pub updated_at: String,
+}
+
+/// An agent's unanswered ask: which chat, and what sort of answer it needs.
+///
+/// Never the words of it. A workspace list goes to clients that may not read
+/// chats (see `docs/access-levels.md`); one that may reads the ask itself
+/// with `ListProviderInteractions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchcarWaiting {
+    pub thread_id: i64,
+    pub kind: ProviderInteractionKind,
 }
 
 /// How long one finished turn took.
