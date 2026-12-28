@@ -1,0 +1,112 @@
+name: Rune Mac Package
+
+# Builds, signs and notarizes the Rune desktop app for macOS and keeps it as an
+# artifact. A workflow of its own, because GitHub sometimes has no Mac machine
+# and then cancels the job: a run can only be started again once all of it has
+# ended, so next to the other systems the Mac package had to wait for them.
+#
+# The Rune Desktop Release workflow starts this one, reruns it when there was
+# no machine (scripts/mac-package.sh), and attaches the result to the release.
+# On a pull request that touches packaging it runs as a check.
+
+run-name: Mac package ${{ inputs.version || 'check' }} for run ${{ inputs.release_run || github.run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v, for example 1.0.0"
+        required: true
+        type: string
+      release_run:
+        description: "The release run that asked for it. Leave empty by hand."
+        required: false
+        default: ""
+        type: string
+  pull_request:
+    paths:
+      - "scripts/rune-package.sh"
+      - "scripts/rune-tools.sh"
+      - "scripts/rune-macos-signing.sh"
+      - "crates/rune-desktop/packaging/**"
+      - ".github/actions/rune-packaging-setup/**"
+      - ".github/workflows/rune-mac-package.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rune-mac-package-${{ github.ref }}-${{ inputs.release_run || inputs.version || 'check' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package:
+    name: Package (macos-15)
+    runs-on: macos-15
+    timeout-minutes: 120 # notarization can add 5-30 min
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Crate versions are not bumped per release. This is the version the app
+      # reports, compares against the feed, and answers `--version` with; the
+      # bundled command line tool reports the same.
+      ARCHDUCTOR_RELEASE_VERSION: ${{ inputs.version || '0.0.0-check' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Packaging setup
+        id: setup
+        uses: ./.github/actions/rune-packaging-setup
+        with:
+          cache-key: release
+
+      - name: Build the background service and the command line tool
+        run: cargo build --release --locked --bin archcar --bin archductor
+
+      - name: Build the app
+        working-directory: crates/rune-desktop
+        run: cargo build --release --locked --bin archductor-rune
+
+      # After the builds, so the signing secrets are never in the environment
+      # of a build script.
+      - name: Signing setup
+        id: signing
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_APPLE_ID: ${{ secrets.APPLE_ID }}
+          MACOS_APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          MACOS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/rune-macos-signing.sh
+
+      - name: Package
+        env:
+          RUNE_TOOLS: ${{ steps.setup.outputs.tools }}
+          APPLE_SIGN_IDENTITY: ${{ steps.signing.outputs.identity }}
+          APPLE_NOTARY_PROFILE: ${{ steps.signing.outputs.notary_profile }}
+          VERSION: ${{ inputs.version || '0.0.0-check' }}
+        run: |
+          set -euo pipefail
+          scripts/rune-package.sh --version "$VERSION" \
+            --app "crates/rune-desktop/target/release/archductor-rune" \
+            --sidecars target/release --out "$RUNNER_TEMP/rune-release"
+
+      - name: Gatekeeper accepts the app
+        run: |
+          set -euo pipefail
+          spctl --assess --type execute --verbose=2 "$RUNNER_TEMP/rune-release/Archductor.app"
+          xcrun stapler validate "$RUNNER_TEMP/rune-release/Archductor.app"
+
+      - name: Upload installers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rune-desktop-macos-15
+          path: |
+            ${{ runner.temp }}/rune-release/*.app.zip
+            ${{ runner.temp }}/rune-release/*.dmg
+          if-no-files-found: error
+          retention-days: 14
