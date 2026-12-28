@@ -1860,6 +1860,96 @@ fn cli_session_send_after_an_immediate_claude_message_queues_behind_its_turn() {
     kill_berlin_session(&app, temp.path());
 }
 
+/// The daemon rebuilds a workspace's summary after a turn, and that runs git
+/// over the worktree and every sibling workspace. However long git takes, the
+/// message queued behind the turn must go out when the turn ends.
+#[cfg(unix)]
+#[test]
+fn cli_queued_message_does_not_wait_for_the_summary_after_a_turn() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    init_repo(temp.path().join("demo"));
+    let fake_claude = temp.path().join("fake-held-claude");
+    let provider_inputs = temp.path().join("provider-inputs.txt");
+    let release = temp.path().join("release-turn");
+    let fake_home = temp.path().join("home");
+    write_fake_held_claude(&fake_claude).unwrap();
+
+    // The daemon's git: the real one, except that it hangs while `hold` exists.
+    let bin = temp.path().join("bin");
+    let hold = temp.path().join("hold-git");
+    let held = temp.path().join("git-was-held");
+    fs::create_dir_all(&bin).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let real_git = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let git = bin.join("git");
+    fs::write(
+        &git,
+        format!(
+            "#!/bin/sh\nwhile [ -e '{}' ]; do echo \"$@\" >> '{}'; sleep 0.1; done\nexec '{}' \"$@\"\n",
+            hold.display(),
+            held.display(),
+            real_git.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    let daemon_path = PathBuf::from(
+        std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap(),
+    );
+
+    let _archcar = ArchcarDaemon::start(
+        temp.path(),
+        &[
+            ("HOME", &fake_home),
+            ("USERPROFILE", &fake_home),
+            ("PATH", &daemon_path),
+            ("ARCHDUCTOR_CAPTURE_PATH", &provider_inputs),
+            ("ARCHDUCTOR_RELEASE_PATH", &release),
+        ],
+    );
+    let app = || app_with_home(temp.path(), &fake_home);
+    create_berlin_workspace(
+        &app,
+        temp.path(),
+        "claude_code_executable_path",
+        &fake_claude,
+    );
+
+    app()
+        .args(["session", "start", "berlin", "--kind", "claude"])
+        .assert()
+        .success();
+    wait_for_archcar_ready(&app, wait_for_running_session(temp.path(), "berlin"));
+    let send = |text: &str, expected: &'static str| {
+        app()
+            .args(["session", "send", "berlin", "--kind", "claude"])
+            .args(["--timeout-ms", "5000", text])
+            .assert()
+            .success()
+            .stdout(contains(expected));
+    };
+    send("Start the long task", "sent claude message");
+    wait_for_file_lines_through_stalls(&provider_inputs, 1);
+    wait_for_session_state(&app, "berlin", "working", "awaiting_input");
+    send("Then the second task", "queued claude message");
+
+    // Summaries are rebuilt at most every two seconds inside a turn. Past
+    // that, the turn's last message starts one, just ahead of the turn's end.
+    std::thread::sleep(Duration::from_millis(2500));
+    fs::write(&hold, "").unwrap();
+    fs::write(release.with_extension("1"), "").unwrap();
+    wait_for_file_lines_through_stalls(&provider_inputs, 2);
+    // Git did hang, or this would prove nothing about the summary.
+    wait_for_file_lines_through_stalls(&held, 1);
+    fs::remove_file(&hold).unwrap();
+    kill_berlin_session(&app, temp.path());
+}
+
 /// The other way claude takes an immediate message: at the open turn's next
 /// tool boundary, folded into that turn, whose one `result` then answers
 /// both. Nothing of the message's own is left to run, so the session must
