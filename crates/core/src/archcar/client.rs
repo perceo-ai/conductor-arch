@@ -371,7 +371,14 @@ impl ArchcarClient {
     }
 
     pub fn subscribe(&self) -> Result<std::sync::mpsc::Receiver<ArchcarEvent>> {
-        let mut stream = self.connect_or_spawn()?;
+        let stream = self.connect_or_spawn()?;
+        self.subscribe_on_stream(stream)
+    }
+
+    fn subscribe_on_stream(
+        &self,
+        mut stream: ArchcarStream,
+    ) -> Result<std::sync::mpsc::Receiver<ArchcarEvent>> {
         configure_write_timeout(&stream, ARCHCAR_RPC_TIMEOUT)?;
         let envelope = RpcEnvelope {
             id: Uuid::new_v4().to_string(),
@@ -389,6 +396,9 @@ impl ArchcarClient {
         stream.write_all(line.as_bytes())?;
         stream.write_all(b"\n")?;
         stream.flush()?;
+        // Without this a daemon that restarts would go unnoticed over ssh, and
+        // the subscription would stay open with nothing coming.
+        stream.finish_sending();
         clear_rpc_timeouts(&stream)?;
         let (tx, rx) = std::sync::mpsc::channel();
         let endpoint_path = self.endpoint_path.clone();
@@ -1001,6 +1011,21 @@ mod tests {
             error.contains("ssh transport failed: Permission denied"),
             "{error}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_subscription_over_ssh_ends_when_the_daemon_restarts() {
+        // One event, then the daemon is gone and only the proxy is left.
+        let stream = crate::archcar::remote::ssh_running(
+            r#"read -r request; echo '{"id":"x","payload":{"type":"archductors_changed"}}'; cat >/dev/null"#,
+        );
+        let events = super::ArchcarClient::new("ssh://box".into())
+            .subscribe_on_stream(super::ArchcarStream::Ssh(Box::new(stream)))
+            .unwrap();
+        let next = || events.recv_timeout(Duration::from_secs(10));
+        assert_eq!(next(), Ok(super::ArchcarEvent::ArchductorsChanged {}));
+        assert_eq!(next(), Err(mpsc::RecvTimeoutError::Disconnected));
     }
 
     #[cfg(unix)]
