@@ -1,5 +1,5 @@
 //! What the composer reads from the daemon: commands, agents, a
-//! workspace's paths, and how full a chat's context is.
+//! workspace's paths, and what a chat has used.
 
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use archductor_core::session_kind::SessionKind;
@@ -75,26 +75,20 @@ pub fn load_files(app: &mut AppState, workspace: &str) {
     });
 }
 
-/// Read how much of its context window chat `thread_id` has used: the
-/// figure on its newest message that has one.
-pub fn load_context_used(app: &mut AppState, thread_id: i64) {
+/// Read how full chat `thread_id`'s context is and what the chat has used.
+/// An older service does not know the request; then nothing is shown.
+pub fn load_usage(app: &mut AppState, thread_id: i64) {
     let composer = &mut app.screens.workspace.composer;
-    if !composer.chat_mut(thread_id).context_used.begin() {
+    if !composer.chat_mut(thread_id).usage.begin() {
         return;
     }
-    let request = ArchcarRequest::GetSessionMessages { thread_id };
-    app.daemon.request(request, move |app, response| {
-        let used = response
-            .and_then(|response| {
-                expect_response!(response, ArchcarResponse::SessionMessages { messages, .. } => messages)
-            })
-            .map(|messages| {
-                let mut newest_first = messages.iter().rev();
-                newest_first.find_map(|message| message.context_usage.as_ref()?.percent)
-            });
+    app.daemon.request(ArchcarRequest::GetChatUsage { thread_id }, move |app, response| {
+        let usage = response.and_then(|response| {
+            expect_response!(response, ArchcarResponse::ChatUsage { usage } => usage)
+        });
         let composer = &mut app.screens.workspace.composer;
-        if composer.chat_mut(thread_id).context_used.finish(used) {
-            load_context_used(app, thread_id);
+        if composer.chat_mut(thread_id).usage.finish(usage) {
+            load_usage(app, thread_id);
         }
     });
 }

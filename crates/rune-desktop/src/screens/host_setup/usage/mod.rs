@@ -207,6 +207,14 @@ fn read(app: &mut AppState, refresh: bool) {
     );
 }
 
+/// The plan of the agent `key`, as last read, and when that was.
+#[must_use]
+pub fn of<'a>(app: &'a AppState, key: &str) -> Option<(&'a Provider, i64)> {
+    let state = &app.screens.host_setup.usage;
+    let plan = state.report.value()?.iter().find(|plan| plan.key == key)?;
+    Some((plan, state.now))
+}
+
 /// The usage card.
 pub fn view(app: &AppState, ui: &mut Ui) -> El {
     view::card(app, ui)

@@ -19,6 +19,7 @@
 //! The workbench draws one with [`view`] under each chat's timeline.
 
 mod banner;
+mod context;
 mod controls;
 mod document;
 mod draft;

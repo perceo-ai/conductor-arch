@@ -3,6 +3,7 @@
 //! One verb each: a message is *sent* (now) or *queued* (for when the agent
 //! is free), and a turn is *stopped*.
 
+use super::achievements::number;
 use crate::domain::chat::Effort;
 
 /// What a screen reader calls the input.
@@ -31,7 +32,8 @@ pub const PLAN_HELP: &str = "Have the agent propose a plan before it changes any
 pub const ASK_HELP: &str = "Have the agent ask before each tool it runs";
 pub const CHOICE_FAILED: &str = "That setting could not be changed";
 
-pub const CONTEXT_HELP: &str = "How much of the agent's context window is used";
+pub const CONTEXT: &str = "Context";
+pub const CHAT_USED: &str = "This chat so far";
 pub const WAITING: &str = "Waiting for you";
 
 pub const QUEUE_LABEL: &str = "Queued messages";
@@ -68,6 +70,33 @@ pub fn context_used(percent: u8) -> String {
 #[must_use]
 pub fn context_used_label(percent: u8) -> String {
     format!("{percent}% of the context window used")
+}
+
+/// The context in full: `84,000 of 200,000 tokens used`.
+#[must_use]
+pub fn context_of(used: i64, window: i64) -> String {
+    format!("{} of {} used", number(used), super::usage::exact(window))
+}
+
+/// Before the agent has stated how large its window is.
+#[must_use]
+pub fn context_without_window(used: &str) -> String {
+    format!("{used} used. The agent has not said yet how many fit.")
+}
+
+#[must_use]
+pub fn chat_cost(cost: &str) -> String {
+    format!("Estimated cost: {cost}")
+}
+
+#[must_use]
+pub fn plan_limits(agent: &str) -> String {
+    format!("{agent} plan limits")
+}
+
+#[must_use]
+pub fn plan_meter(name: &str, percent: u8) -> String {
+    format!("{name}: {percent}% used")
 }
 
 #[must_use]

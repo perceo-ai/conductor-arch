@@ -1,5 +1,6 @@
 //! The usage page.
 
+use archductor_core::chat_usage::UsageTokens;
 use archductor_core::usage_summary::UsageSum;
 
 use super::achievements::number;
@@ -171,22 +172,26 @@ fn dollars(micros: i64) -> String {
     format!("${}.{:02}", number(cents / 100), cents % 100)
 }
 
-/// A row, read aloud: numbers in full, because there is no column to see.
+/// Every kind of token in full, on one line.
 #[must_use]
-pub fn row(name: &str, under: Option<&str>, sum: &UsageSum) -> String {
-    let tokens = &sum.tokens;
-    let under = under.map(|text| format!(", {text}")).unwrap_or_default();
+pub fn counts(tokens: &UsageTokens) -> String {
     let cache_write = tokens.cache_write.map_or_else(
         || "cache write not reported".to_owned(),
         |written| format!("{} cache write", number(written)),
     );
     format!(
-        "{name}{under}: {}, {} input, {} cache read, {cache_write}, {} output",
-        cost(sum),
+        "{} input, {} cache read, {cache_write}, {} output",
         number(tokens.input),
         number(tokens.cache_read),
         number(tokens.output),
     )
+}
+
+/// A row, read aloud: numbers in full, because there is no column to see.
+#[must_use]
+pub fn row(name: &str, under: Option<&str>, sum: &UsageSum) -> String {
+    let under = under.map(|text| format!(", {text}")).unwrap_or_default();
+    format!("{name}{under}: {}, {}", cost(sum), counts(&sum.tokens))
 }
 
 #[cfg(test)]

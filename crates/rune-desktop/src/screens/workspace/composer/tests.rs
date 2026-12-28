@@ -74,7 +74,7 @@ fn sent(harness: &Harness) -> Vec<ArchcarRequest> {
 #[test]
 fn an_empty_composer_names_its_parts() {
     let desk = Desk::default();
-    desk.set_context_used(42);
+    desk.set_context_used(84_000, Some(200_000));
     let mut harness = desk.open();
     assert!(harness.snapshot("composer-empty-dark").exists());
     let tree = harness.dump_tree("composer");
@@ -93,6 +93,60 @@ fn an_empty_composer_names_its_parts() {
 
     let mut light = desk.open_in(Harness::builder().light());
     assert!(light.snapshot("composer-empty-light").exists());
+}
+
+#[test]
+fn the_ring_opens_what_the_chat_has_used() {
+    let desk = Desk::default();
+    desk.set_context_used(84_000, Some(200_000));
+    let mut harness = desk.open();
+    let ring = control(keys::CONTEXT);
+    let spoken = |harness: &Harness| {
+        let tree = harness.dump_tree("composer-context");
+        tree.find(&ring).and_then(|node| node.name.clone()).unwrap_or_default()
+    };
+    assert_eq!(spoken(&harness), copy::context_used_label(42));
+    harness.hover(&ring);
+    harness.advance(1.0);
+    for text in [
+        "84,000 of 200,000 tokens used",
+        "Estimated cost: $1.84",
+        "1,200 input, 640,000 cache read, cache write not reported, 9,300 output",
+    ] {
+        assert!(harness.has_text(text), "{text}: {:?}", harness.texts());
+    }
+    harness.snapshot("composer-context-dark");
+    harness.assert_accessible();
+
+    // The agent moved to a model whose window it has not stated.
+    desk.set_context_used(260_000, None);
+    harness.emit(ArchcarEvent::ChatUsageChanged { thread_id: THREAD });
+    assert!(harness.has_text("260K"), "{:?}", harness.texts());
+    assert!(spoken(&harness).contains("has not said yet"));
+
+    let light = Harness::builder().light();
+    desk.set_context_used(182_000, Some(200_000));
+    let mut light = desk.open_in(light);
+    light.hover(&ring);
+    light.advance(1.0);
+    light.snapshot("composer-context-light");
+}
+
+#[test]
+fn pressing_the_ring_opens_its_card_at_once() {
+    let desk = Desk::default();
+    desk.set_context_used(84_000, Some(200_000));
+    let mut harness = desk.open();
+    let full = "84,000 of 200,000 tokens used";
+    assert!(!harness.has_text(full));
+    harness.click(&control(keys::CONTEXT));
+    assert!(harness.has_text(full), "{:?}", harness.texts());
+}
+
+#[test]
+fn a_chat_whose_agent_has_said_nothing_shows_no_ring() {
+    let harness = Desk::default().open();
+    assert!(!harness.has(&control(keys::CONTEXT)));
 }
 
 #[test]

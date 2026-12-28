@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use archductor_core::archcar::harness_contract::ProviderInteractionKind;
 use archductor_core::archcar::protocol::{
     AgentProviderSummary, ArchcarChatLiveSession, ArchcarChatSnapshot, ArchcarChatThread,
-    ArchcarInputKind, ArchcarMessage, ArchcarRequest, ArchcarResponse, QueuedArchcarInput,
+    ArchcarInputKind, ArchcarRequest, ArchcarResponse, QueuedArchcarInput,
 };
-use archductor_core::codex_tui::CodexContextUsage;
+use archductor_core::chat_usage::{ChatUsage, ContextUsage, UsageTokens};
 use archductor_core::provider_interactions::{ProviderInteractionRecord, ProviderInteractionStatus};
 use archductor_core::session_kind::SessionKind;
 use archductor_core::session_state::AgentSessionState;
@@ -32,7 +32,7 @@ struct Inner {
     approval_mode: Option<String>,
     session: Option<AgentSessionState>,
     pending_plan: bool,
-    context_used: Option<u8>,
+    context_used: Option<(i64, Option<i64>)>,
     refuse: bool,
     limit: Option<ChatStop>,
 }
@@ -179,8 +179,8 @@ impl Desk {
         self.lock().pending_plan = pending;
     }
 
-    pub fn set_context_used(&self, percent: u8) {
-        self.lock().context_used = Some(percent);
+    pub fn set_context_used(&self, used: i64, window: Option<i64>) {
+        self.lock().context_used = Some((used, window));
     }
 
     /// The fixture inventory, with this desk's chat in its first workspace.
@@ -370,20 +370,26 @@ impl Desk {
                 .map(str::to_owned)
                 .to_vec(),
             }),
-            ArchcarRequest::GetSessionMessages { thread_id } => Some(ArchcarResponse::SessionMessages {
-                thread_id: *thread_id,
-                messages: vec![ArchcarMessage {
-                    id: 1,
-                    role: "assistant".to_owned(),
-                    content: String::new(),
-                    source: "agent".to_owned(),
-                    inline_event: None,
-                    context_usage: inner.context_used.map(|percent| CodexContextUsage {
-                        percent: Some(percent),
-                        used_tokens: None,
-                        total_tokens: None,
+            ArchcarRequest::GetChatUsage { thread_id } => Some(ArchcarResponse::ChatUsage {
+                usage: ChatUsage {
+                    thread_id: *thread_id,
+                    context: inner.context_used.map(|(used_tokens, window_tokens)| ContextUsage {
+                        used_tokens,
+                        window_tokens,
+                        percent: window_tokens
+                            .and_then(|window| u8::try_from(used_tokens * 100 / window).ok()),
+                        measured_at: 1,
                     }),
-                }],
+                    tokens: Some(UsageTokens {
+                        input: 1_200,
+                        cache_read: 640_000,
+                        cache_write: None,
+                        output: 9_300,
+                        thinking: None,
+                    }),
+                    estimated_cost_micros: Some(1_840_000),
+                    cost_complete: true,
+                },
             }),
             _ => None,
         }

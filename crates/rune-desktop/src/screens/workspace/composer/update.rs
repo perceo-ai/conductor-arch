@@ -17,6 +17,7 @@ use super::usage_limit;
 use crate::commands::CommandId;
 use crate::daemon::DaemonError;
 use crate::domain::chat::Effort;
+use crate::screens::host_setup;
 use crate::screens::workspace::chat::{self, Phase};
 use super::keys;
 use crate::screens::workspace::chats;
@@ -263,9 +264,12 @@ pub fn showing(app: &mut AppState) {
         return;
     }
     let before = std::mem::replace(&mut app.screens.workspace.composer.on_screen, on_screen.clone());
+    if on_screen.iter().any(|thread_id| !before.contains(thread_id)) {
+        host_setup::load_limits(app);
+    }
     for thread_id in on_screen {
         if !before.contains(&thread_id) {
-            sources::load_context_used(app, thread_id);
+            sources::load_usage(app, thread_id);
             saved::restore(app, thread_id);
         }
     }
@@ -288,9 +292,10 @@ pub fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) {
 
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
     match event {
-        ArchcarEvent::TurnCompleted { thread_id, .. } => {
+        ArchcarEvent::ChatUsageChanged { thread_id }
+        | ArchcarEvent::TurnCompleted { thread_id, .. } => {
             if app.screens.workspace.composer.on_screen.contains(thread_id) {
-                sources::load_context_used(app, *thread_id);
+                sources::load_usage(app, *thread_id);
             }
         }
         ArchcarEvent::SessionStarted { thread_id, session_id, kind, .. } if !kind.is_shell() => {
@@ -308,7 +313,7 @@ pub fn on_resync(app: &mut AppState) {
     sources::load_skills(app);
     sources::load_agents(app);
     for thread_id in app.screens.workspace.composer.on_screen.clone() {
-        sources::load_context_used(app, thread_id);
+        sources::load_usage(app, thread_id);
     }
 }
 
