@@ -40,7 +40,7 @@ mod tests;
 pub use at_work::sync as sync_agents_at_work;
 pub use center::view;
 pub use hooks::{
-    can_run, chat_covered, diff_showing, file_opened, on_daemon_event, on_inventory, on_listed, on_resync, on_tick,
+    can_run, chat_covered, file_opened, on_daemon_event, on_inventory, on_listed, on_resync, on_tick,
     run_command,
 };
 pub use model::asking_in;
