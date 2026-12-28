@@ -659,7 +659,7 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           model TEXT,
           input_tokens INTEGER NOT NULL,
           cache_read_tokens INTEGER NOT NULL,
-          cache_write_tokens INTEGER NOT NULL,
+          cache_write_tokens INTEGER,
           output_tokens INTEGER NOT NULL,
           thinking_tokens INTEGER,
           cost_usd REAL
@@ -676,7 +676,7 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           counter TEXT NOT NULL,
           input_tokens INTEGER NOT NULL,
           cache_read_tokens INTEGER NOT NULL,
-          cache_write_tokens INTEGER NOT NULL,
+          cache_write_tokens INTEGER,
           output_tokens INTEGER NOT NULL,
           thinking_tokens INTEGER,
           cost_usd REAL,

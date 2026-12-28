@@ -15,7 +15,7 @@ use crate::provider_events::{
 };
 use crate::provider_projection::{BACKGROUND_AGENT_LAUNCH_BODY, BACKGROUND_AGENT_TASK_SUBTYPE};
 use crate::turn_stop::{claude_failed_result, claude_refusal, claude_result_is_429, TurnStop};
-use crate::usage_records::{claude_usage, UsageReport};
+use crate::usage_records::{claude_usage, ClaudeStart, UsageReport};
 use crate::workspace::SessionKind;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -115,6 +115,8 @@ pub(crate) struct ClaudeManagedAdapter {
     refusal: Option<TurnStop>,
     /// The conversation this process picked up, if it did not begin a new one.
     resumed_session_id: Option<String>,
+    /// Whether that conversation has reported its usage in this process.
+    resume_reported: bool,
     /// The model claude last said it runs.
     model: Option<String>,
 }
@@ -343,6 +345,7 @@ impl ClaudeManagedAdapter {
     pub(crate) fn new(context: HarnessAdapterContext) -> Self {
         Self {
             resumed_session_id: context.native_session_id.clone(),
+            resume_reported: false,
             model: context.controls.model.clone(),
             context,
             parser: ClaudeStreamParser::default(),
@@ -356,17 +359,19 @@ impl ClaudeManagedAdapter {
         }
     }
 
-    fn usage_report(&self, event: &ClaudeProviderEventDraft) -> Option<UsageReport> {
+    fn usage_report(&mut self, event: &ClaudeProviderEventDraft) -> Option<UsageReport> {
         let session = event
             .session_id
             .as_deref()
             .or(self.context.native_session_id.as_deref())?;
-        claude_usage(
-            &event.raw_json,
-            session,
-            self.model.as_deref(),
-            self.resumed_session_id.as_deref() == Some(session),
-        )
+        let start = match self.resumed_session_id.as_deref() {
+            Some(resumed) if resumed == session && self.resume_reported => ClaudeStart::Resumed,
+            Some(resumed) if resumed == session => ClaudeStart::JustResumed,
+            _ => ClaudeStart::New,
+        };
+        let report = claude_usage(&event.raw_json, session, self.model.as_deref(), start)?;
+        self.resume_reported |= start == ClaudeStart::JustResumed;
+        Some(report)
     }
 
     fn provider_context(&self) -> ProviderEventContext {
