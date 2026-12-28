@@ -34,6 +34,7 @@ use archductor_core::workspace::{
     WorkspaceStore, WorkspaceTimelineEvent,
 };
 use archductor_core::workspace_intel::TaskUpdate;
+use archductor_core::workspace_start::WorkspaceFirstMessage;
 use base64::Engine as _;
 use clap::{Parser, Subcommand, ValueEnum};
 use std::collections::{HashMap, HashSet};
@@ -723,6 +724,25 @@ enum ArchcarCommand {
         branch: String,
         #[arg(long)]
         base_ref: Option<String>,
+    },
+    /// Create a workspace and answer at once. With a message, its first chat
+    /// is there too, and the message is sent when the setup script is done.
+    StartWorkspace {
+        repository: String,
+        /// Picked for you when left out, and the branch after it.
+        #[arg(long, default_value = "")]
+        name: String,
+        #[arg(long, default_value = "")]
+        branch: String,
+        #[arg(long)]
+        base_ref: Option<String>,
+        #[arg(long)]
+        message: Option<String>,
+        /// Who gets the message.
+        #[arg(long, default_value = "claude", requires = "message")]
+        agent: String,
+        #[arg(long, requires = "message")]
+        model: Option<String>,
     },
     /// List chat threads for a workspace.
     ChatThreads {
@@ -2433,6 +2453,33 @@ fn run_cli() -> Result<()> {
                         branch,
                         base_ref,
                     })?);
+                }
+                ArchcarCommand::StartWorkspace {
+                    repository,
+                    name,
+                    branch,
+                    base_ref,
+                    message,
+                    agent,
+                    model,
+                } => {
+                    let first_message = message.map(|text| WorkspaceFirstMessage {
+                        text,
+                        kind: SessionKind::new(&agent),
+                        model,
+                    });
+                    let response = client.send(ArchcarRequest::StartWorkspace {
+                        repository,
+                        name,
+                        branch,
+                        base_ref,
+                        first_message,
+                        request_id: None,
+                    })?;
+                    match response {
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        response => print_archcar_response(response),
+                    }
                 }
                 ArchcarCommand::ChatThreads { workspace } => {
                     print_archcar_response(
@@ -6125,6 +6172,10 @@ fn print_archcar_response(response: ArchcarResponse) {
                 eprintln!("warning: {warning}");
             }
         }
+        ArchcarResponse::WorkspaceStarted { name, thread_id } => match thread_id {
+            Some(thread_id) => println!("workspace_started {name} thread={thread_id}"),
+            None => println!("workspace_started {name}"),
+        },
         ArchcarResponse::WorkspaceUpdated { name } => println!("workspace_updated {name}"),
         ArchcarResponse::WorkspaceRemoved { name } => println!("workspace_removed {name}"),
         ArchcarResponse::ReviewCommentAdded { comment } => {
@@ -9693,6 +9744,43 @@ mod tests {
         };
         assert_eq!(repository, "demo");
         assert_eq!(branch, "feature/ws");
+    }
+
+    #[test]
+    fn a_workspace_starts_with_or_without_a_message() {
+        let Command::Archcar {
+            command:
+                ArchcarCommand::StartWorkspace {
+                    repository,
+                    name,
+                    message,
+                    agent,
+                    ..
+                },
+        } = command_of(&[
+            "archductor",
+            "archcar",
+            "start-workspace",
+            "demo",
+            "--message",
+            "fix it",
+        ])
+        else {
+            panic!("expected archcar start-workspace");
+        };
+        assert_eq!((repository.as_str(), name.as_str()), ("demo", ""));
+        assert_eq!(message.as_deref(), Some("fix it"));
+        assert_eq!(agent, "claude");
+        assert!(try_parse(["archductor", "archcar", "start-workspace", "demo"]).is_ok());
+        assert!(try_parse([
+            "archductor",
+            "archcar",
+            "start-workspace",
+            "demo",
+            "--model",
+            "x"
+        ])
+        .is_err());
     }
 
     #[test]

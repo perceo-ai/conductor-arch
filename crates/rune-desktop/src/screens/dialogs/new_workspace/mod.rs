@@ -60,6 +60,8 @@ pub struct Form {
     pub issue: TextEdit,
     pub invalid: Option<Invalid>,
     pub submit: Submit,
+    /// What the button sent last.
+    attempt: Option<submit::Attempt>,
 }
 
 impl Form {
@@ -81,6 +83,7 @@ impl Form {
             issue: TextEdit::new(""),
             invalid: None,
             submit: Submit::Idle,
+            attempt: None,
         }
     }
 }
@@ -249,8 +252,10 @@ fn submit_form(app: &mut AppState, serial: Serial) {
     };
     form.invalid = None;
     form.submit = Submit::Busy;
+    let attempt = submit::Attempt::of(plan, form.attempt.take());
+    form.attempt = Some(attempt.clone());
     app.daemon.clone().run(
-        move |transport| submit::run(transport, plan),
+        move |transport| submit::run(transport, attempt),
         move |app, outcome| update(app, Msg::Answered(serial, outcome)),
     );
 }

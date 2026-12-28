@@ -3,6 +3,7 @@
 use archductor_core::archcar::harness_contract::ProviderInteractionKind;
 use archductor_core::archcar::protocol::ArchcarWorkspaceSummary;
 use archductor_core::github_pr::PullRequestCheckCounts;
+use archductor_core::workspace_start::WorkspacePreparing;
 
 use super::chat::AskKind;
 use super::ids::{ChatId, WorkspaceId};
@@ -153,6 +154,8 @@ pub struct WorkspaceFacts {
     pub open_tasks: usize,
     pub blocked_tasks: usize,
     pub open_todos: usize,
+    /// Set while the workspace is not ready for its first message.
+    pub preparing: Option<WorkspacePreparing>,
 }
 
 impl WorkspaceFacts {
@@ -195,6 +198,7 @@ impl WorkspaceFacts {
             open_tasks: summary.open_tasks,
             blocked_tasks: summary.blocked_tasks,
             open_todos: summary.open_todos,
+            preparing: summary.preparing.clone(),
         }
     }
 

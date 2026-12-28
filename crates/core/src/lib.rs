@@ -76,6 +76,7 @@ pub mod workflow_actions;
 pub mod workspace;
 pub mod workspace_base;
 pub mod workspace_intel;
+pub mod workspace_start;
 
 #[cfg(test)]
 pub(crate) mod test_support;

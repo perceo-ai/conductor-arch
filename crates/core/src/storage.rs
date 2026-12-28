@@ -921,6 +921,24 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         "claimed_by",
         "ALTER TABLE workspace_lifecycle_jobs ADD COLUMN claimed_by TEXT",
     )?;
+    // Who asked for a workspace, so that asking again gives the same one, and
+    // the chat it was started with.
+    ensure_column(
+        conn,
+        "workspace_lifecycle_jobs",
+        "request_id",
+        "ALTER TABLE workspace_lifecycle_jobs ADD COLUMN request_id TEXT",
+    )?;
+    ensure_column(
+        conn,
+        "workspace_lifecycle_jobs",
+        "thread_id",
+        "ALTER TABLE workspace_lifecycle_jobs ADD COLUMN thread_id INTEGER",
+    )?;
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_workspace_lifecycle_jobs_request
+           ON workspace_lifecycle_jobs(request_id) WHERE request_id IS NOT NULL;",
+    )?;
     // Providers ask in batches of questions with labelled options; the original
     // flat `choices_json` cannot hold that shape.
     ensure_column(

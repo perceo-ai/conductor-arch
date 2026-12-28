@@ -1,4 +1,5 @@
 use archductor_core::archcar::protocol::WorkspaceChangeScope;
+use archductor_core::workspace_start::WorkspacePreparing;
 use rune::{El, Tx, col, row};
 use rune_kit::shell::SidebarRow;
 use rune_kit::{Button, ButtonVariant};
@@ -18,6 +19,10 @@ pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
     let open = state.diff_viewer.viewer(workspace).open_file();
     let body = match &panel.files {
         Fetch::Loading => note(ui, copy::LOADING).key("changes-loading"),
+        // Its files are on their way, and so is another look at them.
+        Fetch::Failed(_) if being_made(app, workspace) => {
+            note(ui, copy::LOADING).key("changes-loading")
+        }
         Fetch::Failed(reason) => failed(ui, workspace, reason),
         Fetch::Ready(files) if files.is_empty() => {
             note(ui, copy::none(&panel.scope)).key("changes-empty")
@@ -33,6 +38,16 @@ pub fn view(app: &AppState, ui: &mut Ui, workspace: &str) -> El {
         .role("region")
         .label(copy::TITLE)
         .key("changes-panel")
+}
+
+fn being_made(app: &AppState, workspace: &str) -> bool {
+    let facts = app.inventory.workspace(workspace);
+    facts.is_some_and(|facts| {
+        matches!(
+            facts.preparing,
+            Some(WorkspacePreparing::Creating | WorkspacePreparing::SettingUp)
+        )
+    })
 }
 
 fn header(ui: &mut Ui, workspace: &str, panel: &Panel) -> El {

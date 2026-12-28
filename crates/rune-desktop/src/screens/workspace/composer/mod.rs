@@ -36,6 +36,7 @@ mod mention;
 mod menu;
 mod model;
 mod paste;
+mod preparing;
 mod queue;
 mod recall;
 mod saved;
