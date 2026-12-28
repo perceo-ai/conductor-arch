@@ -284,8 +284,12 @@ archductor archcar fork-chat <thread-id> --through-message-id <id> \
 ```
 
 The fork carries the conversation up to that point, so the new agent starts
-with the context instead of a summary of it. In the app this is on a message's
-menu.
+with the context instead of a summary of it. In the app, every finished turn
+ends with a line that says how long the agent worked and has a **⋯** menu:
+**Copy last message**, **Fork to new chat** and **Fork to new workspace**.
+
+An Archductor cannot be forked, from the app or the command line. Its turns
+show the time and can be copied.
 
 **Link workspaces** when one needs to read another's checkout — a frontend
 workspace that needs the backend branch that is still in flight. The target
