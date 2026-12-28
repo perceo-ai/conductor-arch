@@ -139,6 +139,7 @@ pub(super) fn daemon() -> (FakeDaemon, Disk) {
     daemon.respond(move |request| match request {
         ArchcarRequest::ListWorkspaceFiles { workspace } => Some(ArchcarResponse::WorkspaceFiles {
             workspace: workspace.clone(),
+            truncated: false,
             files: listing(),
         }),
         ArchcarRequest::ReadWorkspaceFile { workspace, path } => {

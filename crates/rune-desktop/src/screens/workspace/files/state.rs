@@ -15,6 +15,11 @@ pub struct Listing {
     pub load: Fetch<()>,
     /// The files, with which folders are open and where the cursor is.
     pub tree: Tree,
+    /// Every file path, as the daemon listed them. The palette searches
+    /// these, whether or not their folders are open.
+    pub paths: Vec<String>,
+    /// The workspace has more files than the daemon listed.
+    pub truncated: bool,
     /// The files changed while this workspace was not on screen, so the
     /// list is read again the next time it is.
     pub stale: bool,
@@ -25,6 +30,8 @@ impl Default for Listing {
         Self {
             load: Fetch::Loading,
             tree: build(&[]),
+            paths: Vec::new(),
+            truncated: false,
             stale: false,
         }
     }
@@ -33,8 +40,8 @@ impl Default for Listing {
 impl Listing {
     /// Take a fresh list of paths. Folders that were open stay open and the
     /// cursor stays where it was, as long as they are still there.
-    pub(super) fn replace(&mut self, files: &[String]) {
-        let mut tree = build(files);
+    pub(super) fn replace(&mut self, files: Vec<String>, truncated: bool) {
+        let mut tree = build(&files);
         for folder in open_folders(&self.tree) {
             if tree.is_branch(&folder) {
                 tree.set_expanded(&folder, true);
@@ -47,29 +54,8 @@ impl Listing {
             }
         }
         self.tree = tree;
-    }
-
-    /// The first `limit` file paths, top to bottom, whether or not their
-    /// folders are open. The palette searches these.
-    pub fn paths(&self, limit: usize) -> Vec<String> {
-        let tree = &self.tree;
-        let mut paths = Vec::new();
-        let mut pending: Vec<String> = tree.children(None).map(str::to_owned).collect();
-        pending.reverse();
-        while let Some(id) = pending.pop() {
-            if paths.len() >= limit {
-                break;
-            }
-            if tree.is_branch(&id) {
-                let mut inside: Vec<String> =
-                    tree.children(Some(&id)).map(str::to_owned).collect();
-                inside.reverse();
-                pending.append(&mut inside);
-            } else {
-                paths.push(id);
-            }
-        }
-        paths
+        self.paths = files;
+        self.truncated = truncated;
     }
 }
 
@@ -139,13 +125,13 @@ mod tests {
     #[test]
     fn folders_start_closed_and_sort_before_files() {
         let mut listing = Listing::default();
-        listing.replace(&paths(&[
+        listing.replace(paths(&[
             "README.md",
             "src/main.rs",
             "src/ui/view.rs",
             "Cargo.toml",
             "docs/guide.md",
-        ]));
+        ]), false);
         assert_eq!(rows(&listing), ["docs", "src", "Cargo.toml", "README.md"]);
         listing.tree.set_expanded("src", true);
         assert_eq!(
@@ -158,13 +144,13 @@ mod tests {
     #[test]
     fn a_new_list_keeps_open_folders_and_the_cursor() {
         let mut listing = Listing::default();
-        listing.replace(&paths(&["src/main.rs", "src/ui/view.rs", "old/gone.rs"]));
+        listing.replace(paths(&["src/main.rs", "src/ui/view.rs", "old/gone.rs"]), false);
         listing.tree.set_expanded("src", true);
         listing.tree.set_expanded("src/ui", true);
         listing.tree.set_expanded("old", true);
         listing.tree.select("src/ui/view.rs");
 
-        listing.replace(&paths(&["src/main.rs", "src/new.rs", "src/ui/view.rs"]));
+        listing.replace(paths(&["src/main.rs", "src/new.rs", "src/ui/view.rs"]), false);
         assert_eq!(
             rows(&listing),
             ["src", "src/ui", "src/ui/view.rs", "src/main.rs", "src/new.rs"]

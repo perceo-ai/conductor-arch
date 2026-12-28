@@ -6,6 +6,13 @@ use crate::daemon::DaemonError;
 use crate::expect_response;
 use crate::state::AppState;
 
+/// The daemon's answer: the paths, and whether there are more.
+#[derive(Debug, Clone)]
+pub struct Files {
+    pub paths: Vec<String>,
+    pub truncated: bool,
+}
+
 #[derive(Debug, Clone)]
 pub enum Msg {
     /// The workspace came on screen.
@@ -16,7 +23,7 @@ pub enum Msg {
     Retry(String),
     Listed {
         workspace: String,
-        result: Result<Vec<String>, DaemonError>,
+        result: Result<Files, DaemonError>,
     },
 }
 
@@ -46,14 +53,13 @@ pub fn update(app: &mut AppState, msg: Msg) {
         }
         Msg::Listed { workspace, result } => {
             let listing = app.screens.workspace.files.listing_mut(&workspace);
-            let result = result.map(|files| listing.replace(&files));
+            let result = result.map(|files| listing.replace(files.paths, files.truncated));
             listing.load.settle(result.map_err(|error| error.to_string()));
         }
     }
 }
 
-/// The daemon decides how many files it lists; nothing here caps or counts
-/// them (see `docs/rune/CLEANUP.md`, "Files").
+/// The daemon decides how many files it lists, and says when there are more.
 fn read(app: &mut AppState, workspace: &str) {
     let request = ArchcarRequest::ListWorkspaceFiles {
         workspace: workspace.to_owned(),
@@ -61,7 +67,10 @@ fn read(app: &mut AppState, workspace: &str) {
     let workspace = workspace.to_owned();
     app.daemon.request(request, move |app, response| {
         let result = response.and_then(|response| {
-            expect_response!(response, ArchcarResponse::WorkspaceFiles { files, .. } => files)
+            expect_response!(response, ArchcarResponse::WorkspaceFiles { files, truncated, .. } => Files {
+                paths: files,
+                truncated,
+            })
         });
         update(app, Msg::Listed { workspace, result });
     });

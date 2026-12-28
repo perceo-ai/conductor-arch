@@ -1313,6 +1313,9 @@ pub enum ArchcarResponse {
     WorkspaceFiles {
         workspace: String,
         files: Vec<String>,
+        /// The workspace has more files than are listed here.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        truncated: bool,
     },
     WorkspaceFileContent {
         workspace: String,
@@ -3114,8 +3117,15 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         ArchcarResponse::ContextPlans { workspace, plans } => {
             format!("context_plans workspace={workspace} count={}", plans.len())
         }
-        ArchcarResponse::WorkspaceFiles { workspace, files } => {
-            format!("workspace_files workspace={workspace} count={}", files.len())
+        ArchcarResponse::WorkspaceFiles {
+            workspace,
+            files,
+            truncated,
+        } => {
+            format!(
+                "workspace_files workspace={workspace} count={} truncated={truncated}",
+                files.len()
+            )
         }
         ArchcarResponse::WorkspaceFileContent {
             workspace,

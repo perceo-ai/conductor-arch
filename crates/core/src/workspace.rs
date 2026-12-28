@@ -308,6 +308,14 @@ pub(crate) const WORKSPACE_CITY_NAMES: [&str; 200] = [
     "sudo-make-me-a-sandwich",
 ];
 
+/// The files of a workspace, as far as they were listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceFileList {
+    pub files: Vec<String>,
+    /// The workspace has more files than are listed here.
+    pub truncated: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Workspace {
     pub id: i64,
@@ -4284,25 +4292,30 @@ impl WorkspaceStore {
     }
 
     /// Flat, sorted list of tracked-ish files under the workspace checkout
-    /// (skips .git/target/node_modules), capped at `cap`. The desktop file
-    /// browser builds the tree client-side from this. Ported from the GTK
-    /// `list_workspace_files` helper.
-    pub fn list_files(&self, name: &str, cap: usize) -> Result<Vec<String>> {
+    /// (skips .git/target/node_modules), cut at `cap`. The desktop file
+    /// browser builds the tree client-side from this.
+    pub fn list_files(&self, name: &str, cap: usize) -> Result<WorkspaceFileList> {
         let workspace = self.get_by_name(name)?;
-        if let Ok(files) = Self::list_files_from_git(&workspace.path, cap) {
-            return Ok(files);
-        }
-        let mut files = Vec::new();
-        Self::list_files_recursive(&workspace.path, &workspace.path, &mut files, cap);
-        files.sort();
+        let mut files = match Self::list_files_from_git(&workspace.path) {
+            Ok(files) => files,
+            Err(_) => {
+                let mut files = Vec::new();
+                // One past the cap, so a list that was cut can be told from
+                // one that just fits.
+                let limit = cap.saturating_add(1);
+                Self::list_files_recursive(&workspace.path, &workspace.path, &mut files, limit);
+                files
+            }
+        };
+        files.sort_unstable();
+        // Git names a file with a merge conflict once per side.
+        files.dedup();
+        let truncated = files.len() > cap;
         files.truncate(cap);
-        Ok(files)
+        Ok(WorkspaceFileList { files, truncated })
     }
 
-    fn list_files_from_git(root: &Path, cap: usize) -> Result<Vec<String>> {
-        if cap == 0 {
-            return Ok(Vec::new());
-        }
+    fn list_files_from_git(root: &Path) -> Result<Vec<String>> {
         let output = git_output_dynamic(
             root,
             &[
@@ -4313,15 +4326,12 @@ impl WorkspaceStore {
                 "--exclude-standard",
             ],
         )?;
-        let mut files = output
+        Ok(output
             .split('\0')
             .filter(|path| !path.is_empty())
             .filter(|path| !Self::skip_workspace_file_path(path))
-            .take(cap)
             .map(str::to_owned)
-            .collect::<Vec<_>>();
-        files.sort();
-        Ok(files)
+            .collect())
     }
 
     fn skip_workspace_file_path(path: &str) -> bool {
@@ -33190,13 +33200,92 @@ spotlight_testing = true
         fs::write(workspace.path.join("target/debug/generated.rs"), "slow\n").unwrap();
         fs::write(workspace.path.join("node_modules/pkg/index.js"), "slow\n").unwrap();
 
-        let files = store.list_files("berlin", 20).unwrap();
+        let list = store.list_files("berlin", 20).unwrap();
+        assert!(!list.truncated);
+        let files = list.files;
 
         assert!(files.contains(&"README.md".to_owned()));
         assert!(files.contains(&"src/main.rs".to_owned()));
         assert!(files.contains(&"notes.md".to_owned()));
         assert!(!files.iter().any(|path| path.starts_with("target/")));
         assert!(!files.iter().any(|path| path.starts_with("node_modules/")));
+    }
+
+    /// Git names tracked files before new ones, so a list cut before it was
+    /// sorted lost every new file first.
+    #[test]
+    fn a_cut_file_list_keeps_the_first_names_and_says_it_was_cut() {
+        let (_temp, store) = test_workspace_store();
+        let root = store.get_by_name("berlin").unwrap().path;
+        fs::write(root.join("AAA-new.md"), "new\n").unwrap();
+        fs::write(root.join("zzz-new.md"), "new\n").unwrap();
+        let all = store.list_files("berlin", 100).unwrap();
+        assert!(!all.truncated);
+
+        let exact = store.list_files("berlin", all.files.len()).unwrap();
+        assert_eq!(exact, all, "a list that just fits is whole");
+
+        let last_kept = all.files.iter().position(|path| path == "AAA-new.md");
+        let cap = last_kept.unwrap() + 1;
+        let cut = store.list_files("berlin", cap).unwrap();
+        assert!(cut.truncated);
+        assert_eq!(cut.files, all.files[..cap], "a new file keeps its place");
+    }
+
+    #[test]
+    fn a_folder_git_cannot_read_is_still_listed_and_says_when_it_is_cut() {
+        let (_temp, store) = test_workspace_store();
+        let root = store.get_by_name("berlin").unwrap().path;
+        fs::remove_file(root.join(".git")).unwrap();
+        fs::write(root.join("notes.md"), "notes\n").unwrap();
+
+        let all = store.list_files("berlin", 100).unwrap();
+        assert!(
+            all.files.contains(&"notes.md".to_owned()),
+            "{:?}",
+            all.files
+        );
+        assert!(
+            !store
+                .list_files("berlin", all.files.len())
+                .unwrap()
+                .truncated
+        );
+        assert!(
+            store
+                .list_files("berlin", all.files.len() - 1)
+                .unwrap()
+                .truncated
+        );
+    }
+
+    #[test]
+    fn a_file_with_a_merge_conflict_is_listed_once() {
+        let (_temp, store) = test_workspace_store();
+        let root = store.get_by_name("berlin").unwrap().path;
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .current_dir(&root)
+                .output()
+                .unwrap()
+        };
+        let commit = |text: &str| {
+            fs::write(root.join("README.md"), text).unwrap();
+            assert!(git(&["commit", "-qam", "edit"]).status.success());
+        };
+        assert!(git(&["branch", "other"]).status.success());
+        commit("ours\n");
+        assert!(git(&["checkout", "-q", "other"]).status.success());
+        commit("theirs\n");
+        assert!(
+            !git(&["merge", "lc/berlin"]).status.success(),
+            "the merge conflicts"
+        );
+
+        let files = store.list_files("berlin", 100).unwrap().files;
+        assert_eq!(files.iter().filter(|path| *path == "README.md").count(), 1);
     }
 
     /// A workspace created with no branch asked for, so its branch is the

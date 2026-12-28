@@ -216,6 +216,7 @@ fn on_a_workspace_with_files() -> Harness {
     daemon.respond(|request| match request {
         ArchcarRequest::ListWorkspaceFiles { workspace } => Some(ArchcarResponse::WorkspaceFiles {
             workspace: workspace.clone(),
+            truncated: false,
             files: vec![
                 "README.md".to_owned(),
                 RETRY.to_owned(),
@@ -264,6 +265,43 @@ fn a_file_of_the_workspace_on_screen_is_found_and_opens_in_its_file_tab() {
     assert_eq!(
         tab.open.as_ref().map(|file| file.path.as_str()),
         Some(RETRY)
+    );
+}
+
+/// Every file is searched, and only the best of many matches are drawn.
+#[test]
+fn a_file_far_down_a_long_list_is_found_and_a_broad_search_is_cut() {
+    let daemon = FakeDaemon::with_inventory(fixtures::inventory());
+    daemon.respond(|request| match request {
+        ArchcarRequest::ListWorkspaceFiles { workspace } => Some(ArchcarResponse::WorkspaceFiles {
+            workspace: workspace.clone(),
+            truncated: false,
+            files: (0..3000)
+                .map(|n| format!("src/file_{n:04}.rs"))
+                .chain(["zz/last_one.md".to_owned()])
+                .collect(),
+        }),
+        _ => None,
+    });
+    let mut harness = Harness::builder()
+        .daemon(daemon)
+        .route(Route::Workspace {
+            name: fixtures::FIRST_WORKSPACE.to_owned(),
+        })
+        .start();
+    harness.press(Key::Command('p'), PRIMARY);
+    type_text(&mut harness, "l");
+    let files = Model::build(harness.state())
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.target, Target::File { .. }))
+        .count();
+    assert_eq!(files, super::model::FILES_SHOWN);
+
+    type_text(&mut harness, "ast_one");
+    assert_eq!(
+        titles(&harness).first().map(String::as_str),
+        Some("zz/last_one.md")
     );
 }
 

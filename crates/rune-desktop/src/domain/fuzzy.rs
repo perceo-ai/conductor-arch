@@ -11,23 +11,27 @@ pub fn matches(query: &str, text: &str) -> bool {
 /// win, then shorter text. `None` when `query` is not a subsequence of `text`.
 #[must_use]
 pub fn score(query: &str, text: &str) -> Option<u32> {
-    let haystack: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
-    let mut cursor = 0_usize;
+    // Walks `text` once and keeps nothing: the palette and the composer score
+    // every path of a workspace on every letter typed.
+    let mut haystack = text.chars().flat_map(char::to_lowercase);
+    let mut length = 0_usize;
     let mut last_hit: Option<usize> = None;
     let mut gaps = 0_usize;
     let mut needles = 0_usize;
     for needle in query.chars().flat_map(char::to_lowercase) {
         needles += 1;
-        let found = cursor + haystack.get(cursor..)?.iter().position(|c| *c == needle)?;
-        gaps += found - cursor;
+        let skipped = haystack.position(|c| c == needle)?;
+        let found = length + skipped;
+        gaps += skipped;
         if last_hit.is_some_and(|hit| found != hit + 1) {
             gaps += 1;
         }
         last_hit = Some(found);
-        cursor = found + 1;
+        length = found + 1;
     }
+    length += haystack.count();
     // Gaps dominate; unmatched length only breaks ties.
-    let rank = gaps * 1000 + haystack.len().saturating_sub(needles);
+    let rank = gaps * 1000 + length.saturating_sub(needles);
     Some(u32::try_from(rank).unwrap_or(u32::MAX))
 }
 

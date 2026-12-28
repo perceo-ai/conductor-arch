@@ -407,6 +407,7 @@ fn a_file_name_in_a_message_is_a_link_that_opens_the_file() {
         };
         Some(ArchcarResponse::WorkspaceFiles {
             workspace: workspace.clone(),
+            truncated: false,
             files: vec!["docs/notes.md".to_owned(), "src/main.rs".to_owned()],
         })
     });
@@ -504,6 +505,7 @@ fn a_file_name_nothing_in_the_workspace_has_says_so() {
         };
         Some(ArchcarResponse::WorkspaceFiles {
             workspace: workspace.clone(),
+            truncated: false,
             files: vec!["src/main.rs".to_owned()],
         })
     });

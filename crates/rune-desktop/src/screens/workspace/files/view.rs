@@ -25,6 +25,18 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
         }
         Fetch::Ready(()) => tree(app, ui, workspace),
     };
+    let cut = (matches!(listing.load, Fetch::Ready(())) && listing.truncated).then(|| {
+        ui::label(
+            &copy::first_files(listing.paths.len()),
+            typography::SMALL,
+            ui.theme.text.label,
+        )
+        .wrap()
+        .px(space::LG)
+        .pb(space::XS)
+        .role("status")
+        .key("files-cut")
+    });
     let heading = ui::label(copy::PANEL, typography::SMALL, ui.theme.text.label)
         .px(space::LG)
         .pt(space::MD)
@@ -35,6 +47,7 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
         .min_h(0.0)
         .fill(ui.theme.surface.panel.into())
         .child(heading)
+        .children(cut)
         .child(body)
         .role("region")
         .label(copy::PANEL)
