@@ -4748,6 +4748,11 @@ fn dispatch_request_with_auth(
         }),
         // ---- Workspace intelligence -------------------------------------
         ArchcarRequest::ListAttention {} => list_attention(state),
+        ArchcarRequest::GetChatUsage { thread_id } => with_store(state, |store| {
+            Ok(ArchcarResponse::ChatUsage {
+                usage: store.chat_usage(thread_id)?,
+            })
+        }),
         ArchcarRequest::ListChatStops { include_past } => with_store(state, |store| {
             Ok(ArchcarResponse::ChatStops {
                 stops: store.list_chat_stops(include_past)?,
@@ -7813,6 +7818,7 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::ListTasks { .. }
             | ArchcarRequest::ListAttention {}
             | ArchcarRequest::ListChatStops { .. }
+            | ArchcarRequest::GetChatUsage { .. }
             | ArchcarRequest::ListArchductors {}
             | ArchcarRequest::GetArchductor { .. }
             | ArchcarRequest::ListSummaries { .. }

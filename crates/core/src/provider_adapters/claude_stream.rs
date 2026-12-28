@@ -10,6 +10,7 @@ use crate::archcar::harness_contract::{
     NativeWrite, ProviderInteractionDraft, ProviderInteractionKind, ProviderInteractionResolution,
     SupportMode, CORE_HARNESS_FEATURES, MANAGED_HARNESS_CONTRACT_VERSION,
 };
+use crate::chat_usage::{claude_context, claude_window};
 use crate::provider_events::{
     ProviderEventContext, ProviderEventDraft, ProviderEventKind, ProviderEventPhase,
 };
@@ -769,6 +770,10 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                 );
             }
 
+            if let Some(fill) = claude_context(&event.raw_json) {
+                effects.push(HarnessEffect::ContextMeasured(fill));
+            }
+
             match lifecycle_signal {
                 Some(ClaudeLifecycleSignal::Initialized(init)) => {
                     self.tracker.note_initialized();
@@ -806,6 +811,9 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                     }
                     if let Some(report) = self.usage_report(&event) {
                         effects.push(HarnessEffect::UsageReported(report));
+                    }
+                    if let Some(window) = claude_window(&event.raw_json, self.model.as_deref()) {
+                        effects.push(HarnessEffect::ContextMeasured(window));
                     }
                     let refusal = self.refusal.take();
                     if status == ClaudeResultStatus::Success {

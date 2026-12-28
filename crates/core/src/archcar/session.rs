@@ -26,6 +26,7 @@ use crate::archcar::protocol::{
     session_harness_capabilities_for_descriptor, ArchcarEvent, ArchcarInputDelivery,
     ArchcarInputKind, SessionHarnessCapabilities,
 };
+use crate::chat_usage::{codex_context, ContextFill};
 use crate::codex_tui::codex_screen_ready_for_input;
 use crate::harness::{normalize_agent_harness_options, FORCED_APPROVAL_MODE};
 use crate::provider_adapters::acp::AcpAdapter;
@@ -1269,7 +1270,10 @@ fn apply_harness_effect(
             clear_turn_stop(runtime_store, event_tx, started.thread_id);
         }
         HarnessEffect::UsageReported(report) => {
-            record_usage(runtime_store, started.thread_id, &report);
+            record_usage(runtime_store, event_tx, started.thread_id, &report);
+        }
+        HarnessEffect::ContextMeasured(fill) => {
+            record_context_fill(runtime_store, event_tx, started.thread_id, fill);
         }
         HarnessEffect::InterruptSettled {
             retained_local_input_ids,
@@ -3416,7 +3420,11 @@ fn run_codex_app_server_session_loop(
                         provider_thread_id.as_deref(),
                         connection.model.as_deref(),
                     ) {
-                        record_usage(&runtime_store, started.thread_id, &report);
+                        record_usage(&runtime_store, &event_tx, started.thread_id, &report);
+                    }
+                    if let Some(fill) = codex_context(&message.value, provider_thread_id.as_deref())
+                    {
+                        record_context_fill(&runtime_store, &event_tx, started.thread_id, fill);
                     }
                     match turn_stops.observe(&message.value, provider_thread_id.as_deref()) {
                         Some(CodexStopSignal::TurnStarted) => {
@@ -6221,13 +6229,43 @@ fn record_turn_stop(
 
 /// Best effort too: a figure that cannot be stored must not disturb the chat.
 /// The totals come again with the next turn, which then records both.
-fn record_usage(runtime_store: &RuntimeSessionStore, thread_id: i64, report: &UsageReport) {
-    if let Err(err) = runtime_store.record_usage(thread_id, report) {
-        warn!(
+fn record_usage(
+    runtime_store: &RuntimeSessionStore,
+    event_tx: &Sender<ArchcarEvent>,
+    thread_id: i64,
+    report: &UsageReport,
+) {
+    announce_usage(
+        runtime_store.record_usage(thread_id, report),
+        event_tx,
+        thread_id,
+    );
+}
+
+fn record_context_fill(
+    runtime_store: &RuntimeSessionStore,
+    event_tx: &Sender<ArchcarEvent>,
+    thread_id: i64,
+    fill: ContextFill,
+) {
+    announce_usage(
+        runtime_store.record_context_fill(thread_id, fill),
+        event_tx,
+        thread_id,
+    );
+}
+
+fn announce_usage(changed: anyhow::Result<bool>, event_tx: &Sender<ArchcarEvent>, thread_id: i64) {
+    match changed {
+        Ok(true) => {
+            let _ = event_tx.send(ArchcarEvent::ChatUsageChanged { thread_id });
+        }
+        Ok(false) => {}
+        Err(err) => warn!(
             thread_id,
             error = %format!("{err:#}"),
             "could not record what the turn used"
-        );
+        ),
     }
 }
 
