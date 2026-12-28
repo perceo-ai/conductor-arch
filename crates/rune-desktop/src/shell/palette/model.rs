@@ -1,7 +1,10 @@
 //! What the palette lists, and in what order.
 
+use std::ops::Range;
+
 use crate::commands::{self, COMMANDS, CommandId};
 use crate::domain::fuzzy;
+use crate::screens::settings::Section;
 use crate::shell::sidebar::model::{SidebarInput, SidebarModel};
 use crate::state::AppState;
 use crate::strings::palette as copy;
@@ -14,12 +17,24 @@ pub(super) const FILES_SHOWN: usize = 100;
 /// by its repository's name ranks below anything found by its own.
 const HINT_PENALTY: u32 = 100_000;
 
+/// How much closer a match counts for having been run from the palette
+/// before: ten letters skipped. Enough to win between two like results, and
+/// not enough to beat a plain match with a scattered one.
+const RECENT_HEAD_START: u32 = 10_000;
+
 /// What running a result does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Command(CommandId),
     Workspace(String),
     Archductor(i64),
+    /// An open chat of a workspace.
+    Chat {
+        workspace: String,
+        chat: i64,
+    },
+    /// A page of the settings screen.
+    Settings(Section),
     /// A file of the workspace on screen, by its path in the workspace.
     File {
         workspace: String,
@@ -38,6 +53,8 @@ pub struct Entry {
     pub keys: Option<Vec<String>>,
     /// Whether it was run from the palette earlier this session.
     pub recent: bool,
+    /// The parts of `title` that match the query, as ranges of bytes.
+    pub marks: Vec<Range<usize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +64,28 @@ pub struct Model {
     pub cursor: usize,
     /// How many files were searched, when the workspace has more.
     pub files_cut: Option<usize>,
+}
+
+impl Entry {
+    fn new(target: Target, title: String, hint: String) -> Self {
+        Self {
+            target,
+            title,
+            hint,
+            keys: None,
+            recent: false,
+            marks: Vec::new(),
+        }
+    }
+
+    /// Whether this is listed only once something is typed: a chat, a
+    /// settings page or a file. Listed unasked, they would bury the rest.
+    const fn only_searched(&self) -> bool {
+        matches!(
+            self.target,
+            Target::Chat { .. } | Target::Settings(_) | Target::File { .. }
+        )
+    }
 }
 
 impl Model {
@@ -62,18 +101,31 @@ impl Model {
                     recent: recency(&entry).is_some(),
                     ..entry
                 })
+                .filter(|entry| entry.recent || !entry.only_searched())
                 .collect();
             // Stable, so everything not recent keeps its listed order.
             entries.sort_by_key(|entry| recency(entry).unwrap_or(usize::MAX));
             entries
         } else {
-            // Files are found only by searching: listed unasked, they would
-            // bury the commands.
+            let asked = PullRequestQuery::parse(query);
             let mut ranked: Vec<(u32, Entry)> = everything(app)
-                .filter_map(|entry| Some((rank(query, &entry)?, entry)))
+                .filter_map(|entry| {
+                    by_pull_request(app, asked.as_ref(), &entry)
+                        .or_else(|| Some((rank(query, &entry)?, entry)))
+                })
                 .chain(files(app, query))
+                .map(|(rank, entry)| {
+                    let recent = recency(&entry).is_some();
+                    let head_start = if recent { RECENT_HEAD_START } else { 0 };
+                    let entry = Entry {
+                        recent,
+                        marks: fuzzy::marks(query, &entry.title),
+                        ..entry
+                    };
+                    (rank.saturating_sub(head_start), entry)
+                })
                 .collect();
-            ranked.sort_by_key(|(rank, _)| *rank);
+            ranked.sort_by_key(|(rank, entry)| (*rank, recency(entry).unwrap_or(usize::MAX)));
             ranked.into_iter().map(|(_, entry)| entry).collect()
         };
         let cursor = palette.cursor().min(entries.len().saturating_sub(1));
@@ -91,14 +143,75 @@ impl Model {
     }
 }
 
+/// A pull request typed or pasted into the search: `#318`, `318`, or its
+/// link.
+struct PullRequestQuery<'a> {
+    number: i64,
+    /// The link up to its number, when a link was pasted. Two repositories
+    /// can each have a pull request 318.
+    link: Option<&'a str>,
+}
+
+impl<'a> PullRequestQuery<'a> {
+    fn parse(query: &'a str) -> Option<Self> {
+        const PULL: &str = "/pull/";
+        let (link, number) = match query.find(PULL) {
+            Some(at) => {
+                let (link, rest) = query.split_at(at + PULL.len());
+                // A link can go on to a tab or a comment of the pull request.
+                let digits = rest
+                    .find(|c: char| !c.is_ascii_digit())
+                    .unwrap_or(rest.len());
+                (Some(link), rest.get(..digits)?)
+            }
+            None => (None, query.strip_prefix('#').unwrap_or(query)),
+        };
+        let number = number.parse().ok().filter(|number| *number > 0)?;
+        Some(Self { number, link })
+    }
+
+    fn is(&self, number: i64, url: Option<&str>) -> bool {
+        let same_place = match (self.link, url) {
+            (Some(link), Some(url)) => url
+                .strip_prefix(link)
+                .is_some_and(|rest| rest.parse() == Ok(number)),
+            _ => true,
+        };
+        self.number == number && same_place
+    }
+}
+
+/// `entry` as the best match, when it is the workspace of the pull request
+/// that was asked for.
+fn by_pull_request(
+    app: &AppState,
+    asked: Option<&PullRequestQuery<'_>>,
+    entry: &Entry,
+) -> Option<(u32, Entry)> {
+    let asked = asked?;
+    let Target::Workspace(name) = &entry.target else {
+        return None;
+    };
+    let summary = app.inventory.workspace_summary(name)?;
+    let number = summary.pull_request_number?;
+    if !asked.is(number, summary.pull_request_url.as_deref()) {
+        return None;
+    }
+    let entry = Entry {
+        hint: copy::pull_request(number, &entry.hint),
+        ..entry.clone()
+    };
+    Some((0, entry))
+}
+
 fn rank(query: &str, entry: &Entry) -> Option<u32> {
     fuzzy::score(query, &entry.title).or_else(|| {
         fuzzy::score(query, &entry.hint).map(|score| score.saturating_add(HINT_PENALTY))
     })
 }
 
-/// Every result, unfiltered: commands in table order, then workspaces in
-/// sidebar order, then Archductors.
+/// Every result but the files, unfiltered: commands in table order, then
+/// workspaces in sidebar order, then Archductors, settings pages and chats.
 fn everything(app: &AppState) -> impl Iterator<Item = Entry> {
     let sidebar = SidebarModel::build(SidebarInput {
         inventory: &app.inventory,
@@ -116,31 +229,43 @@ fn everything(app: &AppState) -> impl Iterator<Item = Entry> {
         })
         .filter(|command| commands::available(app, command.id))
         .map(|command| Entry {
-            target: Target::Command(command.id),
-            title: command.label.to_owned(),
-            hint: command.group.title().to_owned(),
             keys: commands::keymap::keycaps(&app.prefs.keymap, command.id),
-            recent: false,
-        })
-        .collect::<Vec<_>>();
-    let workspaces = sidebar.groups.into_iter().flat_map(|group| {
-        let repository = group.name;
-        group.rows.into_iter().map(move |row| Entry {
-            target: Target::Workspace(row.name),
-            title: row.title,
-            hint: repository.clone(),
-            keys: None,
-            recent: false,
-        })
+            ..Entry::new(
+                Target::Command(command.id),
+                command.label.to_owned(),
+                command.group.title().to_owned(),
+            )
+        });
+    let mut workspaces = Vec::new();
+    let mut chats = Vec::new();
+    for group in sidebar.groups {
+        for row in group.rows {
+            let open = app.screens.archductor.catalog.chats(&row.name);
+            // A chat nobody has named has nothing to be found by.
+            for chat in open.iter().filter(|chat| !chat.title.is_empty()) {
+                let target = Target::Chat {
+                    workspace: row.name.clone(),
+                    chat: chat.id,
+                };
+                chats.push(Entry::new(target, chat.title.clone(), row.title.clone()));
+            }
+            let target = Target::Workspace(row.name);
+            workspaces.push(Entry::new(target, row.title, group.name.clone()));
+        }
+    }
+    let archductors = sidebar.archductors.into_iter().map(|row| {
+        let target = Target::Archductor(row.id);
+        Entry::new(target, row.name, copy::ARCHDUCTOR.to_owned())
     });
-    let archductors = sidebar.archductors.into_iter().map(|row| Entry {
-        target: Target::Archductor(row.id),
-        title: row.name,
-        hint: copy::ARCHDUCTOR.to_owned(),
-        keys: None,
-        recent: false,
+    let settings = Section::ALL.into_iter().map(|section| {
+        let title = section.title().to_owned();
+        Entry::new(Target::Settings(section), title, copy::SETTINGS.to_owned())
     });
-    commands.into_iter().chain(workspaces).chain(archductors)
+    commands
+        .chain(workspaces)
+        .chain(archductors)
+        .chain(settings)
+        .chain(chats)
 }
 
 /// The files of the workspace on screen that match `query` best, once its
@@ -167,17 +292,11 @@ fn files(app: &AppState, query: &str) -> Vec<(u32, Entry)> {
     found
         .into_iter()
         .map(|(rank, path)| {
-            let entry = Entry {
-                target: Target::File {
-                    workspace: workspace.to_owned(),
-                    path: path.clone(),
-                },
-                title: path,
-                hint: copy::FILE.to_owned(),
-                keys: None,
-                recent: false,
+            let target = Target::File {
+                workspace: workspace.to_owned(),
+                path: path.clone(),
             };
-            (rank, entry)
+            (rank, Entry::new(target, path, copy::FILE.to_owned()))
         })
         .collect()
 }

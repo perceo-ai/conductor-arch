@@ -13,6 +13,12 @@ pub fn rows(thread_id: i64) -> String {
     format!("chat-rows-{thread_id}")
 }
 
+/// The button that goes back to the end of a chat.
+#[must_use]
+pub fn to_end(thread_id: i64) -> String {
+    format!("chat-to-end-{thread_id}")
+}
+
 /// One row. A `/` would read as a path separator in a key, so it is
 /// replaced.
 #[must_use]
@@ -36,6 +42,12 @@ pub fn rail_tick(thread_id: i64, mark: usize) -> String {
 #[must_use]
 pub fn prose(id: &str) -> String {
     format!("{}-text", row(id))
+}
+
+/// The button that copies part `what` of a row, by row id.
+#[must_use]
+pub fn copy(id: &str, what: &str) -> String {
+    format!("{}-copy-{what}", row(id))
 }
 
 /// The bubble around a sent message, by row id.

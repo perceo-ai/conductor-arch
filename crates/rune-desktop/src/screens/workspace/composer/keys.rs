@@ -76,4 +76,5 @@ pub const CONTINUE: &str = "continue";
 pub const TAKE_BACK: &str = "take-back";
 pub const RESTART: &str = "restart";
 pub const DISMISS: &str = "dismiss";
+pub const COPY_PROBLEM: &str = "copy-problem";
 pub const QUEUE: &str = "queue";

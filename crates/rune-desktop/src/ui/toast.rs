@@ -8,10 +8,11 @@
 use rune::{El, Icon, LiveRegion, Tx, col, icon, row};
 use rune_kit::{Button, ButtonVariant, ToastEffect, ToastEvent, ToastStack};
 
-use super::overlay::{self, Action, Msg};
+use super::copied::{Copied, copy_button};
+use super::overlay::{self, Action, Msg, Overlays};
 use super::{Ui, icons, label};
 use crate::state::AppState;
-use crate::strings::toast as copy;
+use crate::strings::{copied as copied_copy, toast as copy};
 use crate::theme::{Rgba, Theme, size, space, timing, typography};
 
 /// How serious a toast is.
@@ -165,6 +166,15 @@ impl Toast {
         }
     }
 
+    /// Everything it says, for copying.
+    fn text(&self) -> String {
+        self.detail
+            .iter()
+            .fold(self.message.clone(), |text, detail| {
+                format!("{text}\n{detail}")
+            })
+    }
+
     /// Two toasts with the same identity are the same message.
     fn identity(&self) -> String {
         format!("{:?}\u{1f}{}", self.level, self.message)
@@ -257,7 +267,7 @@ fn toast_key(id: u64) -> String {
     format!("toast-{id}")
 }
 
-fn card(id: u64, toast: &Toast, ui: &Ui) -> El {
+fn card(id: u64, toast: &Toast, copied: &Copied, ui: &Ui) -> El {
     let theme = &ui.theme;
     let key = toast_key(id);
     let dismiss = move |app: &mut AppState| overlay::update(app, Msg::DismissToast(id));
@@ -294,6 +304,18 @@ fn card(id: u64, toast: &Toast, ui: &Ui) -> El {
         }
         None => words,
     };
+    // An error is what people pass on, so it can be taken whole.
+    let copy = (toast.level == Level::Error).then(|| {
+        let key = format!("{key}-copy");
+        let text = toast.text();
+        copy_button(
+            copied.is(&key),
+            &ui.kit,
+            &key,
+            copied_copy::COPY_ERROR,
+            text,
+        )
+    });
     // Our own close button: the kit's is smaller than a comfortable target.
     let on_dismiss = toast.on_dismiss.clone();
     let close = super::icon_button(&icons::X, copy::DISMISS)
@@ -311,6 +333,7 @@ fn card(id: u64, toast: &Toast, ui: &Ui) -> El {
         .gap(space::MD)
         .child(glyph)
         .child(words)
+        .children(copy)
         .child(close);
     // An error interrupts; anything else waits for the reader to be idle.
     let (role, live) = if toast.level == Level::Error {
@@ -330,7 +353,8 @@ fn card(id: u64, toast: &Toast, ui: &Ui) -> El {
 }
 
 /// Draw the toast stack into the overlay layer.
-pub(super) fn draw(toasts: &Toasts, ui: &mut Ui) {
+pub(super) fn draw(overlays: &Overlays, ui: &mut Ui) {
+    let toasts = &overlays.toasts;
     if toasts.is_empty() {
         return;
     }
@@ -339,7 +363,7 @@ pub(super) fn draw(toasts: &Toasts, ui: &mut Ui) {
         .entries()
         .iter()
         .fold(rune_kit::ToastRegion::new(), |region, entry| {
-            region.toast(card(entry.id, &entry.options, ui))
+            region.toast(card(entry.id, &entry.options, &overlays.copied, ui))
         })
         .pin(None, None, Some(space::XL), Some(space::XL))
         .gap(space::MD)

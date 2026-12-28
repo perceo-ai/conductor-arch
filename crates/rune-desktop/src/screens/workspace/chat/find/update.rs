@@ -9,7 +9,7 @@ use rune::{LiveRegion, Tx};
 use super::super::keys;
 use super::super::state::Chat;
 use super::super::update::chats;
-use super::state::State;
+use super::state::{Bring, State};
 use crate::daemon::{DaemonError, Transport};
 use crate::domain::chat::ask;
 use crate::domain::chat::search::{self, Index, Match};
@@ -64,6 +64,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
                     landed: chat.find.current_row.take(),
                     ..State::default()
                 };
+                chat.cards.keep_revealed();
             }
         }
     }
@@ -96,6 +97,34 @@ pub fn close(app: &mut AppState, thread_id: i64, tx: &mut Tx) {
     }
 }
 
+/// Open the cards that hide match `found`, and close those opened for the
+/// match before.
+fn reveal(chat: &mut Chat, index: &Index, found: Match) {
+    let path = index.path(found);
+    // The card of the row that matched opens only when its line does not
+    // already say it.
+    let hidden = if index.in_body(found, &chat.find.searched) {
+        path
+    } else {
+        path.split_last().map_or(path, |(_, above)| above)
+    };
+    // The row itself is named even so: it may be further back than an open
+    // card shows.
+    chat.cards.reveal(hidden, path);
+    chat.find.current_path = path.to_vec();
+}
+
+/// Scroll to the match on show, whose row is held.
+fn land(chat: &mut Chat, key: String) {
+    chat.find.awaiting_row = None;
+    chat.scroll.jump_to(key);
+    let nested = chat.find.current_path.get(1..).and_then(<[String]>::last);
+    chat.find.bring = nested.map(|row| Bring {
+        row: keys::row(row),
+        drawn: false,
+    });
+}
+
 /// Make match `at` the one on show and bring its row into view. A row
 /// older than the rows held is asked for first.
 fn go_to(chat: &mut Chat, at: usize) {
@@ -112,10 +141,11 @@ fn go_to(chat: &mut Chat, at: usize) {
     find.current = Some(at);
     find.current_row = Some(row.clone());
     find.announce = true;
+    find.bring = None;
+    reveal(chat, &index, found);
     let key = keys::row(&row);
     if chat.has_row_key(&key) {
-        chat.find.awaiting_row = None;
-        chat.scroll.jump_to(key);
+        land(chat, key);
         return;
     }
     chat.find.awaiting_row = Some(row);
@@ -134,8 +164,7 @@ pub fn read(chat: &mut Chat) {
     };
     let key = keys::row(&row);
     if chat.has_row_key(&key) {
-        chat.find.awaiting_row = None;
-        chat.scroll.jump_to(key);
+        land(chat, key);
     } else if chat.withheld > 0 {
         chat.limit += WINDOW_STEP;
         chat.sync.flush();
@@ -167,30 +196,40 @@ fn searched(app: &mut AppState, thread_id: i64, result: Result<Found, DaemonErro
     };
     find.failed = None;
     find.stale = false;
-    let held = find.current_row.take();
-    let place = held
-        .as_deref()
-        .and_then(|row| found.index.position_of(&found.matches, row))
+    let held_row = find.current_row.take();
+    let held = std::mem::take(&mut find.current_path);
+    let place = found
+        .index
+        .position_of(&found.matches, &held)
         .or_else(|| {
             let reading = reading.as_deref().filter(|_| !at_end);
             found.index.nearest(&found.matches, reading)
         });
-    let moved = place.and_then(|at| found.matches.get(at)).and_then(|at| found.index.row_id(*at))
-        != held.as_deref();
+    let on = place.and_then(|at| found.matches.get(at)).copied();
+    let moved = on.is_none_or(|on| found.index.path(on) != held);
+    let retyped = find.searched != found.query;
+    let index = Arc::clone(&found.index);
     find.index = Some(found.index);
     find.matches = found.matches;
     find.searched = found.query;
     find.current = None;
     match place {
         // The reader is already on this match: leave the view where it is.
+        // What was typed since can be in a part of it that is still hidden.
+        // With nothing typed the chat has only grown, and a card the reader
+        // closed meanwhile stays closed.
         Some(at) if !moved => {
             find.current = Some(at);
-            find.current_row = held;
+            find.current_row = held_row;
+            if let Some(on) = on.filter(|_| retyped) {
+                reveal(chat, &index, on);
+            }
         }
         Some(at) => go_to(chat, at),
         None => {
             find.awaiting_row = None;
             find.announce = true;
+            chat.cards.reveal(&[], &[]);
         }
     }
 }
@@ -219,8 +258,11 @@ fn start(app: &mut AppState, thread_id: i64) {
         find.searched.clear();
         find.current = None;
         find.current_row = None;
+        find.current_path.clear();
+        find.bring = None;
         find.awaiting_row = None;
         find.failed = None;
+        chat.cards.reveal(&[], &[]);
         return;
     }
     if chat.find.searching {
@@ -261,6 +303,20 @@ pub fn on_tick(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         let find = &mut chat.find;
         if !find.open {
             continue;
+        }
+        // One frame after the jump to the row that holds it: by then its
+        // card is drawn open, and the two scrolls do not compete.
+        match &mut find.bring {
+            Some(bring) if bring.drawn => {
+                tx.scroll_into_view(bring.row.clone());
+                find.bring = None;
+            }
+            Some(bring) => {
+                bring.drawn = true;
+                tx.wake_at(clock);
+                changed = true;
+            }
+            None => {}
         }
         let typed = find.typing.poll(clock, tx);
         let rescan = find.rescan.poll(clock, tx) && find.stale;

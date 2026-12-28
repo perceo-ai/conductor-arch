@@ -1,9 +1,11 @@
 //! The command palette: one search field over every command that can run
-//! now, every workspace in the sidebar, every Archductor, and the files of
-//! the workspace on screen.
+//! now, every workspace in the sidebar and its open chats, every Archductor,
+//! the settings pages, and the files of the workspace on screen. A
+//! workspace is also found by its pull request's number or link.
 //!
 //! The state is the query and a cursor; the list is worked out from the
-//! inventory each frame, so it is never stale.
+//! inventory each frame, so it is never stale. The inventory does not hold
+//! the chats, so they are read each time the palette opens.
 
 mod model;
 #[cfg(test)]
@@ -13,7 +15,10 @@ mod view;
 use rune::{TextEdit, Tx};
 
 use crate::commands;
-use crate::screens::workspace::file_tab;
+use crate::domain::ChatId;
+use crate::screens::archductor::catalog;
+use crate::screens::settings;
+use crate::screens::workspace::{chat_tabs, file_tab};
 use crate::state::{AppState, Route};
 use crate::update::{Msg, update};
 
@@ -89,6 +94,7 @@ pub fn open(app: &mut AppState, tx: &mut Tx) {
     palette.cursor_query.clear();
     palette.open = true;
     tx.focus(INPUT, false);
+    catalog::load(app);
 }
 
 pub fn close(app: &mut AppState) {
@@ -134,6 +140,13 @@ pub fn run(app: &mut AppState, tx: &mut Tx, index: usize) {
             commands::invoke(app, tx, id);
         }
         Target::Workspace(name) => update(app, Msg::Navigate(Route::Workspace { name })),
+        Target::Chat { workspace, chat } => {
+            chat_tabs::go_to(app, &workspace, ChatId(chat));
+        }
+        Target::Settings(section) => {
+            settings::update(app, settings::Msg::Jump(section, None));
+            update(app, Msg::Navigate(Route::Settings));
+        }
         Target::Archductor(id) => update(app, Msg::Navigate(Route::Archductor { id })),
         Target::File { workspace, path } => {
             file_tab::update(app, file_tab::Msg::Open { workspace, path });

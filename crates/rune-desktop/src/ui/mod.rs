@@ -7,6 +7,7 @@
 mod agent_model;
 pub mod ansi;
 mod async_action;
+mod copied;
 pub mod dialog;
 pub mod diff;
 mod diff_stat;
@@ -42,6 +43,7 @@ use crate::theme::{Theme, typography};
 
 pub use agent_model::{AgentModelSelect, choice_id as agent_model_choice_id};
 pub use async_action::{AsyncAction, AsyncRow};
+pub use copied::{Copied, copy_button};
 pub use diff_stat::diff_stat;
 pub use empty_state::{EmptyState, empty_state};
 pub use file_icons::{file_icon, folder_icon};

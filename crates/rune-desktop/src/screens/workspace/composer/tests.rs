@@ -159,6 +159,9 @@ fn a_refused_message_comes_back_with_the_reason() {
     assert!(harness.has_text(copy::SEND_FAILED), "{:?}", harness.texts());
     assert!(harness.snapshot("composer-error-dark").exists());
     harness.assert_accessible();
+    harness.click(&control(keys::COPY_PROBLEM));
+    let copied = harness.take_copied().unwrap_or_default();
+    assert!(copied.starts_with(copy::SEND_FAILED), "{copied}");
 
     desk.refuse(false);
     harness.click(&control(keys::RESTART));

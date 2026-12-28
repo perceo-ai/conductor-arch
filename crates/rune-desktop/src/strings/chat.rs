@@ -9,6 +9,8 @@ pub const EMPTY_DETAIL: &str = "Send a message to start the chat.";
 pub const LOADING: &str = "Loading chat…";
 pub const LOAD_FAILED_TITLE: &str = "This chat could not be loaded";
 pub const RETRY: &str = "Try again";
+/// The button that goes back to the newest message.
+pub const TO_END: &str = "Go to the newest message";
 pub const RAIL_LABEL: &str = "Your messages";
 pub const RAIL_HELP: &str = "Use the arrow keys to move between your messages";
 pub const EMPTY_MESSAGE: &str = "Empty message";

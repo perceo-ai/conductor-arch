@@ -56,6 +56,7 @@ impl Catalog {
     }
 
     #[cfg(test)]
+    #[must_use]
     pub fn with(chats: &[(&str, &[(i64, &str)])]) -> Self {
         Self {
             chats: chats
