@@ -6,9 +6,9 @@ use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use rune::{El, col, icon, row};
 use rune_kit::{Button, ButtonVariant};
 
-use super::keys;
 use super::model::{self, Target};
 use super::update::{Msg, report, update};
+use super::{handoff, keys};
 use crate::expect_response;
 use crate::screens::workspace::chat::{self, Limit};
 use crate::state::AppState;
@@ -38,13 +38,14 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
         .child(line(&resets))
         .child(line(&copy::next(stop, queued, utc_offset.unwrap_or_default(), now)));
     let button = |label: &str, variant: ButtonVariant, cancel: bool, key: &str| {
-        Button::new(label)
+        let button = Button::new(label)
             .variant(variant)
             .on_press(move |app: &mut AppState| {
                 update(app, Msg::Continue { thread_id, stop_id, cancel });
             })
             .build(&ui.kit)
-            .key(keys::control(thread_id, key))
+            .key(keys::control(thread_id, key));
+        handoff::to_message_field(thread_id, button)
     };
     let card = row()
         .key(keys::control(thread_id, keys::LIMIT))
