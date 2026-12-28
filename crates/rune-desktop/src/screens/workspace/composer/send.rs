@@ -96,6 +96,7 @@ fn request(
                 kind: ArchcarInputKind::User,
                 session_kind: target.agent,
                 verbatim: false,
+                from_agent: false,
             },
         ),
     }

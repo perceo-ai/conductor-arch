@@ -339,6 +339,7 @@ fn a_stop_reads_as_one_sentence() {
         cleared_at: None,
         waiting_messages: 2,
         holds_queue: true,
+        sends_at: Some(RESET + 60),
         parked: false,
         shapes: Vec::new(),
     };
@@ -355,12 +356,13 @@ fn a_stop_reads_as_one_sentence() {
         waiting(&stop).as_deref(),
         Some("2 messages wait and will be sent by themselves")
     );
+    // Another chat's weekly limit counts for this one too.
+    stop.sends_at = Some(RESET + 7200);
     assert_eq!(
-        stop.describe_waiting(RESET + 12 * 3600 + 1).as_deref(),
-        Some("2 messages wait until you send another"),
-        "slept too long"
+        waiting(&stop).as_deref(),
+        Some("2 messages wait and will be sent by themselves in 2h 0m")
     );
-    stop.parked = true;
+    stop.sends_at = None;
     stop.waiting_messages = 1;
     assert_eq!(
         waiting(&stop).as_deref(),
@@ -538,4 +540,232 @@ fn a_limit_from_before_the_update_holds_the_queue_after_it() {
     let store = WorkspaceStore::open(updated).unwrap();
     assert!(store.chat_queue_is_held(thread_id).unwrap());
     assert_eq!(store.held_queues_due(reset + 60).unwrap().len(), 1);
+}
+
+/// Two chats of one provider with a message each; the first one's 5-hour limit
+/// opens at the returned time.
+fn two_waiting_chats(temp: &tempfile::TempDir) -> (WorkspaceStore, i64, i64, i64) {
+    let (store, first) = store_with_chat(temp);
+    let second = store
+        .create_chat_thread("helix", "claude", "Second", None)
+        .unwrap()
+        .id;
+    for thread in [first, second] {
+        queue_follow_up(&store, thread);
+    }
+    let reset = epoch_now() + 1000;
+    store
+        .record_turn_stop(first, &limit_until(Some(reset)))
+        .unwrap();
+    (store, first, second, reset)
+}
+
+fn queue_follow_up(store: &WorkspaceStore, thread_id: i64) {
+    store
+        .enqueue_chat_input(
+            thread_id,
+            "next",
+            None,
+            crate::archcar::protocol::ArchcarInputKind::User,
+            crate::workspace::SessionKind::CLAUDE,
+        )
+        .unwrap();
+}
+
+fn due(store: &WorkspaceStore, now: i64) -> Vec<i64> {
+    let due = store.held_queues_due(now).unwrap();
+    due.into_iter().map(|(thread, _)| thread).collect()
+}
+
+fn stop_of(store: &WorkspaceStore, thread_id: i64) -> ChatStop {
+    let stops = store.list_chat_stops(false).unwrap();
+    stops
+        .into_iter()
+        .find(|stop| stop.thread_id == thread_id)
+        .unwrap()
+}
+
+/// Failure this guards: the 5-hour window opened, and its chats sent their
+/// messages into the weekly limit another chat had already run into.
+#[test]
+fn a_used_up_weekly_limit_holds_the_chats_of_the_five_hour_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, first, second, reset) = two_waiting_chats(&temp);
+    let weekly = reset + 300_000;
+    let mut limit = limit_until(Some(weekly));
+    limit.window = Some("seven_day_opus".to_owned());
+    store.record_turn_stop(second, &limit).unwrap();
+    assert_eq!(due(&store, reset + 60), [first], "one model's own limit");
+
+    limit.window = Some("seven_day".to_owned());
+    store.record_turn_stop(second, &limit).unwrap();
+    assert!(due(&store, reset + 60).is_empty());
+    let stop = stop_of(&store, first);
+    assert_eq!(stop.sends_at, Some(weekly + 60));
+    assert!(stop
+        .describe_waiting(reset + 60)
+        .unwrap()
+        .contains("by itself in 3d"));
+
+    // Days later the first chat is not too late: it was the limit that lasted.
+    assert_eq!(due(&store, weekly + 60), [first, second]);
+    store.clear_turn_stop(second).unwrap();
+    assert_eq!(due(&store, weekly + 60), [first]);
+    assert!(due(&store, weekly + 60 + 12 * 3600 + 1).is_empty());
+}
+
+/// Failure this guards: the provider refused the first chat after the reset,
+/// naming the same old time or none, and the others still tried one by one.
+#[test]
+fn a_refusal_after_the_reset_pauses_the_other_chats() {
+    for named in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, first, second, reset) = two_waiting_chats(&temp);
+        store
+            .record_turn_stop(second, &limit_until(named.then_some(reset)))
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "UPDATE turn_stops SET stopped_at = ?1 WHERE thread_id = ?2",
+                [reset + 70, second],
+            )
+            .unwrap();
+        assert!(due(&store, reset + 90).is_empty(), "{named}");
+        // Not for ever, though: `stops` says that they go by themselves.
+        let again = stop_of(&store, first).sends_at.unwrap();
+        assert_eq!(again, reset + 70 + 3600);
+        assert_eq!(due(&store, again), [first]);
+        assert_eq!(stop_of(&store, second).sends_at, None);
+    }
+}
+
+/// Failure this guards: the person stopped a chat whose messages had just been
+/// released, and they still went out once its agent was ready.
+#[test]
+fn a_chat_the_person_stopped_is_held_even_after_its_release() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    queue_follow_up(&store, thread_id);
+    store
+        .record_turn_stop(thread_id, &limit_until(Some(epoch_now() + 1000)))
+        .unwrap();
+    store.release_held_queue(thread_id).unwrap();
+    store
+        .conn
+        .execute("UPDATE turn_stops SET parked_at = 1", [])
+        .unwrap();
+    assert!(store.chat_queue_is_held(thread_id).unwrap());
+    let stop = stop_of(&store, thread_id);
+    assert!(stop.holds_queue && stop.parked && stop.sends_at.is_none());
+    assert!(store.resume_held_queue(thread_id).unwrap());
+    assert!(!store.chat_queue_is_held(thread_id).unwrap());
+}
+
+/// Failure this guards: a chat that was closed over its limit and opened again
+/// later sent what had waited, unasked.
+#[test]
+fn a_chat_that_was_closed_waits_for_the_person() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, first, second, reset) = two_waiting_chats(&temp);
+    store
+        .record_turn_stop(second, &limit_until(Some(reset)))
+        .unwrap();
+    store.close_chat_thread(first).unwrap();
+    store.reopen_chat_thread(first).unwrap();
+    let other = stop_of(&store, second);
+    assert!(!other.parked);
+    // The same for a workspace that is archived and restored.
+    store.archive("helix").unwrap();
+    store.restore("helix").unwrap();
+    assert!(store.chat_queue_is_held(second).unwrap());
+    assert!(due(&store, reset + 60).is_empty());
+    assert!(store.chat_queue_is_held(first).unwrap());
+    assert!(due(&store, reset + 60).is_empty());
+    store.resume_held_queue(first).unwrap();
+    assert!(!store.chat_queue_is_held(first).unwrap());
+}
+
+fn written_input(store: &WorkspaceStore, thread_id: i64, id: &str) {
+    store
+        .conn
+        .execute(
+            "INSERT OR IGNORE INTO processes (id, workspace_id, chat_thread_id, kind, command, pid, log_path, status, started_at)
+             SELECT 9, workspace_id, id, 'claude', 'claude', 1, '', 'running', '0'
+               FROM chat_threads WHERE id = ?1",
+            [thread_id],
+        )
+        .unwrap();
+    store
+        .conn
+        .execute(
+            "INSERT INTO provider_inputs (id, provider, thread_id, process_id, input_kind, delivery,
+               provider_input, visible_input, state, created_at, updated_at)
+             VALUES (?1, 'claude', ?2, 9, 'user', 'auto', ?1 || ' in full', ?1, 'terminal', ?3, ?3)",
+            params![id, thread_id, timestamp()],
+        )
+        .unwrap();
+}
+
+/// Failure this guards: the released message met a limit that still held, and
+/// was gone from the queue although the agent had never seen it.
+#[test]
+fn a_released_message_that_is_refused_goes_back_to_the_front() {
+    let refused = TurnStop {
+        nothing_done: true,
+        ..limit_until(Some(epoch_now() + 5000))
+    };
+    // (released, the agent did something first, goes back)
+    for (released, worked, back) in [
+        (true, false, true),
+        (true, true, false),
+        (false, false, false),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, thread_id) = store_with_chat(&temp);
+        queue_follow_up(&store, thread_id);
+        store.record_turn_stop(thread_id, &refused).unwrap();
+        if released {
+            store.release_held_queue(thread_id).unwrap();
+        }
+        written_input(&store, thread_id, "refused");
+        // As in the daemon: the turn starts, then the provider refuses, and
+        // Claude says so twice.
+        store.clear_turn_stop(thread_id).unwrap();
+        let first = TurnStop {
+            nothing_done: false,
+            ..refused.clone()
+        };
+        store.record_turn_stop(thread_id, &first).unwrap();
+        let second = TurnStop {
+            nothing_done: !worked,
+            ..refused.clone()
+        };
+        store.record_turn_stop(thread_id, &second).unwrap();
+        let queued = store.list_queued_chat_inputs(thread_id).unwrap();
+        let texts: Vec<_> = queued.iter().map(|row| row.input.as_str()).collect();
+        if back {
+            assert_eq!(texts, ["refused in full", "next"]);
+            assert_eq!(queued[0].visible_input.as_deref(), Some("refused"));
+        } else {
+            assert_eq!(texts, ["next"], "{released} {worked}");
+        }
+        assert!(store.chat_queue_is_held(thread_id).unwrap());
+    }
+}
+
+#[test]
+fn codex_tells_a_turn_that_did_nothing_from_one_that_worked() {
+    let started = json!({"method": "turn/started", "params": {"threadId": "own"}});
+    let item = |kind: &str| {
+        json!({"method": "item/started",
+            "params": {"threadId": "own", "item": {"id": "i", "type": kind}}})
+    };
+    let failed = codex_failed(json!("usageLimitExceeded"));
+    let own_words = [started.clone(), item("userMessage"), failed.clone()];
+    assert!(codex_stop(&own_words).nothing_done);
+    let worked = [started.clone(), item("commandExecution"), failed.clone()];
+    assert!(!codex_stop(&worked).nothing_done);
+    let next_turn = [started.clone(), item("commandExecution"), started, failed];
+    assert!(codex_stop(&next_turn).nothing_done);
 }

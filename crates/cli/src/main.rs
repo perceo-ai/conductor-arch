@@ -2047,6 +2047,7 @@ fn run_cli() -> Result<()> {
                         kind: kind.into(),
                         session_kind,
                         verbatim: false,
+                        from_agent: sent_by_agent(),
                     })? {
                         ArchcarResponse::Error { message } => anyhow::bail!(message),
                         response => print_archcar_response(response),
@@ -3661,7 +3662,16 @@ fn run_cli() -> Result<()> {
                     )?;
                     let readiness = archcar_session_readiness(&client, session_id, deadline)?;
                     let input_kind: ArchcarInputKind = input_kind.into();
-                    match session_send_route(&readiness, immediate, &input_kind) {
+                    let mut route = session_send_route(&readiness, immediate, &input_kind);
+                    // An agent's message does not wake a chat that waits, not
+                    // even to steer: no turn is running there.
+                    let waits_for_limit = sent_by_agent()
+                        && input_kind == ArchcarInputKind::User
+                        && chat_waits_for_limit(&client, resolved_thread_id);
+                    if waits_for_limit {
+                        route = SessionSendRoute::Queue;
+                    }
+                    match route {
                         SessionSendRoute::Now => {}
                         SessionSendRoute::WaitForReady => {
                             wait_for_archcar_session_ready(&client, session_id, deadline)?
@@ -3674,6 +3684,7 @@ fn run_cli() -> Result<()> {
                                 kind: input_kind,
                                 session_kind: kind,
                                 verbatim: true,
+                                from_agent: sent_by_agent(),
                             })? {
                                 ArchcarResponse::QueuedChatInput { input } => input,
                                 ArchcarResponse::Error { message } => anyhow::bail!(message),
@@ -3692,6 +3703,12 @@ fn run_cli() -> Result<()> {
                                     _ => None,
                                 };
                             match waiting {
+                                Some((position, total)) if waits_for_limit => println!(
+                                    "queued {} message #{} for thread {resolved_thread_id}: the chat waits for \
+                                     its usage limit (position {position} of {total})",
+                                    session_kind_label(kind),
+                                    queued.id,
+                                ),
                                 Some((position, total)) => println!(
                                     "queued {} message #{} for session {} thread {}: session is busy ({}); \
                                      delivers at the next turn boundary (position {position} of {total})",
@@ -7810,6 +7827,25 @@ fn archcar_session_readiness(
             other => anyhow::bail!("unexpected archcar response: {other:?}"),
         }
         thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whether an agent runs this command, rather than the person.
+pub(crate) fn sent_by_agent() -> bool {
+    std::env::var(archductor_core::mcp_server::AGENT_ENV).is_ok_and(|value| value == "1")
+}
+
+/// Whether a usage limit keeps the chat's messages back. A daemon that cannot
+/// tell does not hold any.
+fn chat_waits_for_limit(client: &ArchcarClient, thread_id: i64) -> bool {
+    let request = ArchcarRequest::ListChatStops {
+        include_past: false,
+    };
+    match client.send(request) {
+        Ok(ArchcarResponse::ChatStops { stops }) => stops
+            .iter()
+            .any(|stop| stop.thread_id == thread_id && stop.holds_queue),
+        _ => false,
     }
 }
 

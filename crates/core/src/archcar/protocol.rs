@@ -213,6 +213,11 @@ pub enum ArchcarRequest {
         /// straight in or waited behind a busy turn. Absent means `false`.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         verbatim: bool,
+        /// Another agent wrote this, not the person. It waits like the rest of
+        /// the queue behind a usage limit, where the person's own message asks
+        /// to try again now. Absent means `false`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        from_agent: bool,
     },
     ListQueuedChatInputs {
         thread_id: i64,
@@ -3966,6 +3971,7 @@ mod tests {
             kind: ArchcarInputKind::User,
             session_kind: SessionKind::CODEX,
             verbatim: false,
+            from_agent: false,
         };
         let json = serde_json::to_string(&request).unwrap();
         assert!(json.contains("\"type\":\"queue_chat_input\""));
