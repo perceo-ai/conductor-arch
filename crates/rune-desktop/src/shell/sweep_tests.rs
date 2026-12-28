@@ -171,6 +171,11 @@ fn achievements_works_from_the_keyboard_alone() {
 }
 
 #[test]
+fn usage_works_from_the_keyboard_alone() {
+    sweep("usage", Route::Usage);
+}
+
+#[test]
 fn a_workspace_works_from_the_keyboard_alone() {
     let name = fixtures::FIRST_WORKSPACE.to_owned();
     sweep("workspace", Route::Workspace { name });

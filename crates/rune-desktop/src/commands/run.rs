@@ -108,6 +108,7 @@ pub fn available(app: &AppState, id: CommandId) -> bool {
         | Id::GoToAttention
         | Id::GoToHistory
         | Id::GoToAchievements
+        | Id::GoToUsage
         | Id::GoToSettings
         | Id::ToggleSidebar
         | Id::FilterSidebar
@@ -149,6 +150,7 @@ fn perform(app: &mut AppState, tx: &mut Tx, id: CommandId) {
         Id::GoToAttention => update(app, Msg::Navigate(Route::Attention)),
         Id::GoToHistory => update(app, Msg::Navigate(Route::History)),
         Id::GoToAchievements => update(app, Msg::Navigate(Route::Achievements)),
+        Id::GoToUsage => update(app, Msg::Navigate(Route::Usage)),
         Id::GoToSettings => update(app, Msg::Navigate(Route::Settings)),
         Id::NextWorkspace => step_workspace(app, 1),
         Id::PreviousWorkspace => step_workspace(app, -1),

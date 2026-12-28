@@ -43,6 +43,7 @@ fn lists_pages_archductors_and_workspaces_by_repository() {
         "page-history",
         "page-settings",
         "page-achievements",
+        "page-usage",
         "sidebar-search",
         "archductors",
         "archductor-1",

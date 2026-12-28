@@ -201,6 +201,9 @@ pub mod size {
     pub const PROSE_MAX: f32 = 760.0;
     /// The widest a column of cards or prose grows before it stops.
     pub const READABLE: f32 = 760.0;
+    /// A column of token counts, and the cost column, in the usage tables.
+    pub const USAGE_COUNT: f32 = 76.0;
+    pub const USAGE_COST: f32 = 84.0;
     /// The name column of a name-and-value fact row.
     pub const FACT_NAME: f32 = 132.0;
     /// A usage meter's bar.

@@ -6,6 +6,7 @@
 
 pub const TITLE: &str = "Settings";
 pub const SECTIONS: &str = "Settings sections";
+pub const OPEN_USAGE: &str = "See what your agents used";
 
 pub const GENERAL: &str = "General";
 pub const APPEARANCE: &str = "Appearance";
