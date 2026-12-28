@@ -234,6 +234,9 @@ jobs:
 
       # The weekly refresh reads a vendor docs page, so its parsing is the part
       # that rots silently; these pin it without touching the network.
+      - name: macOS packaging step tests
+        run: bash tests/rune-macos-step-test.sh
+
       - name: Refresh parser tests
         run: node --test tests/refresh-model-corpus.test.mjs
 
