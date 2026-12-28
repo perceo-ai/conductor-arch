@@ -287,7 +287,8 @@ fn a_run_opens_a_workspace_sends_the_prompt_and_keeps_the_answer() {
     assert_eq!(run.workspace.as_deref(), Some("morning-look"));
     let sent = bench.sent.borrow()[0].clone();
     assert_eq!(sent.2, "Look for bugs", "the chat shows the prompt alone");
-    assert!(sent.1.starts_with("Look for bugs\n"), "{}", sent.1);
+    let opening = "[Archductor] Sent by schedule: Morning look\n\nLook for bugs\n";
+    assert!(sent.1.starts_with(opening), "{}", sent.1);
     assert!(sent.1.contains("Do not merge anything"), "{}", sent.1);
     let next = bench.store.schedule(id).unwrap().next_at;
     assert_eq!(next, Some(NINE + DAY));
@@ -777,6 +778,20 @@ fn an_agent_that_hangs_is_stopped_after_three_hours_and_frees_its_place() {
         RunState::Working,
         "its turn at last"
     );
+}
+
+#[test]
+fn a_scheduled_slash_command_still_opens_with_its_slash() {
+    let bench = Bench::new();
+    let mut spec = daily(false);
+    spec.prompt = "/review".to_owned();
+    bench.schedule(spec);
+    bench.tick(NINE);
+    let sent = bench.sent.borrow()[0].clone();
+    assert!(sent.1.starts_with("/review\n"), "{}", sent.1);
+    let line = "\n\n[Archductor] Sent by schedule: Morning look";
+    assert!(sent.1.ends_with(line), "{}", sent.1);
+    assert_eq!(sent.2, "/review");
 }
 
 #[test]

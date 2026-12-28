@@ -9,6 +9,7 @@ use super::{
     LATEST_START_SECONDS, LONGEST_WORK_SECONDS,
 };
 use crate::chat_transcript::{build_chat_transcript, EntryKind, TranscriptOptions};
+use crate::message_sender::Sender;
 use crate::provider_events::ProviderEventStore;
 use crate::turn_stop::{epoch_now, ChatStop, TurnStopCause, CONTINUE_INPUT};
 use crate::workspace::WorkspaceStore;
@@ -287,12 +288,16 @@ fn mark(run: i64) -> String {
 }
 
 fn message(name: &str, prompt: &str, run: i64) -> String {
-    format!(
+    let text = format!(
         "{prompt}\n\n---\nThis message was sent by the schedule \"{name}\", so the person may not \
          be reading along. Do as much as you can without asking back. Do not merge anything. End \
          with a short account of what you found and what you changed. {}",
         mark(run)
-    )
+    );
+    let schedule = Sender::Schedule {
+        name: name.to_owned(),
+    };
+    schedule.mark(&text)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

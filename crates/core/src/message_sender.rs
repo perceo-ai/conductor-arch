@@ -42,6 +42,7 @@ const NAME_LIMIT: usize = 60;
 
 const BY_MANAGER: &str = "[Archductor] Sent by manager: ";
 const BY_AGENT: &str = "[Archductor] Sent by agent: ";
+const BY_SCHEDULE: &str = "[Archductor] Sent by schedule: ";
 const BY_UNKNOWN_AGENT: &str = "[Archductor] Sent by agent: unknown";
 const BY_UNKNOWN: &str = "[Archductor] Sent by: unknown";
 const AUTOMATIC: &str = "[Archductor] Sent automatically";
@@ -58,9 +59,13 @@ pub enum Sender {
         workspace: String,
         chat: i64,
     },
+    /// A schedule the person made, at its time.
+    Schedule {
+        name: String,
+    },
     UnknownAgent,
     Unknown,
-    /// Archductor wrote it: a schedule, a notice, a prompt behind a button.
+    /// Archductor wrote it: a notice, or a prompt behind a button.
     Automatic,
 }
 
@@ -71,6 +76,7 @@ impl Sender {
             Self::Person => None,
             Self::Manager { name, chat } => Some(named(BY_MANAGER, name, *chat)),
             Self::Agent { workspace, chat } => Some(named(BY_AGENT, workspace, *chat)),
+            Self::Schedule { name } => Some(format!("{BY_SCHEDULE}{}", clean_name(name))),
             Self::UnknownAgent => Some(BY_UNKNOWN_AGENT.to_owned()),
             Self::Unknown => Some(BY_UNKNOWN.to_owned()),
             Self::Automatic => Some(AUTOMATIC.to_owned()),
@@ -140,6 +146,9 @@ pub fn split(text: &str) -> (Option<&str>, &str) {
 fn is_line(line: &str) -> bool {
     !line.contains('\n')
         && (matches!(line, BY_UNKNOWN_AGENT | BY_UNKNOWN | AUTOMATIC)
+            || line
+                .strip_prefix(BY_SCHEDULE)
+                .is_some_and(|name| !name.is_empty())
             || ((line.starts_with(BY_MANAGER) || line.starts_with(BY_AGENT))
                 && line.contains(" (chat #")
                 && line.ends_with(')')))

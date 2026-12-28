@@ -11934,6 +11934,53 @@ mod tests {
     }
 
     #[test]
+    fn a_waiting_message_sent_at_once_is_still_from_its_sender() {
+        let temp = tempfile::tempdir().unwrap();
+        let busy = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        let schedule = crate::message_sender::Sender::Schedule {
+            name: "Morning look".to_owned(),
+        };
+        let stored = schedule.mark("Look for bugs");
+        busy.store
+            .enqueue_chat_input(
+                busy.thread_id,
+                &stored,
+                Some("Look"),
+                ArchcarInputKind::User,
+                SessionKind::CLAUDE,
+            )
+            .unwrap();
+        let sent = |text: &str, delivery| {
+            let request = ArchcarRequest::SendInput {
+                session_id: 9,
+                input: text.to_owned(),
+                visible_input: None,
+                kind: ArchcarInputKind::User,
+                delivery,
+            };
+            match sender::mark_request(RequestSender::default(), request, &busy.state) {
+                ArchcarRequest::SendInput {
+                    input,
+                    visible_input,
+                    ..
+                } => (input, visible_input),
+                other => panic!("{other:?}"),
+            }
+        };
+        let now = ArchcarInputDelivery::Immediate;
+        assert_eq!(
+            sent("Look for bugs", now),
+            (stored, Some("Look for bugs".to_owned()))
+        );
+        // The person's own, waiting or new, stay as they are.
+        for text in ["follow up", "something else"] {
+            assert_eq!(sent(text, now), (text.to_owned(), None));
+        }
+        let typed = sent("Look for bugs", ArchcarInputDelivery::Auto);
+        assert_eq!(typed, ("Look for bugs".to_owned(), None));
+    }
+
+    #[test]
     fn prompts_behind_a_button_are_marked_and_terminals_are_not() {
         let temp = tempfile::tempdir().unwrap();
         let busy = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);

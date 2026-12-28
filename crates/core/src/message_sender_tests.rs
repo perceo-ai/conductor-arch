@@ -19,6 +19,12 @@ fn each_sender_has_its_agreed_line() {
             "[Archductor] Sent by manager: Release captain (chat #12)",
         ),
         (agent, "[Archductor] Sent by agent: berlin (chat #7)"),
+        (
+            Sender::Schedule {
+                name: "Morning [look]\n(daily)".to_owned(),
+            },
+            "[Archductor] Sent by schedule: Morning look daily",
+        ),
         (Sender::UnknownAgent, "[Archductor] Sent by agent: unknown"),
         (Sender::Unknown, "[Archductor] Sent by: unknown"),
         (Sender::Automatic, "[Archductor] Sent automatically"),

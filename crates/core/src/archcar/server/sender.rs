@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use tracing::warn;
 
 use super::{is_managed, load_or_restore_session_handle, RequestSender, ServerState};
-use crate::archcar::protocol::{ArchcarInputKind, ArchcarRequest, RequestEnvelope};
+use crate::archcar::protocol::{
+    ArchcarInputDelivery, ArchcarInputKind, ArchcarRequest, RequestEnvelope,
+};
 use crate::message_sender::{chat_of_token, is_slash_command, split, Sender};
 use crate::workspace::WorkspaceStore;
 
@@ -59,12 +61,23 @@ pub(super) fn mark_request(
             input,
             visible_input,
             kind,
-            ..
+            delivery,
         } => {
-            let managed = load_or_restore_session_handle(state, *session_id)
-                .is_ok_and(|handle| handle.is_some_and(|handle| is_managed(&handle)));
-            if managed {
-                mark_input(sender.identity(state), input, visible_input, kind);
+            let handle = load_or_restore_session_handle(state, *session_id)
+                .ok()
+                .flatten()
+                .filter(is_managed);
+            if let Some(handle) = handle {
+                let sender = sender.identity(state);
+                if sender == Sender::Person && *delivery == ArchcarInputDelivery::Immediate {
+                    let thread_id = handle.snapshot.lock().unwrap().thread_id;
+                    if let Some(queued) = queued_with_a_line(state, thread_id, input) {
+                        let written = std::mem::replace(input, queued);
+                        visible_input.get_or_insert(written);
+                        return request;
+                    }
+                }
+                mark_input(sender, input, visible_input, kind);
             }
         }
         ArchcarRequest::QueueChatInput {
@@ -115,6 +128,28 @@ pub(super) fn mark_request(
         _ => {}
     }
     request
+}
+
+/// The waiting message that says `text`, with the line on it. An app that
+/// sends a waiting message at once sends what it was shown, which is without
+/// the line, and takes the message off the queue afterwards. It is still from
+/// whoever sent it first.
+fn queued_with_a_line(
+    state: &Arc<Mutex<ServerState>>,
+    thread_id: i64,
+    text: &str,
+) -> Option<String> {
+    let db_path = state.lock().unwrap().db_path.clone();
+    let waiting = WorkspaceStore::open_app(&db_path)
+        .and_then(|store| store.list_queued_chat_inputs(thread_id))
+        .unwrap_or_else(|err| {
+            warn!(error = %format!("{err:#}"), "could not check who sent a waiting message");
+            Vec::new()
+        });
+    waiting
+        .into_iter()
+        .map(|queued| queued.input)
+        .find(|input| matches!(split(input), (Some(_), body) if body == text))
 }
 
 fn mark_input(
