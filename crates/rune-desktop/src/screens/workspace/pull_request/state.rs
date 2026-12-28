@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use archductor_core::archcar::protocol::ArchcarConfiguredCheck;
+use archductor_core::check_failure::{ActionsJob, CheckFailure};
 use archductor_core::github_actions::WorkflowRunSummary;
 
 use crate::domain::pull_request::{Action, ChecksSummary, Readiness};
@@ -72,6 +73,17 @@ pub struct Panel {
     pub readiness: Loaded<Readiness>,
     pub runs: Loaded<WorkflowRunSummary>,
     pub configured: Loaded<Vec<ArchcarConfiguredCheck>>,
+    /// Why each job that is folded open did not pass.
+    pub(super) explained: Vec<(ActionsJob, Loaded<CheckFailure>)>,
+    /// Jobs the service was asked to run again and has not answered for.
+    pub(super) rerunning: Vec<ActionsJob>,
+}
+
+impl Panel {
+    pub(super) fn explained(&self, job: ActionsJob) -> Option<&Loaded<CheckFailure>> {
+        let mut shown = self.explained.iter();
+        shown.find(|(shown, _)| *shown == job).map(|(_, read)| read)
+    }
 }
 
 /// One workspace's pull request state.

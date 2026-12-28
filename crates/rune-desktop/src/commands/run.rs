@@ -202,14 +202,10 @@ fn current_workspace(app: &AppState) -> Option<&WorkspaceFacts> {
 /// numbered shortcuts walk.
 #[must_use]
 pub fn workspace_order(app: &AppState) -> Vec<String> {
-    SidebarModel::build(SidebarInput {
-        inventory: &app.inventory,
-        route: app.nav.current(),
-        pinned: &app.prefs.view(&app.daemon.identity()).pinned_workspaces,
-    })
-    .workspace_order()
-    .map(str::to_owned)
-    .collect()
+    SidebarModel::build(SidebarInput::of(app))
+        .workspace_order()
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Go `step` workspaces down the sidebar (up when negative), wrapping. From

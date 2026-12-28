@@ -189,6 +189,7 @@ fn load_host(app: &mut AppState) {
     // The machine's update card is under Advanced.
     if section == Section::Advanced {
         host_setup::daemon_update::load(app);
+        advanced::disk::load(app);
     }
 }
 
@@ -254,7 +255,8 @@ impl Screen for Registration {
     }
 
     /// The Appearance section previews its changes in the whole app.
-    fn on_tick(app: &mut AppState, _: f64, _: &mut Tx) -> bool {
+    fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
+        advanced::disk::tick(app, now, tx);
         appearance::tick(app)
     }
 

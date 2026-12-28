@@ -8,6 +8,7 @@ use crate::archcar::harness_contract::{
 };
 use crate::background_tasks::{BackgroundTask, StartBackgroundTask};
 use crate::codex_tui::{CodexContextUsage, CodexInlineEvent};
+use crate::disk_care::{DiskCarePlan, DiskCareStatus};
 use crate::doctor::SetupReport;
 use crate::keep_awake::KeepAwakeStatus;
 use crate::provider_events::ProviderEventRecord;
@@ -24,11 +25,26 @@ use crate::workspace_intel::{
     ContextAttachment, ContextBriefing, DiffContribution, SessionContribution, SessionOverlap,
     SessionRunRecord, Summary, SummaryRefreshResult, Task, TaskSyncResult, TaskUpdate,
 };
+use crate::workspace_start::{WorkspaceFirstMessage, WorkspacePreparing};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RpcEnvelope<T> {
     pub id: String,
     pub payload: T,
+}
+
+/// A request on the wire: an [`RpcEnvelope`] that can also say which
+/// Archductor sends it, and whether an agent does. A daemon that predates the
+/// fields ignores them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RequestEnvelope {
+    pub id: String,
+    pub payload: ArchcarRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archductor_id: Option<i64>,
+    /// An agent sends this, not the person. Absent means `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_agent: bool,
 }
 
 /// One agent CLI's view of the Archductor MCP server: whether that client is on
@@ -406,6 +422,16 @@ pub enum ArchcarRequest {
         /// Defaults to `All` so older clients keep their previous behaviour.
         #[serde(default)]
         scope: WorkspaceChangeScope,
+        /// Leave out changes that are only in spaces and tabs.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ignore_whitespace: bool,
+    },
+    /// Mark a file as viewed, or take the mark back. The mark goes by itself
+    /// when the file changes.
+    SetFileViewed {
+        workspace: String,
+        path: String,
+        viewed: bool,
     },
     ListTodos {
         workspace: String,
@@ -545,10 +571,25 @@ pub enum ArchcarRequest {
     RecoverWorkspaceLifecycleJobs,
     ListReviewComments {
         workspace: String,
+        /// Only those an agent may read: open, and not left over a
+        /// connection that may not give agents input.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        for_agent: bool,
     },
     /// GitHub Actions runs for the workspace's branch.
     ListWorkflowRuns {
         workspace: String,
+    },
+    /// Why a check did not pass: its step, what the runner said, and the end
+    /// of its log.
+    GetCheckFailure {
+        workspace: String,
+        job: crate::check_failure::ActionsJob,
+    },
+    /// Run a check again: one job, or what failed in a run.
+    RerunCheck {
+        workspace: String,
+        job: crate::check_failure::ActionsJob,
     },
     GetChecksSummary {
         workspace: String,
@@ -732,6 +773,26 @@ pub enum ArchcarRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base_ref: Option<String>,
     },
+    /// Create a workspace and answer as soon as it is recorded, with its
+    /// first chat and message when one is given. Fetching the base, checking
+    /// out the files and the setup script follow, and the message is sent
+    /// once they are done. The workspace list says how far it is.
+    StartWorkspace {
+        repository: String,
+        /// Blank picks a name, and a branch after it.
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        branch: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_ref: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first_message: Option<WorkspaceFirstMessage>,
+        /// Sending a request again under the same id answers with the
+        /// workspace it made the first time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+    },
     CreateWorkspaceFromPrompt {
         repository: String,
         prompt: String,
@@ -884,7 +945,14 @@ pub enum ArchcarRequest {
         file_path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line_number: Option<i64>,
+        /// The last line it is about, when it is about more than one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_line: Option<i64>,
         body: String,
+    },
+    ResolveReviewComment {
+        workspace: String,
+        comment_id: i64,
     },
     DeleteCheckpoint {
         workspace: String,
@@ -961,6 +1029,13 @@ pub enum ArchcarRequest {
     SetKeepAwake {
         enabled: bool,
     },
+    /// How much the daemon stores on its disk, and whether it is tidying up.
+    GetDiskCare,
+    /// What `FreeUpDisk` would drop. Show it to the person before sending that.
+    PlanFreeUpDisk,
+    /// Drop what is no longer needed and shrink the database file. Answers at
+    /// once; `GetDiskCare` follows the work.
+    FreeUpDisk,
     /// Resolve the tools the daemon needs against the *service's* PATH rather
     /// than the caller's, which is the difference that makes a service-hosted
     /// daemon fail where the shell succeeds.
@@ -1063,6 +1138,13 @@ pub enum ArchcarRequest {
     GetArchductor {
         id: i64,
     },
+    /// What an Archductor did lately, newest first. Answers
+    /// `archductor_actions`; `limit` defaults to five.
+    ListArchductorActions {
+        id: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
     /// Create an Archductor: its chat, its folder, and optionally its targets
     /// and a first message to start it.
     CreateArchductor {
@@ -1096,6 +1178,29 @@ pub enum ArchcarRequest {
     SetArchductorWatchPaused {
         id: i64,
         paused: bool,
+    },
+    /// An Archductor puts a decision before the person. It does not wait for
+    /// the reply. Answers with the Archductor, the decision last among its
+    /// open ones.
+    AskDecision {
+        archductor_id: i64,
+        question: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        /// Answers to choose from.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<String>,
+    },
+    /// The person answers a decision, comments on it or leaves it aside. The
+    /// Archductor gets it as a message in its chat.
+    ReplyToDecision {
+        decision_id: i64,
+        reply: crate::archductor_decisions::DecisionReply,
+    },
+    /// An Archductor takes back a decision it asked for.
+    WithdrawDecision {
+        archductor_id: i64,
+        decision_id: i64,
     },
     CreateTask {
         workspace: String,
@@ -1561,6 +1666,10 @@ pub enum ArchcarResponse {
         workspace: String,
         summary: crate::github_actions::WorkflowRunSummary,
     },
+    CheckFailure {
+        workspace: String,
+        failure: crate::check_failure::CheckFailure,
+    },
     ChecksSummary {
         workspace: String,
         summary: ArchcarChecksSummary,
@@ -1646,6 +1755,14 @@ pub enum ArchcarResponse {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         warning: Option<String>,
     },
+    /// The workspace is recorded and still being made.
+    WorkspaceStarted {
+        name: String,
+        /// The chat with the first message. `None` when there was no message,
+        /// or it could not be recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread_id: Option<i64>,
+    },
     WorkspaceUpdated {
         name: String,
     },
@@ -1677,6 +1794,12 @@ pub enum ArchcarResponse {
     },
     KeepAwakeStatus {
         status: KeepAwakeStatus,
+    },
+    DiskCareStatus {
+        status: DiskCareStatus,
+    },
+    DiskCarePlan {
+        plan: DiskCarePlan,
     },
     /// The update is in place and the daemon restarts right after answering;
     /// the service manager (or the desktop app) starts the new binary.
@@ -1749,6 +1872,10 @@ pub enum ArchcarResponse {
     },
     Archductor {
         archductor: crate::archductors::Archductor,
+    },
+    ArchductorActions {
+        id: i64,
+        actions: Vec<crate::archductor_actions::ArchductorAction>,
     },
     TaskSaved {
         task: Task,
@@ -1991,6 +2118,9 @@ pub struct ArchcarWorkspaceSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<ArchcarWaiting>,
     pub run_running: bool,
+    /// Set while the workspace is not ready for its first message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preparing: Option<WorkspacePreparing>,
     pub changed_files: usize,
     pub diff_additions: usize,
     pub diff_deletions: usize,
@@ -2024,13 +2154,22 @@ pub struct ArchcarWaiting {
     pub kind: ProviderInteractionKind,
 }
 
-/// How long one finished turn took.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// How long one finished turn took, and what is known about it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchcarTurnTiming {
     /// Where in the timeline the turn ended: its rows have a `timeline_seq`
     /// at or below this.
     pub ended_seq: i64,
     pub duration_ms: u64,
+    /// When it ended, in milliseconds since 1970. A service that predates
+    /// this does not say, and nothing does for a turn that `duration_ms`
+    /// leaves a part of out: the two would not say when it began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at_ms: Option<i64>,
+    /// The model that wrote its last answer, by the agent's own name for it
+    /// and leaving sub-agents aside. Absent when the agent did not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// Render-ready projected timeline item (flat projection of
@@ -2444,6 +2583,12 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ListWorkflowRuns { workspace } => {
             format!("list_workflow_runs workspace={workspace}")
         }
+        ArchcarRequest::GetCheckFailure { workspace, job } => {
+            format!("get_check_failure workspace={workspace} run={}", job.run)
+        }
+        ArchcarRequest::RerunCheck { workspace, job } => {
+            format!("rerun_check workspace={workspace} run={}", job.run)
+        }
         ArchcarRequest::InstallCatalogSkill { name, .. } => {
             format!("install_catalog_skill name={name}")
         }
@@ -2500,7 +2645,12 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::GetWorkspaceChanges { workspace, scope } => {
             format!("get_workspace_changes workspace={workspace} scope={}", scope.label())
         }
-        ArchcarRequest::GetWorkspaceDiff { workspace, path, scope } => format!(
+        ArchcarRequest::SetFileViewed {
+            workspace,
+            path,
+            viewed,
+        } => format!("set_file_viewed workspace={workspace} path={path} viewed={viewed}"),
+        ArchcarRequest::GetWorkspaceDiff { workspace, path, scope, .. } => format!(
             "get_workspace_diff workspace={workspace} path={} scope={}",
             path.as_deref().unwrap_or("*"),
             scope.label()
@@ -2607,7 +2757,7 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::RecoverWorkspaceLifecycleJobs => {
             "recover_workspace_lifecycle_jobs".to_owned()
         }
-        ArchcarRequest::ListReviewComments { workspace } => {
+        ArchcarRequest::ListReviewComments { workspace, .. } => {
             format!("list_review_comments workspace={workspace}")
         }
         ArchcarRequest::GetChecksSummary { workspace } => {
@@ -2709,6 +2859,19 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::RemoveRepository { repository } => {
             format!("remove_repository repository={repository}")
         }
+        // The message is a person's text and stays out of the log.
+        ArchcarRequest::StartWorkspace {
+            repository,
+            name,
+            branch,
+            base_ref,
+            first_message,
+            request_id: _,
+        } => format!(
+            "start_workspace repository={repository} name={name} branch={branch} base={} message={}",
+            base_ref.as_deref().unwrap_or("default"),
+            first_message.is_some()
+        ),
         ArchcarRequest::CreateWorkspace {
             repository,
             name,
@@ -2822,11 +2985,16 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
             file_path,
             line_number,
             body,
+            ..
         } => format!(
             "add_review_comment workspace={workspace} file={file_path} line={} chars={}",
             line_number.map(|n| n.to_string()).unwrap_or_else(|| "-".to_owned()),
             body.chars().count()
         ),
+        ArchcarRequest::ResolveReviewComment {
+            workspace,
+            comment_id,
+        } => format!("resolve_review_comment workspace={workspace} comment_id={comment_id}"),
         ArchcarRequest::DeleteCheckpoint {
             workspace,
             checkpoint_id,
@@ -2907,6 +3075,9 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ),
         ArchcarRequest::SetAutoUpdate { enabled } => format!("set_auto_update enabled={enabled}"),
         ArchcarRequest::GetKeepAwake => "get_keep_awake".to_owned(),
+        ArchcarRequest::GetDiskCare => "get_disk_care".to_owned(),
+        ArchcarRequest::PlanFreeUpDisk => "plan_free_up_disk".to_owned(),
+        ArchcarRequest::FreeUpDisk => "free_up_disk".to_owned(),
         ArchcarRequest::SetKeepAwake { enabled } => format!("set_keep_awake enabled={enabled}"),
         ArchcarRequest::ServiceDoctor => "service_doctor".to_owned(),
         ArchcarRequest::InstallService { input } => format!(
@@ -2991,6 +3162,9 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         }
         ArchcarRequest::ListArchductors {} => "list_archductors".to_owned(),
         ArchcarRequest::GetArchductor { id } => format!("get_archductor id={id}"),
+        ArchcarRequest::ListArchductorActions { id, .. } => {
+            format!("list_archductor_actions id={id}")
+        }
         ArchcarRequest::CreateArchductor {
             provider,
             model,
@@ -3007,6 +3181,16 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::SetArchductorTargets { id, targets } => {
             format!("set_archductor_targets id={id} targets={}", targets.len())
         }
+        ArchcarRequest::AskDecision { archductor_id, .. } => {
+            format!("ask_decision archductor_id={archductor_id}")
+        }
+        ArchcarRequest::ReplyToDecision { decision_id, .. } => {
+            format!("reply_to_decision decision_id={decision_id}")
+        }
+        ArchcarRequest::WithdrawDecision {
+            archductor_id,
+            decision_id,
+        } => format!("withdraw_decision archductor_id={archductor_id} decision_id={decision_id}"),
         ArchcarRequest::SetArchductorWatchPaused { id, paused } => {
             format!("set_archductor_watch_paused id={id} paused={paused}")
         }
@@ -3276,6 +3460,11 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             summary.failing,
             summary.running
         ),
+        ArchcarResponse::CheckFailure { workspace, failure } => format!(
+            "check_failure workspace={workspace} reasons={} log_chars={}",
+            failure.reasons.len(),
+            failure.log.len()
+        ),
         ArchcarResponse::SkillCatalog { catalog } => {
             format!("skill_catalog count={}", catalog.skills.len())
         }
@@ -3542,6 +3731,9 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             Some(warning) => format!("workspace_created name={name} warning={warning}"),
             None => format!("workspace_created name={name}"),
         },
+        ArchcarResponse::WorkspaceStarted { name, thread_id } => {
+            format!("workspace_started name={name} thread_id={thread_id:?}")
+        }
         ArchcarResponse::WorkspaceUpdated { name } => format!("workspace_updated name={name}"),
         ArchcarResponse::WorkspaceRemoved { name } => format!("workspace_removed name={name}"),
         ArchcarResponse::ReviewCommentAdded { comment } => {
@@ -3575,6 +3767,14 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             status.restart_pending,
             status.can_self_update,
             status.auto_update
+        ),
+        ArchcarResponse::DiskCarePlan { plan } => format!(
+            "disk_care_plan logs={} log_bytes={} questions={} raw_copies={}",
+            plan.logs, plan.log_bytes, plan.questions, plan.raw_copies
+        ),
+        ArchcarResponse::DiskCareStatus { status } => format!(
+            "disk_care_status database_bytes={} log_bytes={} activity={:?}",
+            status.database_bytes, status.log_bytes, status.activity
         ),
         ArchcarResponse::KeepAwakeStatus { status } => format!(
             "keep_awake_status enabled={} held={} reason={:?}",
@@ -3664,6 +3864,9 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             archductor.targets.len(),
             archductor.watch_paused
         ),
+        ArchcarResponse::ArchductorActions { id, actions } => {
+            format!("archductor_actions id={id} count={}", actions.len())
+        }
         ArchcarResponse::TaskSaved { task } => {
             format!("task_saved id={} status={}", task.id, task.status)
         }
@@ -3878,6 +4081,16 @@ pub fn archcar_event_summary(event: &ArchcarEvent) -> String {
             repository.as_deref().unwrap_or("-")
         ),
         ArchcarEvent::ArchductorsChanged {} => "archductors_changed".to_owned(),
+        ArchcarEvent::ReviewCommentsChanged { workspace } => {
+            format!("review_comments_changed workspace={workspace}")
+        }
+        ArchcarEvent::DecisionAsked {
+            thread_id,
+            decision,
+        } => format!(
+            "decision_asked thread_id={thread_id} decision_id={}",
+            decision.id
+        ),
     }
 }
 
@@ -4044,6 +4257,17 @@ pub enum ArchcarEvent {
     /// The Archductor list changed: one was created, renamed, deleted, paused,
     /// or had its targets reassigned. Clients re-read `ListArchductors`.
     ArchductorsChanged {},
+    /// A review comment was added or resolved. Clients re-read
+    /// `ListReviewComments`.
+    ReviewCommentsChanged {
+        workspace: String,
+    },
+    /// An Archductor, whose chat is `thread_id`, asks the person to decide
+    /// something. `ArchductorsChanged` follows; this one is for notifying.
+    DecisionAsked {
+        thread_id: i64,
+        decision: crate::archductor_decisions::ArchductorDecision,
+    },
 }
 
 #[cfg(test)]
@@ -4908,6 +5132,7 @@ mod tests {
                 workspace: "ws".to_owned(),
                 path: None,
                 scope: WorkspaceChangeScope::All,
+                ignore_whitespace: false,
             }
         );
     }
@@ -4920,6 +5145,7 @@ mod tests {
             scope: WorkspaceChangeScope::Commit {
                 sha: "abc123".to_owned(),
             },
+            ignore_whitespace: true,
         };
         assert_eq!(
             serde_json::from_str::<ArchcarRequest>(&serde_json::to_string(&req).unwrap()).unwrap(),
@@ -5431,6 +5657,7 @@ mod tests {
                     workspace: "ws".to_owned(),
                     file_path: "src/lib.rs".to_owned(),
                     line_number: Some(12),
+                    end_line: None,
                     body: "nit".to_owned(),
                 },
                 "\"type\":\"add_review_comment\"",
@@ -6116,6 +6343,14 @@ mod tests {
                 paused: true
             }
         ));
+        let reply = r#"{"type":"reply_to_decision","decision_id":4,"reply":{"kind":"ignore"}}"#;
+        assert!(matches!(
+            serde_json::from_str(reply).unwrap(),
+            ArchcarRequest::ReplyToDecision {
+                decision_id: 4,
+                reply: crate::archductor_decisions::DecisionReply::Ignore {},
+            }
+        ));
         let event = serde_json::to_string(&ArchcarEvent::ArchductorsChanged {}).unwrap();
         assert_eq!(event, r#"{"type":"archductors_changed"}"#);
         let response = ArchcarResponse::Archductor {
@@ -6132,6 +6367,7 @@ mod tests {
                 }],
                 watch_paused: false,
                 running: None,
+                decisions: Vec::new(),
                 directory: "/d/1".into(),
                 created_at: "0".into(),
                 updated_at: "0".into(),

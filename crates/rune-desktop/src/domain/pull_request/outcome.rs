@@ -37,6 +37,8 @@ impl Outcome {
             Self::Passed
         } else if check.is_skipped() {
             Self::Skipped
+        } else if check.is_cancelled() {
+            Self::Cancelled
         } else {
             Self::Unknown
         }

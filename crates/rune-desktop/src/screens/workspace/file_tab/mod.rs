@@ -8,6 +8,7 @@
 mod comments;
 mod disk;
 mod editor;
+mod in_diff;
 mod preview;
 mod review;
 mod state;
@@ -15,6 +16,7 @@ mod update;
 mod view;
 
 pub use state::{Comments, Editor, Mode, OpenFile, Place, SaveState, State, TextLoad};
+pub(super) use in_diff::{begin, commentable, draw, place};
 pub(super) use update::show_diff;
 pub use update::{Msg, update};
 pub use view::{FOCUS_KEY, is_open, view};

@@ -3,7 +3,7 @@
 use archductor_core::archcar::protocol::ArchcarRequest;
 use rune::{Key, Mods};
 
-use super::super::turn_footer::menu_key;
+use super::super::turn_footer::{menu_key, took_key};
 use super::super::{Msg, closed_menu, strip, update};
 use super::{
     NEXT, TALKED, WORKSPACE, finish_turn, finish_unread, open, open_in, sent, set_working, shown,
@@ -13,6 +13,7 @@ use crate::commands::CommandId;
 use crate::domain::ChatId;
 use crate::screens::workspace::file_tab;
 use crate::strings::chat_tabs as copy;
+use crate::testing::chat::FakeChat;
 use crate::testing::{Harness, fixtures};
 use crate::theme::size;
 
@@ -444,6 +445,75 @@ fn a_finished_turns_menu_copies_its_answer() {
     let toasts = harness.state().overlays.toasts.messages().join("|");
     assert!(toasts.contains(copy::MESSAGE_COPIED), "{toasts}");
     assert!(!harness.state().overlays.is_open(&menu), "the menu closed");
+}
+
+/// Under an older answer the time and the menu stay out of sight until the
+/// answer is pointed at or the menu has the keyboard. Nothing moves.
+#[test]
+fn an_older_turns_line_shows_when_it_is_wanted() {
+    let (mut harness, _) = open(three());
+    let older = format!("{}-button", menu_key(TALKED, "item-5"));
+    let newest = format!("{}-button", menu_key(TALKED, "item-10"));
+    let rect = |harness: &Harness, key: &str| harness.rect(key).unwrap();
+    let blank = |harness: &mut Harness, key: &str| {
+        let at = rect(harness, key);
+        harness.blank(&[at]) == [true]
+    };
+    let places = [rect(&harness, &older), rect(&harness, &newest)];
+    assert!(blank(&mut harness, &older));
+    assert!(!blank(&mut harness, &newest));
+    // A screen reader finds both all the same.
+    let tree = harness.tree();
+    for key in [&older, &newest] {
+        let button = tree.find(key).unwrap();
+        assert_eq!(button.name.as_deref(), Some(copy::MESSAGE_ACTIONS));
+        assert!(button.can("click"), "{key}");
+    }
+
+    harness.point_at("row-item-5");
+    assert!(!blank(&mut harness, &older), "the answer is pointed at");
+    assert!(harness.snapshot("chat-turn-footer-older-dark").exists());
+    harness.point_at(&tab(TALKED));
+    assert!(blank(&mut harness, &older), "the pointer left");
+
+    harness.focus(&older);
+    assert!(!blank(&mut harness, &older), "the keyboard is on the menu");
+    harness.press(rune::Key::Enter, rune::Mods::default());
+    assert!(harness.state().overlays.is_open(&menu_key(TALKED, "item-5")));
+    assert!(!blank(&mut harness, &older), "the menu is open");
+    harness.press(rune::Key::Escape, rune::Mods::default());
+    assert_eq!([rect(&harness, &older), rect(&harness, &newest)], places);
+    harness.assert_accessible();
+}
+
+/// Pointing at the time says when the turn ran and on which model; the menu
+/// and a screen reader say it too. A turn nobody recorded says only how long.
+#[test]
+fn a_finished_turn_says_when_it_ran_and_on_which_model() {
+    let chat = FakeChat::conversation(fixtures::FIRST_WORKSPACE, TALKED, 2);
+    chat.worked(crate::ui::now() * 1_000, Some("claude-fable-5-2"));
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    let mut harness = Harness::builder()
+        .daemon(chat.daemon())
+        .route(crate::state::Route::Workspace { name })
+        .start();
+    let (older, newest) = (menu_key(TALKED, "item-5"), menu_key(TALKED, "item-10"));
+    let said = |harness: &Harness, menu: &str| {
+        harness.tree().find(&took_key(menu)).unwrap().name.clone().unwrap()
+    };
+    assert_eq!(said(&harness, &older), copy::took("1m 12s"));
+    let details = said(&harness, &newest);
+    let details = details.strip_prefix("Took 1m 12s. ").expect("the time first").to_owned();
+    assert!(details.contains(" to ") && details.ends_with(" · Claude Fable 5.2"), "{details}");
+
+    let [x, y, width, height] = harness.rect(&took_key(&newest)).unwrap();
+    let shown = harness.tooltip_at(x + width / 2.0, y + height / 2.0);
+    assert_eq!(shown.as_deref(), Some(details.as_str()));
+    assert!(harness.snapshot("chat-turn-details-dark").exists());
+
+    harness.click(&format!("{newest}-trigger"));
+    assert!(harness.has_text(&details), "{:?}", harness.texts());
+    harness.assert_accessible();
 }
 
 /// The menu works from the keyboard, and gives focus back.

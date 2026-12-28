@@ -1,8 +1,12 @@
 //! What the sidebar keeps besides the inventory: the saved machines its
-//! switcher offers.
+//! switcher offers, and what the pointer is doing to the rows.
 
+use std::collections::BTreeSet;
+
+use super::arrange::Landing;
 use crate::daemon::Nearby;
 use crate::daemon::machines::Machine;
+use crate::domain::WorkspaceId;
 
 #[derive(Debug, Clone, Default)]
 pub struct State {
@@ -17,4 +21,11 @@ pub struct State {
     pub nearby: Vec<Nearby>,
     /// Whether that look has been asked for yet.
     pub looked_nearby: bool,
+    /// The rows selected with Command-click and Shift-click. Not the
+    /// workspace on show, which is the route's.
+    pub selected: BTreeSet<WorkspaceId>,
+    /// The row a Shift-click selects from.
+    pub anchor: Option<WorkspaceId>,
+    /// Where the row being dragged would land.
+    pub landing: Option<Landing>,
 }

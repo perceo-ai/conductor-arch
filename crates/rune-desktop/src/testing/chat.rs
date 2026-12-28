@@ -261,7 +261,17 @@ impl FakeChat {
         inner.turns.push(ArchcarTurnTiming {
             ended_seq,
             duration_ms,
+            ended_at_ms: None,
+            model: None,
         });
+    }
+
+    /// The turn timed last ended at `ended_at_ms`, on `model`.
+    pub fn worked(&self, ended_at_ms: i64, model: Option<&str>) {
+        if let Some(turn) = self.lock().turns.last_mut() {
+            turn.ended_at_ms = Some(ended_at_ms);
+            turn.model = model.map(str::to_owned);
+        }
     }
 
     /// The agent's session, or `None` for no session.

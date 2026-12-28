@@ -199,6 +199,26 @@ Things to know:
   commands. On a heavily loaded machine with 30 workspaces one call took 10 to
   14 seconds.
 
+## Arranging the sidebar
+
+- **Order.** Drag a workspace up or down in its list, or use **Move up** and
+  **Move down** under **Arrange** in its right-click menu. Pinned workspaces stay above the
+  others. A workspace made after you arranged a list comes first in it.
+- **Sections.** Right-click a workspace → **Arrange** → **New section…** makes a section of
+  your own above the repositories. It takes workspaces from any repository: drag
+  them onto it, or pick it in the same menu. **Back to its repository** takes one
+  out again, and removing a section puts all of its workspaces back.
+- **Several at once.** Command-click (Ctrl-click on Linux and Windows) adds or
+  removes a workspace, Shift-click takes everything in between, and Escape lets
+  go. Right-click any of them, or use the bar at the foot of the sidebar, to pin,
+  file, archive or delete them together. Archiving can be undone from its
+  message; deleting asks once and names every workspace. Dragging one of them
+  drags them all.
+
+Sections and order are kept on this device for each machine you connect to, as
+pins are. The command line and the iPhone app do not show them. Repositories
+themselves and your sections cannot be dragged; move a section with its menu.
+
 ## Workspace panes and splits
 
 The workspace view is one or two panes, and a pane shows exactly one

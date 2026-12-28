@@ -1,8 +1,8 @@
 //! What the sidebar lists, without a window.
 
-use std::collections::BTreeSet;
-
 use super::{Empty, SidebarInput, SidebarModel, Watch};
+use crate::domain::WorkspaceId;
+use crate::settings::DaemonView;
 use crate::state::inventory::{Inventory, List};
 use crate::state::nav::Route;
 use crate::testing::fixtures;
@@ -17,17 +17,24 @@ fn loaded() -> Inventory {
     inventory
 }
 
-fn build(inventory: &Inventory, route: &Route, pinned: &[&str]) -> SidebarModel {
-    let pinned: BTreeSet<_> = pinned
-        .iter()
-        .filter_map(|name| inventory.workspace(name))
-        .map(|facts| facts.id)
-        .collect();
+fn id(inventory: &Inventory, name: &str) -> WorkspaceId {
+    inventory.workspace(name).unwrap().id
+}
+
+fn arranged(inventory: &Inventory, route: &Route, view: &DaemonView) -> SidebarModel {
     SidebarModel::build(SidebarInput {
         inventory,
         route,
-        pinned: &pinned,
+        view,
     })
+}
+
+fn build(inventory: &Inventory, route: &Route, pinned: &[&str]) -> SidebarModel {
+    let mut view = DaemonView::default();
+    for name in pinned {
+        view.toggle_pin(id(inventory, name));
+    }
+    arranged(inventory, route, &view)
 }
 
 #[test]
@@ -175,5 +182,62 @@ fn a_failed_list_does_not_make_the_one_still_out_look_empty() {
         model.workspaces_empty,
         Some(Empty::Loading),
         "the workspaces have yet to answer"
+    );
+}
+
+#[test]
+fn a_section_takes_rows_from_any_repository_and_leads_the_list() {
+    let inventory = loaded();
+    let mut view = DaemonView::default();
+    let section = view.add_section("Review".into());
+    let filed = [
+        id(&inventory, "checkout-copy"),
+        id(&inventory, "daemon-logs"),
+    ];
+    view.file(&filed, Some(section));
+    view.place(&filed, &filed, 0);
+    let model = arranged(&inventory, &Route::Dashboard, &view);
+    let order: Vec<&str> = model.workspace_order().collect();
+    assert_eq!(
+        order,
+        [
+            "checkout-copy",
+            "daemon-logs",
+            "payments-retry",
+            "sidebar-polish",
+            "fix-flaky-sync",
+            "old-experiment",
+            "payments-audit"
+        ]
+    );
+    assert_eq!(model.group_of(filed[0]).len(), 2);
+}
+
+#[test]
+fn a_dragged_order_holds_and_a_workspace_it_does_not_know_comes_first() {
+    let inventory = loaded();
+    let mut view = DaemonView::default();
+    let known = [
+        id(&inventory, "sidebar-polish"),
+        id(&inventory, "payments-retry"),
+        id(&inventory, "fix-flaky-sync"),
+        id(&inventory, "old-experiment"),
+    ];
+    view.place(&known, &known, 0);
+    let model = arranged(&inventory, &Route::Dashboard, &view);
+    let conductor: Vec<&str> = model.groups[0]
+        .rows
+        .iter()
+        .map(|row| row.name.as_str())
+        .collect();
+    assert_eq!(
+        conductor,
+        [
+            "daemon-logs",
+            "sidebar-polish",
+            "payments-retry",
+            "fix-flaky-sync",
+            "old-experiment"
+        ]
     );
 }

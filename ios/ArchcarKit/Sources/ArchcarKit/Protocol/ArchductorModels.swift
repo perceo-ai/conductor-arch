@@ -54,6 +54,60 @@ public enum ArchductorTargetSpec: Encodable, Equatable, Sendable {
     }
 }
 
+/// Something an Archductor asks the person to decide.
+public struct ArchductorDecision: Decodable, Equatable, Sendable, Identifiable, Hashable {
+    public let id: Int64
+    public let question: String
+    public let detail: String?
+    /// Answers to choose from. The person can always write their own.
+    public let options: [String]
+
+    public init(id: Int64, question: String, detail: String? = nil, options: [String] = []) {
+        self.id = id
+        self.question = question
+        self.detail = detail
+        self.options = options
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, question, detail, options
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        question = try c.decode(String.self, forKey: .question)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        options = try c.decodeIfPresent([String].self, forKey: .options) ?? []
+    }
+}
+
+/// What the person does with a decision.
+public enum DecisionReply: Encodable, Equatable, Sendable {
+    case answer(String)
+    /// Leaves the decision open.
+    case comment(String)
+    case ignore
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, text
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .answer(let text):
+            try c.encode("answer", forKey: .kind)
+            try c.encode(text, forKey: .text)
+        case .comment(let text):
+            try c.encode("comment", forKey: .kind)
+            try c.encode(text, forKey: .text)
+        case .ignore:
+            try c.encode("ignore", forKey: .kind)
+        }
+    }
+}
+
 /// A manager chat that belongs to no workspace.
 ///
 /// Its chat is an ordinary thread living in a hidden workspace named by
@@ -73,6 +127,8 @@ public struct Archductor: Decodable, Equatable, Sendable, Identifiable, Hashable
     public let workspace: String
     public let targets: [ArchductorTarget]
     public let watchPaused: Bool
+    /// What it still waits for the person to decide, oldest first.
+    public let decisions: [ArchductorDecision]
     public let directory: String?
     /// Epoch seconds as a string; format through `RelativeTime`.
     public let createdAt: String
@@ -84,7 +140,8 @@ public struct Archductor: Decodable, Equatable, Sendable, Identifiable, Hashable
     public init(
         id: Int64, threadID: Int64, name: String, provider: String, workspace: String,
         targets: [ArchductorTarget], watchPaused: Bool, directory: String?,
-        createdAt: String, updatedAt: String, running: Bool? = nil
+        createdAt: String, updatedAt: String, running: Bool? = nil,
+        decisions: [ArchductorDecision] = []
     ) {
         self.id = id
         self.threadID = threadID
@@ -93,6 +150,7 @@ public struct Archductor: Decodable, Equatable, Sendable, Identifiable, Hashable
         self.workspace = workspace
         self.targets = targets
         self.watchPaused = watchPaused
+        self.decisions = decisions
         self.directory = directory
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -100,7 +158,7 @@ public struct Archductor: Decodable, Equatable, Sendable, Identifiable, Hashable
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, provider, workspace, targets, directory, running
+        case id, name, provider, workspace, targets, decisions, directory, running
         case threadID = "thread_id"
         case watchPaused = "watch_paused"
         case createdAt = "created_at"
@@ -116,6 +174,7 @@ public struct Archductor: Decodable, Equatable, Sendable, Identifiable, Hashable
         workspace = try c.decode(String.self, forKey: .workspace)
         targets = try c.decodeIfPresent([ArchductorTarget].self, forKey: .targets) ?? []
         watchPaused = try c.decodeIfPresent(Bool.self, forKey: .watchPaused) ?? false
+        decisions = try c.decodeIfPresent([ArchductorDecision].self, forKey: .decisions) ?? []
         directory = try c.decodeIfPresent(String.self, forKey: .directory)
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
         updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
@@ -156,6 +215,21 @@ public struct SetArchductorWatchPausedRequest: ArchcarRequestBody {
     public init(id: Int64, paused: Bool) {
         self.id = id
         self.paused = paused
+    }
+}
+
+public struct ReplyToDecisionRequest: ArchcarRequestBody {
+    public static let typeName = "reply_to_decision"
+    public let decisionID: Int64
+    public let reply: DecisionReply
+    public init(decisionID: Int64, reply: DecisionReply) {
+        self.decisionID = decisionID
+        self.reply = reply
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case reply
+        case decisionID = "decision_id"
     }
 }
 

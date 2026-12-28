@@ -13,6 +13,7 @@ use archductor_core::archcar::protocol::{
 use archductor_core::archcar::remote;
 use archductor_core::archcar::server::{reconcile_managed_sessions_on_startup, ArchcarServer};
 use archductor_core::archcar::transfer;
+use archductor_core::archductor_actions::ArchductorActionKind;
 use archductor_core::attention::AttentionKind;
 use archductor_core::background_tasks::{BackgroundAgentSpec, StartBackgroundTask};
 use archductor_core::chat_attachments::MAX_CHAT_ATTACHMENT_BYTES;
@@ -34,6 +35,7 @@ use archductor_core::workspace::{
     WorkspaceStore, WorkspaceTimelineEvent,
 };
 use archductor_core::workspace_intel::TaskUpdate;
+use archductor_core::workspace_start::WorkspaceFirstMessage;
 use base64::Engine as _;
 use clap::{Parser, Subcommand, ValueEnum};
 use std::collections::{HashMap, HashSet};
@@ -671,6 +673,15 @@ enum ArchcarCommand {
         #[arg(value_parser = ["on", "off"])]
         state: Option<String>,
     },
+    /// Show what conversations and logs take up on the daemon's disk, or drop
+    /// what is no longer needed and shrink the database.
+    Disk {
+        #[arg(value_parser = ["free-up"])]
+        action: Option<String>,
+        /// Delete what `free-up` lists. Without it nothing is deleted.
+        #[arg(long, requires = "action")]
+        yes: bool,
+    },
     /// List repositories, workspaces, and active chat strips in one request.
     InventorySnapshot,
     /// List repositories with workspace counts.
@@ -714,6 +725,25 @@ enum ArchcarCommand {
         branch: String,
         #[arg(long)]
         base_ref: Option<String>,
+    },
+    /// Create a workspace and answer at once. With a message, its first chat
+    /// is there too, and the message is sent when the setup script is done.
+    StartWorkspace {
+        repository: String,
+        /// Picked for you when left out, and the branch after it.
+        #[arg(long, default_value = "")]
+        name: String,
+        #[arg(long, default_value = "")]
+        branch: String,
+        #[arg(long)]
+        base_ref: Option<String>,
+        #[arg(long)]
+        message: Option<String>,
+        /// Who gets the message.
+        #[arg(long, default_value = "claude", requires = "message")]
+        agent: String,
+        #[arg(long, requires = "message")]
+        model: Option<String>,
     },
     /// List chat threads for a workspace.
     ChatThreads {
@@ -931,6 +961,17 @@ enum ArchcarCommand {
         /// Diff one commit's changes. Takes precedence over --uncommitted.
         #[arg(long, value_name = "SHA")]
         commit: Option<String>,
+        /// Leave out changes that are only in spaces and tabs.
+        #[arg(long)]
+        ignore_whitespace: bool,
+    },
+    /// Mark a changed file as viewed. The mark goes when the file changes.
+    MarkViewed {
+        workspace: String,
+        path: String,
+        /// Take the mark back.
+        #[arg(long)]
+        undo: bool,
     },
     /// List todos for a workspace.
     Todos {
@@ -1441,6 +1482,9 @@ enum ReviewCommand {
         file: String,
         #[arg(long)]
         line: Option<i64>,
+        /// The last line, to comment on several.
+        #[arg(long, requires = "line")]
+        end_line: Option<i64>,
         body: Vec<String>,
     },
     List {
@@ -1718,6 +1762,19 @@ enum PrCommand {
     },
     Checks {
         workspace: String,
+    },
+    /// Why a check did not pass: its step, what the runner said, and the end
+    /// of its log.
+    CheckLog {
+        workspace: String,
+        /// The check's web address, as `pr checks` prints it.
+        link: String,
+    },
+    /// Run a check again: one job, or what failed in a workflow run.
+    Rerun {
+        workspace: String,
+        /// The check's web address, as `pr checks` prints it.
+        link: String,
     },
     Summary {
         workspace: String,
@@ -2339,6 +2396,16 @@ fn run_cli() -> Result<()> {
                         None => ArchcarRequest::GetKeepAwake,
                     })?);
                 }
+                ArchcarCommand::Disk { action, yes } => {
+                    match client.send(match (action, yes) {
+                        (Some(_), true) => ArchcarRequest::FreeUpDisk,
+                        (Some(_), false) => ArchcarRequest::PlanFreeUpDisk,
+                        (None, _) => ArchcarRequest::GetDiskCare,
+                    })? {
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        response => print_archcar_response(response),
+                    }
+                }
                 ArchcarCommand::Achievements { locked, names } => {
                     match client.send(ArchcarRequest::GetAchievements)? {
                         ArchcarResponse::Achievements { summary } => {
@@ -2414,6 +2481,33 @@ fn run_cli() -> Result<()> {
                         branch,
                         base_ref,
                     })?);
+                }
+                ArchcarCommand::StartWorkspace {
+                    repository,
+                    name,
+                    branch,
+                    base_ref,
+                    message,
+                    agent,
+                    model,
+                } => {
+                    let first_message = message.map(|text| WorkspaceFirstMessage {
+                        text,
+                        kind: SessionKind::new(&agent),
+                        model,
+                    });
+                    let response = client.send(ArchcarRequest::StartWorkspace {
+                        repository,
+                        name,
+                        branch,
+                        base_ref,
+                        first_message,
+                        request_id: None,
+                    })?;
+                    match response {
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        response => print_archcar_response(response),
+                    }
                 }
                 ArchcarCommand::ChatThreads { workspace } => {
                     print_archcar_response(
@@ -2693,6 +2787,7 @@ fn run_cli() -> Result<()> {
                     path,
                     uncommitted,
                     commit,
+                    ignore_whitespace,
                 } => {
                     let scope = change_scope(
                         commit,
@@ -2706,6 +2801,18 @@ fn run_cli() -> Result<()> {
                         workspace,
                         path,
                         scope,
+                        ignore_whitespace,
+                    })?);
+                }
+                ArchcarCommand::MarkViewed {
+                    workspace,
+                    path,
+                    undo,
+                } => {
+                    print_archcar_response(client.send(ArchcarRequest::SetFileViewed {
+                        workspace,
+                        path,
+                        viewed: !undo,
                     })?);
                 }
                 ArchcarCommand::Todos { workspace } => {
@@ -3147,9 +3254,10 @@ fn run_cli() -> Result<()> {
                     );
                 }
                 ArchcarCommand::Review { workspace } => {
-                    print_archcar_response(
-                        client.send(ArchcarRequest::ListReviewComments { workspace })?,
-                    );
+                    print_archcar_response(client.send(ArchcarRequest::ListReviewComments {
+                        workspace,
+                        for_agent: false,
+                    })?);
                 }
                 ArchcarCommand::Checks { workspace } => {
                     print_archcar_response(
@@ -3401,6 +3509,12 @@ fn run_cli() -> Result<()> {
                             base_ref: base,
                         })?
                     };
+                    archductor_cmd::note_workspace_action(
+                        &store,
+                        ArchductorActionKind::CreatedWorkspace,
+                        &workspace,
+                        None,
+                    );
                     println!(
                         "Created {} at {} (branch: {}, base: {})",
                         workspace.name,
@@ -3431,6 +3545,12 @@ fn run_cli() -> Result<()> {
                 } => archive_workspace_command(&store, &name, remove_worktree)?,
                 WorkspaceCommand::Restore { name } => {
                     let workspace = store.restore(&name)?;
+                    archductor_cmd::note_workspace_action(
+                        &store,
+                        ArchductorActionKind::RestoredWorkspace,
+                        &workspace,
+                        None,
+                    );
                     println!(
                         "Restored {} at {} (branch: {})",
                         workspace.name,
@@ -3440,6 +3560,12 @@ fn run_cli() -> Result<()> {
                 }
                 WorkspaceCommand::Discard { name } => {
                     let workspace = store.discard(&name)?;
+                    archductor_cmd::note_workspace_action(
+                        &store,
+                        ArchductorActionKind::DeletedWorkspace,
+                        &workspace,
+                        None,
+                    );
                     println!(
                         "Discarded {} — worktree removed and branch deleted",
                         workspace.name
@@ -3456,6 +3582,12 @@ fn run_cli() -> Result<()> {
                     let result =
                         store.delete_lifecycle_job(&name, !keep_worktree, delete_branch)?;
                     let workspace = &result.workspace;
+                    archductor_cmd::note_workspace_action(
+                        &store,
+                        ArchductorActionKind::DeletedWorkspace,
+                        workspace,
+                        None,
+                    );
                     if keep_worktree {
                         println!(
                             "Deleted workspace {} (worktree left at {})",
@@ -3489,6 +3621,12 @@ fn run_cli() -> Result<()> {
                 }
                 WorkspaceCommand::Rename { name, new_name } => {
                     let workspace = store.rename(&name, &new_name)?;
+                    archductor_cmd::note_workspace_action(
+                        &store,
+                        ArchductorActionKind::RenamedWorkspace,
+                        &workspace,
+                        Some(&name),
+                    );
                     println!(
                         "Renamed {} to {} at {}",
                         name,
@@ -3502,6 +3640,12 @@ fn run_cli() -> Result<()> {
                     branch,
                 } => {
                     let workspace = store.duplicate(&name, &new_name, branch.as_deref())?;
+                    archductor_cmd::note_workspace_action(
+                        &store,
+                        ArchductorActionKind::CreatedWorkspace,
+                        &workspace,
+                        None,
+                    );
                     println!(
                         "Duplicated {} to {} at {} (branch: {})",
                         name,
@@ -3669,6 +3813,14 @@ fn run_cli() -> Result<()> {
                 }
                 PrCommand::Checks { workspace } => {
                     print!("{}", store.pull_request_checks(&workspace)?);
+                }
+                PrCommand::CheckLog { workspace, link } => {
+                    let failure = store.check_failure(&workspace, actions_job(&link)?)?;
+                    print!("{}", render_check_failure(&failure));
+                }
+                PrCommand::Rerun { workspace, link } => {
+                    store.rerun_check(&workspace, actions_job(&link)?)?;
+                    println!("Running it again: {link}");
                 }
                 PrCommand::Summary {
                     workspace,
@@ -4420,26 +4572,33 @@ fn run_cli() -> Result<()> {
                     workspace,
                     file,
                     line,
+                    end_line,
                     body,
                 } => {
-                    let comment =
-                        store.add_review_comment(&workspace, &file, line, &body.join(" "))?;
+                    let comment = store.add_review_comment_on(
+                        &workspace,
+                        &file,
+                        line,
+                        end_line,
+                        &body.join(" "),
+                        false,
+                    )?;
                     println!(
                         "Added review comment #{} on {}{}",
                         comment.id,
                         file,
-                        line.map(|l| format!(":{l}")).unwrap_or_default()
+                        comment.lines()
                     );
                 }
                 ReviewCommand::List { workspace } => {
                     for comment in store.list_review_comments(&workspace)? {
-                        let line = comment
-                            .line_number
-                            .map(|l| format!(":{l}"))
-                            .unwrap_or_default();
                         println!(
                             "#{}\t{}\t{}{}\t{}",
-                            comment.id, comment.status, comment.file_path, line, comment.body
+                            comment.id,
+                            comment.status,
+                            comment.file_path,
+                            comment.lines(),
+                            comment.body
                         );
                     }
                 }
@@ -4591,6 +4750,12 @@ fn archive_workspace_command(
         );
     }
     let workspace = store.archive(name)?;
+    archductor_cmd::note_workspace_action(
+        store,
+        ArchductorActionKind::ArchivedWorkspace,
+        &workspace,
+        None,
+    );
     println!(
         "Archived {} (hidden; worktree kept at {}). Restore with `archductor workspace restore {}`.",
         workspace.name,
@@ -4922,21 +5087,26 @@ fn format_chat_projection(
     full: bool,
     total_top_level: usize,
 ) -> String {
-    // How long each turn took, under its last row. Codex's own turn row says
-    // so already.
+    // How long each turn took, when, and on which model, under its last row.
+    // Codex's own turn row says how long already.
     let mut times = turns
         .iter()
         .map(|turn| {
             let took = archductor_core::provider_projection::format_provider_turn_duration(
                 turn.duration_ms,
             );
-            (turn.ended_seq, took)
-        })
-        .filter(|(_, took)| {
-            !items.iter().any(|item| {
+            let said = items.iter().any(|item| {
                 item.render_class == "status_card" && item.body.ends_with(&format!(" in {took}"))
-            })
+            });
+            let mut parts = Vec::new();
+            if !said {
+                parts.push(format!("took {took}"));
+            }
+            parts.extend(turn_period(turn));
+            parts.extend(turn.model.clone());
+            (turn.ended_seq, parts.join(", "))
         })
+        .filter(|(_, line)| !line.is_empty())
         .peekable();
     let ids = items
         .iter()
@@ -4968,8 +5138,8 @@ fn format_chat_projection(
         .collect::<Vec<_>>();
     while let Some((item, depth)) = stack.pop() {
         if let Some(seq) = item.timeline_seq.filter(|_| depth == 0) {
-            while let Some((_, took)) = times.next_if(|(ended, _)| *ended < seq) {
-                out.push_str(&format!("[turn] took {took}\n"));
+            while let Some((_, line)) = times.next_if(|(ended, _)| *ended < seq) {
+                out.push_str(&format!("[turn] {line}\n"));
             }
         }
         out.push_str(&format_chat_projection_item(item, depth, full));
@@ -4977,10 +5147,19 @@ fn format_chat_projection(
             stack.extend(nested.iter().rev().map(|child| (*child, depth + 1)));
         }
     }
-    for (_, took) in times {
-        out.push_str(&format!("[turn] took {took}\n"));
+    for (_, line) in times {
+        out.push_str(&format!("[turn] {line}\n"));
     }
     out
+}
+
+/// `from 2026-03-04 15:40 to 2026-03-04 15:44`, in this machine's own time.
+fn turn_period(turn: &archductor_core::archcar::protocol::ArchcarTurnTiming) -> Option<String> {
+    use archductor_core::turn_timing::local_time;
+    let ended = turn.ended_at_ms?;
+    let started = ended.checked_sub(i64::try_from(turn.duration_ms).ok()?)?;
+    let (from, to) = (local_time(started)?, local_time(ended)?);
+    Some(format!("from {from} to {to}"))
 }
 
 /// Human-readable size of an image the terminal is only naming.
@@ -5682,7 +5861,8 @@ fn print_archcar_response(response: ArchcarResponse) {
                     (Some(a), Some(d)) => format!("+{a} -{d}"),
                     _ => "binary".to_owned(),
                 };
-                println!("{} {}", f.path, counts);
+                let viewed = if f.viewed { " viewed" } else { "" };
+                println!("{} {}{}", f.path, counts, viewed);
             }
         }
         ArchcarResponse::WorkspaceDiff { workspace, diff } => {
@@ -5857,7 +6037,7 @@ fn print_archcar_response(response: ArchcarResponse) {
         } => {
             println!("review_comments {} {}", workspace, comments.len());
             for c in comments {
-                let loc = c.line_number.map(|n| format!(":{n}")).unwrap_or_default();
+                let loc = c.lines();
                 println!("#{} [{}] {}{} {}", c.id, c.status, c.file_path, loc, c.body);
             }
         }
@@ -5991,6 +6171,9 @@ fn print_archcar_response(response: ArchcarResponse) {
                 summary.conflicting_workspaces,
             );
         }
+        ArchcarResponse::CheckFailure { failure, .. } => {
+            print!("{}", render_check_failure(&failure));
+        }
         ArchcarResponse::WorkflowRuns { workspace, summary } => {
             match &summary.unavailable {
                 Some(reason) => println!("workflow_runs {workspace} unavailable: {reason}"),
@@ -6106,6 +6289,10 @@ fn print_archcar_response(response: ArchcarResponse) {
                 eprintln!("warning: {warning}");
             }
         }
+        ArchcarResponse::WorkspaceStarted { name, thread_id } => match thread_id {
+            Some(thread_id) => println!("workspace_started {name} thread={thread_id}"),
+            None => println!("workspace_started {name}"),
+        },
         ArchcarResponse::WorkspaceUpdated { name } => println!("workspace_updated {name}"),
         ArchcarResponse::WorkspaceRemoved { name } => println!("workspace_removed {name}"),
         ArchcarResponse::ReviewCommentAdded { comment } => {
@@ -6124,6 +6311,12 @@ fn print_archcar_response(response: ArchcarResponse) {
         }
         ArchcarResponse::ServiceStatus { status } => print_service_status(&status),
         ArchcarResponse::UpdateStatus { status } => print_update_status(&status),
+        ArchcarResponse::DiskCarePlan { plan } => {
+            println!("{}", describe_disk_plan(&plan));
+        }
+        ArchcarResponse::DiskCareStatus { status } => {
+            println!("{}", describe_disk_care(&status));
+        }
         ArchcarResponse::KeepAwakeStatus { status } => {
             println!(
                 "{}",
@@ -6291,6 +6484,11 @@ fn print_archcar_response(response: ArchcarResponse) {
         ArchcarResponse::Archductors { archductors } => {
             for archductor in &archductors {
                 println!("{}", archductor_cmd::render_line(archductor));
+            }
+        }
+        ArchcarResponse::ArchductorActions { actions, .. } => {
+            for action in actions {
+                println!("{}", archductor_cmd::render_action(&action));
             }
         }
         ArchcarResponse::Archductor { archductor } => {
@@ -7495,6 +7693,49 @@ fn transfer_failure_state(
     Some(lines.join("\n"))
 }
 
+/// What `disk free-up --yes` would delete.
+fn describe_disk_plan(plan: &archductor_core::disk_care::DiskCarePlan) -> String {
+    format!(
+        "Would delete, all older than {} days:\n\
+         - {} logs of programs that have ended ({} MB)\n\
+         - {} answered questions, which stay in their conversations\n\
+         - about {} raw copies of what agents sent, which nothing shows\n\
+         Then the database file is shrunk.\n\
+         Kept: every message, attachment, draft, note, file and branch.\n\
+         Nothing was deleted. Run it again with --yes to go ahead.",
+        plan.older_than_days,
+        plan.logs,
+        plan.log_bytes / 1_048_576,
+        plan.questions,
+        plan.raw_copies
+    )
+}
+
+/// What Archductor stores, and where tidying up stands.
+fn describe_disk_care(status: &archductor_core::disk_care::DiskCareStatus) -> String {
+    use archductor_core::disk_care::DiskCareActivity;
+    let size = |bytes: u64| format!("{} MB", bytes / 1_048_576);
+    let activity = match status.activity {
+        DiskCareActivity::Idle => match &status.last {
+            None => "Tidying up: not yet since the daemon started".to_owned(),
+            Some(last) => match &last.problem {
+                Some(problem) => format!("Tidying up: failed, {problem}"),
+                None => format!("Tidying up: last pass freed {}", size(last.freed_bytes)),
+            },
+        },
+        DiskCareActivity::Cleaning => "Tidying up: dropping old data".to_owned(),
+        DiskCareActivity::WaitingForAgents => {
+            "Tidying up: the database shrinks once no agent is working".to_owned()
+        }
+        DiskCareActivity::Compacting => "Tidying up: shrinking the database".to_owned(),
+    };
+    format!(
+        "Database: {}\nLogs: {}\n{activity}",
+        size(status.database_bytes),
+        size(status.log_bytes)
+    )
+}
+
 /// One line saying whether the machine is kept awake, and why.
 fn describe_keep_awake(status: &archductor_core::keep_awake::KeepAwakeStatus, now: u64) -> String {
     use archductor_core::keep_awake::KeepAwakeReason;
@@ -8347,7 +8588,7 @@ fn archcar_session_readiness(
 
 /// Whether an agent runs this command, rather than the person.
 pub(crate) fn sent_by_agent() -> bool {
-    std::env::var(archductor_core::mcp_server::AGENT_ENV).is_ok_and(|value| value == "1")
+    archductor_core::archductors::run_by_agent()
 }
 
 /// Whether a usage limit keeps the chat's messages back. A daemon that cannot
@@ -8685,6 +8926,31 @@ fn print_setup(report: doctor::SetupReport) {
     }
 }
 
+fn actions_job(link: &str) -> Result<archductor_core::check_failure::ActionsJob> {
+    archductor_core::check_failure::ActionsJob::from_url(link).with_context(|| {
+        format!("{link} is not a GitHub Actions check, so it cannot be read or run again here")
+    })
+}
+
+fn render_check_failure(failure: &archductor_core::check_failure::CheckFailure) -> String {
+    let mut text = format!("Job: {}\n", failure.job);
+    if let Some(step) = &failure.step {
+        text.push_str(&format!("Stopped at: {step}\n"));
+    }
+    if let Some(runner) = &failure.runner {
+        text.push_str(&format!("Runner: {runner}\n"));
+    }
+    for reason in &failure.reasons {
+        text.push_str(&format!("Reason: {reason}\n"));
+    }
+    if failure.log.is_empty() {
+        text.push_str("No log.\n");
+    } else {
+        text.push_str(&format!("\n{}\n", failure.log));
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::{format_chat_projection, ArchcarCommand, ArchcarProjectionItem, Command};
@@ -8876,6 +9142,8 @@ mod tests {
             archductor_core::archcar::protocol::ArchcarTurnTiming {
                 ended_seq,
                 duration_ms,
+                ended_at_ms: None,
+                model: None,
             }
         });
         assert_eq!(
@@ -8888,6 +9156,29 @@ mod tests {
              [assistant_chat] complete text\n\
              [turn] took 1.5s\n"
         );
+
+        // A service that knows more says so. A codex turn row has the time.
+        let items = [at("a", "assistant_chat", 2), {
+            let mut row = at("t", "status_card", 3);
+            row.body = "Turn completed in 1m 00s".to_owned();
+            row
+        }];
+        let turn = |duration_ms| archductor_core::archcar::protocol::ArchcarTurnTiming {
+            ended_seq: 3,
+            duration_ms,
+            ended_at_ms: Some(1_772_638_800_000),
+            model: Some("gpt-5.6-terra".to_owned()),
+        };
+        let time = |at| archductor_core::turn_timing::local_time(at).unwrap();
+        let (from, to) = (time(1_772_638_740_000), time(1_772_638_800_000));
+        let details = format!("from {from} to {to}, gpt-5.6-terra\n");
+        let out = format_chat_projection(7, &items[..1], &[turn(60_000)], false, 1);
+        assert!(
+            out.ends_with(&format!("[turn] took 1m 00s, {details}")),
+            "{out}"
+        );
+        let out = format_chat_projection(7, &items, &[turn(60_000)], false, 2);
+        assert!(out.ends_with(&format!("[turn] {details}")), "{out}");
     }
 
     #[test]
@@ -9342,6 +9633,75 @@ mod tests {
     }
 
     #[test]
+    fn disk_shows_or_frees_up() {
+        for (arguments, expected, agreed) in [
+            (vec!["archductor", "archcar", "disk"], None, false),
+            (
+                vec!["archductor", "archcar", "disk", "free-up"],
+                Some("free-up"),
+                false,
+            ),
+            (
+                vec!["archductor", "archcar", "disk", "free-up", "--yes"],
+                Some("free-up"),
+                true,
+            ),
+        ] {
+            let Command::Archcar {
+                command: ArchcarCommand::Disk { action, yes },
+            } = command_of(&arguments)
+            else {
+                panic!("{arguments:?} is the disk command");
+            };
+            assert_eq!(action.as_deref(), expected);
+            assert_eq!(yes, agreed);
+        }
+        assert!(try_parse(["archductor", "archcar", "disk", "maybe"]).is_err());
+        assert!(try_parse(["archductor", "archcar", "disk", "--yes"]).is_err());
+    }
+
+    #[test]
+    fn freeing_up_the_disk_says_first_what_goes() {
+        let told = describe_disk_plan(&archductor_core::disk_care::DiskCarePlan {
+            older_than_days: 30,
+            logs: 12,
+            log_bytes: 7 * 1_048_576,
+            questions: 4,
+            raw_copies: 900,
+        });
+        for part in [
+            "older than 30 days",
+            "12 logs of programs that have ended (7 MB)",
+            "4 answered questions",
+            "about 900 raw copies",
+            "Nothing was deleted",
+        ] {
+            assert!(told.contains(part), "{part}: {told}");
+        }
+    }
+
+    #[test]
+    fn disk_care_is_told_with_its_sizes() {
+        use archductor_core::disk_care::{DiskCareActivity, DiskCareResult, DiskCareStatus};
+        let mut status = DiskCareStatus {
+            database_bytes: 3 * 1_048_576,
+            log_bytes: 5 * 1_048_576,
+            activity: DiskCareActivity::WaitingForAgents,
+            last: None,
+        };
+        let told = describe_disk_care(&status);
+        assert!(told.starts_with("Database: 3 MB\nLogs: 5 MB\n"), "{told}");
+        assert!(told.contains("once no agent is working"), "{told}");
+        status.activity = DiskCareActivity::Idle;
+        status.last = Some(DiskCareResult {
+            finished_at: 1,
+            freed_bytes: 2 * 1_048_576,
+            problem: None,
+        });
+        assert!(describe_disk_care(&status).ends_with("freed 2 MB"));
+    }
+
+    #[test]
     fn keep_awake_shows_or_takes_on_or_off() {
         for (arguments, expected) in [
             (vec!["archductor", "archcar", "keep-awake"], None),
@@ -9556,6 +9916,43 @@ mod tests {
         };
         assert_eq!(repository, "demo");
         assert_eq!(branch, "feature/ws");
+    }
+
+    #[test]
+    fn a_workspace_starts_with_or_without_a_message() {
+        let Command::Archcar {
+            command:
+                ArchcarCommand::StartWorkspace {
+                    repository,
+                    name,
+                    message,
+                    agent,
+                    ..
+                },
+        } = command_of(&[
+            "archductor",
+            "archcar",
+            "start-workspace",
+            "demo",
+            "--message",
+            "fix it",
+        ])
+        else {
+            panic!("expected archcar start-workspace");
+        };
+        assert_eq!((repository.as_str(), name.as_str()), ("demo", ""));
+        assert_eq!(message.as_deref(), Some("fix it"));
+        assert_eq!(agent, "claude");
+        assert!(try_parse(["archductor", "archcar", "start-workspace", "demo"]).is_ok());
+        assert!(try_parse([
+            "archductor",
+            "archcar",
+            "start-workspace",
+            "demo",
+            "--model",
+            "x"
+        ])
+        .is_err());
     }
 
     #[test]

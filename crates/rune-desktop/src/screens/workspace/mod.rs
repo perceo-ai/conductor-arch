@@ -201,6 +201,7 @@ impl Screen for Registration {
         let panels = panels::sync(app);
         let files = files::sync(app);
         let file = file_tab::on_tick(app, tx);
+        let file = diff_viewer::on_tick(app, tx) || file;
         let search = search::on_tick(app, now, tx);
         // Draws nothing itself: a retried read lands as a change of its own.
         workbench::on_tick(app, now, tx);

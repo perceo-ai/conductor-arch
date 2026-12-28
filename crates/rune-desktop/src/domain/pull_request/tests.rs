@@ -31,6 +31,7 @@ fn facts() -> WorkspaceFacts {
         open_tasks: 0,
         blocked_tasks: 0,
         open_todos: 0,
+        preparing: None,
     }
 }
 
@@ -258,6 +259,7 @@ fn the_summary_wins_over_the_workspace_record() {
         failed: 0,
         pending: 0,
         skipped: 0,
+        cancelled: 0,
     };
     let newer = checks(|summary| {
         summary.pull_request_checks = Some("passing".into());
@@ -320,6 +322,7 @@ fn a_conflict_hides_the_tally_and_only_counts_on_an_open_pull_request() {
             failed: 0,
             pending: 0,
             skipped: 0,
+            cancelled: 0,
         });
     });
     let open = WorkspaceFacts {

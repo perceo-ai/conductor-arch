@@ -222,6 +222,8 @@ instead:
 ```bash
 archductor archcar add-repository /srv/git/my-app --name my-app
 archductor archcar create-workspace my-app fix-auth fix/auth --base-ref main
+# or name it later and give the first message now; it is sent when setup is done
+archductor archcar start-workspace my-app --message "Fix the login redirect"
 ```
 
 Two commands answer "is the *server* healthy", as opposed to this machine:

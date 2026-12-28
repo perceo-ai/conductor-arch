@@ -322,6 +322,11 @@ outline!(
     "list-checks",
     r#"<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>"#
 );
+outline!(
+    PILCROW,
+    "pilcrow",
+    r#"<path d="M13 4v16"/><path d="M17 4v16"/><path d="M19 4H9.5a4.5 4.5 0 0 0 0 9H13"/>"#
+);
 
 /// Every icon, in name order: for the component gallery and for tests.
 /// `tests/quality/icons_listed.rs` fails when one above is missing here.
@@ -377,6 +382,7 @@ pub static ALL: &[&Icon] = &[
     &PANEL_RIGHT,
     &PAPERCLIP,
     &PENCIL,
+    &PILCROW,
     &PIN,
     &PLAY,
     &PLUS,

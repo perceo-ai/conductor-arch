@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use tracing::{error, info, warn};
 
+use crate::archcar::codex_turn_model::CodexTurnModels;
 use crate::archcar::harness::{
     controller_for_kind, ensure_thread_for_kind, managed_harness_for_kind, provider_name,
     HarnessController,
@@ -3320,6 +3321,7 @@ fn run_codex_app_server_session_loop(
     let mut pending_input_requests = HashMap::<u64, PendingCodexInputRequest>::new();
     let mut turn_stops = CodexStopTracker::default();
     let mut usage = CodexUsageTracker::default();
+    let mut turn_models = CodexTurnModels::default();
     let mut control_adapter = CodexManagedAdapter::new(HarnessAdapterContext {
         session_id: started.session_id,
         thread_id: started.thread_id,
@@ -3349,12 +3351,16 @@ fn run_codex_app_server_session_loop(
             );
             match parse_jsonl_message(&line, connection.next_read_line) {
                 Ok(message) => {
+                    let ended_on =
+                        turn_models.observe(&message.value, provider_thread_id.as_deref());
                     // First, and for every thread: a sub-agent's tokens count
                     // for the chat, whatever else is done with its messages.
+                    // The model may have been changed for the next turn since
+                    // the one that ends here began.
                     for report in usage.observe(
                         &message.value,
                         provider_thread_id.as_deref(),
-                        connection.model.as_deref(),
+                        ended_on.as_deref().or(connection.model.as_deref()),
                     ) {
                         record_usage(&runtime_store, &event_tx, started.thread_id, &report);
                     }
@@ -3365,7 +3371,7 @@ fn run_codex_app_server_session_loop(
                     ) {
                         record_context_fill(&runtime_store, &event_tx, started.thread_id, fill);
                     }
-                    persist_codex_app_server_message(&runtime_store, &message, &started);
+                    persist_codex_app_server_message(&runtime_store, &message, &started, ended_on);
                     // A sub-agent's turns start and end on this connection
                     // too. They are kept for the chat to show, but they are
                     // not the turn it is busy with, stops or steers.
@@ -3565,6 +3571,7 @@ fn run_codex_app_server_session_loop(
                                         thread_id,
                                         &pending.input,
                                     );
+                                    turn_models.asked_for(params.model.as_deref());
                                     if let Err(err) = write_turn_start_request_with_id(
                                         &mut connection.stdin,
                                         fallback_request_id,
@@ -3933,6 +3940,7 @@ fn run_codex_app_server_session_loop(
                         CodexInputRoute::Start => {
                             let params =
                                 codex_turn_start_params(&connection, thread_id, &provider_input);
+                            turn_models.asked_for(params.model.as_deref());
                             write_turn_start_request_with_id(
                                 &mut connection.stdin,
                                 request_id,
@@ -5490,10 +5498,15 @@ fn persist_codex_app_server_message(
     runtime_store: &RuntimeSessionStore,
     message: &CodexAppServerMessage,
     started: &SessionSnapshot,
+    ended_on: Option<String>,
 ) {
-    let event = codex_app_server_provider_event_for_session(message, started);
+    let mut event = codex_app_server_provider_event_for_session(message, started);
     if !should_persist_provider_native_event(event.kind) {
         return;
+    }
+    // Kept on the turn's own record, for `turn_timing` to read.
+    if let (Some(model), Some(payload)) = (ended_on, event.normalized_payload.as_object_mut()) {
+        payload.insert("model".to_owned(), model.into());
     }
     if let Err(err) = runtime_store.append_provider_event(&event) {
         warn!(
@@ -10728,6 +10741,60 @@ mod tests {
         codex.say(r#"{"id":12,"result":{"turn":{"id":"turn-2"}}}"#);
         codex.say(r#"{"method":"turn/completed","params":{"threadId":"thr-fixture","turn":{"id":"turn-2","status":"completed"}}}"#);
         assert_eq!(codex.errors_until_ready(), [""; 0]);
+        codex.stop();
+    }
+
+    /// Failure this guards: the model picked for the next turn, while one
+    /// runs, was put down as the one that ran.
+    #[test]
+    fn a_codex_turn_is_on_record_with_the_model_it_was_started_on() {
+        let codex = CodexLoop::start(43985);
+        let pick = |model: &str| {
+            let control = HarnessControl::SetModel(Some(model.to_owned()));
+            codex
+                .commands
+                .send(SessionCommand::ApplyControl(control))
+                .unwrap();
+        };
+        for (request, model, next) in [(11, "large", "small"), (12, "small", "large")] {
+            pick(model);
+            codex.send("do it");
+            codex.say(&format!(
+                r#"{{"id":{request},"result":{{"turn":{{"id":"{request}"}}}}}}"#
+            ));
+            codex.say(&format!(
+                r#"{{"method":"turn/started","params":{{"threadId":"thr-fixture","turn":{{"id":"{request}"}}}}}}"#
+            ));
+            pick(next);
+            // Nothing says that it was taken up; the loop does so in a moment.
+            // It also gives the turn a length.
+            thread::sleep(Duration::from_millis(300));
+            codex.say(r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"thr-fixture","tokenUsage":{"total":{"inputTokens":100,"cachedInputTokens":60,"outputTokens":9,"totalTokens":109}}}}"#);
+            codex.say(&format!(
+                r#"{{"method":"turn/completed","params":{{"threadId":"thr-fixture","turn":{{"id":"{request}","status":"completed"}}}}}}"#
+            ));
+            codex.wait_ready();
+        }
+        let conn = rusqlite::Connection::open(&codex.db_path).unwrap();
+        let thread_id = conn
+            .query_row("SELECT DISTINCT thread_id FROM usage_records", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let ran: Vec<_> = crate::turn_timing::turn_timings(&conn, thread_id, 0)
+            .unwrap()
+            .into_iter()
+            .map(|turn| turn.model.unwrap_or_default())
+            .collect();
+        assert_eq!(ran, ["large", "small"]);
+        let used: String = conn
+            .query_row(
+                "SELECT model FROM usage_records ORDER BY id LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(used, "large");
         codex.stop();
     }
 

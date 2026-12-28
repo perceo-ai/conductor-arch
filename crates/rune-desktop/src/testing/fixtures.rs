@@ -124,6 +124,7 @@ pub fn workspace(id: i64, name: &str, repository: &str) -> ArchcarWorkspaceSumma
         awaiting_input: false,
         waiting: None,
         run_running: false,
+        preparing: None,
         changed_files: 0,
         diff_additions: 0,
         diff_deletions: 0,
@@ -161,6 +162,7 @@ pub fn with_pull_request(
             failed: counts.1,
             pending: counts.2,
             skipped: 0,
+            cancelled: 0,
         }),
         pull_request_url: Some(format!("https://example.invalid/pull/{number}")),
         ..workspace
@@ -178,6 +180,7 @@ pub fn archductor(id: i64, name: &str, targets: Vec<ArchductorTarget>) -> Archdu
         targets,
         watch_paused: false,
         running: Some(true),
+        decisions: Vec::new(),
         directory: format!("/archductors/{id}"),
         created_at: WHEN.to_owned(),
         updated_at: WHEN.to_owned(),

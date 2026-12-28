@@ -294,6 +294,15 @@ pub fn event_notification_in(
             thread_id: *thread_id,
         }),
         ArchcarEvent::BackgroundTaskUpdated { task } => background_task_notification(task),
+        ArchcarEvent::DecisionAsked {
+            thread_id,
+            decision,
+        } => Some(EventNotification {
+            id: format!("decision-{}", decision.id),
+            title: chat_headline(context, Some(*thread_id)),
+            body: truncated(&prefixed_detail("Decide", &decision.question), BODY_MAX),
+            thread_id: Some(*thread_id),
+        }),
         _ => None,
     }
 }
@@ -479,7 +488,8 @@ pub fn notify_event(
         }
     }
     let thread_id = match &event {
-        ArchcarEvent::TurnCompleted { thread_id, .. } => Some(*thread_id),
+        ArchcarEvent::TurnCompleted { thread_id, .. }
+        | ArchcarEvent::DecisionAsked { thread_id, .. } => Some(*thread_id),
         ArchcarEvent::SessionError { thread_id, .. } => *thread_id,
         ArchcarEvent::ProviderInteractionRequested { interaction } => Some(interaction.thread_id),
         _ => None,
@@ -1107,6 +1117,28 @@ mod tests {
                 thread_id: Some(9),
             })
         );
+        let decide = event_notification_in(
+            &ArchcarEvent::DecisionAsked {
+                thread_id: 9,
+                decision: crate::archductor_decisions::ArchductorDecision {
+                    id: 4,
+                    question: "Merge now?".to_owned(),
+                    detail: None,
+                    options: Vec::new(),
+                    created_at: "0".to_owned(),
+                },
+            },
+            NotificationContext {
+                workspace: Some("Archductor"),
+                chat_title: Some("Release Captain"),
+                ..NotificationContext::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(decide.id, "decision-4");
+        assert_eq!(decide.title, "Archductor \u{b7} Release Captain");
+        assert!(decide.body.ends_with("Merge now?"), "{}", decide.body);
+
         // A good turn used to read "Chat stopped / The chat in X success."
         // because only the literal "completed" counted as success.
         let done = event_notification(&ArchcarEvent::TurnCompleted {

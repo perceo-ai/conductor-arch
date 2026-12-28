@@ -216,8 +216,9 @@ applies, and leave every other key unset so it falls through.
 Prompts may name MCP tools, but agent sessions register the MCP server with the
 `session` profile, which exposes only `set_workspace_context`,
 `set_chat_context`, `get_context_briefing`, `get_summary`, `list_tasks`,
-`create_task`, and `update_task`. Naming any other tool sends the agent looking for something that
-is not in its tool list.
+`create_task`, `update_task`, `list_review_comments`, `add_review_comment`, and
+`resolve_review_comment`. Naming any other tool sends the agent looking for
+something that is not in its tool list.
 
 ```bash
 archductor archcar prompt-packs <repository>

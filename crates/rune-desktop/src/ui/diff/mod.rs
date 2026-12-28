@@ -17,7 +17,7 @@ mod pane;
 use std::rc::Rc;
 
 use rune::{El, KeyEvent, Tx, col};
-use rune_kit::diff::DiffView;
+use rune_kit::diff::{DiffView, LineRange, Side};
 
 use super::Ui;
 use crate::state::AppState;
@@ -25,7 +25,18 @@ use crate::theme::{size, typography};
 
 pub use pane::DiffPane;
 
+/// What rune-kit's names for a diff's rows begin with.
+const ROWS: &str = "df";
+
+/// Drop the rows Rune keeps of diffs drawn before. Those still on screen are
+/// drawn again.
+pub fn forget_rows(tx: &mut Tx) {
+    tx.invalidate_memos_by_prefix(ROWS);
+}
+
 type Fetch = Rc<dyn Fn(&mut AppState, usize)>;
+type Begin = Box<dyn Fn(&mut AppState, LineRange, &mut Tx)>;
+type Draw = Box<dyn Fn(&AppState, &str) -> El>;
 
 /// Draws a [`DiffPane`] that lives somewhere in `AppState`.
 pub struct DiffPaneView<G, M> {
@@ -33,6 +44,7 @@ pub struct DiffPaneView<G, M> {
     get: G,
     get_mut: M,
     fetch_text: Option<Fetch>,
+    comments: Option<(Begin, Draw)>,
 }
 
 impl<G, M> DiffPaneView<G, M>
@@ -48,6 +60,7 @@ where
             get,
             get_mut,
             fetch_text: None,
+            comments: None,
         }
     }
 
@@ -57,6 +70,19 @@ where
     #[must_use]
     pub fn on_fetch_text(mut self, fetch: impl Fn(&mut AppState, usize) + 'static) -> Self {
         self.fetch_text = Some(Rc::new(fetch));
+        self
+    }
+
+    /// Let people comment on lines. `begin` is called with the lines picked,
+    /// by the "+" beside a line that is still in the file; `draw` draws the
+    /// comment with an id given to [`DiffPane::annotate`].
+    #[must_use]
+    pub fn comments(
+        mut self,
+        begin: impl Fn(&mut AppState, LineRange, &mut Tx) + 'static,
+        draw: impl Fn(&AppState, &str) -> El + 'static,
+    ) -> Self {
+        self.comments = Some((Box::new(begin), Box::new(draw)));
         self
     }
 
@@ -80,6 +106,18 @@ where
         let view = match self.fetch_text {
             Some(fetch) => {
                 view.on_fetch_text(move |app: &mut AppState, file, _: &mut Tx| fetch(app, file))
+            }
+            None => view,
+        };
+        let view = match self.comments {
+            Some((begin, draw)) => {
+                let get = self.get.clone();
+                view.on_comment(begin)
+                    .comment_filter(|_, at| at.side == Side::New)
+                    .annotation(move |app: &AppState, mark| {
+                        let drawn = draw(app, &mark.id);
+                        DiffView::<AppState>::sticky_annotation(get(app).state(), drawn)
+                    })
             }
             None => view,
         };

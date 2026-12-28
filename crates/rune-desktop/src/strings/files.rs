@@ -71,7 +71,10 @@ pub const BODY_PLACEHOLDER: &str = "Add a comment on this file";
 pub const ADD_COMMENT: &str = "Add comment";
 pub const COMMENT_NEEDS_WORDS: &str = "Write a comment first";
 pub const LINE_INVALID: &str =
-    "Enter a line number, or leave the line empty to comment on the whole file.";
+    "Enter a line like 12 or lines like 12-15, or leave it empty to comment on the whole file.";
+pub const COMMENT: &str = "Review comment";
+pub const RESOLVE: &str = "Resolve";
+pub const NOT_RESOLVED: &str = "The comment was not resolved";
 pub const COMMENT_NOT_ADDED: &str = "The comment was not added";
 
 /// What a screen reader calls the editor: "Edit src/main.rs".
@@ -86,21 +89,43 @@ pub fn line(number: u32) -> String {
     format!("Line {number}")
 }
 
+/// Where a comment points: the whole file, "Line 12" or "Lines 12\u{2013}15".
+#[must_use]
+pub fn place(first: Option<u32>, last: Option<u32>) -> String {
+    match (first, last) {
+        (None, _) => WHOLE_FILE.to_owned(),
+        (Some(first), None) => line(first),
+        (Some(first), Some(last)) => format!("Lines {first}\u{2013}{last}"),
+    }
+}
+
+/// Lines as someone would type them in the line box.
+#[must_use]
+pub fn entry(first: u32, last: u32) -> String {
+    if first == last {
+        first.to_string()
+    } else {
+        format!("{first}-{last}")
+    }
+}
+
 /// The footer's status after a failed save.
 #[must_use]
 pub fn save_failed(reason: &str) -> String {
     format!("{NOT_SAVED}: {reason}")
 }
 
-/// A size for people: "3.0 MB", "640 KB".
+/// A size for people: "2.5 GB", "3.0 MB", "640 KB".
 #[must_use]
 pub fn size(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = KB * KB;
+    const GB: u64 = MB * KB;
     if bytes >= MB {
         // One decimal place, by integer arithmetic: no lossy casts.
-        let tenths = bytes.saturating_mul(10) / MB;
-        format!("{}.{} MB", tenths / 10, tenths % 10)
+        let (unit, name) = if bytes >= GB { (GB, "GB") } else { (MB, "MB") };
+        let tenths = bytes.saturating_mul(10) / unit;
+        format!("{}.{} {name}", tenths / 10, tenths % 10)
     } else if bytes >= KB {
         format!("{} KB", bytes / KB)
     } else {

@@ -83,6 +83,13 @@ impl Stack {
         })
     }
 
+    pub fn context_menu_mut(&mut self) -> Option<&mut ContextMenu> {
+        self.layers.iter_mut().find_map(|layer| match layer {
+            Layer::ContextMenu(menu) => Some(menu),
+            _ => None,
+        })
+    }
+
     #[must_use]
     pub fn prompt(&self) -> Option<&Prompt> {
         self.layers.iter().find_map(|layer| match layer {

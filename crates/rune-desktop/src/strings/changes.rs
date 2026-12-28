@@ -20,6 +20,13 @@ pub const NONE_UNCOMMITTED: &str = "Nothing uncommitted";
 pub const NONE_IN_COMMIT: &str = "This commit changed no files";
 pub const FAILED: &str = "Couldn't load the changes";
 
+pub const FILTER: &str = "Filter files by path";
+pub const CLEAR_FILTER: &str = "Clear the filter";
+pub const NO_MATCH: &str = "No changed file has that in its path";
+pub const VIEWED: &str = "Viewed";
+pub const VIEWED_HELP: &str = "Mark this file as viewed until it changes again";
+pub const NOT_MARKED: &str = "The file could not be marked";
+
 pub const BINARY: &str = "Binary";
 pub const UNTRACKED: &str = "Untracked";
 pub const STAGED: &str = "Staged";
@@ -90,14 +97,30 @@ pub fn file_summary(file: &ChangedFile) -> String {
         LineCounts::Text { added, removed } => super::diff::line_counts(added, removed),
         LineCounts::Binary => BINARY.to_lowercase(),
     };
-    match staging(file.staging) {
-        Some(label) => format!("{}, {counts}, {}", file.path, label.to_lowercase()),
-        None => format!("{}, {counts}", file.path),
-    }
+    let staging = staging(file.staging);
+    let viewed = file.viewed.then_some(VIEWED);
+    staging
+        .into_iter()
+        .chain(viewed)
+        .fold(format!("{}, {counts}", file.path), |said, label| {
+            format!("{said}, {}", label.to_lowercase())
+        })
 }
 
 /// The count beside the title: `4 files`.
 #[must_use]
 pub fn file_count(files: usize) -> String {
     count(files, "file", "files")
+}
+
+/// The count beside the title once a file is viewed: `2 of 5 viewed`.
+#[must_use]
+pub fn viewed_count(viewed: usize, files: usize) -> String {
+    format!("{viewed} of {files} viewed")
+}
+
+/// The button to the next comment: `Next comment, 3 open`.
+#[must_use]
+pub fn next_comment(open: usize) -> String {
+    format!("Next comment, {open} open")
 }

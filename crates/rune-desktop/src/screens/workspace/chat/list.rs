@@ -86,7 +86,7 @@ fn rows(ui: &Ui, chat: &Chat) -> El {
         .selection_menu(
             |_: &AppState, context, menu| quote::offer(context.text(), menu),
             move |app: &mut AppState, item, context, tx: &mut Tx| {
-                quote::picked(app, thread_id, item, context.text(), tx);
+                quote::picked(app, thread_id, item, context, tx);
             },
         )
         .growth(GrowthSpec::default())

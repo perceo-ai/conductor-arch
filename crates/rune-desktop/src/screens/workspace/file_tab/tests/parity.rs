@@ -422,7 +422,7 @@ fn a_comment_with_no_line_is_about_the_whole_file() {
     let sent = app.daemon.requests().into_iter().any(|request| {
         matches!(
             request,
-            ArchcarRequest::AddReviewComment { line_number: None, ref file_path, ref body, ref workspace }
+            ArchcarRequest::AddReviewComment { line_number: None, ref file_path, ref body, ref workspace, .. }
                 if file_path == RETRY && body == "Explain the cap." && workspace == WORKSPACE
         )
     });

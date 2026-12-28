@@ -4,6 +4,22 @@ use crate::domain::{Age, Date, parse_timestamp};
 
 pub const JUST_NOW: &str = "Just now";
 
+const DAY: i64 = 86_400;
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
 /// `Just now`, `5m ago`, `3h ago`, `2d ago`, then the date.
 #[must_use]
 pub fn age(age: Age) -> String {
@@ -40,9 +56,53 @@ pub fn elapsed(seconds: u64) -> String {
     }
 }
 
+/// `today at 3:40 PM`, for the reader. `at` and `now` are in seconds since
+/// 1970; `utc_offset` is how far the reader's time is ahead of UTC at `at`.
+#[must_use]
+pub fn moment(at: i64, utc_offset: i64, now: i64) -> String {
+    let (at, now) = (at + utc_offset, now + utc_offset);
+    let time = time_of_day(at);
+    match at.div_euclid(DAY) - now.div_euclid(DAY) {
+        0 => format!("today at {time}"),
+        1 => format!("tomorrow at {time}"),
+        -1 => format!("yesterday at {time}"),
+        _ => {
+            let date = Date::from_seconds(at);
+            let month = usize::from(date.month).checked_sub(1);
+            let month = month.and_then(|month| MONTHS.get(month)).unwrap_or(&"");
+            format!("on {month} {} at {time}", date.day)
+        }
+    }
+}
+
+/// `3:40 PM`.
+fn time_of_day(local: i64) -> String {
+    let minutes = local.rem_euclid(DAY) / 60;
+    let (hour, minute) = (minutes / 60, minutes % 60);
+    let half = if hour < 12 { "AM" } else { "PM" };
+    let hour = match hour % 12 {
+        0 => 12,
+        hour => hour,
+    };
+    format!("{hour}:{minute:02} {half}")
+}
+
+/// `today at 3:40 PM to 3:41 PM`. Each end comes with how far the reader's
+/// time was ahead of UTC then.
+#[must_use]
+pub fn period(from: (i64, i64), to: (i64, i64), now: i64) -> String {
+    let (start, end) = (from.0 + from.1, to.0 + to.1);
+    let until = if start.div_euclid(DAY) == end.div_euclid(DAY) {
+        time_of_day(end)
+    } else {
+        moment(to.0, to.1, now)
+    };
+    format!("{} to {until}", moment(from.0, from.1, now))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{elapsed, relative};
+    use super::{elapsed, period, relative};
 
     #[test]
     fn elapsed_time_drops_what_no_longer_matters() {
@@ -60,6 +120,22 @@ mod tests {
         assert_eq!(relative("2025-12-20T10:40:00Z", NOW), "2d ago");
         assert_eq!(relative("2025-12-01T00:00:00Z", NOW), "2025-12-01");
         assert_eq!(relative("1766400600", NOW), "Just now");
+    }
+
+    #[test]
+    fn a_period_names_the_day_once() {
+        // NOW is 10:40 in the morning, UTC.
+        let at = |minutes: i64, offset: i64| (NOW - minutes * 60, offset);
+        assert_eq!(
+            period(at(70, 0), at(5, 0), NOW),
+            "today at 9:30 AM to 10:35 AM"
+        );
+        assert_eq!(
+            period(at(70, 7_200), at(5, 7_200), NOW),
+            "today at 11:30 AM to 12:35 PM"
+        );
+        let over_midnight = period(at(700, 0), at(600, 0), NOW);
+        assert_eq!(over_midnight, "yesterday at 11:00 PM to today at 12:40 AM");
     }
 
     #[test]

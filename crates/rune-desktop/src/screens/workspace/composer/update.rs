@@ -408,7 +408,7 @@ pub fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
         return;
     };
     match command {
-        CommandId::FocusComposer => match quote::selected(thread_id, tx) {
+        CommandId::FocusComposer => match quote::selected(app, thread_id, tx) {
             Some(text) => quote::add(app, thread_id, &text, tx),
             None => tx.focus(keys::input(thread_id), true),
         },

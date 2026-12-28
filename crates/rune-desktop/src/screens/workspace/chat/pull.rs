@@ -4,6 +4,9 @@
 //! reading the chat again. Five requests per read is what the protocol
 //! offers today; CLEANUP.md §3 asks the daemon for one.
 
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
 use archductor_core::archcar::protocol::{
     ArchcarChatLiveSession, ArchcarProjectionItem, ArchcarRequest, ArchcarResponse,
     QueuedArchcarInput,
@@ -151,6 +154,21 @@ pub fn is_plan(interaction: &ProviderInteractionRecord) -> bool {
     AskKind::of(interaction) == AskKind::Plan
 }
 
+/// How far this computer's time is ahead of UTC at `at`, both in seconds.
+/// Looked up once for each quarter of an hour, which is as fine as clocks
+/// change, so that reading a long chat again and again costs nothing here.
+fn utc_offset(at: i64) -> Option<i64> {
+    static KNOWN: Mutex<BTreeMap<i64, i64>> = Mutex::new(BTreeMap::new());
+    let quarter = at.div_euclid(15 * 60);
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(offset) = known.get(&quarter) {
+        return Some(*offset);
+    }
+    let offset = local_utc_offset(at)?;
+    known.insert(quarter, offset);
+    Some(offset)
+}
+
 /// Read chat `thread_id`, asking for its newest `limit` top-level rows.
 ///
 /// # Errors
@@ -219,7 +237,7 @@ pub fn read(transport: &dyn Transport, thread_id: i64, limit: usize) -> Result<P
         .map(|interaction| interaction.detail.as_str());
     let last_said = last_said(&items);
     let mut timeline = Timeline::build(items, pending_plan);
-    timeline.time_turns(&turns);
+    timeline.time_turns(&turns, utc_offset);
     let marks = rail::marks(&timeline.rows);
     let newest_message = snapshot
         .messages

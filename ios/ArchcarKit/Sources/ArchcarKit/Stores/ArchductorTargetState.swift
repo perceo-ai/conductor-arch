@@ -27,13 +27,14 @@ public struct ArchductorTargetState: Equatable, Sendable {
         return ArchductorTargetState(tone: .muted, label: "idle")
     }
 
-    /// True when a workspace the Archductor watches is waiting on a person.
+    /// True when the Archductor asked for a decision, or a workspace it
+    /// watches is waiting on a person.
     /// The phone's inventory knows this per workspace, not per chat, so a
     /// single-chat target counts through the workspace it lives in.
     public static func needsInput(
         _ archductor: Archductor, workspace: (String) -> WorkspaceSummary?
     ) -> Bool {
-        archductor.targets.contains { target in
+        !archductor.decisions.isEmpty || archductor.targets.contains { target in
             switch target {
             case .workspace(let name):
                 return workspace(name)?.awaitingInput == true

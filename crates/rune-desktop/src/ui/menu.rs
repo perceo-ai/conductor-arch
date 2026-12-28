@@ -39,6 +39,7 @@ pub struct Item {
     key: String,
     label: String,
     icon: Option<&'static Icon>,
+    description: Option<String>,
     shortcut: Option<String>,
     tone: ItemTone,
     disabled: bool,
@@ -46,6 +47,8 @@ pub struct Item {
     action: Action,
     copies: Option<Rc<str>>,
     context: Option<Context>,
+    /// The entries of the submenu beside it; empty for a plain item.
+    submenu: Vec<Entry>,
 }
 
 impl Item {
@@ -56,6 +59,7 @@ impl Item {
             key: key.to_owned(),
             label: label.to_owned(),
             icon: None,
+            description: None,
             shortcut: None,
             tone: ItemTone::Normal,
             disabled: false,
@@ -63,7 +67,17 @@ impl Item {
             action: overlay::action(run),
             copies: None,
             context: None,
+            submenu: Vec::new(),
         }
+    }
+
+    /// An item of a [`context`] menu with a submenu beside it, for what is
+    /// chosen too seldom to be in the menu itself.
+    #[must_use]
+    pub fn submenu(key: &str, label: &str, entries: Vec<Entry>) -> Self {
+        let mut item = Self::new(key, label, |_| {});
+        item.submenu = entries;
+        item
     }
 
     /// Give the item a menu of its own: what can be done to the thing the
@@ -88,6 +102,13 @@ impl Item {
     #[must_use]
     pub const fn icon(mut self, icon: &'static Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// A second, quieter line under the label. It wraps.
+    #[must_use]
+    pub fn description(mut self, text: &str) -> Self {
+        self.description = Some(text.to_owned());
         self
     }
 
@@ -118,7 +139,11 @@ impl Item {
         self
     }
 
-    fn into_kit(self, menu_key: &str) -> rune_kit::MenuItem {
+    /// `open` is the item of this menu whose submenu shows.
+    fn into_kit(self, menu_key: &str, open: Option<&str>) -> rune_kit::MenuItem {
+        if !self.submenu.is_empty() {
+            return self.into_kit_submenu(menu_key, open);
+        }
         let owner = menu_key.to_owned();
         let action = self.action;
         let copies = self.copies;
@@ -137,12 +162,37 @@ impl Item {
             Some(icon) => item.icon(icon),
             None => item,
         };
+        let item = match self.description {
+            Some(text) => item.description(text).wrap(true),
+            None => item,
+        };
         let item = match self.shortcut {
             Some(shortcut) => item.shortcut(shortcut),
             None => item,
         };
         match self.checked {
             Some(on) => item.checked(on),
+            None => item,
+        }
+    }
+
+    fn into_kit_submenu(self, menu_key: &str, open: Option<&str>) -> rune_kit::MenuItem {
+        let shows = open == Some(self.key.as_str());
+        let entries = self
+            .submenu
+            .into_iter()
+            .map(|entry| entry.into_kit(menu_key))
+            .collect();
+        let key = self.key.clone();
+        let item = rune_kit::MenuItem::new(self.label)
+            .key(format!("{menu_key}-{}", self.key))
+            .aria_disabled(self.disabled)
+            .submenu(entries, shows)
+            .on_submenu(move |app: &mut AppState, open| {
+                overlay::update(app, Msg::Submenu(open.then(|| key.clone())));
+            });
+        match self.icon {
+            Some(icon) => item.icon(icon),
             None => item,
         }
     }
@@ -154,9 +204,14 @@ impl From<Item> for Entry {
     }
 }
 
-fn fill(menu: rune_kit::Menu, key: &str, entries: Vec<Entry>) -> rune_kit::Menu {
+fn fill(
+    menu: rune_kit::Menu,
+    key: &str,
+    entries: Vec<Entry>,
+    submenu: Option<&str>,
+) -> rune_kit::Menu {
     entries.into_iter().fold(menu, |menu, entry| match entry {
-        Entry::Item(item) => menu.item(item.into_kit(key)),
+        Entry::Item(item) => menu.item(item.into_kit(key, submenu)),
         Entry::Separator => menu.separator(),
         Entry::Heading(text) => menu.group_label(text),
     })
@@ -168,6 +223,7 @@ pub struct Menu {
     label: String,
     entries: Vec<Entry>,
     placement: Placement,
+    on_open: Option<Action>,
 }
 
 impl Menu {
@@ -179,7 +235,15 @@ impl Menu {
             label: label.to_owned(),
             entries: Vec::new(),
             placement: Placement::BottomStart,
+            on_open: None,
         }
+    }
+
+    /// Run this as the menu opens, before it shows: to read what it lists.
+    #[must_use]
+    pub fn on_open(mut self, run: impl Fn(&mut AppState) + 'static) -> Self {
+        self.on_open = Some(overlay::action(run));
+        self
     }
 
     #[must_use]
@@ -209,16 +273,25 @@ impl Menu {
     pub fn build(self, app: &AppState, ui: &mut Ui, trigger: El) -> El {
         let button = format!("{}-button", self.key);
         let contexts = self.contexts();
+        let (key, on_open) = (self.key.clone(), self.on_open);
+        let toggle = move |app: &mut AppState| {
+            if let Some(run) = &on_open
+                && !app.overlays.is_open(&key)
+            {
+                run(app);
+            }
+            overlay::update(app, Msg::TogglePopup(key.clone()));
+        };
         let menu = rune_kit::Menu::new(&self.key)
             .label(self.label)
             .trigger(trigger.key(button.clone()))
             .focus_return(button.clone())
             .placement(self.placement)
             .open(app.overlays.is_open(&self.key))
-            .on_toggle(overlay::toggle(&self.key))
+            .on_toggle(toggle)
             .on_close(overlay::close(&self.key));
         let drawn = ui.overlays.len();
-        let trigger = fill(menu, &self.key, self.entries).build(&ui.kit, &mut ui.overlays);
+        let trigger = fill(menu, &self.key, self.entries, None).build(&ui.kit, &mut ui.overlays);
         // The kit draws the rows, and they take no handler of their own.
         // The open menu's surface, the last thing the kit put in the overlay
         // layer, hears a secondary press on any of them.
@@ -252,7 +325,7 @@ impl Menu {
             .placement(self.placement)
             .open(app.overlays.is_open(&self.key))
             .on_close(overlay::close(&self.key));
-        fill(menu, &self.key, self.entries).build_overlay(&ui.kit, &mut ui.overlays);
+        fill(menu, &self.key, self.entries, None).build_overlay(&ui.kit, &mut ui.overlays);
     }
 
     /// The items with a menu of their own: element key, label, entries.
@@ -296,6 +369,8 @@ pub struct ContextMenu {
     entries: Vec<Entry>,
     at: PointerPress,
     opener: Option<String>,
+    /// The item whose submenu shows.
+    submenu: Option<String>,
 }
 
 impl ContextMenu {
@@ -306,6 +381,7 @@ impl ContextMenu {
             entries,
             at,
             opener: None,
+            submenu: None,
         }
     }
 
@@ -319,6 +395,11 @@ impl ContextMenu {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Show the submenu of the item with this key, or none.
+    pub(super) fn show_submenu(&mut self, item: Option<String>) {
+        self.submenu = item;
     }
 }
 
@@ -357,10 +438,20 @@ pub(super) fn draw_context(menu: &ContextMenu, ui: &mut Ui) {
         None => built,
     };
     let entries = menu.entries.iter().map(Entry::duplicate).collect();
-    fill(built, CONTEXT_MENU_KEY, entries).build_overlay(&ui.kit, &mut ui.overlays);
+    fill(built, CONTEXT_MENU_KEY, entries, menu.submenu.as_deref())
+        .build_overlay(&ui.kit, &mut ui.overlays);
 }
 
 impl Entry {
+    /// The entry as a row of a submenu, which has no submenus itself.
+    fn into_kit(self, menu_key: &str) -> rune_kit::MenuEntry {
+        match self {
+            Self::Item(item) => rune_kit::MenuEntry::item(item.into_kit(menu_key, None)),
+            Self::Separator => rune_kit::MenuEntry::Separator,
+            Self::Heading(text) => rune_kit::MenuEntry::Label(text),
+        }
+    }
+
     /// A second handle on the same entry. Actions are shared, not copied.
     fn duplicate(&self) -> Self {
         match self {
@@ -368,6 +459,7 @@ impl Entry {
                 key: item.key.clone(),
                 label: item.label.clone(),
                 icon: item.icon,
+                description: item.description.clone(),
                 shortcut: item.shortcut.clone(),
                 tone: item.tone,
                 disabled: item.disabled,
@@ -375,6 +467,7 @@ impl Entry {
                 action: item.action.clone(),
                 copies: item.copies.clone(),
                 context: item.context.clone(),
+                submenu: item.submenu.iter().map(Self::duplicate).collect(),
             }),
             Self::Separator => Self::Separator,
             Self::Heading(text) => Self::Heading(text.clone()),

@@ -2,6 +2,7 @@
 
 mod names;
 mod parity;
+mod reviewing;
 
 use archductor_core::archcar::protocol::{ArchcarEvent, WorkspaceChangeScope};
 
@@ -116,4 +117,26 @@ fn an_answer_for_a_scope_the_person_left_is_dropped() {
         app.state().screens.workspace.changes.listed_count(WORKSPACE),
         Some(5)
     );
+}
+
+/// A new workspace opens before its files are there: that is no failure.
+#[test]
+fn a_workspace_that_is_being_made_does_not_say_its_changes_failed() {
+    use archductor_core::workspace_start::WorkspacePreparing;
+    for (step, failed) in [(Some(WorkspacePreparing::Creating), false), (None, true)] {
+        let daemon = daemon();
+        let mut inventory = crate::testing::fixtures::inventory();
+        for facts in &mut inventory.workspaces {
+            facts.preparing.clone_from(&step);
+        }
+        daemon.set_inventory(inventory);
+        let mut app = Harness::builder().daemon(daemon).start();
+        app.daemon
+            .set_unreachable(Some("The background service is not running"));
+        app.dispatch(crate::update::Msg::Navigate(Route::Workspace {
+            name: WORKSPACE.to_owned(),
+        }));
+        assert_eq!(app.has("changes-failed"), failed);
+        assert_eq!(app.has("changes-loading"), !failed);
+    }
 }

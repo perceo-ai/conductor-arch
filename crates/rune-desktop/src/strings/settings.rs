@@ -276,6 +276,65 @@ pub mod advanced {
         format!("Version {version} is available.")
     }
 
+    pub const STORAGE: &str = "Storage";
+    pub const DISK: &str = "Disk space";
+    pub const DISK_FREE_UP: &str = "Free up space";
+    pub const DISK_CLEANING: &str = "Cleaning up…";
+    pub const DISK_WAITING: &str = "Waiting for agents to finish…";
+    pub const DISK_COMPACTING: &str = "Compacting…";
+    pub const DISK_FAILED: &str = "Space could not be freed";
+    pub const DISK_UNREAD: &str =
+        "Could not read how much space is used. The machine may need a newer Archductor.";
+
+    /// The line under "Disk space".
+    #[must_use]
+    pub fn disk_detail(conversations: u64, logs: u64) -> String {
+        format!(
+            "Conversations take {} and logs {} on the machine your agents run on. Old logs \
+             and answered questions of archived and deleted workspaces go after 30 days; conversations are always kept.",
+            super::super::files::size(conversations),
+            super::super::files::size(logs)
+        )
+    }
+
+    pub const DISK_ASK: &str = "Free up space?";
+
+    /// There can be millions, so the digits are grouped.
+    fn raw_copies(count: u64) -> String {
+        let number = super::super::achievements::number(i64::try_from(count).unwrap_or(i64::MAX));
+        let noun = if count == 1 { "raw copy" } else { "raw copies" };
+        format!("{number} {noun}")
+    }
+
+    /// Exactly what the button deletes, said before it does.
+    #[must_use]
+    pub fn disk_plan(plan: &archductor_core::disk_care::DiskCarePlan) -> String {
+        let number = |count: u64| usize::try_from(count).unwrap_or(usize::MAX);
+        format!(
+            "This deletes what is older than {} days: {} of programs that have ended ({}), {} \
+             that your chats keep a record of, and about {} of agent messages that nothing \
+             shows. Active workspaces are included. Every message, attachment, draft, file and \
+             branch is kept. For a moment a message may not go out; send it again then.",
+            plan.older_than_days,
+            super::super::count(number(plan.logs), "log", "logs"),
+            super::super::files::size(plan.log_bytes),
+            super::super::count(
+                number(plan.questions),
+                "answered question",
+                "answered questions"
+            ),
+            raw_copies(plan.raw_copies),
+        )
+    }
+
+    #[must_use]
+    pub fn disk_freed(bytes: u64) -> String {
+        if bytes == 0 {
+            return "There was nothing to free up.".to_owned();
+        }
+        format!("Freed {}.", super::super::files::size(bytes))
+    }
+
     pub const REPAIR: &str = "Repair";
     pub const RECOVERY: &str = "Finish interrupted work";
     pub const RECOVERY_DETAIL: &str = "Picks up workspace setup, archiving and cleanup that stopped \

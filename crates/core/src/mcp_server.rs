@@ -78,7 +78,7 @@ impl McpProfile {
 /// stops their sessions, and sends prompts. These are the same daemon RPCs
 /// the CLI and the desktop app use. Pull-request and push tools stay out; the
 /// role prompt says to leave those to the person unless asked.
-pub const ARCHDUCTOR_PROFILE_TOOLS: [&str; 22] = [
+pub const ARCHDUCTOR_PROFILE_TOOLS: [&str; 24] = [
     "list_workspaces",
     "list_repositories",
     "list_sessions",
@@ -101,6 +101,8 @@ pub const ARCHDUCTOR_PROFILE_TOOLS: [&str; 22] = [
     "stop_session",
     "interrupt_turn",
     "send_prompt",
+    "ask_decision",
+    "withdraw_decision",
 ];
 
 /// The session profile's tool set: name things, keep the handoff summary
@@ -109,7 +111,7 @@ pub const ARCHDUCTOR_PROFILE_TOOLS: [&str; 22] = [
 /// Public because the built-in prompts in [`crate::settings`] name these tools
 /// directly, and a test there asserts every tool a prompt cites is one an
 /// in-workspace agent can actually see.
-pub const SESSION_PROFILE_TOOLS: [&str; 7] = [
+pub const SESSION_PROFILE_TOOLS: [&str; 10] = [
     "set_workspace_context",
     "set_chat_context",
     "get_context_briefing",
@@ -117,6 +119,9 @@ pub const SESSION_PROFILE_TOOLS: [&str; 7] = [
     "list_tasks",
     "create_task",
     "update_task",
+    "list_review_comments",
+    "add_review_comment",
+    "resolve_review_comment",
 ];
 
 /// How the server was started.
@@ -576,6 +581,67 @@ pub fn tools() -> Vec<ToolSpec> {
             },
         },
         ToolSpec {
+            name: "list_review_comments",
+            description:
+                "List the open review comments on a workspace's changes: file, lines and text.",
+            schema: workspace_schema,
+            mutating: false,
+            build: |args| {
+                Ok(ArchcarRequest::ListReviewComments {
+                    workspace: string_arg(args, "workspace")?,
+                    for_agent: true,
+                })
+            },
+        },
+        ToolSpec {
+            name: "add_review_comment",
+            description:
+                "Leave a review comment on a changed file, for the person to see beside its diff. Give the line, or the first and last line, as the file is now; leave both out to comment on the whole file.",
+            schema: || {
+                object(
+                    json!({
+                        "workspace": {"type": "string"},
+                        "file_path": {"type": "string", "description": "Path from the workspace root."},
+                        "line_number": {"type": "integer"},
+                        "end_line": {"type": "integer"},
+                        "body": {"type": "string"},
+                    }),
+                    &["workspace", "file_path", "body"],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::AddReviewComment {
+                    workspace: string_arg(args, "workspace")?,
+                    file_path: string_arg(args, "file_path")?,
+                    line_number: args.get("line_number").and_then(Value::as_i64),
+                    end_line: args.get("end_line").and_then(Value::as_i64),
+                    body: string_arg(args, "body")?,
+                })
+            },
+        },
+        ToolSpec {
+            name: "resolve_review_comment",
+            description:
+                "Mark a review comment as resolved, once what it asks for is done or answered.",
+            schema: || {
+                object(
+                    json!({
+                        "workspace": {"type": "string"},
+                        "comment_id": {"type": "integer"},
+                    }),
+                    &["workspace", "comment_id"],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::ResolveReviewComment {
+                    workspace: string_arg(args, "workspace")?,
+                    comment_id: i64_arg(args, "comment_id")?,
+                })
+            },
+        },
+        ToolSpec {
             name: "list_sessions",
             description: "List the agent sessions (chat threads) in a workspace.",
             schema: workspace_schema,
@@ -678,13 +744,63 @@ pub fn tools() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "my_targets",
-            description: "This Archductor's name, the workspaces and chats it monitors, and \
-                          whether its watch updates are paused.",
+            description: "This Archductor's name, the workspaces and chats it monitors, \
+                          whether its watch updates are paused, and the decisions it still \
+                          waits for.",
             schema: || object(json!({"archductor_id": {"type": "integer"}}), &[]),
             mutating: false,
             build: |args| {
                 Ok(ArchcarRequest::GetArchductor {
                     id: i64_arg(args, "archductor_id")?,
+                })
+            },
+        },
+        ToolSpec {
+            name: "ask_decision",
+            description: "Put a decision before the person, on a card that stays until it is \
+                          settled. Does not wait: the reply arrives in this Archductor's chat \
+                          as a message from the person. Ask one question, and give the choices \
+                          as `options` when there are clear ones; the person can always answer \
+                          in their own words.",
+            schema: || {
+                object(
+                    json!({
+                        "archductor_id": {"type": "integer"},
+                        "question": {"type": "string", "description": "One line, at most 300 characters."},
+                        "detail": {"type": "string", "description": "What the person needs to know to decide. Plain text, short."},
+                        "options": {"type": "array", "items": {"type": "string"}, "description": "At most 6 short answers."},
+                    }),
+                    &["question"],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::AskDecision {
+                    archductor_id: i64_arg(args, "archductor_id")?,
+                    question: string_arg(args, "question")?,
+                    detail: optional_string(args, "detail"),
+                    options: string_list(args, "options"),
+                })
+            },
+        },
+        ToolSpec {
+            name: "withdraw_decision",
+            description: "Take back a decision this Archductor asked for, when it no longer \
+                          matters. `my_targets` lists the open ones.",
+            schema: || {
+                object(
+                    json!({
+                        "archductor_id": {"type": "integer"},
+                        "decision_id": {"type": "integer"},
+                    }),
+                    &["decision_id"],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::WithdrawDecision {
+                    archductor_id: i64_arg(args, "archductor_id")?,
+                    decision_id: i64_arg(args, "decision_id")?,
                 })
             },
         },
@@ -1009,6 +1125,7 @@ pub fn tools() -> Vec<ToolSpec> {
                         "path": {"type": "string"},
                         "scope": {"type": "string", "enum": ["all", "uncommitted"]},
                         "commit": {"type": "string", "description": "Limit to one commit's changes."},
+                        "ignore_whitespace": {"type": "boolean", "description": "Leave out changes that are only in spaces and tabs."},
                     }),
                     &["workspace"],
                 )
@@ -1019,6 +1136,7 @@ pub fn tools() -> Vec<ToolSpec> {
                     workspace: string_arg(args, "workspace")?,
                     path: optional_string(args, "path"),
                     scope: scope_arg(args),
+                    ignore_whitespace: bool_arg(args, "ignore_whitespace", false),
                 })
             },
         },
@@ -1356,10 +1474,7 @@ fn bind_session_arguments(
     // own id is, for `my_targets`.
     if profile == McpProfile::Archductor {
         if accepts("archductor_id") && object.get("archductor_id").is_none() {
-            if let Some(id) = std::env::var(crate::archductors::ARCHDUCTOR_ENV)
-                .ok()
-                .and_then(|id| id.trim().parse::<i64>().ok())
-            {
+            if let Some(id) = crate::archductors::acting_archductor() {
                 object.insert("archductor_id".to_owned(), Value::from(id));
             }
         }
@@ -1479,6 +1594,8 @@ pub fn serve_stdio(client: &ArchcarClient, options: McpOptions) -> Result<()> {
 
 /// Handle one JSON-RPC message. Returns `None` for notifications.
 pub fn handle_message(client: &ArchcarClient, line: &str, options: McpOptions) -> Option<String> {
+    // Whoever calls a tool is an agent, whatever its environment says.
+    let client = &client.clone().from_agent(true);
     let message: Value = match serde_json::from_str(line) {
         Ok(value) => value,
         Err(err) => {
@@ -1679,6 +1796,8 @@ mod tests {
             "start_session",
             "stop_session",
             "interrupt_turn",
+            "ask_decision",
+            "withdraw_decision",
         ] {
             assert!(names.contains(&wanted), "{wanted} missing from {names:?}");
         }

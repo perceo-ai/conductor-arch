@@ -7,6 +7,7 @@ use archductor_core::archcar::protocol::{
 };
 use archductor_core::session_state::AgentSessionState;
 use archductor_core::skills::Skill;
+use archductor_core::workspace_start::WorkspacePreparing;
 use rune::{Key, Mods, Tx};
 
 use super::desk::{Desk, SESSION, THREAD};
@@ -297,6 +298,46 @@ fn the_command_menu_offers_only_the_chats_agents_own_commands() {
     assert!(!harness.has(&keys::menu_row(THREAD, 1)), "Codex's command is not offered: {:?}", menu.names());
 }
 
+fn being_prepared(step: WorkspacePreparing) -> Harness {
+    let desk = Desk::default();
+    desk.queue(&["Fix the sidebar width"]);
+    let daemon = desk.daemon();
+    let mut inventory = fixtures::inventory();
+    inventory.workspaces[0].preparing = Some(step);
+    daemon.set_inventory(inventory);
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    Harness::builder().daemon(daemon).route(Route::Workspace { name }).start()
+}
+
+/// A new workspace opens at once; its message says what it waits for.
+#[test]
+fn the_first_message_says_what_it_waits_for() {
+    let notice = control(keys::PREPARING);
+    let mut harness = being_prepared(WorkspacePreparing::Creating);
+    assert!(harness.has(&notice));
+    assert!(harness.has_text(copy::CREATING));
+    harness.snapshot("workspace-being-created-dark");
+    harness.assert_accessible();
+
+    let harness = being_prepared(WorkspacePreparing::SettingUp);
+    assert!(harness.has_text(copy::SETTING_UP));
+
+    let mut harness = being_prepared(WorkspacePreparing::Failed {
+        reason: Some("The branch does not exist.".to_owned()),
+        has_files: false,
+    });
+    let tree = harness.tree();
+    assert_eq!(tree.find(&notice).expect("the notice").role, "alert");
+    assert!(harness.has_text(&copy::not_created(Some("The branch does not exist."), false)));
+    harness.snapshot("workspace-not-created-dark");
+
+    let harness = being_prepared(WorkspacePreparing::Failed { reason: None, has_files: true });
+    assert!(harness.has_text(copy::NOT_FINISHED));
+    assert!(harness.has_text(&copy::not_created(None, true)));
+
+    assert!(!Desk::default().open().has(&notice));
+}
+
 /// Sending: the error banner when the agent session fails.
 #[test]
 fn a_failed_agent_session_is_said_in_the_banner_and_can_be_dismissed() {
@@ -434,6 +475,25 @@ fn text_selected_in_the_chat_is_quoted_into_the_message() {
     // With nothing selected it only goes to the message.
     harness.press(Key::Command('l'), command_l);
     assert_eq!(draft(&harness), written);
+}
+
+/// A table, a list and code are still that in the message they are quoted
+/// into.
+#[test]
+fn a_quote_keeps_tables_lists_and_code() {
+    const ANSWER: &str = "Two **ways**:\n\n1. Wait\n   - or `retry`\n2. Stop\n\n\
+        | Way | Cost |\n| --- | ---: |\n| Wait | 1 |\n| Stop | 2 |\n\n\
+        ```rust\nfn wait() {\n    retry();\n}\n```";
+    let chat = FakeChat::new(fixtures::FIRST_WORKSPACE, THREAD);
+    chat.user("How do I fix it?");
+    chat.agent(ANSWER);
+    let name = fixtures::FIRST_WORKSPACE.to_owned();
+    let mut harness = Harness::builder().daemon(chat.daemon()).route(Route::Workspace { name }).start();
+    select_the_chat(&mut harness);
+    harness.press(Key::Command('l'), Mods { cmd: true, ..Mods::NONE });
+    let quoted: Vec<String> = ANSWER.lines().map(|line| format!("> {line}").trim_end().to_owned()).collect();
+    let written = draft(&harness);
+    assert!(written.contains(&quoted.join("\n")), "{written}");
 }
 
 #[test]

@@ -112,8 +112,8 @@ private func event(_ json: String) throws -> ArchcarEvent {
         "session_exited", "session_error", "provider_interaction_requested",
         "provider_interaction_resolved", "background_task_updated", "summary_updated",
         "task_updated", "workspace_renamed", "chat_thread_renamed", "inventory_changed",
-        "archductors_changed", "chat_stop_changed"
+        "archductors_changed", "chat_stop_changed", "decision_asked"
     ]
-    #expect(names.count == 21)
+    #expect(names.count == 22)
     #expect(Set(names) == ArchcarEvent.knownTypeNames)
 }

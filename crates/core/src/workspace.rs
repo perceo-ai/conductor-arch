@@ -43,6 +43,7 @@ use crate::todos::parse_context_todos;
 use crate::workspace_base::{
     base_fetch_timeout, resolve_create_base, ResolvedBase, BASE_FALLBACK_EVENT,
 };
+use crate::workspace_start::WorkspaceFirstMessage;
 use anyhow::{anyhow, bail, Context, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -390,6 +391,9 @@ struct WorkspaceCreateJobPayload {
     /// once it exists.
     #[serde(default)]
     base_warning: Option<String>,
+    /// Recorded together with the workspace, by whoever runs the job.
+    #[serde(default)]
+    first_message: Option<WorkspaceFirstMessage>,
 }
 
 /// A workspace whose worktree is being (or has been) removed and whose record
@@ -1299,6 +1303,10 @@ pub struct DiffFileSummary {
     pub staged: bool,
     pub unstaged: bool,
     pub untracked: bool,
+    /// Someone marked the file as viewed and it has not changed since. Never
+    /// set in one commit's list: the mark is about the file as it is now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub viewed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1414,11 +1422,26 @@ pub struct ReviewComment {
     pub workspace_id: i64,
     pub file_path: String,
     pub line_number: Option<i64>,
+    /// The last line it is about, when it is about more than one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<i64>,
     pub body: String,
     pub status: String,
     pub github_thread_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+impl ReviewComment {
+    /// Where it points, to follow the path: `:12`, `:12-15`, or nothing for
+    /// the whole file.
+    pub fn lines(&self) -> String {
+        match (self.line_number, self.end_line) {
+            (Some(start), Some(end)) => format!(":{start}-{end}"),
+            (Some(line), None) => format!(":{line}"),
+            (None, _) => String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1652,6 +1675,29 @@ impl WorkspaceStore {
         self.create_lifecycle_job_recording_branch_origin(input, branch_generated, after_insert)
     }
 
+    /// A job that records the workspace before its base is fetched, with its
+    /// first chat and message. Nothing when the request already has a job.
+    pub(crate) fn insert_start_job(
+        &self,
+        input: CreateWorkspace,
+        first_message: Option<WorkspaceFirstMessage>,
+        request_id: Option<&str>,
+    ) -> Result<Option<(i64, JobClaim)>> {
+        let payload = WorkspaceCreateJobPayload {
+            branch_generated: Some(input.branch.trim().is_empty()),
+            input,
+            base_resolved: false,
+            base_warning: None,
+            first_message,
+        };
+        self.insert_requested_lifecycle_job(
+            "workspace.create",
+            None,
+            &serde_json::to_string(&payload)?,
+            request_id,
+        )
+    }
+
     /// For callers that derive the branch themselves: it arrives filled in, but
     /// it is still a generated name the naming path may replace.
     fn create_lifecycle_job_recording_branch_origin(
@@ -1666,6 +1712,7 @@ impl WorkspaceStore {
             branch_generated: Some(branch_generated),
             base_resolved: true,
             base_warning: resolved_base.warning,
+            first_message: None,
         };
         let (job_id, _claim) = self.insert_workspace_lifecycle_job(
             "workspace.create",
@@ -1724,16 +1771,27 @@ impl WorkspaceStore {
         after_insert: impl FnOnce(&Workspace),
     ) -> Result<Workspace> {
         let branch_generated = input.branch.trim().is_empty();
-        self.create_recording_branch_origin(input, Some(branch_generated), None, after_insert)
+        self.create_recording_branch_origin(
+            input,
+            Some(branch_generated),
+            None,
+            |_| Ok(()),
+            after_insert,
+        )
     }
 
     /// `resolved_base` is `Some` when the caller already resolved (and
-    /// fetched) `input.base_ref`; otherwise the base is resolved here.
+    /// fetched) `input.base_ref`. Otherwise that happens here, once the
+    /// workspace is recorded: a fetch can take a while.
+    ///
+    /// What `record` writes is there together with the workspace, or neither
+    /// is. `after_insert` is called once both are.
     fn create_recording_branch_origin(
         &self,
         input: CreateWorkspace,
         branch_generated: Option<bool>,
         resolved_base: Option<ResolvedBase>,
+        record: impl FnOnce(&Workspace) -> Result<()>,
         after_insert: impl FnOnce(&Workspace),
     ) -> Result<Workspace> {
         let repository = self.load_repository(&input.repository_name)?;
@@ -1743,16 +1801,10 @@ impl WorkspaceStore {
         validate_workspace_name(&name)?;
         let branch = self.resolve_workspace_branch(&input.branch, &name);
         let (name, branch) = self.resolve_create_identity(&repository, &name, &branch)?;
-        let ResolvedBase {
-            base_ref,
-            warning: base_warning,
-            ..
-        } = match resolved_base {
-            Some(resolved) => resolved,
-            None => {
-                resolve_workspace_create_base(&repository, &settings, input.base_ref.as_deref())
-            }
-        };
+        let base_ref = resolved_base.as_ref().map_or_else(
+            || workspace_create_base_name(&repository, &settings, input.base_ref.as_deref()),
+            |resolved| resolved.base_ref.clone(),
+        );
 
         let path = repository.workspace_parent_path.join(&name);
         if let Some(parent) = path.parent() {
@@ -1766,44 +1818,62 @@ impl WorkspaceStore {
             .unwrap_or(10);
         let port_base = self.next_port_base(port_block_size)?;
         let now = timestamp();
-        self.conn.execute(
-            "INSERT INTO workspaces (
-                repository_id, name, path, branch, base_ref, port_base, status, archived_at,
-                branch_generated, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'creating', NULL, ?7, ?8, ?9)",
-            params![
-                repository.id,
-                name,
-                path.to_string_lossy().to_string(),
-                branch,
-                base_ref,
-                i64::from(port_base),
-                branch_generated,
-                now,
-                now,
-            ],
-        )?;
-        let workspace = self.get_by_path(&path)?;
-        // Discovery is a toy; it does not get to break workspace creation.
-        let _ = self.record_workspace_name_discovery(&workspace.name);
-        self.record_workspace_event(
-            workspace.id,
-            &workspace.name,
-            "workspace.creating",
-            &format!("Creating workspace on branch {}", workspace.branch),
-        )?;
-        if let Some(warning) = base_warning.as_deref() {
-            self.record_workspace_event(
+        let workspace = self.in_transaction(|store| {
+            store.conn.execute(
+                "INSERT INTO workspaces (
+                    repository_id, name, path, branch, base_ref, port_base, status, archived_at,
+                    branch_generated, created_at, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'creating', NULL, ?7, ?8, ?9)",
+                params![
+                    repository.id,
+                    name,
+                    path.to_string_lossy().to_string(),
+                    branch,
+                    base_ref,
+                    i64::from(port_base),
+                    branch_generated,
+                    now,
+                    now,
+                ],
+            )?;
+            let workspace = store.get_by_path(&path)?;
+            store.record_workspace_event(
                 workspace.id,
                 &workspace.name,
-                BASE_FALLBACK_EVENT,
-                warning,
+                "workspace.creating",
+                &format!("Creating workspace on branch {}", workspace.branch),
             )?;
-        }
+            if let Some(warning) = resolved_base
+                .as_ref()
+                .and_then(|resolved| resolved.warning.as_deref())
+            {
+                store.record_workspace_event(
+                    workspace.id,
+                    &workspace.name,
+                    BASE_FALLBACK_EVENT,
+                    warning,
+                )?;
+            }
+            record(&workspace)?;
+            Ok(workspace)
+        })?;
+        // Discovery is a toy; it does not get to break workspace creation.
+        let _ = self.record_workspace_name_discovery(&workspace.name);
         after_insert(&workspace);
 
-        let create_result =
-            self.finish_workspace_creation(&repository, &settings, &workspace, true);
+        let based = if resolved_base.is_some() {
+            Ok(workspace.clone())
+        } else {
+            self.resolve_recorded_base(
+                &repository,
+                &settings,
+                &workspace,
+                input.base_ref.as_deref(),
+            )
+        };
+        let create_result = based.and_then(|workspace| {
+            self.finish_workspace_creation(&repository, &settings, &workspace, true)
+        });
 
         if let Err(err) = create_result {
             let _ = self.mark_workspace_status(workspace.id, "failed");
@@ -1825,6 +1895,31 @@ impl WorkspaceStore {
             &format!("Created workspace on branch {}", workspace.branch),
         )?;
         Ok(workspace)
+    }
+
+    /// Fetch the base of a workspace that is already recorded, and record
+    /// what it starts from.
+    fn resolve_recorded_base(
+        &self,
+        repository: &RepositoryRecord,
+        settings: &RepositorySettings,
+        workspace: &Workspace,
+        requested: Option<&str>,
+    ) -> Result<Workspace> {
+        let resolved = resolve_workspace_create_base(repository, settings, requested);
+        self.conn.execute(
+            "UPDATE workspaces SET base_ref = ?1, updated_at = ?2 WHERE id = ?3",
+            params![resolved.base_ref, timestamp(), workspace.id],
+        )?;
+        if let Some(warning) = resolved.warning.as_deref() {
+            self.record_workspace_event(
+                workspace.id,
+                &workspace.name,
+                BASE_FALLBACK_EVENT,
+                warning,
+            )?;
+        }
+        self.get_by_id(workspace.id)
     }
 
     fn finish_workspace_creation(
@@ -2514,19 +2609,35 @@ impl WorkspaceStore {
         workspace_id: Option<i64>,
         payload_json: &str,
     ) -> Result<(i64, JobClaim)> {
+        self.insert_requested_lifecycle_job(kind, workspace_id, payload_json, None)?
+            .context("a job without a request cannot have been asked for before")
+    }
+
+    /// Nothing is inserted when there is a job for `request_id` already.
+    fn insert_requested_lifecycle_job(
+        &self,
+        kind: &str,
+        workspace_id: Option<i64>,
+        payload_json: &str,
+        request_id: Option<&str>,
+    ) -> Result<Option<(i64, JobClaim)>> {
         let now = timestamp();
         // Born claimed, so no other process's recovery can pick the job up
         // between its insert and its run.
         let token = JobClaim::new_token();
-        self.conn.execute(
+        let inserted = self.conn.execute(
             "INSERT INTO workspace_lifecycle_jobs (
                 kind, status, workspace_id, payload_json, error,
-                attempts, created_at, updated_at, started_at, finished_at, claimed_by
-             ) VALUES (?1, 'queued', ?2, ?3, NULL, 0, ?4, ?4, NULL, NULL, ?5)",
-            params![kind, workspace_id, payload_json, now, token],
+                attempts, created_at, updated_at, started_at, finished_at, claimed_by, request_id
+             ) VALUES (?1, 'queued', ?2, ?3, NULL, 0, ?4, ?4, NULL, NULL, ?5, ?6)
+             ON CONFLICT(request_id) WHERE request_id IS NOT NULL DO NOTHING",
+            params![kind, workspace_id, payload_json, now, token, request_id],
         )?;
+        if inserted == 0 {
+            return Ok(None);
+        }
         let job_id = self.conn.last_insert_rowid();
-        Ok((job_id, JobClaim::held(&self.db_path, job_id, token)))
+        Ok(Some((job_id, JobClaim::held(&self.db_path, job_id, token))))
     }
 
     /// Claim an unfinished job for this process, or `None` when a live process
@@ -2662,7 +2773,7 @@ impl WorkspaceStore {
             .with_context(|| format!("load workspace lifecycle job {job_id}"))
     }
 
-    fn execute_create_lifecycle_job(
+    pub(crate) fn execute_create_lifecycle_job(
         &self,
         job_id: i64,
         after_insert: impl FnOnce(&Workspace),
@@ -2675,13 +2786,19 @@ impl WorkspaceStore {
         let mut after_insert = Some(after_insert);
         let workspace_id = if let Some(workspace_id) = job.workspace_id {
             Some(workspace_id)
-        } else {
+        } else if payload.base_resolved {
             self.workspace_id_for_create_job_payload(&payload.input)?
+        } else {
+            // Its workspace would be linked, and this name is a wish: one that
+            // has it already is not the one this job was to make.
+            None
         };
 
         let result = if let Some(workspace_id) = workspace_id {
             self.update_workspace_lifecycle_job_workspace_id(job_id, workspace_id)?;
-            self.resume_workspace_creation_by_id(workspace_id)
+            // Recorded before its base was fetched: that is still to be done.
+            let base = (!payload.base_resolved).then_some(payload.input.base_ref);
+            self.resume_workspace_creation_by_id(workspace_id, base)
         } else {
             let resolved_base = payload.base_resolved.then(|| ResolvedBase {
                 base_ref: payload.input.base_ref.clone().unwrap_or_default(),
@@ -2693,7 +2810,13 @@ impl WorkspaceStore {
                 payload.branch_generated,
                 resolved_base,
                 |workspace| {
-                    let _ = self.update_workspace_lifecycle_job_workspace_id(job_id, workspace.id);
+                    self.update_workspace_lifecycle_job_workspace_id(job_id, workspace.id)?;
+                    match &payload.first_message {
+                        Some(message) => self.open_first_chat(job_id, workspace, message),
+                        None => Ok(()),
+                    }
+                },
+                |workspace| {
                     if let Some(callback) = after_insert.take() {
                         callback(workspace);
                     }
@@ -2741,15 +2864,35 @@ impl WorkspaceStore {
         Ok(id)
     }
 
-    fn resume_workspace_creation_by_id(&self, workspace_id: i64) -> Result<Workspace> {
-        let workspace = self.get_by_id(workspace_id)?;
+    /// `unresolved_base` is the base asked for, when it was not fetched yet.
+    fn resume_workspace_creation_by_id(
+        &self,
+        workspace_id: i64,
+        unresolved_base: Option<Option<String>>,
+    ) -> Result<Workspace> {
+        let mut workspace = self.get_by_id(workspace_id)?;
         if workspace.status == "active" {
             return Ok(workspace);
         }
         let repository = self.load_repository_by_id(workspace.repository_id)?;
         let settings = self.repository_settings(&repository.root_path)?;
+        if let Some(requested) = unresolved_base {
+            if !workspace_worktree_ready(&workspace.path, &workspace.branch) {
+                workspace = self.resolve_recorded_base(
+                    &repository,
+                    &settings,
+                    &workspace,
+                    requested.as_deref(),
+                )?;
+            }
+        }
+        // The setup script is the last step, so it may be all that is missing.
+        // One that ran, or still does, is not started a second time.
+        let set_up = !self
+            .ids_for_workspace_kind(workspace.id, ProcessKind::Setup)?
+            .is_empty();
         let create_result =
-            self.finish_workspace_creation(&repository, &settings, &workspace, false);
+            self.finish_workspace_creation(&repository, &settings, &workspace, !set_up);
         if let Err(err) = create_result {
             let _ = self.mark_workspace_status(workspace.id, "failed");
             let _ = self.record_workspace_event(
@@ -3101,6 +3244,20 @@ impl WorkspaceStore {
         )?;
         self.conn
             .execute("DELETE FROM tasks WHERE workspace_id = ?1", [workspace_id])?;
+        // Asking for it again makes a new one.
+        self.conn.execute(
+            "UPDATE workspace_lifecycle_jobs SET request_id = NULL, thread_id = NULL
+             WHERE workspace_id = ?1 AND request_id IS NOT NULL",
+            [workspace_id],
+        )?;
+        // Disk care deletes logs by these dates. A path is given out again when
+        // a name and a process number are, so the last deletion counts.
+        self.conn.execute(
+            "INSERT INTO deleted_workspace_logs (log_path, deleted_at)
+             SELECT DISTINCT log_path, ?2 FROM processes WHERE workspace_id = ?1
+             ON CONFLICT(log_path) DO UPDATE SET deleted_at = excluded.deleted_at",
+            params![workspace_id, timestamp()],
+        )?;
         self.conn.execute(
             "DELETE FROM processes WHERE workspace_id = ?1",
             [workspace_id],
@@ -3113,6 +3270,13 @@ impl WorkspaceStore {
         )?;
         self.conn.execute(
             "DELETE FROM chat_messages
+             WHERE thread_id IN (SELECT id FROM chat_threads WHERE workspace_id = ?1)",
+            [workspace_id],
+        )?;
+        // Thread ids are reused, so a question left behind would turn up in
+        // whichever new chat inherits the id.
+        self.conn.execute(
+            "DELETE FROM provider_interactions
              WHERE thread_id IN (SELECT id FROM chat_threads WHERE workspace_id = ?1)",
             [workspace_id],
         )?;
@@ -3145,6 +3309,10 @@ impl WorkspaceStore {
             .execute("DELETE FROM todos WHERE workspace_id = ?1", [workspace_id])?;
         self.conn.execute(
             "DELETE FROM review_comments WHERE workspace_id = ?1",
+            [workspace_id],
+        )?;
+        self.conn.execute(
+            "DELETE FROM viewed_files WHERE workspace_id = ?1",
             [workspace_id],
         )?;
         self.conn.execute(
@@ -5787,6 +5955,67 @@ impl WorkspaceStore {
         }
     }
 
+    /// Run a check again: one job, or what failed in a run.
+    pub fn rerun_check(&self, name: &str, job: crate::check_failure::ActionsJob) -> Result<()> {
+        let workspace = self.get_by_name(name)?;
+        command_output_owned(
+            &workspace.path,
+            "gh",
+            &crate::check_failure::rerun_args(job),
+        )?;
+        self.record_workspace_event(
+            workspace.id,
+            &workspace.name,
+            "checks.rerun",
+            &format!("Ran workflow run {} again", job.run),
+        )?;
+        Ok(())
+    }
+
+    /// Why a check did not pass. Each part is asked for on its own, so what
+    /// one of them cannot say does not hide the rest: a runner that was shut
+    /// down leaves a reason and no log. Only when nothing at all can be read
+    /// is that an error.
+    pub fn check_failure(
+        &self,
+        name: &str,
+        job: crate::check_failure::ActionsJob,
+    ) -> Result<crate::check_failure::CheckFailure> {
+        use crate::check_failure::{api_args, job_to_explain, log_args, parse_job, parse_reasons};
+        let workspace = self.get_by_name(name)?;
+        let gh = |args: Vec<String>| command_output_owned(&workspace.path, "gh", &args);
+        let id = match job.job {
+            Some(id) => id,
+            None => {
+                let jobs = gh(api_args(&format!(
+                    "actions/runs/{}/jobs?per_page=100",
+                    job.run
+                )))?;
+                job_to_explain(&jobs).context("no job in this run failed")?
+            }
+        };
+        let read = gh(api_args(&format!("actions/jobs/{id}")));
+        let mut failure = read.as_deref().map(parse_job).unwrap_or_default();
+        // A job and its check run share a number.
+        failure.reasons = gh(api_args(&format!("check-runs/{id}/annotations")))
+            .map(|output| parse_reasons(&output))
+            .unwrap_or_default();
+        // A job that was cancelled has no failed step, only its whole log.
+        let log = gh(log_args(id, true))
+            .ok()
+            .filter(|log| !log.trim().is_empty())
+            .map_or_else(|| gh(log_args(id, false)), Ok);
+        failure.log = log
+            .as_deref()
+            .map(crate::check_failure::tidy_log)
+            .unwrap_or_default();
+        if failure.reasons.is_empty() && failure.log.is_empty() {
+            read?;
+            log?;
+        }
+        Ok(failure)
+    }
+
     pub fn pull_request_checks(&self, name: &str) -> Result<String> {
         let workspace = self.get_by_name(name)?;
         let args = self.gh_pr_args_for_workspace(&workspace, "checks", &[])?;
@@ -6422,21 +6651,68 @@ mutation($threadId: ID!) {{
         line_number: Option<i64>,
         body: &str,
     ) -> Result<ReviewComment> {
+        self.add_review_comment_on(name, file_path, line_number, None, body, false)
+    }
+
+    /// Comment on `file_path`, on `line_number` alone or up to `end_line`.
+    /// `from_guest` keeps the comment from being handed to an agent.
+    pub fn add_review_comment_on(
+        &self,
+        name: &str,
+        file_path: &str,
+        line_number: Option<i64>,
+        end_line: Option<i64>,
+        body: &str,
+        from_guest: bool,
+    ) -> Result<ReviewComment> {
         let workspace = self.get_by_name(name)?;
+        if let Some(end) = end_line {
+            anyhow::ensure!(
+                line_number.is_some_and(|start| start <= end),
+                "a comment's last line comes after its first"
+            );
+        }
+        // One line has no end of its own.
+        let end_line = end_line.filter(|end| line_number != Some(*end));
         let now = timestamp();
         self.conn.execute(
             "INSERT INTO review_comments
-                (workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, 'open', NULL, ?5, ?6)",
-            params![workspace.id, file_path, line_number, body, now, now],
+                (workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at, end_line, from_guest)
+             VALUES (?1, ?2, ?3, ?4, 'open', NULL, ?5, ?6, ?7, ?8)",
+            params![workspace.id, file_path, line_number, body, now, now, end_line, from_guest],
         )?;
         self.get_review_comment(self.conn.last_insert_rowid())
+    }
+
+    /// The open comments an agent may read: not those left by someone who
+    /// may not give agents input.
+    pub fn review_comments_for_agent(&self, name: &str) -> Result<Vec<ReviewComment>> {
+        let workspace = self.get_by_name(name)?;
+        let guests = self
+            .conn
+            .prepare("SELECT id FROM review_comments WHERE workspace_id = ?1 AND from_guest != 0")?
+            .query_map([workspace.id], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        let mut comments = self.list_review_comments(name)?;
+        comments.retain(|comment| comment.status == "open" && !guests.contains(&comment.id));
+        Ok(comments)
+    }
+
+    /// Resolve a comment of the workspace called `name`, and of no other.
+    pub fn resolve_review_comment_in(&self, name: &str, id: i64) -> Result<ReviewComment> {
+        let workspace = self.get_by_name(name)?;
+        let comment = self.get_review_comment(id)?;
+        anyhow::ensure!(
+            comment.workspace_id == workspace.id,
+            "review comment {id} not found in workspace {name}"
+        );
+        self.resolve_review_comment(id)
     }
 
     pub fn list_review_comments(&self, name: &str) -> Result<Vec<ReviewComment>> {
         let workspace = self.get_by_name(name)?;
         let mut stmt = self.conn.prepare(
-            "SELECT id, workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at
+            "SELECT id, workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at, end_line
              FROM review_comments WHERE workspace_id = ?1 ORDER BY file_path, line_number",
         )?;
         let comments = stmt
@@ -6446,11 +6722,7 @@ mutation($threadId: ID!) {{
     }
 
     pub fn review_comments_agent_prompt(&self, name: &str) -> Result<String> {
-        let comments = self
-            .list_review_comments(name)?
-            .into_iter()
-            .filter(|comment| comment.status == "open")
-            .collect::<Vec<_>>();
+        let comments = self.review_comments_for_agent(name)?;
         self.append_resolved_prompt(
             name,
             PromptKind::ReviewComments,
@@ -6607,7 +6879,7 @@ mutation($threadId: ID!) {{
     fn get_review_comment(&self, id: i64) -> Result<ReviewComment> {
         self.conn
             .query_row(
-                "SELECT id, workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at
+                "SELECT id, workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at, end_line
                  FROM review_comments WHERE id = ?1",
                 [id],
                 row_to_review_comment,
@@ -7398,7 +7670,8 @@ mutation($threadId: ID!) {{
                 let failing = readiness
                     .checks
                     .iter()
-                    .filter(|check| check.is_failure())
+                    // A cancelled check has not said the branch is good.
+                    .filter(|check| check.is_failure() || check.is_cancelled())
                     .collect::<Vec<_>>();
                 if !failing.is_empty() {
                     let names = failing
@@ -11871,6 +12144,8 @@ fn read_codex_rollout_session_meta(path: &Path) -> Result<Option<CodexRolloutMet
 /// The claim names its holder by pid and that pid's start time, so a claim left
 /// behind by a process that has since died (or whose pid has been reused) is
 /// stale and can be taken over; that is how a crashed delete still recovers.
+/// A daemon that restarts in place keeps both, so a claim also names the
+/// program image: one the image before took is stale to the image that runs.
 /// Dropping the claim releases it.
 #[derive(Debug)]
 pub struct JobClaim {
@@ -11887,7 +12162,13 @@ impl JobClaim {
             .map(|start| start.to_string())
             .unwrap_or_else(|| "-".to_owned());
         let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
-        format!("{pid}:{start}:{nonce}")
+        format!("{pid}:{start}:{}-{nonce}", Self::image())
+    }
+
+    /// Names this run of the program, which a process id does not.
+    fn image() -> &'static str {
+        static IMAGE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        IMAGE.get_or_init(|| uuid::Uuid::new_v4().simple().to_string())
     }
 
     fn held(db_path: &Path, job_id: i64, token: String) -> Self {
@@ -11909,7 +12190,10 @@ fn job_claim_holder_alive(token: &str) -> bool {
         return false;
     };
     if pid == std::process::id() {
-        return true;
+        return parts
+            .next()
+            .and_then(|rest| rest.split_once('-'))
+            .is_some_and(|(image, _)| image == JobClaim::image());
     }
     if !crate::platform::process_alive(pid) {
         return false;
@@ -12506,6 +12790,7 @@ fn row_to_review_comment(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReviewComm
         github_thread_id: row.get(6)?,
         created_at: row.get(7)?,
         updated_at: row.get(8)?,
+        end_line: row.get(9)?,
     })
 }
 
@@ -12648,6 +12933,7 @@ fn parse_diff_numstat_line(line: &str) -> Option<DiffFileSummary> {
         staged: false,
         unstaged: false,
         untracked: false,
+        viewed: false,
     })
 }
 
@@ -12672,6 +12958,7 @@ fn provider_file_change_summaries(
                 staged: false,
                 unstaged: false,
                 untracked: false,
+                viewed: false,
             });
         }
     }
@@ -12712,6 +12999,7 @@ fn provider_raw_file_change_summaries(raw_json: &Value) -> Vec<DiffFileSummary> 
                         staged: false,
                         unstaged: false,
                         untracked: false,
+                        viewed: false,
                     })
                 })
                 .collect()
@@ -12734,6 +13022,7 @@ fn provider_normalized_file_change_summaries(normalized_payload: &Value) -> Vec<
                         staged: false,
                         unstaged: false,
                         untracked: false,
+                        viewed: false,
                     })
                 })
                 .collect()
@@ -12953,7 +13242,7 @@ fn workspace_base_ref(workspace: &Workspace) -> &str {
 /// branch's fork point from its base ref, not the base ref's live tip. Once
 /// the base moves on, diffing against its tip would list — or patch — the
 /// base's own later commits as if this branch had written them.
-fn workspace_diff_base_ref(workspace: &Workspace) -> String {
+pub(crate) fn workspace_diff_base_ref(workspace: &Workspace) -> String {
     let base_ref = workspace_base_ref(workspace);
     workspace_merge_base_ref(workspace, base_ref).unwrap_or_else(|| base_ref.to_owned())
 }
@@ -12970,6 +13259,7 @@ fn merge_diff_summaries(summaries: Vec<DiffFileSummary>) -> Vec<DiffFileSummary>
                 staged: false,
                 unstaged: false,
                 untracked: false,
+                viewed: false,
             });
         entry.additions = match (entry.additions, summary.additions) {
             (Some(left), Some(right)) => Some(left + right),
@@ -13013,6 +13303,7 @@ fn file_change_summaries_from_numstat(
             staged: false,
             unstaged: false,
             untracked: true,
+            viewed: false,
         });
     }
     summaries.sort_by(|left, right| left.path.cmp(&right.path));
@@ -13141,13 +13432,12 @@ fn format_review_comments_agent_prompt(name: &str, comments: &[ReviewComment]) -
     }
     prompt.push_str("Make the smallest safe changes, then run relevant tests.\n\n");
     for comment in comments {
-        let line = comment
-            .line_number
-            .map(|line| format!(":{line}"))
-            .unwrap_or_default();
         prompt.push_str(&format!(
             "- #{} {}{}: {}\n",
-            comment.id, comment.file_path, line, comment.body
+            comment.id,
+            comment.file_path,
+            comment.lines(),
+            comment.body
         ));
     }
     prompt
@@ -13179,7 +13469,7 @@ fn validate_workspace_relative_path(relative_path: &str) -> Result<&Path> {
 /// is not a commit in this workspace. The leading-dash check matters because
 /// git reads a `-`-prefixed revision argument as a flag, so an unchecked value
 /// could turn `git show <commit>` into `git show --some-option`.
-fn validate_commit_ref(cwd: &Path, commit: &str) -> Result<String> {
+pub(crate) fn validate_commit_ref(cwd: &Path, commit: &str) -> Result<String> {
     let commit = commit.trim();
     anyhow::ensure!(!commit.is_empty(), "commit is required");
     anyhow::ensure!(
@@ -14106,19 +14396,39 @@ fn remote_exists(root_path: &Path, remote_name: &str) -> bool {
 /// The start point for a new workspace: the requested base, or the
 /// configured workspace base branch, or the repository default — fetched from
 /// the remote and resolved per `workspace_base::resolve_create_base`.
-fn resolve_workspace_create_base(
-    repository: &RepositoryRecord,
-    settings: &RepositorySettings,
-    requested: Option<&str>,
-) -> ResolvedBase {
-    let default_branch = settings
+fn workspace_default_base<'a>(
+    repository: &'a RepositoryRecord,
+    settings: &'a RepositorySettings,
+) -> &'a str {
+    settings
         .customization
         .workspace_defaults
         .base_branch
         .as_deref()
         .map(str::trim)
         .filter(|branch| !branch.is_empty())
-        .unwrap_or(&repository.default_branch);
+        .unwrap_or(&repository.default_branch)
+}
+
+/// The base by name alone, without asking the remote.
+fn workspace_create_base_name(
+    repository: &RepositoryRecord,
+    settings: &RepositorySettings,
+    requested: Option<&str>,
+) -> String {
+    requested
+        .map(str::trim)
+        .filter(|base| !base.is_empty())
+        .unwrap_or_else(|| workspace_default_base(repository, settings))
+        .to_owned()
+}
+
+fn resolve_workspace_create_base(
+    repository: &RepositoryRecord,
+    settings: &RepositorySettings,
+    requested: Option<&str>,
+) -> ResolvedBase {
+    let default_branch = workspace_default_base(repository, settings);
     resolve_create_base(
         &repository.root_path,
         &repository.remote_name,
@@ -14214,7 +14524,7 @@ fn git_dynamic(cwd: &Path, args: &[&str]) -> Result<()> {
 /// refreshes and writes the index under `index.lock`, flag or not. Those go
 /// through [`git_worktree_diff_output`] instead. Some writes (`commit`) also
 /// come through here; the flag never drops a lock an operation needs.
-fn git_output_dynamic(cwd: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git_output_dynamic(cwd: &Path, args: &[&str]) -> Result<String> {
     let mut with_flag = Vec::with_capacity(args.len() + 1);
     with_flag.push("--no-optional-locks");
     with_flag.extend_from_slice(args);
@@ -14229,7 +14539,7 @@ fn git_output_dynamic(cwd: &Path, args: &[&str]) -> Result<String> {
 /// live index it made a concurrent `git add`/`git commit` fail. Against the
 /// copy, the only lock it can take is the copy's. The output is the same: the
 /// copy holds the same entries the live index did when it was read.
-fn git_worktree_diff_output(cwd: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git_worktree_diff_output(cwd: &Path, args: &[&str]) -> Result<String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let live = cwd.join(git_output_dynamic(cwd, &["rev-parse", "--git-path", "index"])?.trim());
     if !live.exists() {
@@ -14317,7 +14627,7 @@ fn git_diff_untracked_file(cwd: &Path, relative_path: &str) -> Result<String> {
 /// path. The summaries built by `file_change_summaries_from_numstat` list
 /// untracked files, so the scope's diff has to carry them or the viewer offers
 /// a row that opens to nothing. Filtering matches those summaries exactly.
-fn untracked_patch(workspace_path: &Path, only: Option<&Path>) -> Result<String> {
+pub(crate) fn untracked_patch(workspace_path: &Path, only: Option<&Path>) -> Result<String> {
     let only = only.map(|path| path.to_string_lossy().to_string());
     let status = git_output(
         workspace_path,
@@ -19578,8 +19888,28 @@ CUSTOM_VALUE = "from-settings"
             )
             .unwrap();
 
+        store
+            .conn
+            .execute(
+                "INSERT INTO provider_interactions (
+                    id, provider_key, workspace, thread_id, session_id, native_id, kind,
+                    title, detail, choices_json, native_request_json, request_fingerprint,
+                    status, created_at
+                 ) VALUES ('ask-1', 'claude', 'berlin', ?1, ?2, 'n', '\"question\"',
+                    't', 'd', '[]', '{}', 'f', 'pending', '1')",
+                params![thread.id, process.id],
+            )
+            .unwrap();
+
         let deleted = store.delete("berlin", false, false).unwrap();
 
+        let orphan_questions: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM provider_interactions", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(orphan_questions, 0);
         assert_eq!(deleted.name, "berlin");
         assert!(workspace.path.exists());
         assert!(store.get_by_name("berlin").is_err());
@@ -26021,6 +26351,7 @@ general = "Keep changes focused."
                     staged: false,
                     unstaged: true,
                     untracked: false,
+                    viewed: false,
                 },
                 DiffFileSummary {
                     path: "notes.txt".to_owned(),
@@ -26029,6 +26360,7 @@ general = "Keep changes focused."
                     staged: false,
                     unstaged: false,
                     untracked: true,
+                    viewed: false,
                 },
             ]
         );
@@ -27098,6 +27430,11 @@ deploy\tpending\t10s\thttps://github.com/example/demo/actions/3
                     detail: None,
                 },
                 PullRequestCheckRun {
+                    name: "docs".to_owned(),
+                    status: "CANCELLED".to_owned(),
+                    detail: None,
+                },
+                PullRequestCheckRun {
                     name: "lint".to_owned(),
                     status: "SUCCESS".to_owned(),
                     detail: None,
@@ -27126,6 +27463,7 @@ deploy\tpending\t10s\thttps://github.com/example/demo/actions/3
             "- Failing check unit: FAILURE - https://github.com/example/demo/actions/runs/1"
         ));
         assert!(text.contains("- Pending check e2e: IN_PROGRESS"));
+        assert!(text.contains("- Cancelled check docs: CANCELLED"));
         assert!(
             text.contains("- Failing deployment Preview: FAILURE - https://preview.example.com")
         );
@@ -27818,6 +28156,40 @@ exit 1
     }
 
     #[test]
+    fn a_review_comment_can_cover_lines_and_belongs_to_its_workspace() {
+        let (_temp, store) = test_workspace_store();
+        let add = |from, to, guest| {
+            store.add_review_comment_on("berlin", "src/lib.rs", from, to, "why?", guest)
+        };
+        let range = add(Some(3), Some(7), false).unwrap();
+        assert_eq!((range.line_number, range.end_line), (Some(3), Some(7)));
+        assert_eq!(range.lines(), ":3-7");
+        assert_eq!(add(Some(3), Some(3), false).unwrap().lines(), ":3");
+        assert!(add(Some(7), Some(3), false).is_err());
+        assert!(add(None, Some(3), false).is_err());
+        assert_eq!(store.list_review_comments("berlin").unwrap().len(), 2);
+
+        // Someone who may not give agents input cannot do it this way.
+        let guest = add(Some(1), None, true).unwrap();
+        assert!(store
+            .list_review_comments("berlin")
+            .unwrap()
+            .contains(&guest));
+        let for_agent = store.review_comments_for_agent("berlin").unwrap();
+        assert_eq!(for_agent.len(), 2);
+        assert!(!for_agent.contains(&guest));
+        let prompt = store.review_comments_agent_prompt("berlin").unwrap();
+        assert!(prompt.contains(&format!("- #{} ", range.id)));
+        assert!(!prompt.contains(&format!("- #{} ", guest.id)));
+
+        store.duplicate("berlin", "oslo", Some("lc/oslo")).unwrap();
+        assert!(store.resolve_review_comment_in("oslo", range.id).is_err());
+        let resolved = store.resolve_review_comment_in("berlin", range.id).unwrap();
+        assert_eq!(resolved.status, "resolved");
+        assert_eq!(store.review_comments_for_agent("berlin").unwrap().len(), 1);
+    }
+
+    #[test]
     fn merge_pull_request_blocks_open_review_comments() {
         let temp = tempfile::tempdir().unwrap();
         let repo_path = init_repo(temp.path().join("demo"));
@@ -27947,6 +28319,74 @@ if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$5" = "headRefOid" ]; then
 fi
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
   printf '{"reviewDecision":"APPROVED","latestReviews":[],"comments":[],"statusCheckRollup":[{"name":"unit","conclusion":"FAILURE","detailsUrl":"https://example.test/unit"}]}\n'
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then
+  printf 'merge should not run\n' >&2
+  exit 1
+fi
+echo "unexpected gh args: $*" >&2
+exit 1
+"#,
+        );
+        let db_path = temp.path().join("state.db");
+
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo_path,
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join("workspaces/demo")),
+            })
+            .unwrap();
+
+        let store = WorkspaceStore::open(&db_path).unwrap();
+        let workspace = store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        store
+            .record_pull_request(workspace.id, "https://github.com/example/demo/pull/42")
+            .unwrap();
+
+        let err = store
+            .merge_pull_request("berlin", Some("squash"))
+            .unwrap_err();
+
+        assert!(err.to_string().contains("1 failing check(s) remain"));
+        assert!(err.to_string().contains("unit"));
+    }
+
+    #[test]
+    fn merge_pull_request_blocks_a_check_cancelled_after_it_passed() {
+        let mut env = EnvGuard::lock();
+        let temp = tempfile::tempdir().unwrap();
+        let repo_path = init_repo(temp.path().join("demo"));
+        fs::create_dir(repo_path.join(".archductor")).unwrap();
+        fs::write(
+            repo_path.join(".archductor/settings.toml"),
+            r#"
+[customization.merge_rules]
+block_on_failed_checks = true
+"#,
+        )
+        .unwrap();
+        install_fake_gh(
+            &mut env,
+            temp.path(),
+            r#"#!/bin/sh
+if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$5" = "headRefOid" ]; then
+  printf '{"headRefOid":"%s","state":"MERGED"}\n' "$(git rev-parse HEAD)"
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  printf '{"reviewDecision":"APPROVED","latestReviews":[],"comments":[],"statusCheckRollup":[{"workflowName":"CI","name":"unit","conclusion":"SUCCESS","detailsUrl":"https://github.com/o/r/actions/runs/5/job/50"},{"workflowName":"CI","name":"unit","conclusion":"CANCELLED","detailsUrl":"https://github.com/o/r/actions/runs/6/job/60"}]}\n'
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then

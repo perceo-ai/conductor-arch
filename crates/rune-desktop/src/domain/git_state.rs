@@ -159,6 +159,7 @@ mod tests {
             open_tasks: 0,
             blocked_tasks: 0,
             open_todos: 0,
+            preparing: None,
         }
     }
 
@@ -173,6 +174,7 @@ mod tests {
                 failed: 1,
                 pending: 0,
                 skipped: 0,
+                cancelled: 0,
             }),
         }
     }

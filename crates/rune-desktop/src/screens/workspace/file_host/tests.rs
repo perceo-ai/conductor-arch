@@ -105,6 +105,7 @@ pub(super) fn comment(id: i64, path: &str, line: Option<i64>, body: &str, status
         workspace_id: 1,
         file_path: path.to_owned(),
         line_number: line,
+        end_line: None,
         body: body.to_owned(),
         status: status.to_owned(),
         github_thread_id: None,
@@ -177,21 +178,29 @@ pub(super) fn daemon() -> (FakeDaemon, Disk) {
                 String::new()
             },
         }),
-        ArchcarRequest::ListReviewComments { workspace } => Some(ArchcarResponse::ReviewComments {
+        ArchcarRequest::ListReviewComments { workspace, .. } => Some(ArchcarResponse::ReviewComments {
             workspace: workspace.clone(),
             comments: comments.lock().unwrap_or_else(PoisonError::into_inner).clone(),
         }),
         ArchcarRequest::AddReviewComment {
             file_path,
             line_number,
+            end_line,
             body,
             ..
         } => {
             let mut comments = comments.lock().unwrap_or_else(PoisonError::into_inner);
             let id = i64::try_from(comments.len()).unwrap() + 1;
-            let added = comment(id, file_path, *line_number, body, "open");
+            let mut added = comment(id, file_path, *line_number, body, "open");
+            added.end_line = *end_line;
             comments.push(added.clone());
             Some(ArchcarResponse::ReviewCommentAdded { comment: added })
+        }
+        ArchcarRequest::ResolveReviewComment { comment_id, .. } => {
+            let mut comments = comments.lock().unwrap_or_else(PoisonError::into_inner);
+            let comment = comments.iter_mut().find(|have| have.id == *comment_id);
+            comment.unwrap().status = "resolved".to_owned();
+            Some(ArchcarResponse::Ack)
         }
         _ => None,
     });

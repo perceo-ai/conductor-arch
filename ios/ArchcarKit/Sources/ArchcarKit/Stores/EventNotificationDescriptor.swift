@@ -65,6 +65,7 @@ public struct EventNotificationDescriptor: Sendable, Equatable, Hashable {
         case .providerInteractionRequested(let interaction): return interaction.threadID
         case .turnCompleted(_, let threadID, _, _): return threadID
         case .sessionError(_, let threadID, _): return threadID
+        case .decisionAsked(let threadID, _): return threadID
         default: return nil
         }
     }
@@ -105,6 +106,12 @@ public struct EventNotificationDescriptor: Sendable, Equatable, Hashable {
                 id: "session-error-\(sessionID.map(String.init) ?? "unknown")-\(threadID.map(String.init) ?? "unknown")",
                 title: chatHeadline(context, threadID: threadID),
                 body: truncated(prefixedDetail("Failed", message), bodyMax),
+                threadID: threadID)
+        case .decisionAsked(let threadID, let decision):
+            return EventNotificationDescriptor(
+                id: "decision-\(decision.id)",
+                title: chatHeadline(context, threadID: threadID),
+                body: truncated(prefixedDetail("Decide", decision.question), bodyMax),
                 threadID: threadID)
         case .backgroundTaskUpdated(let rawTask):
             return backgroundTask(rawTask)

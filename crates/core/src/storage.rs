@@ -136,6 +136,13 @@ pub(crate) fn migrate_workspace_db(conn: &Connection) -> Result<bool> {
 }
 
 fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
+    // Lets a new file give back free pages in small steps (see `disk_care`).
+    // SQLite takes this only before the first page is written; an existing
+    // file gets it when it is compacted.
+    let pages: i64 = conn.pragma_query_value(None, "page_count", |row| row.get(0))?;
+    if pages == 0 {
+        conn.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+    }
     let journal_mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
     if journal_mode != "wal" {
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -215,6 +222,13 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           github_thread_id TEXT,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS viewed_files (
+          workspace_id INTEGER NOT NULL REFERENCES workspaces(id),
+          path TEXT NOT NULL,
+          digest TEXT NOT NULL,
+          PRIMARY KEY (workspace_id, path)
         );
 
         CREATE TABLE IF NOT EXISTS checkpoints (
@@ -495,6 +509,11 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           updated_at TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS deleted_workspace_logs (
+          log_path TEXT PRIMARY KEY,
+          deleted_at TEXT NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS workspace_lifecycle_jobs (
           id INTEGER PRIMARY KEY,
           kind TEXT NOT NULL,
@@ -732,6 +751,20 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
     )?;
     ensure_column(
         conn,
+        "review_comments",
+        "end_line",
+        "ALTER TABLE review_comments ADD COLUMN end_line INTEGER",
+    )?;
+    // Written over a connection with less than full access. Agents are
+    // never handed those.
+    ensure_column(
+        conn,
+        "review_comments",
+        "from_guest",
+        "ALTER TABLE review_comments ADD COLUMN from_guest INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(
+        conn,
         "turn_stops",
         "parked_at",
         "ALTER TABLE turn_stops ADD COLUMN parked_at INTEGER",
@@ -909,6 +942,24 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         "claimed_by",
         "ALTER TABLE workspace_lifecycle_jobs ADD COLUMN claimed_by TEXT",
     )?;
+    // Who asked for a workspace, so that asking again gives the same one, and
+    // the chat it was started with.
+    ensure_column(
+        conn,
+        "workspace_lifecycle_jobs",
+        "request_id",
+        "ALTER TABLE workspace_lifecycle_jobs ADD COLUMN request_id TEXT",
+    )?;
+    ensure_column(
+        conn,
+        "workspace_lifecycle_jobs",
+        "thread_id",
+        "ALTER TABLE workspace_lifecycle_jobs ADD COLUMN thread_id INTEGER",
+    )?;
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_workspace_lifecycle_jobs_request
+           ON workspace_lifecycle_jobs(request_id) WHERE request_id IS NOT NULL;",
+    )?;
     // Providers ask in batches of questions with labelled options; the original
     // flat `choices_json` cannot hold that shape.
     ensure_column(
@@ -976,6 +1027,8 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         "ALTER TABLE workspaces ADD COLUMN kind TEXT NOT NULL DEFAULT 'worktree'",
     )?;
     conn.execute_batch(crate::archductors::SCHEMA)?;
+    conn.execute_batch(crate::archductor_actions::SCHEMA)?;
+    conn.execute_batch(crate::archductor_decisions::SCHEMA)?;
     // Set when the hidden naming request has been attached to a message for this
     // chat. Asking is a one-shot; inferring it from queue/message state races the
     // in-flight first message.

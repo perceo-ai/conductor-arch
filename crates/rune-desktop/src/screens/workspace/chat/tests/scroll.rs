@@ -72,6 +72,28 @@ fn rule_1_a_row_that_is_gone_means_the_end() {
 }
 
 #[test]
+fn rule_1_holds_the_row_while_a_new_viewport_settles() {
+    let back = [Move::ToAnchor(anchor("row-7", -12.0))];
+    let opened = || {
+        let mut scroll = Scroll::default();
+        scroll.left_at(anchor("row-7", -12.0));
+        scroll.shown();
+        assert_eq!(scroll.report(layout(MAX, MAX), |_| true).0, back);
+        assert_eq!(scroll.report(layout(900.0, MAX), |_| true).0, []);
+        scroll
+    };
+    let mut scroll = opened();
+    let (moves, read) = scroll.report(layout(MAX, MAX), |_| true);
+    assert_eq!(moves, back, "the viewport went to its end by itself");
+    assert!(!read, "the end is not where the reader was");
+    assert_eq!(scroll.report(layout(MAX, MAX), |_| true).0, [], "once");
+
+    let mut scroll = opened();
+    scroll.report(reader(800.0), |_| true);
+    assert_eq!(scroll.report(layout(MAX, MAX), |_| true).0, [], "the reader has moved on");
+}
+
+#[test]
 fn rule_1_runs_once_per_showing() {
     let mut scroll = reading("row-7");
     scroll.shown();

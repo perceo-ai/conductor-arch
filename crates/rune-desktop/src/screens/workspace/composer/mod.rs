@@ -36,6 +36,7 @@ mod mention;
 mod menu;
 mod model;
 mod paste;
+mod preparing;
 mod queue;
 mod recall;
 mod saved;
@@ -54,6 +55,7 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+pub use model::target;
 pub use saved::{collect, drop_forgotten, has_draft, is_writing, workspace_has_draft};
 pub use send::Delivery;
 pub use state::State;

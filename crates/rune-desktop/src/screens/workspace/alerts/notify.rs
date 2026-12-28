@@ -1,5 +1,6 @@
-//! The four events that become system notifications: an agent asking, a
-//! turn ending, a session failing, and a background task finishing.
+//! The five events that become system notifications: an agent asking, an
+//! Archductor asking for a decision, a turn ending, a session failing, and a
+//! background task finishing.
 //!
 //! What a notification says is built by core, the same function the phone's
 //! pushes come from, so the two read alike. This module supplies what the
@@ -44,6 +45,7 @@ const fn subject(event: &ArchcarEvent) -> Option<Subject> {
             Some(Subject::Chat(interaction.thread_id))
         }
         ArchcarEvent::TurnCompleted { thread_id, .. }
+        | ArchcarEvent::DecisionAsked { thread_id, .. }
         | ArchcarEvent::SessionError {
             thread_id: Some(thread_id),
             ..

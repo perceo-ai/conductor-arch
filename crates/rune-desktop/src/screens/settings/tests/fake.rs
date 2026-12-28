@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use archductor_core::archcar::protocol::{AgentProviderSummary, ArchcarRequest, ArchcarResponse};
+use archductor_core::disk_care::{DiskCareActivity, DiskCarePlan, DiskCareResult, DiskCareStatus};
 use archductor_core::keep_awake::{KeepAwakeReason, KeepAwakeStatus};
 
 use crate::screens::settings::repository::{Layer, Scope, Target};
@@ -59,6 +60,33 @@ pub fn provider(key: &str, name: &str) -> AgentProviderSummary {
         managed: true,
         tier: "full".to_owned(),
         auth_guidance: String::new(),
+    }
+}
+
+/// What a machine says about its disk: 3.9 GB of conversations, 6 GB of logs.
+pub fn disk_care(activity: DiskCareActivity, freed_bytes: Option<u64>) -> ArchcarResponse {
+    ArchcarResponse::DiskCareStatus {
+        status: DiskCareStatus {
+            database_bytes: 4_187_593_114,
+            log_bytes: 6_442_450_944,
+            activity,
+            last: freed_bytes.map(|freed_bytes| DiskCareResult {
+                finished_at: 1,
+                freed_bytes,
+                problem: None,
+            }),
+        },
+    }
+}
+
+/// What a machine says would go.
+pub const fn disk_plan() -> DiskCarePlan {
+    DiskCarePlan {
+        older_than_days: 30,
+        logs: 412,
+        log_bytes: 5_368_709_120,
+        questions: 38,
+        raw_copies: 2_200_000,
     }
 }
 
@@ -132,6 +160,10 @@ pub fn daemon(files: &Files) -> FakeDaemon {
         ArchcarRequest::SetAlwaysContinue { enabled } => {
             Some(ArchcarResponse::AlwaysContinue { enabled: *enabled })
         }
+        ArchcarRequest::PlanFreeUpDisk => {
+            Some(ArchcarResponse::DiskCarePlan { plan: disk_plan() })
+        }
+        ArchcarRequest::GetDiskCare => Some(disk_care(DiskCareActivity::Idle, None)),
         ArchcarRequest::GetKeepAwake => Some(keep_awake(true, true)),
         ArchcarRequest::SetKeepAwake { enabled } => Some(keep_awake(*enabled, true)),
         ArchcarRequest::RecoverWorkspaceLifecycleJobs => {

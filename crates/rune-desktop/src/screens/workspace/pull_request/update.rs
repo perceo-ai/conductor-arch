@@ -5,11 +5,12 @@ use archductor_core::archcar::protocol::{
     ArchcarChecksSummary, ArchcarEvent, ArchcarInputKind, ArchcarRequest, ArchcarResponse,
     WorkspaceGitAction,
 };
+use archductor_core::check_failure::ActionsJob;
 use rune::Tx;
 
 use super::agent::{self, Queued};
 use super::state::{Asking, Entry, State};
-use super::{model, next_branch, panel, seams};
+use super::{failure, model, next_branch, panel, seams};
 use crate::daemon::DaemonError;
 use crate::domain::pull_request::ChecksSummary;
 use crate::expect_response;
@@ -28,6 +29,10 @@ pub enum Msg {
     Continue(String),
     /// The review button was pressed.
     Review(String),
+    /// Show why a job did not pass, or put that away.
+    Explain(String, ActionsJob),
+    /// Run a job again.
+    Rerun(String, ActionsJob),
     /// Read the Checks panel's lists again.
     ReloadPanel(String),
 }
@@ -46,6 +51,8 @@ pub fn update(app: &mut AppState, msg: Msg) {
         }
         Msg::Continue(workspace) => next_branch::start(app, workspace),
         Msg::Review(workspace) => ask(app, workspace, Asking::Review),
+        Msg::Explain(workspace, job) => failure::explain(app, &workspace, job),
+        Msg::Rerun(workspace, job) => failure::rerun(app, &workspace, job),
         Msg::ReloadPanel(workspace) => panel::load(app, &workspace),
     }
 }

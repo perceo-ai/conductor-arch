@@ -1,3 +1,4 @@
+use crate::check_failure::ActionsJob;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,7 +14,17 @@ impl PullRequestCheckRun {
     pub fn is_failure(&self) -> bool {
         matches!(
             self.status.to_ascii_lowercase().as_str(),
-            "fail" | "failed" | "failure" | "error" | "cancelled" | "timed_out"
+            "fail" | "failed" | "failure" | "error" | "timed_out"
+        )
+    }
+
+    /// Stopped before it had a verdict, by a person or by a newer run. It
+    /// found nothing wrong, so it is no failure, but it is no pass either:
+    /// a pull request that needs it is still waiting for it.
+    pub fn is_cancelled(&self) -> bool {
+        matches!(
+            self.status.to_ascii_lowercase().as_str(),
+            "cancelled" | "canceled" | "cancel"
         )
     }
 
@@ -50,6 +61,9 @@ pub struct PullRequestCheckCounts {
     pub failed: i64,
     pub pending: i64,
     pub skipped: i64,
+    /// Absent from counts stored before cancelled checks were told apart.
+    #[serde(default)]
+    pub cancelled: i64,
 }
 
 impl PullRequestCheckCounts {
@@ -63,6 +77,7 @@ impl PullRequestCheckCounts {
             failed: count(PullRequestCheckRun::is_failure),
             pending: count(PullRequestCheckRun::is_pending),
             skipped: count(PullRequestCheckRun::is_skipped),
+            cancelled: count(PullRequestCheckRun::is_cancelled),
         }
     }
 
@@ -80,6 +95,9 @@ impl PullRequestCheckCounts {
         }
         if self.pending > 0 {
             parts.push(format!("{} running", self.pending));
+        }
+        if self.cancelled > 0 {
+            parts.push(format!("{} cancelled", self.cancelled));
         }
         if self.skipped > 0 {
             parts.push(format!("{} skipped", self.skipped));
@@ -277,7 +295,7 @@ pub(crate) fn parse_pull_request_readiness(output: &str) -> Result<PullRequestRe
         .collect();
     let mut checks = Vec::new();
     let mut deployments = Vec::new();
-    for item in json_array_or_nodes(value.get("statusCheckRollup")) {
+    for item in current_rollup_items(value.get("statusCheckRollup")) {
         if is_deployment_rollup_item(item) {
             if let Some(deployment) = parse_pull_request_deployment(item) {
                 deployments.push(deployment);
@@ -325,6 +343,42 @@ pub(crate) fn summarize_check_runs(checks: &[PullRequestCheckRun]) -> Option<Str
     None
 }
 
+/// The entries of a status rollup, without the cancelled ones that ran again.
+/// Pushing twice cancels the first run of a workflow and starts another; both
+/// are in the rollup, and only the second says anything about the branch. The
+/// other way round, a pass from before says nothing about the run that was
+/// cancelled, so that one stays; and so it does when the order is unknown.
+fn current_rollup_items(rollup: Option<&Value>) -> Vec<&Value> {
+    let which = |item: &Value| (json_string(item, "workflowName"), json_string(item, "name"));
+    let cancelled = |item: &Value| {
+        parse_pull_request_rollup_check(item).is_some_and(|check| check.is_cancelled())
+    };
+    // GitHub numbers jobs and runs in the order they are made. A run that is
+    // started again keeps its number and gets new jobs, so jobs go first.
+    // Start times would mislead: a job cancelled in the queue may have none.
+    let order = |item: &Value| ActionsJob::from_url(&json_string(item, "detailsUrl")?);
+    let later = |one: &Value, other: &Value| match (order(one), order(other)) {
+        (Some(one), Some(other)) => match (one.job, other.job) {
+            (Some(one), Some(other)) => one > other,
+            _ => one.run > other.run,
+        },
+        _ => false,
+    };
+    let items: Vec<&Value> = json_array_or_nodes(rollup).into_iter().collect();
+    items
+        .iter()
+        .copied()
+        .filter(|item| {
+            let ran_again = || {
+                items.iter().any(|other| {
+                    which(other) == which(item) && !cancelled(other) && later(other, item)
+                })
+            };
+            !cancelled(item) || !ran_again()
+        })
+        .collect()
+}
+
 /// `gh pr view --json state,statusCheckRollup` → (state, rollup summary,
 /// per-outcome counts). Fetched in one call so the PR chip's state and its
 /// checks can never disagree about which snapshot they came from. Counts are
@@ -340,7 +394,7 @@ pub(crate) fn parse_pull_request_state_and_checks(
         return (None, None, None);
     };
     let state = json_string(&value, "state").map(|state| state.to_ascii_lowercase());
-    let checks = json_array_or_nodes(value.get("statusCheckRollup"))
+    let checks = current_rollup_items(value.get("statusCheckRollup"))
         .into_iter()
         .filter(|item| !is_deployment_rollup_item(item))
         .filter_map(parse_pull_request_rollup_check)
@@ -822,6 +876,14 @@ fn append_attention_entries(out: &mut String, readiness: &PullRequestReadiness) 
             check.detail.as_deref(),
         ));
     }
+    for check in readiness.checks.iter().filter(|check| check.is_cancelled()) {
+        lines.push(format_gate_attention(
+            "Cancelled check",
+            &check.name,
+            &check.status,
+            check.detail.as_deref(),
+        ));
+    }
     for check in readiness.checks.iter().filter(|check| check.is_pending()) {
         lines.push(format_gate_attention(
             "Pending check",
@@ -1044,6 +1106,86 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_check_is_neither_a_failure_nor_a_pass() {
+        for status in ["CANCELLED", "canceled", "cancel"] {
+            assert!(run(status).is_cancelled(), "{status}");
+            assert!(!run(status).is_failure(), "{status}");
+        }
+        assert_eq!(
+            summarize_check_runs(&[run("SUCCESS"), run("CANCELLED")]),
+            None
+        );
+        assert_eq!(
+            summarize_check_runs(&[run("CANCELLED"), run("FAILURE")]).as_deref(),
+            Some("failing")
+        );
+        let counts = PullRequestCheckCounts::from_runs(&[run("SUCCESS"), run("CANCELLED")]);
+        assert_eq!((counts.failed, counts.cancelled), (0, 1));
+        assert_eq!(counts.label(), "1/2 passed, 1 cancelled");
+        // Counts stored by an older build.
+        let old = r#"{"total":1,"passed":1,"failed":0,"pending":0,"skipped":0}"#;
+        let old: PullRequestCheckCounts = serde_json::from_str(old).unwrap();
+        assert_eq!(old.cancelled, 0);
+    }
+
+    /// A rollup of one "unit" job per entry: workflow, conclusion, run, job.
+    fn rollup(jobs: &[(&str, &str, u64, u64)]) -> String {
+        let checks: Vec<Value> = jobs
+            .iter()
+            .map(|(workflow, conclusion, run, job)| {
+                serde_json::json!({
+                    "workflowName": workflow, "name": "unit",
+                    "status": "COMPLETED", "conclusion": conclusion,
+                    "detailsUrl": format!("https://github.com/o/r/actions/runs/{run}/job/{job}"),
+                })
+            })
+            .collect();
+        serde_json::json!({ "state": "OPEN", "statusCheckRollup": checks }).to_string()
+    }
+
+    fn summary(rollup: &str) -> (Option<String>, i64) {
+        let (_, checks, counts) = parse_pull_request_state_and_checks(rollup);
+        (checks, counts.map_or(0, |counts| counts.cancelled))
+    }
+
+    #[test]
+    fn a_cancelled_check_that_ran_again_is_left_out() {
+        let passing = (Some("passing".to_owned()), 0);
+        let again = rollup(&[("CI", "CANCELLED", 5, 50), ("CI", "SUCCESS", 6, 60)]);
+        assert_eq!(summary(&again), passing);
+        let checks = parse_pull_request_readiness(&again).unwrap().checks;
+        assert_eq!(checks.len(), 1);
+        // The same run, started again: a new job under the old number.
+        let restarted = rollup(&[("CI", "SUCCESS", 5, 61), ("CI", "CANCELLED", 5, 50)]);
+        assert_eq!(summary(&restarted), passing);
+        // Another workflow's job of the same name is another check.
+        let other = rollup(&[("CI", "CANCELLED", 5, 50), ("Nightly", "SUCCESS", 6, 60)]);
+        assert_eq!(summary(&other), (None, 1));
+    }
+
+    #[test]
+    fn an_older_pass_does_not_hide_a_check_cancelled_later() {
+        for jobs in [
+            [("CI", "SUCCESS", 5, 50), ("CI", "CANCELLED", 6, 60)],
+            [("CI", "CANCELLED", 6, 60), ("CI", "SUCCESS", 5, 50)],
+        ] {
+            let rollup = rollup(&jobs);
+            assert_eq!(summary(&rollup), (None, 1));
+            let checks = parse_pull_request_readiness(&rollup).unwrap().checks;
+            assert!(checks.iter().any(PullRequestCheckRun::is_cancelled));
+        }
+    }
+
+    #[test]
+    fn a_cancelled_check_stays_when_the_order_is_unknown() {
+        let no_links = r#"{"state":"OPEN","statusCheckRollup":[
+            {"workflowName":"CI","name":"unit","conclusion":"CANCELLED"},
+            {"workflowName":"CI","name":"unit","conclusion":"SUCCESS"}
+        ]}"#;
+        assert_eq!(summary(no_links), (None, 1));
+    }
+
+    #[test]
     fn check_counts_label_reads_like_the_github_tally() {
         let counts = PullRequestCheckCounts::from_runs(&[
             run("SUCCESS"),
@@ -1061,6 +1203,7 @@ mod tests {
                 failed: 1,
                 pending: 1,
                 skipped: 1,
+                cancelled: 0,
             }
         );
         assert_eq!(counts.label(), "2/5 passed, 1 failed, 1 running, 1 skipped");

@@ -53,6 +53,30 @@ pub const CONTEXT: &str = "Context";
 pub const CHAT_USED: &str = "This chat so far";
 pub const WAITING: &str = "Waiting for you";
 
+pub const CREATING: &str = "Creating the workspace";
+pub const CREATING_DETAIL: &str =
+    "Your message is sent as soon as its files are ready. You can keep writing.";
+pub const SETTING_UP: &str = "Running the setup script";
+pub const SETTING_UP_DETAIL: &str = "Your message is sent when it finishes.";
+pub const NOT_CREATED: &str = "This workspace could not be created";
+
+pub const NOT_FINISHED: &str = "This workspace was not fully set up";
+
+/// What to do about it, after what went wrong. `has_files` is for one that
+/// can be worked in as it is.
+#[must_use]
+pub fn not_created(reason: Option<&str>, has_files: bool) -> String {
+    let next = if has_files {
+        "Your message was not sent. Send another one to go ahead anyway: both are sent."
+    } else {
+        "Your message was not sent. Copy it, delete this workspace, and start again."
+    };
+    match reason {
+        Some(reason) => format!("{} {next}", reason.trim()),
+        None => next.to_owned(),
+    }
+}
+
 pub const QUEUE_LABEL: &str = "Queued messages";
 pub const QUEUE_HEADING: &str = "Queued";
 /// The same, with what they wait for.

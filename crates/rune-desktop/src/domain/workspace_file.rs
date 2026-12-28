@@ -97,6 +97,8 @@ pub struct FileComment {
     pub id: i64,
     /// The line it is about; `None` for the file as a whole.
     pub line: Option<u32>,
+    /// The last line, when it is about more than one.
+    pub end: Option<u32>,
     pub body: String,
     pub state: CommentState,
 }
@@ -104,12 +106,15 @@ pub struct FileComment {
 impl FileComment {
     #[must_use]
     pub fn from_record(record: &ReviewComment) -> Self {
+        let number = |line: Option<i64>| {
+            line.and_then(|line| u32::try_from(line).ok())
+                .filter(|line| *line > 0)
+        };
+        let line = number(record.line_number);
         Self {
             id: record.id,
-            line: record
-                .line_number
-                .and_then(|line| u32::try_from(line).ok())
-                .filter(|line| *line > 0),
+            line,
+            end: number(record.end_line).filter(|end| Some(*end) > line),
             body: record.body.clone(),
             state: CommentState::parse(&record.status),
         }
@@ -135,6 +140,8 @@ pub enum LineEntry {
     /// Left empty: the comment is about the whole file.
     WholeFile,
     Line(u32),
+    /// The first and the last of several lines.
+    Lines(u32, u32),
     /// Not a line number.
     Invalid,
 }
@@ -146,8 +153,13 @@ impl LineEntry {
         if typed.is_empty() {
             return Self::WholeFile;
         }
-        match typed.parse::<u32>() {
-            Ok(line) if line > 0 => Self::Line(line),
+        let number = |typed: &str| typed.trim().parse::<u32>().ok().filter(|line| *line > 0);
+        let (first, last) = typed
+            .split_once(['-', '\u{2013}'])
+            .unwrap_or((typed, typed));
+        match (number(first), number(last)) {
+            (Some(first), Some(last)) if first == last => Self::Line(first),
+            (Some(first), Some(last)) if first < last => Self::Lines(first, last),
             _ => Self::Invalid,
         }
     }
@@ -211,6 +223,7 @@ mod tests {
             workspace_id: 1,
             file_path: path.to_owned(),
             line_number: line,
+            end_line: None,
             body: format!("comment {id}"),
             status: status.to_owned(),
             github_thread_id: None,
@@ -248,7 +261,12 @@ mod tests {
         assert_eq!(LineEntry::parse(""), LineEntry::WholeFile);
         assert_eq!(LineEntry::parse("  "), LineEntry::WholeFile);
         assert_eq!(LineEntry::parse(" 12 "), LineEntry::Line(12));
-        for typed in ["0", "-3", "1.5", "twelve", "12a"] {
+        assert_eq!(LineEntry::parse("3-7"), LineEntry::Lines(3, 7));
+        assert_eq!(LineEntry::parse("3 \u{2013} 7"), LineEntry::Lines(3, 7));
+        assert_eq!(LineEntry::parse("3-3"), LineEntry::Line(3));
+        for typed in [
+            "0", "-3", "7-3", "3-", "0-3", "1-2-3", "1.5", "twelve", "12a",
+        ] {
             assert_eq!(LineEntry::parse(typed), LineEntry::Invalid, "{typed}");
         }
     }

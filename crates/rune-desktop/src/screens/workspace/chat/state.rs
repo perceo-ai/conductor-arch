@@ -10,6 +10,7 @@ use super::pull::{CutOff, LastSaid, Limit, Pulled};
 use super::rows::transcript;
 use super::scroll::Scroll;
 use super::sync::Sync;
+use crate::domain::WorkspaceId;
 use crate::domain::chat::rail::Mark;
 use crate::domain::chat::tunables::WINDOW_SIZE;
 use crate::domain::chat::{
@@ -54,6 +55,19 @@ pub struct Pending {
     after_message: i64,
 }
 
+/// Where a chat lives, which its reader's place is remembered with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Home {
+    /// The chat has not been on screen in this run. Its reader is still
+    /// where an earlier run left them.
+    #[default]
+    Unseen,
+    /// It has, before it was known where it lives.
+    Unknown,
+    /// `None` for the chat of an Archductor.
+    In(Option<WorkspaceId>),
+}
+
 /// One chat.
 #[derive(Debug, Default)]
 pub struct Chat {
@@ -88,6 +102,7 @@ pub struct Chat {
     pub cut_off: Option<CutOff>,
     pub sync: Sync,
     pub scroll: Scroll,
+    pub(super) home: Home,
     /// The first row on screen.
     pub top_row: usize,
     /// The height of the scroll viewport, for laying out the rail.
