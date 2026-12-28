@@ -294,7 +294,7 @@ pub fn on_resync(app: &mut AppState) {
 }
 
 /// The chat of the pane with focus, or the one chat of the Archductor page.
-fn focused_chat(app: &AppState) -> Option<i64> {
+pub(super) fn focused_chat(app: &AppState) -> Option<i64> {
     let Some(workspace) = app.nav.workspace() else {
         return crate::screens::archductor::chat_on_screen(app);
     };

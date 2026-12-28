@@ -623,3 +623,45 @@ fn a_mention_comes_back_as_the_file_it_was() {
     harness.press(UP, Mods::NONE);
     assert!(!harness.has(&keys::menu(THREAD)));
 }
+
+/// Move the keyboard to a control that is no text field.
+fn leave_the_input(harness: &mut Harness) {
+    harness.focus(&control(keys::PLAN));
+}
+
+fn press_text(harness: &mut Harness, text: &str) {
+    harness.press(Key::Text(text.to_owned()), Mods::NONE);
+}
+
+#[test]
+fn typing_anywhere_writes_the_message() {
+    let mut harness = Desk::default().open();
+    leave_the_input(&mut harness);
+    press_text(&mut harness, "F");
+    assert_eq!(harness.focused(), Some(input()));
+    press_text(&mut harness, "ix it");
+    assert_eq!(draft(&harness), "Fix it", "nothing typed is lost or doubled");
+}
+
+#[test]
+fn keys_that_are_not_typing_stay_where_they_are() {
+    let mut harness = Desk::default().open();
+    leave_the_input(&mut harness);
+    press_text(&mut harness, " ");
+    harness.press(Key::Text("j".to_owned()), PRIMARY);
+    harness.press(Key::Down, Mods::NONE);
+    assert_eq!(draft(&harness), "");
+    assert_ne!(harness.focused(), Some(input()));
+}
+
+#[test]
+fn typing_with_a_menu_open_does_not_write_a_message() {
+    let mut harness = Desk::default().open();
+    leave_the_input(&mut harness);
+    harness.change(|app| {
+        use crate::ui::overlay::{Msg, update};
+        update(app, Msg::OpenDialog("some-dialog".to_owned()));
+    });
+    press_text(&mut harness, "F");
+    assert_eq!(draft(&harness), "");
+}

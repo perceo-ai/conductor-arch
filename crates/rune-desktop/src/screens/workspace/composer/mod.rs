@@ -6,6 +6,7 @@
 //! - `send`: the one path a message takes out.
 //! - `controls`: model, effort, fast, plan and ask.
 //! - `recall`: Up and Down through what was sent before.
+//! - `typing`: typing with the keyboard elsewhere starts a message.
 //! - `paste`: long text, images and files become chips.
 //! - `sources`: what is read from the daemon.
 //! - `model`: what one composer shows, worked out from state.
@@ -35,6 +36,7 @@ mod send;
 mod sources;
 mod state;
 mod toolbar;
+mod typing;
 mod update;
 mod view;
 
@@ -43,5 +45,6 @@ mod tests;
 
 pub use send::Delivery;
 pub use state::State;
+pub use typing::typed_elsewhere;
 pub use update::{Msg, QueueAction, can_run, on_daemon_event, on_resync, run_command, showing, update};
 pub use view::view;
