@@ -21,6 +21,7 @@ pub mod git_review_service;
 pub mod git_watch;
 pub mod github_actions;
 pub mod github_pr;
+pub mod github_remote;
 pub mod harness;
 pub mod import;
 pub mod keep_awake;

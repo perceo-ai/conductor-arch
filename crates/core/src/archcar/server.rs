@@ -2829,7 +2829,9 @@ fn dispatch_request_with_auth(
         ArchcarRequest::GetInventorySnapshot => {
             let db_path = state.lock().unwrap().db_path.clone();
             let git_facts = state.lock().unwrap().git_facts.clone();
-            match inventory_snapshot(&db_path, &git_facts) {
+            let snapshot = inventory_snapshot(&db_path, &git_facts);
+            look_up_repository_hosts(state);
+            match snapshot {
                 Ok((repositories, workspaces, chat_threads)) => {
                     ArchcarResponse::InventorySnapshot {
                         repositories,
@@ -2911,7 +2913,9 @@ fn dispatch_request_with_auth(
         }
         ArchcarRequest::ListRepositories => {
             let db_path = state.lock().unwrap().db_path.clone();
-            match repository_summaries(&db_path) {
+            let listed = repository_summaries(&db_path);
+            look_up_repository_hosts(state);
+            match listed {
                 // `.ok()`: this is also the token-validation round trip every
                 // connect makes, so a self-id failure must not break it.
                 Ok(repositories) => ArchcarResponse::Repositories {
@@ -8799,7 +8803,24 @@ fn same_git_facts(
         && a.push == b.push
 }
 
+/// Find out about the `ssh` hosts the repositories just listed left open, and
+/// have the clients read the list again if one turns out to be GitHub.
+fn look_up_repository_hosts(state: &Arc<Mutex<ServerState>>) {
+    let state = Arc::clone(state);
+    crate::github_remote::HOST_NAMES.look_up(move || {
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::InventoryChanged {
+                scope: "repositories".to_owned(),
+                workspace: None,
+                repository: None,
+            },
+        );
+    });
+}
+
 fn repository_summaries(db_path: &Path) -> Result<Vec<ArchcarRepositorySummary>> {
+    use crate::github_remote::HOST_NAMES;
     RepositoryStore::open(db_path)
         .and_then(|store| store.list_with_workspace_counts())
         .map(|rows| {
@@ -8814,6 +8835,9 @@ fn repository_summaries(db_path: &Path) -> Result<Vec<ArchcarRepositorySummary>>
                     |((repo, active, total), remote_url)| ArchcarRepositorySummary {
                         id: repo.id,
                         name: repo.name,
+                        github_repository: remote_url
+                            .as_deref()
+                            .and_then(|url| HOST_NAMES.repository(url)),
                         remote_url,
                         root_path: repo.root_path.to_string_lossy().into_owned(),
                         default_branch: repo.default_branch,
@@ -11940,6 +11964,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_repository_says_which_one_it_is_on_github() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("engine");
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git")
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        };
+        let folder = root.to_str().unwrap();
+        git(&["init", "-q", "--initial-branch", "main", folder]);
+        let address = "git@github.com:ada/engine.git";
+        git(&["-C", folder, "remote", "add", "origin", address]);
+        let db = temp.path().join("archductor.db");
+        crate::repository::RepositoryStore::open(&db)
+            .unwrap()
+            .add(crate::repository::AddRepository {
+                name: Some("engine".to_owned()),
+                root_path: root.clone(),
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join("workspaces")),
+            })
+            .unwrap();
+
+        let listed = super::repository_summaries(&db).unwrap();
+        assert_eq!(listed[0].remote_url.as_deref(), Some(address));
+        assert_eq!(listed[0].github_repository.as_deref(), Some("ada/engine"));
+    }
+
     /// Review 4, minor 2: fields the live canary test cannot seed — a
     /// repository's remote URL (the test repository has no remote), the
     /// service unit's PATH, warnings and detail, and error text — are
@@ -11963,6 +12019,7 @@ mod tests {
                     // The case the live test cannot reach: a configured
                     // remote, whose URL can embed credentials.
                     remote_url: Some(format!("https://user:{CANARY}@example.com/repo.git")),
+                    github_repository: Some(format!("{CANARY}/repo")),
                     active_workspaces: 0,
                     total_workspaces: 0,
                 }],
