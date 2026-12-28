@@ -358,11 +358,11 @@ fn embedded_assignment_value_end(part: &str, value_start: usize) -> usize {
 
     let next_assignment_start =
         find_embedded_assignment_secret(part, value_start).map(|(key_start, _, _)| {
-            part[..key_start]
-                .char_indices()
-                .rev()
-                .find_map(|(index, ch)| matches!(ch, ',' | ';' | '&' | '#').then_some(index))
-                .unwrap_or(key_start)
+            // Only from the value on: a separator before it would send the
+            // caller back to where it has been, for ever.
+            part[value_start..key_start]
+                .rfind([',', ';', '&', '#'])
+                .map_or(key_start, |offset| value_start + offset)
         });
 
     next_assignment_start
@@ -421,6 +421,177 @@ pub(crate) fn is_sensitive_key_or_flag(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::redact_sensitive_text;
+
+    // The words that made the redaction loop are only ever put together while
+    // these tests run, and a failure names the case, not the word. A version
+    // without the fix loops on the text itself, so an agent that only read it
+    // here, or in a log, would stop the service it runs under.
+
+    /// What a word can be made of that matters to the search for assignments.
+    const PIECES: [&str; 32] = [
+        "token",
+        "api_key",
+        "key",
+        "secret",
+        "password",
+        "x",
+        "abc",
+        "é",
+        "🔑",
+        "=",
+        ":",
+        ",",
+        ";",
+        "&",
+        "#",
+        "?",
+        "\"",
+        "'",
+        "\\",
+        "{",
+        "}",
+        "[",
+        "]",
+        " ",
+        "\n",
+        "/",
+        "://",
+        "@",
+        "-",
+        "--",
+        "bearer",
+        "ghp_abcdefgh",
+    ];
+
+    /// A fixed-seed generator, so that a case number is enough to repeat it.
+    struct Picks(u64);
+
+    impl Picks {
+        fn below(&mut self, limit: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % limit as u64) as usize
+        }
+
+        fn word(&mut self, most_pieces: usize) -> String {
+            (0..=self.below(most_pieces))
+                .map(|_| PIECES[self.below(PIECES.len())])
+                .collect()
+        }
+    }
+
+    /// Runs `redact` on every input and fails when one takes too long.
+    fn assert_all_finish(inputs: Vec<String>) {
+        let count = inputs.len();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for (case, input) in inputs.iter().enumerate() {
+                redact_sensitive_text(input);
+                if done.send(case).is_err() {
+                    return;
+                }
+            }
+        });
+        for case in 0..count {
+            // Each takes well under a millisecond; the rest is a busy machine.
+            assert!(
+                finished
+                    .recv_timeout(std::time::Duration::from_secs(20))
+                    .is_ok(),
+                "the redaction does not finish on case {case} of {count}"
+            );
+        }
+    }
+
+    /// The second key follows a quote or bracket inside the value of the
+    /// first, and the last separator before it is in front of the first.
+    #[test]
+    fn a_key_quoted_inside_a_secret_value_is_redacted_and_ends() {
+        for (case, (before, open, kept)) in [(",", "\"", "\""), ("x&", "{", ""), (";", "['", "'")]
+            .into_iter()
+            .enumerate()
+        {
+            let input = [before, "token", "=", open, "key", "=", "abc"].concat();
+            let hidden = "[redacted]";
+            let expected = [before, "token", "=", hidden, kept, "key", "=", hidden].concat();
+            assert_all_finish(vec![input.clone()]);
+            assert!(redact_sensitive_text(&input) == expected, "case {case}");
+        }
+    }
+
+    #[test]
+    fn random_and_awkward_inputs_always_finish() {
+        let mut inputs = Vec::new();
+        // Every three pieces inside a value, after a separator.
+        for first in PIECES {
+            for second in PIECES {
+                for third in PIECES {
+                    inputs.push([",", "token", "=", first, second, third, "=", "x"].concat());
+                }
+            }
+        }
+        let mut picks = Picks(0x9E37_79B9_7F4A_7C15);
+        inputs.extend((0..30_000).map(|_| picks.word(24)));
+        // The way tool output is stored: escaped once, and once more.
+        let stored = (0..10_000)
+            .map(|_| serde_json::json!({ "body": picks.word(16) }).to_string())
+            .collect::<Vec<_>>();
+        inputs.extend(
+            stored
+                .iter()
+                .map(|text| serde_json::json!({ "raw": text }).to_string()),
+        );
+        inputs.extend(stored);
+        // Long words of one repeated shape.
+        for first in PIECES {
+            for second in PIECES {
+                inputs.push([",", first, second, "="].concat().repeat(40));
+            }
+        }
+        assert_all_finish(inputs);
+    }
+
+    /// Where a secret's value ended before the fix.
+    fn value_end_before(part: &str, value_start: usize) -> usize {
+        let quote_or_whitespace_end = part[value_start..]
+            .char_indices()
+            .find(|(_, ch)| ch.is_whitespace() || matches!(ch, '"' | '\'' | '&' | '#'))
+            .map(|(offset, _)| value_start + offset)
+            .unwrap_or(part.len());
+        super::find_embedded_assignment_secret(part, value_start)
+            .map(|(key_start, _, _)| {
+                part[..key_start]
+                    .char_indices()
+                    .rev()
+                    .find_map(|(index, ch)| matches!(ch, ',' | ';' | '&' | '#').then_some(index))
+                    .unwrap_or(key_start)
+            })
+            .map(|index| index.min(quote_or_whitespace_end))
+            .unwrap_or(quote_or_whitespace_end)
+    }
+
+    /// An end before the value's start is what never finished. All others stay,
+    /// so whatever was redacted before is redacted the same way.
+    #[test]
+    fn only_the_endless_case_gets_another_value_end() {
+        let mut picks = Picks(0x2545_F491_4F6C_DD1D);
+        let mut went_back = 0;
+        for case in 0..30_000 {
+            let part = picks.word(12);
+            for (value_start, _) in part.char_indices() {
+                let before = value_end_before(&part, value_start);
+                let now = super::embedded_assignment_value_end(&part, value_start);
+                assert!(now >= value_start, "case {case} at {value_start}");
+                if before < value_start {
+                    went_back += 1;
+                } else {
+                    assert!(now == before, "case {case} at {value_start}");
+                }
+            }
+        }
+        assert!(went_back > 100, "only {went_back} went back");
+    }
 
     #[test]
     fn redacts_camel_case_keys_and_bare_tokens_and_url_credentials() {
