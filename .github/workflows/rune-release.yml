@@ -37,6 +37,7 @@ on:
   pull_request:
     paths:
       - "scripts/rune-package.sh"
+      - "scripts/rune-macos-step.sh"
       - "scripts/rune-feed.sh"
       - "scripts/rune-tools.sh"
       - "scripts/mac-package.sh"

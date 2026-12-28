@@ -59,8 +59,10 @@ identity="$(security find-identity -v -p codesigning "$keychain" |
 xcrun notarytool store-credentials "$profile" --apple-id "$MACOS_APPLE_ID" \
   --team-id "$MACOS_APPLE_TEAM_ID" --password "$MACOS_APPLE_APP_SPECIFIC_PASSWORD" >/dev/null
 
+# The log is public. The runner hides this value in every line from here on.
+echo "::add-mask::$identity"
 {
   echo "identity=$identity"
   echo "notary_profile=$profile"
 } >>"$GITHUB_OUTPUT"
-echo "ready to sign as: $identity"
+echo "ready to sign with a Developer ID certificate"

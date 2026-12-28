@@ -232,6 +232,9 @@ jobs:
       - name: Generator tests
         run: bash tests/model-corpus-test.sh
 
+      - name: macOS packaging step tests
+        run: bash tests/rune-macos-step-test.sh
+
       # The weekly refresh reads a vendor docs page, so its parsing is the part
       # that rots silently; these pin it without touching the network.
       - name: Refresh parser tests
