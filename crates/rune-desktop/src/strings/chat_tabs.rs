@@ -39,14 +39,20 @@ pub const INTRO_HINT: &str =
 pub const ATTACH_FAILED: &str = "That could not be added";
 pub const UNTITLED_SUMMARY: &str = "Summary";
 
-pub const FORK_LABEL: &str = "Fork";
-pub const FORK_CHAT: &str = "New chat";
-pub const FORK_WORKSPACE: &str = "New workspace";
-pub const FORK_CHAT_HELP: &str = "Copy the chat up to here into a new chat";
-pub const FORK_WORKSPACE_HELP: &str =
-    "Copy the chat up to here into a new workspace on its own branch";
+/// What a screen reader calls the menu under a finished turn, and its button.
+pub const MESSAGE_ACTIONS: &str = "Message actions";
+pub const COPY_MESSAGE: &str = "Copy last message";
+pub const MESSAGE_COPIED: &str = "Message copied";
+pub const FORK_CHAT: &str = "Fork to new chat";
+pub const FORK_WORKSPACE: &str = "Fork to new workspace";
 pub const FORKED: &str = "Forked to a new chat";
 pub const FORK_FAILED: &str = "The chat could not be forked";
+
+/// What a screen reader says for how long a turn took.
+#[must_use]
+pub fn took(duration: &str) -> String {
+    format!("Took {duration}")
+}
 
 /// What a tab says a chat is called.
 #[must_use]

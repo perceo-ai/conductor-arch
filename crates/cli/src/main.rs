@@ -2310,11 +2310,18 @@ fn run_cli() -> Result<()> {
                         thread_id,
                         items,
                         total_top_level,
+                        turns,
                         ..
                     } => {
                         print!(
                             "{}",
-                            format_chat_projection(thread_id, &items, full, total_top_level)
+                            format_chat_projection(
+                                thread_id,
+                                &items,
+                                &turns,
+                                full,
+                                total_top_level
+                            )
                         );
                     }
                     other => print_archcar_response(other),
@@ -4640,9 +4647,26 @@ fn render_layout_preset_list(
 fn format_chat_projection(
     thread_id: i64,
     items: &[ArchcarProjectionItem],
+    turns: &[archductor_core::archcar::protocol::ArchcarTurnTiming],
     full: bool,
     total_top_level: usize,
 ) -> String {
+    // How long each turn took, under its last row. Codex's own turn row says
+    // so already.
+    let mut times = turns
+        .iter()
+        .map(|turn| {
+            let took = archductor_core::provider_projection::format_provider_turn_duration(
+                turn.duration_ms,
+            );
+            (turn.ended_seq, took)
+        })
+        .filter(|(_, took)| {
+            !items.iter().any(|item| {
+                item.render_class == "status_card" && item.body.ends_with(&format!(" in {took}"))
+            })
+        })
+        .peekable();
     let ids = items
         .iter()
         .map(|item| item.id.as_str())
@@ -4672,10 +4696,18 @@ fn format_chat_projection(
         .map(|item| (item, 0))
         .collect::<Vec<_>>();
     while let Some((item, depth)) = stack.pop() {
+        if let Some(seq) = item.timeline_seq.filter(|_| depth == 0) {
+            while let Some((_, took)) = times.next_if(|(ended, _)| *ended < seq) {
+                out.push_str(&format!("[turn] took {took}\n"));
+            }
+        }
         out.push_str(&format_chat_projection_item(item, depth, full));
         if let Some(nested) = children.get(item.id.as_str()) {
             stack.extend(nested.iter().rev().map(|child| (*child, depth + 1)));
         }
+    }
+    for (_, took) in times {
+        out.push_str(&format!("[turn] took {took}\n"));
     }
     out
 }
@@ -5090,11 +5122,12 @@ fn print_archcar_response(response: ArchcarResponse) {
             thread_id,
             items,
             total_top_level,
+            turns,
             ..
         } => {
             print!(
                 "{}",
-                format_chat_projection(thread_id, &items, false, total_top_level)
+                format_chat_projection(thread_id, &items, &turns, false, total_top_level)
             );
         }
         ArchcarResponse::ChatTranscripts {
@@ -8121,6 +8154,7 @@ mod tests {
             parent_id: parent_id.map(ToOwned::to_owned),
             background_agent: false,
             images: Vec::new(),
+            origin: None,
         }
     }
 
@@ -8230,6 +8264,37 @@ mod tests {
     }
 
     #[test]
+    fn chat_projection_says_how_long_each_turn_took() {
+        let at = |id: &str, class: &str, seq: i64| {
+            let mut item = projection_item(id, class, "", "text", None);
+            item.timeline_seq = Some(seq);
+            item
+        };
+        let items = [
+            at("q1", "user_chat", 1),
+            at("a1", "assistant_chat", 2),
+            at("q2", "user_chat", 4),
+            at("a2", "assistant_chat", 5),
+        ];
+        let turns = [(3, 252_000), (6, 1_500)].map(|(ended_seq, duration_ms)| {
+            archductor_core::archcar::protocol::ArchcarTurnTiming {
+                ended_seq,
+                duration_ms,
+            }
+        });
+        assert_eq!(
+            format_chat_projection(7, &items, &turns, false, 4),
+            "chat_projection thread 7 items 4 rows 4 of 4\n\
+             [user_chat] complete text\n\
+             [assistant_chat] complete text\n\
+             [turn] took 4m 12s\n\
+             [user_chat] complete text\n\
+             [assistant_chat] complete text\n\
+             [turn] took 1.5s\n"
+        );
+    }
+
+    #[test]
     fn chat_projection_names_each_card_and_nests_subagent_items() {
         let items = vec![
             projection_item(
@@ -8244,7 +8309,7 @@ mod tests {
         ];
 
         assert_eq!(
-            format_chat_projection(7, &items, false, 2),
+            format_chat_projection(7, &items, &[], false, 2),
             "chat_projection thread 7 items 3 rows 2 of 2\n\
              [tool_card] complete Agent Audit: Report line 1 line 2\n\
              \x20 [command_card] complete Bash rg x: hit\n\
@@ -8252,7 +8317,7 @@ mod tests {
         );
         assert_eq!(
             // A window: two rows came back out of nine the thread has.
-            format_chat_projection(7, &[items[0].clone(), items[2].clone()], true, 9),
+            format_chat_projection(7, &[items[0].clone(), items[2].clone()], &[], true, 9),
             "chat_projection thread 7 items 2 rows 1 of 9\n\
              [tool_card] complete Agent Audit\n\
              \x20   Report line 1\n\

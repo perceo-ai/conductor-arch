@@ -8,7 +8,7 @@
 use std::rc::Rc;
 
 use rune::{El, Icon, PointerPress, Tx};
-use rune_kit::Placement;
+use rune_kit::{Kit, Placement};
 
 use super::Ui;
 use super::overlay::{self, Action, CONTEXT_MENU_KEY, Msg};
@@ -44,6 +44,7 @@ pub struct Item {
     disabled: bool,
     checked: Option<bool>,
     action: Action,
+    copies: Option<Rc<str>>,
     context: Option<Context>,
 }
 
@@ -60,6 +61,7 @@ impl Item {
             disabled: false,
             checked: None,
             action: overlay::action(run),
+            copies: None,
             context: None,
         }
     }
@@ -72,6 +74,14 @@ impl Item {
     #[must_use]
     pub fn context(mut self, entries: impl Fn(&AppState) -> Vec<Entry> + 'static) -> Self {
         self.context = Some(Rc::new(entries));
+        self
+    }
+
+    /// Put `text` on the clipboard when chosen, before the item's own
+    /// action runs.
+    #[must_use]
+    pub fn copies(mut self, text: String) -> Self {
+        self.copies = Some(text.into());
         self
     }
 
@@ -111,12 +121,16 @@ impl Item {
     fn into_kit(self, menu_key: &str) -> rune_kit::MenuItem {
         let owner = menu_key.to_owned();
         let action = self.action;
+        let copies = self.copies;
         let item = rune_kit::MenuItem::new(self.label)
             .key(format!("{menu_key}-{}", self.key))
             .danger(self.tone == ItemTone::Destructive)
             .aria_disabled(self.disabled)
-            .on_select(move |app: &mut AppState| {
+            .on_select_tx(move |app: &mut AppState, tx: &mut Tx| {
                 overlay::update(app, Msg::Close(owner.clone()));
+                if let Some(text) = &copies {
+                    tx.copy(text.to_string());
+                }
                 action(app);
             });
         let item = match self.icon {
@@ -215,6 +229,30 @@ impl Menu {
             ui.overlays.push(with_contexts(surface, contexts, button));
         }
         trigger
+    }
+
+    /// The trigger of the menu under `key`, for a view that cannot reach the
+    /// overlay layer (a row of a virtual list). Pair it with
+    /// [`Self::overlay`], drawn under the same key where the layer is.
+    /// `trigger` is keyed as in [`Self::build`].
+    pub fn trigger(key: &str, app: &AppState, kit: &Kit, trigger: El) -> El {
+        rune_kit::Menu::new(key)
+            .trigger(trigger.key(format!("{key}-button")))
+            .open(app.overlays.is_open(key))
+            .on_toggle(overlay::toggle(key))
+            .build_trigger(kit)
+    }
+
+    /// Draw the menu, when it is open, for a trigger made by
+    /// [`Self::trigger`]. Its items cannot have a menu of their own.
+    pub fn overlay(self, app: &AppState, ui: &mut Ui) {
+        let menu = rune_kit::Menu::new(&self.key)
+            .label(self.label)
+            .focus_return(format!("{}-button", self.key))
+            .placement(self.placement)
+            .open(app.overlays.is_open(&self.key))
+            .on_close(overlay::close(&self.key));
+        fill(menu, &self.key, self.entries).build_overlay(&ui.kit, &mut ui.overlays);
     }
 
     /// The items with a menu of their own: element key, label, entries.
@@ -335,6 +373,7 @@ impl Entry {
                 disabled: item.disabled,
                 checked: item.checked,
                 action: item.action.clone(),
+                copies: item.copies.clone(),
                 context: item.context.clone(),
             }),
             Self::Separator => Self::Separator,

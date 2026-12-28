@@ -8,6 +8,7 @@
 //! - `closed`, `closed_menu`: the closed chats of a workspace.
 //! - `context`, `intro`: what a new chat can start with, and picking it.
 //! - `fork`: copying a chat up to a message.
+//! - `turn_footer`: the time and the menu under each finished turn.
 //! - `strip`, `center`: drawing the strip and what it switches between.
 //! - `hooks`: what the workspace screen's own hooks mean here.
 //! - `seams`: where this package meets ones that have not landed.
@@ -28,6 +29,7 @@ mod model;
 pub mod seams;
 mod state;
 mod strip;
+pub mod turn_footer;
 mod update;
 
 #[cfg(test)]

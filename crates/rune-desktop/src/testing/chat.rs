@@ -15,7 +15,7 @@ use archductor_core::archcar::harness_contract::{
 };
 use archductor_core::archcar::protocol::{
     ArchcarChatLiveSession, ArchcarChatSnapshot, ArchcarChatThread, ArchcarEvent,
-    ArchcarProjectionItem, ArchcarRequest, ArchcarResponse,
+    ArchcarProjectionItem, ArchcarRequest, ArchcarResponse, ArchcarTurnTiming,
 };
 use archductor_core::provider_interactions::{
     ProviderInteractionRecord, ProviderInteractionStatus,
@@ -44,6 +44,7 @@ pub fn item(id: &str, class: &str, body: &str) -> ArchcarProjectionItem {
         parent_id: None,
         background_agent: false,
         images: Vec::new(),
+        origin: None,
     }
 }
 
@@ -107,6 +108,7 @@ struct Inner {
     workspace: String,
     thread_id: i64,
     items: Vec<ArchcarProjectionItem>,
+    turns: Vec<ArchcarTurnTiming>,
     messages: Vec<ChatMessageRecord>,
     session: Option<ArchcarChatLiveSession>,
     /// Asks waiting for an answer.
@@ -134,6 +136,7 @@ impl FakeChat {
                 workspace: workspace.to_owned(),
                 thread_id,
                 items: Vec::new(),
+                turns: Vec::new(),
                 messages: Vec::new(),
                 session: None,
                 asks: Vec::new(),
@@ -161,6 +164,7 @@ impl FakeChat {
             chat.agent(&format!(
                 "Answer {turn}. The timer is rebuilt on every deploy and starts from zero, so anything queued in the last interval waits a full interval again. Persisting the next fire time fixes it; the change is twelve lines in retry.rs."
             ));
+            chat.took(72_000);
         }
         chat
     }
@@ -202,6 +206,7 @@ impl FakeChat {
         inner.items.push(ArchcarProjectionItem {
             title: title.to_owned(),
             sequence,
+            timeline_seq: i64::try_from(sequence).ok(),
             ..item(&id, class, body)
         });
     }
@@ -237,6 +242,16 @@ impl FakeChat {
     /// The agent answers `text`.
     pub fn agent(&self, text: &str) {
         self.push("assistant_chat", "", text);
+    }
+
+    /// The turn that ends with the newest row took `duration_ms`.
+    pub fn took(&self, duration_ms: u64) {
+        let mut inner = self.lock();
+        let ended_seq = i64::try_from(inner.items.len()).unwrap_or(i64::MAX);
+        inner.turns.push(ArchcarTurnTiming {
+            ended_seq,
+            duration_ms,
+        });
     }
 
     /// The agent's session, or `None` for no session.
@@ -356,6 +371,7 @@ impl FakeChat {
                     total_top_level: total - nested,
                     active_subagent_count: inner.subagents,
                     leading_user_turn,
+                    turns: inner.turns.clone(),
                 })
             }
             ArchcarRequest::ListProviderInteractions {

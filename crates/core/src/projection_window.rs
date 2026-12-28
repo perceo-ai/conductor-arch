@@ -215,6 +215,7 @@ mod tests {
             parent_id: parent.map(|p| p.to_owned()),
             background_agent: false,
             images: Vec::new(),
+            origin: None,
         }
     }
 

@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use archductor_core::archcar::protocol::ArchcarProjectionItem;
+use archductor_core::archcar::protocol::{ArchcarProjectionItem, ArchcarTurnTiming};
 
 use super::generation::SessionFacts;
 use super::row::{Row, RowKind, RowShape, RowStatus, StreamState};
@@ -70,6 +70,42 @@ impl Timeline {
             fetched_top_level,
         }
     }
+
+    /// Put how long each turn took on the answer that ends it.
+    ///
+    /// The agent can work more than once on one message: it answers, and
+    /// again when something it left in the background is done. The answer
+    /// the reader is left with says how long all of it took.
+    pub fn time_turns(&mut self, turns: &[ArchcarTurnTiming]) {
+        let is_user = |row: &Row| row.kind == RowKind::User;
+        for turn in turns {
+            let reached = |row: &Row| row.timeline_seq.is_some_and(|seq| seq <= turn.ended_seq);
+            let Some(last) = self.rows.iter().rposition(reached) else {
+                continue;
+            };
+            let before = self.rows.iter().take(last + 1).rposition(is_user);
+            let from = before.map_or(0, |message| message + 1);
+            let answer = self
+                .rows
+                .iter_mut()
+                .skip(from)
+                .take_while(|row| !is_user(row))
+                .filter(|row| is_answer(row))
+                .last();
+            if let Some(answer) = answer {
+                let took = answer.took_ms.unwrap_or_default();
+                answer.took_ms = Some(took.saturating_add(turn.duration_ms));
+                answer.seal();
+            }
+        }
+    }
+}
+
+/// A whole answer of the agent's own, which a chat can be forked at.
+fn is_answer(row: &Row) -> bool {
+    row.kind == RowKind::Assistant
+        && row.stream == StreamState::Complete
+        && row.timeline_seq.is_some()
 }
 
 /// The parent to nest under: one that is in the list and is not the row.
@@ -163,11 +199,7 @@ pub fn turn_ends(rows: &[Row], idle: bool, leading_user_turn: bool) -> Vec<usize
         if row.kind == RowKind::User {
             ends.extend(candidate.take());
             in_turn = true;
-        } else if in_turn
-            && row.kind == RowKind::Assistant
-            && row.stream == StreamState::Complete
-            && row.timeline_seq.is_some()
-        {
+        } else if in_turn && is_answer(row) {
             candidate = Some(index);
         }
     }
@@ -182,11 +214,6 @@ pub fn turn_ends(rows: &[Row], idle: bool, leading_user_turn: bool) -> Vec<usize
 /// of each row it draws without walking the whole chat.
 #[must_use]
 pub fn ends_turn(rows: &[Row], index: usize, idle: bool, leading_user_turn: bool) -> bool {
-    let is_answer = |row: &Row| {
-        row.kind == RowKind::Assistant
-            && row.stream == StreamState::Complete
-            && row.timeline_seq.is_some()
-    };
     if !rows.get(index).is_some_and(is_answer) {
         return false;
     }
