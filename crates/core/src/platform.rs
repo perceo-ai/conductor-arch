@@ -375,19 +375,22 @@ struct TreeProcess {
     listed_ticks: u64,
 }
 
-/// `/proc/uptime` in the ticks of `/proc/<pid>/stat`: both count hundredths of
-/// a second since boot.
+/// The time since boot in the ticks of `/proc/<pid>/stat`, rounded down as the
+/// kernel does. Asked of the kernel, not read from `/proc/uptime`: in an LXC
+/// container that file is commonly replaced and says how old the container is.
+#[cfg(target_os = "linux")]
+fn ticks_since_boot() -> u64 {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+    ticks_of(
+        now.tv_sec as u64,
+        now.tv_nsec as u64,
+        rustix::param::clock_ticks_per_second(),
+    )
+}
+
 #[cfg(any(target_os = "linux", all(test, unix)))]
-fn uptime_ticks(uptime: &str) -> Option<u64> {
-    let (seconds, hundredths) = uptime.split_whitespace().next()?.split_once('.')?;
-    if hundredths.len() != 2 {
-        return None;
-    }
-    seconds
-        .parse::<u64>()
-        .ok()?
-        .checked_mul(100)?
-        .checked_add(hundredths.parse().ok()?)
+fn ticks_of(seconds: u64, nanoseconds: u64, ticks_per_second: u64) -> u64 {
+    seconds * ticks_per_second + nanoseconds * ticks_per_second / 1_000_000_000
 }
 
 #[cfg(unix)]
@@ -401,10 +404,7 @@ fn tree_process_table() -> Result<Vec<TreeProcess>, String> {
         return Err(format!("process discovery failed: {}", output.status));
     }
     #[cfg(target_os = "linux")]
-    let listed_ticks = std::fs::read_to_string("/proc/uptime")
-        .ok()
-        .and_then(|uptime| uptime_ticks(&uptime))
-        .ok_or("cannot read the time since boot")?;
+    let listed_ticks = ticks_since_boot();
     let text = std::str::from_utf8(&output.stdout)
         .map_err(|error| format!("invalid process table: {error}"))?;
     let mut table = Vec::new();
@@ -1735,12 +1735,11 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn uptime_is_read_in_hundredths_of_a_second() {
-        assert_eq!(uptime_ticks("142.05 530.11\n"), Some(14_205));
-        assert_eq!(uptime_ticks("0.00 0.00"), Some(0));
-        for unreadable in ["", "142", "142.5 1.00", "a.00", "142.0x"] {
-            assert_eq!(uptime_ticks(unreadable), None, "{unreadable}");
-        }
+    fn ticks_are_rounded_down() {
+        assert_eq!(ticks_of(0, 0, 100), 0);
+        assert_eq!(ticks_of(142, 59_999_999, 100), 14_205);
+        assert_eq!(ticks_of(142, 999_999_999, 100), 14_299);
+        assert_eq!(ticks_of(3, 999_999_999, 1024), 4_095);
     }
 
     #[test]
