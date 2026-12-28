@@ -228,6 +228,11 @@ generated draft — the summary, the tasks, per-agent contributions, check
 results, and recorded risks. It is better than a hand-written stub when the
 work spanned several sessions.
 
+`pr merge` merges one exact commit. The workspace must be at the commit GitHub
+has for the pull request, so push or pull first if they differ, and GitHub
+refuses the merge if something is pushed in between. The app's **Merge** action
+hands the agent the same pinned command.
+
 Merge blockers are enforced by `pr merge`. Two are on by default, which
 surprises people the first time:
 

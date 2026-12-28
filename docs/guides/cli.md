@@ -351,7 +351,7 @@ archductor pr checks fix-auth
 archductor pr summary fix-auth --agent-prompt
 archductor pr resolve-thread fix-auth <thread-id>
 archductor pr reopen-thread fix-auth <thread-id>
-archductor pr merge fix-auth --method squash
+archductor pr merge fix-auth --method squash          # refuses unless GitHub has the workspace's exact commit
 
 archductor archcar pr-draft fix-auth
 archductor archcar pr-readiness fix-auth
