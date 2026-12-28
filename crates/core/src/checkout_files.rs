@@ -19,6 +19,11 @@ use anyhow::{anyhow, bail, Context, Result};
 /// Files over this are not opened as text.
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 
+// The desktop app tells refusals apart by how they start, in
+// `rune-desktop/src/domain/workspace_file.rs`: "path escapes workspace" is
+// outside, and "not a file" is gone, which lets a save put the file back. A
+// link to nothing must therefore never say "not a file".
+
 /// Where a path of a workspace really ends.
 #[derive(Debug)]
 pub(crate) struct Resolved {
@@ -66,7 +71,7 @@ pub(crate) fn resolve(root: &Path, relative: &str) -> Result<Resolved> {
         }
     };
     let Ok(inside) = real.strip_prefix(&root) else {
-        bail!("{relative} is a link that leads outside this workspace, so it was not opened");
+        bail!("path escapes workspace: {relative} is a link to a file outside it");
     };
     Ok(Resolved {
         inside: inside.to_path_buf(),
@@ -80,7 +85,16 @@ impl Resolved {
     /// large, or is not UTF-8.
     pub(crate) fn read(&self) -> Result<String> {
         let asked = &self.asked;
-        let file = self.open(false)?;
+        let file = self.open(false).map_err(|err| {
+            let missing = err
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|err| err.kind() == std::io::ErrorKind::NotFound);
+            if missing {
+                anyhow!("not a file: {asked}")
+            } else {
+                err
+            }
+        })?;
         let size = self.regular_size(&file)?;
         if size > MAX_BYTES {
             bail!("file too large to edit ({size} bytes)");
@@ -139,8 +153,9 @@ impl Resolved {
             folder = openat(&folder, part.as_os_str(), folder_flags, Mode::empty())
                 .with_context(context)?;
         }
-        let file =
-            openat(&folder, name, file_flags, Mode::from_raw_mode(0o666)).with_context(context)?;
+        let file = openat(&folder, name, file_flags, Mode::from_raw_mode(0o666))
+            .map_err(std::io::Error::from)
+            .with_context(context)?;
         Ok(File::from(file))
     }
 
@@ -223,7 +238,7 @@ mod tests {
         }
     }
 
-    const OUTSIDE: &str = "leads outside this workspace";
+    const OUTSIDE: &str = "path escapes workspace: ";
 
     #[test]
     fn a_link_that_leads_outside_is_refused() {
@@ -347,5 +362,15 @@ mod tests {
         place.write("docs/a.txt").unwrap();
         assert_eq!(place.read("docs/a.txt").unwrap(), "changed\n");
         assert!(place.write("nowhere/a.txt").is_err(), "no folder is made");
+    }
+
+    #[test]
+    fn a_file_that_is_gone_can_be_told_from_a_link_to_nothing() {
+        let place = Place::new();
+        let gone = place.read("docs/gone.txt").unwrap_err();
+        assert_eq!(gone.to_string(), "not a file: docs/gone.txt");
+        place.link("docs/gone.txt", "link");
+        let link = place.read("link").unwrap_err().to_string();
+        assert!(!link.starts_with("not a file"), "{link}");
     }
 }

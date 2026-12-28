@@ -33144,7 +33144,7 @@ spotlight_testing = true
         fs::write(&secret, "secret\n").unwrap();
         std::os::unix::fs::symlink(&secret, root.join("notes.txt")).unwrap();
 
-        let said = "notes.txt is a link that leads outside this workspace, so it was not opened";
+        let said = "path escapes workspace: notes.txt is a link to a file outside it";
         let read = store.read_file("berlin", "notes.txt").unwrap_err();
         let write = store.write_file("berlin", "notes.txt", "x").unwrap_err();
         assert_eq!([read.to_string(), write.to_string()], [said, said]);
