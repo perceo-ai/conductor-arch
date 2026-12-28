@@ -232,11 +232,13 @@ fn update_state_on(
         params![id, state.as_str(), acknowledgement, error, now],
     )?;
     if updated != 1 {
-        bail!(
+        // Its row does not go back to an earlier state, so neither can this.
+        return Err(crate::archcar::queue_retry::NeverAccepted(format!(
             "provider input {} missing or not in a valid prior state for {}",
             id,
             state.as_str()
-        );
+        ))
+        .into());
     }
     Ok(())
 }

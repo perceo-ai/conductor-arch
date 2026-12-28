@@ -8886,7 +8886,7 @@ mutation($threadId: ID!) {{
         session_kind: SessionKind,
     ) -> Result<QueuedChatInputRecord> {
         let input = input.trim();
-        anyhow::ensure!(!input.is_empty(), "queued chat input cannot be empty");
+        refuse_blank_chat_input(input)?;
         let now = timestamp();
         // Return the row from the INSERT itself. Once it commits, a queue drain
         // on another connection can claim (delete) it at any moment, so reading
@@ -8993,7 +8993,7 @@ mutation($threadId: ID!) {{
         session_kind: SessionKind,
     ) -> Result<QueuedChatInputRecord> {
         let input = input.trim();
-        anyhow::ensure!(!input.is_empty(), "queued chat input cannot be empty");
+        refuse_blank_chat_input(input)?;
         let now = timestamp();
         before_front_queue_insert();
         // The id is chosen inside the insert. As a separate read it could be
@@ -12178,6 +12178,17 @@ fn row_to_chat_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatEventRecor
         created_at: row.get(9)?,
         updated_at: row.get(10)?,
     })
+}
+
+/// Refused for good: a blank message is as blank the next time.
+fn refuse_blank_chat_input(input: &str) -> Result<()> {
+    if input.is_empty() {
+        return Err(crate::archcar::queue_retry::NeverAccepted(
+            "queued chat input cannot be empty".to_owned(),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn archcar_input_kind_as_str(kind: ArchcarInputKind) -> &'static str {

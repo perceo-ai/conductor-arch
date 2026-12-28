@@ -8,7 +8,7 @@ pub mod harness_contract;
 pub mod http;
 pub mod oauth;
 pub mod protocol;
-mod queue_retry;
+pub(crate) mod queue_retry;
 pub mod remote;
 pub mod server;
 pub mod session;
