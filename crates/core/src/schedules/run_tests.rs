@@ -8,6 +8,7 @@ use super::*;
 use crate::archcar::protocol::ArchcarInputKind;
 use crate::archductors::WATCH_PREFIX;
 use crate::repository::{AddRepository, RepositoryStore};
+use crate::ship::run::{ShipState, StartedBy};
 use crate::turn_stop::CONTINUE_INPUT;
 use crate::workspace::{SessionKind, WorkspaceStore};
 
@@ -674,6 +675,35 @@ fn old_workspaces_go_only_when_nothing_would_be_lost() {
     }
     drop(put_away);
     assert!(bench.temp.path().exists());
+}
+
+/// Only a person starts shipping, and the chat may have no turn after that.
+#[test]
+fn a_workspace_the_person_ships_is_never_put_away() {
+    let bench = Bench::new();
+    let id = bench.schedule(daily(false));
+    let mut names = Vec::new();
+    for day in 0..4 {
+        bench.tick(NINE + day * DAY);
+        let at = NINE + day * DAY + 60;
+        bench.finish(id, "completed", at);
+        let run = bench.last(id);
+        let name = run.workspace.unwrap();
+        // The first is at work, the second waits for the person.
+        if day < 2 {
+            let mut ship = bench
+                .store
+                .start_ship_run(&name, run.thread_id.unwrap(), StartedBy::Person, at)
+                .unwrap();
+            if day == 1 {
+                ship.state = ShipState::NeedsPerson;
+                assert!(bench.store.save_ship_run(&ship, at).unwrap());
+            }
+        }
+        names.push(name);
+    }
+    assert_eq!(*bench.put_away.borrow(), [(names[2].clone(), true)]);
+    assert!(bench.folder(&names[0]).exists() && bench.folder(&names[1]).exists());
 }
 
 #[test]
