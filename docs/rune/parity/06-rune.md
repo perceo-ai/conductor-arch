@@ -2,7 +2,7 @@
 
 # A6. Rune inventory: what it provides today and what we must build
 
-Source: a shallow clone of `github.com/anomalyco/rune` at `62e6d897`, the revision `crates/rune-desktop` pins. Read-only: nothing was built or run. Paths are relative to the Rune repository root. `KC/` = `crates/rune-kit-core/src/`, `H/` = `crates/rune-headless/src/`.
+Source: a shallow clone of `github.com/anomalyco/rune` at `62e6d897`, the revision `crates/rune-desktop` pinned when this was written. Read-only: nothing was built or run. Paths are relative to the Rune repository root. `KC/` = `crates/rune-kit-core/src/`, `H/` = `crates/rune-headless/src/`.
 
 Evidence levels used below:
 - **verified** = pub item / cfg gate / module doc read in source.
