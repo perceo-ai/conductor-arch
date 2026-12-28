@@ -119,6 +119,13 @@ impl Screen for Registration {
         if Self::handles(app.nav.current()) {
             workbench::update(app, workbench::Msg::Enter);
         }
+        // Last: where a clicked notification leads wins over what the panes
+        // were restored to.
+        alerts::advance(app);
+    }
+
+    fn on_archductors(app: &mut AppState) {
+        alerts::advance(app);
     }
 
     fn on_resync(app: &mut AppState) {

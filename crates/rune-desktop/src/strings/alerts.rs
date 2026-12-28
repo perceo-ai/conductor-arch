@@ -9,6 +9,13 @@ pub const ARCHDUCTOR: &str = "Archductor";
 /// Said of a chat that stopped working and has not been looked at since.
 pub const FINISHED: &str = "Finished, not seen yet";
 
+/// A clicked notification came from a machine the app has since left.
+pub const OTHER_MACHINE: &str = "That chat is on another machine";
+pub const OTHER_MACHINE_HELP: &str = "Switch to that machine to open it.";
+/// A clicked notification's chat was closed, or its workspace put away.
+pub const CHAT_GONE: &str = "That chat is no longer open";
+pub const NOT_OPENED: &str = "The chat could not be opened";
+
 /// A workspace row's summary, with the news that a chat in it finished.
 #[must_use]
 pub fn with_finished(summary: &str) -> String {

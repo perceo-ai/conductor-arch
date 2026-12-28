@@ -80,6 +80,9 @@ The iOS app asks for notification permission and registers its APNs device token
 with the daemon when it is connected. The daemon sends remote pushes only when
 APNs signing settings are present; otherwise it keeps local notifications only.
 
+A notification names the workspace and chat, or the Archductor, it is about, and
+a tap opens it, also when the app was closed.
+
 Set these in the daemon environment:
 
 ```sh
