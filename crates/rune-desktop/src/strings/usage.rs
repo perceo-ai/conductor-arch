@@ -42,6 +42,7 @@ pub const BY_CHAT: &str = "By chat";
 pub const DELETED_CHATS: &str = "Deleted chats";
 pub const NO_MODEL: &str = "Model not stated";
 const NO_PRICE: &str = "No price";
+const NOT_REPORTED: &str = "Not reported";
 
 /// The line under the title, naming the machine the figures are from.
 #[must_use]
@@ -125,6 +126,18 @@ pub fn tokens(count: i64) -> String {
     count.to_string()
 }
 
+/// The same for a kind of token that not every agent reports.
+#[must_use]
+pub fn reported(count: Option<i64>) -> String {
+    count.map_or_else(|| NOT_REPORTED.to_owned(), tokens)
+}
+
+/// And in full.
+#[must_use]
+pub fn exact_reported(count: Option<i64>) -> String {
+    count.map_or_else(|| NOT_REPORTED.to_owned(), exact)
+}
+
 /// `$1.50`, `$1.50+` when a part has no price, or that there is none.
 #[must_use]
 pub fn cost(sum: &UsageSum) -> String {
@@ -152,12 +165,15 @@ fn dollars(micros: i64) -> String {
 pub fn row(name: &str, under: Option<&str>, sum: &UsageSum) -> String {
     let tokens = &sum.tokens;
     let under = under.map(|text| format!(", {text}")).unwrap_or_default();
+    let cache_write = tokens.cache_write.map_or_else(
+        || "cache write not reported".to_owned(),
+        |written| format!("{} cache write", number(written)),
+    );
     format!(
-        "{name}{under}: {}, {} input, {} cache read, {} cache write, {} output",
+        "{name}{under}: {}, {} input, {} cache read, {cache_write}, {} output",
         cost(sum),
         number(tokens.input),
         number(tokens.cache_read),
-        number(tokens.cache_write),
         number(tokens.output),
     )
 }

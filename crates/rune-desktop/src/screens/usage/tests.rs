@@ -22,7 +22,7 @@ fn sum(scale: i64, cents: Option<i64>, complete: bool) -> UsageSum {
         tokens: UsageTokens {
             input: scale * 1_000,
             cache_read: scale * 42_300,
-            cache_write: scale * 2_100,
+            cache_write: Some(scale * 2_100),
             output: scale * 640,
             thinking: None,
         },
@@ -44,10 +44,15 @@ fn row(name: Option<&str>, parent: Option<&str>, sum: UsageSum) -> UsageRow {
 fn rows(by: UsageGroup) -> Vec<UsageRow> {
     match by {
         UsageGroup::Day => Vec::new(),
-        UsageGroup::Agent => vec![
-            row(Some("claude"), None, sum(90, Some(4_210), true)),
-            row(Some("codex"), None, sum(31, Some(615), false)),
-        ],
+        UsageGroup::Agent => {
+            // An older Codex, which does not mention cache writes.
+            let mut codex = sum(31, Some(615), false);
+            codex.tokens.cache_write = None;
+            vec![
+                row(Some("claude"), None, sum(90, Some(4_210), true)),
+                row(Some("codex"), None, codex),
+            ]
+        }
         UsageGroup::Model => vec![
             row(Some("claude-opus-5-5"), None, sum(90, Some(4_210), true)),
             row(Some("gpt-6.2-sol"), None, sum(30, Some(615), true)),
@@ -172,6 +177,9 @@ fn rows_have_names_for_people_and_read_out_in_full() {
         spoken("usage-by-agent-0"),
         "Claude: $42.10, 90,000 input, 3,807,000 cache read, 189,000 cache write, 57,600 output"
     );
+    let codex = spoken("usage-by-agent-1");
+    assert!(codex.contains("1,311,300 cache read, cache write not reported, "), "{codex}");
+    assert!(app.has_text("Not reported"));
     assert!(spoken("usage-by-model-0").starts_with("Claude Opus 5.5: "));
     assert!(spoken("usage-by-model-2").starts_with("Model not stated: No price, "));
     assert!(spoken("usage-by-workspace-0").starts_with("payments-retry, conductor: "));

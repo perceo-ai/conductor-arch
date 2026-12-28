@@ -1,6 +1,6 @@
 //! The usage card: how much of each agent's plan is used.
 
-pub const TITLE: &str = "Usage";
+pub const TITLE: &str = "Plan limits";
 pub const DETAIL: &str = "How much of each agent's plan this machine has used.";
 pub const EMPTY_TITLE: &str = "No agents to report on";
 pub const EMPTY_DETAIL: &str = "Sign in to an agent on this machine to see its plan usage here.";

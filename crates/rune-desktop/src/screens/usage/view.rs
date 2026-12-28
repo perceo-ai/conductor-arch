@@ -148,7 +148,12 @@ fn totals(app: &AppState, ui: &Ui, state: &State, summary: &UsageSummary) -> El 
         stat("cost", copy::COST, cost.clone(), cost),
         tokens("input", copy::INPUT, total.tokens.input),
         tokens("cache-read", copy::CACHE_READ, total.tokens.cache_read),
-        tokens("cache-write", copy::CACHE_WRITE, total.tokens.cache_write),
+        stat(
+            "cache-write",
+            copy::CACHE_WRITE,
+            copy::reported(total.tokens.cache_write),
+            copy::exact_reported(total.tokens.cache_write),
+        ),
         tokens("output", copy::OUTPUT, total.tokens.output),
     ];
     numbers.extend(
