@@ -7,7 +7,7 @@
 //!
 //! | # | When | Then |
 //! |---|------|------|
-//! | 1 | The chat comes on screen | Put the reader back where they were: the end, or the row they were reading. A row that is gone means the end. A new viewport opens at its end and may go back there once more as its rows are measured: put the row back again. |
+//! | 1 | The chat comes on screen, or what stood in front of it goes | Put the reader back where they were: the end, or the row they were reading. A row that is gone means the end. A new viewport opens at its end and may go back there once more as its rows are measured: put the row back again. |
 //! | 2 | The reader scrolls towards the start, by more than [`SCROLL_SLOP`] | They are reading. Nothing moves the view until they return. |
 //! | 3 | The reader's scroll comes within [`NEAR_END`] of the end | They are following. Close the gap. |
 //! | 4 | The reader scrolls anywhere else | They are reading. |

@@ -223,6 +223,15 @@ pub fn in_front(app: &AppState) -> Vec<i64> {
         .collect()
 }
 
+/// The chats of the panes that something stands in front of.
+#[must_use]
+pub fn covered(app: &AppState) -> Vec<i64> {
+    let in_front = in_front(app);
+    let mut covered = on_screen(app);
+    covered.retain(|chat| !in_front.contains(chat));
+    covered
+}
+
 /// The chat showing in the pane with focus.
 #[must_use]
 pub fn focused(app: &AppState) -> Option<i64> {

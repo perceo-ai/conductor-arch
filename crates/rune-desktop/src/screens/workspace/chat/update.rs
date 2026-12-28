@@ -140,9 +140,21 @@ pub fn update(app: &mut AppState, msg: Msg) {
 
 /// Which chats are on screen this frame, by id. Whoever lays the screen out
 /// says so once a frame; a chat that was not on screen the frame before is
-/// read and has its reader put back where they were.
-pub fn showing(app: &mut AppState, on_screen: &[i64]) {
-    if chats(app).on_screen == on_screen {
+/// read and has its reader put back where they were. One of `covered`, that
+/// something stands in front of, stays read, but its viewport is gone: once
+/// it is seen again its reader is put back too.
+pub fn showing(app: &mut AppState, on_screen: &[i64], covered: &[i64]) {
+    let state = chats(app);
+    if state.covered != covered {
+        for thread_id in std::mem::replace(&mut state.covered, covered.to_vec()) {
+            if !covered.contains(&thread_id)
+                && let Some(chat) = state.chats.get_mut(&thread_id)
+            {
+                chat.scroll.shown();
+            }
+        }
+    }
+    if state.on_screen == on_screen {
         return;
     }
     let before = std::mem::replace(&mut chats(app).on_screen, on_screen.to_vec());

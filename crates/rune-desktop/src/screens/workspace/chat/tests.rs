@@ -290,8 +290,67 @@ fn each_chat_remembers_where_it_was_read() {
     assert!((back - second_at).abs() <= NEAR, "{second_at} -> {back}");
 }
 
+/// Failure this guards: a chat behind an open file has no viewport, and the
+/// new one it got afterwards opened somewhere else.
+#[test]
+fn a_chat_is_where_it_was_read_after_something_stood_in_front_of_it() {
+    use crate::screens::workspace::{chat_tabs, file_tab};
+    let chat = conversation(30);
+    let mut harness = open(&chat);
+    let cover = |harness: &mut Harness| {
+        harness.change(|state| {
+            let workspace = fixtures::FIRST_WORKSPACE.to_owned();
+            let path = "README.md".to_owned();
+            file_tab::update(state, file_tab::Msg::Open { workspace, path });
+        });
+        harness.advance(1.0);
+        assert!(!harness.has(&keys::scroll(THREAD)), "the file is in front");
+    };
+    let cover_with_subagent = |harness: &mut Harness| {
+        harness.change(|state| {
+            let row = "gone".to_owned();
+            let chat = ChatId(THREAD);
+            chat_tabs::update(state, chat_tabs::Msg::ShowSubagent { chat, row });
+        });
+        harness.advance(1.0);
+        assert!(!harness.has(&keys::scroll(THREAD)), "the subagent is in front");
+    };
+    let uncover = |harness: &mut Harness| {
+        harness.click(&format!("chat-tab-{THREAD}"));
+        harness.advance(1.0);
+    };
+
+    harness.wheel(&keys::scroll(THREAD), -900.0);
+    let (row, y) = first_row_on_screen(&harness, THREAD);
+    // Twice: what is remembered the first time has to be right as well.
+    for subagent in [false, false, true, true] {
+        if subagent {
+            cover_with_subagent(&mut harness);
+        } else {
+            cover(&mut harness);
+        }
+        uncover(&mut harness);
+        assert_eq!(follow(&harness, THREAD), Follow::Reading);
+        let (row_now, y_now) = first_row_on_screen(&harness, THREAD);
+        assert_eq!(row_now, row);
+        assert!((y_now - y).abs() <= 1.5, "{row} moved from {y} to {y_now}");
+    }
+
+    // One that was at its end is at the new end.
+    harness.click(&keys::to_end(THREAD));
+    cover(&mut harness);
+    chat.agent("Said behind the file");
+    let event = chat.updated();
+    harness.change(|state| {
+        crate::update::update(state, ShellMsg::Daemon(Box::new(event)));
+    });
+    uncover(&mut harness);
+    assert!(at_end(&harness, THREAD), "{:?}", position(&harness, THREAD));
+}
+
 #[test]
 fn a_chat_is_where_it_was_read_after_a_restart() {
+    use crate::screens::workspace::file_tab;
     let scratch = Scratch::new("places");
     let path = scratch.root().join("prefs.json");
     let chat = conversation(30);
@@ -309,6 +368,20 @@ fn a_chat_is_where_it_was_read_after_a_restart() {
     chat.agent("Said while the app was closed");
     let mut harness = start();
     assert_eq!(follow(&harness, THREAD), Follow::Reading);
+    let (row_now, y_now) = first_row_on_screen(&harness, THREAD);
+    assert_eq!(row_now, row);
+    assert!((y_now - y).abs() <= 1.5, "{row} moved from {y} to {y_now}");
+
+    // Nor does a file opened in front of it after the restart.
+    harness.change(|state| {
+        let workspace = fixtures::FIRST_WORKSPACE.to_owned();
+        let path = "README.md".to_owned();
+        file_tab::update(state, file_tab::Msg::Open { workspace, path });
+    });
+    harness.advance(1.0);
+    assert!(!harness.has(&keys::scroll(THREAD)), "the file is in front");
+    harness.click(&format!("chat-tab-{THREAD}"));
+    harness.advance(1.0);
     let (row_now, y_now) = first_row_on_screen(&harness, THREAD);
     assert_eq!(row_now, row);
     assert!((y_now - y).abs() <= 1.5, "{row} moved from {y} to {y_now}");
