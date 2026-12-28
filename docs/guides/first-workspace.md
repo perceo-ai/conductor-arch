@@ -231,7 +231,10 @@ work spanned several sessions.
 `pr merge` merges one exact commit. The workspace must be at the commit GitHub
 has for the pull request, so push or pull first if they differ, and GitHub
 refuses the merge if something is pushed in between. The app's **Merge** action
-hands the agent the same pinned command.
+hands the agent the same pinned command, together with the checks of that very
+commit; if GitHub cannot be reached it stops with an error instead. In a
+repository with a merge queue, the pull request stays open here until GitHub
+has really merged it.
 
 Merge blockers are enforced by `pr merge`. Two are on by default, which
 surprises people the first time:

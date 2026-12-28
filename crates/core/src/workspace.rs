@@ -5814,41 +5814,34 @@ impl WorkspaceStore {
         )
     }
 
+    /// The checks and the commit to merge come from one GitHub answer, so the
+    /// agent is never told to merge a commit whose checks nobody read. When
+    /// GitHub does not answer there is no commit to name, and no prompt.
     pub fn merge_pull_request_agent_prompt(&self, name: &str) -> Result<String> {
         let context = self.workspace_action_context(name)?;
-        let readiness = self
-            .pull_request_readiness_agent_prompt(name)
-            .unwrap_or_else(|_| format!("Verify workspace `{name}` is ready to merge."));
-        let command = self.pinned_merge_command(name)?;
+        let (readiness, head) = self.pull_request_readiness_and_head(name).map_err(|err| {
+            anyhow::anyhow!(
+                "could not read the pull request of {name} from GitHub, so nothing was merged: {err}"
+            )
+        })?;
+        let head = head.with_context(|| {
+            format!("GitHub did not name the head commit of {name}'s pull request, so nothing was merged")
+        })?;
+        let readiness = self.readiness_agent_prompt(name, &readiness)?;
+        let workspace = self.get_by_name(name)?;
+        let repository = self.load_repository_by_id(workspace.repository_id)?;
+        let method = merge_method(&self.repository_settings(&repository.root_path)?, None)?;
+        let number = self
+            .pull_request_by_workspace_id(workspace.id)?
+            .map(|pr| format!("{} ", pr.number))
+            .unwrap_or_default();
         self.append_resolved_prompt(
             name,
             PromptKind::MergePr,
             format!(
-                "{readiness}\n\n{context}\n\nIf the pull request is mergeable, merge exactly the commit that was checked:\n\n{command}\n\nIf you push anything first, wait for the checks on the new commit and name that commit instead. Never use `--admin` or `--auto`. If anything is blocked, fix the blocker or report the exact reason."
+                "{readiness}\n\n{context}\n\nIf the pull request is mergeable, merge exactly the commit these checks belong to:\n\ngh pr merge {number}--{method} --match-head-commit {head}\n\nIf GitHub refuses because the pull request has a newer commit, or if you push one, start over with that commit: read what changed, wait for its checks, and only then name it. Never swap in the newest commit just to get the merge through. If GitHub cannot be reached, stop and say so. Never use `--admin` or `--auto`. If anything is blocked, fix the blocker or report the exact reason."
             ),
         )
-    }
-
-    /// The merge command for an agent, naming the commit GitHub has now, or
-    /// telling the agent to look it up when GitHub cannot be asked.
-    fn pinned_merge_command(&self, name: &str) -> Result<String> {
-        let workspace = self.get_by_name(name)?;
-        let repository = self.load_repository_by_id(workspace.repository_id)?;
-        let method = merge_method(&self.repository_settings(&repository.root_path)?, None)?;
-        let pinned = self
-            .pull_request_by_workspace_id(workspace.id)?
-            .and_then(|pr| {
-                let head = self.pull_request_head(&workspace, pr.number).ok()?;
-                Some((pr.number.to_string(), head))
-            });
-        Ok(match pinned {
-            Some((number, head)) => {
-                format!("gh pr merge {number} --{method} --match-head-commit {head}")
-            }
-            None => format!(
-                "gh pr merge --{method} --match-head-commit <the headRefOid that `gh pr view --json headRefOid` prints>"
-            ),
-        })
     }
 
     pub fn review_pull_request_agent_prompt(&self, name: &str) -> Result<String> {
@@ -5886,6 +5879,14 @@ impl WorkspaceStore {
     }
 
     pub fn pull_request_readiness(&self, name: &str) -> Result<PullRequestReadiness> {
+        Ok(self.pull_request_readiness_and_head(name)?.0)
+    }
+
+    /// Readiness and the head commit it describes, from the same answer.
+    fn pull_request_readiness_and_head(
+        &self,
+        name: &str,
+    ) -> Result<(PullRequestReadiness, Option<String>)> {
         let workspace = self.get_by_name(name)?;
         let args = self.gh_pr_args_for_workspace(
             &workspace,
@@ -5901,17 +5902,18 @@ impl WorkspaceStore {
             readiness.review_threads =
                 self.pull_request_review_threads_by_id(&workspace, &pr_id)?;
         }
-        if let Some(head_sha) = json_root_string(&output, "headRefOid")? {
+        let head = json_root_string(&output, "headRefOid")?;
+        if let Some(head_sha) = &head {
             append_unique_checks(
                 &mut readiness.checks,
-                self.pull_request_statuses_for_head(&workspace, &head_sha)?,
+                self.pull_request_statuses_for_head(&workspace, head_sha)?,
             );
             append_unique_deployments(
                 &mut readiness.deployments,
-                self.pull_request_deployments_for_head(&workspace, &head_sha)?,
+                self.pull_request_deployments_for_head(&workspace, head_sha)?,
             );
         }
-        Ok(readiness)
+        Ok((readiness, head))
     }
 
     pub fn pull_request_readiness_text(&self, name: &str) -> Result<String> {
@@ -5921,10 +5923,18 @@ impl WorkspaceStore {
 
     pub fn pull_request_readiness_agent_prompt(&self, name: &str) -> Result<String> {
         let readiness = self.pull_request_readiness(name)?;
+        self.readiness_agent_prompt(name, &readiness)
+    }
+
+    fn readiness_agent_prompt(
+        &self,
+        name: &str,
+        readiness: &PullRequestReadiness,
+    ) -> Result<String> {
         self.append_resolved_prompt(
             name,
             PromptKind::CodeReview,
-            format_pull_request_readiness_agent_prompt(name, &readiness),
+            format_pull_request_readiness_agent_prompt(name, readiness),
         )
     }
 
@@ -7327,8 +7337,21 @@ mutation($threadId: ID!) {{
                 "--match-head-commit",
                 &head,
             ],
-        )?;
+        )
+        .map_err(|err| {
+            anyhow::anyhow!(
+                "GitHub did not merge #{} at {}. If someone pushed, look at what changed and \
+                 wait for the checks on the new commit before merging again. {err}",
+                pr.number,
+                short_commit(&head)
+            )
+        })?;
 
+        // With a merge queue GitHub accepts the request and merges later. An
+        // unreadable state is not proof either; the next refresh settles it.
+        if !self.pull_request_is_merged(&workspace, pr.number) {
+            return Ok(output);
+        }
         let now = timestamp();
         self.conn.execute(
             "UPDATE pull_requests SET state = 'merged', updated_at = ?1 WHERE workspace_id = ?2",
@@ -7349,6 +7372,19 @@ mutation($threadId: ID!) {{
             .with_context(|| format!("GitHub did not name the head commit of #{number}"))
     }
 
+    fn pull_request_is_merged(&self, workspace: &Workspace, number: i64) -> bool {
+        command_output(
+            &workspace.path,
+            "gh",
+            &["pr", "view", &number.to_string(), "--json", "state"],
+        )
+        .is_ok_and(|output| {
+            matches!(json_root_string(&output, "state"), Ok(Some(state)) if state.eq_ignore_ascii_case("merged"))
+        })
+    }
+
+    /// Archives only once GitHub has really merged, not while the merge waits
+    /// in a queue.
     pub fn merge_and_maybe_archive_pull_request(
         &self,
         name: &str,
@@ -7358,7 +7394,10 @@ mutation($threadId: ID!) {{
         let workspace = self.get_by_name(name)?;
         let repository = self.load_repository_by_id(workspace.repository_id)?;
         let settings = self.repository_settings(&repository.root_path)?;
-        let archived_workspace = if settings.git.archive_on_merge.unwrap_or(false) {
+        let merged = self
+            .pull_request_by_workspace_id(workspace.id)?
+            .is_some_and(|pr| pr.state == "merged");
+        let archived_workspace = if merged && settings.git.archive_on_merge.unwrap_or(false) {
             Some(self.archive(name)?)
         } else {
             None
@@ -27453,7 +27492,7 @@ block_on_open_comments = false
             temp.path(),
             r#"#!/bin/sh
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
-  printf '{"headRefOid":"%s"}\n' "$(git rev-parse HEAD)"
+  printf '{"headRefOid":"%s","state":"MERGED"}\n' "$(git rev-parse HEAD)"
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then
@@ -27518,7 +27557,7 @@ block_on_failed_checks = true
             temp.path(),
             r#"#!/bin/sh
 if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$5" = "headRefOid" ]; then
-  printf '{"headRefOid":"%s"}\n' "$(git rev-parse HEAD)"
+  printf '{"headRefOid":"%s","state":"MERGED"}\n' "$(git rev-parse HEAD)"
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
@@ -27586,7 +27625,7 @@ block_on_pending_checks = true
             temp.path(),
             r#"#!/bin/sh
 if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$5" = "headRefOid" ]; then
-  printf '{"headRefOid":"%s"}\n' "$(git rev-parse HEAD)"
+  printf '{"headRefOid":"%s","state":"MERGED"}\n' "$(git rev-parse HEAD)"
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
@@ -27654,7 +27693,7 @@ default_merge_method = "rebase"
             temp.path(),
             r#"#!/bin/sh
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
-  printf '{"headRefOid":"%s"}\n' "$(git rev-parse HEAD)"
+  printf '{"headRefOid":"%s","state":"MERGED"}\n' "$(git rev-parse HEAD)"
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "merge" ] && [ "$4" = "--rebase" ]; then
@@ -27697,8 +27736,10 @@ exit 1
     }
 
     /// A workspace `berlin` with pull request #42, whose head on GitHub is
-    /// what `head` prints. `gh pr merge` writes its arguments to the returned
-    /// file.
+    /// what `head` prints; its one check is named after that commit. `gh pr
+    /// merge` writes its arguments to the returned file. A file in `temp`
+    /// changes what GitHub does: `offline` makes reads fail, `refuse` makes
+    /// the merge fail, and `state` holds the state it reports.
     fn store_with_pull_request(
         env: &mut EnvGuard,
         temp: &Path,
@@ -27708,21 +27749,28 @@ exit 1
         install_fake_gh(
             env,
             temp,
-            &format!(
-                r#"#!/bin/sh
+            &r#"#!/bin/sh
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
-  printf '{{"headRefOid":"%s"}}\n' "{head}"
+  [ -f "@TEMP@/offline" ] && { echo "error connecting to api.github.com" >&2; exit 1; }
+  head="@HEAD@"
+  printf '{"headRefOid":"%s","state":"%s","statusCheckRollup":[{"name":"checks-of-%s","conclusion":"SUCCESS"}]}\n' \
+    "$head" "$(cat "@TEMP@/state" 2>/dev/null || echo MERGED)" "$head"
   exit 0
 fi
+case "$1 $2" in
+  "api repos/{owner}/{repo}/commits/"*) echo '{"statuses":[]}'; exit 0 ;;
+  "api repos/{owner}/{repo}/deployments"*) echo '[]'; exit 0 ;;
+esac
 if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then
-  echo "$*" > "{}"
+  [ -f "@TEMP@/refuse" ] && { echo "Head branch was modified" >&2; exit 1; }
+  echo "$*" > "@TEMP@/merged"
   exit 0
 fi
 echo "unexpected gh args: $*" >&2
 exit 1
-"#,
-                merged.display()
-            ),
+"#
+            .replace("@HEAD@", head)
+            .replace("@TEMP@", &temp.display().to_string()),
         );
         let db_path = temp.join("state.db");
         RepositoryStore::open(&db_path)
@@ -27803,6 +27851,90 @@ exit 1
     }
 
     #[test]
+    fn the_merge_prompt_pins_the_commit_whose_checks_it_shows() {
+        let mut env = EnvGuard::lock();
+        let temp = tempfile::tempdir().unwrap();
+        // Someone pushes between any two reads: every answer has a new head.
+        let (store, _, _) = store_with_pull_request(
+            &mut env,
+            temp.path(),
+            "$(echo read >> '@TEMP@/reads'; printf '%040d' $(wc -l < '@TEMP@/reads'))",
+        );
+
+        let prompt = store.merge_pull_request_agent_prompt("berlin").unwrap();
+
+        let shown = prompt.split("checks-of-").nth(1).expect(&prompt);
+        let pinned = prompt.split("--match-head-commit ").nth(1).expect(&prompt);
+        assert_eq!(shown[..40], pinned[..40], "{prompt}");
+        assert!(
+            prompt.contains("Never swap in the newest commit"),
+            "{prompt}"
+        );
+    }
+
+    #[test]
+    fn the_merge_prompt_stops_when_github_does_not_name_a_commit() {
+        for offline in [true, false] {
+            let mut env = EnvGuard::lock();
+            let temp = tempfile::tempdir().unwrap();
+            let (store, _, _) = store_with_pull_request(&mut env, temp.path(), "");
+            if offline {
+                fs::write(temp.path().join("offline"), "").unwrap();
+            }
+
+            let err = store.merge_pull_request_agent_prompt("berlin").unwrap_err();
+
+            let reason = if offline {
+                "error connecting to api.github.com"
+            } else {
+                "did not name the head commit"
+            };
+            assert!(err.to_string().contains(reason), "{err}");
+            assert!(err.to_string().contains("nothing was merged"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_refused_merge_says_to_check_the_new_commit_first() {
+        let mut env = EnvGuard::lock();
+        let temp = tempfile::tempdir().unwrap();
+        let (store, _, _) = store_with_pull_request(&mut env, temp.path(), "$(git rev-parse HEAD)");
+        fs::write(temp.path().join("refuse"), "").unwrap();
+
+        let err = store.merge_pull_request("berlin", None).unwrap_err();
+
+        assert!(
+            err.to_string().contains("Head branch was modified"),
+            "{err}"
+        );
+        assert!(
+            err.to_string()
+                .contains("wait for the checks on the new commit"),
+            "{err}"
+        );
+        assert_eq!(store.pull_request("berlin").unwrap().unwrap().state, "open");
+    }
+
+    #[test]
+    fn a_queued_merge_is_not_recorded_as_merged() {
+        for (state, recorded) in [("OPEN", "open"), ("MERGED", "merged")] {
+            let mut env = EnvGuard::lock();
+            let temp = tempfile::tempdir().unwrap();
+            let (store, _, merged) =
+                store_with_pull_request(&mut env, temp.path(), "$(git rev-parse HEAD)");
+            fs::write(temp.path().join("state"), state).unwrap();
+
+            store.merge_pull_request("berlin", None).unwrap();
+
+            assert!(merged.exists());
+            assert_eq!(
+                store.pull_request("berlin").unwrap().unwrap().state,
+                recorded
+            );
+        }
+    }
+
+    #[test]
     fn merge_and_maybe_archive_archives_when_repository_setting_is_enabled() {
         let mut env = EnvGuard::lock();
         let temp = tempfile::tempdir().unwrap();
@@ -27818,7 +27950,7 @@ exit 1
             temp.path(),
             r#"#!/bin/sh
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
-  printf '{"headRefOid":"%s"}\n' "$(git rev-parse HEAD)"
+  printf '{"headRefOid":"%s","state":"MERGED"}\n' "$(git rev-parse HEAD)"
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then
