@@ -391,3 +391,5 @@ whoever sends them. A server started as
   deliberate migration note in the release notes.
 - The CLI renders responses textually for humans; scripts that need stable
   output should speak the JSON protocol directly rather than parsing CLI text.
+
+<!-- trial, never merged -->
