@@ -2,7 +2,7 @@
 
 use super::super::chat::{Chat, Load};
 use super::super::{ChatSummary, alerts, chats};
-use super::background;
+use super::{background, stopped};
 use crate::domain::alerts::Mark;
 use crate::domain::chat::tab::own_title;
 use crate::domain::chat::{Generation, TabFacts};
@@ -102,6 +102,7 @@ pub fn facts(app: &AppState, chat: ChatId, showing: bool) -> TabFacts {
         showing,
         needs_input: needs_input(app, chat),
         finished: alerts::mark(app, chat.0) == Some(Mark::Finished),
+        stopped: stopped::cause(app, chat),
         generation: generation(app, chat),
     }
 }

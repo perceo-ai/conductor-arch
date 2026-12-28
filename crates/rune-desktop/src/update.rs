@@ -133,12 +133,17 @@ fn machine_changed(state: &mut AppState, daemon: DaemonId, label: String) {
     state.sync = InventorySync::default();
     // Unsent messages are kept per machine and outlive the switch.
     screens::workspace::composer::collect(state);
-    let drafts = state.screens.workspace.composer.take_drafts();
+    let mut drafts = state.screens.workspace.composer.take_drafts(&leaving);
+    drafts.forget_answers();
     // So are unsaved edits to files.
     let edits = state.screens.workspace.file_tab.park(leaving);
     state.screens = Screens::default();
-    state.screens.workspace.composer.put_drafts(drafts);
     let arriving = state.daemon.identity();
+    state
+        .screens
+        .workspace
+        .composer
+        .put_drafts(drafts, &arriving);
     state.screens.workspace.file_tab.unpark(edits, &arriving);
     state.nav = Nav::default();
     state.connection = Connection::Connecting;
@@ -362,10 +367,10 @@ fn start_over(state: &mut AppState) {
     let daemon = state.daemon.identity();
     // As on a switch of machine: unsent messages and unsaved edits are the
     // person's, and are not lost with the screens.
-    let drafts = state.screens.workspace.composer.take_drafts();
+    let drafts = state.screens.workspace.composer.take_drafts(&daemon);
     let edits = state.screens.workspace.file_tab.park(daemon.clone());
     state.screens = Screens::default();
-    state.screens.workspace.composer.put_drafts(drafts);
+    state.screens.workspace.composer.put_drafts(drafts, &daemon);
     state.screens.workspace.file_tab.unpark(edits, &daemon);
     state.nav = Nav::default();
     screens::on_inventory(state);

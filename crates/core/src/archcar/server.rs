@@ -367,6 +367,9 @@ pub fn reconcile_managed_sessions_on_startup(paths: &AppPaths) -> Result<()> {
                 if !is_archcar_managed_persisted_session(&record, &paths.logs_dir) {
                     continue;
                 }
+                // Also for an agent that outlived the daemon: nothing can talk
+                // to it any more, and it is ended when its chat goes on.
+                store.record_interrupted_turn(record.id, true)?;
                 if archcar_process_alive(record.pid) {
                     continue;
                 }
@@ -1634,6 +1637,12 @@ fn release_queues_after_reset(
 ) -> Result<()> {
     let db_path = state.lock().unwrap().db_path.clone();
     let store = WorkspaceStore::open_app(&db_path)?;
+    for thread_id in store.put_back_refused_messages(now)? {
+        info!(thread_id, "put a message back that a usage limit refused");
+        let mut state = state.lock().unwrap();
+        broadcast(&mut state, ArchcarEvent::ChatQueueUpdated { thread_id });
+        broadcast(&mut state, ArchcarEvent::ChatStopChanged { thread_id });
+    }
     for (thread_id, provider) in store.held_queues_due(now)? {
         if released
             .get(&provider)
@@ -1650,9 +1659,61 @@ fn release_queues_after_reset(
             &mut state.lock().unwrap(),
             ArchcarEvent::ChatStopChanged { thread_id },
         );
-        drain_queued_input_for_thread(state, thread_id);
+        send_queue_now(state, thread_id);
     }
     Ok(())
+}
+
+/// Send what waits, because a usage limit has reset or the person asked. A
+/// session that has failed takes nothing any more, and no event would bring
+/// another one, so the chat gets a fresh session; the queue goes out once that
+/// is ready.
+fn send_queue_now(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
+    let db_path = state.lock().unwrap().db_path.clone();
+    let failed = WorkspaceStore::open_app(&db_path).and_then(|store| {
+        let kind = store
+            .peek_next_queued_chat_input(thread_id)?
+            .map(|queued| queued.session_kind)
+            .filter(|kind| only_failed_sessions_for_thread(state, thread_id, *kind));
+        if let Some(kind) = kind {
+            let thread = store.get_chat_thread_record(thread_id)?;
+            let workspace = store.get_workspace_record(thread.workspace_id)?;
+            spawn_session_for_queue(state, &store, workspace.name, thread_id, kind);
+        }
+        Ok(kind.is_some())
+    });
+    match failed {
+        Ok(true) => {}
+        Ok(false) => drain_queued_input_for_thread(state, thread_id),
+        Err(err) => {
+            warn!(thread_id, error = %format!("{err:#}"), "could not send a chat's waiting messages");
+        }
+    }
+}
+
+/// The chat's agent could not be started. A request to continue would stay in
+/// the queue with nothing to send it, so it is taken back and the offer is
+/// open again.
+fn withdraw_continue(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
+    let db_path = {
+        let guard = state.lock().unwrap();
+        // The next daemon sends it.
+        if guard.shutting_down {
+            return;
+        }
+        guard.db_path.clone()
+    };
+    match WorkspaceStore::open_app(&db_path).and_then(|store| store.withdraw_continue(thread_id)) {
+        Ok(true) => {
+            let mut state = state.lock().unwrap();
+            broadcast(&mut state, ArchcarEvent::ChatQueueUpdated { thread_id });
+            broadcast(&mut state, ArchcarEvent::ChatStopChanged { thread_id });
+        }
+        Ok(false) => {}
+        Err(err) => {
+            warn!(thread_id, error = %format!("{err:#}"), "could not take back a request to continue");
+        }
+    }
 }
 
 /// The person answered the offer to continue a chat stopped at a usage limit.
@@ -1662,6 +1723,20 @@ fn continue_chat(
     stop_id: i64,
     cancel: bool,
 ) -> ArchcarResponse {
+    let (response, send_now) = answer_offer(state, thread_id, stop_id, cancel);
+    if send_now {
+        send_queue_now(state, thread_id);
+    }
+    response
+}
+
+/// Record the answer to the offer. Returns also whether to send the queue now.
+fn answer_offer(
+    state: &Arc<Mutex<ServerState>>,
+    thread_id: i64,
+    stop_id: i64,
+    cancel: bool,
+) -> (ArchcarResponse, bool) {
     let mut send_now = false;
     let response = with_store(state, |store| {
         if cancel {
@@ -1673,17 +1748,115 @@ fn continue_chat(
         stops.retain(|stop| stop.thread_id == thread_id);
         Ok(ArchcarResponse::ChatStops { stops })
     });
-    if matches!(response, ArchcarResponse::ChatStops { .. }) {
-        {
-            let mut state = state.lock().unwrap();
-            broadcast(&mut state, ArchcarEvent::ChatQueueUpdated { thread_id });
-            broadcast(&mut state, ArchcarEvent::ChatStopChanged { thread_id });
+    let answered = matches!(response, ArchcarResponse::ChatStops { .. });
+    if answered {
+        let mut state = state.lock().unwrap();
+        broadcast(&mut state, ArchcarEvent::ChatQueueUpdated { thread_id });
+        broadcast(&mut state, ArchcarEvent::ChatStopChanged { thread_id });
+    }
+    (response, answered && send_now)
+}
+
+/// Start the agents of chats that were told to continue, one per provider at a
+/// time as after a usage limit: all at once could be what ends the daemon
+/// again. The first ones start before this returns.
+fn send_resumed_chats(state: &Arc<Mutex<ServerState>>, chats: Vec<(i64, String)>) {
+    let mut rounds = resume_rounds(chats).into_iter();
+    for thread_id in rounds.next().unwrap_or_default() {
+        send_queue_now(state, thread_id);
+    }
+    if rounds.len() == 0 {
+        return;
+    }
+    let state = Arc::clone(state);
+    std::thread::spawn(move || {
+        for round in rounds {
+            std::thread::sleep(HELD_QUEUE_SPACING);
+            let db_path = {
+                let guard = state.lock().unwrap();
+                if guard.shutting_down {
+                    return;
+                }
+                guard.db_path.clone()
+            };
+            let stops = WorkspaceStore::open_app(&db_path)
+                .and_then(|store| store.list_chat_stops(false))
+                .inspect_err(|err| {
+                    warn!(error = %format!("{err:#}"), "could not look which chats still continue");
+                });
+            for thread_id in round {
+                // Not one that was taken back, or has gone on by now.
+                let wanted = stops.as_ref().map_or(true, |stops| {
+                    stops
+                        .iter()
+                        .any(|stop| stop.thread_id == thread_id && stop.continuing)
+                });
+                if wanted {
+                    send_queue_now(&state, thread_id);
+                } else {
+                    // Something else may wait there, and nothing looked at the
+                    // queue while the chat waited for its turn.
+                    drain_queued_input_for_thread(&state, thread_id);
+                }
+            }
         }
+    });
+}
+
+/// `chats` as `(thread, provider)`, in rounds with one chat per provider.
+fn resume_rounds(chats: Vec<(i64, String)>) -> Vec<Vec<i64>> {
+    let mut taken: HashMap<String, usize> = HashMap::new();
+    let mut rounds: Vec<Vec<i64>> = Vec::new();
+    for (thread_id, provider) in chats {
+        let round = taken.entry(provider).or_default();
+        if rounds.len() == *round {
+            rounds.push(Vec::new());
+        }
+        rounds[*round].push(thread_id);
+        *round += 1;
+    }
+    rounds
+}
+
+/// Continue every chat whose turn was cut off, except those cut off again right
+/// after they were resumed: one of them may be what ends the daemon. One that
+/// cannot be continued does not keep the others from it. Answers with the stops
+/// that are left.
+fn resume_interrupted_chats(state: &Arc<Mutex<ServerState>>) -> ArchcarResponse {
+    let listed = with_store(state, |store| {
+        Ok(ArchcarResponse::ChatStops {
+            stops: store.list_chat_stops(false)?,
+        })
+    });
+    let ArchcarResponse::ChatStops { stops } = listed else {
+        return listed;
+    };
+    let cut_off = |stop: &crate::turn_stop::ChatStop| {
+        stop.cause == crate::turn_stop::TurnStopCause::Interrupted
+    };
+    let mut failed = None;
+    let mut resumed = Vec::new();
+    for stop in stops
+        .iter()
+        .filter(|stop| cut_off(stop) && stop.can_continue && !stop.cut_off_again)
+    {
+        let (response, send_now) = answer_offer(state, stop.thread_id, stop.id, false);
         if send_now {
-            drain_queued_input_for_thread(state, thread_id);
+            resumed.push((stop.thread_id, stop.provider.clone()));
+        }
+        if let ArchcarResponse::Error { message } = response {
+            warn!(thread_id = stop.thread_id, error = %message, "could not resume a chat");
+            failed = Some(ArchcarResponse::Error { message });
         }
     }
-    response
+    send_resumed_chats(state, resumed);
+    failed.unwrap_or_else(|| {
+        with_store(state, |store| {
+            let mut stops = store.list_chat_stops(false)?;
+            stops.retain(cut_off);
+            Ok(ArchcarResponse::ChatStops { stops })
+        })
+    })
 }
 
 /// The person stopped a session: messages held for a usage limit must not
@@ -1722,6 +1895,9 @@ fn spawn_background_task_supervisor(state: &Arc<Mutex<ServerState>>, shutdown: A
                 if let Err(err) = release_queues_after_reset(&state, &mut released, now) {
                     warn!(error = %format!("{err:#}"), "could not release queues after a usage limit");
                 }
+            }
+            if let Err(err) = end_overdue_queued_edits(&state, now) {
+                warn!(error = %format!("{err:#}"), "could not end overdue edits of queued messages");
             }
             match tick_background_tasks(&state) {
                 Ok(tasks) if !tasks.is_empty() => {
@@ -1941,15 +2117,30 @@ fn drain_every_queued_chat_thread(state: &Arc<Mutex<ServerState>>) {
         Ok(guard) => guard.db_path.clone(),
         Err(_) => return,
     };
-    let thread_ids = match WorkspaceStore::open_app(&db_path)
-        .and_then(|store| store.list_queued_chat_thread_ids())
-    {
-        Ok(thread_ids) => thread_ids,
+    let queues = WorkspaceStore::open_app(&db_path).and_then(|store| {
+        // Resumed, but the last daemon ended before their agents had started.
+        let mut resumed = store.list_chat_stops(false)?;
+        resumed.retain(|stop| {
+            stop.continuing && stop.cause == crate::turn_stop::TurnStopCause::Interrupted
+        });
+        let mut waiting = store.list_queued_chat_thread_ids()?;
+        waiting.retain(|id| resumed.iter().all(|stop| stop.thread_id != *id));
+        Ok((waiting, resumed))
+    });
+    let (thread_ids, resumed) = match queues {
+        Ok(queues) => queues,
         Err(err) => {
             warn!(error = %format!("{err:#}"), "archcar could not list queued chat threads at startup");
             return;
         }
     };
+    let resumed = resumed.into_iter();
+    send_resumed_chats(
+        state,
+        resumed
+            .map(|stop| (stop.thread_id, stop.provider))
+            .collect(),
+    );
     if thread_ids.is_empty() {
         return;
     }
@@ -2745,6 +2936,22 @@ fn dispatch_request_with_auth(
                 },
             }
         }
+        ArchcarRequest::EditQueuedChatInput { queue_id, editing } => {
+            change_queued_input(state, |store| {
+                if editing {
+                    store.begin_queued_edit(queue_id, crate::turn_stop::epoch_now())
+                } else {
+                    store.cancel_queued_edit(queue_id)
+                }
+            })
+        }
+        ArchcarRequest::SaveQueuedChatInput {
+            queue_id,
+            input,
+            visible_input,
+        } => change_queued_input(state, |store| {
+            store.save_queued_edit(queue_id, &input, visible_input.as_deref())
+        }),
         ArchcarRequest::MoveQueuedChatInput { queue_id, up } => {
             let db_path = state.lock().unwrap().db_path.clone();
             let result = WorkspaceStore::open_app(&db_path).and_then(|store| {
@@ -5020,11 +5227,23 @@ fn dispatch_request_with_auth(
                 stops: store.list_chat_stops(include_past)?,
             })
         }),
+        ArchcarRequest::GetAlwaysContinue => with_store(state, |store| {
+            Ok(ArchcarResponse::AlwaysContinue {
+                enabled: store.always_continue(),
+            })
+        }),
+        ArchcarRequest::SetAlwaysContinue { enabled } => with_store(state, |store| {
+            store.set_always_continue(enabled)?;
+            Ok(ArchcarResponse::AlwaysContinue {
+                enabled: store.always_continue(),
+            })
+        }),
         ArchcarRequest::ContinueChat {
             thread_id,
             stop_id,
             cancel,
         } => continue_chat(state, thread_id, stop_id, cancel),
+        ArchcarRequest::ResumeInterruptedChats => resume_interrupted_chats(state),
         ArchcarRequest::ListArchductors {} => with_store(state, |store| {
             let mut archductors = store.list_archductors()?;
             note_running_archductors(state, &mut archductors);
@@ -6713,6 +6932,11 @@ fn queue_chat_input(
 ) -> ArchcarResponse {
     let db_path = state.lock().unwrap().db_path.clone();
     let is_user_input = kind == crate::archcar::protocol::ArchcarInputKind::User;
+    // The person sending is asking to try now: the plan may have been topped
+    // up, or they signed in again. What the daemon or another agent writes
+    // waits with the rest.
+    let by_the_person =
+        !from_agent && kind != crate::archcar::protocol::ArchcarInputKind::WatchUpdate;
     let queued = match WorkspaceStore::open_app(&db_path).and_then(|store| {
         let thread = store.get_chat_thread_record(thread_id)?;
         anyhow::ensure!(
@@ -6748,9 +6972,7 @@ fn queue_chat_input(
             }
             _ => (input.clone(), visible_input.clone()),
         };
-        // The person sending is asking to try now: the plan may have been topped
-        // up. What the daemon or another agent writes waits with the rest.
-        if !from_agent && kind != crate::archcar::protocol::ArchcarInputKind::WatchUpdate {
+        if by_the_person {
             store.resume_held_queue(thread_id)?;
         }
         store.enqueue_chat_input(
@@ -6782,7 +7004,11 @@ fn queue_chat_input(
         &mut state.lock().unwrap(),
         ArchcarEvent::ChatQueueUpdated { thread_id },
     );
-    drain_queued_input_for_thread(state, thread_id);
+    if by_the_person {
+        send_queue_now(state, thread_id);
+    } else {
+        drain_queued_input_for_thread(state, thread_id);
+    }
     ArchcarResponse::QueuedChatInput {
         input: queued_archcar_input_from_record(queued),
     }
@@ -6927,6 +7153,10 @@ fn drain_queued_input_once(state: &Arc<Mutex<ServerState>>, thread_id: i64) -> R
     else {
         return Ok(());
     };
+    // A person is editing it. It goes out once they are done.
+    if queued.editing_until.is_some() {
+        return Ok(());
+    }
     if queued.input_kind == crate::archcar::protocol::ArchcarInputKind::RawTerminal {
         warn!(
             thread_id,
@@ -7388,6 +7618,27 @@ fn live_session_handle_for_thread(
     })
 }
 
+/// Whether the thread has running sessions of this kind and all have failed.
+fn only_failed_sessions_for_thread(
+    state: &Arc<Mutex<ServerState>>,
+    thread_id: i64,
+    kind: SessionKind,
+) -> bool {
+    let Ok(guard) = state.lock() else {
+        return false;
+    };
+    let mut failed = guard.sessions.values().filter_map(|handle| {
+        let snapshot = handle.snapshot.lock().ok()?;
+        (snapshot.thread_id == thread_id
+            && snapshot.kind == kind
+            && snapshot.status == crate::workspace::ProcessStatus::Running)
+            .then_some(snapshot.runtime_state == AgentSessionState::Failed)
+    });
+    failed
+        .next()
+        .is_some_and(|first| first && failed.all(|other| other))
+}
+
 /// The workspace whose thread session must be started so a queued input can be
 /// delivered, or `None` when a session already exists (or the kind cannot be
 /// auto-started).
@@ -7408,18 +7659,28 @@ fn workspace_needing_session_for_queue(
     Some(workspace.name)
 }
 
-/// Start the session a queued input needs. Runs off-thread: spawning takes
-/// seconds and `ensure_chat_thread_session` drains the queue itself, which
-/// would re-enter the drain guard if it ran inline.
+/// Start the session a queued input needs, if the thread has none.
 fn start_session_for_queued_thread(
     state: &Arc<Mutex<ServerState>>,
     store: &WorkspaceStore,
     thread_id: i64,
     kind: SessionKind,
 ) {
-    let Some(workspace) = workspace_needing_session_for_queue(state, store, thread_id, kind) else {
-        return;
-    };
+    if let Some(workspace) = workspace_needing_session_for_queue(state, store, thread_id, kind) {
+        spawn_session_for_queue(state, store, workspace, thread_id, kind);
+    }
+}
+
+/// Runs off-thread: spawning takes seconds and `ensure_chat_thread_session`
+/// drains the queue itself, which would re-enter the drain guard if it ran
+/// inline. It also stops the thread's failed sessions first.
+fn spawn_session_for_queue(
+    state: &Arc<Mutex<ServerState>>,
+    store: &WorkspaceStore,
+    workspace: String,
+    thread_id: i64,
+    kind: SessionKind,
+) {
     info!(
         %workspace,
         thread_id,
@@ -7448,6 +7709,7 @@ fn start_session_for_queued_thread(
                 error = %message,
                 "archcar could not start session for queued chat input"
             );
+            withdraw_continue(&state, thread_id);
         }
     });
 }
@@ -7770,10 +8032,17 @@ fn handle_session_event(state: &Arc<Mutex<ServerState>>, event: ArchcarEvent) {
     };
     {
         let mut guard = state.lock().unwrap();
-        if let ArchcarEvent::SessionExited { session_id, .. } = &event {
-            guard.sessions.remove(session_id);
-        }
+        let ended = match &event {
+            ArchcarEvent::SessionExited { session_id, .. } => guard.sessions.remove(session_id),
+            _ => None,
+        };
         broadcast(&mut guard, event);
+        // Its last turn may have been cut off.
+        if let Some(thread_id) =
+            ended.and_then(|handle| handle.snapshot.lock().ok().map(|ended| ended.thread_id))
+        {
+            broadcast(&mut guard, ArchcarEvent::ChatStopChanged { thread_id });
+        }
     }
     if let Some(thread_id) = drain_thread_id {
         drain_queued_input_for_thread(state, thread_id);
@@ -7841,6 +8110,47 @@ fn pull_request_changed_event(
     })
 }
 
+/// Change one queued message, tell the clients, and send what may go now.
+fn change_queued_input(
+    state: &Arc<Mutex<ServerState>>,
+    change: impl FnOnce(&WorkspaceStore) -> Result<crate::workspace::QueuedChatInputRecord>,
+) -> ArchcarResponse {
+    let db_path = state.lock().unwrap().db_path.clone();
+    match WorkspaceStore::open_app(&db_path).and_then(|store| change(&store)) {
+        Ok(queued) => {
+            let thread_id = queued.thread_id;
+            broadcast(
+                &mut state.lock().unwrap(),
+                ArchcarEvent::ChatQueueUpdated { thread_id },
+            );
+            drain_queued_input_for_thread(state, thread_id);
+            ArchcarResponse::QueuedChatInput {
+                input: queued_archcar_input_from_record(queued),
+            }
+        }
+        Err(err) => ArchcarResponse::Error {
+            message: err.to_string(),
+        },
+    }
+}
+
+/// Send the messages whose edit nobody finished, as they were.
+fn end_overdue_queued_edits(state: &Arc<Mutex<ServerState>>, now: i64) -> Result<()> {
+    let db_path = state.lock().unwrap().db_path.clone();
+    for thread_id in WorkspaceStore::open_app(&db_path)?.end_overdue_queued_edits(now)? {
+        info!(
+            thread_id,
+            "an edit of a queued message was not finished in time"
+        );
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::ChatQueueUpdated { thread_id },
+        );
+        drain_queued_input_for_thread(state, thread_id);
+    }
+    Ok(())
+}
+
 fn queued_archcar_input_from_record(
     input: crate::workspace::QueuedChatInputRecord,
 ) -> QueuedArchcarInput {
@@ -7853,6 +8163,7 @@ fn queued_archcar_input_from_record(
         session_kind: input.session_kind,
         created_at: input.created_at,
         updated_at: input.updated_at,
+        editing_until: input.editing_until,
     }
 }
 
@@ -8432,6 +8743,7 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::ListTasks { .. }
             | ArchcarRequest::ListAttention {}
             | ArchcarRequest::ListChatStops { .. }
+            | ArchcarRequest::GetAlwaysContinue
             | ArchcarRequest::GetChatUsage { .. }
             | ArchcarRequest::GetUsageSummary { .. }
             | ArchcarRequest::ListArchductors {}
@@ -9654,6 +9966,8 @@ fn ensure_chat_thread_session(
                         usage_limit: false,
                     },
                 );
+                drop(guard);
+                withdraw_continue(&state_for_spawn, thread_id);
             }
         }
     });
@@ -10476,7 +10790,27 @@ fn finish_workspace_delete_with(
 }
 
 fn shutdown_managed_sessions(state: &Arc<Mutex<ServerState>>, reason: &str) -> Result<()> {
+    record_interrupted_turns(state);
     shutdown_managed_sessions_where(state, reason, |_| true)
+}
+
+/// The daemon is about to stop every agent. Whoever is in the middle of a turn
+/// can be resumed when it is back. A turn that still ends well takes this away.
+fn record_interrupted_turns(state: &Arc<Mutex<ServerState>>) {
+    let (db_path, sessions) = {
+        let guard = state.lock().unwrap();
+        let sessions = guard.sessions.keys().copied().collect::<Vec<_>>();
+        (guard.db_path.clone(), sessions)
+    };
+    let recorded = WorkspaceStore::open_app(&db_path).and_then(|store| {
+        for session_id in sessions {
+            store.record_interrupted_turn(session_id, true)?;
+        }
+        Ok(())
+    });
+    if let Err(err) = recorded {
+        warn!(error = %format!("{err:#}"), "could not record which turns the shutdown cuts off");
+    }
 }
 
 /// Stop this daemon's live sessions in one workspace before archive or delete
@@ -15184,6 +15518,68 @@ exit 1
         }))
     }
 
+    #[test]
+    fn a_message_being_edited_waits_and_goes_out_as_saved() {
+        for ending in ["saved", "cancelled", "forgotten"] {
+            let temp = tempfile::tempdir().unwrap();
+            let BusySession {
+                state,
+                snapshot,
+                command_rx,
+                store,
+                thread_id,
+            } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+            let queue_id = store.list_queued_chat_inputs(thread_id).unwrap()[0].id;
+            let until = store
+                .begin_queued_edit(queue_id, crate::turn_stop::epoch_now())
+                .unwrap()
+                .editing_until
+                .unwrap();
+
+            let completed = loop_turn_completed(&snapshot, FinishedTurn::Latest);
+            handle_session_event(&state, completed);
+            drain_every_queued_chat_thread(&state);
+            end_overdue_queued_edits(&state, until - 1).unwrap();
+            assert!(command_rx.try_recv().is_err(), "{ending}");
+            assert!(store
+                .claim_next_queued_chat_input(thread_id)
+                .unwrap()
+                .is_none());
+
+            match ending {
+                "saved" => {
+                    change_queued_input(&state, |store| {
+                        store.save_queued_edit(queue_id, "follow up, please", None)
+                    });
+                }
+                "cancelled" => {
+                    change_queued_input(&state, |store| store.cancel_queued_edit(queue_id));
+                }
+                _ => end_overdue_queued_edits(&state, until).unwrap(),
+            }
+            let expected = if ending == "saved" {
+                "follow up, please"
+            } else {
+                "follow up"
+            };
+            assert!(
+                matches!(
+                    command_rx.try_recv(),
+                    Ok(SessionCommand::SendQueuedInput { claim, .. }) if claim.input == expected
+                ),
+                "{ending}"
+            );
+            // It is gone, and says so.
+            let late = change_queued_input(&state, |store| {
+                store.save_queued_edit(queue_id, "too late", None)
+            });
+            assert!(
+                matches!(&late, ArchcarResponse::Error { message } if message.contains("already sent")),
+                "{late:?}"
+            );
+        }
+    }
+
     /// Failure this guards: the refused turn completes like any other, so
     /// every waiting message used to be sent into the used-up plan window and
     /// refused in turn.
@@ -15387,6 +15783,229 @@ exit 1
             assert_eq!(left.len(), 1);
             assert_eq!(left[0].input, "follow up");
         }
+    }
+
+    /// Failure this guards: the chat's session had failed while its messages
+    /// waited. They stayed in the queue after the reset, and also when the
+    /// person sent another one, for example after signing in again.
+    #[test]
+    fn a_queue_sent_now_replaces_a_session_that_has_failed() {
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum Because {
+            Reset,
+            Continue,
+            Sent,
+            SentWithoutALimit,
+        }
+        let reset = 4_000_000_000;
+        for because in [
+            Because::Reset,
+            Because::Continue,
+            Because::Sent,
+            Because::SentWithoutALimit,
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let BusySession {
+                state,
+                snapshot,
+                command_rx,
+                store,
+                thread_id,
+            } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+            // With no usable reset time, "Continue" goes out at once.
+            let resets_at = if because == Because::Continue {
+                1_700_000_000
+            } else {
+                reset
+            };
+            if because != Because::SentWithoutALimit {
+                store
+                    .record_turn_stop(thread_id, &refused_until(resets_at))
+                    .unwrap();
+            }
+            {
+                let mut snapshot = snapshot.lock().unwrap();
+                snapshot.ready = false;
+                snapshot.runtime_state = AgentSessionState::Failed;
+            }
+            // Until then the failed session is left alone.
+            drain_every_queued_chat_thread(&state);
+            assert!(command_rx.try_recv().is_err());
+
+            match because {
+                Because::Reset => {
+                    release_queues_after_reset(&state, &mut HashMap::new(), reset + 60).unwrap();
+                }
+                Because::Continue => {
+                    let stop_id = store.list_chat_stops(false).unwrap()[0].id;
+                    continue_chat(&state, thread_id, stop_id, false);
+                }
+                Because::Sent | Because::SentWithoutALimit => {
+                    queue_chat_input(
+                        &state,
+                        thread_id,
+                        "try now".to_owned(),
+                        None,
+                        ArchcarInputKind::User,
+                        SessionKind::CLAUDE,
+                        true,
+                        false,
+                    );
+                }
+            }
+            // Replacing it starts with stopping it. Nothing answers here, so
+            // it ends there too, and no message may be lost by that.
+            let command = command_rx.recv_timeout(Duration::from_secs(10));
+            assert!(
+                matches!(command, Ok(SessionCommand::Kill(_))),
+                "{because:?}"
+            );
+            drop(command);
+            let left = || queued_inputs(&store, thread_id);
+            assert!(left().contains(&"follow up".to_owned()), "{because:?}");
+            if because != Because::Continue {
+                continue;
+            }
+            // No new agent came, so the offer is open again. It used to say
+            // that the chat continues, with no way to try once more.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while left() != ["follow up"] && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(left(), ["follow up"]);
+            let stop = &store.list_chat_stops(false).unwrap()[0];
+            assert!(stop.can_continue && !stop.continuing, "{stop:?}");
+        }
+    }
+
+    /// Failure this guards: resuming all chats started every agent at once.
+    #[test]
+    fn resumed_chats_start_one_per_provider_at_a_time() {
+        let chats = [
+            (1, "claude"),
+            (2, "claude"),
+            (3, "codex"),
+            (4, "claude"),
+            (5, "codex"),
+        ];
+        let chats = chats.map(|(id, provider)| (id, provider.to_owned()));
+        assert_eq!(
+            resume_rounds(chats.to_vec()),
+            [vec![1, 3], vec![2, 5], vec![4]]
+        );
+        assert!(resume_rounds(Vec::new()).is_empty());
+    }
+
+    /// Failure this guards: a turn cut off by the daemon's own end left no
+    /// trace a person could act on, and each chat had to be told to go on.
+    #[test]
+    fn turns_cut_off_by_a_shutdown_or_a_crash_of_the_daemon_can_be_resumed() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = app_paths(temp.path());
+        let store = seeded_workspace_store(&paths.database_path, &paths.logs_dir, temp.path());
+        let inputs = crate::provider_inputs::ProviderInputStore::new(paths.database_path.clone());
+        // (what became of the last message, its agent, the turn was cut off).
+        // The second agent is still there.
+        let gone = exited_child_pid();
+        let chats = [
+            ("written", gone, true),
+            ("acknowledged", std::process::id(), true),
+            ("terminal", gone, false),
+        ]
+        .map(|(state, pid, cut_off)| {
+            let thread = store
+                .create_chat_thread("berlin", "claude", state, None)
+                .unwrap();
+            let launch = store.session_launch("berlin", SessionKind::CLAUDE).unwrap();
+            let process = store
+                .record_session_process_for_thread("berlin", thread.id, &launch, pid)
+                .unwrap();
+            inputs
+                .enqueue(crate::provider_inputs::ProviderInputInput {
+                    id: state.to_owned(),
+                    provider: "claude".to_owned(),
+                    thread_id: thread.id,
+                    process_id: process.id,
+                    native_session_id: None,
+                    input_kind: "user".to_owned(),
+                    delivery: "auto".to_owned(),
+                    provider_input: "do it".to_owned(),
+                    visible_input: None,
+                })
+                .unwrap();
+            store
+                .conn
+                .execute(
+                    "UPDATE provider_inputs SET state = ?1 WHERE id = ?1",
+                    [state],
+                )
+                .unwrap();
+            (thread.id, cut_off)
+        });
+        reconcile_managed_sessions_on_startup(&paths).unwrap();
+        let stops = store.list_chat_stops(false).unwrap();
+        for (thread_id, cut_off) in chats {
+            let stop = stops.iter().find(|stop| stop.thread_id == thread_id);
+            assert_eq!(stop.is_some_and(|stop| stop.can_continue), cut_off);
+            // It holds nothing back: a message sent now goes out.
+            assert!(!store.chat_queue_is_held(thread_id).unwrap());
+        }
+    }
+
+    #[test]
+    fn resuming_all_continues_every_chat_that_was_cut_off() {
+        let temp = tempfile::tempdir().unwrap();
+        let BusySession {
+            state,
+            snapshot,
+            command_rx,
+            store,
+            thread_id,
+        } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        snapshot.lock().unwrap().ready = true;
+        let limited = store
+            .create_chat_thread("berlin", "claude", "Limited", None)
+            .unwrap()
+            .id;
+        store
+            .record_turn_stop(limited, &refused_until(4_000_000_000))
+            .unwrap();
+        store
+            .conn
+            .execute(
+                "INSERT INTO turn_stops (thread_id, provider, cause, stopped_at)
+                 VALUES (?1, 'claude', 'interrupted', 1)",
+                [thread_id],
+            )
+            .unwrap();
+        let looping = store
+            .create_chat_thread("berlin", "claude", "Looping", None)
+            .unwrap()
+            .id;
+        store
+            .conn
+            .execute(
+                "INSERT INTO turn_stops (thread_id, provider, cause, stopped_at, cleared_at, resumed_at)
+                 VALUES (?1, 'claude', 'interrupted', 1000, 2000, 2000),
+                        (?1, 'claude', 'interrupted', 2100, NULL, NULL)",
+                [looping],
+            )
+            .unwrap();
+        let response = resume_interrupted_chats(&state);
+        assert!(
+            matches!(&response, ArchcarResponse::ChatStops { stops }
+                if stops.len() == 2 && stops.iter().any(|stop| stop.thread_id == looping
+                    && stop.cut_off_again && stop.can_continue && !stop.continuing)),
+            "{response:?}"
+        );
+        assert!(store.list_queued_chat_inputs(looping).unwrap().is_empty());
+        assert!(matches!(
+            command_rx.try_recv(),
+            Ok(SessionCommand::SendQueuedInput { claim, .. })
+                if claim.visible_input.as_deref() == Some("Continue")
+        ));
+        // The chat at a usage limit still waits for its own answer.
+        assert!(store.list_queued_chat_inputs(limited).unwrap().is_empty());
     }
 
     /// The first chat shows whether the limit is gone before the next tries.

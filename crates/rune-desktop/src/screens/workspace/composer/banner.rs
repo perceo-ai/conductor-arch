@@ -19,9 +19,13 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
     let thread_id = target.thread_id;
     let state = app.screens.workspace.composer.chat(thread_id);
     let problem = state.and_then(|state| state.problem.as_ref());
+    let sign_in = model::sign_in(app, target).filter(|_| problem.is_none());
     let (title, hint, detail) = match (problem, model::shown_failure(app, thread_id)) {
         (Some(Problem::Send(why)), _) => (copy::SEND_FAILED, copy::SEND_FAILED_HINT, why.as_str()),
         (Some(Problem::Change(why)), _) => (copy::CHANGE_FAILED, "", why.as_str()),
+        (Some(Problem::Edit(why)), _) => (copy::EDIT_FAILED, copy::EDIT_FAILED_HINT, why.as_str()),
+        (Some(Problem::Late), _) => (copy::EDIT_LATE, copy::EDIT_LATE_HINT, ""),
+        (None, Some(why)) if sign_in.is_some() => (copy::SIGNED_OUT, copy::SIGNED_OUT_HINT, why),
         (None, Some(why)) if target.session.is_some_and(|session| session.ready) => {
             (copy::TURN_FAILED, copy::TURN_FAILED_HINT, why)
         }
@@ -48,8 +52,16 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
         &ui.kit,
         &copy_key,
         copied::COPY_ERROR,
-        format!("{title}\n{detail}"),
+        format!("{title}\n{detail}").trim_end().to_owned(),
     );
+    let sign_in = sign_in.map(|_| {
+        Button::new(copy::SIGN_IN)
+            .variant(ButtonVariant::Contrast)
+            .help(copy::SIGN_IN_HELP)
+            .on_press(move |app: &mut AppState| update(app, Msg::SignIn { thread_id }))
+            .build(&ui.kit)
+            .key(keys::control(thread_id, keys::SIGN_IN))
+    });
     let restart = Button::new(copy::RESTART_AGENT)
         .variant(ButtonVariant::Outline)
         .on_press(move |app: &mut AppState| update(app, Msg::RestartAgent { thread_id }))
@@ -74,6 +86,7 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
             .child(icon(&icons::ALERT, size::ICON).color(tint.foreground.into()))
             .child(words)
             .child(copy_why)
+            .children(sign_in)
             .child(restart)
             .child(dismiss),
     ))

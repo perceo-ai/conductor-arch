@@ -12,11 +12,11 @@ use crate::state::Route;
 use crate::strings::settings::general as copy;
 use crate::testing::{FakeDaemon, Harness};
 
-fn general(daemon: FakeDaemon) -> Harness {
+pub(super) fn general(daemon: FakeDaemon) -> Harness {
     Harness::builder().route(Route::Settings).daemon(daemon).start()
 }
 
-fn says(harness: &Harness, text: &str) -> bool {
+pub(super) fn says(harness: &Harness, text: &str) -> bool {
     harness.texts().iter().any(|have| have.contains(text))
 }
 

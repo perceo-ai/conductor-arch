@@ -17,7 +17,7 @@ use super::send::{self, Delivery};
 use super::sources;
 use super::state::Problem;
 use super::tasks;
-use super::usage_limit;
+use super::{cut_off, edit, usage_limit};
 use crate::commands::CommandId;
 use crate::daemon::DaemonError;
 use crate::domain::chat::Effort;
@@ -25,7 +25,7 @@ use crate::screens::host_setup::{self, usage as limits};
 use crate::screens::workspace::chat::{self, Phase};
 use super::keys;
 use crate::screens::workspace::chats;
-use crate::screens::workspace::terminal::TerminalId;
+use crate::screens::workspace::terminal::{self, TerminalId};
 use crate::state::AppState;
 use crate::strings::composer as copy;
 use crate::ui::overlay;
@@ -39,6 +39,8 @@ pub enum QueueAction {
     MoveDown,
     /// Send it into the running turn instead of waiting.
     SendNow,
+    /// Put it in the input to change it. It is not sent meanwhile.
+    Edit,
     Remove,
 }
 
@@ -69,6 +71,8 @@ pub enum Msg {
         queue_id: i64,
         action: QueueAction,
     },
+    /// Leave the queued message being edited as it was.
+    CancelEdit { thread_id: i64 },
     /// Continue after the usage limit that stopped the chat, or take that
     /// back.
     Continue { thread_id: i64, stop_id: i64, cancel: bool },
@@ -76,7 +80,11 @@ pub enum Msg {
     StopTask { thread_id: i64, task_id: String },
     /// Show one of them, by the id of its row.
     ShowTask { thread_id: i64, row: String },
+    /// Go on with the turn that was cut off, or with `all` of them.
+    Resume { thread_id: i64, stop_id: i64, all: bool },
     RestartAgent { thread_id: i64 },
+    /// Run the agent's own sign-in in a terminal of the workspace.
+    SignIn { thread_id: i64 },
     DismissProblem { thread_id: i64 },
 }
 
@@ -86,6 +94,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::Edited { thread_id } => edited(app, thread_id),
         Msg::Send { thread_id, delivery } => send::send(app, thread_id, delivery),
         Msg::Stop { thread_id } => stop(app, thread_id),
+        Msg::CancelEdit { thread_id } => edit::cancel(app, thread_id),
         Msg::MenuStep { thread_id, step } => {
             let Some(menu) = menu(app, thread_id) else {
                 return;
@@ -129,7 +138,9 @@ pub fn update(app: &mut AppState, msg: Msg) {
         }
         Msg::StopTask { thread_id, task_id } => tasks::stop(app, thread_id, task_id),
         Msg::ShowTask { thread_id, row } => tasks::show(app, thread_id, row),
+        Msg::Resume { thread_id, stop_id, all } => cut_off::resume(app, thread_id, stop_id, all),
         Msg::RestartAgent { thread_id } => restart(app, thread_id),
+        Msg::SignIn { thread_id } => sign_in(app, thread_id),
         Msg::DismissProblem { thread_id } => {
             app.screens.workspace.composer.chat_mut(thread_id).problem = None;
             if model::session_failure(app, thread_id).is_some() {
@@ -227,6 +238,10 @@ fn queue(app: &mut AppState, thread_id: i64, queue_id: i64, action: QueueAction)
             send_queued_now(app, thread_id, queue_id);
             return;
         }
+        QueueAction::Edit => {
+            edit::begin(app, thread_id, queue_id);
+            return;
+        }
     };
     app.daemon.request(request, move |app, response| refresh(app, response.err()));
 }
@@ -263,6 +278,16 @@ fn send_queued_now(app: &mut AppState, thread_id: i64, queue_id: i64) {
     );
 }
 
+fn sign_in(app: &mut AppState, thread_id: i64) {
+    let Some(target) = model::target(app, thread_id) else {
+        return;
+    };
+    if let Some(command) = model::sign_in(app, &target) {
+        let (workspace, command) = (target.workspace, command.to_owned());
+        terminal::update(app, terminal::Msg::RunInTerminal { workspace, command });
+    }
+}
+
 fn restart(app: &mut AppState, thread_id: i64) {
     let Some(target) = model::target(app, thread_id) else {
         return;
@@ -292,6 +317,9 @@ pub fn showing(app: &mut AppState) {
     let on_screen = chats::drawn(app);
     if on_screen.iter().any(|thread_id| context::is_open(app, *thread_id)) {
         limits::load_if_stale(app);
+    }
+    for thread_id in &on_screen {
+        edit::settle(app, *thread_id);
     }
     if app.screens.workspace.composer.on_screen == on_screen {
         return;

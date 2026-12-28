@@ -493,13 +493,22 @@ enum ArchcarCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Continue a chat that a usage limit stopped: after the reset, or now if it has passed.
+    /// Continue a chat whose turn was cut off, or that a usage limit stopped: then after the reset.
     Continue {
         /// The chat's number, as `stops` prints it.
-        thread_id: i64,
+        #[arg(required_unless_present = "interrupted")]
+        thread_id: Option<i64>,
         /// Take it back before it has happened.
         #[arg(long)]
         cancel: bool,
+        /// Every chat whose turn was cut off by a crash or a restart.
+        #[arg(long, conflicts_with_all = ["thread_id", "cancel"])]
+        interrupted: bool,
+    },
+    /// Show whether chats continue by themselves after a usage limit, or turn that on or off.
+    AlwaysContinue {
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
     },
     /// How full a chat's context is, and what the chat has used in all.
     ChatUsage {
@@ -1262,6 +1271,12 @@ enum ArchcarQueueCommand {
     },
     List {
         thread_id: i64,
+    },
+    /// Replace the text of a queued message; its place in the queue stays.
+    Edit {
+        queue_id: i64,
+        #[arg(required = true)]
+        input: Vec<String>,
     },
     Remove {
         queue_id: i64,
@@ -2128,7 +2143,20 @@ fn run_cli() -> Result<()> {
                             ArchcarResponse::Error { message } => anyhow::bail!(message),
                             ArchcarResponse::QueuedChatInputs { inputs, .. } => {
                                 print!("{}", render_queued_archcar_inputs(&inputs));
+                                if !inputs.is_empty() && chat_waits_for_limit(&client, thread_id) {
+                                    println!("waiting for the usage limit");
+                                }
                             }
+                            response => print_archcar_response(response),
+                        }
+                    }
+                    ArchcarQueueCommand::Edit { queue_id, input } => {
+                        match client.send(ArchcarRequest::SaveQueuedChatInput {
+                            queue_id,
+                            input: input.join(" "),
+                            visible_input: None,
+                        })? {
+                            ArchcarResponse::Error { message } => anyhow::bail!(message),
                             response => print_archcar_response(response),
                         }
                     }
@@ -2795,7 +2823,17 @@ fn run_cli() -> Result<()> {
                         other => print_archcar_response(other),
                     }
                 }
-                ArchcarCommand::Continue { thread_id, cancel } => {
+                ArchcarCommand::Continue {
+                    thread_id: None, ..
+                } => match client.send(ArchcarRequest::ResumeInterruptedChats)? {
+                    ArchcarResponse::Error { message } => anyhow::bail!(message),
+                    response => print_archcar_response(response),
+                },
+                ArchcarCommand::Continue {
+                    thread_id: Some(thread_id),
+                    cancel,
+                    ..
+                } => {
                     let stops = match client.send(ArchcarRequest::ListChatStops {
                         include_past: false,
                     })? {
@@ -2812,6 +2850,18 @@ fn run_cli() -> Result<()> {
                         stop_id,
                         cancel,
                     })? {
+                        ArchcarResponse::Error { message } => anyhow::bail!(message),
+                        response => print_archcar_response(response),
+                    }
+                }
+                ArchcarCommand::AlwaysContinue { state } => {
+                    let request = match state {
+                        Some(state) => ArchcarRequest::SetAlwaysContinue {
+                            enabled: state == "on",
+                        },
+                        None => ArchcarRequest::GetAlwaysContinue,
+                    };
+                    match client.send(request)? {
                         ArchcarResponse::Error { message } => anyhow::bail!(message),
                         response => print_archcar_response(response),
                     }
@@ -6162,6 +6212,14 @@ fn print_archcar_response(response: ArchcarResponse) {
                 eprintln!("error: {error}");
             }
         }
+        ArchcarResponse::AlwaysContinue { enabled } => println!(
+            "{}",
+            if enabled {
+                "on: a chat stopped by a usage limit continues after the reset"
+            } else {
+                "off: a chat stopped by a usage limit asks first"
+            }
+        ),
         ArchcarResponse::ChatStops { stops } => {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -6523,12 +6581,18 @@ fn render_queued_archcar_inputs(inputs: &[QueuedArchcarInput]) -> String {
             .unwrap_or(&input.input)
             .replace('\n', " ");
         output.push_str(&format!(
-            "{} thread={} kind={:?} session_kind={:?} chars={} {}\n",
+            "{} thread={} kind={:?} session_kind={:?} chars={}{} {}\n",
             input.id,
             input.thread_id,
             input.kind,
             input.session_kind,
             input.input.chars().count(),
+            // It and what is behind it wait until the edit ends.
+            if input.editing_until.is_some() {
+                " being-edited"
+            } else {
+                ""
+            },
             preview
         ));
     }
@@ -9080,11 +9144,45 @@ mod tests {
             command_of(&["archductor", "archcar", "continue", "7", "--cancel"]),
             Command::Archcar {
                 command: ArchcarCommand::Continue {
-                    thread_id: 7,
-                    cancel: true
+                    thread_id: Some(7),
+                    cancel: true,
+                    interrupted: false
                 }
             }
         ));
+        assert!(matches!(
+            command_of(&["archductor", "archcar", "continue", "--interrupted"]),
+            Command::Archcar {
+                command: ArchcarCommand::Continue {
+                    thread_id: None,
+                    interrupted: true,
+                    ..
+                }
+            }
+        ));
+        for unclear in [&["continue"][..], &["continue", "7", "--interrupted"]] {
+            assert!(try_parse([&["archductor", "archcar"][..], unclear].concat()).is_err());
+        }
+    }
+
+    #[test]
+    fn always_continue_shows_or_takes_on_or_off() {
+        for (arguments, expected) in [
+            (vec!["archductor", "archcar", "always-continue"], None),
+            (
+                vec!["archductor", "archcar", "always-continue", "on"],
+                Some("on"),
+            ),
+        ] {
+            let Command::Archcar {
+                command: ArchcarCommand::AlwaysContinue { state },
+            } = command_of(&arguments)
+            else {
+                panic!("{arguments:?} is the always-continue command");
+            };
+            assert_eq!(state.as_deref(), expected);
+        }
+        assert!(try_parse(["archductor", "archcar", "always-continue", "maybe"]).is_err());
     }
 
     #[test]
@@ -10153,6 +10251,27 @@ text = "#f0f0f0"
             panic!("expected archcar queue remove");
         };
         assert_eq!(queue_id, 99);
+
+        let edit = try_parse([
+            "archductor",
+            "archcar",
+            "queue",
+            "edit",
+            "99",
+            "fix",
+            "both",
+        ]);
+        let Command::Archcar {
+            command:
+                ArchcarCommand::Queue {
+                    command: ArchcarQueueCommand::Edit { queue_id, input },
+                },
+        } = edit.unwrap().command
+        else {
+            panic!("expected archcar queue edit");
+        };
+        assert_eq!((queue_id, input.join(" ").as_str()), (99, "fix both"));
+        assert!(try_parse(["archductor", "archcar", "queue", "edit", "99"]).is_err());
     }
 
     #[test]

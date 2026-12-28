@@ -110,6 +110,31 @@ impl ProviderInputStore {
         self.update_state(id, ProviderInputState::Acknowledged, acknowledgement, None)
     }
 
+    /// The turn that answered an input is over, and with it every message the
+    /// agent of `process_id` had taken in by `ended`: also those it took in
+    /// while the turn was running. When this is saved late, a turn begun since
+    /// keeps its own.
+    pub fn finish(&self, id: &str, process_id: i64, ended: &str) -> Result<()> {
+        self.mark_terminal(id)?;
+        self.open()?.execute(
+            "UPDATE provider_inputs SET state = 'terminal', updated_at = ?2
+              WHERE process_id = ?1 AND state = 'acknowledged' AND updated_at <= ?3",
+            params![process_id, timestamp(), ended],
+        )?;
+        Ok(())
+    }
+
+    /// Whether nothing more is expected for this input: its turn is over, or
+    /// its message went back to the chat's queue.
+    pub fn is_settled(&self, id: &str) -> Result<bool> {
+        Ok(self.get(id)?.is_some_and(|input| {
+            matches!(
+                input.state,
+                ProviderInputState::Terminal | ProviderInputState::Failed
+            )
+        }))
+    }
+
     pub fn mark_terminal(&self, id: &str) -> Result<()> {
         self.update_state(id, ProviderInputState::Terminal, None, None)
     }

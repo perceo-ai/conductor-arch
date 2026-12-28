@@ -33,6 +33,8 @@ archductor archcar chat-usage 12     # how full chat 12's context is, and what i
 archductor archcar usage-summary --by model  # tokens and estimated cost; --days 30, --by day/agent/workspace/chat, --json
 archductor archcar stops             # chats stopped by a usage limit, spending or sign-in; --all for past ones
 archductor archcar continue 12       # continue chat 12 after its usage limit resets; --cancel to take it back
+archductor archcar continue --interrupted  # continue every chat whose turn a crash or restart cut off
+archductor archcar always-continue on  # do that for every limit from now on; `off` by default
 archductor archcar inventory-snapshot  # repositories, workspaces, and active chats in one request
 ```
 
@@ -279,6 +281,7 @@ archductor archcar reopen-chat <thread-id>              # bring one back with it
 archductor archcar fork-chat <thread-id> --through-message-id <id>
 
 archductor archcar queue list <thread-id>
+archductor archcar queue edit <queue-id> <text>
 archductor archcar queue remove <queue-id>
 archductor archcar interactions list --all
 archductor archcar interactions allow <id> --always

@@ -48,6 +48,10 @@ pub fn key(app: &mut AppState, thread_id: i64, event: &KeyEvent) -> bool {
     }
     let key = model::draft_key(app, thread_id);
     let composer = &app.screens.workspace.composer;
+    // A queued message is being changed: an old one has no place in it.
+    if composer.editing(thread_id).is_some() {
+        return false;
+    }
     let draft = composer.draft(&key);
     let recall = composer.chat(thread_id).and_then(|chat| chat.recall.as_ref());
     let at = recall.filter(|recall| is_untouched(draft, recall)).map(|recall| recall.back);

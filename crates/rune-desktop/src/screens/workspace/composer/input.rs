@@ -79,18 +79,25 @@ pub(super) fn placeholder(app: &AppState, thread_id: i64) -> &'static str {
     }
 }
 
-/// The keys an open mention menu takes before the editor sees them. With
-/// no menu open, or while an input method is composing, it takes none.
+/// The keys an open mention menu takes before the editor sees them. With no
+/// menu open, only Escape, which ends the edit of a queued message. None while
+/// an input method is composing.
 fn menu_key(app: &mut AppState, thread_id: i64, event: &KeyEvent) -> bool {
     let key = model::draft_key(app, thread_id);
     if app.screens.workspace.composer.draft(&key).edit.is_composing() {
         return false;
     }
     let open = model::target(app, thread_id).and_then(|target| model::menu(app, &target));
-    let Some(menu) = open else {
-        return false;
-    };
     let plain = event.mods == Mods::NONE;
+    let Some(menu) = open else {
+        let leaves = plain
+            && event.key == Key::Escape
+            && app.screens.workspace.composer.editing(thread_id).is_some();
+        if leaves {
+            update(app, Msg::CancelEdit { thread_id });
+        }
+        return leaves;
+    };
     let msg = match event.key {
         Key::Down => Msg::MenuStep { thread_id, step: 1 },
         Key::Up => Msg::MenuStep { thread_id, step: -1 },

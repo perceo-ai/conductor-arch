@@ -62,6 +62,13 @@ pub mod general {
     pub const AGENTS_FAILED: &str = "The list of agents could not be loaded";
     pub const NO_AGENTS: &str = "No agent is ready to use on this machine.";
 
+    pub const LIMITS: &str = "Usage limits";
+    pub const ALWAYS_CONTINUE: &str = "Continue chats after a usage limit";
+    pub const ALWAYS_CONTINUE_DETAIL: &str = "When a limit stops a chat, let the agent continue after the reset without asking you. You can still stop each chat from continuing.";
+    pub const ALWAYS_CONTINUE_FAILED: &str =
+        "This could not be read. Archductor's background service may need an update.";
+    pub const ALWAYS_CONTINUE_NOT_SAVED: &str = "The setting was not changed";
+
     pub const SOUNDS: &str = "Sounds";
     pub const TURN_SOUND: &str = "Sound when a chat finishes";
     pub const TURN_SOUND_DETAIL: &str =

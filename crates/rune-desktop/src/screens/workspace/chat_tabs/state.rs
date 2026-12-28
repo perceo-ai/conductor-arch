@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{at_work, background, context};
+use super::{at_work, background, context, stopped};
 use crate::domain::chat::ThreadFacts;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::state::Resource;
@@ -47,6 +47,8 @@ pub struct State {
     pub background: background::State,
     /// What every live agent session is doing, for the sidebar's rows.
     pub at_work: at_work::State,
+    /// Which chats stopped and wait for a person.
+    pub stopped: stopped::State,
     /// Chats with a fork on its way.
     pub forking: BTreeSet<ChatId>,
     pub landing: Option<Landing>,

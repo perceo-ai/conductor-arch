@@ -55,6 +55,16 @@ pub const WAITING: &str = "Waiting for you";
 
 pub const QUEUE_LABEL: &str = "Queued messages";
 pub const QUEUE_HEADING: &str = "Queued";
+/// The same, with what they wait for.
+pub const QUEUE_AFTER_EDIT: &str = "Queued. Waiting until you finish editing";
+pub const QUEUE_AFTER_ANSWER: &str = "Queued. The agent needs your answer first";
+pub const QUEUE_AFTER_TURN: &str = "Queued. Sent when this turn ends";
+pub const QUEUE_AFTER_START: &str = "Queued. Sent when the agent is ready";
+pub const BEING_EDITED: &str = "Being edited";
+pub const EDIT: &str = "Edit";
+pub const EDITING: &str = "Editing a queued message";
+pub const SAVE_EDIT: &str = "Save";
+pub const CANCEL_EDIT: &str = "Cancel";
 pub const MOVE_UP: &str = "Move up";
 pub const MOVE_DOWN: &str = "Move down";
 pub const SEND_NOW: &str = "Send now";
@@ -76,6 +86,14 @@ pub const SESSION_FAILED_HINT: &str =
 pub const TURN_FAILED: &str = "The last message failed";
 pub const TURN_FAILED_HINT: &str = "Send a message to try again.";
 pub const CHANGE_FAILED: &str = "That change was not saved";
+pub const EDIT_FAILED: &str = "The queued message was not changed";
+pub const EDIT_FAILED_HINT: &str = "Your text is still in the box. Save it again, or cancel.";
+pub const EDIT_LATE: &str = "That message is no longer in the queue";
+pub const EDIT_LATE_HINT: &str = "It was sent or removed. Your text is in the box.";
+pub const SIGNED_OUT: &str = "The agent is signed out";
+pub const SIGNED_OUT_HINT: &str = "Sign in, then send your message again.";
+pub const SIGN_IN: &str = "Sign in";
+pub const SIGN_IN_HELP: &str = "Run the agent's own sign-in in a terminal";
 pub const RESTART_AGENT: &str = "Restart agent";
 pub const DISMISS: &str = "Dismiss";
 

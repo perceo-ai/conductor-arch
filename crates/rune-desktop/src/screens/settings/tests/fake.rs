@@ -126,6 +126,12 @@ pub fn daemon(files: &Files) -> FakeDaemon {
         ArchcarRequest::ListAgentProviders => Some(ArchcarResponse::AgentProviders {
             providers: vec![provider("claude", "Claude"), provider("codex", "Codex")],
         }),
+        ArchcarRequest::GetAlwaysContinue => {
+            Some(ArchcarResponse::AlwaysContinue { enabled: false })
+        }
+        ArchcarRequest::SetAlwaysContinue { enabled } => {
+            Some(ArchcarResponse::AlwaysContinue { enabled: *enabled })
+        }
         ArchcarRequest::GetKeepAwake => Some(keep_awake(true, true)),
         ArchcarRequest::SetKeepAwake { enabled } => Some(keep_awake(*enabled, true)),
         ArchcarRequest::RecoverWorkspaceLifecycleJobs => {

@@ -6,8 +6,9 @@
 //! they are heard as well as seen.
 //!
 //! A tab is marked as the Electron app marks it: a dot when its agent
-//! waits on an answer, a quieter one when a turn ended unseen, and nothing
-//! while the agent works.
+//! waits on an answer, a red one when it stopped and will not go on by
+//! itself, a quieter one when a turn ended unseen, and nothing while the
+//! agent works.
 //!
 //! A tab is one compact shell, as in the Electron app: its title, cut short
 //! when it is long, and its close button inside it at the end. The button
@@ -255,6 +256,7 @@ fn mark_color(theme: &Theme, mark: TabMark) -> Option<Rgba> {
     match mark {
         TabMark::None | TabMark::Working => None,
         TabMark::NeedsInput => Some(theme.status.warning),
+        TabMark::Stopped(_) => Some(theme.status.error),
         TabMark::Finished => Some(theme.text.faint),
     }
 }

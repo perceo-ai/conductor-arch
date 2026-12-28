@@ -1220,6 +1220,7 @@ mod tests {
             resets_at: None,
             shapes: Vec::new(),
             nothing_done: false,
+            not_begun: false,
         };
         store.record_turn_stop(thread_id, &stop).unwrap();
         let fill = crate::chat_usage::ContextFill {

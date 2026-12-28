@@ -568,8 +568,7 @@ private func connectedStore(
     let observing = Task { await store.observe() }
     try await Task.sleep(for: .milliseconds(150))
     let before = await daemon.receivedLines.count
-    // Threads, plan, queue and interactions answer; the timeline, refetched
-    // last, never does.
+    // Threads, plan, queue and interactions answer; the timeline never does.
     await daemon.respond(to: chatResponder(timelineNeverAnswers: true))
 
     await daemon.endEventConnection()
@@ -577,15 +576,16 @@ private func connectedStore(
     await session.reconnectNow()
     // The handshake has its own round trip; wait it out before the resync's clock starts.
     #expect(await eventually { await session.connectionState == .connected })
+    // The panels are asked for together, so they arrive in any order.
+    let refetches: Set = [
+        "list_chat_threads", "get_chat_plan", "list_queued_chat_inputs",
+        "list_provider_interactions", "get_chat_projection"
+    ]
     #expect(await eventually(within: resyncBudget) {
-        await daemon.receivedLines.dropFirst(before).compactMap(requestType).contains("get_chat_projection")
+        let sent = await daemon.receivedLines.dropFirst(before).compactMap(requestType)
+        return refetches.isSubset(of: sent)
     })
-    let sent = await daemon.receivedLines.dropFirst(before).compactMap(requestType)
-    #expect(sent.contains("list_chat_threads"))
-    #expect(sent.contains("get_chat_plan"))
-    #expect(sent.contains("list_queued_chat_inputs"))
-    #expect(sent.contains("list_provider_interactions"))
-    // Every earlier refetch succeeded while connected, but the resync is not
+    // Every other refetch succeeded while connected, but the resync is not
     // done, so nothing has cleared the mark mid-sequence.
     #expect(await session.connectionState == .connected)
     #expect(store.isStale)

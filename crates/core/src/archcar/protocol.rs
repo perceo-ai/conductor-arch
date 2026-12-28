@@ -236,6 +236,21 @@ pub enum ArchcarRequest {
     RemoveQueuedChatInput {
         queue_id: i64,
     },
+    /// A person starts editing a queued message, or (`editing: false`) leaves
+    /// it as it was. Meanwhile it and everything behind it stay queued, for
+    /// half an hour at most.
+    EditQueuedChatInput {
+        queue_id: i64,
+        editing: bool,
+    },
+    /// Replace the text of a queued message, which ends its edit. Its place in
+    /// the queue stays.
+    SaveQueuedChatInput {
+        queue_id: i64,
+        input: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visible_input: Option<String>,
+    },
     /// Put a chat into (or out of) plan mode. Both providers switch mid-session,
     /// so this takes effect on the live session as well as future ones.
     SetChatPlanMode {
@@ -1012,9 +1027,9 @@ pub enum ArchcarRequest {
         #[serde(default)]
         include_past: bool,
     },
-    /// Accept the offer to continue a chat that a usage limit stopped, or take
-    /// that back with `cancel`. It continues after the reset, or at once when
-    /// waiting would not help. `stop_id` is the stop the offer was read from;
+    /// Accept the offer to continue a chat that a usage limit stopped or whose
+    /// turn was cut off, or take that back with `cancel`. It continues after the
+    /// reset, or at once when waiting would not help. `stop_id` is the stop the offer was read from;
     /// a chat that has stopped anew since is left alone. Answers `chat_stops`
     /// with that chat's stop.
     ContinueChat {
@@ -1022,6 +1037,17 @@ pub enum ArchcarRequest {
         stop_id: i64,
         #[serde(default)]
         cancel: bool,
+    },
+    /// Continue every chat whose turn was cut off because its agent or the
+    /// daemon ended, except those that say `cut_off_again`. Answers `chat_stops`
+    /// with the ones cut off, of which those that go on now say `continuing`.
+    ResumeInterruptedChats,
+    /// Whether chats that a usage limit stops from now on continue after the
+    /// reset without being asked.
+    GetAlwaysContinue,
+    /// Turn that on or off. It is off until someone turns it on.
+    SetAlwaysContinue {
+        enabled: bool,
     },
     /// How full a chat's context is, and what the chat has used in all.
     GetChatUsage {
@@ -1697,6 +1723,9 @@ pub enum ArchcarResponse {
     ChatStops {
         stops: Vec<crate::turn_stop::ChatStop>,
     },
+    AlwaysContinue {
+        enabled: bool,
+    },
     ChatUsage {
         usage: crate::chat_usage::ChatUsage,
     },
@@ -1904,6 +1933,10 @@ pub struct QueuedArchcarInput {
     pub session_kind: SessionKind,
     pub created_at: String,
     pub updated_at: String,
+    /// Set while a person edits the message, which keeps it and everything
+    /// behind it in the queue: when that ends by itself, in epoch seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editing_until: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -2366,6 +2399,15 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::RemoveQueuedChatInput { queue_id } => {
             format!("remove_queued_chat_input queue_id={queue_id}")
         }
+        ArchcarRequest::EditQueuedChatInput { queue_id, editing } => {
+            format!("edit_queued_chat_input queue_id={queue_id} editing={editing}")
+        }
+        ArchcarRequest::SaveQueuedChatInput {
+            queue_id, input, ..
+        } => format!(
+            "save_queued_chat_input queue_id={queue_id} chars={}",
+            input.chars().count()
+        ),
         ArchcarRequest::SetChatPlanMode {
             thread_id,
             plan_mode,
@@ -2928,6 +2970,11 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ListAttention {} => "list_attention".to_owned(),
         ArchcarRequest::ListChatStops { include_past } => {
             format!("list_chat_stops include_past={include_past}")
+        }
+        ArchcarRequest::ResumeInterruptedChats => "resume_interrupted_chats".to_owned(),
+        ArchcarRequest::GetAlwaysContinue => "get_always_continue".to_owned(),
+        ArchcarRequest::SetAlwaysContinue { enabled } => {
+            format!("set_always_continue enabled={enabled}")
         }
         ArchcarRequest::ContinueChat {
             thread_id,
@@ -3592,6 +3639,9 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         ArchcarResponse::BackgroundTasks { tasks } => {
             format!("background_tasks count={}", tasks.len())
         }
+        ArchcarResponse::AlwaysContinue { enabled } => {
+            format!("always_continue enabled={enabled}")
+        }
         ArchcarResponse::ChatStops { stops } => format!("chat_stops count={}", stops.len()),
         ArchcarResponse::ChatUsage { usage } => {
             format!("chat_usage thread_id={}", usage.thread_id)
@@ -4193,6 +4243,7 @@ mod tests {
                 session_kind: SessionKind::CODEX,
                 created_at: "2026-07-23T12:00:00Z".to_owned(),
                 updated_at: "2026-07-23T12:00:01Z".to_owned(),
+                editing_until: None,
             };
             let json = serde_json::to_string(&queued).unwrap();
             assert_eq!(

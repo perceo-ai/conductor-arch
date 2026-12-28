@@ -1,6 +1,8 @@
 //! The chat tabs of a workspace: the strip, the closed-chats menu, the
 //! screen a new chat opens on, and forking a chat.
 
+use archductor_core::turn_stop::TurnStopCause;
+
 use crate::domain::chat::TabMark;
 use crate::strings::count;
 
@@ -73,6 +75,14 @@ pub const fn mark(mark: TabMark) -> Option<&'static str> {
         TabMark::None => None,
         TabMark::Working => Some("Working"),
         TabMark::NeedsInput => Some("Needs your answer"),
+        TabMark::Stopped(cause) => Some(match cause {
+            TurnStopCause::UsageLimit => "Usage limit reached",
+            TurnStopCause::SpendCap => "Out of credits",
+            TurnStopCause::SignIn => "Signed out",
+            TurnStopCause::RateLimit => "Too many requests",
+            TurnStopCause::Interrupted => "Cut off",
+            TurnStopCause::Unclear => "Stopped",
+        }),
         TabMark::Finished => Some("Finished"),
     }
 }

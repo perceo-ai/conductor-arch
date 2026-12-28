@@ -1,7 +1,9 @@
 //! The General section: what a new chat starts with, sounds, and keyboard
-//! shortcuts, remembered on this computer (`app.prefs`), and whether the
-//! machine is kept awake, which its daemon remembers.
+//! shortcuts, remembered on this computer (`app.prefs`), and what the
+//! daemon remembers for its machine: whether chats continue after a usage
+//! limit, and whether it is kept awake.
 
+mod always_continue;
 mod keep_awake;
 mod shortcuts;
 mod view;
@@ -41,6 +43,7 @@ pub struct State {
     pub recorders: HashMap<CommandId, ShortcutRecorderState>,
     /// The last shortcut that was refused, and why.
     pub refusal: shortcuts::Refusal,
+    pub always_continue: always_continue::State,
     pub keep_awake: keep_awake::State,
 }
 
@@ -50,6 +53,7 @@ impl Default for State {
             agents: Loaded::Loading,
             recorders: shortcuts::recorders(&Keymap::default()),
             refusal: None,
+            always_continue: always_continue::State::default(),
             keep_awake: keep_awake::State::default(),
         }
     }
@@ -65,6 +69,8 @@ pub enum Msg {
     },
     FlipTurnSound,
     FlipQuiet,
+    ReadAlwaysContinue,
+    FlipAlwaysContinue,
     ReadKeepAwake,
     FlipKeepAwake,
 }
@@ -74,6 +80,11 @@ pub fn entries() -> Vec<Entry> {
     let row = |id, title, detail| Entry::row(Section::General, id, title, detail);
     let mut entries = vec![
         row(AGENT_ROW, copy::AGENT, copy::AGENT_DETAIL),
+        row(
+            always_continue::ROW,
+            copy::ALWAYS_CONTINUE,
+            copy::ALWAYS_CONTINUE_DETAIL,
+        ),
         row(TURN_SOUND_ROW, copy::TURN_SOUND, copy::TURN_SOUND_DETAIL),
         row(QUIET_ROW, copy::QUIET, copy::QUIET_DETAIL),
         row(keep_awake::ROW, copy::KEEP_AWAKE, copy::KEEP_AWAKE_DETAIL),
@@ -86,10 +97,11 @@ pub fn entries() -> Vec<Entry> {
     entries
 }
 
-/// Ask the daemon which agents this machine has and whether it is kept
-/// awake, and show the shortcuts as
-/// they are saved.
+/// Ask the daemon which agents this machine has, whether chats continue by
+/// themselves and whether it is kept awake, and show the shortcuts as they
+/// are saved.
 pub fn load(app: &mut AppState) {
+    always_continue::load(app);
     keep_awake::load(app);
     let state = &mut app.screens.settings.general;
     state.recorders = shortcuts::recorders(&app.prefs.keymap);
@@ -136,6 +148,8 @@ pub fn update(app: &mut AppState, msg: Msg) {
             app.prefs.sounds.quiet_when_viewing = !app.prefs.sounds.quiet_when_viewing;
             save_prefs(app);
         }
+        Msg::ReadAlwaysContinue => always_continue::load(app),
+        Msg::FlipAlwaysContinue => always_continue::flip(app),
         Msg::ReadKeepAwake => keep_awake::load(app),
         Msg::FlipKeepAwake => keep_awake::flip(app),
     }

@@ -252,6 +252,12 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   staged concatenated under headings), whose sections overlapped. `scope`
   defaults to `"all"`, so clients that omit it keep the old default view.
   `get_commit_diff` takes an optional `path` to narrow a commit to one file.
+- Queue edits: `edit_queued_chat_input { queue_id, editing }` keeps a queued
+  message and those behind it from being sent while a person edits it, for half
+  an hour at most; `save_queued_chat_input { queue_id, input, visible_input }`
+  replaces the text and ends that. Both answer `queued_chat_input` and fail once
+  the message was sent, or if a person did not write it. `editing_until` is set
+  on a queued message meanwhile, and it cannot be moved.
 - Stopped chats: `list_chat_stops { include_past }` returns `chat_stops { stops }`,
   one per chat whose provider refused to go on, with `cause` (`usage_limit`,
   `spend_cap`, `sign_in`, `rate_limit`, `unclear`), `window` and `resets_at`.
@@ -264,8 +270,17 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   continuing; `continue_chat { thread_id, stop_id, cancel }` accepts that or
   takes it back, with the `id` of the stop that made the offer, and fails when
   the chat has stopped anew since. `continues_at` says when it would, absent
-  for at once. `continuing` is set in between. CLI:
-  `archductor archcar stops` and `archductor archcar continue`.
+  for at once. `continuing` is set in between. A chat whose turn was cut off
+  because its agent or the daemon ended has the cause `interrupted` and
+  continues at once; `resume_interrupted_chats` does that for all of them,
+  except those with `cut_off_again`: cut off within ten minutes of being
+  resumed. They continue only one at a time, with `continue_chat`. The agents
+  start one per provider every 20 seconds. If one cannot be started,
+  `continuing` ends and the offer is open again.
+  Treat a cause you do not know as `unclear`. `get_always_continue` and
+  `set_always_continue { enabled }` answer `always_continue { enabled }`: whether
+  later limits are accepted without asking. CLI: `archductor archcar stops`,
+  `archductor archcar continue` and `archductor archcar always-continue`.
 - Chat usage: `get_chat_usage { thread_id }` returns `chat_usage { usage }`:
   `context` (`used_tokens`, `window_tokens`, `percent`, `measured_at`), `tokens`
   (`input`, `cache_read`, `cache_write`, `output`, `thinking`),

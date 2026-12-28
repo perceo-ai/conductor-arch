@@ -5,6 +5,7 @@
 //! - `saved`: keeping drafts over a restart, and which chats have one.
 //! - `mention`: what `@`, `/` and `#` offer.
 //! - `send`: the one path a message takes out.
+//! - `edit`: a queued message, back in the input.
 //! - `controls`: model, effort, fast, plan and ask.
 //! - `recall`: Up and Down through what was sent before.
 //! - `typing`: typing with the keyboard elsewhere starts a message.
@@ -23,8 +24,10 @@
 mod banner;
 mod context;
 mod controls;
+mod cut_off;
 mod document;
 mod draft;
+mod edit;
 pub mod handoff;
 mod input;
 pub mod keys;

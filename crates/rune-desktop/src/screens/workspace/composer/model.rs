@@ -1,7 +1,9 @@
 //! What the composer of one chat shows, worked out from state.
 
 use archductor_core::archcar::harness_contract::ProviderInteractionKind;
+use archductor_core::agent_tools::login_command;
 use archductor_core::session_kind::SessionKind;
+use archductor_core::turn_stop::TurnStopCause;
 
 use super::limits::MENU_ROWS;
 use super::mention::{self, Choice, Kind, Mentionable};
@@ -11,6 +13,7 @@ use crate::domain::models;
 use crate::domain::{ChatId, WorkspaceId};
 use crate::screens::workspace::chat::{Limit, Phase};
 use crate::screens::workspace::ChatSummary;
+use crate::screens::workspace::chat_tabs::stopped;
 use crate::state::AppState;
 
 /// The chat a composer writes to, and where it stands.
@@ -74,10 +77,12 @@ pub fn target(app: &AppState, thread_id: i64) -> Option<Target> {
     })
 }
 
-/// The draft of chat `thread_id` on the machine in use.
+/// What is in the input of chat `thread_id` on the machine in use: its draft,
+/// or the queued message being edited.
 #[must_use]
 pub fn draft_key(app: &AppState, thread_id: i64) -> DraftKey {
-    (app.daemon.identity(), thread_id)
+    let editing = app.screens.workspace.composer.editing(thread_id);
+    (app.daemon.identity(), thread_id, editing.map(|editing| editing.queue_id))
 }
 
 /// Whether there is anything in the input of chat `thread_id` to send.
@@ -95,10 +100,12 @@ pub fn can_stop(app: &AppState, thread_id: i64) -> bool {
 }
 
 /// Whether the composer's one button is Stop: a turn is running and there
-/// is nothing typed to send. In every other case it is Send.
+/// is nothing typed to send. In every other case it is Send, or Save for a
+/// queued message.
 #[must_use]
 pub fn shows_stop(app: &AppState, thread_id: i64) -> bool {
-    can_stop(app, thread_id) && !can_send(app, thread_id)
+    let editing = app.screens.workspace.composer.editing(thread_id).is_some();
+    can_stop(app, thread_id) && !can_send(app, thread_id) && !editing
 }
 
 /// The plan waiting for approval, by the id of its request. While there is
@@ -137,6 +144,15 @@ pub fn shown_failure(app: &AppState, thread_id: i64) -> Option<&str> {
         return None;
     }
     session_failure(app, thread_id)
+}
+
+/// The command that signs in to the chat's agent, when the chat stopped
+/// because that is needed and its workspace has a terminal to run it in.
+#[must_use]
+pub fn sign_in(app: &AppState, target: &Target) -> Option<&'static str> {
+    target.workspace_id?;
+    let cause = stopped::cause(app, ChatId(target.thread_id))?;
+    (cause == TurnStopCause::SignIn).then(|| login_command(target.agent.as_str()))?
 }
 
 /// An open mention menu.

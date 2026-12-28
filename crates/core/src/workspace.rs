@@ -1084,6 +1084,10 @@ fn markdown_heading_title(body: &str) -> Option<String> {
         .filter(|title| !title.is_empty())
 }
 
+/// How long a queued message waits for an edit nobody finishes: the app that
+/// started it may have been closed.
+pub const QUEUE_EDIT_SECS: i64 = 30 * 60;
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct QueuedChatInputRecord {
     pub id: i64,
@@ -1094,6 +1098,10 @@ pub struct QueuedChatInputRecord {
     pub session_kind: SessionKind,
     pub created_at: String,
     pub updated_at: String,
+    /// Set while a person edits the message, which keeps it and everything
+    /// behind it in the queue: when that ends by itself, in epoch seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editing_until: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -8967,7 +8975,7 @@ mutation($threadId: ID!) {{
             "INSERT INTO chat_queued_inputs (
                 thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at
              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
-             RETURNING id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at",
+             RETURNING id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at, editing_until",
             params![
                 thread_id,
                 input,
@@ -8985,7 +8993,7 @@ mutation($threadId: ID!) {{
 
     pub fn list_queued_chat_inputs(&self, thread_id: i64) -> Result<Vec<QueuedChatInputRecord>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at
+            "SELECT id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at, editing_until
              FROM chat_queued_inputs
              WHERE thread_id = ?1
              ORDER BY id ASC",
@@ -9014,7 +9022,7 @@ mutation($threadId: ID!) {{
     ) -> Result<Option<QueuedChatInputRecord>> {
         self.conn
             .query_row(
-                "SELECT id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at
+                "SELECT id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at, editing_until
                  FROM chat_queued_inputs
                  WHERE thread_id = ?1
                  ORDER BY id ASC
@@ -9040,7 +9048,8 @@ mutation($threadId: ID!) {{
                    ORDER BY id ASC
                    LIMIT 1
                  )
-                 RETURNING id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at",
+                 AND editing_until IS NULL
+                 RETURNING id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at, editing_until",
                 [thread_id],
                 row_to_queued_chat_input,
             )
@@ -9078,7 +9087,7 @@ mutation($threadId: ID!) {{
              )
              SELECT COALESCE((SELECT MIN(id) FROM chat_queued_inputs), 1) - 1,
                     ?1, ?2, ?3, ?4, ?5, ?6, ?6
-             RETURNING id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at",
+             RETURNING id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at, editing_until",
             params![
                 thread_id,
                 input,
@@ -9146,7 +9155,7 @@ mutation($threadId: ID!) {{
                    LIMIT 1
                  )
                  AND substr(input, 1, length(?2)) = ?2
-                 RETURNING id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at",
+                 RETURNING id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at, editing_until",
                 params![thread_id, crate::archductors::WATCH_PREFIX],
                 row_to_queued_chat_input,
             )
@@ -9188,7 +9197,7 @@ mutation($threadId: ID!) {{
                     ?2, ?3, ?4, ?5, ?6, ?7, ?8
               WHERE ?3 != ?9 OR EXISTS (
                 SELECT 1 FROM turn_stops
-                 WHERE thread_id = ?2 AND cause = 'usage_limit'
+                 WHERE thread_id = ?2 AND cause IN ('usage_limit', 'interrupted')
                    AND cleared_at IS NULL AND parked_at IS NULL)",
             params![
                 input.id,
@@ -9213,6 +9222,85 @@ mutation($threadId: ID!) {{
                 .execute("DELETE FROM chat_queued_inputs WHERE id = ?1", [id])?;
         }
         Ok(existing)
+    }
+
+    /// Keep a queued message, and what waits behind it, in the queue while a
+    /// person edits it, for [`QUEUE_EDIT_SECS`] at most. Only a message a
+    /// person wrote can be edited.
+    pub fn begin_queued_edit(&self, id: i64, now: i64) -> Result<QueuedChatInputRecord> {
+        self.in_transaction(|store| {
+            store.conn.execute(
+                "UPDATE chat_queued_inputs SET editing_until = ?1 WHERE id = ?2",
+                [now + QUEUE_EDIT_SECS, id],
+            )?;
+            store.editable_queued_input(id)
+        })
+    }
+
+    /// Let an edited message go as it is.
+    pub fn cancel_queued_edit(&self, id: i64) -> Result<QueuedChatInputRecord> {
+        self.in_transaction(|store| {
+            store.conn.execute(
+                "UPDATE chat_queued_inputs SET editing_until = NULL WHERE id = ?1",
+                [id],
+            )?;
+            store.editable_queued_input(id)
+        })
+    }
+
+    /// Replace the text of a queued message, which ends its edit. What
+    /// Archductor asks the agent along with it stays.
+    pub fn save_queued_edit(
+        &self,
+        id: i64,
+        input: &str,
+        visible_input: Option<&str>,
+    ) -> Result<QueuedChatInputRecord> {
+        let input = input.trim();
+        anyhow::ensure!(!input.is_empty(), "queued chat input cannot be empty");
+        let now = timestamp();
+        self.in_transaction(|store| {
+            // Written first, so nothing can send the message in between.
+            store.conn.execute(
+                "UPDATE chat_queued_inputs SET editing_until = NULL, updated_at = ?1 WHERE id = ?2",
+                params![now, id],
+            )?;
+            let old = store.editable_queued_input(id)?;
+            let (_, request) = split_context_request(&old.input);
+            let visible = visible_input.or_else(|| (!request.is_empty()).then_some(input));
+            store.conn.execute(
+                "UPDATE chat_queued_inputs SET input = ?1, visible_input = ?2 WHERE id = ?3",
+                params![format!("{input}{request}"), visible, id],
+            )?;
+            store.touch_chat_thread(old.thread_id, &now)?;
+            store.editable_queued_input(id)
+        })
+    }
+
+    /// End the edits nobody finished in time. Returns the chats they were in.
+    pub fn end_overdue_queued_edits(&self, now: i64) -> Result<Vec<i64>> {
+        let mut stmt = self.conn.prepare_cached(
+            "UPDATE chat_queued_inputs SET editing_until = NULL
+              WHERE editing_until <= ?1 RETURNING thread_id",
+        )?;
+        let mut threads = stmt
+            .query_map([now], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        threads.sort_unstable();
+        threads.dedup();
+        Ok(threads)
+    }
+
+    fn editable_queued_input(&self, id: i64) -> Result<QueuedChatInputRecord> {
+        let queued = self
+            .get_queued_chat_input_optional(id)?
+            .with_context(|| format!("queued message {id} was already sent or removed"))?;
+        anyhow::ensure!(
+            queued.input_kind == ArchcarInputKind::User
+                && queued.input != crate::turn_stop::CONTINUE_INPUT,
+            "queued message {id} was not written by a person"
+        );
+        Ok(queued)
     }
 
     pub fn remove_queued_chat_input_at(
@@ -9255,12 +9343,21 @@ mutation($threadId: ID!) {{
             &list[pos + 1]
         };
         let current = &list[pos];
+        let (current_id, neighbor_id) = (current.id, neighbor.id);
         let now = timestamp();
         // Swap the two payloads atomically: if the second write failed on its own
         // the first would already be committed, leaving both rows holding the same
         // content and losing the neighbor's payload permanently.
         self.conn.execute_batch("BEGIN IMMEDIATE")?;
         let result = (|| -> Result<()> {
+            // The texts move and the edit would stay with the row.
+            let editing: bool = self.conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM chat_queued_inputs
+                  WHERE id IN (?1, ?2) AND editing_until IS NOT NULL)",
+                [current_id, neighbor_id],
+                |row| row.get(0),
+            )?;
+            anyhow::ensure!(!editing, "a queued message cannot move while it is edited");
             self.write_queued_payload(neighbor.id, current, &now)?;
             self.write_queued_payload(current.id, neighbor, &now)?;
             self.touch_chat_thread(thread_id, &now)?;
@@ -10875,7 +10972,7 @@ mutation($threadId: ID!) {{
     fn get_queued_chat_input_optional(&self, id: i64) -> Result<Option<QueuedChatInputRecord>> {
         self.conn
             .query_row(
-                "SELECT id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at
+                "SELECT id, thread_id, input, visible_input, input_kind, session_kind, created_at, updated_at, editing_until
                  FROM chat_queued_inputs
                  WHERE id = ?1",
                 [id],
@@ -12233,6 +12330,7 @@ fn row_to_queued_chat_input(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueuedC
         })?,
         created_at: row.get(6)?,
         updated_at: row.get(7)?,
+        editing_until: row.get(8)?,
     })
 }
 
@@ -13340,6 +13438,16 @@ impl ArchductorContextRequest {
     pub fn is_empty(&self) -> bool {
         self.naming.is_none() && self.summary.is_none()
     }
+}
+
+/// A provider-bound message, split into what was written and what
+/// [`WorkspaceStore::decorate_chat_input`] added behind it, if anything.
+pub fn split_context_request(input: &str) -> (&str, &str) {
+    let added = input
+        .rfind(ARCHDUCTOR_HIDDEN_INSTRUCTION_OPEN)
+        .filter(|_| input.ends_with(ARCHDUCTOR_HIDDEN_INSTRUCTION_CLOSE))
+        .filter(|at| input[..*at].ends_with("\n\n"));
+    input.split_at(added.map_or(input.len(), |at| at - 2))
 }
 
 /// Build the hidden block that asks the agent for names. It is appended to the
@@ -17438,6 +17546,80 @@ branch_prefix = "team"
         let front_id = store.list_queued_chat_inputs(thread.id).unwrap()[0].id;
         assert_eq!(store.move_queued_chat_input(front_id, true).unwrap(), None);
         assert_eq!(store.move_queued_chat_input(999_999, true).unwrap(), None);
+
+        // Texts swap rows, so neither may be the one being edited.
+        let ids: Vec<i64> = store
+            .list_queued_chat_inputs(thread.id)
+            .unwrap()
+            .iter()
+            .map(|queued| queued.id)
+            .collect();
+        store.begin_queued_edit(ids[1], 100).unwrap();
+        assert!(store.move_queued_chat_input(ids[1], true).is_err());
+        assert!(store.move_queued_chat_input(ids[2], true).is_err());
+        assert_eq!(order(&store), vec!["c", "a", "b"]);
+        assert!(store
+            .end_overdue_queued_edits(100 + QUEUE_EDIT_SECS - 1)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            store
+                .end_overdue_queued_edits(100 + QUEUE_EDIT_SECS)
+                .unwrap(),
+            [thread.id]
+        );
+        store.move_queued_chat_input(ids[2], true).unwrap();
+        assert_eq!(order(&store), vec!["c", "b", "a"]);
+    }
+
+    #[test]
+    fn a_saved_edit_keeps_what_archductor_asks_and_only_a_persons_message_can_be_edited() {
+        let (_temp, store) = test_workspace_store();
+        let thread = store
+            .create_chat_thread("berlin", "claude", "New Chat", None)
+            .unwrap();
+        let queue = |input: &str, visible: Option<&str>, kind| {
+            store
+                .enqueue_chat_input(thread.id, input, visible, kind, SessionKind::CLAUDE)
+                .unwrap()
+                .id
+        };
+        let request = archductor_naming_instruction(ChatNamingRequest::ChatOnly);
+        let decorated = format!("fix it\n\n{request}");
+        assert_eq!(
+            split_context_request(&decorated),
+            ("fix it", &decorated["fix it".len()..])
+        );
+        assert_eq!(split_context_request("fix it"), ("fix it", ""));
+
+        let id = queue(&decorated, Some("fix it"), ArchcarInputKind::User);
+        let saved = store.save_queued_edit(id, "fix both", None).unwrap();
+        assert_eq!(saved.input, format!("fix both\n\n{request}"));
+        assert_eq!(saved.visible_input.as_deref(), Some("fix both"));
+        let saved = store
+            .save_queued_edit(id, "see @a/b.rs", Some("see {b.rs}"))
+            .unwrap();
+        assert_eq!(saved.input, format!("see @a/b.rs\n\n{request}"));
+        assert_eq!(saved.visible_input.as_deref(), Some("see {b.rs}"));
+        assert!(store.save_queued_edit(id, "  ", None).is_err());
+
+        let watch = format!("{}\nchat 1 finished", crate::archductors::WATCH_PREFIX);
+        for id in [
+            queue(&watch, None, ArchcarInputKind::User),
+            queue(
+                crate::turn_stop::CONTINUE_INPUT,
+                Some("Continue"),
+                ArchcarInputKind::User,
+            ),
+            queue("review this", None, ArchcarInputKind::ReviewPrompt),
+        ] {
+            assert!(store.begin_queued_edit(id, 100).is_err());
+            assert!(store.save_queued_edit(id, "mine", None).is_err());
+        }
+        // A refusal changes nothing.
+        let queued = store.list_queued_chat_inputs(thread.id).unwrap();
+        assert!(queued.iter().all(|queued| queued.editing_until.is_none()));
+        assert_eq!(queued[1].input, watch);
     }
 
     #[test]
