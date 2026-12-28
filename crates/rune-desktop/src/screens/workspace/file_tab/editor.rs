@@ -5,7 +5,7 @@
 //! transparent textarea over a highlight layer, which vanished in
 //! forced-colours mode.
 
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, icon, row};
+use rune::{El, Key, KeyEvent, ScrollSpec, TextHighlight, Tx, col, icon, row};
 use rune_kit::{Button, ButtonVariant, CodeEditor};
 
 use super::state::{Editor, Mode, OpenFile, SaveState, TextLoad};
@@ -19,6 +19,26 @@ use crate::ui::{self, EmptyState, Ui, icons};
 
 /// Spaces per indent step. Two, always, as in the Electron app.
 const INDENT_SPACES: usize = 2;
+/// The mark on the text the editor was opened at.
+const FOUND: &str = "file-found";
+
+/// Once a frame: scroll to the text the editor was opened at, once it is
+/// here. The keyboard stays where it was, so a list of results can be
+/// stepped through. Returns whether it moved.
+pub fn on_tick(app: &mut AppState, tx: &mut Tx) -> bool {
+    let Some(workspace) = app.nav.workspace().map(str::to_owned) else {
+        return false;
+    };
+    let tab = app.screens.workspace.file_tab.tab_mut(&workspace);
+    let arrived = tab
+        .open
+        .as_mut()
+        .is_some_and(|file| file.mode == Mode::Edit && file.editor.take_reveal());
+    if arrived {
+        tx.scroll_center_unless_visible_in_instant("file-tab", FOUND);
+    }
+    arrived
+}
 
 pub fn view(ui: &Ui, workspace: &str, file: &OpenFile) -> El {
     let editor = &file.editor;
@@ -78,7 +98,11 @@ pub(super) fn refused(ui: &Ui, workspace: &str, refusal: &FileRefusal) -> El {
 fn code(ui: &Ui, workspace: &str, file: &OpenFile) -> El {
     let (lens, changed) = (workspace.to_owned(), workspace.to_owned());
     let leave_to = mode_key(file, Mode::Edit);
+    let found = file.editor.found().map(|found| {
+        TextHighlight::new(found, ui.theme.accent.wash.into()).key(FOUND)
+    });
     CodeEditor::new(&file.editor.buffer)
+        .text_highlights(found)
         .language_opt(file.language.grammar.map(str::to_owned))
         .syntax_theme(ui::syntax_theme(ui))
         .style(typography::CODE.into())
