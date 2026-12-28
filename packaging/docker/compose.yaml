@@ -1,6 +1,10 @@
 # Self-hosted archcar behind automatic HTTPS.
 #
-#   ARCHDUCTOR_DOMAIN=archductor.example.com docker compose up -d --build
+#   echo "ARCHDUCTOR_DOMAIN=archductor.example.com" > .env
+#   docker compose up -d --build
+#
+# Compose reads .env next to this file on every subcommand (up, exec, ps,
+# config), so the domain is set once.
 #
 # Caddy answers the ACME challenge and renews certificates on its own; the
 # daemon stays on the internal network and never speaks TLS itself. Mint
@@ -16,6 +20,9 @@ services:
       context: ../..
       dockerfile: packaging/docker/Dockerfile
     restart: unless-stopped
+    # The daemon runs as a non-root user; nothing in it needs setuid.
+    security_opt:
+      - no-new-privileges:true
     # Reachable only through Caddy; no host port on purpose. Uncomment to
     # also serve the raw TCP transport to a network you trust:
     # environment:
@@ -30,6 +37,8 @@ services:
   caddy:
     image: caddy:2
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "80:80"
       - "443:443"

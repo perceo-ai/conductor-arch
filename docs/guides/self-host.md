@@ -15,8 +15,15 @@ certificate).
 ```sh
 git clone https://github.com/perceo-ai/conductor-arch
 cd conductor-arch/packaging/docker
-ARCHDUCTOR_DOMAIN=archductor.example.com docker compose up -d --build
+echo "ARCHDUCTOR_DOMAIN=archductor.example.com" > .env
+docker compose up -d --build
 ```
+
+Compose reads `.env` next to `compose.yaml` on every command, so the domain
+is set once and every later `docker compose …` below picks it up — in a
+new shell or after a reboot too. Without it, Compose refuses to read the
+file at all. The file stays out of the image: `.dockerignore` excludes
+`.env` at any depth.
 
 The compose file builds the daemon image from the repository and starts two
 containers: `archcar` (the daemon, HTTP on an internal network only) and
@@ -33,13 +40,22 @@ curl https://archductor.example.com/healthz
 
 ```sh
 docker compose exec archcar archductor token create --name phone --level read
+docker compose exec archcar archductor token create --name ops --level manage
 docker compose exec archcar archductor token create --name me --level full
 docker compose exec archcar archductor token list
 docker compose exec archcar archductor token revoke phone
 ```
 
-New tokens are read-only unless you say otherwise; only `full` can run code
-or feed an agent. The daemon enforces the level on every request.
+There are three levels, and new tokens are `read` unless you say otherwise:
+
+- `read` — observe: listings, statuses, the event stream.
+- `manage` — also leave notes for you (todos, review comments). No code
+  execution, no agent input, no file, log or settings contents, no
+  credentials.
+- `full` — everything, including running code and prompting an agent.
+
+The daemon enforces the level on every request; the exact table is in
+[named tokens](remote-daemon.md#named-tokens).
 
 ## Point clients at it
 
@@ -79,10 +95,14 @@ clients that run agents elsewhere.
 
 - **Backup**: the three named volumes (`archductor-home`, `archductor-data`,
   `archductor-state`) are everything.
-- **Update**: `git pull && docker compose up -d --build`.
+- **Update**: `git pull && docker compose up -d --build` (the domain comes
+  from `.env`, so no prefix).
 - **Raw TCP transport** (for the CLI/desktop/phone clients): uncomment the
   `ARCHDUCTOR_ARCHCAR_LISTEN` lines in `compose.yaml` — and treat that port
   as cleartext: keep it on a network you trust, exactly as
   [the remote-daemon guide](remote-daemon.md) says.
-- The daemon's own HTTP listener stays loopback/internal; only Caddy faces
-  the internet.
+- The daemon listens on all interfaces inside its own container
+  (`ARCHDUCTOR_ARCHCAR_HTTP=0.0.0.0:7462` in the Dockerfile). It is
+  unreachable from outside only because the compose file publishes no host
+  port for it — Caddy is the only container with one, so don't add a
+  `ports:` entry for `7462`.

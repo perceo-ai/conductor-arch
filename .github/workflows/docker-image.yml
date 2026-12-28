@@ -34,6 +34,39 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Credential files stay out of the build context
+        run: |
+          set -u
+          # Plant dummy credential files where a real checkout could have
+          # them, then prove none reaches the Docker build context. The
+          # probe image copies the whole context, so anything the ignore
+          # rules miss shows up in its filesystem.
+          marker="DUMMY-CREDENTIAL-$(date +%s)"
+          mkdir -p packaging/docker .claude .context
+          for f in packaging/docker/.env .env .env.local \
+                   archcar.token crates/archcar.token archcar.tokens.json \
+                   archcar.oauth.json remote.json clients.json \
+                   apns-key.p8 .claude/settings.local.json .context/notes.md \
+                   settings.local.toml; do
+            mkdir -p "$(dirname "$f")"
+            printf '%s\n' "$marker" > "$f"
+          done
+          printf 'FROM alpine\nCOPY . /context\n' > /tmp/context-probe.Dockerfile
+          docker build -f /tmp/context-probe.Dockerfile -t context-probe .
+          leaked="$(docker run --rm context-probe grep -rl "$marker" /context || true)"
+          if [ -n "$leaked" ]; then
+            echo "credential files reached the build context:" >&2
+            echo "$leaked" >&2
+            exit 1
+          fi
+          # Clean the plants so the real build below sees a normal tree.
+          rm -f packaging/docker/.env .env .env.local \
+                archcar.token crates/archcar.token archcar.tokens.json \
+                archcar.oauth.json remote.json clients.json \
+                apns-key.p8 .claude/settings.local.json .context/notes.md \
+                settings.local.toml
+          docker rmi context-probe >/dev/null
+
       - name: Build the image
         run: docker build -f packaging/docker/Dockerfile -t archductor-selfhost .
 
@@ -82,10 +115,17 @@ jobs:
             --data '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"send_prompt","arguments":{"thread_id":1,"prompt":"hi"}}}')"
           echo "$body" | grep -q 'needs access level .full.' || fail "read token should be refused send_prompt: $body"
 
+          # The positive half of the pair above: the same call with the full
+          # token must get past the level gate. `list_workspaces` cannot
+          # show that, being read-level. Thread 1 does not exist here, so the
+          # call may still fail downstream; that is not a level refusal.
           body="$(curl -s -X POST http://127.0.0.1:7462/mcp \
             -H "Authorization: Bearer $full_token" \
-            --data '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_workspaces","arguments":{}}}')"
-          echo "$body" | grep -q '"isError":false' || fail "full token tool call failed: $body"
+            --data '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"send_prompt","arguments":{"thread_id":1,"prompt":"hi"}}}')"
+          echo "$body" | grep -q '"id":3' || fail "full token send_prompt got no tools/call reply: $body"
+          if echo "$body" | grep -q 'needs access level'; then
+            fail "full token should not be access-gated on send_prompt: $body"
+          fi
 
           echo "image smoke passed"
 
