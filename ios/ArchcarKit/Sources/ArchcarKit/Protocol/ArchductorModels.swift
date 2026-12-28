@@ -62,6 +62,10 @@ public enum ArchductorTargetSpec: Encodable, Equatable, Sendable {
 /// `select(threadID: archductor.threadID)`. That workspace is never in the
 /// inventory.
 public struct Archductor: Decodable, Equatable, Sendable, Identifiable, Hashable {
+    /// The hidden workspace every Archductor's chat lives in. An internal
+    /// name, never shown to a person.
+    public static let homeWorkspace = "@archductors"
+
     public let id: Int64
     public let threadID: Int64
     public let name: String

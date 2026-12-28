@@ -13,11 +13,12 @@ use crate::daemon::DaemonError;
 use crate::domain::chat::{Effort, Generation};
 use crate::domain::{ChatId, WorkspaceId};
 use crate::expect_response;
-use crate::state::{AppState, Load};
+use crate::state::{AppState, Load, Route};
 use crate::strings::chat_tabs as copy;
 use crate::ui::overlay;
 use crate::ui::prompt::Prompt;
 use crate::ui::toast::Toast;
+use crate::update::{self as shell, save_prefs};
 
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -93,6 +94,30 @@ pub(super) fn show(app: &mut AppState, workspace: WorkspaceId, chat: ChatId) {
     tabs.file_behind.insert(workspace);
     // The whole shell, so the tab's close button comes into view with it.
     tabs.reveal = Some(model::shell_key(chat));
+}
+
+/// Go to `chat` in the named workspace, from anywhere in the app. False, and
+/// nothing changes, when the app lists no such open workspace.
+pub fn go_to(app: &mut AppState, workspace: &str, chat: ChatId) -> bool {
+    let listed = app.inventory.workspace(workspace);
+    let Some(id) = listed
+        .filter(|facts| facts.lifecycle.in_sidebar())
+        .map(|facts| facts.id)
+    else {
+        return false;
+    };
+    // Remembered ahead of the list: a pane that has not read its chats yet,
+    // or read them before this one was opened, shows it once it has.
+    let daemon = app.daemon.identity();
+    app.prefs.view_mut(&daemon).last_chats.insert(id, chat);
+    save_prefs(app);
+    let tabs = &mut app.screens.workspace.chat_tabs;
+    tabs.file_behind.insert(id);
+    tabs.reveal = Some(model::shell_key(chat));
+    let name = workspace.to_owned();
+    shell::update(app, shell::Msg::Navigate(Route::Workspace { name }));
+    chats::refresh(app, id);
+    true
 }
 
 /// Add a chat the daemon just made to its workspace's list, and show it.

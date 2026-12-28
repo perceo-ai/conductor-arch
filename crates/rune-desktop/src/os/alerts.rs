@@ -12,11 +12,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rune::{AudioClip, AudioClipPlayer};
+use rune::{AppHandle, AudioClip, AudioClipPlayer, Tx};
 
 use super::log::{Category, Log};
-use crate::daemon::spawn_or_run;
+use crate::daemon::{DaemonId, spawn_or_run};
 use crate::domain::alerts::Disturb;
+use crate::screens::workspace::alerts;
+use crate::state::AppState;
 
 use super::flavor::Flavor;
 
@@ -29,9 +31,10 @@ const CHIME: &[u8] = include_bytes!("../../assets/sounds/turn-complete.wav");
 const CHIME_VOLUME: f32 = 0.6;
 const _: () = assert!(CHIME_VOLUME > 0.0 && CHIME_VOLUME <= 1.0);
 
-/// The key a notification carries its chat under, for whoever answers a
-/// click on one.
-pub const CHAT_KEY: &str = "chat";
+/// The key a notification carries its chat under. A click hands it back.
+const CHAT_KEY: &str = "chat";
+/// The key it carries the machine that chat is on under.
+const MACHINE_KEY: &str = "machine";
 
 /// One system notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +46,43 @@ pub struct Notice {
     pub body: String,
     /// The chat it is about, when it is about one.
     pub thread_id: Option<i64>,
+    /// The machine that chat is on: chat numbers are per machine.
+    pub machine: DaemonId,
+}
+
+/// What a clicked notification was about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Clicked {
+    pub thread_id: Option<i64>,
+    /// `None` on a notification from a version that did not say.
+    pub machine: Option<DaemonId>,
+}
+
+impl Clicked {
+    /// Read back what [`Notice::info`] wrote.
+    fn read<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Self {
+        Self {
+            thread_id: get(CHAT_KEY).and_then(|chat| chat.parse().ok()),
+            machine: get(MACHINE_KEY).and_then(|machine| serde_json::from_str(machine).ok()),
+        }
+    }
+}
+
+impl Notice {
+    /// What the notification carries, for a click to hand back: the key and
+    /// value of each part.
+    fn info(&self) -> Vec<(&'static str, String)> {
+        let Some(thread_id) = self.thread_id else {
+            return Vec::new();
+        };
+        let mut info = vec![(CHAT_KEY, thread_id.to_string())];
+        info.extend(
+            serde_json::to_string(&self.machine)
+                .ok()
+                .map(|machine| (MACHINE_KEY, machine)),
+        );
+        info
+    }
 }
 
 /// One thing scripted alerts were asked to do.
@@ -154,6 +194,26 @@ pub fn register(log: &Log) {
     }
 }
 
+/// Answer clicks on notifications: bring the window forward and open the
+/// chat. Call once, on the main thread, before the app runs: macOS hands the
+/// click that started the app only to whoever is listening by then. What is
+/// asked of `ui` before the window exists waits for it.
+///
+/// Windows and Linux deliver a click only while the app that posted runs.
+pub fn answer_clicks(ui: AppHandle<AppState>) {
+    rune_notify::on_click(move |click| {
+        let clicked = Clicked::read(|key| click.get(key));
+        match click.activation_token() {
+            Some(token) => ui.activate(token),
+            None => ui.open(),
+        }
+        ui.update(move |app: &mut AppState, tx: &mut Tx| {
+            alerts::open(app, &clicked);
+            tx.request_poll();
+        });
+    });
+}
+
 fn post(log: &Log, notice: &Notice) {
     static SAID_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
     if !rune_notify::available() {
@@ -170,10 +230,11 @@ fn post(log: &Log, notice: &Notice) {
     // for one event is one too many.
     let mut notification =
         rune_notify::Notification::new(&notice.id, &notice.title).body(&notice.body);
+    for (key, value) in notice.info() {
+        notification = notification.info(key, value);
+    }
     if let Some(thread_id) = notice.thread_id {
-        notification = notification
-            .info(CHAT_KEY, thread_id.to_string())
-            .group(format!("{CHAT_KEY}-{thread_id}"));
+        notification = notification.group(format!("{CHAT_KEY}-{thread_id}"));
     }
     if !rune_notify::post(&notification) {
         log.write(
@@ -203,7 +264,8 @@ fn play_chime() -> Result<(), String> {
 mod tests {
     use rune::AudioClip;
 
-    use super::{AlertCall, Alerts, CHIME, Notice};
+    use super::{AlertCall, Alerts, CHIME, Clicked, Notice};
+    use crate::daemon::DaemonId;
     use crate::domain::alerts::Disturb;
     use crate::os::Log;
 
@@ -222,6 +284,7 @@ mod tests {
             title: "payments-retry".to_owned(),
             body: "Done in 4m 12s".to_owned(),
             thread_id: Some(7),
+            machine: DaemonId::Local,
         };
         alerts.notify(&log, notice.clone());
         alerts.chime(&log);
@@ -230,6 +293,33 @@ mod tests {
             [AlertCall::Notify(notice), AlertCall::Chime]
         );
         assert_eq!(log.entries(), [] as [String; 0]);
+    }
+
+    #[test]
+    fn a_click_hands_back_the_chat_and_its_machine() {
+        let notice = |thread_id, machine| Notice {
+            id: "turn-1-7-completed".to_owned(),
+            title: "payments-retry".to_owned(),
+            body: "Done".to_owned(),
+            thread_id,
+            machine,
+        };
+        let read = |notice: &Notice| {
+            let info = notice.info();
+            Clicked::read(|key| {
+                let mut parts = info.iter();
+                parts.find_map(|(name, value)| (*name == key).then_some(value.as_str()))
+            })
+        };
+        for machine in [DaemonId::Local, DaemonId::Saved("studio".to_owned())] {
+            let clicked = read(&notice(Some(7), machine.clone()));
+            assert_eq!(clicked.thread_id, Some(7));
+            assert_eq!(clicked.machine, Some(machine));
+        }
+        assert_eq!(read(&notice(None, DaemonId::Local)).thread_id, None);
+        // One posted before the machine was carried still leads to its chat.
+        let old = Clicked::read(|key| (key == "chat").then_some("7"));
+        assert_eq!((old.thread_id, old.machine), (Some(7), None));
     }
 
     #[test]
