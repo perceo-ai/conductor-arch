@@ -21059,6 +21059,7 @@ default = true
                 raw_payload: Some("redacted".to_owned()),
                 inspectable: true,
                 origin: None,
+                exit_code: None,
                 images: vec![ProjectionImage {
                     media_type: "image/png".to_owned(),
                     bytes: 4,
@@ -21111,6 +21112,7 @@ default = true
                     parent_id: item.parent_id,
                     background_agent: item.background_agent,
                     origin: item.origin,
+                    exit_code: item.exit_code,
                     images: item
                         .images
                         .into_iter()

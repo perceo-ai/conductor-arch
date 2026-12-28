@@ -93,7 +93,7 @@ fn header(
         .gap(space::MD)
         .child(name(ctx, this, card, standing, title, opens.then_some(open)));
     if standing == Standing::Failed {
-        line = line.child(status(theme, standing));
+        line = line.child(failure(theme, this.exit_code));
     }
     if card.delegation {
         let count = card_copy::action_count(subagent::action_count(this));
@@ -211,15 +211,15 @@ fn mark(ctx: Ctx<'_>, this: &Row, card: &Card, standing: Standing) -> El {
         .key(keys::card_glyph(&this.id))
 }
 
-/// A failure, written out beside the card. The word is what says it; the
-/// colour only repeats it.
-fn status(theme: &Theme, standing: Standing) -> El {
-    let word = copy::FAILED;
+/// A failure, written out beside the card, with the exit code when there is
+/// one. The words are what say it; the colour only repeats them.
+fn failure(theme: &Theme, exit_code: Option<i32>) -> El {
+    let shown = card_copy::failed(exit_code);
     row()
         .items_center()
         .role("status")
-        .label(word)
-        .child(ui::label(word, typography::CAPTION, standing.color(theme)).a11y_hidden())
+        .label(card_copy::failed_aloud(exit_code))
+        .child(ui::label(&shown, typography::CAPTION, theme.status.error).a11y_hidden())
 }
 
 const fn glyph(glyph: Glyph) -> &'static rune::Icon {

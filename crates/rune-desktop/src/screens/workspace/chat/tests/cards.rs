@@ -77,6 +77,26 @@ fn nested(chat: &FakeChat, parent: &str, class: &str, title: &str, body: &str) -
     id
 }
 
+#[test]
+fn a_failed_command_shows_its_exit_code() {
+    let chat = chat();
+    chat.user("Run them.");
+    for (id, code) in [("made", Some(2)), ("quiet", None), ("ended", Some(0))] {
+        chat.push_item(ArchcarProjectionItem {
+            title: format!("make {id}"),
+            status: "failed".to_owned(),
+            exit_code: code,
+            ..item(id, "command_card", "")
+        });
+    }
+    let mut harness = open_in(&chat, builder(false));
+    assert!(harness.has_text("Exit code 2"), "{:?}", harness.texts());
+    let failed = harness.texts().iter().filter(|text| *text == copy::FAILED).count();
+    assert_eq!(failed, 2, "{:?}", harness.texts());
+    harness.assert_accessible();
+    assert!(harness.snapshot("chat-exit-code-dark").exists());
+}
+
 fn toggle(harness: &mut Harness, id: &str) {
     harness.click(&keys::card_toggle(id));
 }

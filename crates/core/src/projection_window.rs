@@ -216,6 +216,7 @@ mod tests {
             background_agent: false,
             images: Vec::new(),
             origin: None,
+            exit_code: None,
         }
     }
 

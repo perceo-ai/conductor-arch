@@ -299,6 +299,8 @@ pub struct Row {
     pub took_ms: Option<u64>,
     /// A background task that is a subagent, not a shell command.
     pub background_agent: bool,
+    /// How a command ended, when the agent said.
+    pub exit_code: Option<i32>,
     pub images: Vec<RowImage>,
     /// A user message the person did not write: an Archductor's watch update.
     pub automatic: bool,
@@ -327,6 +329,7 @@ impl Row {
             timeline_seq: item.timeline_seq,
             took_ms: None,
             background_agent: item.background_agent,
+            exit_code: item.exit_code,
             images: item.images.into_iter().map(RowImage::from).collect(),
             children: Vec::new(),
             revision: 0,
@@ -349,6 +352,7 @@ impl Row {
             timeline_seq: None,
             took_ms: None,
             background_agent: false,
+            exit_code: None,
             images: Vec::new(),
             automatic: false,
             children: Vec::new(),
@@ -381,6 +385,7 @@ impl Row {
         self.timeline_seq.hash(&mut hasher);
         self.took_ms.hash(&mut hasher);
         self.background_agent.hash(&mut hasher);
+        self.exit_code.hash(&mut hasher);
         self.images.hash(&mut hasher);
         self.automatic.hash(&mut hasher);
         for child in &self.children {

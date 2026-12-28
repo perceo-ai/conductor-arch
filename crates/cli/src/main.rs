@@ -4907,6 +4907,9 @@ fn format_chat_projection_item(item: &ArchcarProjectionItem, depth: usize, full:
         line.push(' ');
         line.push_str(title.lines().next().unwrap_or_default());
     }
+    if let Some(code) = item.exit_code.filter(|code| *code != 0) {
+        line.push_str(&format!(" (exit code {code})"));
+    }
     // A terminal cannot draw the image, so say it is there and how big it is.
     // The desktop timeline renders the same bytes inline.
     for image in &item.images {
@@ -8601,6 +8604,7 @@ mod tests {
             background_agent: false,
             images: Vec::new(),
             origin: None,
+            exit_code: None,
         }
     }
 

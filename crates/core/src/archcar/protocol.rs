@@ -2007,6 +2007,10 @@ pub struct ArchcarProjectionItem {
     /// every row stored before this was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// How a command ended, when the agent said. Absent otherwise, and from
+    /// a daemon that predates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
 }
 
 /// [`ArchcarProjectionItem::origin`] of an Archductor's watch update.
