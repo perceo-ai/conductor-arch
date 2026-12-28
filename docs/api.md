@@ -317,7 +317,24 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   `set_archductor_watch_paused { id, paused }` → `archductor { archductor }`.
   A target spec is `{kind: "workspace", workspace}` or `{kind: "chat",
   thread_id}`; a resolved target adds the chat's `workspace` and `title`. Any
-  change broadcasts `archductors_changed {}`. An Archductor's chat is an
+  change broadcasts `archductors_changed {}`. `list_archductor_actions { id,
+  limit? }` → `archductor_actions { id, actions }` lists what an Archductor did
+  lately, newest first (CLI: `archductor archductor actions <name>`). The daemon
+  notes a request as an Archductor's when the envelope carries its
+  `archductor_id`, which the CLI and the MCP server set inside its session.
+  `ask_decision { archductor_id, question, detail?, options? }` puts a decision
+  before the person, which stays in the Archductor's `decisions` until it is
+  settled, and broadcasts `decision_asked { thread_id, decision }`.
+  `reply_to_decision { decision_id, reply }` takes `{kind: "answer", text}`,
+  `{kind: "comment", text}` (it stays open) or `{kind: "ignore"}`; the reply is
+  queued in the Archductor's chat. `withdraw_decision { archductor_id,
+  decision_id }` takes a decision back. The envelope's `from_agent`, which the
+  CLI sets inside an agent's session and the MCP server always sets, says that
+  an agent sends a request. From an agent the daemon refuses every reply,
+  asking or withdrawing for another Archductor, changing what is queued in an
+  Archductor's chat, and a message worded like a reply. This guards against
+  mistakes, not against an agent that hides what it is. All three answer `archductor { archductor }` (CLI: `archductor archductor
+  decisions|ask|answer|comment|ignore|withdraw`). An Archductor's chat is an
   ordinary chat thread in the hidden workspace named by its `workspace` field
   (`@archductors`), so every chat RPC works on it; that workspace and its
   repository are left out of every workspace/repository listing. Deleting

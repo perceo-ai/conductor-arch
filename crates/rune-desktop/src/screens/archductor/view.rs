@@ -8,7 +8,9 @@ use archductor_core::archductors::Archductor;
 use rune::{El, col, icon, row};
 use rune_kit::{Button, ButtonVariant};
 
+use super::actions;
 use super::chips::Chip;
+use super::decisions;
 use super::update::{Msg, send};
 use crate::screens::workspace::chat::{self as timeline, Load as ChatLoad};
 use crate::screens::workspace::composer;
@@ -45,7 +47,8 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
                 .child(watching(app, ui, archductor)),
         )
         .child(chat(app, ui, archductor));
-    page.child(composer::view(app, ui, archductor.thread_id))
+    page.children(decisions::view(app, ui, archductor))
+        .child(composer::view(app, ui, archductor.thread_id))
         .key("archductor")
 }
 
@@ -97,6 +100,7 @@ fn header(app: &AppState, ui: &mut Ui, archductor: &Archductor) -> El {
         }))
         .build(&ui.kit)
         .key("archductor-pause");
+    let status = actions::status(app, ui, archductor);
     let more = Menu::new("archductor-more", copy::MORE)
         .entry(
             Item::new("rename", copy::RENAME, sidebar(Sidebar::AskRenameArchductor(id)))
@@ -113,6 +117,7 @@ fn header(app: &AppState, ui: &mut Ui, archductor: &Archductor) -> El {
         );
     PageHeader::new(&archductor.name)
         .detail(&detail)
+        .action(status)
         .action(choose)
         .action(pause)
         .action(more)

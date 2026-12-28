@@ -1888,7 +1888,8 @@ invalidates attention (see `store/reducer.ts`).
 
 **Daemon** `list_archductors`, `get_archductor`, `create_archductor`,
 `rename_archductor`, `delete_archductor`, `set_archductor_targets`,
-`set_archductor_watch_paused`; event `archductors_changed`.
+`set_archductor_watch_paused`, `ask_decision`, `reply_to_decision`,
+`withdraw_decision`; events `archductors_changed`, `decision_asked`.
 
 **Needs** WP-02, WP-09, WP-10, WP-11.
 

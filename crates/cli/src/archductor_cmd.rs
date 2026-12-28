@@ -5,11 +5,15 @@
 use anyhow::{Context, Result};
 use archductor_core::archcar::client::ArchcarClient;
 use archductor_core::archcar::protocol::{ArchcarInputKind, ArchcarRequest, ArchcarResponse};
+use archductor_core::archductor_actions::{ArchductorAction, ArchductorActionKind};
+use archductor_core::archductor_decisions::{ArchductorDecision, DecisionReply};
 use archductor_core::archductors::{
-    resolve_archductor, targets_summary, Archductor, ArchductorTarget, ArchductorTargetSpec,
+    acting_archductor, resolve_archductor, targets_summary, Archductor, ArchductorTarget,
+    ArchductorTargetSpec,
 };
+use archductor_core::chat_transcript::rfc3339_from_ms;
 use archductor_core::paths::AppPaths;
-use archductor_core::workspace::{SessionKind, WorkspaceStore};
+use archductor_core::workspace::{SessionKind, Workspace, WorkspaceStore};
 use clap::Subcommand;
 
 use crate::observe;
@@ -25,6 +29,15 @@ pub enum ArchductorCommand {
     Show {
         /// Id or name.
         archductor: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// What an Archductor did lately, newest first.
+    Actions {
+        /// Id or name.
+        archductor: String,
+        #[arg(long, default_value_t = archductor_core::archductor_actions::SHOWN)]
+        limit: usize,
         #[arg(long)]
         json: bool,
     },
@@ -87,6 +100,47 @@ pub enum ArchductorCommand {
         archductor: String,
         #[arg(required = true, trailing_var_arg = true)]
         message: Vec<String>,
+    },
+    /// What Archductors wait for the person to decide.
+    Decisions {
+        /// Id or name. Every Archductor when left out.
+        archductor: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Put a decision before the person, as an Archductor. The reply arrives
+    /// in its chat.
+    Ask {
+        archductor: String,
+        question: String,
+        /// What the person needs to know to decide.
+        #[arg(long)]
+        detail: Option<String>,
+        /// An answer to choose from. Repeatable.
+        #[arg(long = "option", value_name = "ANSWER")]
+        options: Vec<String>,
+    },
+    /// Answer a decision, with one of its options or in your own words.
+    Answer {
+        /// The number `decisions` shows.
+        decision: i64,
+        #[arg(required = true, trailing_var_arg = true)]
+        answer: Vec<String>,
+    },
+    /// Say something about a decision. It stays open.
+    Comment {
+        decision: i64,
+        #[arg(required = true, trailing_var_arg = true)]
+        comment: Vec<String>,
+    },
+    /// Leave a decision aside. The Archductor is told not to wait for it.
+    Ignore {
+        decision: i64,
+    },
+    /// Take back a decision an Archductor asked for.
+    Withdraw {
+        archductor: String,
+        decision: i64,
     },
     /// Read the Archductor's chat as turns, like `archductor chat`.
     Chat {
@@ -187,7 +241,63 @@ fn render_detail(archductor: &Archductor) -> String {
             out.push_str(&format!("  - {}\n", target.label()));
         }
     }
+    if !archductor.decisions.is_empty() {
+        out.push_str("decisions for you:\n");
+        for decision in &archductor.decisions {
+            out.push_str(&render_decision(decision));
+        }
+    }
     out
+}
+
+/// `  4  Merge now?`, then its detail and its options, each indented.
+fn render_decision(decision: &ArchductorDecision) -> String {
+    let mut out = format!("  {}\t{}\n", decision.id, decision.question);
+    for line in decision.detail.iter().flat_map(|detail| detail.lines()) {
+        out.push_str(&format!("\t{line}\n"));
+    }
+    for option in &decision.options {
+        out.push_str(&format!("\t- {option}\n"));
+    }
+    out
+}
+
+/// `2026-12-28T10:00:00Z  Sent a message  berlin · Fix login (#4)  Please rebase`.
+pub fn render_action(action: &ArchductorAction) -> String {
+    let at = action
+        .at
+        .parse::<u64>()
+        .map_or_else(|_| action.at.clone(), |at| rfc3339_from_ms(at * 1000));
+    let chat = match (&action.chat_title, action.thread_id) {
+        (Some(title), Some(id)) => Some(format!("{title} (#{id})")),
+        (Some(title), None) => Some(title.clone()),
+        (None, id) => id.map(|id| format!("#{id}")),
+    };
+    let place: Vec<String> = action.workspace.clone().into_iter().chain(chat).collect();
+    let mut line = format!("{at}\t{}\t{}", action.kind.words(), place.join(" \u{b7} "));
+    if let Some(detail) = &action.detail {
+        line.push('\t');
+        line.push_str(detail);
+    }
+    line
+}
+
+/// Note what an Archductor's own command did to a workspace. Commands that
+/// go through the daemon are noted there; these change the store directly.
+/// Failing to note it never fails the command.
+pub fn note_workspace_action(
+    store: &WorkspaceStore,
+    kind: ArchductorActionKind,
+    workspace: &Workspace,
+    detail: Option<&str>,
+) {
+    let Some(id) = acting_archductor() else {
+        return;
+    };
+    let noted = store.note_archductor_action(id, kind, workspace.id, &workspace.name, detail);
+    if let Err(err) = noted {
+        eprintln!("warning: could not note this action: {err:#}");
+    }
 }
 
 fn print_one(archductor: &Archductor, json: bool) -> Result<()> {
@@ -218,6 +328,28 @@ pub fn run(paths: &AppPaths, command: ArchductorCommand) -> Result<()> {
         }
         ArchductorCommand::Show { archductor, json } => {
             print_one(&resolve(&client, &archductor)?, json)?;
+        }
+        ArchductorCommand::Actions {
+            archductor,
+            limit,
+            json,
+        } => {
+            let id = resolve(&client, &archductor)?.id;
+            let limit = Some(limit);
+            let actions =
+                match request(&client, ArchcarRequest::ListArchductorActions { id, limit })? {
+                    ArchcarResponse::ArchductorActions { actions, .. } => actions,
+                    other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                };
+            if json {
+                println!("{}", serde_json::to_string_pretty(&actions)?);
+            } else if actions.is_empty() {
+                println!("It has done nothing yet.");
+            } else {
+                for action in &actions {
+                    println!("{}", render_action(action));
+                }
+            }
         }
         ArchductorCommand::Create {
             name,
@@ -340,6 +472,84 @@ pub fn run(paths: &AppPaths, command: ArchductorCommand) -> Result<()> {
                 found.name, found.id
             );
         }
+        ArchductorCommand::Decisions { archductor, json } => {
+            let all = match archductor {
+                Some(reference) => vec![resolve(&client, &reference)?],
+                None => list(&client)?,
+            };
+            let waiting: Vec<&Archductor> = all
+                .iter()
+                .filter(|archductor| !archductor.decisions.is_empty())
+                .collect();
+            if json {
+                let decisions: Vec<serde_json::Value> = waiting
+                    .iter()
+                    .map(|archductor| {
+                        serde_json::json!({
+                            "archductor_id": archductor.id,
+                            "archductor": archductor.name,
+                            "decisions": archductor.decisions,
+                        })
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&decisions)?);
+            } else if waiting.is_empty() {
+                println!("Nothing to decide.");
+            } else {
+                for archductor in waiting {
+                    println!("{} (id {})", archductor.name, archductor.id);
+                    for decision in &archductor.decisions {
+                        print!("{}", render_decision(decision));
+                    }
+                }
+            }
+        }
+        ArchductorCommand::Ask {
+            archductor,
+            question,
+            detail,
+            options,
+        } => {
+            let asked = one(request(
+                &client,
+                ArchcarRequest::AskDecision {
+                    archductor_id: resolve(&client, &archductor)?.id,
+                    question,
+                    detail,
+                    options,
+                },
+            )?)?;
+            if let Some(decision) = asked.decisions.last() {
+                print!("asked\n{}", render_decision(decision));
+            }
+        }
+        ArchductorCommand::Answer { decision, answer } => {
+            let text = answer.join(" ");
+            let name = reply(&client, decision, DecisionReply::Answer { text })?;
+            println!("{name} has your answer");
+        }
+        ArchductorCommand::Comment { decision, comment } => {
+            let text = comment.join(" ");
+            let name = reply(&client, decision, DecisionReply::Comment { text })?;
+            println!("{name} has your comment; decision {decision} stays open");
+        }
+        ArchductorCommand::Ignore { decision } => {
+            let name = reply(&client, decision, DecisionReply::Ignore {})?;
+            println!("{name} will not wait for decision {decision}");
+        }
+        ArchductorCommand::Withdraw {
+            archductor,
+            decision,
+        } => {
+            one(request(
+                &client,
+                ArchcarRequest::WithdrawDecision {
+                    archductor_id: resolve(&client, &archductor)?.id,
+                    decision_id: decision,
+                },
+            )?)?;
+            println!("withdrew decision {decision}");
+        }
         ArchductorCommand::Chat {
             archductor,
             tail,
@@ -371,6 +581,19 @@ pub fn run(paths: &AppPaths, command: ArchductorCommand) -> Result<()> {
     Ok(())
 }
 
+/// Reply to a decision as the person, and say which Archductor gets it.
+fn reply(client: &ArchcarClient, decision_id: i64, reply: DecisionReply) -> Result<String> {
+    anyhow::ensure!(
+        !crate::sent_by_agent(),
+        "a decision is the person's to answer, not an agent's"
+    );
+    let replied = one(request(
+        client,
+        ArchcarRequest::ReplyToDecision { decision_id, reply },
+    )?)?;
+    Ok(replied.name)
+}
+
 fn set_paused(client: &ArchcarClient, reference: &str, paused: bool) -> Result<()> {
     let id = resolve(client, reference)?.id;
     let updated = one(request(
@@ -395,6 +618,7 @@ mod tests {
             targets,
             watch_paused: paused,
             running: None,
+            decisions: Vec::new(),
             directory: "/data/archductors/3".into(),
             created_at: "0".into(),
             updated_at: "0".into(),
@@ -441,6 +665,22 @@ mod tests {
             current_specs(&archductor),
             specs(vec!["berlin".into()], vec![7])
         );
+    }
+
+    #[test]
+    fn detail_lists_what_waits_for_the_person() {
+        let mut archductor = sample(Vec::new(), false);
+        assert!(!render_detail(&archductor).contains("decisions"));
+        archductor.decisions.push(ArchductorDecision {
+            id: 4,
+            question: "Merge now?".into(),
+            detail: Some("Checks are slow.\nTwo left.".into()),
+            options: vec!["Yes".into(), "Wait".into()],
+            created_at: "0".into(),
+        });
+        assert!(render_detail(&archductor).ends_with(
+            "decisions for you:\n  4\tMerge now?\n\tChecks are slow.\n\tTwo left.\n\t- Yes\n\t- Wait\n"
+        ));
     }
 
     #[test]

@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::archcar::protocol::{
     archcar_event_summary, archcar_request_summary, archcar_response_summary, ArchcarEvent,
-    ArchcarRequest, ArchcarResponse, RpcEnvelope,
+    ArchcarRequest, ArchcarResponse, RequestEnvelope, RpcEnvelope,
 };
 use crate::archcar::remote;
 use crate::archcar::transport::{self, LocalStream};
@@ -213,9 +213,19 @@ pub struct ArchcarClient {
     endpoint: ArchcarEndpoint,
     endpoint_path: PathBuf,
     last_validated_at: Arc<Mutex<Option<Instant>>>,
+    /// Whether an agent sends the requests. The environment says so, unless
+    /// the caller knows better.
+    from_agent: bool,
 }
 
 impl ArchcarClient {
+    /// This client's requests are an agent's (`true`) or the person's.
+    #[must_use]
+    pub fn from_agent(mut self, from_agent: bool) -> Self {
+        self.from_agent = from_agent;
+        self
+    }
+
     /// Local daemon, unless `ARCHDUCTOR_ARCHCAR_REMOTE` or a saved remote
     /// profile points elsewhere.
     pub fn from_paths(paths: &AppPaths) -> Self {
@@ -268,6 +278,7 @@ impl ArchcarClient {
             endpoint,
             endpoint_path,
             last_validated_at: Arc::new(Mutex::new(None)),
+            from_agent: crate::archductors::run_by_agent(),
         }
     }
 
@@ -280,6 +291,7 @@ impl ArchcarClient {
             endpoint: ArchcarEndpoint::Local(endpoint_path.clone()),
             endpoint_path,
             last_validated_at: Arc::new(Mutex::new(None)),
+            from_agent: crate::archductors::run_by_agent(),
         }
     }
 
@@ -316,9 +328,14 @@ impl ArchcarClient {
     ) -> Result<ArchcarResponse> {
         configure_rpc_timeouts(&stream, ARCHCAR_RPC_TIMEOUT)?;
         let request_summary = archcar_request_summary(&request);
-        let envelope = RpcEnvelope {
+        let envelope = RequestEnvelope {
             id: Uuid::new_v4().to_string(),
             payload: request,
+            archductor_id: self
+                .from_agent
+                .then(crate::archductors::acting_archductor)
+                .flatten(),
+            from_agent: self.from_agent,
         };
         let line = serde_json::to_string(&envelope)?;
         log_archcar_rpc(
@@ -565,6 +582,9 @@ impl ArchcarClient {
         {
             match Command::new(&candidate)
                 .args(&args)
+                // The daemon is nobody's agent, whoever starts it.
+                .env_remove(crate::mcp_server::AGENT_ENV)
+                .env_remove(crate::archductors::ARCHDUCTOR_ENV)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

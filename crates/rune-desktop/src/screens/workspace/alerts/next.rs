@@ -39,6 +39,15 @@ pub fn go_to_next(app: &mut AppState) {
 
 fn go_to_one_of(app: &mut AppState, items: Vec<AttentionItem>) {
     let mut waiting: Vec<(i64, Option<Home>)> = Vec::new();
+    // Archductors that asked for a decision.
+    let asking = app.inventory.archductors().iter();
+    let asking = asking
+        .filter(|archductor| !archductor.decisions.is_empty())
+        .map(|archductor| {
+            let home = Home::Archductor(archductor.clone());
+            (archductor.thread_id, Some(home))
+        });
+    add(&mut waiting, asking);
     let stuck = items.into_iter().filter(|item| is_stuck(item.kind));
     let stuck = stuck.filter_map(|item| Some((item.thread_id?, Home::workspace(&item.workspace))));
     add(&mut waiting, stuck);

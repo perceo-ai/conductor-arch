@@ -41,6 +41,6 @@ pub use asks::{asked_in, on_inventory};
 pub use left_open::{on_resync, on_tick as look_for_questions};
 pub use model::{mark, on_screen, viewing, workspace_finished};
 pub use next::{go_to_next, go_to_unread_in};
-pub use open::{advance, open};
+pub use open::{advance, open, open_chat};
 pub use state::State;
 pub use update::{on_daemon_event, on_tick};

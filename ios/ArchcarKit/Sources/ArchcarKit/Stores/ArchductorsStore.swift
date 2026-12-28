@@ -175,6 +175,14 @@ public final class ArchductorsStore {
             failure: paused ? "Could not pause updates." : "Could not resume updates.") != nil
     }
 
+    /// Answers a decision, comments on it or leaves it aside.
+    @discardableResult
+    public func reply(to decisionID: Int64, _ reply: DecisionReply) async -> Bool {
+        await mutate(
+            ReplyToDecisionRequest(decisionID: decisionID, reply: reply),
+            failure: "Could not send your reply.") != nil
+    }
+
     /// Sends one request whose answer is a single Archductor, and folds that
     /// answer into the list (or drops it, for a delete).
     private func mutate<Body: ArchcarRequestBody>(

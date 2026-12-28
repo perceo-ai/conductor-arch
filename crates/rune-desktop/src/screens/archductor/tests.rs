@@ -1,5 +1,7 @@
 //! The Archductor page against a fake daemon.
 
+mod actions;
+mod decisions;
 mod dialogs;
 mod fake;
 

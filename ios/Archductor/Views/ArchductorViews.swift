@@ -288,9 +288,12 @@ struct ArchductorChatScreen: View {
             title: archductor.name.isEmpty ? "Untitled Archductor" : archductor.name,
             subtitle: "Archductor · \(ArchductorAgents.label(archductor.provider, providers: providers))",
             header: AnyView(
-                ArchductorWatchingStrip(
-                    archductor: archductor, error: store.lastError,
-                    onAdd: { action = .targets(archductor) })),
+                VStack(spacing: 0) {
+                    ArchductorWatchingStrip(
+                        archductor: archductor, error: store.lastError,
+                        onAdd: { action = .targets(archductor) })
+                    ArchductorDecisionCard(decisions: archductor.decisions, store: store)
+                }),
             menu: AnyView(ArchductorMenuItems(archductor: archductor, store: store, action: $action)))
     }
 }

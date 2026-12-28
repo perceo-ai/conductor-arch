@@ -39,6 +39,7 @@ pub struct Item {
     key: String,
     label: String,
     icon: Option<&'static Icon>,
+    description: Option<String>,
     shortcut: Option<String>,
     tone: ItemTone,
     disabled: bool,
@@ -58,6 +59,7 @@ impl Item {
             key: key.to_owned(),
             label: label.to_owned(),
             icon: None,
+            description: None,
             shortcut: None,
             tone: ItemTone::Normal,
             disabled: false,
@@ -100,6 +102,13 @@ impl Item {
     #[must_use]
     pub const fn icon(mut self, icon: &'static Icon) -> Self {
         self.icon = Some(icon);
+        self
+    }
+
+    /// A second, quieter line under the label. It wraps.
+    #[must_use]
+    pub fn description(mut self, text: &str) -> Self {
+        self.description = Some(text.to_owned());
         self
     }
 
@@ -151,6 +160,10 @@ impl Item {
             });
         let item = match self.icon {
             Some(icon) => item.icon(icon),
+            None => item,
+        };
+        let item = match self.description {
+            Some(text) => item.description(text).wrap(true),
             None => item,
         };
         let item = match self.shortcut {
@@ -210,6 +223,7 @@ pub struct Menu {
     label: String,
     entries: Vec<Entry>,
     placement: Placement,
+    on_open: Option<Action>,
 }
 
 impl Menu {
@@ -221,7 +235,15 @@ impl Menu {
             label: label.to_owned(),
             entries: Vec::new(),
             placement: Placement::BottomStart,
+            on_open: None,
         }
+    }
+
+    /// Run this as the menu opens, before it shows: to read what it lists.
+    #[must_use]
+    pub fn on_open(mut self, run: impl Fn(&mut AppState) + 'static) -> Self {
+        self.on_open = Some(overlay::action(run));
+        self
     }
 
     #[must_use]
@@ -251,13 +273,22 @@ impl Menu {
     pub fn build(self, app: &AppState, ui: &mut Ui, trigger: El) -> El {
         let button = format!("{}-button", self.key);
         let contexts = self.contexts();
+        let (key, on_open) = (self.key.clone(), self.on_open);
+        let toggle = move |app: &mut AppState| {
+            if let Some(run) = &on_open
+                && !app.overlays.is_open(&key)
+            {
+                run(app);
+            }
+            overlay::update(app, Msg::TogglePopup(key.clone()));
+        };
         let menu = rune_kit::Menu::new(&self.key)
             .label(self.label)
             .trigger(trigger.key(button.clone()))
             .focus_return(button.clone())
             .placement(self.placement)
             .open(app.overlays.is_open(&self.key))
-            .on_toggle(overlay::toggle(&self.key))
+            .on_toggle(toggle)
             .on_close(overlay::close(&self.key));
         let drawn = ui.overlays.len();
         let trigger = fill(menu, &self.key, self.entries, None).build(&ui.kit, &mut ui.overlays);
@@ -428,6 +459,7 @@ impl Entry {
                 key: item.key.clone(),
                 label: item.label.clone(),
                 icon: item.icon,
+                description: item.description.clone(),
                 shortcut: item.shortcut.clone(),
                 tone: item.tone,
                 disabled: item.disabled,

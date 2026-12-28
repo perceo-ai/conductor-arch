@@ -78,7 +78,7 @@ impl McpProfile {
 /// stops their sessions, and sends prompts. These are the same daemon RPCs
 /// the CLI and the desktop app use. Pull-request and push tools stay out; the
 /// role prompt says to leave those to the person unless asked.
-pub const ARCHDUCTOR_PROFILE_TOOLS: [&str; 22] = [
+pub const ARCHDUCTOR_PROFILE_TOOLS: [&str; 24] = [
     "list_workspaces",
     "list_repositories",
     "list_sessions",
@@ -101,6 +101,8 @@ pub const ARCHDUCTOR_PROFILE_TOOLS: [&str; 22] = [
     "stop_session",
     "interrupt_turn",
     "send_prompt",
+    "ask_decision",
+    "withdraw_decision",
 ];
 
 /// The session profile's tool set: name things, keep the handoff summary
@@ -742,13 +744,63 @@ pub fn tools() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "my_targets",
-            description: "This Archductor's name, the workspaces and chats it monitors, and \
-                          whether its watch updates are paused.",
+            description: "This Archductor's name, the workspaces and chats it monitors, \
+                          whether its watch updates are paused, and the decisions it still \
+                          waits for.",
             schema: || object(json!({"archductor_id": {"type": "integer"}}), &[]),
             mutating: false,
             build: |args| {
                 Ok(ArchcarRequest::GetArchductor {
                     id: i64_arg(args, "archductor_id")?,
+                })
+            },
+        },
+        ToolSpec {
+            name: "ask_decision",
+            description: "Put a decision before the person, on a card that stays until it is \
+                          settled. Does not wait: the reply arrives in this Archductor's chat \
+                          as a message from the person. Ask one question, and give the choices \
+                          as `options` when there are clear ones; the person can always answer \
+                          in their own words.",
+            schema: || {
+                object(
+                    json!({
+                        "archductor_id": {"type": "integer"},
+                        "question": {"type": "string", "description": "One line, at most 300 characters."},
+                        "detail": {"type": "string", "description": "What the person needs to know to decide. Plain text, short."},
+                        "options": {"type": "array", "items": {"type": "string"}, "description": "At most 6 short answers."},
+                    }),
+                    &["question"],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::AskDecision {
+                    archductor_id: i64_arg(args, "archductor_id")?,
+                    question: string_arg(args, "question")?,
+                    detail: optional_string(args, "detail"),
+                    options: string_list(args, "options"),
+                })
+            },
+        },
+        ToolSpec {
+            name: "withdraw_decision",
+            description: "Take back a decision this Archductor asked for, when it no longer \
+                          matters. `my_targets` lists the open ones.",
+            schema: || {
+                object(
+                    json!({
+                        "archductor_id": {"type": "integer"},
+                        "decision_id": {"type": "integer"},
+                    }),
+                    &["decision_id"],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::WithdrawDecision {
+                    archductor_id: i64_arg(args, "archductor_id")?,
+                    decision_id: i64_arg(args, "decision_id")?,
                 })
             },
         },
@@ -1422,10 +1474,7 @@ fn bind_session_arguments(
     // own id is, for `my_targets`.
     if profile == McpProfile::Archductor {
         if accepts("archductor_id") && object.get("archductor_id").is_none() {
-            if let Some(id) = std::env::var(crate::archductors::ARCHDUCTOR_ENV)
-                .ok()
-                .and_then(|id| id.trim().parse::<i64>().ok())
-            {
+            if let Some(id) = crate::archductors::acting_archductor() {
                 object.insert("archductor_id".to_owned(), Value::from(id));
             }
         }
@@ -1545,6 +1594,8 @@ pub fn serve_stdio(client: &ArchcarClient, options: McpOptions) -> Result<()> {
 
 /// Handle one JSON-RPC message. Returns `None` for notifications.
 pub fn handle_message(client: &ArchcarClient, line: &str, options: McpOptions) -> Option<String> {
+    // Whoever calls a tool is an agent, whatever its environment says.
+    let client = &client.clone().from_agent(true);
     let message: Value = match serde_json::from_str(line) {
         Ok(value) => value,
         Err(err) => {
@@ -1745,6 +1796,8 @@ mod tests {
             "start_session",
             "stop_session",
             "interrupt_turn",
+            "ask_decision",
+            "withdraw_decision",
         ] {
             assert!(names.contains(&wanted), "{wanted} missing from {names:?}");
         }

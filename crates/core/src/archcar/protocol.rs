@@ -33,6 +33,20 @@ pub struct RpcEnvelope<T> {
     pub payload: T,
 }
 
+/// A request on the wire: an [`RpcEnvelope`] that can also say which
+/// Archductor sends it, and whether an agent does. A daemon that predates the
+/// fields ignores them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RequestEnvelope {
+    pub id: String,
+    pub payload: ArchcarRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archductor_id: Option<i64>,
+    /// An agent sends this, not the person. Absent means `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_agent: bool,
+}
+
 /// One agent CLI's view of the Archductor MCP server: whether that client is on
 /// this machine at all, whether it lists Archductor, and what the last
 /// register/unregister attempt said.
@@ -1124,6 +1138,13 @@ pub enum ArchcarRequest {
     GetArchductor {
         id: i64,
     },
+    /// What an Archductor did lately, newest first. Answers
+    /// `archductor_actions`; `limit` defaults to five.
+    ListArchductorActions {
+        id: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
     /// Create an Archductor: its chat, its folder, and optionally its targets
     /// and a first message to start it.
     CreateArchductor {
@@ -1157,6 +1178,29 @@ pub enum ArchcarRequest {
     SetArchductorWatchPaused {
         id: i64,
         paused: bool,
+    },
+    /// An Archductor puts a decision before the person. It does not wait for
+    /// the reply. Answers with the Archductor, the decision last among its
+    /// open ones.
+    AskDecision {
+        archductor_id: i64,
+        question: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        /// Answers to choose from.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<String>,
+    },
+    /// The person answers a decision, comments on it or leaves it aside. The
+    /// Archductor gets it as a message in its chat.
+    ReplyToDecision {
+        decision_id: i64,
+        reply: crate::archductor_decisions::DecisionReply,
+    },
+    /// An Archductor takes back a decision it asked for.
+    WithdrawDecision {
+        archductor_id: i64,
+        decision_id: i64,
     },
     CreateTask {
         workspace: String,
@@ -1828,6 +1872,10 @@ pub enum ArchcarResponse {
     },
     Archductor {
         archductor: crate::archductors::Archductor,
+    },
+    ArchductorActions {
+        id: i64,
+        actions: Vec<crate::archductor_actions::ArchductorAction>,
     },
     TaskSaved {
         task: Task,
@@ -3105,6 +3153,9 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         }
         ArchcarRequest::ListArchductors {} => "list_archductors".to_owned(),
         ArchcarRequest::GetArchductor { id } => format!("get_archductor id={id}"),
+        ArchcarRequest::ListArchductorActions { id, .. } => {
+            format!("list_archductor_actions id={id}")
+        }
         ArchcarRequest::CreateArchductor {
             provider,
             model,
@@ -3121,6 +3172,16 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::SetArchductorTargets { id, targets } => {
             format!("set_archductor_targets id={id} targets={}", targets.len())
         }
+        ArchcarRequest::AskDecision { archductor_id, .. } => {
+            format!("ask_decision archductor_id={archductor_id}")
+        }
+        ArchcarRequest::ReplyToDecision { decision_id, .. } => {
+            format!("reply_to_decision decision_id={decision_id}")
+        }
+        ArchcarRequest::WithdrawDecision {
+            archductor_id,
+            decision_id,
+        } => format!("withdraw_decision archductor_id={archductor_id} decision_id={decision_id}"),
         ArchcarRequest::SetArchductorWatchPaused { id, paused } => {
             format!("set_archductor_watch_paused id={id} paused={paused}")
         }
@@ -3794,6 +3855,9 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             archductor.targets.len(),
             archductor.watch_paused
         ),
+        ArchcarResponse::ArchductorActions { id, actions } => {
+            format!("archductor_actions id={id} count={}", actions.len())
+        }
         ArchcarResponse::TaskSaved { task } => {
             format!("task_saved id={} status={}", task.id, task.status)
         }
@@ -4011,6 +4075,13 @@ pub fn archcar_event_summary(event: &ArchcarEvent) -> String {
         ArchcarEvent::ReviewCommentsChanged { workspace } => {
             format!("review_comments_changed workspace={workspace}")
         }
+        ArchcarEvent::DecisionAsked {
+            thread_id,
+            decision,
+        } => format!(
+            "decision_asked thread_id={thread_id} decision_id={}",
+            decision.id
+        ),
     }
 }
 
@@ -4181,6 +4252,12 @@ pub enum ArchcarEvent {
     /// `ListReviewComments`.
     ReviewCommentsChanged {
         workspace: String,
+    },
+    /// An Archductor, whose chat is `thread_id`, asks the person to decide
+    /// something. `ArchductorsChanged` follows; this one is for notifying.
+    DecisionAsked {
+        thread_id: i64,
+        decision: crate::archductor_decisions::ArchductorDecision,
     },
 }
 
@@ -6257,6 +6334,14 @@ mod tests {
                 paused: true
             }
         ));
+        let reply = r#"{"type":"reply_to_decision","decision_id":4,"reply":{"kind":"ignore"}}"#;
+        assert!(matches!(
+            serde_json::from_str(reply).unwrap(),
+            ArchcarRequest::ReplyToDecision {
+                decision_id: 4,
+                reply: crate::archductor_decisions::DecisionReply::Ignore {},
+            }
+        ));
         let event = serde_json::to_string(&ArchcarEvent::ArchductorsChanged {}).unwrap();
         assert_eq!(event, r#"{"type":"archductors_changed"}"#);
         let response = ArchcarResponse::Archductor {
@@ -6273,6 +6358,7 @@ mod tests {
                 }],
                 watch_paused: false,
                 running: None,
+                decisions: Vec::new(),
                 directory: "/d/1".into(),
                 created_at: "0".into(),
                 updated_at: "0".into(),

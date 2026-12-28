@@ -28,6 +28,7 @@ pub mod context;
 pub mod copied;
 pub mod cut_off;
 pub mod dashboard;
+pub mod decisions;
 pub mod dialog;
 pub mod dialogs;
 pub mod diff;

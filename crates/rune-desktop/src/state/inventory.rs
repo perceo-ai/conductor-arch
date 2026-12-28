@@ -130,16 +130,18 @@ impl Inventory {
         watched(&self.archductors, workspace, thread_id)
     }
 
-    /// Whether anything an Archductor watches is waiting on a person.
+    /// Whether an Archductor asked for a decision, or anything it watches is
+    /// waiting on a person.
     #[must_use]
     pub fn archductor_needs_input(&self, archductor: &Archductor) -> bool {
-        archductor.targets.iter().any(|target| match target {
-            ArchductorTarget::Workspace { workspace } => self
-                .workspace(workspace)
-                .is_some_and(|facts| facts.awaiting_input),
-            // Per-chat state arrives with the chat screens' interaction store.
-            ArchductorTarget::Chat { .. } => false,
-        })
+        !archductor.decisions.is_empty()
+            || archductor.targets.iter().any(|target| match target {
+                ArchductorTarget::Workspace { workspace } => self
+                    .workspace(workspace)
+                    .is_some_and(|facts| facts.awaiting_input),
+                // Per-chat state arrives with the chat screens' interaction store.
+                ArchductorTarget::Chat { .. } => false,
+            })
     }
 
     pub fn set_repositories(&mut self, repositories: Vec<ArchcarRepositorySummary>) {
