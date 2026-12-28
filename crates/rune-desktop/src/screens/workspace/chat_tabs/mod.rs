@@ -40,4 +40,4 @@ pub use hooks::{
     run_command,
 };
 pub use state::State;
-pub use update::{Msg, update};
+pub use update::{Msg, go_to, update};
