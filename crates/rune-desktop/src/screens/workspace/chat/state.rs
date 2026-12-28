@@ -215,6 +215,11 @@ impl Chat {
             return;
         };
         let stale = std::mem::take(&mut self.failure_unread);
+        // It failed while the chat was being read for the first time. What
+        // that read ends with is what failed, unless it came after.
+        if stale && self.last_said.is_none() && !last_said.follows_failure {
+            self.failed_on = Some(last_said.id.clone());
+        }
         let another = self.failed_on.as_ref() != Some(&last_said.id);
         if matches!(self.phase, Phase::Failed(_)) && !stale && another && !last_said.failed {
             self.phase = Phase::Ready;

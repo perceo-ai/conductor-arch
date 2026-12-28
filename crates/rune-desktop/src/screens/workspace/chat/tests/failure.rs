@@ -4,10 +4,12 @@ use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarProjectionItem};
 use archductor_core::session_state::AgentSessionState;
 
 use super::{THREAD, conversation, keys, open};
+use crate::screens::workspace::chat::pull;
+use crate::screens::workspace::chat::state::{Chat, Phase};
 use crate::strings::chat_cards as card_copy;
 use crate::strings::composer as composer_copy;
 use crate::testing::chat::{FakeChat, item};
-use crate::testing::Harness;
+use crate::testing::{FakeDaemon, Harness};
 
 const SESSION: i64 = THREAD + 1_000;
 const WHY: &str = "API Error: 529 the service is overloaded";
@@ -91,6 +93,86 @@ fn a_failure_quicker_than_the_first_read_of_its_message_stays() {
     harness.emit(chat.updated());
     harness.advance(1.0);
     assert!(!failed(&harness), "{:?}", harness.texts());
+}
+
+/// Codex refused to start a message this window had not read. The daemon
+/// keeps the refusal after the message, so the message is not a newer one.
+#[test]
+fn a_refusal_of_a_message_not_read_yet_stays() {
+    let chat = conversation(1);
+    live(&chat);
+    let mut harness = open(&chat);
+    chat.user("Refused.");
+    chat.push_item(ArchcarProjectionItem {
+        title: "Message refused".to_owned(),
+        status: "failed".to_owned(),
+        ..item("refused-1", "status_card", WHY)
+    });
+    fail(&mut harness);
+    harness.advance(1.0);
+    harness.emit(chat.updated());
+    harness.advance(1.0);
+    assert!(failed(&harness), "{:?}", harness.texts());
+}
+
+/// The result of the failed turn can land after the next message. An answer
+/// to that message shows that the failure was not its own.
+#[test]
+fn a_late_result_goes_once_the_next_message_is_answered() {
+    let chat = conversation(1);
+    chat.user("This one fails.");
+    live(&chat);
+    let mut harness = open(&chat);
+    chat.user("Next in the queue.");
+    push_failed_turn(&chat);
+    fail(&mut harness);
+    harness.advance(1.0);
+    assert!(failed(&harness), "{:?}", harness.texts());
+    chat.agent("Done.");
+    harness.emit(chat.updated());
+    harness.advance(1.0);
+    assert!(!failed(&harness), "{:?}", harness.texts());
+}
+
+/// A chat that is being read for the first time when `chat` fails, without
+/// the daemon keeping a row for it.
+fn failed_during_the_first_read(chat: &FakeChat) -> (Chat, FakeDaemon) {
+    let daemon = chat.daemon();
+    let mut opened = Chat::new(THREAD);
+    opened.sync.flush();
+    let _ = opened.sync.poll(0.0);
+    assert!(opened.sync.in_flight());
+    opened.fail(WHY.to_owned());
+    read(&mut opened, &daemon);
+    (opened, daemon)
+}
+
+fn read(chat: &mut Chat, daemon: &FakeDaemon) {
+    chat.apply(pull::read(daemon, THREAD, 50).expect("the chat is read"));
+    chat.sync.finished();
+}
+
+#[test]
+fn a_failure_during_the_first_read_stays_until_the_next_message() {
+    let chat = conversation(1);
+    chat.user("Fails while the chat opens.");
+    let (mut opened, daemon) = failed_during_the_first_read(&chat);
+    read(&mut opened, &daemon);
+    assert_eq!(opened.phase, Phase::Failed(WHY.to_owned()));
+    chat.user("Again.");
+    read(&mut opened, &daemon);
+    assert_eq!(opened.phase, Phase::Ready);
+}
+
+#[test]
+fn a_first_read_that_ends_with_a_newer_message_does_not_keep_the_failure() {
+    let chat = conversation(1);
+    chat.user("Fails while the chat opens.");
+    push_failed_turn(&chat);
+    chat.user("Next in the queue.");
+    let (mut opened, daemon) = failed_during_the_first_read(&chat);
+    read(&mut opened, &daemon);
+    assert_eq!(opened.phase, Phase::Ready);
 }
 
 #[test]

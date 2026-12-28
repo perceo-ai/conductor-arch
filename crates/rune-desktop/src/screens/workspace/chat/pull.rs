@@ -50,26 +50,40 @@ pub struct Pulled {
 pub struct LastSaid {
     /// Its row.
     pub id: String,
-    /// The turn it started has failed: the daemon keeps a failed status
-    /// after it.
+    /// Its turn failed: the daemon keeps a failed status after it, and the
+    /// agent has said nothing since. A status from the turn before can land
+    /// after it too, and an answer then shows that it went well.
     pub failed: bool,
+    /// There is a failed status between it and the message before it.
+    pub follows_failure: bool,
 }
 
 /// Find it among `items`, oldest first. A watch update arrives as a message
 /// too, but nobody sent it.
 fn last_said(items: &[ArchcarProjectionItem]) -> Option<LastSaid> {
-    let mut failed = false;
+    let mut found: Option<LastSaid> = None;
+    let (mut failed, mut answered) = (false, false);
     for item in items.iter().rev() {
         match RowKind::from_wire(&item.render_class) {
             RowKind::User if watch::parse(&item.body).is_none() => {
+                if found.is_some() {
+                    break;
+                }
                 let id = item.id.clone();
-                return Some(LastSaid { id, failed });
+                found = Some(LastSaid { id, failed, follows_failure: false });
             }
-            RowKind::Status => failed |= RowStatus::from_wire(&item.status) == RowStatus::Failed,
+            RowKind::Assistant => answered = true,
+            RowKind::Status if RowStatus::from_wire(&item.status) == RowStatus::Failed => {
+                if let Some(last_said) = &mut found {
+                    last_said.follows_failure = true;
+                    break;
+                }
+                failed |= !answered;
+            }
             _ => {}
         }
     }
-    None
+    found
 }
 
 /// Whether `interaction` is a plan waiting for approval.
