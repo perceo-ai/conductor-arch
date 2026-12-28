@@ -322,6 +322,8 @@ mod tests {
             turns: 1,
             pending_interactions: 0,
             queued_inputs: 0,
+            failure: None,
+            context_percent: None,
             pr_url: None,
         }
     }

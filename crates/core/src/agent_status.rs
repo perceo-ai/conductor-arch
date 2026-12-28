@@ -16,12 +16,13 @@ use anyhow::Result;
 use serde::Serialize;
 
 use crate::chat_transcript::{
-    build_chat_transcript, current_tool, last_outcome, latest_pr_url, rfc3339_from_ms,
+    build_chat_transcript, current_tool, last_outcome, latest_pr_url, rfc3339_from_ms, EntryKind,
     TranscriptOptions, TranscriptTurn, TurnOutcome,
 };
 use crate::provider_events::{ProviderEventRecord, ProviderEventStore};
 use crate::provider_interactions::ProviderInteractionStore;
 use crate::session_state::AgentSessionState;
+use crate::turn_stop::TurnStopCause;
 use crate::workspace::{
     ChatThreadRecord, ProcessRecord, ProcessStatus, WorkspaceStatusLine, WorkspaceStore,
 };
@@ -211,6 +212,12 @@ pub struct SessionReport {
     pub turns: usize,
     pub pending_interactions: usize,
     pub queued_inputs: usize,
+    /// Why the newest turn failed, on one line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    /// How full the chat's context is, 0 to 100, once the agent has said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_percent: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pr_url: Option<String>,
 }
@@ -561,6 +568,8 @@ pub struct TranscriptFacts {
     /// The running tool, if the newest turn is open. Only shown while the
     /// session is working, which is decided later, against the live probe.
     current_tool: Option<String>,
+    /// What the agent said went wrong, when the newest turn failed.
+    failure: Option<String>,
     pr_url: Option<String>,
 }
 
@@ -571,6 +580,7 @@ impl TranscriptFacts {
             turns: turns.len(),
             outcome: last_outcome(turns),
             current_tool: current_tool(turns),
+            failure: failure(turns),
             pr_url: latest_pr_url(turns),
         }
     }
@@ -587,6 +597,43 @@ impl TranscriptFacts {
         );
         Ok(Self::from_transcript(&records, &turns))
     }
+}
+
+/// The last error of the newest turn, on one line, if that turn failed. The
+/// transcript has already shortened it and taken its secrets out.
+///
+/// A tool call that failed, or a subagent's error, is not why the turn did,
+/// and a tool call's text still has its secrets.
+fn failure(turns: &[TranscriptTurn]) -> Option<String> {
+    let turn = turns.last()?;
+    if turn.outcome != TurnOutcome::Failed {
+        return None;
+    }
+    let error = turn
+        .entries
+        .iter()
+        .rev()
+        .find(|entry| entry.kind == EntryKind::Error && !entry.from_tool && !entry.nested)?;
+    let line = error.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // How a turn's own result is titled says nothing about what went wrong.
+    let line = line.strip_prefix("Turn result: ").unwrap_or(&line);
+    (!line.is_empty()).then(|| line.to_owned())
+}
+
+/// Why the chat's newest turn failed. A reason the service recognised is
+/// clearer than the agent's own words, which are the next best.
+fn failure_reason(
+    store: &WorkspaceStore,
+    thread_id: Option<i64>,
+    facts: &TranscriptFacts,
+    now_ms: u64,
+) -> Option<String> {
+    let now = i64::try_from(now_ms / 1000).unwrap_or(i64::MAX);
+    thread_id
+        .and_then(|id| store.current_chat_stop(id).ok().flatten())
+        .filter(|stop| stop.cause != TurnStopCause::Unclear)
+        .map(|stop| stop.describe(now))
+        .or_else(|| facts.failure.clone())
 }
 
 /// The daemon's memo of [`TranscriptFacts`], one entry per chat thread.
@@ -809,6 +856,12 @@ fn session_report_from_facts(
         turns: facts.turns,
         pending_interactions,
         queued_inputs,
+        failure: (state == AgentActivity::Failed)
+            .then(|| failure_reason(store, thread_id, facts, now_ms))
+            .flatten(),
+        context_percent: thread_id
+            .and_then(|id| store.context_usage(id).ok().flatten())
+            .and_then(|context| context.percent),
         pr_url: facts.pr_url.clone(),
     }
 }
@@ -1132,6 +1185,138 @@ mod tests {
             assert_eq!(session.state, AgentActivity::Finished);
             assert_eq!(session.turn_outcome, Some(TurnOutcome::Success));
         }
+    }
+
+    #[test]
+    fn a_failed_turn_says_why_and_a_recognised_reason_comes_first() {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, db_path, process, last_ms) = board_with_a_stale_pid(temp.path());
+        let thread_id = process.chat_thread_id.unwrap();
+        let failed = concat!(
+            r#"{"type":"result","subtype":"success","is_error":true,"session_id":"s1","#,
+            r#""uuid":"r-failed","result":"API Error: 500\nmade-up detail"}"#,
+            "\n"
+        );
+        let ended = format!("{FINISHED_TURN}{MID_TOOL_CALL_TURN}{failed}");
+        store_claude_records(&db_path, Some(thread_id), &ended, 1_790_757_000_000);
+        let read = || {
+            collect_status(&store, &db_path, None, last_ms, &mut |_| None)
+                .unwrap()
+                .workspaces[0]
+                .sessions[0]
+                .clone()
+        };
+        let session = read();
+        assert_eq!(session.state, AgentActivity::Failed);
+        assert_eq!(session.context_percent, None);
+        assert_eq!(
+            session.failure.as_deref(),
+            Some("API Error: 500 made-up detail")
+        );
+
+        let stop = crate::turn_stop::TurnStop {
+            cause: TurnStopCause::SignIn,
+            window: None,
+            resets_at: None,
+            shapes: Vec::new(),
+            nothing_done: false,
+        };
+        store.record_turn_stop(thread_id, &stop).unwrap();
+        let fill = crate::chat_usage::ContextFill {
+            used: Some(87),
+            window: Some(100),
+            model: None,
+        };
+        store.record_context_fill(thread_id, fill).unwrap();
+        let session = read();
+        assert_eq!(
+            session.failure.as_deref(),
+            Some("The agent is signed out; sign in again")
+        );
+        assert_eq!(session.context_percent, Some(87));
+    }
+
+    #[test]
+    fn a_failed_workers_secrets_do_not_reach_its_managers_chat() {
+        use crate::archductors::{
+            digest_message, targets_snapshot, transitions, ArchductorTarget, TargetSnapshot,
+        };
+
+        let message = |error: &str| {
+            let temp = tempfile::tempdir().unwrap();
+            let (store, db_path, process, last_ms) = board_with_a_stale_pid(temp.path());
+            let failed = serde_json::json!({
+                "type": "result", "subtype": "success", "is_error": true,
+                "session_id": "s1", "uuid": "r-failed", "result": error,
+            });
+            let ended = format!("{FINISHED_TURN}{MID_TOOL_CALL_TURN}{failed}\n");
+            store_claude_records(&db_path, process.chat_thread_id, &ended, 1_790_757_000_000);
+            let report = collect_status(&store, &db_path, None, last_ms, &mut |_| None).unwrap();
+            let target = ArchductorTarget::Workspace {
+                workspace: report.workspaces[0].workspace.clone(),
+            };
+            let now = targets_snapshot(&report, &[target]);
+            digest_message(&transitions(&TargetSnapshot::new(), &now))
+        };
+        let url = "https://ada:madeup-password-123456@example.com/demo.git";
+        let said = message(&format!(
+            "git push {url} failed\nAPI_KEY=madeup-key-2 --token madeup-flag-3 ghp_madeupmadeup4444"
+        ));
+        assert!(
+            said.contains("failed: git push https://[redacted]@example.com/demo.git failed"),
+            "{said}"
+        );
+        assert!(!said.contains("mad"), "{said}");
+        // The transcript cuts an error at 160 characters; these addresses
+        // lie across that.
+        for before in [100, 115, 130, 145, 155] {
+            let error = format!("{} {url} {}", "x".repeat(before), "y".repeat(160));
+            let said = message(&error);
+            assert!(said.contains("chars]"), "it was cut: {said}");
+            assert!(!said.contains("ada:") && !said.contains("mad"), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_failed_command_is_not_why_a_turn_failed() {
+        let temp = tempfile::tempdir().unwrap();
+        let result = r#"{"type":"result","subtype":"success","is_error":true,"session_id":"s1","uuid":"r-failed","result":"the turn's own error"}"#;
+        // The command is reported after the turn's own error.
+        let command = concat!(
+            r#"{"type":"assistant","session_id":"s1","message":{"id":"m5","role":"assistant","content":[{"type":"tool_use","id":"toolu_9","name":"Bash","input":{"command":"curl --token madeup-flag-3"}}]}}"#,
+            "\n",
+            r#"{"type":"user","session_id":"s1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_9","is_error":true,"content":"exit 1"}]}}"#,
+            "\n",
+        );
+        let (_, db_path, process, _) = board_with_a_stale_pid(temp.path());
+        let ended = format!("{FINISHED_TURN}{MID_TOOL_CALL_TURN}{result}\n{command}");
+        store_claude_records(&db_path, process.chat_thread_id, &ended, 1_790_757_000_000);
+        let records = ProviderEventStore::new(&db_path)
+            .list_for_chat_thread(process.chat_thread_id.unwrap())
+            .unwrap();
+        let options = TranscriptOptions {
+            workspace_root: None,
+            include_thinking: false,
+            full: false,
+        };
+        let mut turns = build_chat_transcript(&records, &options);
+        let turn = turns.last_mut().unwrap();
+        assert_eq!(turn.outcome, TurnOutcome::Failed);
+        let last = turn.entries.last().unwrap();
+        assert_eq!(last.kind, EntryKind::Error);
+        assert!(last.text.contains("madeup-flag-3"), "{last:?}");
+        assert_eq!(failure(&turns).as_deref(), Some("the turn's own error"));
+
+        // Without that error there is no reason to give, whether or not the
+        // tool has a name.
+        let turn = turns.last_mut().unwrap();
+        turn.entries
+            .retain(|entry| entry.kind != EntryKind::Error || entry.from_tool);
+        assert_eq!(failure(&turns), None);
+        for entry in &mut turns.last_mut().unwrap().entries {
+            entry.tool = None;
+        }
+        assert_eq!(failure(&turns), None);
     }
 
     #[test]

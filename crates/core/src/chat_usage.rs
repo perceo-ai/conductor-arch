@@ -9,7 +9,7 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::usage_summary::{sum_from, sum_up, SUM_COLUMNS, SUM_GROUP};
+use crate::usage_summary::{sum_from, sum_up, yes, SUM_COLUMNS, SUM_GROUP};
 use crate::workspace::{timestamp, WorkspaceStore};
 
 /// Any part an agent has not told us is missing, never zero.
@@ -28,6 +28,12 @@ pub struct ChatUsage {
     /// Whether the cost covers all of `tokens`.
     #[serde(default)]
     pub cost_complete: bool,
+    /// Whether `tokens` covers every counted turn in full, and every agent's
+    /// cache writes; see [`crate::usage_summary::UsageSum`].
+    #[serde(default = "yes")]
+    pub tokens_complete: bool,
+    #[serde(default = "yes")]
+    pub cache_write_complete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,16 +186,9 @@ impl WorkspaceStore {
         Ok(changed > 0)
     }
 
-    pub fn chat_usage(&self, thread_id: i64) -> Result<ChatUsage> {
-        self.conn
-            .query_row(
-                "SELECT 1 FROM chat_threads WHERE id = ?1",
-                [thread_id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .with_context(|| format!("chat {thread_id} not found"))?;
-        let context = self
+    /// How full the chat's context is, once its agent has said.
+    pub fn context_usage(&self, thread_id: i64) -> Result<Option<ContextUsage>> {
+        Ok(self
             .conn
             .query_row(
                 "SELECT used_tokens, window_tokens, measured_at FROM chat_context
@@ -206,7 +205,19 @@ impl WorkspaceStore {
                     })
                 },
             )
-            .optional()?;
+            .optional()?)
+    }
+
+    pub fn chat_usage(&self, thread_id: i64) -> Result<ChatUsage> {
+        self.conn
+            .query_row(
+                "SELECT 1 FROM chat_threads WHERE id = ?1",
+                [thread_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .with_context(|| format!("chat {thread_id} not found"))?;
+        let context = self.context_usage(thread_id)?;
         let parts = self
             .conn
             .prepare(&format!(
@@ -221,7 +232,9 @@ impl WorkspaceStore {
             context,
             tokens: used.as_ref().map(|used| used.tokens),
             estimated_cost_micros: used.as_ref().and_then(|used| used.estimated_cost_micros),
-            cost_complete: used.is_some_and(|used| used.cost_complete),
+            cost_complete: used.as_ref().is_some_and(|used| used.cost_complete),
+            tokens_complete: used.as_ref().is_none_or(|used| used.tokens_complete),
+            cache_write_complete: used.is_none_or(|used| used.cache_write_complete),
         })
     }
 }

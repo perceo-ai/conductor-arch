@@ -7,12 +7,12 @@ use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant};
 use super::model::{self, Target};
 use super::send::Delivery;
 use super::update::{Msg, update};
-use super::{handoff, keys};
+use super::{context, handoff, keys};
 use crate::domain::chat::{Approval, Effort};
 use crate::domain::models;
 use crate::state::AppState;
 use crate::strings::composer as copy;
-use crate::theme::{space, typography};
+use crate::theme::space;
 use crate::ui::{self, SelectLook, StatusTone, Ui, icons};
 
 pub fn view(app: &AppState, ui: &mut Ui, target: &Target) -> El {
@@ -54,17 +54,7 @@ pub fn view(app: &AppState, ui: &mut Ui, target: &Target) -> El {
     } else {
         bar
     };
-    let used = app.screens.workspace.composer.chat(thread_id);
-    let used = used.and_then(|state| state.context_used.value().copied().flatten());
-    let bar = match used {
-        Some(percent) => bar.child(
-            ui::label(&copy::context_used(percent), typography::CAPTION, ui.theme.text.label)
-                .label(copy::context_used_label(percent))
-                .help(copy::CONTEXT_HELP)
-                .key(keys::control(thread_id, keys::CONTEXT)),
-        ),
-        None => bar,
-    };
+    let bar = bar.children(context::view(app, ui, target));
     let bar = if chat.is_some_and(|chat| !chat.interactions.is_empty()) {
         bar.child(
             ui::status_pill(ui, StatusTone::Warning, copy::WAITING)

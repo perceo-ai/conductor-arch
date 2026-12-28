@@ -5130,14 +5130,19 @@ fn usage_summary_text(summary: &archductor_core::usage_summary::UsageSummary) ->
             None if sum.tokens.total() == 0 => "-".to_owned(),
             None => "no price".to_owned(),
         };
+        let count = |tokens: i64, complete| format!("{tokens}{}", if complete { "" } else { "+" });
+        let whole = sum.tokens_complete;
         let cache_write = match sum.tokens.cache_write {
-            Some(written) => written.to_string(),
+            Some(written) => count(written, whole && sum.cache_write_complete),
             None if sum.tokens.total() == 0 => "-".to_owned(),
             None => "not reported".to_owned(),
         };
         format!(
             "{name:<40} {:>14} {:>14} {:>14} {:>12} {cost:>12}\n",
-            sum.tokens.input, sum.tokens.cache_read, cache_write, sum.tokens.output
+            count(sum.tokens.input, whole),
+            count(sum.tokens.cache_read, whole),
+            cache_write,
+            count(sum.tokens.output, whole)
         )
     };
     let mut text = format!(
@@ -5181,6 +5186,19 @@ fn usage_summary_text(summary: &archductor_core::usage_summary::UsageSummary) ->
     if !summary.total.cost_complete {
         text.push_str("A cost with + leaves out tokens without a known price.\n");
     }
+    if !summary.total.tokens_complete {
+        text.push_str(
+            "Tokens with + leave out sub-agents of the first Claude turn after a cut-off one.\n",
+        );
+    }
+    if !summary.total.cache_write_complete {
+        text.push_str("Cache writes with + leave out agents that do not report them.\n");
+    }
+    if let Some(day) = &summary.counted_since {
+        text.push_str(&format!(
+            "Counting began on {day}. A Claude turn that is cut off is not counted.\n"
+        ));
+    }
     if !summary.not_reported.is_empty() {
         text.push_str(&format!(
             "Not reported by: {}\n",
@@ -5201,13 +5219,20 @@ fn chat_usage_text(usage: &archductor_core::chat_usage::ChatUsage) -> String {
         },
         None => MISSING.to_owned(),
     };
+    let at_least = |complete| if complete { "" } else { "at least " };
     let tokens = match &usage.tokens {
         Some(tokens) => format!(
-            "{} input, {} cache read, {}, {} output{}",
+            "{}{} input, {} cache read, {}, {} output{}",
+            at_least(usage.tokens_complete),
             tokens.input,
             tokens.cache_read,
             match tokens.cache_write {
-                Some(written) => format!("{written} cache write"),
+                Some(written) => {
+                    format!(
+                        "{}{written} cache write",
+                        at_least(usage.cache_write_complete)
+                    )
+                }
                 None => format!("cache write {MISSING}"),
             },
             tokens.output,
@@ -9055,6 +9080,8 @@ mod tests {
             tokens: None,
             estimated_cost_micros: None,
             cost_complete: false,
+            tokens_complete: true,
+            cache_write_complete: true,
         };
         assert_eq!(
             chat_usage_text(&usage),
@@ -9086,6 +9113,8 @@ mod tests {
         assert!(
             chat_usage_text(&usage).contains("2 cache read, cache write not reported, 4 output")
         );
+        usage.tokens_complete = false;
+        assert!(chat_usage_text(&usage).contains("tokens   at least 1 input"));
     }
 
     #[test]
@@ -9109,6 +9138,8 @@ mod tests {
             },
             estimated_cost_micros: cost,
             cost_complete: complete,
+            tokens_complete: complete,
+            cache_write_complete: true,
         };
         let row = |name: Option<&str>, sum| UsageRow {
             name: name.map(str::to_owned),
@@ -9121,6 +9152,7 @@ mod tests {
             days: 7,
             by: UsageGroup::Workspace,
             since: "2026-12-21".to_owned(),
+            counted_since: Some("2026-12-23".to_owned()),
             total: sum(30, Some(1_500_000), false),
             rows: vec![
                 row(Some("berlin"), sum(10, Some(1_500_000), true)),
@@ -9146,6 +9178,9 @@ mod tests {
         line("since 2026-12-21");
         line("and 3 more");
         line("A cost with + leaves out");
+        assert!(line("total").contains(" 30+ "));
+        line("Tokens with + leave out");
+        line("Counting began on 2026-12-23.");
         line("Not reported by: devin");
         line("Prices for codex: https://example.com/prices (checked 2026-12-01)");
     }

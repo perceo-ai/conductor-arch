@@ -127,6 +127,18 @@ fn status_text(report: &StatusReport) -> String {
             ws.open_todos,
             pr,
         );
+        for session in ws
+            .sessions
+            .iter()
+            .filter(|session| session.failure.is_some())
+        {
+            let _ = writeln!(
+                out,
+                "  {} failed: {}",
+                session.title.as_deref().unwrap_or("chat"),
+                session.failure.as_deref().unwrap_or_default(),
+            );
+        }
     }
     out
 }
@@ -349,6 +361,12 @@ fn chat_text(header: &ChatHeader<'_>, turns: &[TranscriptTurn]) -> String {
             if let Some(tool) = &session.current_tool {
                 let _ = write!(out, ", in {tool}");
             }
+            if let Some(percent) = session.context_percent {
+                let _ = write!(out, ", context {percent}% full");
+            }
+            if let Some(reason) = &session.failure {
+                let _ = write!(out, ": {reason}");
+            }
             if session.pending_interactions > 0 {
                 let _ = write!(out, ", {} prompt(s) waiting", session.pending_interactions);
             }
@@ -472,6 +490,7 @@ mod tests {
             result: None,
             truncated: false,
             nested: false,
+            from_tool: false,
             at_ms: None,
         }
     }
@@ -492,6 +511,8 @@ mod tests {
             turns: 2,
             pending_interactions: 0,
             queued_inputs: 1,
+            failure: None,
+            context_percent: None,
             pr_url: None,
         }
     }
@@ -676,5 +697,17 @@ mod tests {
         assert!(text.contains(" run:stopped "), "{text}");
         assert!(text.contains("agents 1 working, 1 finished"), "{text}");
         assert!(!text.contains(" stopped    "), "{text}");
+        assert!(!text.contains("failed"), "{text}");
+
+        let mut report = report;
+        let failed = &mut report.workspaces[0].sessions[1];
+        failed.state = AgentActivity::Failed;
+        failed.title = Some("Fix login".to_owned());
+        failed.failure = Some("Weekly usage limit reached".to_owned());
+        let text = render_status_text(&report);
+        assert!(
+            text.contains("  Fix login failed: Weekly usage limit reached\n"),
+            "{text}"
+        );
     }
 }

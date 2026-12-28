@@ -96,6 +96,11 @@ impl Peek {
         }
     }
 
+    /// Show the card under `key` at once, for a trigger that was pressed.
+    pub fn open(&mut self, key: &str) {
+        self.focus(key, true);
+    }
+
     fn close(&mut self) {
         self.phase = Phase::Closed;
     }
@@ -142,6 +147,7 @@ pub struct PeekCard {
     key: String,
     label: String,
     anchor: Option<String>,
+    placement: Placement,
 }
 
 impl PeekCard {
@@ -152,7 +158,15 @@ impl PeekCard {
             key: key.to_owned(),
             label: label.to_owned(),
             anchor: None,
+            placement: Placement::RightStart,
         }
+    }
+
+    /// Where the card opens, when beside the element is not the place.
+    #[must_use]
+    pub const fn placement(mut self, placement: Placement) -> Self {
+        self.placement = placement;
+        self
     }
 
     /// The key of the element the card sits beside, when that is narrower
@@ -164,7 +178,8 @@ impl PeekCard {
     }
 
     /// Returns `trigger`, wrapped and keyed `<key>-trigger`. `card` is only
-    /// called while the card is showing. The card sits to the right and
+    /// called while the card is showing. The card sits to the right,
+    /// or where [`Self::placement`] says, and
     /// flips to stay inside the window.
     pub fn build(
         self,
@@ -179,7 +194,7 @@ impl PeekCard {
         let built = HoverCard::new(key)
             .trigger(trigger.on_hover_change(on_hover(key)))
             .open(open)
-            .placement(Placement::RightStart)
+            .placement(self.placement)
             .gutter(size::PEEK_GAP)
             .width(size::PEEK_WIDTH)
             .label(self.label)

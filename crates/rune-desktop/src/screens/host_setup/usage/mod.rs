@@ -166,6 +166,9 @@ pub struct State {
     pub now: i64,
 }
 
+/// How old the limits may be when a card that shows them opens, in seconds.
+const STALE_AFTER: i64 = 3 * 60;
+
 /// Seconds since 1970 on this computer's clock.
 fn now() -> i64 {
     SystemTime::now()
@@ -178,6 +181,14 @@ fn now() -> i64 {
 /// Show what the machine last collected.
 pub fn load(app: &mut AppState) {
     read(app, false);
+}
+
+/// Read again if the last read was more than a few minutes ago. A read that
+/// failed counts too, so this may be called on every frame.
+pub fn load_if_stale(app: &mut AppState) {
+    if now() - app.screens.host_setup.usage.now > STALE_AFTER {
+        load(app);
+    }
 }
 
 /// The one Refresh: have the machine ask each agent's service again.
@@ -205,6 +216,14 @@ fn read(app: &mut AppState, refresh: bool) {
             }));
         },
     );
+}
+
+/// The plan of the agent `key`, as last read, and when that was.
+#[must_use]
+pub fn of<'a>(app: &'a AppState, key: &str) -> Option<(&'a Provider, i64)> {
+    let state = &app.screens.host_setup.usage;
+    let plan = state.report.value()?.iter().find(|plan| plan.key == key)?;
+    Some((plan, state.now))
 }
 
 /// The usage card.

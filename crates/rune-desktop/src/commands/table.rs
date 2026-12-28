@@ -106,6 +106,7 @@ pub const COMMANDS: &[Command] = &[
     row!(GoToDashboard, Go, GO_TO_DASHBOARD, ""),
     row!(GoToAttention, Go, GO_TO_ATTENTION, ""),
     row!(GoToHistory, Go, GO_TO_HISTORY, ""),
+    row!(GoToUsage, Go, GO_TO_USAGE, ""),
     row!(GoToAchievements, Go, GO_TO_ACHIEVEMENTS, ""),
     row!(NextWorkspace, Go, NEXT_WORKSPACE, "mod+alt+down"),
     row!(PreviousWorkspace, Go, PREVIOUS_WORKSPACE, "mod+alt+up"),

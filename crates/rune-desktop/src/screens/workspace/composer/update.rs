@@ -6,9 +6,9 @@ use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
 use archductor_core::session_kind::SessionKind;
 use rune::Tx;
 
-use super::controls;
 use super::limits::TERMINAL_LINES;
 use super::mention::{self, Kind, Pick};
+use super::{context, controls};
 use super::model;
 use super::paste;
 use super::quote;
@@ -20,6 +20,7 @@ use super::usage_limit;
 use crate::commands::CommandId;
 use crate::daemon::DaemonError;
 use crate::domain::chat::Effort;
+use crate::screens::host_setup::{self, usage as limits};
 use crate::screens::workspace::chat::{self, Phase};
 use super::keys;
 use crate::screens::workspace::chats;
@@ -278,16 +279,23 @@ fn restart(app: &mut AppState, thread_id: i64) {
 }
 
 /// Which composers are on screen, once a frame: a chat that just came on
-/// screen reads what its composer shows.
+/// screen reads what its composer shows, and an open context card the plan's
+/// limits when they are old.
 pub fn showing(app: &mut AppState) {
     let on_screen = chats::drawn(app);
+    if on_screen.iter().any(|thread_id| context::is_open(app, *thread_id)) {
+        limits::load_if_stale(app);
+    }
     if app.screens.workspace.composer.on_screen == on_screen {
         return;
     }
     let before = std::mem::replace(&mut app.screens.workspace.composer.on_screen, on_screen.clone());
+    if on_screen.iter().any(|thread_id| !before.contains(thread_id)) {
+        host_setup::load_limits(app);
+    }
     for thread_id in on_screen {
         if !before.contains(&thread_id) {
-            sources::load_context_used(app, thread_id);
+            sources::load_usage(app, thread_id);
             saved::restore(app, thread_id);
         }
     }
@@ -310,9 +318,10 @@ pub fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) {
 
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
     match event {
-        ArchcarEvent::TurnCompleted { thread_id, .. } => {
+        ArchcarEvent::ChatUsageChanged { thread_id }
+        | ArchcarEvent::TurnCompleted { thread_id, .. } => {
             if app.screens.workspace.composer.on_screen.contains(thread_id) {
-                sources::load_context_used(app, *thread_id);
+                sources::load_usage(app, *thread_id);
             }
         }
         ArchcarEvent::SessionStarted { thread_id, session_id, kind, .. } if !kind.is_shell() => {
@@ -330,7 +339,7 @@ pub fn on_resync(app: &mut AppState) {
     sources::load_skills(app);
     sources::load_agents(app);
     for thread_id in app.screens.workspace.composer.on_screen.clone() {
-        sources::load_context_used(app, thread_id);
+        sources::load_usage(app, thread_id);
     }
 }
 

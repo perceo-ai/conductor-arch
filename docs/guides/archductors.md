@@ -51,7 +51,8 @@ A running Archductor is told when its targets change.
 The daemon compares each target chat's state (the same states `archductor
 status` and the Attention queue use) and, when one **finishes a turn**, starts
 **waiting for input**, **looks stalled** (no progress for 10+ minutes), or
-**fails**, it sends one short *Watch update* into the Archductor's chat. That
+**fails**, it sends one short *Watch update* into the Archductor's chat, with the
+reason for a failure and how full the chat's context is, where known. That
 wakes the agent; it does not poll.
 
 A busy Archductor does not have to finish first. Claude and Codex take the

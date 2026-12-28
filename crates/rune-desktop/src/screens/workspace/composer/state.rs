@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use archductor_core::chat_usage::ChatUsage;
 use archductor_core::session_kind::SessionKind;
 use archductor_core::skills::Skill;
 use rune::Tx;
@@ -87,8 +88,8 @@ pub struct ChatState {
     pub sent: Vec<Document>,
     /// The sent message the input holds, while it is stepping through them.
     pub recall: Option<Recall>,
-    /// How much of the agent's context window is used, in percent.
-    pub context_used: Resource<Option<u8>>,
+    /// How full the agent's context is, and what the chat has used.
+    pub usage: Resource<ChatUsage>,
 }
 
 /// An agent a chat can run, as the daemon lists it.

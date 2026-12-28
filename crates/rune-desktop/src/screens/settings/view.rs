@@ -2,16 +2,17 @@
 //! open section or the search results beside it.
 
 use rune::{Current, Cx, El, Tx, col, row};
-use rune_kit::TextInput;
+use rune_kit::{Button, ButtonVariant, TextInput};
 use rune_kit::shell::SidebarRow;
 
 use super::{Msg, Section, advanced, appearance, general, machines, repository, search, send, update};
 use crate::screens::host_setup;
-use crate::state::AppState;
+use crate::state::{AppState, Route};
 use crate::strings::settings as copy;
 use crate::theme::{size, space};
 use crate::ui::{self, PageHeader, Ui, icons};
 use crate::ui::ScrollFaded as _;
+use crate::update as shell;
 
 pub fn view(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui) -> El {
     let state = &app.screens.settings;
@@ -127,7 +128,16 @@ fn section(app: &AppState, cx: &mut Cx<AppState>, ui: &mut Ui, section: Section)
             .child(machines::page(app, ui))
             .child(host_cards(app, ui, host_setup::Section::Machine)),
         Section::Agents => hosted(app, ui, section, host_setup::Section::Agents),
-        Section::Usage => hosted(app, ui, section, host_setup::Section::Usage),
+        Section::Usage => {
+            let page = row().child(
+                Button::new(copy::OPEN_USAGE)
+                    .variant(ButtonVariant::Outline)
+                    .on_press(|app: &mut AppState| shell::update(app, shell::Msg::Navigate(Route::Usage)))
+                    .build(&ui.kit)
+                    .key("settings-open-usage"),
+            );
+            hosted(app, ui, section, host_setup::Section::Usage).child(page)
+        }
     }
 }
 

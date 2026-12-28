@@ -35,6 +35,7 @@ pub mod tests;
 
 use rune::{Cx, El, Tx};
 
+pub use card::Card;
 pub use view::cards;
 
 use crate::screens::Screen;
@@ -127,6 +128,23 @@ pub fn show(app: &mut AppState, section: Section) {
     load(app);
 }
 
+/// Read what [`limits`] shows, wherever it is drawn.
+pub fn load_limits(app: &mut AppState) {
+    providers::load(app);
+    usage::load(app);
+}
+
+/// Have the machine ask each agent's service for its limits again.
+pub fn refresh_limits(app: &mut AppState) {
+    providers::load(app);
+    usage::refresh(app);
+}
+
+/// The card of plan limits, for the usage page too.
+pub fn limits(app: &AppState, ui: &mut Ui) -> El {
+    usage::view(app, ui)
+}
+
 /// Read what the cards of the current section need.
 pub fn load(app: &mut AppState) {
     providers::load(app);
@@ -141,7 +159,7 @@ pub fn load(app: &mut AppState) {
             mcp::load(app);
             skills::load(app);
         }
-        Section::Usage => usage::load(app),
+        Section::Usage => load_limits(app),
     }
 }
 
