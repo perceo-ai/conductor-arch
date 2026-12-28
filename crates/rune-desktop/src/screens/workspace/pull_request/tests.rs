@@ -4,6 +4,7 @@
 mod failure;
 mod next_branch;
 mod parity;
+mod ship;
 
 use std::sync::{Arc, Mutex};
 

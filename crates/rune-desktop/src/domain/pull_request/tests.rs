@@ -224,11 +224,12 @@ fn the_action_table() {
 }
 
 #[test]
-fn every_action_has_a_prompt_and_four_share_one() {
+fn every_action_has_a_prompt_and_five_share_one() {
     let review = [
         Action::ResolveConflicts,
         Action::FixChecks,
         Action::UpdateBranch,
+        Action::AnswerReview,
         Action::Review,
     ];
     for action in Action::ALL {

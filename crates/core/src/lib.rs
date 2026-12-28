@@ -61,6 +61,7 @@ pub mod session_kind;
 pub mod session_pipeline;
 pub mod session_state;
 pub mod settings;
+pub mod ship;
 pub mod skill_catalog;
 pub mod skill_sync;
 pub mod skills;

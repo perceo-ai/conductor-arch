@@ -6,7 +6,7 @@ use archductor_core::archcar::protocol::ArchcarConfiguredCheck;
 use archductor_core::check_failure::{ActionsJob, CheckFailure};
 use archductor_core::github_actions::WorkflowRunSummary;
 
-use crate::domain::pull_request::{Action, ChecksSummary, Readiness};
+use crate::domain::pull_request::{Action, ChecksSummary, Readiness, Said};
 
 /// Something read from the daemon on demand. What was read last stays on
 /// screen while it is read again, and after a failed read.
@@ -64,6 +64,10 @@ pub enum Asking {
     /// The button that goes on after a merge. It asks the service, but it
     /// holds the other two back just the same: the branch is changing.
     NewBranch,
+    /// The service does the next step itself.
+    Step,
+    /// "Ship it" is started or stopped.
+    Ship,
 }
 
 /// What the Checks panel shows beyond the summary. Read when the panel
@@ -103,6 +107,9 @@ pub struct Entry {
     /// to create the same chat.
     pub asking: Option<Asking>,
     pub panel: Panel,
+    /// The next step towards the merge, and "Ship it".
+    pub ship: Said,
+    pub(super) step_read: Repeating,
 }
 
 /// Every workspace's entry, by workspace name. A switch of machine resets

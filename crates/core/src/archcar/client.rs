@@ -44,6 +44,14 @@ impl ArchcarStream {
             Self::Ssh(_) => Ok(()),
         }
     }
+
+    /// The request is sent and nothing follows it. Only ssh needs to be told:
+    /// the other transports end when the daemon hangs up.
+    fn finish_sending(&mut self) {
+        if let Self::Ssh(stream) = self {
+            stream.finish_sending();
+        }
+    }
 }
 
 impl std::io::Read for ArchcarStream {
@@ -353,6 +361,7 @@ impl ArchcarClient {
         let sent = stream
             .write_all(format!("{line}\n").as_bytes())
             .and_then(|()| stream.flush());
+        stream.finish_sending();
 
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
@@ -379,7 +388,14 @@ impl ArchcarClient {
     }
 
     pub fn subscribe(&self) -> Result<std::sync::mpsc::Receiver<ArchcarEvent>> {
-        let mut stream = self.connect_or_spawn()?;
+        let stream = self.connect_or_spawn()?;
+        self.subscribe_on_stream(stream)
+    }
+
+    fn subscribe_on_stream(
+        &self,
+        mut stream: ArchcarStream,
+    ) -> Result<std::sync::mpsc::Receiver<ArchcarEvent>> {
         configure_write_timeout(&stream, ARCHCAR_RPC_TIMEOUT)?;
         let envelope = RpcEnvelope {
             id: Uuid::new_v4().to_string(),
@@ -397,6 +413,9 @@ impl ArchcarClient {
         stream.write_all(line.as_bytes())?;
         stream.write_all(b"\n")?;
         stream.flush()?;
+        // Without this a daemon that restarts would go unnoticed over ssh, and
+        // the subscription would stay open with nothing coming.
+        stream.finish_sending();
         clear_rpc_timeouts(&stream)?;
         let (tx, rx) = std::sync::mpsc::channel();
         let endpoint_path = self.endpoint_path.clone();
@@ -979,6 +998,66 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("client hung on an unresponsive archcar endpoint");
         assert!(result.is_err());
+    }
+
+    /// What a request gets from a far side that runs `script`, over ssh.
+    #[cfg(unix)]
+    fn over_ssh(script: &'static str) -> anyhow::Result<super::ArchcarResponse> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let stream = crate::archcar::remote::ssh_running(script);
+            let client = super::ArchcarClient::new("ssh://box".into());
+            let stream = super::ArchcarStream::Ssh(Box::new(stream));
+            let _ = tx.send(client.send_on_stream(stream, ArchcarRequest::ListWorkspaces));
+        });
+        rx.recv_timeout(Duration::from_secs(10))
+            .expect("the client waited for an answer that was not coming")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_daemon_that_hangs_up_over_ssh_reads_as_it_does_locally() {
+        // The proxy of an older version: the daemon is gone, and it stays
+        // until its input closes. The notice is not an ssh failure.
+        let error =
+            over_ssh("read -r request; echo 'update available: v9' >&2; cat >/dev/null; exit 0")
+                .unwrap_err();
+        assert_eq!(error.to_string(), "empty response from archcar sidecar");
+
+        let error = over_ssh("cat >/dev/null; echo 'Permission denied (publickey).' >&2; exit 255")
+            .unwrap_err();
+        let error = format!("{error:#}");
+        assert!(
+            error.contains("ssh transport failed: Permission denied"),
+            "{error}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_subscription_over_ssh_ends_when_the_daemon_restarts() {
+        // One event, then the daemon is gone and only the proxy is left.
+        let stream = crate::archcar::remote::ssh_running(
+            r#"read -r request; echo '{"id":"x","payload":{"type":"archductors_changed"}}'; cat >/dev/null"#,
+        );
+        let events = super::ArchcarClient::new("ssh://box".into())
+            .subscribe_on_stream(super::ArchcarStream::Ssh(Box::new(stream)))
+            .unwrap();
+        let next = || events.recv_timeout(Duration::from_secs(10));
+        assert_eq!(next(), Ok(super::ArchcarEvent::ArchductorsChanged {}));
+        assert_eq!(next(), Err(mpsc::RecvTimeoutError::Disconnected));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_over_ssh_may_come_after_the_request_side_closed() {
+        let answer = over_ssh(
+            r#"cat >/dev/null; sleep 0.2; echo '{"id":"x","payload":{"type":"workspaces","workspaces":[]}}'"#,
+        );
+        assert!(matches!(
+            answer,
+            Ok(super::ArchcarResponse::Workspaces { workspaces }) if workspaces.is_empty()
+        ));
     }
 
     #[cfg(unix)]

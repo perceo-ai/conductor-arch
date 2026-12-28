@@ -332,8 +332,11 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   CLI sets inside an agent's session and the MCP server always sets, says that
   an agent sends a request. From an agent the daemon refuses every reply,
   asking or withdrawing for another Archductor, changing what is queued in an
-  Archductor's chat, and a message worded like a reply. This guards against
-  mistakes, not against an agent that hides what it is. All three answer `archductor { archductor }` (CLI: `archductor archductor
+  Archductor's chat, and a message worded like a reply. `POST /rpc` has no
+  envelope to say who asks, so the same rules hold for every request there, and
+  what they refuse is answered with 403. This guards against mistakes, not
+  against an agent that hides what it is. `ask_decision`, `reply_to_decision`
+  and `withdraw_decision` answer `archductor { archductor }` (CLI: `archductor archductor
   decisions|ask|answer|comment|ignore|withdraw`). An Archductor's chat is an
   ordinary chat thread in the hidden workspace named by its `workspace` field
   (`@archductors`), so every chat RPC works on it; that workspace and its

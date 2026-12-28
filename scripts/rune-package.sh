@@ -100,12 +100,21 @@ if [[ "$os" == linux ]]; then
 fi
 if [[ "$os" == macos ]]; then
   arguments+=(--category "public.app-category.developer-tools")
+  # Every program that signs, packs or talks to Apple goes through
+  # rune-macos-step.sh, which says what runs and gives up on a hang.
+  export RUNE_STEP_PATH="$PATH"
+  steps="$stage/steps"
+  mkdir "$steps"
+  for tool in codesign ditto xcrun hdiutil; do
+    ln -s "$repo/scripts/rune-macos-step.sh" "$steps/$tool"
+  done
+  exec 3>&1
   if [[ -n "${APPLE_SIGN_IDENTITY:-}" ]]; then
     # `rune bundle` signs the app as a whole. Programs under Resources are
     # sealed into that signature as files, not signed as programs, and
     # Apple's notary refuses a program that is not signed itself.
     for sidecar in archcar archductor; do
-      codesign --force --options runtime --timestamp \
+      "$steps/codesign" --force --options runtime --timestamp \
         --sign "$APPLE_SIGN_IDENTITY" "$stage/$sidecar"
     done
     arguments+=(--sign-identity "$APPLE_SIGN_IDENTITY")
@@ -118,7 +127,7 @@ if [[ "$os" == macos ]]; then
 fi
 
 mkdir -p "$out"
-(cd "$stage" && "$RUNE_TOOLS/bin/rune$exe" "${arguments[@]}")
+(cd "$stage" && PATH="${steps:+$steps:}$PATH" "$RUNE_TOOLS/bin/rune$exe" "${arguments[@]}")
 
 if [[ "$os" == macos ]]; then
   codesign --verify --strict --deep "$out/$app_name.app"

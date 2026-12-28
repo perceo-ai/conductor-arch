@@ -368,6 +368,8 @@ pub struct State {
     pub(super) chats: HashMap<i64, Chat>,
     /// The chats drawn last frame.
     pub(super) on_screen: Vec<i64>,
+    /// Those of them that something stood in front of.
+    pub(super) covered: Vec<i64>,
     /// Chats holding rows, most recently shown first.
     recent: VecDeque<i64>,
 }

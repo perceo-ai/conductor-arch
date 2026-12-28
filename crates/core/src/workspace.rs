@@ -33,6 +33,8 @@ use crate::settings::{
     ensure_repository_config, gitignore_pattern_key, load_effective_repository_settings,
     load_repository_settings, save_local_default_agent_provider, PromptKind, RepositorySettings,
 };
+use crate::ship::facts::{parse_pull_request_facts, PULL_REQUEST_QUERY};
+use crate::ship::{next_step, BranchFacts, NextStep, PullRequestFacts, ReviewBot};
 use crate::terminal_logs::{
     search_terminal_logs as search_terminal_logs_in_processes, summarize_terminal_sessions,
     terminal_log_preview,
@@ -6182,6 +6184,97 @@ impl WorkspaceStore {
         Ok((readiness, head))
     }
 
+    /// The one step that brings this workspace's branch closer to its merge.
+    pub fn next_ship_step(&self, name: &str) -> Result<NextStep> {
+        let now = timestamp().parse().context("read the clock")?;
+        Ok(next_step(&self.ship_facts(name, None, now)?))
+    }
+
+    /// `seen` is the pull request's commit at the last look and when it was
+    /// first there. Another one is new from now on.
+    pub fn ship_facts(
+        &self,
+        name: &str,
+        seen: Option<(&str, i64)>,
+        now: i64,
+    ) -> Result<BranchFacts> {
+        let workspace = self.get_by_name(name)?;
+        let head = command_output(&workspace.path, "git", &["rev-parse", "HEAD"])?
+            .trim()
+            .to_owned();
+        let base = workspace_base_ref(&workspace);
+        let pull_request = match self.existing_pull_request_for_workspace(&workspace)? {
+            Some(pr) => Some(pr),
+            None => self.pull_request_by_workspace_id(workspace.id)?,
+        };
+        let without_bot = self.latest_ship_run(name)?.and_then(|run| run.without_bot);
+        let pull_request = pull_request
+            .map(|pr| -> Result<PullRequestFacts> {
+                let mut facts = self.pull_request_facts(&workspace, &pr, seen, now)?;
+                if without_bot == Some(pr.number) {
+                    facts.review_bot = ReviewBot::Absent;
+                }
+                Ok(facts)
+            })
+            .transpose()?;
+        // Only commits on top of what GitHub has can be pushed as they are. A
+        // commit that is not known here, or that this branch does not contain,
+        // was put there by someone else.
+        let unpushed = pull_request.as_ref().is_some_and(|pr| {
+            pr.head != head
+                && command_output(
+                    &workspace.path,
+                    "git",
+                    &["merge-base", "--is-ancestor", &pr.head, "HEAD"],
+                )
+                .is_ok()
+        });
+        Ok(BranchFacts {
+            // Archductor's own notes are there from the start and are not the
+            // branch's work; not every repository ignores them.
+            uncommitted: self
+                .changed_files(name)?
+                .iter()
+                .any(|path| !is_conductor_context_path(path.trim_end_matches('/'))),
+            unpushed,
+            // A base that cannot be read says nothing against the branch.
+            has_changes: !git_ref_exists(&workspace.path, base)
+                || count_git_rev_list(&workspace.path, &format!("{base}..HEAD")) > 0,
+            pull_request,
+            head,
+        })
+    }
+
+    fn pull_request_facts(
+        &self,
+        workspace: &Workspace,
+        pr: &PullRequest,
+        seen: Option<(&str, i64)>,
+        now: i64,
+    ) -> Result<PullRequestFacts> {
+        let (host, owner, repository) = pull_request_repository(&pr.url)
+            .with_context(|| format!("cannot tell the repository from {}", pr.url))?;
+        let answer = command_output_owned(
+            &workspace.path,
+            "gh",
+            &[
+                "api".to_owned(),
+                "graphql".to_owned(),
+                "--hostname".to_owned(),
+                host.to_owned(),
+                "-f".to_owned(),
+                format!("query={PULL_REQUEST_QUERY}"),
+                "-f".to_owned(),
+                format!("owner={owner}"),
+                "-f".to_owned(),
+                format!("name={repository}"),
+                "-F".to_owned(),
+                format!("number={}", pr.number),
+            ],
+        )?;
+        parse_pull_request_facts(&answer, seen, now)
+    }
+
     pub fn pull_request_readiness_text(&self, name: &str) -> Result<String> {
         let readiness = self.pull_request_readiness(name)?;
         Ok(format_pull_request_readiness(name, &readiness))
@@ -6551,7 +6644,7 @@ mutation($threadId: ID!) {{
         Ok(summary)
     }
 
-    fn record_pull_request(&self, workspace_id: i64, url: &str) -> Result<PullRequest> {
+    pub(crate) fn record_pull_request(&self, workspace_id: i64, url: &str) -> Result<PullRequest> {
         self.record_pull_request_with_state(workspace_id, url, "open")
     }
 
@@ -7622,6 +7715,23 @@ mutation($threadId: ID!) {{
     }
 
     pub fn merge_pull_request(&self, name: &str, method: Option<&str>) -> Result<String> {
+        self.merge_pull_request_at(name, method, None)
+    }
+
+    pub(crate) fn workspace_remote_name(&self, workspace: &Workspace) -> Result<String> {
+        Ok(self
+            .load_repository_by_id(workspace.repository_id)?
+            .remote_name)
+    }
+
+    /// `checked` is the commit whose checks and reviews were looked at; if the
+    /// pull request has moved on since, nothing is merged.
+    fn merge_pull_request_at(
+        &self,
+        name: &str,
+        method: Option<&str>,
+        checked: Option<&str>,
+    ) -> Result<String> {
         let workspace = self.get_by_name(name)?;
         let repository = self.load_repository_by_id(workspace.repository_id)?;
         let settings = self.repository_settings(&repository.root_path)?;
@@ -7652,6 +7762,15 @@ mutation($threadId: ID!) {{
         // Read before the checks: if a push lands in between, GitHub refuses
         // the merge instead of taking a commit nobody looked at.
         let head = self.pull_request_head(&workspace, pr.number)?;
+        if let Some(checked) = checked {
+            anyhow::ensure!(
+                head == checked,
+                "pull request #{} is at {} now, and only {} was checked",
+                pr.number,
+                short_commit(&head),
+                short_commit(checked)
+            );
+        }
         let local = command_output(&workspace.path, "git", &["rev-parse", "HEAD"])?;
         let local = local.trim();
         anyhow::ensure!(
@@ -7771,6 +7890,24 @@ mutation($threadId: ID!) {{
         method: Option<&str>,
     ) -> Result<MergePullRequestResult> {
         let merge_output = self.merge_pull_request(name, method)?;
+        self.archive_after_merge(name, merge_output)
+    }
+
+    /// The same for the one commit that was `checked`.
+    pub(crate) fn merge_checked_pull_request(
+        &self,
+        name: &str,
+        checked: &str,
+    ) -> Result<MergePullRequestResult> {
+        let merge_output = self.merge_pull_request_at(name, None, Some(checked))?;
+        self.archive_after_merge(name, merge_output)
+    }
+
+    fn archive_after_merge(
+        &self,
+        name: &str,
+        merge_output: String,
+    ) -> Result<MergePullRequestResult> {
         let workspace = self.get_by_name(name)?;
         let repository = self.load_repository_by_id(workspace.repository_id)?;
         let settings = self.repository_settings(&repository.root_path)?;
@@ -15102,7 +15239,14 @@ fn git_commit_tree(cwd: &Path, tree: &str, parent: &str, message: &str) -> Resul
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
-fn command_output(cwd: &Path, program: &str, args: &[&str]) -> Result<String> {
+/// Host, owner and name out of `https://github.com/owner/name/pull/7`.
+pub(crate) fn pull_request_repository(url: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = url.split_once("://")?.1.split('/');
+    let found = (parts.next()?, parts.next()?, parts.next()?);
+    (parts.next() == Some("pull") && ![found.0, found.1, found.2].contains(&"")).then_some(found)
+}
+
+pub(crate) fn command_output(cwd: &Path, program: &str, args: &[&str]) -> Result<String> {
     let output = Command::new(program)
         .args(args)
         .current_dir(cwd)
@@ -28585,6 +28729,7 @@ fi
 case "$1 $2" in
   "api repos/{owner}/{repo}/commits/"*) echo '{"statuses":[]}'; exit 0 ;;
   "api repos/{owner}/{repo}/deployments"*) echo '[]'; exit 0 ;;
+  "api graphql") echo "$*" > "@TEMP@/asked"; sed "s/@OID@/@HEAD@/g" "@TEMP@/answer"; exit 0 ;;
 esac
 if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then
   [ -f "@TEMP@/refuse" ] && { echo "Head branch was modified" >&2; exit 1; }
@@ -28621,6 +28766,98 @@ exit 1
             .record_pull_request(workspace.id, "https://github.com/example/demo/pull/42")
             .unwrap();
         (store, workspace, merged)
+    }
+
+    #[test]
+    fn the_next_ship_step_compares_the_workspace_with_github() {
+        let mut env = EnvGuard::lock();
+        let temp = tempfile::tempdir().unwrap();
+        let on_github = temp.path().join("on-github");
+        let (store, workspace, merged) = store_with_pull_request(
+            &mut env,
+            temp.path(),
+            &format!("$(cat {})", on_github.display()),
+        );
+        let commit = |message| {
+            git(
+                &workspace.path,
+                [
+                    "-c",
+                    "user.name=Archductor",
+                    "-c",
+                    "user.email=archductor@example.test",
+                    "commit",
+                    "--allow-empty",
+                    "-qm",
+                    message,
+                ],
+            )
+            .unwrap();
+            git_output(&workspace.path, ["rev-parse", "HEAD"])
+                .trim()
+                .to_owned()
+        };
+        let first = commit("first");
+        fs::write(&on_github, &first).unwrap();
+        fs::write(
+            temp.path().join("answer"),
+            r#"{"data":{"repository":{"pullRequest":{"state":"OPEN","isDraft":false,
+            "isInMergeQueue":false,"headRefOid":"@OID@","mergeable":"MERGEABLE",
+            "mergeStateStatus":"CLEAN","updatedAt":"2020-01-01T00:00:00Z",
+            "baseRefName":"main","timelineItems":{"nodes":[]},"reviewThreads":{"nodes":[]},"reviews":{"nodes":[]},"comments":{"nodes":[]},
+            "commits":{"nodes":[{"commit":{"oid":"@OID@","committedDate":"2020-01-01T00:00:00Z",
+            "checkSuites":{"nodes":[]},"statusCheckRollup":{"contexts":{"nodes":[{"name":"build","status":"COMPLETED",
+            "conclusion":"SUCCESS"}]}}}}]}},"pullRequests":{"nodes":[]}}}}"#,
+        )
+        .unwrap();
+        let step = || store.next_ship_step("berlin").unwrap();
+        let merge = |head| NextStep::Merge {
+            head,
+            base: "main".to_owned(),
+        };
+
+        assert_eq!(step(), merge(first));
+        let asked = fs::read_to_string(temp.path().join("asked")).unwrap();
+        assert!(
+            asked.contains("--hostname github.com")
+                && asked.contains("owner=example")
+                && asked.contains("name=demo")
+                && asked.contains("number=42"),
+            "{asked}"
+        );
+
+        let second = commit("second");
+        assert_eq!(step(), NextStep::Push);
+        fs::write(&on_github, &second).unwrap();
+        fs::write(workspace.path.join("left-over"), "").unwrap();
+        assert_eq!(step(), NextStep::Push);
+        fs::remove_file(workspace.path.join("left-over")).unwrap();
+        assert_eq!(step(), merge(second));
+
+        // A commit from someone else is not something to push over.
+        fs::write(&on_github, "0123456789012345678901234567890123456789").unwrap();
+        assert_eq!(
+            step(),
+            NextStep::NeedsPerson {
+                reason: crate::ship::NeedsPerson::NewerOnGitHub
+            }
+        );
+        assert!(!merged.exists(), "looking must not merge");
+    }
+
+    #[test]
+    fn the_repository_is_read_from_the_pull_request() {
+        assert_eq!(
+            pull_request_repository("https://git.example.com/team/app/pull/7"),
+            Some(("git.example.com", "team", "app"))
+        );
+        for url in [
+            "",
+            "https://github.com/team/app",
+            "https://github.com//app/pull/7",
+        ] {
+            assert_eq!(pull_request_repository(url), None, "{url}");
+        }
     }
 
     #[test]

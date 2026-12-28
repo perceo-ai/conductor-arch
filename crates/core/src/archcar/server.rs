@@ -1,6 +1,8 @@
 mod start_workspace;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+mod shipping;
+
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -528,6 +530,7 @@ impl ArchcarServer {
         start_workspace::carry_on(&self.state);
         spawn_queued_input_startup_sweep(&self.state);
         spawn_background_task_supervisor(&self.state, Arc::clone(&shutdown));
+        shipping::spawn_supervisor(&self.state, Arc::clone(&shutdown));
         spawn_archductor_watcher(&self.state, Arc::clone(&shutdown));
         spawn_queue_retrier(&self.state, Arc::clone(&shutdown));
         spawn_git_fact_refresher(&self.state, Arc::clone(&shutdown));
@@ -1222,6 +1225,15 @@ fn handle_http_rpc(
         http::respond(writer, 403, "application/json", &reply)?;
         return Ok(());
     }
+    // A bare request does not say who sends it, so nothing here shows that a
+    // person asked.
+    if let Some(refusal) = approves_a_merge(&request) {
+        let reply = serde_json::to_vec(&ArchcarResponse::Error {
+            message: refusal.to_owned(),
+        })?;
+        http::respond(writer, 403, "application/json", &reply)?;
+        return Ok(());
+    }
     if matches!(request, ArchcarRequest::Subscribe) {
         use std::io::Write as _;
         http::respond_stream_head(writer)?;
@@ -1252,6 +1264,17 @@ fn handle_http_rpc(
             writer.write_all(b"\n")?;
             writer.flush()?;
         }
+        return Ok(());
+    }
+    // A bare request does not say who sends it, so nothing here shows that a
+    // person asked. It gets what an agent gets.
+    let sender = RequestSender {
+        archductor_id: None,
+        from_agent: true,
+    };
+    if let Some(message) = refuse_agent(sender, &request, &state) {
+        let reply = serde_json::to_vec(&ArchcarResponse::Error { message })?;
+        http::respond(writer, 403, "application/json", &reply)?;
         return Ok(());
     }
     let response = dispatch_request_with_auth(request, &state, &auth);
@@ -2631,6 +2654,22 @@ struct RequestSender {
     from_agent: bool,
 }
 
+/// Why `request` is refused unless a person asks for it: it approves a merge.
+/// Anyone else may see how far shipping a branch is, and stop it.
+const fn approves_a_merge(request: &ArchcarRequest) -> Option<&'static str> {
+    match request {
+        ArchcarRequest::StartShipping { .. } => Some(
+            "only the person can ship a branch or skip its automatic review, in the app or on \
+             the command line; others can look at it and stop it",
+        ),
+        ArchcarRequest::TakeShipStep { .. } => Some(
+            "only the person can take a step towards the merge, in the app or on the command \
+             line; others can look at the next one",
+        ),
+        _ => None,
+    }
+}
+
 /// Why an agent may not send `request`, if it may not. A decision is between
 /// one Archductor and the person: other agents neither ask in its name nor
 /// settle it, and none touches a reply that waits in its chat.
@@ -2641,6 +2680,9 @@ fn refuse_agent(
 ) -> Option<String> {
     if !sender.from_agent {
         return None;
+    }
+    if let Some(refusal) = approves_a_merge(request) {
+        return Some(refusal.to_owned());
     }
     let refusal = match request {
         ArchcarRequest::ReplyToDecision { .. } => {
@@ -3782,6 +3824,32 @@ fn dispatch_request_with_auth(
                 .and_then(|s| s.pull_request_readiness_text(&workspace))
             {
                 Ok(text) => ArchcarResponse::PullRequestReadiness { workspace, text },
+                Err(err) => ArchcarResponse::Error {
+                    message: err.to_string(),
+                },
+            }
+        }
+        ArchcarRequest::StartShipping {
+            workspace,
+            thread_id,
+            without_review_bot,
+            started_by,
+        } => shipping::start(state, &workspace, thread_id, without_review_bot, started_by),
+        ArchcarRequest::StopShipping { workspace } => shipping::stop(state, &workspace),
+        ArchcarRequest::GetShipRun { workspace } => {
+            with_store(state, |store| shipping::latest(store, &workspace))
+        }
+        ArchcarRequest::TakeShipStep { workspace, step } => {
+            shipping::take_step(state, &workspace, &step)
+        }
+        ArchcarRequest::GetNextShipStep { workspace } => {
+            let db_path = state.lock().unwrap().db_path.clone();
+            match WorkspaceStore::open_app(&db_path).and_then(|s| s.next_ship_step(&workspace)) {
+                Ok(step) => ArchcarResponse::NextShipStep {
+                    workspace,
+                    text: step.describe(),
+                    step,
+                },
                 Err(err) => ArchcarResponse::Error {
                     message: err.to_string(),
                 },
@@ -8974,6 +9042,8 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::ListLinkedDirectories { .. }
             | ArchcarRequest::GetSpotlightStatus { .. }
             | ArchcarRequest::GetPullRequestReadiness { .. }
+            | ArchcarRequest::GetNextShipStep { .. }
+            | ArchcarRequest::GetShipRun { .. }
             | ArchcarRequest::GetWorkspaceGitActionPrompt { .. }
             | ArchcarRequest::GetRecentCommits { .. }
             | ArchcarRequest::GetCommitMessageDraft { .. }
@@ -11743,6 +11813,87 @@ mod tests {
             .is_empty());
     }
 
+    /// Shipping approves a merge, which an agent must not do for the person.
+    #[test]
+    fn an_agent_can_look_at_shipping_and_stop_it_but_not_start_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = empty_state(temp.path());
+        let send = |sender: &str, payload: serde_json::Value| {
+            let line = format!(r#"{{"id":"1","payload":{payload}{sender}}}"#);
+            let answer = serve_line(&state, &line, AccessLevel::Full);
+            let answer: RpcEnvelope<ArchcarResponse> = serde_json::from_str(&answer).unwrap();
+            match answer.payload {
+                ArchcarResponse::Error { message } => message,
+                _ => String::new(),
+            }
+        };
+        let of = |kind: &str| serde_json::json!({ "type": kind, "workspace": "berlin" });
+        let mut without_review = of("start_shipping");
+        without_review["without_review_bot"] = true.into();
+        // An agent cannot pass for the person by saying so.
+        let mut disguised = of("start_shipping");
+        disguised["started_by"] = "person_in_app".into();
+        let mut merge = of("take_ship_step");
+        merge["step"] = serde_json::json!({ "step": "merge", "head": "a", "base": "main" });
+
+        for agent in [
+            r#","from_agent":true"#,
+            r#","from_agent":true,"archductor_id":1"#,
+            r#","archductor_id":1"#,
+        ] {
+            for request in [&of("start_shipping"), &without_review, &disguised, &merge] {
+                let refusal = send(agent, request.clone());
+                assert!(refusal.starts_with("only the person"), "{refusal}");
+            }
+            for request in ["get_ship_run", "get_next_ship_step", "stop_shipping"] {
+                let answer = send(agent, of(request));
+                assert!(
+                    !answer.starts_with("only the person"),
+                    "{request}: {answer}"
+                );
+            }
+        }
+        for request in [of("start_shipping"), without_review, merge] {
+            let answer = send("", request);
+            assert!(!answer.starts_with("only the person"), "{answer}");
+        }
+    }
+
+    /// Failure this guards: the web entrance takes a request without a sender,
+    /// so an outside agent shipped a branch in the person's name.
+    #[test]
+    fn nobody_ships_a_branch_over_the_web_entrance() {
+        let temp = tempfile::tempdir().unwrap();
+        let token = remote::ensure_token(&test_paths(temp.path())).unwrap();
+        let post = |body: &str| {
+            http_exchange(
+                temp.path(),
+                &format!(
+                    "POST /rpc HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            )
+        };
+        for body in [
+            r#"{"type":"start_shipping","workspace":"w"}"#,
+            r#"{"type":"start_shipping","workspace":"w","without_review_bot":true}"#,
+            r#"{"type":"start_shipping","workspace":"w","started_by":"person_in_app"}"#,
+            r#"{"type":"take_ship_step","workspace":"w","step":{"step":"mark_ready"}}"#,
+        ] {
+            let reply = post(body);
+            assert!(reply.starts_with("HTTP/1.1 403"), "{body}: {reply}");
+            assert!(reply.contains("only the person"), "{body}: {reply}");
+        }
+        for body in [
+            r#"{"type":"get_ship_run","workspace":"w"}"#,
+            r#"{"type":"stop_shipping","workspace":"w"}"#,
+        ] {
+            let reply = post(body);
+            assert!(reply.starts_with("HTTP/1.1 200"), "{body}: {reply}");
+            assert!(!reply.contains("only the person"), "{body}: {reply}");
+        }
+    }
+
     #[test]
     fn a_decision_is_announced_and_only_a_person_answers_it() {
         use crate::archductor_decisions::DecisionReply;
@@ -11966,6 +12117,75 @@ mod tests {
         let mut reply = String::new();
         client.read_to_string(&mut reply).unwrap();
         reply
+    }
+
+    #[test]
+    fn nobody_settles_a_decision_over_the_web_entrance() {
+        let temp = tempfile::tempdir().unwrap();
+        let token = remote::ensure_token(&test_paths(temp.path())).unwrap();
+        let db_path = empty_state(temp.path()).lock().unwrap().db_path.clone();
+        let store = WorkspaceStore::open_app(&db_path).unwrap();
+        let captain = store.create_archductor("Captain", None).unwrap();
+        let decision = store
+            .ask_archductor_decision(captain.id, "Merge now?", None, &[])
+            .unwrap();
+        let post = |body: serde_json::Value| {
+            let body = body.to_string();
+            http_exchange(
+                temp.path(),
+                &format!(
+                    "POST /rpc HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            )
+        };
+        let refused = |body: serde_json::Value| {
+            let reply = post(body.clone());
+            assert!(reply.starts_with("HTTP/1.1 403"), "{body}: {reply}");
+        };
+        for body in [
+            serde_json::json!({
+                "type": "reply_to_decision", "decision_id": decision.id,
+                "reply": {"kind": "answer", "text": "Yes"},
+            }),
+            serde_json::json!({
+                "type": "withdraw_decision", "archductor_id": captain.id,
+                "decision_id": decision.id,
+            }),
+            serde_json::json!({
+                "type": "ask_decision", "archductor_id": captain.id, "question": "And now?",
+            }),
+        ] {
+            refused(body);
+        }
+        let open = store.get_archductor(captain.id).unwrap().decisions;
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].id, decision.id);
+        let waiting = || store.list_queued_chat_inputs(captain.thread_id).unwrap();
+        assert!(waiting().is_empty());
+
+        // The person's answer waits in the chat, and stays as they gave it.
+        let answer = crate::archductor_decisions::DecisionReply::Answer {
+            text: "No".to_owned(),
+        };
+        store
+            .reply_to_archductor_decision(decision.id, &answer)
+            .unwrap();
+        let before = waiting();
+        assert_eq!(before.len(), 1);
+        let queue_id = before[0].id;
+        for body in [
+            serde_json::json!({"type": "edit_queued_chat_input", "queue_id": queue_id, "editing": true}),
+            serde_json::json!({"type": "save_queued_chat_input", "queue_id": queue_id, "input": "Yes"}),
+            serde_json::json!({"type": "move_queued_chat_input", "queue_id": queue_id, "up": true}),
+            serde_json::json!({"type": "remove_queued_chat_input", "queue_id": queue_id}),
+        ] {
+            refused(body);
+        }
+        assert_eq!(waiting(), before);
+
+        let reply = post(serde_json::json!({"type": "list_archductors"}));
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
     }
 
     #[test]
@@ -13266,6 +13486,25 @@ mod tests {
             },
             ArchcarEvent::ProviderInteractionResolved { interaction },
             ArchcarEvent::BackgroundTaskUpdated { task },
+            ArchcarEvent::ShipRunChanged {
+                run: crate::ship::run::ShipRun {
+                    id: 1,
+                    workspace: CANARY.to_owned(),
+                    repository_id: 1,
+                    thread_id: 1,
+                    state: crate::ship::run::ShipState::Working,
+                    step: None,
+                    note: CANARY.to_owned(),
+                    head: Some(CANARY.to_owned()),
+                    head_since: None,
+                    tried: Default::default(),
+                    base: None,
+                    started_by: Default::default(),
+                    without_bot: None,
+                    started_at: 1,
+                    updated_at: 1,
+                },
+            },
             ArchcarEvent::SummaryUpdated {
                 workspace: CANARY.to_owned(),
                 summary_id: 1,

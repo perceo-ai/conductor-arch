@@ -188,7 +188,7 @@ impl Screen for Registration {
 
     fn on_tick(app: &mut AppState, now: f64, tx: &mut Tx) -> bool {
         // The Archductor page shows a chat too, through the same timeline.
-        chat::showing(app, &chats::drawn(app));
+        chat::showing(app, &chats::drawn(app), &chats::covered(app));
         composer::showing(app);
         let chat = chat::on_tick(app, now, tx);
         let chat = chat_tabs::on_tick(app, tx) || chat;

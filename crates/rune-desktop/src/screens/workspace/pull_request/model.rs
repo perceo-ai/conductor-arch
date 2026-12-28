@@ -1,7 +1,7 @@
 //! What the views draw, derived from the inventory and this screen's state.
 
 use super::state::Entry;
-use crate::domain::pull_request::Strip;
+use crate::domain::pull_request::{Offer, Said, Strip};
 use crate::state::AppState;
 
 /// This workspace's entry, once the workspace has been on screen.
@@ -21,6 +21,16 @@ pub fn strip(app: &AppState, workspace: &str) -> Option<Strip> {
         .and_then(|summary| summary.branch_ahead);
     let checks = entry(app, workspace).and_then(|entry| entry.summary.as_ref());
     Some(Strip::of(facts, pushed_ahead, checks))
+}
+
+/// What the strip offers: the next step, and "Ship it".
+#[must_use]
+pub fn offer(app: &AppState, workspace: &str) -> Option<Offer> {
+    let strip = strip(app, workspace)?;
+    Some(entry(app, workspace).map_or_else(
+        || Offer::of(&strip, &Said::default()),
+        |entry| Offer::of(&strip, &entry.ship),
+    ))
 }
 
 /// The pull request's page on GitHub.

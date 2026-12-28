@@ -29,22 +29,25 @@ pub enum Action {
     ResolveConflicts,
     FixChecks,
     UpdateBranch,
+    /// Deal with the open comments of a review.
+    AnswerReview,
     Review,
     Merge,
 }
 
 impl Action {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::CreatePullRequest,
         Self::Push,
         Self::ResolveConflicts,
         Self::FixChecks,
         Self::UpdateBranch,
+        Self::AnswerReview,
         Self::Review,
         Self::Merge,
     ];
 
-    /// The prompt the daemon writes for this action. Four of the seven are
+    /// The prompt the daemon writes for this action. Five of the eight are
     /// the same prompt: the agent reads the pull request's state and works
     /// out what it needs.
     #[must_use]
@@ -53,9 +56,11 @@ impl Action {
             Self::CreatePullRequest => WorkspaceGitAction::CreatePr,
             Self::Push => WorkspaceGitAction::PushBranch,
             Self::Merge => WorkspaceGitAction::MergePr,
-            Self::ResolveConflicts | Self::FixChecks | Self::UpdateBranch | Self::Review => {
-                WorkspaceGitAction::OpenPr
-            }
+            Self::ResolveConflicts
+            | Self::FixChecks
+            | Self::UpdateBranch
+            | Self::AnswerReview
+            | Self::Review => WorkspaceGitAction::OpenPr,
         }
     }
 }

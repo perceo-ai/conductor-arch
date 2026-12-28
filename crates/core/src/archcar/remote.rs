@@ -185,7 +185,8 @@ pub fn is_ssh_address(value: &str) -> bool {
 /// A byte pipe to a remote archcar, carried by an `ssh` child process.
 pub struct SshStream {
     child: std::process::Child,
-    stdin: std::process::ChildStdin,
+    /// `None` once the request is sent; see [`SshStream::finish_sending`].
+    stdin: Option<std::process::ChildStdin>,
     stdout: std::process::ChildStdout,
     /// ssh writes its own failures here — "Could not resolve hostname",
     /// "Permission denied (publickey)", "command not found". Drained on a
@@ -199,13 +200,29 @@ pub struct SshStream {
 }
 
 impl SshStream {
-    fn failure(&mut self) -> io::Error {
+    /// Close the sending side: no more requests are coming on this connection.
+    ///
+    /// The far side's proxy outlives a daemon that hangs up for as long as its
+    /// own input stays open. An older daemon hangs up on a request it does not
+    /// know, so without this the caller would wait for an answer forever.
+    pub fn finish_sending(&mut self) {
+        self.stdin = None;
+    }
+
+    /// Why ssh ended without an answer, or `None` when it did nothing wrong:
+    /// the proxy ran and ended normally, so it was the daemon that hung up.
+    fn failure(&mut self) -> Option<io::Error> {
         // Wait for ssh before reading its stderr. The drain thread is still
         // running at the moment stdout hits EOF, so reading immediately races
         // it and tends to catch only the "Permanently added ... to the list of
         // known hosts" warning — hiding the "Permission denied (publickey)"
         // that is the actual reason.
         let status = wait_briefly(&mut self.child);
+        // Whatever is in stderr then is a notice, such as that an update is
+        // available for the program over there.
+        if status.is_some_and(|status| status.success()) {
+            return None;
+        }
         let detail = self
             .stderr
             .lock()
@@ -220,7 +237,7 @@ impl SshStream {
             message.push_str("\n\n");
             message.push_str(&hint);
         }
-        io::Error::new(io::ErrorKind::BrokenPipe, message)
+        Some(io::Error::new(io::ErrorKind::BrokenPipe, message))
     }
 }
 
@@ -312,9 +329,10 @@ impl Drop for SshStream {
 impl Read for SshStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self.stdout.read(buf) {
-            // A clean EOF here means ssh went away mid-conversation, which is
-            // an error for a request/response transport, not an end of input.
-            Ok(0) => Err(self.failure()),
+            // The end of the output is ssh going away mid-conversation, unless
+            // it ended normally. That is the daemon hanging up, which reads
+            // here as it does on every other transport.
+            Ok(0) => self.failure().map_or(Ok(0), Err),
             other => other,
         }
     }
@@ -322,19 +340,26 @@ impl Read for SshStream {
 
 impl Write for SshStream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.stdin.write(buf)
+        self.stdin
+            .as_mut()
+            .ok_or(io::ErrorKind::BrokenPipe)?
+            .write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.stdin.flush()
+        self.stdin.as_mut().map_or(Ok(()), Write::flush)
     }
 }
 
 /// Start `ssh <host> archductor archcar stdio-proxy` and hand back its pipes.
 pub fn connect_ssh(target: &SshTarget) -> Result<SshStream> {
     let mut command = std::process::Command::new("ssh");
+    command.args(target.ssh_args());
+    ssh_stream(command, target)
+}
+
+fn ssh_stream(mut command: std::process::Command, target: &SshTarget) -> Result<SshStream> {
     command
-        .args(target.ssh_args())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -360,12 +385,21 @@ pub fn connect_ssh(target: &SshTarget) -> Result<SshStream> {
 
     Ok(SshStream {
         child,
-        stdin,
+        stdin: Some(stdin),
         stdout,
         stderr,
         destination: target.destination.clone(),
         port: target.port,
     })
+}
+
+/// An `ssh` whose far side runs `script`.
+#[cfg(all(test, unix))]
+pub(crate) fn ssh_running(script: &str) -> SshStream {
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", script]);
+    let target = parse_ssh_address("ssh://box").unwrap().unwrap();
+    ssh_stream(command, &target).unwrap()
 }
 
 /// Client-side connection profile for a server-hosted daemon, persisted so the
