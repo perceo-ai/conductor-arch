@@ -2,6 +2,7 @@
 //! workspaces and chats it watches (WP-23).
 //!
 //! - `view`, `chips`: the page: who it is, what it watches, its one chat.
+//! - `actions`: its status, and behind it what it did lately.
 //! - `chat`: where its chat lives, for the workspace composer drawn under it.
 //! - `dialogs`, `forms`, `picker`: new Archductor, and what one watches.
 //! - `selection`, `catalog`: what is picked, and what there is to pick.
@@ -11,6 +12,7 @@
 //! The Archductors themselves are `app.inventory.archductors()`; the shell
 //! reads them again whenever the daemon says they changed.
 
+mod actions;
 pub mod catalog;
 mod chat;
 mod chips;

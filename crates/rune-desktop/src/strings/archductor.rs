@@ -25,6 +25,43 @@ pub const MORE: &str = "More actions";
 pub const RENAME: &str = "Rename…";
 pub const DELETE: &str = "Delete…";
 
+// Its status, and behind it what it did lately.
+pub const IDLE: &str = "Idle";
+pub const ACTIONS: &str = "Latest actions";
+pub const ACTIONS_LOADING: &str = "Loading its latest actions…";
+pub const ACTIONS_NONE: &str = "It has done nothing yet";
+pub const ACTIONS_FAILED: &str = "Couldn't load its latest actions";
+
+/// What a screen reader says for the status button.
+#[must_use]
+pub fn status(word: &str) -> String {
+    format!("{word}. {ACTIONS}")
+}
+
+/// The name something had before it was renamed.
+#[must_use]
+pub fn renamed_from(name: &str) -> String {
+    format!("Was \u{201c}{name}\u{201d}")
+}
+
+/// The words an action sent.
+#[must_use]
+pub fn quoted(words: &str) -> String {
+    format!("\u{201c}{words}\u{201d}")
+}
+
+/// Under an action: `Fix login · berlin · 5m ago`, then `more` about it.
+#[must_use]
+pub fn action_detail(place: &[&str], ago: &str, more: Option<&str>) -> String {
+    let mut parts = place.to_vec();
+    parts.push(ago);
+    let place = parts.join(" \u{b7} ");
+    match more {
+        Some(more) => format!("{place}\n{more}"),
+        None => place,
+    }
+}
+
 // The strip of what it watches.
 pub const WATCHING: &str = "Watching";
 pub const WATCHING_NOTHING: &str = "Nothing yet";

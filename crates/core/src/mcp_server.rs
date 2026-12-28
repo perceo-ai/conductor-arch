@@ -1356,10 +1356,7 @@ fn bind_session_arguments(
     // own id is, for `my_targets`.
     if profile == McpProfile::Archductor {
         if accepts("archductor_id") && object.get("archductor_id").is_none() {
-            if let Some(id) = std::env::var(crate::archductors::ARCHDUCTOR_ENV)
-                .ok()
-                .and_then(|id| id.trim().parse::<i64>().ok())
-            {
+            if let Some(id) = crate::archductors::acting_archductor() {
                 object.insert("archductor_id".to_owned(), Value::from(id));
             }
         }

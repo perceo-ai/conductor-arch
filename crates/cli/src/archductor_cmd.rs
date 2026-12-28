@@ -5,11 +5,14 @@
 use anyhow::{Context, Result};
 use archductor_core::archcar::client::ArchcarClient;
 use archductor_core::archcar::protocol::{ArchcarInputKind, ArchcarRequest, ArchcarResponse};
+use archductor_core::archductor_actions::{ArchductorAction, ArchductorActionKind};
 use archductor_core::archductors::{
-    resolve_archductor, targets_summary, Archductor, ArchductorTarget, ArchductorTargetSpec,
+    acting_archductor, resolve_archductor, targets_summary, Archductor, ArchductorTarget,
+    ArchductorTargetSpec,
 };
+use archductor_core::chat_transcript::rfc3339_from_ms;
 use archductor_core::paths::AppPaths;
-use archductor_core::workspace::{SessionKind, WorkspaceStore};
+use archductor_core::workspace::{SessionKind, Workspace, WorkspaceStore};
 use clap::Subcommand;
 
 use crate::observe;
@@ -25,6 +28,15 @@ pub enum ArchductorCommand {
     Show {
         /// Id or name.
         archductor: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// What an Archductor did lately, newest first.
+    Actions {
+        /// Id or name.
+        archductor: String,
+        #[arg(long, default_value_t = archductor_core::archductor_actions::SHOWN)]
+        limit: usize,
         #[arg(long)]
         json: bool,
     },
@@ -190,6 +202,44 @@ fn render_detail(archductor: &Archductor) -> String {
     out
 }
 
+/// `2026-12-28T10:00:00Z  Sent a message  berlin · Fix login (#4)  Please rebase`.
+pub fn render_action(action: &ArchductorAction) -> String {
+    let at = action
+        .at
+        .parse::<u64>()
+        .map_or_else(|_| action.at.clone(), |at| rfc3339_from_ms(at * 1000));
+    let chat = match (&action.chat_title, action.thread_id) {
+        (Some(title), Some(id)) => Some(format!("{title} (#{id})")),
+        (Some(title), None) => Some(title.clone()),
+        (None, id) => id.map(|id| format!("#{id}")),
+    };
+    let place: Vec<String> = action.workspace.clone().into_iter().chain(chat).collect();
+    let mut line = format!("{at}\t{}\t{}", action.kind.words(), place.join(" \u{b7} "));
+    if let Some(detail) = &action.detail {
+        line.push('\t');
+        line.push_str(detail);
+    }
+    line
+}
+
+/// Note what an Archductor's own command did to a workspace. Commands that
+/// go through the daemon are noted there; these change the store directly.
+/// Failing to note it never fails the command.
+pub fn note_workspace_action(
+    store: &WorkspaceStore,
+    kind: ArchductorActionKind,
+    workspace: &Workspace,
+    detail: Option<&str>,
+) {
+    let Some(id) = acting_archductor() else {
+        return;
+    };
+    let noted = store.note_archductor_action(id, kind, workspace.id, &workspace.name, detail);
+    if let Err(err) = noted {
+        eprintln!("warning: could not note this action: {err:#}");
+    }
+}
+
 fn print_one(archductor: &Archductor, json: bool) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(archductor)?);
@@ -218,6 +268,28 @@ pub fn run(paths: &AppPaths, command: ArchductorCommand) -> Result<()> {
         }
         ArchductorCommand::Show { archductor, json } => {
             print_one(&resolve(&client, &archductor)?, json)?;
+        }
+        ArchductorCommand::Actions {
+            archductor,
+            limit,
+            json,
+        } => {
+            let id = resolve(&client, &archductor)?.id;
+            let limit = Some(limit);
+            let actions =
+                match request(&client, ArchcarRequest::ListArchductorActions { id, limit })? {
+                    ArchcarResponse::ArchductorActions { actions, .. } => actions,
+                    other => anyhow::bail!("unexpected archcar response: {other:?}"),
+                };
+            if json {
+                println!("{}", serde_json::to_string_pretty(&actions)?);
+            } else if actions.is_empty() {
+                println!("It has done nothing yet.");
+            } else {
+                for action in &actions {
+                    println!("{}", render_action(action));
+                }
+            }
         }
         ArchductorCommand::Create {
             name,

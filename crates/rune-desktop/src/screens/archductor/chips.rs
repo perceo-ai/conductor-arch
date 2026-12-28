@@ -150,7 +150,7 @@ impl Chip {
 
 /// A chat's state is only known for a chat this window has open. Anything
 /// else is left unsaid rather than guessed.
-fn chat_standing(app: &AppState, thread_id: i64) -> Option<Standing> {
+pub(super) fn chat_standing(app: &AppState, thread_id: i64) -> Option<Standing> {
     let chat = app.screens.workspace.chat.chat(thread_id)?;
     if !chat.interactions.is_empty() {
         return Some(Standing::Stage(Stage::NeedsYou));

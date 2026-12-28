@@ -31,6 +31,16 @@ pub struct RpcEnvelope<T> {
     pub payload: T,
 }
 
+/// A request on the wire: an [`RpcEnvelope`] that can also say which
+/// Archductor sends it. A daemon that predates the field ignores it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RequestEnvelope {
+    pub id: String,
+    pub payload: ArchcarRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archductor_id: Option<i64>,
+}
+
 /// One agent CLI's view of the Archductor MCP server: whether that client is on
 /// this machine at all, whether it lists Archductor, and what the last
 /// register/unregister attempt said.
@@ -1063,6 +1073,13 @@ pub enum ArchcarRequest {
     GetArchductor {
         id: i64,
     },
+    /// What an Archductor did lately, newest first. Answers
+    /// `archductor_actions`; `limit` defaults to five.
+    ListArchductorActions {
+        id: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
     /// Create an Archductor: its chat, its folder, and optionally its targets
     /// and a first message to start it.
     CreateArchductor {
@@ -1749,6 +1766,10 @@ pub enum ArchcarResponse {
     },
     Archductor {
         archductor: crate::archductors::Archductor,
+    },
+    ArchductorActions {
+        id: i64,
+        actions: Vec<crate::archductor_actions::ArchductorAction>,
     },
     TaskSaved {
         task: Task,
@@ -2991,6 +3012,9 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         }
         ArchcarRequest::ListArchductors {} => "list_archductors".to_owned(),
         ArchcarRequest::GetArchductor { id } => format!("get_archductor id={id}"),
+        ArchcarRequest::ListArchductorActions { id, .. } => {
+            format!("list_archductor_actions id={id}")
+        }
         ArchcarRequest::CreateArchductor {
             provider,
             model,
@@ -3664,6 +3688,9 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             archductor.targets.len(),
             archductor.watch_paused
         ),
+        ArchcarResponse::ArchductorActions { id, actions } => {
+            format!("archductor_actions id={id} count={}", actions.len())
+        }
         ArchcarResponse::TaskSaved { task } => {
             format!("task_saved id={} status={}", task.id, task.status)
         }

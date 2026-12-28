@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::archcar::protocol::{
     archcar_event_summary, archcar_request_summary, archcar_response_summary, ArchcarEvent,
-    ArchcarRequest, ArchcarResponse, RpcEnvelope,
+    ArchcarRequest, ArchcarResponse, RequestEnvelope, RpcEnvelope,
 };
 use crate::archcar::remote;
 use crate::archcar::transport::{self, LocalStream};
@@ -316,9 +316,10 @@ impl ArchcarClient {
     ) -> Result<ArchcarResponse> {
         configure_rpc_timeouts(&stream, ARCHCAR_RPC_TIMEOUT)?;
         let request_summary = archcar_request_summary(&request);
-        let envelope = RpcEnvelope {
+        let envelope = RequestEnvelope {
             id: Uuid::new_v4().to_string(),
             payload: request,
+            archductor_id: crate::archductors::acting_archductor(),
         };
         let line = serde_json::to_string(&envelope)?;
         log_archcar_rpc(

@@ -62,6 +62,12 @@ pub(super) fn go(app: &mut AppState, thread_id: i64, home: Option<Home>) {
     advance(app);
 }
 
+/// Go to chat `thread_id`, in `workspace` when the caller knows it. A chat
+/// that is gone says so.
+pub fn open_chat(app: &mut AppState, thread_id: i64, workspace: Option<&str>) {
+    go(app, thread_id, workspace.and_then(Home::workspace));
+}
+
 /// Show the chat that was asked for, if the app can by now. Called when it
 /// is asked for and whenever a list lands.
 pub fn advance(app: &mut AppState) {

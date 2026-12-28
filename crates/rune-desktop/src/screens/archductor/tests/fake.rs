@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use archductor_core::archcar::protocol::{
     AgentProviderSummary, ArchcarChatThread, ArchcarRequest, ArchcarResponse,
 };
+use archductor_core::archductor_actions::ArchductorAction;
 use archductor_core::archductors::{Archductor, ArchductorTarget, ArchductorTargetSpec};
 
 use crate::testing::chat::FakeChat;
@@ -24,6 +25,8 @@ const WHEN: &str = "1766400000";
 #[derive(Clone)]
 pub struct Served {
     list: Arc<Mutex<Vec<Archductor>>>,
+    /// What the first Archductor did, newest first.
+    actions: Arc<Mutex<Vec<ArchductorAction>>>,
 }
 
 impl Served {
@@ -32,6 +35,7 @@ impl Served {
     pub fn on(daemon: &FakeDaemon) -> Self {
         let served = Self {
             list: Arc::new(Mutex::new(fixtures::inventory().archductors)),
+            actions: Arc::default(),
         };
         for archductor in served.list() {
             FakeChat::new(&archductor.workspace, archductor.thread_id).serve(daemon);
@@ -62,6 +66,10 @@ impl Served {
         self.change(id, edit);
     }
 
+    pub fn did(&self, actions: Vec<ArchductorAction>) {
+        *self.actions.lock().unwrap_or_else(PoisonError::into_inner) = actions;
+    }
+
     pub fn remove(&self, id: i64) {
         self.lock().retain(|held| held.id != id);
     }
@@ -80,6 +88,16 @@ impl Served {
             ArchcarRequest::ListArchductors {} => Some(ArchcarResponse::Archductors {
                 archductors: self.list(),
             }),
+            ArchcarRequest::ListArchductorActions { id, .. } => {
+                Some(ArchcarResponse::ArchductorActions {
+                    id: *id,
+                    actions: self
+                        .actions
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .clone(),
+                })
+            }
             ArchcarRequest::CreateArchductor {
                 name,
                 provider,

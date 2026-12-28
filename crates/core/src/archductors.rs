@@ -186,6 +186,12 @@ fn watchers<'a>(
     })
 }
 
+/// The Archductor this process acts for: its agent's session marks the
+/// environment, and with it every command the agent runs.
+pub fn acting_archductor() -> Option<i64> {
+    std::env::var(ARCHDUCTOR_ENV).ok()?.trim().parse().ok()
+}
+
 /// The raw `(workspace_id, thread_id)` row behind one target; exactly one
 /// side is set. Stable across renames, unlike [`ArchductorTarget`].
 pub type TargetId = (Option<i64>, Option<i64>);
@@ -440,6 +446,11 @@ impl WorkspaceStore {
         self.archive_archductor_directory(id)?;
         self.conn.execute(
             "DELETE FROM archductor_targets WHERE archductor_id = ?1",
+            [id],
+        )?;
+        // Ids are handed out again; the next one must not inherit these.
+        self.conn.execute(
+            "DELETE FROM archductor_actions WHERE archductor_id = ?1",
             [id],
         )?;
         self.conn

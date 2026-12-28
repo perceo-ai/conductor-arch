@@ -13,6 +13,7 @@ use archductor_core::archcar::protocol::{
 use archductor_core::archcar::remote;
 use archductor_core::archcar::server::{reconcile_managed_sessions_on_startup, ArchcarServer};
 use archductor_core::archcar::transfer;
+use archductor_core::archductor_actions::ArchductorActionKind;
 use archductor_core::attention::AttentionKind;
 use archductor_core::background_tasks::{BackgroundAgentSpec, StartBackgroundTask};
 use archductor_core::chat_attachments::MAX_CHAT_ATTACHMENT_BYTES;
@@ -3401,6 +3402,12 @@ fn run_cli() -> Result<()> {
                             base_ref: base,
                         })?
                     };
+                    archductor_cmd::note_workspace_action(
+                        &store,
+                        ArchductorActionKind::CreatedWorkspace,
+                        &workspace,
+                        None,
+                    );
                     println!(
                         "Created {} at {} (branch: {}, base: {})",
                         workspace.name,
@@ -3431,6 +3438,12 @@ fn run_cli() -> Result<()> {
                 } => archive_workspace_command(&store, &name, remove_worktree)?,
                 WorkspaceCommand::Restore { name } => {
                     let workspace = store.restore(&name)?;
+                    archductor_cmd::note_workspace_action(
+                        &store,
+                        ArchductorActionKind::RestoredWorkspace,
+                        &workspace,
+                        None,
+                    );
                     println!(
                         "Restored {} at {} (branch: {})",
                         workspace.name,
@@ -3440,6 +3453,12 @@ fn run_cli() -> Result<()> {
                 }
                 WorkspaceCommand::Discard { name } => {
                     let workspace = store.discard(&name)?;
+                    archductor_cmd::note_workspace_action(
+                        &store,
+                        ArchductorActionKind::DeletedWorkspace,
+                        &workspace,
+                        None,
+                    );
                     println!(
                         "Discarded {} — worktree removed and branch deleted",
                         workspace.name
@@ -3456,6 +3475,12 @@ fn run_cli() -> Result<()> {
                     let result =
                         store.delete_lifecycle_job(&name, !keep_worktree, delete_branch)?;
                     let workspace = &result.workspace;
+                    archductor_cmd::note_workspace_action(
+                        &store,
+                        ArchductorActionKind::DeletedWorkspace,
+                        workspace,
+                        None,
+                    );
                     if keep_worktree {
                         println!(
                             "Deleted workspace {} (worktree left at {})",
@@ -3489,6 +3514,12 @@ fn run_cli() -> Result<()> {
                 }
                 WorkspaceCommand::Rename { name, new_name } => {
                     let workspace = store.rename(&name, &new_name)?;
+                    archductor_cmd::note_workspace_action(
+                        &store,
+                        ArchductorActionKind::RenamedWorkspace,
+                        &workspace,
+                        Some(&name),
+                    );
                     println!(
                         "Renamed {} to {} at {}",
                         name,
@@ -3502,6 +3533,12 @@ fn run_cli() -> Result<()> {
                     branch,
                 } => {
                     let workspace = store.duplicate(&name, &new_name, branch.as_deref())?;
+                    archductor_cmd::note_workspace_action(
+                        &store,
+                        ArchductorActionKind::CreatedWorkspace,
+                        &workspace,
+                        None,
+                    );
                     println!(
                         "Duplicated {} to {} at {} (branch: {})",
                         name,
@@ -4591,6 +4628,12 @@ fn archive_workspace_command(
         );
     }
     let workspace = store.archive(name)?;
+    archductor_cmd::note_workspace_action(
+        store,
+        ArchductorActionKind::ArchivedWorkspace,
+        &workspace,
+        None,
+    );
     println!(
         "Archived {} (hidden; worktree kept at {}). Restore with `archductor workspace restore {}`.",
         workspace.name,
@@ -6291,6 +6334,11 @@ fn print_archcar_response(response: ArchcarResponse) {
         ArchcarResponse::Archductors { archductors } => {
             for archductor in &archductors {
                 println!("{}", archductor_cmd::render_line(archductor));
+            }
+        }
+        ArchcarResponse::ArchductorActions { actions, .. } => {
+            for action in actions {
+                println!("{}", archductor_cmd::render_action(&action));
             }
         }
         ArchcarResponse::Archductor { archductor } => {

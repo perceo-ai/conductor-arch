@@ -24,7 +24,7 @@ use crate::archcar::protocol::{
     ArchcarChatTranscriptSummary, ArchcarChecksSummary, ArchcarContextPlan, ArchcarEvent,
     ArchcarMessage, ArchcarProcessSummary, ArchcarRepositorySummary, ArchcarRequest,
     ArchcarResponse, ArchcarRunScript, ArchcarWaiting, ArchcarWorkspaceSummary, QueuedArchcarInput,
-    RpcEnvelope, WorkspaceChangeScope, WorkspaceGitAction,
+    RequestEnvelope, RpcEnvelope, WorkspaceChangeScope, WorkspaceGitAction,
 };
 use crate::archcar::queue_retry::{worth_another_try, QueueRetries};
 use crate::archcar::remote;
@@ -2264,7 +2264,7 @@ fn handle_connection<S: DuplexStream>(
     if line.trim().is_empty() {
         return Ok(());
     }
-    let envelope: RpcEnvelope<ArchcarRequest> = serde_json::from_str(&line)?;
+    let envelope: RequestEnvelope = serde_json::from_str(&line)?;
     log_archcar_rpc(
         &envelope.id,
         "recv",
@@ -2343,7 +2343,8 @@ fn handle_connection<S: DuplexStream>(
             }
         }
         request => {
-            let response = dispatch_request_with_auth(request, &state, &auth);
+            let acting = envelope.archductor_id;
+            let response = dispatch_for(acting, request, &state, &auth);
             // Below full, the reply is rebuilt from the guest shapes: only
             // ids, names, status, counts and timestamps survive.
             let response = super::guest::guest_response(response, access);
@@ -2612,6 +2613,37 @@ fn refuse_archductor_home(
 /// Server-internal calls and the SSH transport use this.
 fn dispatch_request(request: ArchcarRequest, state: &Arc<Mutex<ServerState>>) -> ArchcarResponse {
     dispatch_request_with_auth(request, state, &ConnectionAuth::local())
+}
+
+/// Dispatch a request, and note it when an Archductor sends it (`acting`).
+/// The note is only what the person reads later: failing to write it never
+/// fails the request.
+fn dispatch_for(
+    acting: Option<i64>,
+    request: ArchcarRequest,
+    state: &Arc<Mutex<ServerState>>,
+    auth: &ConnectionAuth,
+) -> ArchcarResponse {
+    let Some(archductor_id) = acting.filter(|_| {
+        auth.access.allows(super::access::AccessLevel::Full)
+            && archcar_request_is_mutating(&request)
+    }) else {
+        return dispatch_request_with_auth(request, state, auth);
+    };
+    let db_path = state.lock().unwrap().db_path.clone();
+    let pending = WorkspaceStore::open_app(&db_path)
+        .and_then(|store| store.pending_archductor_action(archductor_id, &request));
+    let response = dispatch_request_with_auth(request, state, auth);
+    let noted = pending.and_then(|pending| match pending {
+        Some(pending) => {
+            WorkspaceStore::open_app(&db_path)?.finish_archductor_action(pending, &response)
+        }
+        None => Ok(()),
+    });
+    if let Err(err) = noted {
+        warn!(archductor = archductor_id, error = %format!("{err:#}"), "could not note what an Archductor did");
+    }
+    response
 }
 
 fn dispatch_request_with_auth(
@@ -5253,6 +5285,14 @@ fn dispatch_request_with_auth(
             let mut archductor = store.get_archductor(id)?;
             note_running_archductors(state, std::slice::from_mut(&mut archductor));
             Ok(ArchcarResponse::Archductor { archductor })
+        }),
+        ArchcarRequest::ListArchductorActions { id, limit } => with_store(state, |store| {
+            store.get_archductor(id)?;
+            let limit = limit.unwrap_or(crate::archductor_actions::SHOWN);
+            Ok(ArchcarResponse::ArchductorActions {
+                id,
+                actions: store.list_archductor_actions(id, limit)?,
+            })
         }),
         ArchcarRequest::CreateArchductor {
             name,
@@ -8748,6 +8788,7 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::GetUsageSummary { .. }
             | ArchcarRequest::ListArchductors {}
             | ArchcarRequest::GetArchductor { .. }
+            | ArchcarRequest::ListArchductorActions { .. }
             | ArchcarRequest::ListSummaries { .. }
             | ArchcarRequest::DraftSummary { .. }
             | ArchcarRequest::GetContextBriefing { .. }
@@ -11369,6 +11410,96 @@ mod tests {
             .last_end
             .retain(|(of, _), _| *of != address);
         state
+    }
+
+    use crate::archcar::access::AccessLevel;
+
+    /// Send one request line to the daemon as a client would.
+    fn serve_line(state: &Arc<Mutex<ServerState>>, line: &str, access: AccessLevel) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        writeln!(client, "{line}").unwrap();
+        let auth = ConnectionAuth {
+            access,
+            ..ConnectionAuth::local()
+        };
+        handle_connection(accepted, Arc::clone(state), None, auth).unwrap();
+    }
+
+    /// The daemon notes what an Archductor changes, and nothing it only
+    /// reads or that somebody else changes.
+    #[test]
+    fn a_request_an_archductor_sends_is_noted_as_its_action() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = empty_state(temp.path());
+        let store = WorkspaceStore::open_app(&state.lock().unwrap().db_path).unwrap();
+        let captain = store.create_archductor("Captain", None).unwrap();
+        let other = store.create_archductor("Lookout", None).unwrap();
+        let send = |sender: Option<i64>, payload: ArchcarRequest, access| {
+            let envelope = RequestEnvelope {
+                id: "1".to_owned(),
+                payload,
+                archductor_id: sender,
+            };
+            let line = serde_json::to_string(&envelope).unwrap();
+            serve_line(&state, &line, access);
+        };
+        let count = || store.list_archductor_actions(captain.id, 5).unwrap().len();
+        send(
+            Some(captain.id),
+            ArchcarRequest::ListWorkspaces,
+            AccessLevel::Full,
+        );
+        // Below full access nobody speaks for an Archductor.
+        send(
+            Some(captain.id),
+            ArchcarRequest::AddTodo {
+                workspace: "berlin".to_owned(),
+                text: "x".to_owned(),
+            },
+            AccessLevel::Manage,
+        );
+        assert_eq!(count(), 0);
+        send(
+            Some(captain.id),
+            ArchcarRequest::CloseChatThread {
+                thread_id: other.thread_id,
+            },
+            AccessLevel::Full,
+        );
+        assert_eq!(count(), 0, "it was refused, so it did not happen");
+
+        store
+            .conn
+            .execute(
+                "UPDATE workspaces SET kind = 'worktree', name = 'berlin' WHERE name = ?1",
+                [crate::archductors::HOME_WORKSPACE],
+            )
+            .unwrap();
+        send(
+            None,
+            ArchcarRequest::ReopenChatThread {
+                thread_id: other.thread_id,
+            },
+            AccessLevel::Full,
+        );
+        assert_eq!(count(), 0, "a person did that");
+        send(
+            Some(captain.id),
+            ArchcarRequest::CloseChatThread {
+                thread_id: other.thread_id,
+            },
+            AccessLevel::Full,
+        );
+        let actions = store.list_archductor_actions(captain.id, 5).unwrap();
+        assert_eq!(actions.len(), 1, "{actions:?}");
+        assert_eq!(actions[0].thread_id, Some(other.thread_id));
+        assert!(store
+            .list_archductor_actions(other.id, 5)
+            .unwrap()
+            .is_empty());
     }
 
     /// A remote client that authenticates and then goes silent — a phone that

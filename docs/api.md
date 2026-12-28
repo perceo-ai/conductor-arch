@@ -317,7 +317,11 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   `set_archductor_watch_paused { id, paused }` → `archductor { archductor }`.
   A target spec is `{kind: "workspace", workspace}` or `{kind: "chat",
   thread_id}`; a resolved target adds the chat's `workspace` and `title`. Any
-  change broadcasts `archductors_changed {}`. An Archductor's chat is an
+  change broadcasts `archductors_changed {}`. `list_archductor_actions { id,
+  limit? }` → `archductor_actions { id, actions }` lists what an Archductor did
+  lately, newest first (CLI: `archductor archductor actions <name>`). The daemon
+  notes a request as an Archductor's when the envelope carries its
+  `archductor_id`, which the CLI and the MCP server set inside its session. An Archductor's chat is an
   ordinary chat thread in the hidden workspace named by its `workspace` field
   (`@archductors`), so every chat RPC works on it; that workspace and its
   repository are left out of every workspace/repository listing. Deleting

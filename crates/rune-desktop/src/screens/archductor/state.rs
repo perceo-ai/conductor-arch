@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use rune::TextEdit;
 
+use super::actions::Latest;
 use super::catalog::Catalog;
 use super::selection::Selection;
 use crate::screens::dialogs::Submit;
@@ -50,6 +51,8 @@ pub struct State {
     /// How each Archductor's chat runs, by chat id, once the daemon has
     /// listed it. See `chat.rs`.
     pub chats: HashMap<i64, ChatSummary>,
+    /// What the Archductor on show did lately, as last read.
+    pub latest: Latest,
     pub create: Option<CreateForm>,
     pub watch: Option<WatchForm>,
     /// Counts dialog openings, so an answer for an earlier one is not
