@@ -18,8 +18,9 @@ while IFS= read -r path; do
       echo true
       exit 0
       ;;
-    # The desktop app is a Cargo workspace of its own.
-    crates/rune-desktop/* | archive/*) ;;
+    # The desktop app is a Cargo workspace of its own. The old one in archive/ is
+    # not listed: a test of the app reads its model table.
+    crates/rune-desktop/*) ;;
     docs/* | claude/* | qa-evidence/* | brag-output/* | LICENSE) ;;
     .github/* | scripts/* | tests/* | packaging/* | nfpm.yaml | flake.nix | flake.lock) ;;
     */*)

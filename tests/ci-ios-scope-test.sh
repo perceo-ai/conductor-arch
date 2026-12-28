@@ -29,6 +29,8 @@ check true .github/workflows/ci.yml
 check true scripts/ci-ios-scope.sh
 check true scripts/generate-model-corpus.mjs
 check true docs/access-levels.md
+# A test of the app reads it.
+check true archive/desktop/src/lib/models.ts
 # One path that counts is enough, wherever it stands.
 check true README.md crates/core/src/lib.rs docs/api.md
 # What nobody has listed, and a change that could not be read.
@@ -40,7 +42,7 @@ check true ""
 check false crates/rune-desktop/src/main.rs crates/rune-desktop/Cargo.lock
 check false README.md progress.md docs/rune/UPDATES.md
 check false .github/workflows/rune-release.yml scripts/mac-package.sh tests/mac-package-test.sh
-check false archive/desktop/package.json packaging/anything nfpm.yaml
+check false packaging/anything nfpm.yaml
 
 [ "$failures" = 0 ] && echo "ci-ios-scope: all checks passed"
 exit "$failures"
