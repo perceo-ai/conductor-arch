@@ -19,6 +19,8 @@ mod prose;
 pub mod transcript;
 mod watch;
 
+use std::rc::Rc;
+
 use rune::{El, col, row};
 use rune_kit::Kit;
 
@@ -31,14 +33,16 @@ use crate::domain::chat::{Row, RowKind, RowOrigin, RowShape, text};
 use crate::strings::chat as copy;
 use crate::strings::chat_cards as card_copy;
 use crate::theme::{Theme, radius, size, space, typography};
-use crate::ui;
+use crate::ui::{self, Copied};
 
 /// What every row view reads.
 #[derive(Clone, Copy)]
 pub struct Ctx<'a> {
     pub theme: &'a Theme,
-    pub kit: &'a Kit,
+    pub kit: &'a Rc<Kit>,
     pub chat: &'a Chat,
+    /// The copy button that is showing its check mark.
+    pub copied: &'a Copied,
 }
 
 /// The row at its place in the list: the room above it, and a name a
@@ -75,6 +79,16 @@ fn label(this: &Row) -> String {
 /// What a subagent said: an event by class, prose by nature.
 fn says_prose(this: &Row) -> bool {
     this.kind == RowKind::NestedTranscript && this.children.is_empty()
+}
+
+/// `block` with its copy button laid over the top right corner, on a ground
+/// of its own so that what runs under it does not show through.
+pub(super) fn with_copy(theme: &Theme, block: El, button: El) -> El {
+    let button = button
+        .radius(radius::SM)
+        .fill(theme.surface.raised.into())
+        .pin(None, Some(space::XS), Some(space::XS), None);
+    col().w_full().child(block).child(button)
 }
 
 /// The row itself, with no room above it. A subagent's rows are drawn by

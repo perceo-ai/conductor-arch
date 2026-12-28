@@ -73,4 +73,5 @@ pub const WAITING: &str = "waiting";
 pub const BANNER: &str = "banner";
 pub const RESTART: &str = "restart";
 pub const DISMISS: &str = "dismiss";
+pub const COPY_PROBLEM: &str = "copy-problem";
 pub const QUEUE: &str = "queue";

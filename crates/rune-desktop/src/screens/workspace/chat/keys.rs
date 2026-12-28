@@ -44,6 +44,12 @@ pub fn prose(id: &str) -> String {
     format!("{}-text", row(id))
 }
 
+/// The button that copies part `what` of a row, by row id.
+#[must_use]
+pub fn copy(id: &str, what: &str) -> String {
+    format!("{}-copy-{what}", row(id))
+}
+
 /// The bubble around a sent message, by row id.
 #[must_use]
 pub fn bubble(id: &str) -> String {

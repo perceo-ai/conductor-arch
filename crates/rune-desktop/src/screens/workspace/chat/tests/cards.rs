@@ -13,6 +13,7 @@ use super::{THREAD, keys, open_in};
 use crate::state::AppState;
 use crate::strings::chat as copy;
 use crate::strings::chat_cards as card_copy;
+use crate::strings::copied as copied_copy;
 use crate::testing::chat::{FakeChat, item};
 use crate::testing::{FakeDaemon, Harness, HarnessBuilder, fixtures};
 
@@ -491,6 +492,65 @@ fn copying_across_rows_copies_what_they_say() {
     assert!(question < thought && thought < answer, "{copied}");
     assert!(copied.contains("notes.md"), "{copied}");
     assert!(!copied.contains("**"), "{copied}");
+}
+
+/// The name of the element under `key`.
+fn name_of(harness: &Harness, key: &str) -> Option<String> {
+    harness.tree().find(key).and_then(|node| node.name.clone())
+}
+
+#[test]
+fn code_changes_and_tables_in_an_answer_can_be_copied() {
+    let chat = chat();
+    chat.user("Compare them.");
+    let table = "| Run | Time |\n| --- | ---: |\n| `cold` | 4 s |\n| warm | 1 s |";
+    chat.agent(&format!(
+        "Here:\n\n```sh\ncargo test\ncargo run\n```\n\n{table}\n\n```diff\n-old\n+new\n```\n\nDone."
+    ));
+    let mut harness = open_in(&chat, builder(false));
+    let code = keys::copy("item-2", "code-0");
+    harness.click(&code);
+    let copied = harness.take_copied();
+    assert_eq!(copied.as_deref().map(str::trim_end), Some("cargo test\ncargo run"));
+    assert_eq!(name_of(&harness, &code).as_deref(), Some(copied_copy::COPIED));
+    assert!(harness.snapshot("chat-copied-dark").exists());
+
+    let grid = keys::copy("item-2", "table-2-0");
+    assert!(harness.has(&grid), "{:?}", harness.keys());
+    let tree = harness.tree();
+    let cell = tree.walk().find(|node| node.name.as_deref() == Some("1 s")).unwrap();
+    let [_, top, _, height] = cell.bounds;
+    let [_, button, ..] = harness.rect(&grid).unwrap();
+    assert!(top + height <= button, "the button hides nothing of the table");
+    harness.click(&grid);
+    assert_eq!(harness.take_copied().as_deref(), Some(table), "as it was written");
+    // One check mark at a time: it says what is on the clipboard.
+    assert_eq!(name_of(&harness, &grid).as_deref(), Some(copied_copy::COPIED));
+    assert_eq!(name_of(&harness, &code).as_deref(), Some(copied_copy::COPY_CODE));
+
+    harness.click(&keys::copy("item-2", "diff-0"));
+    let copied = harness.take_copied();
+    assert_eq!(copied.as_deref().map(str::trim_end), Some("-old\n+new"));
+    harness.advance(3.0);
+    assert_eq!(name_of(&harness, &grid).as_deref(), Some(copied_copy::COPY_TABLE));
+    harness.assert_accessible();
+}
+
+#[test]
+fn the_output_of_a_command_and_an_error_can_be_copied() {
+    let chat = chat();
+    chat.user("Fix it.");
+    let command = card(&chat, "command_card", "cargo test", "\u{1b}[31mfailed\u{1b}[0m: 1 test", "failed");
+    let title = "The provider stopped answering";
+    let error = card(&chat, "error_card", title, "429 Too Many Requests", "failed");
+    let mut harness = open_in(&chat, builder(false));
+    harness.click(&keys::card_toggle(&command));
+    harness.click(&keys::copy(&command, "output"));
+    assert_eq!(harness.take_copied().as_deref(), Some("failed: 1 test"), "without colour codes");
+    harness.click(&keys::card_toggle(&error));
+    harness.click(&keys::copy(&error, "result"));
+    let copied = harness.take_copied();
+    assert_eq!(copied, Some(format!("{title}\n429 Too Many Requests")));
 }
 
 /// File chips (WP-30A sweep): a name that no file in the workspace has

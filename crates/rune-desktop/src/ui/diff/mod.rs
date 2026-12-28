@@ -88,7 +88,14 @@ where
             .w_full()
             .h_full()
             .min_h(0.0)
-            .children(chrome::above(ui, pane, &self.key, &self.get, &self.get_mut))
+            .children(chrome::above(
+                ui,
+                &app.overlays.copied,
+                pane,
+                &self.key,
+                &self.get,
+                &self.get_mut,
+            ))
             .child(
                 col()
                     .w_full()

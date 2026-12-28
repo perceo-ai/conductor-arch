@@ -29,6 +29,7 @@ pub mod rail;
 pub mod row;
 pub mod search;
 pub mod tab;
+pub mod table;
 pub mod text;
 pub mod thread;
 pub mod timeline;
