@@ -22,6 +22,9 @@ pub use times::{Weekday, When};
 pub const AT_ONCE: usize = 2;
 /// How late a run may still begin, on a machine that slept or was off.
 pub const LATEST_START_SECONDS: i64 = 12 * 60 * 60;
+/// How long the agent of a run may work. After that it counts as stuck: it is
+/// stopped, so that it cannot keep the other schedules waiting.
+pub const LONGEST_WORK_SECONDS: i64 = 3 * 60 * 60;
 /// Failures in a row after which a schedule pauses itself.
 pub const FAILURES_BEFORE_PAUSE: i64 = 3;
 /// Workspaces with changes that stay open, for each schedule.

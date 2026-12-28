@@ -6,11 +6,11 @@ use rusqlite::{params, OptionalExtension};
 use super::times::Zone;
 use super::{
     store, RunState, Schedule, ScheduleRun, Target, AT_ONCE, FAILURES_BEFORE_PAUSE,
-    LATEST_START_SECONDS,
+    LATEST_START_SECONDS, LONGEST_WORK_SECONDS,
 };
 use crate::chat_transcript::{build_chat_transcript, EntryKind, TranscriptOptions};
 use crate::provider_events::ProviderEventStore;
-use crate::turn_stop::{ChatStop, TurnStopCause};
+use crate::turn_stop::{epoch_now, ChatStop, TurnStopCause, CONTINUE_INPUT};
 use crate::workspace::WorkspaceStore;
 
 /// How long an agent must have had nothing to do before its turn counts as
@@ -51,6 +51,8 @@ pub trait Host {
     /// Puts `text` behind what the chat has waiting and sees to its agent.
     fn send(&self, chat: &ChatTarget, text: String, shown: &str) -> Result<()>;
     fn open_pull_request(&self, workspace: &str, title: &str) -> Result<()>;
+    /// Ends the agent of a chat, with all it started.
+    fn stop(&self, thread_id: i64) -> Result<()>;
     /// Ends the agents of a workspace and archives it; with `remove`, its
     /// folder and local branch go too. The chats stay either way.
     fn put_away(&self, workspace: &str, remove: bool) -> Result<()>;
@@ -97,15 +99,23 @@ pub fn tick(
     let mut at_work = 0;
     let runs = store.open_schedule_runs()?;
     for run in runs.iter().filter(|run| run.state == RunState::Working) {
-        let looked = look_after(store, host, run, now).unwrap_or_else(|err| {
-            // Its agent may be at work all the same, so it keeps its place.
-            let why = format!("It cannot be looked after just now: {err:#}");
-            if store.note_run(run.id, &why, false).unwrap_or(true) {
-                tracing::warn!(run = run.id, error = %format!("{err:#}"), "could not look after a scheduled run");
-                ticked.changed = true;
-            }
-            Looked::AtWork
-        });
+        // What it waits for a limit or the person is not its own time.
+        let worked = store.run_worked(run.id, !run.held, now).unwrap_or(0);
+        let too_long = worked >= LONGEST_WORK_SECONDS;
+        let looked = look_after(store, host, run, too_long, now)
+            .or_else(|err| match run.thread_id {
+                Some(thread_id) if too_long => give_up(store, host, run, thread_id, now),
+                _ => Err(err),
+            })
+            .unwrap_or_else(|err| {
+                // Its agent may be at work all the same, so it keeps its place.
+                let why = format!("It cannot be looked after just now: {err:#}");
+                if store.note_run(run.id, &why, false).unwrap_or(true) {
+                    tracing::warn!(run = run.id, error = %format!("{err:#}"), "could not look after a scheduled run");
+                    ticked.changed = true;
+                }
+                Looked::AtWork
+            });
         at_work += usize::from(looked == Looked::AtWork);
         ticked.changed |= looked != Looked::AtWork && looked != Looked::Held;
         if looked == Looked::Ended {
@@ -299,6 +309,7 @@ fn look_after(
     store: &WorkspaceStore,
     host: &impl Host,
     run: &ScheduleRun,
+    too_long: bool,
     now: i64,
 ) -> Result<Looked> {
     let end = |state, note: &str, result: Option<&str>| {
@@ -321,15 +332,16 @@ fn look_after(
     let agent = host.agent(thread_id)?;
     let idle_for =
         store.run_idle_for(run.id, !matches!(agent, Agent::Busy | Agent::Asking), now)?;
+    let waiting = store.schedule_message(thread_id, &mark(run.id))?;
     match agent {
+        Agent::Busy if too_long => return give_up(store, host, run, thread_id, now),
         Agent::Busy => return going_on("The agent is at work", false),
         Agent::Asking => return going_on("The agent has a question for you", true),
-        Agent::Background if idle_for < BACKGROUND_SECONDS => {
+        Agent::Background if idle_for < BACKGROUND_SECONDS && !too_long => {
             return going_on("Something the agent started is still running", false);
         }
         Agent::Idle | Agent::Background | Agent::Absent => {}
     }
-    let waiting = store.schedule_message(thread_id, &mark(run.id))?;
     let stop = store
         .list_chat_stops(false)?
         .into_iter()
@@ -337,6 +349,7 @@ fn look_after(
     if let Some(stop) = stop {
         return match judge(&stop, idle_for, now) {
             Judged::Wait(note) => going_on(&note, true),
+            Judged::Look if too_long => give_up(store, host, run, thread_id, now),
             Judged::Look => going_on("The agent is at work", false),
             Judged::End(state, note) => {
                 if let Some(message) = waiting {
@@ -351,6 +364,9 @@ fn look_after(
         if agent == Agent::Absent && idle_for >= START_SECONDS {
             store.delete_queued_chat_input(message)?;
             return end(RunState::Failed, "The agent did not start", None);
+        }
+        if too_long {
+            return give_up(store, host, run, thread_id, now);
         }
         if agent != Agent::Absent {
             // Its turn has not begun, so it cannot be over either.
@@ -378,6 +394,54 @@ fn look_after(
         None if idle_for < GIVEN_UP_SECONDS => going_on("The agent is at work", false),
         None => end(RunState::Failed, "The agent ended without an answer", None),
     }
+}
+
+/// Ends a run that has been at work for too long, and frees its place. Its
+/// workspace stays as it is. An agent that is at work for the person by now is
+/// left alone.
+fn give_up(
+    store: &WorkspaceStore,
+    host: &impl Host,
+    run: &ScheduleRun,
+    thread_id: i64,
+    now: i64,
+) -> Result<Looked> {
+    let hours = LONGEST_WORK_SECONDS / 3600;
+    let mark = mark(run.id);
+    let mut result = None;
+    let (state, note) = if let Some(message) = store.schedule_message(thread_id, &mark)? {
+        store.delete_queued_chat_input(message)?;
+        let note = format!("The chat was busy for {hours} hours, so the run never began");
+        (RunState::Missed, note)
+    } else {
+        match store.given_since_run(thread_id, &mark)? {
+            None => {
+                let note = "Its message never reached the agent".to_owned();
+                (RunState::Missed, note)
+            }
+            Some(Given::AlsoByThePerson) => {
+                (RunState::Stopped, "You went on in its chat".to_owned())
+            }
+            Some(Given::OnlyTheRun) => {
+                let since = run.started_at.unwrap_or(now);
+                result = store.last_answer(thread_id, since).unwrap_or_default();
+                let end = match store.stop_run(host, thread_id, &mark)? {
+                    Ok(()) => "so it was stopped. Its work is kept".to_owned(),
+                    Err(err) => format!("and stopping it failed: {err:#}"),
+                };
+                let note = format!("The agent was still at work after {hours} hours, {end}");
+                (RunState::Failed, note)
+            }
+        }
+    };
+    store.end_schedule_run(run, state, &note, result.as_deref(), now)?;
+    Ok(Looked::Ended)
+}
+
+/// Whose messages an agent has had since it took the one of a run.
+enum Given {
+    OnlyTheRun,
+    AlsoByThePerson,
 }
 
 enum Judged {
@@ -494,6 +558,57 @@ impl WorkspaceStore {
                 |row| row.get(0),
             )
             .optional()?)
+    }
+
+    /// What the agent of a chat was given since it first took the message of a
+    /// run; nothing while it has not. What the service sends by itself is not
+    /// the person's: the run's message once more, a request to continue, or
+    /// news of what the chat watches.
+    fn given_since_run(&self, thread_id: i64, mark: &str) -> Result<Option<Given>> {
+        let person: Option<bool> = self.conn.query_row(
+            "SELECT MAX(input_kind IN ('user', 'review_prompt') AND provider_input != ?3
+                        AND instr(provider_input, ?2) = 0 AND instr(provider_input, ?4) != 1)
+               FROM provider_inputs
+              WHERE thread_id = ?1 AND rowid >= (
+                SELECT MIN(rowid) FROM provider_inputs
+                 WHERE thread_id = ?1 AND instr(provider_input, ?2) > 0)",
+            params![
+                thread_id,
+                mark,
+                CONTINUE_INPUT,
+                crate::archductors::WATCH_PREFIX
+            ],
+            |row| row.get(0),
+        )?;
+        Ok(person.map(|person| {
+            if person {
+                Given::AlsoByThePerson
+            } else {
+                Given::OnlyTheRun
+            }
+        }))
+    }
+
+    /// Stops the agent of a run for good. A message that an agent dies on
+    /// without having answered goes back to the queue, and the next start of
+    /// the service would send it again. So nothing more is expected for the
+    /// run's message and for a request to continue it.
+    fn stop_run(&self, host: &impl Host, thread_id: i64, mark: &str) -> Result<Result<()>> {
+        self.conn.execute(
+            "UPDATE provider_inputs
+                SET state = 'failed', error = 'its scheduled run took too long', updated_at = ?4
+              WHERE thread_id = ?1 AND (instr(provider_input, ?2) > 0 OR provider_input = ?3)
+                AND state IN ('queued', 'written', 'acknowledged')",
+            params![thread_id, mark, CONTINUE_INPUT, epoch_now().to_string()],
+        )?;
+        self.clear_turn_stop(thread_id)?;
+        let stopped = host.stop(thread_id);
+        self.conn.execute(
+            "DELETE FROM chat_queued_inputs
+              WHERE thread_id = ?1 AND (instr(input, ?2) > 0 OR input = ?3)",
+            params![thread_id, mark, CONTINUE_INPUT],
+        )?;
+        Ok(stopped)
     }
 
     /// How the last turn of a chat ended, if one did since `since`. A turn of

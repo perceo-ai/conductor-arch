@@ -162,6 +162,17 @@ impl Host for Daemon<'_> {
         Ok(())
     }
 
+    fn stop(&self, thread_id: i64) -> Result<()> {
+        // Why the chat had stopped before is over as well.
+        broadcast(
+            &mut self.0.lock().unwrap(),
+            ArchcarEvent::ChatStopChanged { thread_id },
+        );
+        shutdown_managed_sessions_where(self.0, "a scheduled run took too long", |snapshot| {
+            snapshot.thread_id == thread_id
+        })
+    }
+
     fn put_away(&self, workspace: &str, remove: bool) -> Result<()> {
         if !remove {
             return self
