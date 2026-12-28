@@ -8,7 +8,9 @@
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
 use archductor_core::notifications::{NotificationContext, event_notification_in};
 
+use super::find::{self, Home};
 use super::model;
+use crate::daemon::DaemonId;
 use crate::domain::alerts::{Sight, notifies};
 use crate::expect_response;
 use crate::os::alerts::Notice;
@@ -64,36 +66,50 @@ pub fn on_event(app: &mut AppState, event: &ArchcarEvent) {
     if !notifies(app.os.window_focused, sight) {
         return;
     }
+    // Read now: by the time an answer lands the app may be on another one.
+    let machine = app.daemon.identity();
     let Subject::Chat(thread_id) = subject else {
-        post(app, event, &Context::default());
+        post(app, machine, event, &Context::default());
         return;
     };
-    let archductors = app.inventory.archductors();
-    if let Some(archductor) = archductors.iter().find(|one| one.thread_id == thread_id) {
-        // An Archductor's chat lives in a hidden workspace whose name means
-        // nothing to a person. Name the Archductor instead.
-        let context = Context {
-            workspace: Some(strings::alerts::ARCHDUCTOR.to_owned()),
-            chat_title: Some(archductor.name.clone()),
-            model: None,
-            provider: Some(archductor.provider.clone()),
-        };
-        post(app, &without_workspace(event), &context);
-        return;
-    }
     let asked_in = match event {
         ArchcarEvent::ProviderInteractionRequested { interaction } => {
-            Some(interaction.workspace.as_str())
+            Home::workspace(&interaction.workspace)
         }
         _ => None,
     };
-    let Some(workspace) = model::place(app, thread_id).or(asked_in).map(str::to_owned) else {
-        post(app, event, &Context::default());
-        return;
+    let event = event.clone();
+    match find::known(app, thread_id).or(asked_in) {
+        Some(home) => named(app, machine, event, thread_id, home),
+        // An Archductor whose list has not been read yet, say. Worth one
+        // more question: a notification that does not say who is done is
+        // little use.
+        None => find::ask(app, thread_id, move |app, home| match home {
+            Ok(Some(home)) => named(app, machine, event, thread_id, home),
+            _ => post(app, machine, &without_workspace(&event), &Context::default()),
+        }),
+    }
+}
+
+/// Post `event`, about chat `thread_id`, once it is known whose chat it is.
+fn named(app: &AppState, machine: DaemonId, event: ArchcarEvent, thread_id: i64, home: Home) {
+    let workspace = match home {
+        Home::Archductor(archductor) => {
+            // An Archductor's chat lives in a hidden workspace whose name
+            // means nothing to a person. Name the Archductor instead.
+            let context = Context {
+                workspace: Some(strings::alerts::ARCHDUCTOR.to_owned()),
+                chat_title: Some(archductor.name),
+                model: None,
+                provider: Some(archductor.provider),
+            };
+            post(app, machine, &without_workspace(&event), &context);
+            return;
+        }
+        Home::Workspace(name) => name,
     };
     // The chat's title and agent come from its workspace's list. One small
     // read per notification, and only for one that will be shown.
-    let event = event.clone();
     let request = ArchcarRequest::ListChatThreads {
         workspace: workspace.clone(),
     };
@@ -114,7 +130,7 @@ pub fn on_event(app: &mut AppState, event: &ArchcarEvent) {
             workspace: Some(workspace),
             ..context
         };
-        post(app, &event, &context);
+        post(app, machine, &event, &context);
     });
 }
 
@@ -128,7 +144,7 @@ fn without_workspace(event: &ArchcarEvent) -> ArchcarEvent {
     event
 }
 
-fn post(app: &AppState, event: &ArchcarEvent, context: &Context) {
+fn post(app: &AppState, machine: DaemonId, event: &ArchcarEvent, context: &Context) {
     // With nothing known about the chat, the wording would fall back to
     // the chat's number, which means nothing to a person. The product's
     // name says at least who is asking.
@@ -152,6 +168,7 @@ fn post(app: &AppState, event: &ArchcarEvent, context: &Context) {
         title: built.title,
         body: built.body,
         thread_id: built.thread_id,
+        machine,
     };
     app.os.alerts.notify(&app.os.log, notice);
 }
