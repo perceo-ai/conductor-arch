@@ -131,9 +131,9 @@ fn a_search_starts_from_where_the_reader_is() {
 fn a_held_match_is_found_again_by_its_row() {
     let index = chat();
     let matches = index.search("queue");
-    assert_eq!(index.position_of(&matches, "a1"), Some(2));
-    assert_eq!(index.position_of(&matches, "u2"), None);
-    assert_eq!(index.position_of(&matches, "gone"), None);
+    assert_eq!(index.position_of(&matches, &["a1".to_owned()]), Some(2));
+    assert_eq!(index.position_of(&matches, &["u2".to_owned()]), None);
+    assert_eq!(index.position_of(&matches, &["gone".to_owned()]), None);
 }
 
 #[test]
@@ -176,4 +176,36 @@ fn a_hundred_thousand_rows_are_indexed_and_searched() {
     );
     let path = crate::testing::Harness::new().write_report("chat-find-bench", &report);
     assert!(path.exists());
+}
+
+#[test]
+fn a_match_says_which_rows_hold_it_and_whether_a_closed_card_hides_it() {
+    let nested = ArchcarProjectionItem {
+        title: "rg zygote crates/".to_owned(),
+        ..child("c1", "command_card", "agent", "found in embryo.rs")
+    };
+    let index = Index::build(vec![item("agent", "subagent_card", "Look"), nested], None);
+    let title = index.search("zygote")[0];
+    assert_eq!(index.path(title), ["agent", "c1"]);
+    assert_eq!(index.row_id(title), Some("agent"));
+    assert!(!index.in_body(title, "zygote"), "the card's line says it");
+    let body = index.search("embryo")[0];
+    assert!(index.in_body(body, "embryo"));
+    assert!(index.in_body(index.search("crates/ found")[0], "crates/ found"));
+}
+
+#[test]
+fn a_held_match_is_the_same_nested_row_when_it_still_matches() {
+    let index = Index::build(
+        vec![
+            item("agent", "subagent_card", "Look"),
+            child("c1", "command_card", "agent", "queue one"),
+            child("c2", "command_card", "agent", "queue two"),
+        ],
+        None,
+    );
+    let matches = index.search("queue");
+    let held = |id: &str| index.position_of(&matches, &["agent".to_owned(), id.to_owned()]);
+    assert_eq!(held("c2"), Some(1));
+    assert_eq!(held("gone"), Some(0), "another in the same row");
 }

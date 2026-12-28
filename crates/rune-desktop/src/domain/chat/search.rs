@@ -5,7 +5,8 @@
 //! chat's whole projection instead, off the UI thread, and searched there
 //! too. A [`Match`] names the top-level row to scroll to, and how far from
 //! the end that row is, so the timeline knows how many rows to ask for
-//! before it can go there.
+//! before it can go there. It also names the rows on the way down to the one
+//! that matched, so the cards that hide it can be opened.
 //!
 //! One match per row, not per occurrence: the unit a reader steps through
 //! is the message, and an answer that says a word nine times should not
@@ -34,8 +35,12 @@ struct Top {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
     top: usize,
+    /// The ids from the top-level row down to the row itself.
+    path: Vec<String>,
     /// Title and body on one line.
     text: String,
+    /// How much of `folded` is the title, in bytes.
+    title: usize,
     /// `text` in lower case, which is what is searched.
     folded: String,
 }
@@ -88,22 +93,25 @@ impl Index {
                 from_end: from_end.get(&row.id).copied().unwrap_or(total),
                 id: row.id.clone(),
             });
-            index.add(top, &row);
+            index.add(top, &[], &row);
         }
         index
     }
 
-    fn add(&mut self, top: usize, row: &Row) {
+    fn add(&mut self, top: usize, above: &[String], row: &Row) {
+        let path: Vec<String> = above.iter().chain([&row.id]).cloned().collect();
         let text = searchable(&row.title, &row.body);
         if !text.is_empty() {
             self.entries.push(Entry {
                 top,
+                path: path.clone(),
+                title: searchable(&row.title, "").to_lowercase().len(),
                 folded: text.to_lowercase(),
                 text,
             });
         }
         for child in &row.children {
-            self.add(top, child);
+            self.add(top, &path, child);
         }
     }
 
@@ -141,6 +149,28 @@ impl Index {
     #[must_use]
     pub fn row_id(&self, found: Match) -> Option<&str> {
         self.tops.get(found.top).map(|top| top.id.as_str())
+    }
+
+    /// The ids of the rows from the top-level one down to the row that
+    /// matched, which is the last.
+    #[must_use]
+    pub fn path(&self, found: Match) -> &[String] {
+        self.entries
+            .get(found.entry)
+            .map_or(&[], |entry| &entry.path)
+    }
+
+    /// Whether `query` is only in the body of the row that matched, which a
+    /// closed card does not show.
+    #[must_use]
+    pub fn in_body(&self, found: Match, query: &str) -> bool {
+        let needle = query.trim().to_lowercase();
+        self.entries.get(found.entry).is_some_and(|entry| {
+            entry
+                .folded
+                .find(&needle)
+                .is_some_and(|at| at + needle.len() > entry.title)
+        })
     }
 
     /// How many of the chat's newest top-level rows must be held for the
@@ -194,11 +224,13 @@ impl Index {
     }
 
     /// Where `held`, a match from an earlier search of an earlier index, is
-    /// among `matches`: the same row, by id.
+    /// among `matches`, given as its path: the same row by id, or else
+    /// another in the same top-level row.
     #[must_use]
-    pub fn position_of(&self, matches: &[Match], held: &str) -> Option<usize> {
-        let top = *self.by_id.get(held)?;
-        matches.iter().position(|found| found.top == top)
+    pub fn position_of(&self, matches: &[Match], held: &[String]) -> Option<usize> {
+        let top = *self.by_id.get(held.first()?)?;
+        let same = matches.iter().position(|found| self.path(*found) == held);
+        same.or_else(|| matches.iter().position(|found| found.top == top))
     }
 }
 
