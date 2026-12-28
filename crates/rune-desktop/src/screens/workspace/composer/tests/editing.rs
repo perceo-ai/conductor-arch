@@ -1,5 +1,6 @@
 //! Changing a message while it waits in the queue.
 
+use archductor_core::archcar::protocol::ArchcarRequest;
 use archductor_core::session_state::AgentSessionState;
 use rune::{Key, Mods};
 
@@ -140,10 +141,13 @@ fn only_one_message_is_held_when_edit_is_pressed_on_two() {
     while harness.state().daemon.release_oldest() {
         harness.settle();
     }
-    refresh(&mut harness);
     assert_eq!(draft(&harness), "First");
-    assert!(disabled(&harness, 1, keys::EDIT));
-    assert!(!disabled(&harness, 2, keys::EDIT), "let go of");
+    let asked = harness.daemon.requests().into_iter().filter_map(|request| match request {
+        ArchcarRequest::EditQueuedChatInput { queue_id, editing } => Some((queue_id, editing)),
+        _ => None,
+    });
+    let asked: Vec<_> = asked.collect();
+    assert_eq!(asked, [(1, true), (2, true), (2, false)], "the second is let go of");
 }
 
 /// Failure this guards: after a look at another machine the text was out of
