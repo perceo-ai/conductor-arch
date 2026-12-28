@@ -77,11 +77,14 @@ public struct Archductor: Decodable, Equatable, Sendable, Identifiable, Hashable
     /// Epoch seconds as a string; format through `RelativeTime`.
     public let createdAt: String
     public let updatedAt: String
+    /// Whether its agent is up and can act on what it is told. Nil from a
+    /// daemon that does not say, which counts as not known to be running.
+    public let running: Bool?
 
     public init(
         id: Int64, threadID: Int64, name: String, provider: String, workspace: String,
         targets: [ArchductorTarget], watchPaused: Bool, directory: String?,
-        createdAt: String, updatedAt: String
+        createdAt: String, updatedAt: String, running: Bool? = nil
     ) {
         self.id = id
         self.threadID = threadID
@@ -93,10 +96,11 @@ public struct Archductor: Decodable, Equatable, Sendable, Identifiable, Hashable
         self.directory = directory
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.running = running
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, provider, workspace, targets, directory
+        case id, name, provider, workspace, targets, directory, running
         case threadID = "thread_id"
         case watchPaused = "watch_paused"
         case createdAt = "created_at"
@@ -115,6 +119,7 @@ public struct Archductor: Decodable, Equatable, Sendable, Identifiable, Hashable
         directory = try c.decodeIfPresent(String.self, forKey: .directory)
         createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
         updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
+        running = try c.decodeIfPresent(Bool.self, forKey: .running)
     }
 
     /// "paused", or "watching N" counting the targets this build understands.

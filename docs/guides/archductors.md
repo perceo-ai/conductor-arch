@@ -124,6 +124,12 @@ delete it. Its chat shows the same WATCHING strip and watch-update cards as
 desktop. Chat chips on iOS show no state; the phone only knows whether a whole
 workspace is busy or waiting.
 
+The phone sends no notifications of its own for a chat that a running
+Archductor watches; you hear about it from the Archductor. If the Archductor is
+paused, stopped or has failed, the chat notifies as usual again. A question
+that was already open when its Archductor went down is announced by the desktop
+app only.
+
 ## Delete it
 
 **Delete** (sidebar row menu, or `archductor archductor delete <name>`) stops
