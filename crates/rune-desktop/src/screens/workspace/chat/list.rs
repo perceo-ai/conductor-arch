@@ -106,7 +106,9 @@ fn rows(ui: &Ui, chat: &Chat) -> El {
                     return rune::el();
                 };
                 let previous = index.checked_sub(1).and_then(|above| chat.row(above));
-                let ctx = Ctx { theme: &theme, kit: &kit, chat, copied: &app.overlays.copied };
+                let pull_requests = app.inventory.pull_requests();
+                let copied = &app.overlays.copied;
+                let ctx = Ctx { theme: &theme, kit: &kit, chat, copied, pull_requests };
                 let drawn = rows::view(ctx, this, previous);
                 // WP-13: the match find in chat is on is set apart.
                 let current = chat.find.is_current(&this.id);

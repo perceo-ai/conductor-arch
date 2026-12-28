@@ -20,6 +20,7 @@ pub mod transcript;
 mod watch;
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rune::{El, col, row};
 use rune_kit::Kit;
@@ -29,6 +30,7 @@ use super::state::Chat;
 use crate::domain::chat::card::{self as facts, Card};
 use crate::domain::chat::timeline::{Spacing, spacing};
 use crate::domain::chat::tunables::ROW_LABEL_CHARS;
+use crate::domain::pull_request::PullRequestLinks;
 use crate::domain::chat::{Row, RowKind, RowOrigin, RowShape, text};
 use crate::strings::chat as copy;
 use crate::strings::chat_cards as card_copy;
@@ -43,6 +45,8 @@ pub struct Ctx<'a> {
     pub chat: &'a Chat,
     /// The copy button that is showing its check mark.
     pub copied: &'a Copied,
+    /// The pull requests a link can lead to.
+    pub pull_requests: &'a Arc<PullRequestLinks>,
 }
 
 /// The row at its place in the list: the room above it, and a name a

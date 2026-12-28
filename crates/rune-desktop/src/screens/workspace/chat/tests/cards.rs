@@ -9,6 +9,7 @@ use archductor_core::session_state::AgentSessionState;
 use base64::Engine;
 use rune::{Key, Mods, Tx};
 
+use super::super::links;
 use super::{THREAD, keys, open_in};
 use crate::state::AppState;
 use crate::strings::chat as copy;
@@ -576,4 +577,28 @@ fn a_file_name_nothing_in_the_workspace_has_says_so() {
     assert!(tabs.tab(fixtures::FIRST_WORKSPACE).open.is_none());
     let toasts = harness.state().overlays.toasts.messages().join("|");
     assert!(toasts.contains(&card_copy::file_not_found("notes.md")), "{toasts}");
+}
+
+/// A link to a pull request of one of the workspaces says how it is doing.
+#[test]
+fn a_link_to_a_known_pull_request_is_a_pill_with_its_standing() {
+    let chat = chat();
+    chat.user("Which are left?");
+    chat.agent(
+        "[The log change](https://example.invalid/pull/311) fails, \
+         [the sync fix](https://example.invalid/pull/318) is ready, \
+         [the experiment](https://example.invalid/pull/290) is in. \
+         [Another one](https://example.invalid/pull/9) is not ours.",
+    );
+    let mut harness = open_in(&chat, builder(false));
+    let known = harness.state().inventory.pull_requests();
+    let help = |number: i64| links::help(&format!("https://example.invalid/pull/{number}"), known);
+    assert_eq!(help(311).as_deref(), Some("#311 \u{b7} checks failed"));
+    assert_eq!(help(318).as_deref(), Some("#318 \u{b7} checks passed"));
+    assert_eq!(help(290).as_deref(), Some("#290 \u{b7} merged"));
+    assert_eq!(help(9), None);
+    let tree = harness.tree();
+    let shown = tree.walk().filter(|node| node.role == "link").count();
+    assert_eq!(shown, 4, "a pill is still a link");
+    assert!(harness.snapshot("chat-pull-request-links-dark").exists());
 }
