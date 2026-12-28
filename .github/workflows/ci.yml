@@ -244,6 +244,7 @@ jobs:
         run: |
           bash tests/ci-ios-scope-test.sh
           bash tests/mac-package-test.sh
+          bash tests/skipped-check-names-test.sh
           bash tests/stop-dev-archcar-test.sh
           node --test scripts/perf/lib/scratch.test.mjs
 
@@ -971,6 +972,22 @@ jobs:
   # The Rune desktop app is its own Cargo workspace on its own toolchain
   # (crates/rune-desktop/rust-toolchain.toml), so it has its own lane. Tests
   # render on the CPU: no GPU or display server on the runner.
+  # main requires each "Linux GTK (family)" check by name. GitHub does not fill
+  # in the names of a matrix it skips, so without this a change that needs none
+  # of them could never be merged. It tests nothing and says so.
+  linux-distros-not-needed:
+    name: Linux GTK (${{ matrix.family }})
+    needs: [preflight]
+    if: needs.preflight.outputs.run_rust == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        family: [debian, fedora, arch, opensuse, alpine]
+    steps:
+      - name: Not needed for this change
+        run: echo "Nothing was tested here. This change does not touch what this check covers."
+
   rune-desktop:
     name: Rune desktop
     needs: [preflight]
@@ -1120,6 +1137,7 @@ jobs:
       - windows-release-package
       - linux-musl
       - linux-distros
+      - linux-distros-not-needed
       - rune-desktop
       - ios-tests
     # `always()` would also run this gate for a run that was cancelled by the
@@ -1150,6 +1168,7 @@ jobs:
             windows-release-package=${{ needs.windows-release-package.result }}
             linux-musl=${{ needs.linux-musl.result }}
             linux-distros=${{ needs.linux-distros.result }}
+            linux-distros-not-needed=${{ needs.linux-distros-not-needed.result }}
             rune-desktop=${{ needs.rune-desktop.result }}
             ios-tests=${{ needs.ios-tests.result }}
         run: |
