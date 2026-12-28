@@ -779,6 +779,9 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                         }
                     }
                     let refusal = self.refusal.take();
+                    if refusal.is_some() && status == ClaudeResultStatus::Success {
+                        effects.push(HarnessEffect::TurnStopLifted);
+                    }
                     let stop = (status == ClaudeResultStatus::Failed).then(|| {
                         let failed = claude_failed_result(&event.raw_json);
                         match refusal {
@@ -5038,6 +5041,16 @@ mod tests {
         assert_eq!(stop.cause, crate::turn_stop::TurnStopCause::UsageLimit);
         assert_eq!(stop.resets_at, Some(1_795_406_400));
         assert_eq!(stop.shapes.len(), 2);
+
+        // A turn that ends well after all was not stopped.
+        observe(
+            r#"{"type":"rate_limit_event","session_id":"s1","uuid":"r5","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}"#,
+        );
+        assert!(observe(
+            r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","session_id":"s1","uuid":"r6"}"#,
+        )
+        .iter()
+        .any(|effect| matches!(effect, HarnessEffect::TurnStopLifted)));
 
         // The reason belonged to that turn only.
         let later = observe(

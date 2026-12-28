@@ -1240,6 +1240,9 @@ fn apply_harness_effect(
         HarnessEffect::TurnStopped(stop) => {
             record_turn_stop(runtime_store, event_tx, started, &stop);
         }
+        HarnessEffect::TurnStopLifted => {
+            clear_turn_stop(runtime_store, event_tx, started.thread_id);
+        }
         HarnessEffect::InterruptSettled {
             retained_local_input_ids,
             dropped_local_input_ids,

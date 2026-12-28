@@ -395,6 +395,8 @@ pub enum HarnessEffect {
     /// `TurnCompleted` it explains, so whoever reacts to the turn's end can
     /// already look up why it ended.
     TurnStopped(crate::turn_stop::TurnStop),
+    /// The provider finished the turn after all, so its `TurnStopped` was wrong.
+    TurnStopLifted,
     Warning(String),
     Fatal(String),
     ResumeRequired,
