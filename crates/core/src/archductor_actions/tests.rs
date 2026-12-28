@@ -3,6 +3,7 @@ use std::path::Path;
 use super::{ArchductorAction, ArchductorActionKind as Kind, KEPT};
 use crate::archcar::protocol::{ArchcarInputKind, ArchcarRequest, ArchcarResponse};
 use crate::session_kind::SessionKind;
+use crate::ship::run::{ShipState, StartedBy};
 use crate::workspace::{ProcessStatus, WorkspaceStore};
 
 /// A store with one workspace (`berlin`), one chat in it and one Archductor.
@@ -299,6 +300,50 @@ fn a_new_chat_with_an_old_id_is_not_taken_for_the_old_one() {
 }
 
 #[test]
+fn only_a_shipment_that_was_going_on_can_be_stopped() {
+    let install = install();
+    let store = &install.store;
+    let stop = ArchcarRequest::StopShipping {
+        workspace: "berlin".to_owned(),
+    };
+    let answer = || ArchcarResponse::ShipRun {
+        workspace: "berlin".to_owned(),
+        run: store.latest_ship_run("berlin").unwrap(),
+    };
+    install.act(&stop, &answer());
+    assert!(install.actions().is_empty(), "nothing was being shipped");
+
+    let begin = |now| {
+        store
+            .start_ship_run("berlin", install.chat, StartedBy::PersonInApp, now)
+            .unwrap()
+    };
+    let pending = || {
+        store
+            .pending_archductor_action(install.archductor, &stop)
+            .unwrap()
+    };
+    begin(100);
+    let stopping = pending().expect("a shipment to stop");
+    store.stop_ship_run("berlin", 110).unwrap();
+    store.finish_archductor_action(stopping, &answer()).unwrap();
+    let actions = install.actions();
+    assert_eq!(install.kinds(), [Kind::StoppedShipping]);
+    assert_eq!(actions[0].workspace.as_deref(), Some("berlin"));
+
+    install.act(&stop, &answer());
+    assert_eq!(install.kinds().len(), 1, "it was stopped already");
+
+    // It merges between the look and the stop.
+    let mut run = begin(120);
+    let stopping = pending().expect("a shipment to stop");
+    run.state = ShipState::Merged;
+    assert!(store.save_ship_run(&run, 130).unwrap());
+    store.finish_archductor_action(stopping, &answer()).unwrap();
+    assert_eq!(install.kinds().len(), 1, "it was not stopped");
+}
+
+#[test]
 fn a_deleted_archductor_leaves_no_actions_to_the_next() {
     let install = install();
     install.say(install.chat, "Go on");
@@ -318,7 +363,12 @@ fn a_kind_from_a_newer_service_still_reads() {
     let action: ArchductorAction =
         serde_json::from_str(r#"{"id":1,"kind":"launched_a_rocket","at":"5"}"#).unwrap();
     assert_eq!(action.kind, Kind::Other);
-    for kind in [Kind::SentMessage, Kind::InterruptedAgent, Kind::Other] {
+    for kind in [
+        Kind::SentMessage,
+        Kind::InterruptedAgent,
+        Kind::StoppedShipping,
+        Kind::Other,
+    ] {
         assert_eq!(Kind::parse(kind.as_str()), kind);
         assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
     }
