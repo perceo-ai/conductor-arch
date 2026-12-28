@@ -2400,8 +2400,11 @@ fn run_cli() -> Result<()> {
                         regex,
                         path_filter: path,
                     };
-                    let response =
-                        client.send(ArchcarRequest::SearchWorkspaceText { workspace, query })?;
+                    let response = client.send(ArchcarRequest::SearchWorkspaceText {
+                        workspace,
+                        query,
+                        place: None,
+                    })?;
                     match response {
                         ArchcarResponse::WorkspaceTextSearch { result, .. } if json => {
                             println!("{}", serde_json::to_string_pretty(&result)?);
@@ -5221,7 +5224,13 @@ fn print_archcar_response(response: ArchcarResponse) {
         }
         ArchcarResponse::WorkspaceTextSearch { result, .. } => {
             for line in &result.lines {
-                println!("{}:{}:{}: {}", line.path, line.line, line.column, line.text);
+                println!(
+                    "{}:{}:{}: {}",
+                    observe::terminal_safe(&line.path),
+                    line.line,
+                    line.column,
+                    observe::terminal_safe(&line.text)
+                );
             }
             // Beside the results, not in them, so they can still be piped.
             match result.cut {
@@ -5231,11 +5240,24 @@ fn print_archcar_response(response: ArchcarResponse) {
                 Some(TextSearchCut::LinesInFile) => {
                     eprintln!("Some files have more matches than are listed.");
                 }
+                Some(TextSearchCut::LongLines) => {
+                    eprintln!("Only the start of very long lines was searched.");
+                }
+                Some(TextSearchCut::Replaced) => {
+                    eprintln!("A newer search stopped this one.");
+                }
                 Some(TextSearchCut::Time) => {
                     eprintln!("The search took too long and stopped. There may be more matches.");
                 }
                 None if result.lines.is_empty() => eprintln!("No matches."),
                 None => {}
+            }
+            match result.skipped {
+                0 => {}
+                1 => eprintln!("1 file was not searched: it is over 2 MB or not UTF-8 text."),
+                files => {
+                    eprintln!("{files} files were not searched: over 2 MB or not UTF-8 text.");
+                }
             }
         }
         ArchcarResponse::WorkspaceFileContent {

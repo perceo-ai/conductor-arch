@@ -351,6 +351,10 @@ pub enum ArchcarRequest {
     SearchWorkspaceText {
         workspace: String,
         query: TextSearchQuery,
+        /// Names where the search was typed, such as one window's search box.
+        /// A newer search from the same place stops an older one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<String>,
     },
     ReadWorkspaceFile {
         workspace: String,
@@ -2314,7 +2318,9 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
             format!("list_workspace_files workspace={workspace}")
         }
         // Summaries reach the log, and people search for secrets.
-        ArchcarRequest::SearchWorkspaceText { workspace, query } => format!(
+        ArchcarRequest::SearchWorkspaceText {
+            workspace, query, ..
+        } => format!(
             "search_workspace_text workspace={workspace} chars={}",
             query.text.chars().count()
         ),
@@ -4414,6 +4420,7 @@ mod tests {
                         text: "secret".to_owned(),
                         ..TextSearchQuery::default()
                     },
+                    place: None,
                 },
                 "\"type\":\"search_workspace_text\"",
                 "search_workspace_text workspace=ws chars=6",

@@ -525,6 +525,7 @@ impl ArchcarServer {
         // Stop the background threads too when the loop ended for a restart.
         shutdown.store(true, Ordering::SeqCst);
         begin_shutdown(&self.state);
+        crate::text_search::stop_all();
         for handler in handlers {
             let _ = handler.join();
         }
@@ -2917,10 +2918,14 @@ fn dispatch_request_with_auth(
                 },
             }
         }
-        ArchcarRequest::SearchWorkspaceText { workspace, query } => {
+        ArchcarRequest::SearchWorkspaceText {
+            workspace,
+            query,
+            place,
+        } => {
             let db_path = state.lock().unwrap().db_path.clone();
             match WorkspaceStore::open_app(&db_path)
-                .and_then(|store| store.search_text(&workspace, &query))
+                .and_then(|store| store.search_text(&workspace, &query, place.as_deref()))
             {
                 Ok(result) => ArchcarResponse::WorkspaceTextSearch {
                     workspace,

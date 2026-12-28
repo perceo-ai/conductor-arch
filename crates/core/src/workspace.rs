@@ -4316,11 +4316,25 @@ impl WorkspaceStore {
         Ok(WorkspaceFileList { files, truncated })
     }
 
-    /// Find text in the files [`Self::list_files`] lists, all of them.
-    pub fn search_text(&self, name: &str, query: &TextSearchQuery) -> Result<TextSearchResult> {
-        let files = self.list_files(name, usize::MAX)?.files;
+    /// Find text in every file git tracks or would add. Unlike
+    /// [`Self::list_files`] this never falls back to walking the folder: only
+    /// git knows which files are ignored, and those must not be read.
+    ///
+    /// A newer search with the same `place` stops this one.
+    pub fn search_text(
+        &self,
+        name: &str,
+        query: &TextSearchQuery,
+        place: Option<&str>,
+    ) -> Result<TextSearchResult> {
         let root = self.get_by_name(name)?.path;
-        text_search::search_files(&root, &files, query, text_search::Limits::default())
+        let limits = text_search::Limits::default();
+        let turn = text_search::enter(place, limits.time)?;
+        let mut files = Self::list_files_from_git(&root)
+            .map_err(|err| anyhow!("git could not list this workspace's files: {err}"))?;
+        files.sort_unstable();
+        files.dedup();
+        text_search::search_files(&root, &files, query, limits, &turn.stop)
     }
 
     fn list_files_from_git(root: &Path) -> Result<Vec<String>> {
@@ -33278,10 +33292,20 @@ spotlight_testing = true
             text: "needle".to_owned(),
             ..TextSearchQuery::default()
         };
-        let result = store.search_text("berlin", &query).unwrap();
+        let result = store.search_text("berlin", &query, None).unwrap();
         let paths: Vec<_> = result.lines.iter().map(|line| line.path.as_str()).collect();
         assert_eq!(paths, ["new.txt"]);
-        assert!(store.search_text("nowhere", &query).is_err());
+        assert!(store.search_text("nowhere", &query, None).is_err());
+
+        // With git unable to answer, nothing says `.env` is ignored.
+        fs::remove_file(root.join(".git")).unwrap();
+        assert!(
+            store.list_files("berlin", 100).is_ok(),
+            "the panel still lists"
+        );
+        let refused = store.search_text("berlin", &query, None).unwrap_err();
+        let said = refused.to_string();
+        assert!(said.starts_with("git could not list"), "{said}");
     }
 
     #[test]
