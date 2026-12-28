@@ -75,7 +75,12 @@ pub fn begin(app: &mut AppState, thread_id: i64, queue_id: i64) {
 }
 
 fn open(app: &mut AppState, thread_id: i64, queue_id: i64, document: &Document) {
-    if app.screens.workspace.composer.editing(thread_id).is_some() {
+    if let Some(editing) = app.screens.workspace.composer.editing(thread_id) {
+        // Another message was opened while the answer was on its way. This one
+        // is let go, or it would be held with nobody editing it.
+        if editing.queue_id != queue_id {
+            release(app, thread_id, queue_id);
+        }
         return;
     }
     let mut draft = Draft::default();
@@ -149,6 +154,11 @@ pub fn cancel(app: &mut AppState, thread_id: i64) {
         return;
     };
     close(app, thread_id);
+    release(app, thread_id, queue_id);
+}
+
+/// Tell the daemon that nobody is editing the message any more.
+fn release(app: &mut AppState, thread_id: i64, queue_id: i64) {
     let request = ArchcarRequest::EditQueuedChatInput { queue_id, editing: false };
     app.daemon.request(request, move |app, response| {
         report(app, copy::QUEUE_FAILED, response.err());
