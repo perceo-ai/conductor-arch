@@ -1,12 +1,14 @@
 import Foundation
 
 /// What a chat's tab says about it beyond its name.
-public enum ChatTabMark: String, Sendable, Equatable {
+public enum ChatTabMark: Sendable, Equatable {
     case none
     /// The agent is producing output.
     case working
     /// The agent asked something and waits for the answer.
     case needsInput
+    /// The agent stopped, and only a person makes it go on.
+    case stopped(ChatStopCause)
     /// A turn ended that nobody has looked at yet.
     case finished
 
@@ -16,6 +18,7 @@ public enum ChatTabMark: String, Sendable, Equatable {
         case .none: nil
         case .working: "Working"
         case .needsInput: "Needs your answer"
+        case .stopped(let cause): cause.label
         case .finished: "Finished"
         }
     }
@@ -27,6 +30,7 @@ public enum ChatTabMark: String, Sendable, Equatable {
         case .none: .none
         case .working: .spinner
         case .needsInput: .dot(.warning)
+        case .stopped: .dot(.failure)
         case .finished: .dot(.quiet)
         }
     }
@@ -37,6 +41,8 @@ public enum ChatTabIndicator: Sendable, Equatable {
     public enum Tone: Sendable, Equatable {
         /// A question waiting, in the warning colour.
         case warning
+        /// A chat that stopped, in the error colour.
+        case failure
         /// Unseen work, faint.
         case quiet
     }
@@ -56,6 +62,7 @@ public struct ChatTabMarks: Sendable, Equatable {
     private var busy: Set<Int64> = []
     private var needsInput: Set<Int64> = []
     private var unseen: Set<Int64> = []
+    private var stopped: [Int64: ChatStopCause] = [:]
     /// Chats read at least once. The first reading is only a baseline: a
     /// chat found idle did not just finish.
     private var read: Set<Int64> = []
@@ -85,6 +92,13 @@ public struct ChatTabMarks: Sendable, Equatable {
         if needs { needsInput.insert(thread) } else { needsInput.remove(thread) }
     }
 
+    /// Which chats stopped and wait for a person. The daemon keeps this for
+    /// every chat, so it needs no reading of each.
+    public mutating func setStops(_ stops: [ChatStop]) {
+        let waiting = stops.filter(\.waitsForPerson).map { ($0.threadID, $0.cause) }
+        stopped = Dictionary(waiting, uniquingKeysWith: { first, _ in first })
+    }
+
     /// The chat came on screen: the person has seen what finished.
     public mutating func show(thread: Int64) {
         unseen.remove(thread)
@@ -104,7 +118,8 @@ public struct ChatTabMarks: Sendable, Equatable {
     public func mark(for thread: Int64, showing: Bool) -> ChatTabMark {
         if needsInput.contains(thread) { return showing ? .none : .needsInput }
         if busy.contains(thread) { return .working }
-        if unseen.contains(thread) && !showing { return .finished }
-        return .none
+        guard !showing else { return .none }
+        if let cause = stopped[thread] { return .stopped(cause) }
+        return unseen.contains(thread) ? .finished : .none
     }
 }

@@ -48,6 +48,13 @@ public final class ChatStore {
     /// How many more "Show earlier messages" brings.
     static let windowStep = 200
     public private(set) var queued: [QueuedChatInput] = []
+    /// Every chat on the machine that is stopped, the one on show or not.
+    public private(set) var stops: [ChatStop] = []
+    /// An answer to the card about a stop is on its way.
+    public private(set) var isAnsweringStop = false
+    /// Counts the reads of `stops`, so an older reply never replaces a newer.
+    @ObservationIgnored private var stopReads = 0
+    @ObservationIgnored private var newestStopRead = 0
     public private(set) var pendingInteractions: [ProviderInteraction] = []
     public private(set) var planMode = false
     public private(set) var planMarkdown: String?
@@ -124,6 +131,16 @@ public final class ChatStore {
 
     /// An agent has stopped and is waiting on a human.
     public var isBlocked: Bool { !pendingInteractions.isEmpty }
+
+    /// The messages the person has waiting, without the one that stands for an
+    /// accepted offer to continue.
+    public var waiting: [QueuedChatInput] { queued.filter { !$0.isContinue } }
+
+    /// What to say about the chat on show when it stopped.
+    public func stopCard(now: Date = .now) -> ChatStopCard? {
+        guard let selectedThreadID else { return nil }
+        return ChatStopCard(thread: selectedThreadID, among: stops, queued: waiting.count, now: now)
+    }
 
     /// Whether a turn is in flight, which decides between a send button and a
     /// stop button.
@@ -210,6 +227,7 @@ public final class ChatStore {
     /// reconnect or a full refresh, what each tab says may have changed
     /// while nobody was listening.
     private func seedTabMarks(rereading: Bool = false) async {
+        await refreshStops()
         let open = Set(threads.map(\.id))
         for known in threadSessions.keys where !open.contains(known) {
             threadSessions[known] = nil
@@ -227,6 +245,18 @@ public final class ChatStore {
             let waiting = Set(pending.filter(\.isPending).map(\.threadID))
             for thread in open { tabMarks.setNeedsInput(waiting.contains(thread), thread: thread) }
         }
+    }
+
+    /// Reads which chats are stopped. Not through `request`: a daemon too old
+    /// to know the question must not leave the chat marked out of date.
+    public func refreshStops() async {
+        stopReads += 1
+        let read = stopReads
+        guard case .chatStops(let stops)? = try? await session.request(ListChatStopsRequest()),
+              read > newestStopRead else { return }
+        newestStopRead = read
+        self.stops = stops
+        tabMarks.setStops(stops)
     }
 
     /// Asks the daemon how a chat's agent is doing and records it. A chat
@@ -631,6 +661,24 @@ public final class ChatStore {
         _ = await request(InterruptTurnRequest(sessionID: sessionID))
     }
 
+    /// Does what the card about a stop offered. `card` names the stop it was
+    /// read from, so an answer never counts for a newer one.
+    public func answer(_ card: ChatStopCard, with action: ChatStopCard.Action) async {
+        guard let threadID = selectedThreadID, !isAnsweringStop else { return }
+        isAnsweringStop = true
+        defer { isAnsweringStop = false }
+        let answered: ArchcarResponse? = switch action {
+        case .resumeAll:
+            await request(ResumeInterruptedChatsRequest())
+        case .proceed, .takeBack:
+            await request(
+                ContinueChatRequest(threadID: threadID, stopID: card.stopID, cancel: action == .takeBack))
+        }
+        if answered != nil { composerError = nil }
+        // After a refusal too: the chat may have gone on, or stopped anew.
+        await refreshStops()
+    }
+
     public func removeQueued(_ input: QueuedChatInput) async {
         _ = await request(RemoveQueuedChatInputRequest(queueID: input.id))
         await refreshQueue()
@@ -773,7 +821,7 @@ public final class ChatStore {
         case .chatThreadRenamed, .inventoryChanged:
             return .threads
         case .sessionSpawnQueued, .sessionScreenUpdated, .summaryUpdated, .taskUpdated,
-             .workspaceRenamed, .backgroundTaskUpdated, .archductorsChanged, .unknown:
+             .workspaceRenamed, .backgroundTaskUpdated, .archductorsChanged, .chatStopChanged, .unknown:
             return nil
         }
     }
@@ -804,6 +852,8 @@ public final class ChatStore {
                     sessionStatus = nil
                 }
                 await noteForTabMarks(event)
+                // Of any chat: its tab says so, and "Resume all" counts it.
+                if case .chatStopChanged = event { await refreshStops() }
                 guard let kind = Self.refreshKind(for: event, thread: selectedThreadID) else { continue }
                 switch kind {
                 case .threads: await refreshThreads()

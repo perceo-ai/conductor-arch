@@ -143,6 +143,7 @@ private func chatResponder(threadsFail: Switch = Switch(false)) -> @Sendable (St
 @Test func aWorkingTabDrawsASpinner() {
     #expect(ChatTabMark.working.indicator == .spinner)
     #expect(ChatTabMark.needsInput.indicator == .dot(.warning))
+    #expect(ChatTabMark.stopped(.signIn).indicator == .dot(.failure))
     #expect(ChatTabMark.finished.indicator == .dot(.quiet))
     #expect(ChatTabMark.none.indicator == .none)
 }

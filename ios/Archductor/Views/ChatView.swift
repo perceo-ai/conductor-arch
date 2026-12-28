@@ -97,7 +97,8 @@ struct ChatView: View {
                 StaleBanner(isDisconnected: store.isDisconnected, cause: store.composerError)
             }
             if store.isBlocked { blockedBanner }
-            if !store.queued.isEmpty { queueStrip }
+            stopCard
+            if !store.waiting.isEmpty { queueStrip }
             composer
         }
         .padding(.horizontal, 12)
@@ -151,9 +152,22 @@ struct ChatView: View {
         }
     }
 
+    /// Read again every minute: "Resets" becomes "It reset" by itself.
+    @ViewBuilder private var stopCard: some View {
+        if store.stopCard() != nil {
+            TimelineView(.everyMinute) { context in
+                if let card = store.stopCard(now: context.date) {
+                    ChatStopCardView(card: card, busy: store.isAnsweringStop) { action in
+                        Task { await store.answer(card, with: action) }
+                    }
+                }
+            }
+        }
+    }
+
     private var queueStrip: some View {
         DisclosureGroup(isExpanded: Bindable(place).queueShown) {
-            ForEach(store.queued) { input in
+            ForEach(store.waiting) { input in
                 HStack(spacing: 14) {
                     Text(input.displayText)
                         .font(Typeface.secondary)
@@ -179,7 +193,7 @@ struct ChatView: View {
             }
         } label: {
             Label(
-                "\(store.queued.count) queued turn\(store.queued.count == 1 ? "" : "s")",
+                "\(store.waiting.count) queued turn\(store.waiting.count == 1 ? "" : "s")",
                 systemImage: "tray.full")
                 .font(Typeface.secondary)
                 .foregroundStyle(palette.textMuted)

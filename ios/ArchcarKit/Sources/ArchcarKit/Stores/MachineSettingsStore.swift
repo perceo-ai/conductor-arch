@@ -11,6 +11,9 @@ public final class MachineSettingsStore {
     public private(set) var skills: [InstalledSkill]?
     public private(set) var usage: [ProviderUsageReport]?
     public private(set) var update: UpdateStatus?
+    /// Whether chats that a usage limit stops continue unasked. Nil until
+    /// read, and on a machine too old to have the setting.
+    public private(set) var alwaysContinue: Bool?
     /// Per section, why it could not be read.
     public private(set) var errors: [String: String] = [:]
     public private(set) var isChecking = false
@@ -63,6 +66,20 @@ public final class MachineSettingsStore {
         if case .providerUsage(let providers)? = await ask(
             GetProviderUsageRequest(refresh: refresh), section: "usage") {
             usage = providers
+        }
+    }
+
+    public func loadAlwaysContinue() async {
+        if case .alwaysContinue(let enabled)? = await ask(
+            GetAlwaysContinueRequest(), section: "continue") {
+            alwaysContinue = enabled
+        }
+    }
+
+    public func setAlwaysContinue(_ enabled: Bool) async {
+        if case .alwaysContinue(let enabled)? = await ask(
+            SetAlwaysContinueRequest(enabled: enabled), section: "continue") {
+            alwaysContinue = enabled
         }
     }
 

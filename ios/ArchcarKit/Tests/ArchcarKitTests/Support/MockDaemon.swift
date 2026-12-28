@@ -196,8 +196,12 @@ extension MockDaemon {
     func handshakeProbeReply(to line: String) -> String? {
         guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
               let id = object["id"] as? String,
-              let payload = object["payload"] as? [String: Any],
-              payload["type"] as? String == "list_repositories" else { return nil }
+              let payload = object["payload"] as? [String: Any] else { return nil }
+        // Every chat store asks this with its tabs, and waits for the reply.
+        if payload["type"] as? String == "list_chat_stops" {
+            return #"{"id":"\#(id)","payload":{"type":"chat_stops","stops":[]}}"#
+        }
+        guard payload["type"] as? String == "list_repositories" else { return nil }
         if let selfID = handshakeDaemonSelfID {
             return #"{"id":"\#(id)","payload":{"type":"repositories","repositories":[],"daemon_self_id":"\#(selfID)"}}"#
         }
