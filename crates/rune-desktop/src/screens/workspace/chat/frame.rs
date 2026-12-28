@@ -15,6 +15,7 @@ use super::update::{Msg, chats, update};
 use crate::domain::chat::tunables::{IMAGE_POLL, SLOW_START};
 use crate::domain::chat::{Generation, rail};
 use crate::state::AppState;
+use crate::ui;
 
 /// Once per frame: carry out scroll moves, start the reads that are due,
 /// and notice a slow start. True when something the view reads changed.
@@ -42,6 +43,7 @@ pub fn on_tick(app: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
             Step::Wait => {}
         }
         changed |= watch_start(chat, clock, tx);
+        changed |= watch_limit(chat, clock, tx);
     }
     for (thread_id, limit) in due {
         app.daemon.clone().run(
@@ -72,6 +74,20 @@ fn watch_start(chat: &mut Chat, clock: f64, tx: &mut Tx) -> bool {
     };
     let changed = slow != chat.slow_start;
     chat.slow_start = slow;
+    changed
+}
+
+/// Draw again when a usage limit resets, so the card stops saying that it
+/// will.
+fn watch_limit(chat: &mut Chat, clock: f64, tx: &mut Tx) -> bool {
+    let resets_at = chat.usage_limit.as_ref().and_then(|limit| limit.stop.resets_at);
+    let left = resets_at.map(|at| at - ui::now());
+    let over = left.is_some_and(|left| left <= 0);
+    if let Some(left) = left.and_then(|left| i32::try_from(left).ok()).filter(|_| !over) {
+        tx.wake_at(clock + f64::from(left));
+    }
+    let changed = over != chat.limit_over;
+    chat.limit_over = over;
     changed
 }
 

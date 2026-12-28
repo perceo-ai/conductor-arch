@@ -3,7 +3,7 @@
 //! writers of chat state.
 
 use super::keys;
-use super::pull::Pulled;
+use super::pull::{Limit, Pulled};
 use super::scroll::Anchor;
 use super::state::{Load, Phase, State};
 use crate::daemon::DaemonError;
@@ -45,6 +45,8 @@ pub enum Msg {
     Sent { thread_id: i64, text: String },
     /// The composer learned where the chat's agent session stands.
     Phase { thread_id: i64, phase: Phase },
+    /// The daemon answered a change to the usage limit that stops the chat.
+    Limit { thread_id: i64, limit: Option<Box<Limit>> },
     /// Something the composer asked for changed the chat: read it again.
     Refresh { thread_id: i64 },
 }
@@ -99,6 +101,12 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::Phase { thread_id, phase } => {
             if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
                 chat.phase = phase;
+            }
+        }
+        Msg::Limit { thread_id, limit } => {
+            if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
+                chat.usage_limit = limit.map(|limit| *limit);
+                chat.sync.flush();
             }
         }
         Msg::Refresh { thread_id } => {

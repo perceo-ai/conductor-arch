@@ -8,7 +8,7 @@ use super::state::{Agent, DraftKey};
 use crate::domain::chat::{Effort, Generation, SessionFacts};
 use crate::domain::models;
 use crate::domain::{ChatId, WorkspaceId};
-use crate::screens::workspace::chat::Phase;
+use crate::screens::workspace::chat::{Limit, Phase};
 use crate::screens::workspace::ChatSummary;
 use crate::state::AppState;
 
@@ -111,13 +111,29 @@ pub fn pending_plan(app: &AppState, thread_id: i64) -> Option<String> {
         .map(|interaction| interaction.id.clone())
 }
 
-/// Whether the banner has anything to say about the agent session.
+/// How the agent session failed, if it did.
 #[must_use]
 pub fn session_failure(app: &AppState, thread_id: i64) -> Option<&str> {
     match &app.screens.workspace.chat.chat(thread_id)?.phase {
         Phase::Failed(message) => Some(message),
         Phase::Ready | Phase::Launching => None,
     }
+}
+
+/// The usage limit that stops the chat, which has a card of its own.
+#[must_use]
+pub fn limit(app: &AppState, thread_id: i64) -> Option<&Limit> {
+    app.screens.workspace.chat.chat(thread_id)?.usage_limit.as_ref()
+}
+
+/// What the banner says about the agent session. A usage limit fails the
+/// turn too, but its card says so better.
+#[must_use]
+pub fn shown_failure(app: &AppState, thread_id: i64) -> Option<&str> {
+    if limit(app, thread_id).is_some() {
+        return None;
+    }
+    session_failure(app, thread_id)
 }
 
 /// An open mention menu.

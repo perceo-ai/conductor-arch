@@ -254,7 +254,8 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   `from_agent: true` the message waits too. `can_continue` says to offer
   continuing; `continue_chat { thread_id, stop_id, cancel }` accepts that or
   takes it back, with the `id` of the stop that made the offer, and fails when
-  the chat has stopped anew since. `continuing` is set in between. CLI:
+  the chat has stopped anew since. `continues_at` says when it would, absent
+  for at once. `continuing` is set in between. CLI:
   `archductor archcar stops` and `archductor archcar continue`.
 - Attention: `list_attention` returns `attention { queue }`, one ranked list of
   what needs a human across every workspace on this daemon (read-only; cost

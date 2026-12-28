@@ -19,7 +19,7 @@ pub fn view(app: &AppState, ui: &Ui, target: &Target) -> Option<El> {
     let thread_id = target.thread_id;
     let state = app.screens.workspace.composer.chat(thread_id);
     let problem = state.and_then(|state| state.problem.as_ref());
-    let (title, hint, detail) = match (problem, model::session_failure(app, thread_id)) {
+    let (title, hint, detail) = match (problem, model::shown_failure(app, thread_id)) {
         (Some(Problem::Send(why)), _) => (copy::SEND_FAILED, copy::SEND_FAILED_HINT, why.as_str()),
         (Some(Problem::Change(why)), _) => (copy::CHANGE_FAILED, "", why.as_str()),
         (None, Some(why)) => (copy::SESSION_FAILED, copy::SESSION_FAILED_HINT, why),

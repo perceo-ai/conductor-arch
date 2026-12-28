@@ -343,6 +343,7 @@ fn a_stop_reads_as_one_sentence() {
         parked: false,
         continuing: false,
         can_continue: true,
+        continues_at: None,
         shapes: Vec::new(),
     };
     assert_eq!(
@@ -884,6 +885,12 @@ fn taking_an_acceptance_back_leaves_a_stopped_chat_stopped() {
 
     cancel(&store, thread_id).unwrap();
     assert!(stop_of(&store, thread_id).parked);
+    // The offer says when, although nothing goes out by itself.
+    let offer = stop_of(&store, thread_id);
+    assert_eq!(
+        (offer.sends_at, offer.continues_at),
+        (None, Some(reset + 60))
+    );
     assert!(due(&store, reset + 60).is_empty());
 
     // Accepted again, it really goes: nothing holds the chat after that.

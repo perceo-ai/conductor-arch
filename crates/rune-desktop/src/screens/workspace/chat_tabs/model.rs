@@ -7,6 +7,7 @@ use crate::domain::alerts::Mark;
 use crate::domain::chat::tab::own_title;
 use crate::domain::chat::{Generation, TabFacts};
 use crate::domain::{ChatId, WorkspaceId};
+use crate::screens::workspace::chat::waiting;
 use crate::state::AppState;
 use crate::strings::chat_tabs as copy;
 
@@ -70,7 +71,7 @@ pub fn generation(app: &AppState, chat: ChatId) -> Generation {
 /// How many messages wait in a chat's queue.
 #[must_use]
 pub fn queued(app: &AppState, chat: ChatId) -> usize {
-    read(app, chat).map_or_else(|| background::queued(app, chat), |chat| chat.queue.len())
+    read(app, chat).map_or_else(|| background::queued(app, chat), |chat| waiting(&chat.queue).count())
 }
 
 /// Whether a chat's agent waits on an answer. A chat that has been read

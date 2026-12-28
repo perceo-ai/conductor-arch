@@ -19,7 +19,8 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
                 chat.sync.request();
             }
         }
-        ArchcarEvent::TurnCompleted { thread_id, .. } => flush(state, *thread_id),
+        ArchcarEvent::TurnCompleted { thread_id, .. }
+        | ArchcarEvent::ChatStopChanged { thread_id } => flush(state, *thread_id),
         ArchcarEvent::ProviderInteractionRequested { interaction }
         | ArchcarEvent::ProviderInteractionResolved { interaction } => {
             flush(state, interaction.thread_id);
