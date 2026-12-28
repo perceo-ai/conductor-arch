@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use archductor_core::archcar::protocol::{AgentProviderSummary, ArchcarRequest, ArchcarResponse};
+use archductor_core::keep_awake::{KeepAwakeReason, KeepAwakeStatus};
 
 use crate::screens::settings::repository::{Layer, Scope, Target};
 use crate::state::Route;
@@ -61,6 +62,26 @@ pub fn provider(key: &str, name: &str) -> AgentProviderSummary {
     }
 }
 
+/// What a machine says about being kept awake.
+pub fn keep_awake(enabled: bool, supported: bool) -> ArchcarResponse {
+    let reason = match (supported, enabled) {
+        (false, _) => KeepAwakeReason::Unsupported,
+        (true, false) => KeepAwakeReason::Off,
+        (true, true) => KeepAwakeReason::Idle,
+    };
+    ArchcarResponse::KeepAwakeStatus {
+        status: KeepAwakeStatus {
+            enabled,
+            supported,
+            held: false,
+            since: None,
+            workspaces: Vec::new(),
+            reason,
+            battery_percent: None,
+        },
+    }
+}
+
 pub fn daemon(files: &Files) -> FakeDaemon {
     files.write(None, "global", GLOBAL);
     files.write(Some("conductor"), "repository", SHARED);
@@ -105,6 +126,8 @@ pub fn daemon(files: &Files) -> FakeDaemon {
         ArchcarRequest::ListAgentProviders => Some(ArchcarResponse::AgentProviders {
             providers: vec![provider("claude", "Claude"), provider("codex", "Codex")],
         }),
+        ArchcarRequest::GetKeepAwake => Some(keep_awake(true, true)),
+        ArchcarRequest::SetKeepAwake { enabled } => Some(keep_awake(*enabled, true)),
         ArchcarRequest::RecoverWorkspaceLifecycleJobs => {
             Some(ArchcarResponse::WorkspaceLifecycleRecovery {
                 recovered: 0,

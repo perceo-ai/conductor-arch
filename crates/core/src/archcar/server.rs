@@ -489,6 +489,8 @@ impl ArchcarServer {
         prime_git_facts(&self.state);
         spawn_attention_prewarm(&self.state);
         spawn_update_check_refresher(&self.state, Arc::clone(&shutdown));
+        let working = Arc::clone(&self.state);
+        crate::keep_awake::watch(move || agents_working(&working));
         spawn_chat_projection_backfill(&self.state);
         spawn_expired_token_device_sweeper(&self.state, Arc::clone(&shutdown));
         // Kept for an in-place restart: the listener thread drops its own
@@ -548,6 +550,7 @@ impl ArchcarServer {
             let _ = handler.join();
         }
         let shutdown_result = shutdown_managed_sessions(&self.state, "Archcar is shutting down.");
+        crate::keep_awake::stop();
         if serve_error.is_none()
             && RESTART_REQUESTED.load(Ordering::SeqCst)
             && !SIGNALLED.load(Ordering::SeqCst)
@@ -1263,6 +1266,11 @@ fn busy_agent_workspaces(state: &Arc<Mutex<ServerState>>) -> HashSet<String> {
             busy.then_some(snapshot.workspace)
         })
         .collect()
+}
+
+/// The same, in the order they are shown.
+fn agents_working(state: &Arc<Mutex<ServerState>>) -> std::collections::BTreeSet<String> {
+    busy_agent_workspaces(state).into_iter().collect()
 }
 
 /// Workspaces that have a live session handle at all, busy or not. If a
@@ -4520,6 +4528,24 @@ fn dispatch_request_with_auth(
                 },
                 Err(err) => ArchcarResponse::Error {
                     message: err.to_string(),
+                },
+            }
+        }
+        ArchcarRequest::GetKeepAwake => ArchcarResponse::KeepAwakeStatus {
+            status: crate::keep_awake::shared().status(),
+        },
+        ArchcarRequest::SetKeepAwake { enabled } => {
+            let keep_awake = crate::keep_awake::shared();
+            match keep_awake.set_enabled(enabled) {
+                Ok(()) => {
+                    // Now, so the answer already says what came of it.
+                    keep_awake.refresh(agents_working(state), Instant::now());
+                    ArchcarResponse::KeepAwakeStatus {
+                        status: keep_awake.status(),
+                    }
+                }
+                Err(err) => ArchcarResponse::Error {
+                    message: format!("{err:#}"),
                 },
             }
         }
@@ -7871,6 +7897,7 @@ fn archcar_request_is_mutating(request: &ArchcarRequest) -> bool {
             | ArchcarRequest::GetPullRequestDraft { .. }
             | ArchcarRequest::GetServiceStatus
             | ArchcarRequest::GetUpdateStatus
+            | ArchcarRequest::GetKeepAwake
             | ArchcarRequest::ServiceDoctor
             | ArchcarRequest::GetRemoteAccess
             | ArchcarRequest::DiscoverTailscalePeers { .. }
@@ -9682,6 +9709,7 @@ fn broadcast(state: &mut ServerState, event: ArchcarEvent) {
         let notification_event = event.clone();
         std::thread::spawn(move || crate::notifications::notify_event(db_path, notification_event));
     }
+    crate::keep_awake::poke();
     state
         .subscribers
         .retain(|subscriber| subscriber.send(event.clone()).is_ok());
@@ -11337,6 +11365,11 @@ mod tests {
                 "get_service_status",
                 crate::archcar::access::AccessLevel::Read,
                 r#"{"type":"get_service_status"}"#,
+            ),
+            (
+                "get_keep_awake",
+                crate::archcar::access::AccessLevel::Read,
+                r#"{"type":"get_keep_awake"}"#,
             ),
             (
                 "list_repositories",
@@ -14412,6 +14445,48 @@ exit 1
                 "{kind} accepted an automatic send mid-turn"
             );
             assert!(note_session_not_ready_for_queue(&handle).is_some());
+        }
+    }
+
+    /// The machine is kept awake for the agents that hold back an update, and
+    /// for no others: an agent waiting for a person, or for a background
+    /// command after its turn has ended, is not working by that rule.
+    #[test]
+    fn the_machine_is_kept_awake_for_agents_mid_turn_only() {
+        use crate::session_state::AgentSessionState as Runtime;
+        let temp = tempfile::tempdir().unwrap();
+        let state = empty_state(temp.path());
+        let (command_tx, _command_rx) = mpsc::channel();
+        let snapshot = Arc::new(Mutex::new(crate::archcar::session::SessionSnapshot {
+            session_id: 9,
+            thread_id: 1,
+            workspace: "berlin".to_owned(),
+            kind: SessionKind::CLAUDE,
+            pid: 12345,
+            status: ProcessStatus::Running,
+            runtime_state: Runtime::Running,
+            ready: false,
+            capabilities: None,
+            screen: String::new(),
+            turns: Default::default(),
+        }));
+        state.lock().unwrap().sessions.insert(
+            9,
+            crate::archcar::session::SessionHandle {
+                snapshot: Arc::clone(&snapshot),
+                command_tx,
+            },
+        );
+        for (runtime, works) in [
+            (Runtime::Running, true),
+            // A command the turn itself waits for.
+            (Runtime::ToolRunning, true),
+            // The turn is over and its background command goes on.
+            (Runtime::WaitingForInput, false),
+        ] {
+            snapshot.lock().unwrap().runtime_state = runtime;
+            assert_eq!(agents_working(&state).contains("berlin"), works);
+            assert_eq!(busy_agent_workspaces(&state).contains("berlin"), works);
         }
     }
 

@@ -444,6 +444,16 @@ archductor remote disconnect
 does per install channel, and `archductor archcar auto-update on` to let a
 daemon keep itself current.
 
+```bash
+archductor archcar keep-awake           # is this Mac kept awake, and why
+archductor archcar keep-awake off       # let it sleep; `on` turns it back on
+```
+
+While an agent is in the middle of a turn the daemon stops its Mac from going
+to sleep when idle, with the app open or closed. The screen still turns off, and
+closing the lid still sleeps. It lets go when the last turn ends or an agent
+waits for you, and below 10% battery. It is on by default, and macOS only.
+
 ## MCP and skills
 
 ```bash

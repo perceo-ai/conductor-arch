@@ -69,6 +69,14 @@ pub mod general {
     pub const QUIET_DETAIL: &str =
         "Skip the chime for the chat you are looking at. Other chats still ring.";
 
+    pub const POWER: &str = "Power";
+    pub const KEEP_AWAKE: &str = "Keep this Mac awake while agents work";
+    pub const KEEP_AWAKE_DETAIL: &str = "For the Mac your agents run on. The screen can still turn off, and closing the lid still puts it to sleep.";
+    pub const KEEP_AWAKE_UNSUPPORTED: &str = "Not available on this system";
+    pub const KEEP_AWAKE_FAILED: &str =
+        "This could not be read. Archductor's background service may need an update.";
+    pub const KEEP_AWAKE_NOT_SAVED: &str = "The setting was not changed";
+
     pub const KEYBOARD: &str = "Keyboard";
     pub const CHANGED: &str = "Changed";
 
