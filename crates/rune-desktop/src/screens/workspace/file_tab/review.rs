@@ -3,6 +3,8 @@
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use archductor_core::workspace::ReviewComment;
 
+use super::super::changes;
+use super::in_diff;
 use super::update::{Msg, open_file, update};
 use crate::daemon::DaemonError;
 use crate::domain::workspace_file::{FileComment, LineEntry};
@@ -15,6 +17,7 @@ use crate::ui::toast::Toast;
 pub(super) fn read_comments(app: &mut AppState, workspace: &str, path: &str) {
     let request = ArchcarRequest::ListReviewComments {
         workspace: workspace.to_owned(),
+        for_agent: false,
     };
     let (workspace, path) = (workspace.to_owned(), path.to_owned());
     app.daemon.request(request, move |app, response| {
@@ -38,9 +41,10 @@ pub(super) fn add_comment(app: &mut AppState, workspace: &str) {
     };
     let comments = &mut file.comments;
     let body = comments.body.text.trim().to_owned();
-    let line = match LineEntry::parse(&comments.line.text) {
-        LineEntry::WholeFile => None,
-        LineEntry::Line(line) => Some(i64::from(line)),
+    let (line, end) = match LineEntry::parse(&comments.line.text) {
+        LineEntry::WholeFile => (None, None),
+        LineEntry::Line(line) => (Some(i64::from(line)), None),
+        LineEntry::Lines(first, last) => (Some(i64::from(first)), Some(i64::from(last))),
         // The form says what is wrong with the line; nothing is sent.
         LineEntry::Invalid => return,
     };
@@ -53,6 +57,7 @@ pub(super) fn add_comment(app: &mut AppState, workspace: &str) {
         workspace: workspace.to_owned(),
         file_path: path.clone(),
         line_number: line,
+        end_line: end,
         body,
     };
     let workspace = workspace.to_owned();
@@ -90,6 +95,8 @@ pub(super) fn comment_added(
             list.push(FileComment::from_record(&record));
             list.sort_by_key(|comment| (comment.line, comment.id));
             comments.load.settle(Ok(list));
+            in_diff::place(app, workspace);
+            changes::update(app, changes::Msg::CommentsMoved(workspace.to_owned()));
             return;
         }
         Err(DaemonError::Superseded) => return,
@@ -100,4 +107,27 @@ pub(super) fn comment_added(
         app,
         Toast::error(copy::COMMENT_NOT_ADDED).detail(&failure),
     );
+}
+
+pub(super) fn resolve_comment(app: &mut AppState, workspace: &str, id: i64) {
+    let request = ArchcarRequest::ResolveReviewComment {
+        workspace: workspace.to_owned(),
+        comment_id: id,
+    };
+    let workspace = workspace.to_owned();
+    app.daemon.request(request, move |app, response| {
+        let result = response
+            .and_then(|response| expect_response!(response, ArchcarResponse::Ack => ()));
+        match result {
+            Ok(()) => {
+                update(app, Msg::CommentsChanged(workspace.clone()));
+                changes::update(app, changes::Msg::CommentsMoved(workspace));
+            }
+            Err(DaemonError::Superseded) => {}
+            Err(error) => {
+                let toast = Toast::error(copy::NOT_RESOLVED).detail(&error.to_string());
+                overlay::toast(app, toast);
+            }
+        }
+    });
 }

@@ -13,6 +13,9 @@ use crate::strings::files as copy;
 use crate::theme::{size, space, typography};
 use crate::ui::{self, StatusTone, Ui};
 
+/// Where the words of a new comment are typed.
+pub(super) const BODY_KEY: &str = "file-comment-body";
+
 pub fn view(ui: &Ui, workspace: &str, comments: &Comments) -> El {
     let theme = &ui.theme;
     col()
@@ -25,14 +28,14 @@ pub fn view(ui: &Ui, workspace: &str, comments: &Comments) -> El {
             typography::SMALL_STRONG,
             theme.text.heading,
         ))
-        .child(list(ui, comments))
+        .child(list(ui, workspace, comments))
         .child(form(ui, workspace, comments))
         .role("region")
         .label(copy::COMMENTS)
         .key("file-comments")
 }
 
-fn list(ui: &Ui, comments: &Comments) -> El {
+fn list(ui: &Ui, workspace: &str, comments: &Comments) -> El {
     let theme = &ui.theme;
     let quiet = |text: &str, key: &str| {
         ui::label(text, typography::SMALL, theme.text.faint)
@@ -60,7 +63,7 @@ fn list(ui: &Ui, comments: &Comments) -> El {
                 col()
                     .w_full()
                     .gap(space::SM)
-                    .children(list.iter().map(|comment| item(ui, comment)))
+                    .children(list.iter().map(|comment| item(ui, workspace, comment)))
                     .role("list")
                     .label(copy::COMMENTS)
                     .key("file-comments-list"),
@@ -68,14 +71,13 @@ fn list(ui: &Ui, comments: &Comments) -> El {
     }
 }
 
-fn item(ui: &Ui, comment: &FileComment) -> El {
+fn item(ui: &Ui, workspace: &str, comment: &FileComment) -> El {
     let theme = &ui.theme;
-    let place = comment
-        .line
-        .map_or_else(|| copy::WHOLE_FILE.to_owned(), copy::line);
+    let place = copy::place(comment.line, comment.end);
     let line = row()
         .w_full()
         .gap(space::MD)
+        .items_center()
         .child(
             ui::label(&place, typography::SMALL, theme.text.label)
                 .w(size::COMMENT_PLACE)
@@ -89,9 +91,9 @@ fn item(ui: &Ui, comment: &FileComment) -> El {
                 .min_w(0.0),
         );
     let line = match comment.state {
-        CommentState::Open => {
-            line.child(ui::status_pill(ui, StatusTone::Warning, copy::COMMENT_OPEN))
-        }
+        CommentState::Open => line
+            .child(ui::status_pill(ui, StatusTone::Warning, copy::COMMENT_OPEN))
+            .child(resolve_button(ui, workspace, comment.id, "file")),
         CommentState::Resolved => line.child(ui::status_pill(
             ui,
             StatusTone::Success,
@@ -101,6 +103,19 @@ fn item(ui: &Ui, comment: &FileComment) -> El {
     };
     line.role("listitem")
         .key(format!("file-comment-{}", comment.id))
+}
+
+/// `from` tells the button in the list from the one in the diff.
+pub(super) fn resolve_button(ui: &Ui, workspace: &str, id: i64, from: &str) -> El {
+    let resolve = Msg::ResolveComment {
+        workspace: workspace.to_owned(),
+        id,
+    };
+    Button::new(copy::RESOLVE)
+        .variant(ButtonVariant::Ghost)
+        .on_press(move |app: &mut AppState| update(app, resolve.clone()))
+        .build(&ui.kit)
+        .key(format!("{from}-comment-resolve-{id}"))
 }
 
 fn form(ui: &Ui, workspace: &str, comments: &Comments) -> El {
@@ -141,7 +156,7 @@ fn form(ui: &Ui, workspace: &str, comments: &Comments) -> El {
         })
         .on_submit(move |app: &mut AppState, _: &mut Tx| update(app, submit.clone()))
         .build(&ui.kit)
-        .key("file-comment-body");
+        .key(BODY_KEY);
     let fields = row()
         .w_full()
         .gap(space::MD)

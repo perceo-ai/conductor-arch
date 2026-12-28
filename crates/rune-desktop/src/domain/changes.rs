@@ -33,6 +33,8 @@ pub struct ChangedFile {
     pub path: String,
     pub counts: LineCounts,
     pub staging: Staging,
+    /// Someone marked it as viewed, and it has not changed since.
+    pub viewed: bool,
 }
 
 impl From<DiffFileSummary> for ChangedFile {
@@ -51,6 +53,7 @@ impl From<DiffFileSummary> for ChangedFile {
             path: summary.path,
             counts,
             staging,
+            viewed: summary.viewed,
         }
     }
 }
@@ -67,6 +70,7 @@ mod tests {
             staged,
             unstaged,
             untracked,
+            viewed: false,
         }
     }
 

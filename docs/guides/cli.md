@@ -334,7 +334,9 @@ archductor diff fix-auth --uncommitted          # staged and unstaged, vs HEAD
 archductor diff fix-auth --file src/auth.rs
 archductor diff fix-auth --name-only
 archductor archcar workspace-diff fix-auth      # everything vs the review base
+archductor archcar workspace-diff fix-auth --ignore-whitespace
 archductor archcar workspace-changes fix-auth --all
+archductor archcar mark-viewed fix-auth src/auth.rs          # until the file changes; --undo takes it back
 
 archductor conflicts fix-auth                   # sibling workspaces touching the same files
 archductor archcar commits fix-auth
@@ -343,6 +345,7 @@ archductor archcar commit-draft fix-auth        # suggested commit message
 archductor archcar commit fix-auth "fix: token expiry" --stage-all
 
 archductor review add fix-auth src/auth.rs --line 42 needs a test
+archductor review add fix-auth src/auth.rs --line 42 --end-line 47 split this up
 archductor review list fix-auth
 archductor review resolve <id>
 
@@ -365,6 +368,8 @@ archductor pr create fix-auth --title "Fix auth" --draft
 archductor pr create fix-auth --from-context         # title and body from the generated draft
 archductor pr view fix-auth                          # re-reads GitHub: "checks: failing (19/20 passed, 1 failed)"
 archductor pr checks fix-auth
+archductor pr check-log fix-auth <check-url>         # why a GitHub Actions check stopped, and the end of its log
+archductor pr rerun fix-auth <check-url>             # run that job again
 archductor pr summary fix-auth --agent-prompt
 archductor pr resolve-thread fix-auth <thread-id>
 archductor pr reopen-thread fix-auth <thread-id>

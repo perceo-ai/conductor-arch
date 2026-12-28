@@ -960,6 +960,17 @@ enum ArchcarCommand {
         /// Diff one commit's changes. Takes precedence over --uncommitted.
         #[arg(long, value_name = "SHA")]
         commit: Option<String>,
+        /// Leave out changes that are only in spaces and tabs.
+        #[arg(long)]
+        ignore_whitespace: bool,
+    },
+    /// Mark a changed file as viewed. The mark goes when the file changes.
+    MarkViewed {
+        workspace: String,
+        path: String,
+        /// Take the mark back.
+        #[arg(long)]
+        undo: bool,
     },
     /// List todos for a workspace.
     Todos {
@@ -1470,6 +1481,9 @@ enum ReviewCommand {
         file: String,
         #[arg(long)]
         line: Option<i64>,
+        /// The last line, to comment on several.
+        #[arg(long, requires = "line")]
+        end_line: Option<i64>,
         body: Vec<String>,
     },
     List {
@@ -1747,6 +1761,19 @@ enum PrCommand {
     },
     Checks {
         workspace: String,
+    },
+    /// Why a check did not pass: its step, what the runner said, and the end
+    /// of its log.
+    CheckLog {
+        workspace: String,
+        /// The check's web address, as `pr checks` prints it.
+        link: String,
+    },
+    /// Run a check again: one job, or what failed in a workflow run.
+    Rerun {
+        workspace: String,
+        /// The check's web address, as `pr checks` prints it.
+        link: String,
     },
     Summary {
         workspace: String,
@@ -2759,6 +2786,7 @@ fn run_cli() -> Result<()> {
                     path,
                     uncommitted,
                     commit,
+                    ignore_whitespace,
                 } => {
                     let scope = change_scope(
                         commit,
@@ -2772,6 +2800,18 @@ fn run_cli() -> Result<()> {
                         workspace,
                         path,
                         scope,
+                        ignore_whitespace,
+                    })?);
+                }
+                ArchcarCommand::MarkViewed {
+                    workspace,
+                    path,
+                    undo,
+                } => {
+                    print_archcar_response(client.send(ArchcarRequest::SetFileViewed {
+                        workspace,
+                        path,
+                        viewed: !undo,
                     })?);
                 }
                 ArchcarCommand::Todos { workspace } => {
@@ -3213,9 +3253,10 @@ fn run_cli() -> Result<()> {
                     );
                 }
                 ArchcarCommand::Review { workspace } => {
-                    print_archcar_response(
-                        client.send(ArchcarRequest::ListReviewComments { workspace })?,
-                    );
+                    print_archcar_response(client.send(ArchcarRequest::ListReviewComments {
+                        workspace,
+                        for_agent: false,
+                    })?);
                 }
                 ArchcarCommand::Checks { workspace } => {
                     print_archcar_response(
@@ -3735,6 +3776,14 @@ fn run_cli() -> Result<()> {
                 }
                 PrCommand::Checks { workspace } => {
                     print!("{}", store.pull_request_checks(&workspace)?);
+                }
+                PrCommand::CheckLog { workspace, link } => {
+                    let failure = store.check_failure(&workspace, actions_job(&link)?)?;
+                    print!("{}", render_check_failure(&failure));
+                }
+                PrCommand::Rerun { workspace, link } => {
+                    store.rerun_check(&workspace, actions_job(&link)?)?;
+                    println!("Running it again: {link}");
                 }
                 PrCommand::Summary {
                     workspace,
@@ -4486,26 +4535,33 @@ fn run_cli() -> Result<()> {
                     workspace,
                     file,
                     line,
+                    end_line,
                     body,
                 } => {
-                    let comment =
-                        store.add_review_comment(&workspace, &file, line, &body.join(" "))?;
+                    let comment = store.add_review_comment_on(
+                        &workspace,
+                        &file,
+                        line,
+                        end_line,
+                        &body.join(" "),
+                        false,
+                    )?;
                     println!(
                         "Added review comment #{} on {}{}",
                         comment.id,
                         file,
-                        line.map(|l| format!(":{l}")).unwrap_or_default()
+                        comment.lines()
                     );
                 }
                 ReviewCommand::List { workspace } => {
                     for comment in store.list_review_comments(&workspace)? {
-                        let line = comment
-                            .line_number
-                            .map(|l| format!(":{l}"))
-                            .unwrap_or_default();
                         println!(
                             "#{}\t{}\t{}{}\t{}",
-                            comment.id, comment.status, comment.file_path, line, comment.body
+                            comment.id,
+                            comment.status,
+                            comment.file_path,
+                            comment.lines(),
+                            comment.body
                         );
                     }
                 }
@@ -5748,7 +5804,8 @@ fn print_archcar_response(response: ArchcarResponse) {
                     (Some(a), Some(d)) => format!("+{a} -{d}"),
                     _ => "binary".to_owned(),
                 };
-                println!("{} {}", f.path, counts);
+                let viewed = if f.viewed { " viewed" } else { "" };
+                println!("{} {}{}", f.path, counts, viewed);
             }
         }
         ArchcarResponse::WorkspaceDiff { workspace, diff } => {
@@ -5923,7 +5980,7 @@ fn print_archcar_response(response: ArchcarResponse) {
         } => {
             println!("review_comments {} {}", workspace, comments.len());
             for c in comments {
-                let loc = c.line_number.map(|n| format!(":{n}")).unwrap_or_default();
+                let loc = c.lines();
                 println!("#{} [{}] {}{} {}", c.id, c.status, c.file_path, loc, c.body);
             }
         }
@@ -6056,6 +6113,9 @@ fn print_archcar_response(response: ArchcarResponse) {
                 summary.source_branch_ahead,
                 summary.conflicting_workspaces,
             );
+        }
+        ArchcarResponse::CheckFailure { failure, .. } => {
+            print!("{}", render_check_failure(&failure));
         }
         ArchcarResponse::WorkflowRuns { workspace, summary } => {
             match &summary.unavailable {
@@ -8802,6 +8862,31 @@ fn print_setup(report: doctor::SetupReport) {
     if let Some(error) = report.refresh_error {
         eprintln!("environment refresh failed: {error}");
     }
+}
+
+fn actions_job(link: &str) -> Result<archductor_core::check_failure::ActionsJob> {
+    archductor_core::check_failure::ActionsJob::from_url(link).with_context(|| {
+        format!("{link} is not a GitHub Actions check, so it cannot be read or run again here")
+    })
+}
+
+fn render_check_failure(failure: &archductor_core::check_failure::CheckFailure) -> String {
+    let mut text = format!("Job: {}\n", failure.job);
+    if let Some(step) = &failure.step {
+        text.push_str(&format!("Stopped at: {step}\n"));
+    }
+    if let Some(runner) = &failure.runner {
+        text.push_str(&format!("Runner: {runner}\n"));
+    }
+    for reason in &failure.reasons {
+        text.push_str(&format!("Reason: {reason}\n"));
+    }
+    if failure.log.is_empty() {
+        text.push_str("No log.\n");
+    } else {
+        text.push_str(&format!("\n{}\n", failure.log));
+    }
+    text
 }
 
 #[cfg(test)]

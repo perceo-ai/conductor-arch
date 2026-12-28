@@ -524,9 +524,10 @@ Two profiles, for two different jobs:
   sessions, prompts, summaries, context, changes and diffs, checks, review
   status, PR draft and create, background tasks.
 - **`session`** — what an agent needs to keep *its own* workspace context
-  current, and nothing else: `set_workspace_context`, `set_chat_context`,
-  `get_context_briefing`, `get_summary`, `list_tasks`, `create_task`,
-  `update_task`. This is the right default for `mcp register`, because an agent
+  current and to answer a review, and nothing else: `set_workspace_context`,
+  `set_chat_context`, `get_context_briefing`, `get_summary`, `list_tasks`,
+  `create_task`, `update_task`, `list_review_comments`, `add_review_comment`,
+  `resolve_review_comment`. This is the right default for `mcp register`, because an agent
   that can archive its own workspace is a hazard, not a feature.
 
 An agent keeps two handoff notes. The **workspace summary**

@@ -224,6 +224,13 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
           updated_at TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS viewed_files (
+          workspace_id INTEGER NOT NULL REFERENCES workspaces(id),
+          path TEXT NOT NULL,
+          digest TEXT NOT NULL,
+          PRIMARY KEY (workspace_id, path)
+        );
+
         CREATE TABLE IF NOT EXISTS checkpoints (
           id INTEGER PRIMARY KEY,
           workspace_id INTEGER NOT NULL REFERENCES workspaces(id),
@@ -741,6 +748,20 @@ fn migrate_workspace_schema(conn: &Connection) -> Result<()> {
         "turn_stops",
         "released_at",
         "ALTER TABLE turn_stops ADD COLUMN released_at INTEGER",
+    )?;
+    ensure_column(
+        conn,
+        "review_comments",
+        "end_line",
+        "ALTER TABLE review_comments ADD COLUMN end_line INTEGER",
+    )?;
+    // Written over a connection with less than full access. Agents are
+    // never handed those.
+    ensure_column(
+        conn,
+        "review_comments",
+        "from_guest",
+        "ALTER TABLE review_comments ADD COLUMN from_guest INTEGER NOT NULL DEFAULT 0",
     )?;
     ensure_column(
         conn,

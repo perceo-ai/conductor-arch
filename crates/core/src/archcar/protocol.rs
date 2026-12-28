@@ -408,6 +408,16 @@ pub enum ArchcarRequest {
         /// Defaults to `All` so older clients keep their previous behaviour.
         #[serde(default)]
         scope: WorkspaceChangeScope,
+        /// Leave out changes that are only in spaces and tabs.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ignore_whitespace: bool,
+    },
+    /// Mark a file as viewed, or take the mark back. The mark goes by itself
+    /// when the file changes.
+    SetFileViewed {
+        workspace: String,
+        path: String,
+        viewed: bool,
     },
     ListTodos {
         workspace: String,
@@ -547,10 +557,25 @@ pub enum ArchcarRequest {
     RecoverWorkspaceLifecycleJobs,
     ListReviewComments {
         workspace: String,
+        /// Only those an agent may read: open, and not left over a
+        /// connection that may not give agents input.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        for_agent: bool,
     },
     /// GitHub Actions runs for the workspace's branch.
     ListWorkflowRuns {
         workspace: String,
+    },
+    /// Why a check did not pass: its step, what the runner said, and the end
+    /// of its log.
+    GetCheckFailure {
+        workspace: String,
+        job: crate::check_failure::ActionsJob,
+    },
+    /// Run a check again: one job, or what failed in a run.
+    RerunCheck {
+        workspace: String,
+        job: crate::check_failure::ActionsJob,
     },
     GetChecksSummary {
         workspace: String,
@@ -906,7 +931,14 @@ pub enum ArchcarRequest {
         file_path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line_number: Option<i64>,
+        /// The last line it is about, when it is about more than one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        end_line: Option<i64>,
         body: String,
+    },
+    ResolveReviewComment {
+        workspace: String,
+        comment_id: i64,
     },
     DeleteCheckpoint {
         workspace: String,
@@ -1589,6 +1621,10 @@ pub enum ArchcarResponse {
     WorkflowRuns {
         workspace: String,
         summary: crate::github_actions::WorkflowRunSummary,
+    },
+    CheckFailure {
+        workspace: String,
+        failure: crate::check_failure::CheckFailure,
     },
     ChecksSummary {
         workspace: String,
@@ -2490,6 +2526,12 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ListWorkflowRuns { workspace } => {
             format!("list_workflow_runs workspace={workspace}")
         }
+        ArchcarRequest::GetCheckFailure { workspace, job } => {
+            format!("get_check_failure workspace={workspace} run={}", job.run)
+        }
+        ArchcarRequest::RerunCheck { workspace, job } => {
+            format!("rerun_check workspace={workspace} run={}", job.run)
+        }
         ArchcarRequest::InstallCatalogSkill { name, .. } => {
             format!("install_catalog_skill name={name}")
         }
@@ -2546,7 +2588,12 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::GetWorkspaceChanges { workspace, scope } => {
             format!("get_workspace_changes workspace={workspace} scope={}", scope.label())
         }
-        ArchcarRequest::GetWorkspaceDiff { workspace, path, scope } => format!(
+        ArchcarRequest::SetFileViewed {
+            workspace,
+            path,
+            viewed,
+        } => format!("set_file_viewed workspace={workspace} path={path} viewed={viewed}"),
+        ArchcarRequest::GetWorkspaceDiff { workspace, path, scope, .. } => format!(
             "get_workspace_diff workspace={workspace} path={} scope={}",
             path.as_deref().unwrap_or("*"),
             scope.label()
@@ -2653,7 +2700,7 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::RecoverWorkspaceLifecycleJobs => {
             "recover_workspace_lifecycle_jobs".to_owned()
         }
-        ArchcarRequest::ListReviewComments { workspace } => {
+        ArchcarRequest::ListReviewComments { workspace, .. } => {
             format!("list_review_comments workspace={workspace}")
         }
         ArchcarRequest::GetChecksSummary { workspace } => {
@@ -2881,11 +2928,16 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
             file_path,
             line_number,
             body,
+            ..
         } => format!(
             "add_review_comment workspace={workspace} file={file_path} line={} chars={}",
             line_number.map(|n| n.to_string()).unwrap_or_else(|| "-".to_owned()),
             body.chars().count()
         ),
+        ArchcarRequest::ResolveReviewComment {
+            workspace,
+            comment_id,
+        } => format!("resolve_review_comment workspace={workspace} comment_id={comment_id}"),
         ArchcarRequest::DeleteCheckpoint {
             workspace,
             checkpoint_id,
@@ -3337,6 +3389,11 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
             summary.runs.len(),
             summary.failing,
             summary.running
+        ),
+        ArchcarResponse::CheckFailure { workspace, failure } => format!(
+            "check_failure workspace={workspace} reasons={} log_chars={}",
+            failure.reasons.len(),
+            failure.log.len()
         ),
         ArchcarResponse::SkillCatalog { catalog } => {
             format!("skill_catalog count={}", catalog.skills.len())
@@ -3951,6 +4008,9 @@ pub fn archcar_event_summary(event: &ArchcarEvent) -> String {
             repository.as_deref().unwrap_or("-")
         ),
         ArchcarEvent::ArchductorsChanged {} => "archductors_changed".to_owned(),
+        ArchcarEvent::ReviewCommentsChanged { workspace } => {
+            format!("review_comments_changed workspace={workspace}")
+        }
     }
 }
 
@@ -4117,6 +4177,11 @@ pub enum ArchcarEvent {
     /// The Archductor list changed: one was created, renamed, deleted, paused,
     /// or had its targets reassigned. Clients re-read `ListArchductors`.
     ArchductorsChanged {},
+    /// A review comment was added or resolved. Clients re-read
+    /// `ListReviewComments`.
+    ReviewCommentsChanged {
+        workspace: String,
+    },
 }
 
 #[cfg(test)]
@@ -4981,6 +5046,7 @@ mod tests {
                 workspace: "ws".to_owned(),
                 path: None,
                 scope: WorkspaceChangeScope::All,
+                ignore_whitespace: false,
             }
         );
     }
@@ -4993,6 +5059,7 @@ mod tests {
             scope: WorkspaceChangeScope::Commit {
                 sha: "abc123".to_owned(),
             },
+            ignore_whitespace: true,
         };
         assert_eq!(
             serde_json::from_str::<ArchcarRequest>(&serde_json::to_string(&req).unwrap()).unwrap(),
@@ -5504,6 +5571,7 @@ mod tests {
                     workspace: "ws".to_owned(),
                     file_path: "src/lib.rs".to_owned(),
                     line_number: Some(12),
+                    end_line: None,
                     body: "nit".to_owned(),
                 },
                 "\"type\":\"add_review_comment\"",

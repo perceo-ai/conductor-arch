@@ -3,14 +3,16 @@
 
 mod parity;
 
-use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, WorkspaceChangeScope};
+use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse, WorkspaceChangeScope};
 use rune::{Key, Mods};
+use rune_kit::diff::{LineRange, LineRef, Side};
 
 use super::super::file_tests::{
-    DUMP, Disk, LEGACY, LOGO, OTHER_WORKSPACE, README, RETRY, WORKSPACE, asked, open, start, start_with,
+    DUMP, Disk, LEGACY, LOGO, OTHER_WORKSPACE, README, RETRY, WORKSPACE, asked, comment, open, start, start_with,
 };
 use super::{Mode, Msg, OpenFile, Place};
 use crate::screens::workspace::file_tab;
+use crate::os::Platform;
 use crate::state::Route;
 use crate::update::Msg as ShellMsg;
 use crate::domain::workspace_file::FileRefusal;
@@ -447,4 +449,100 @@ fn a_file_opened_at_a_place_shows_it_marked_and_in_view() {
     app.wheel("file-tab", 4000.0);
     app.settle();
     assert!(!found_in_view(&app));
+}
+
+#[test]
+fn a_comment_stands_under_its_lines_and_can_be_resolved_there() {
+    let (mut app, _) = start();
+    open(&mut app, RETRY);
+    assert!(!app.has("diff-comment-1"), "that one is resolved already");
+    app.type_into("file-comment-line", "4-5");
+    app.type_into("file-comment-body", "Why sixty? Name the constant.");
+    app.click("file-comment-add");
+    let tree = app.tree();
+    let first = tree.find("diff-comment-4").expect("drawn in the diff");
+    assert!(first.walk().any(|node| node.name.as_deref() == Some(copy::place(Some(4), Some(5)).as_str())));
+    app.assert_accessible();
+    app.snapshot("diff-comments-dark");
+
+    // By key, not by mouse: Rune's paint cache, issue 433.
+    app.focus("diff-comment-resolve-4");
+    app.press(Key::Enter, Mods::default());
+    assert!(!app.has("diff-comment-4"), "a resolved one leaves the diff");
+    assert!(app.has("file-comment-4") && !app.has("file-comment-resolve-4"));
+}
+
+#[test]
+fn lines_picked_in_the_diff_are_the_ones_commented_on() {
+    let (mut app, _) = start();
+    open(&mut app, RETRY);
+    let at = |side, line| LineRef { side, line };
+    app.change_with(|state, tx| {
+        let lines = LineRange {
+            file: 0,
+            start: at(Side::New, 6),
+            end: at(Side::New, 4),
+        };
+        file_tab::begin(state, WORKSPACE, lines, tx);
+    });
+    assert_eq!(file(&app).comments.line.text, "4-6");
+    app.type_into("file-comment-body", "Split this up.");
+    app.click("file-comment-add");
+    let sent = app.daemon.requests().into_iter().any(|request| {
+        matches!(
+            request,
+            ArchcarRequest::AddReviewComment { line_number: Some(4), end_line: Some(6), .. }
+        )
+    });
+    assert!(sent);
+    assert!(app.has("diff-comment-4") && app.has_text(&copy::place(Some(4), Some(6))));
+}
+
+#[test]
+fn a_comment_an_agent_leaves_shows_at_once() {
+    let (mut app, _) = start();
+    open(&mut app, RETRY);
+    app.daemon.respond(|request| match request {
+        ArchcarRequest::ListReviewComments { workspace, .. } => Some(ArchcarResponse::ReviewComments {
+            workspace: workspace.clone(),
+            comments: vec![comment(9, RETRY, Some(6), "This can overflow.", "open")],
+        }),
+        _ => None,
+    });
+    app.emit(ArchcarEvent::ReviewCommentsChanged {
+        workspace: WORKSPACE.to_owned(),
+    });
+    assert!(app.has("diff-comment-9") && app.has_text("This can overflow."));
+}
+
+#[test]
+fn a_commits_diff_takes_no_comments() {
+    let (mut app, _) = start();
+    app.change(|state| {
+        let open = Msg::OpenIn {
+            workspace: WORKSPACE.to_owned(),
+            path: RETRY.to_owned(),
+            scope: WorkspaceChangeScope::Commit { sha: "c7fec7f".to_owned() },
+        };
+        file_tab::update(state, open);
+    });
+    assert!(app.has("file-comment-1") && !app.has("diff-comment-1"));
+}
+
+#[test]
+fn saving_right_after_reading_the_diff_keeps_the_keyboard_in_the_text() {
+    let (mut app, _) = start();
+    // Its window bar puts enough on screen for the rows kept to matter.
+    app.change(|state| state.os.platform = Platform::Linux);
+    edit(&mut app, RETRY);
+    for _ in 0..3 {
+        app.type_into("file-editor", "// capped\n");
+        app.click("file-save");
+        assert!(!file(&app).editor.dirty);
+        app.press(Key::Text("x".to_owned()), Mods::default());
+        assert!(file(&app).editor.dirty, "typing goes on in the text");
+        app.click("file-save");
+        app.click(DIFF_TAB);
+        app.click(EDIT_TAB);
+    }
 }

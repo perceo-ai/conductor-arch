@@ -89,7 +89,7 @@ fn a_file_diff_is_read_in_the_scope_it_was_opened_in_and_says_so() {
         let read = asked(&app, |request| {
             matches!(
                 request,
-                ArchcarRequest::GetWorkspaceDiff { workspace, path, scope: asked }
+                ArchcarRequest::GetWorkspaceDiff { workspace, path, scope: asked, .. }
                     if workspace == WORKSPACE && path.as_deref() == Some(RETRY) && *asked == scope
             )
         });

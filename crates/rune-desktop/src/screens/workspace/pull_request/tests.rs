@@ -1,6 +1,7 @@
 //! The strip, the Checks panel and the review button, driven through the
 //! harness against the fake daemon.
 
+mod failure;
 mod next_branch;
 mod parity;
 
@@ -72,6 +73,7 @@ fn counts(passed: i64, failed: i64, pending: i64) -> PullRequestCheckCounts {
         failed,
         pending,
         skipped: 0,
+        cancelled: 0,
     }
 }
 

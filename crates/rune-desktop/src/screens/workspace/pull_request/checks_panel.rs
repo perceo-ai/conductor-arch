@@ -7,7 +7,7 @@ use rune_kit::{Button, ButtonVariant};
 use super::rows::{self, Row};
 use super::state::{Entry, Loaded, Panel};
 use super::update::{Msg, update};
-use super::{model, review};
+use super::{failure, model, review};
 use crate::domain::pull_request::{Outcome, Readiness, SHOWN_RUNS, run_outcome};
 use crate::os;
 use crate::state::AppState;
@@ -151,7 +151,7 @@ fn checks_section(ui: &Ui, workspace: &str, entry: &Entry) -> El {
         .map_or(&[][..], |readiness: &Readiness| &readiness.checks);
     for (index, check) in reported.iter().enumerate() {
         let result = copy::outcome(check.outcome, &check.status);
-        body.push(rows::view(
+        body.extend(failure::with_explanation(
             ui,
             Row {
                 key: format!("check-{index}"),
@@ -164,6 +164,8 @@ fn checks_section(ui: &Ui, workspace: &str, entry: &Entry) -> El {
                     .as_deref()
                     .map(|link| (link, copy::open_check(&check.name))),
             },
+            workspace,
+            panel,
         ));
     }
     if reported.is_empty() {
@@ -179,6 +181,7 @@ fn checks_section(ui: &Ui, workspace: &str, entry: &Entry) -> El {
                     result: copy::CONFIGURED.to_owned(),
                     link: None,
                 },
+                Vec::new(),
             ));
         }
         if configured.is_empty() && !panel.readiness.loading && !panel.configured.loading {
@@ -222,7 +225,7 @@ fn runs_section(ui: &Ui, workspace: &str, panel: &Panel) -> El {
                 } else {
                     &run.conclusion
                 };
-                body.push(rows::view(
+                body.extend(failure::with_explanation(
                     ui,
                     Row {
                         key: format!("run-{index}"),
@@ -234,6 +237,8 @@ fn runs_section(ui: &Ui, workspace: &str, panel: &Panel) -> El {
                             .filter(|url| !url.is_empty())
                             .map(|url| (url.as_str(), copy::open_run(&run.name))),
                     },
+                    workspace,
+                    panel,
                 ));
             }
         }

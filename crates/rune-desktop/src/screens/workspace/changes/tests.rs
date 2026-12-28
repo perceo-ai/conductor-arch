@@ -2,6 +2,7 @@
 
 mod names;
 mod parity;
+mod reviewing;
 
 use archductor_core::archcar::protocol::{ArchcarEvent, WorkspaceChangeScope};
 

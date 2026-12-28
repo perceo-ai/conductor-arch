@@ -162,6 +162,7 @@ pub fn with_pull_request(
             failed: counts.1,
             pending: counts.2,
             skipped: 0,
+            cancelled: 0,
         }),
         pull_request_url: Some(format!("https://example.invalid/pull/{number}")),
         ..workspace

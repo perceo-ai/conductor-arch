@@ -274,6 +274,7 @@ fn the_tally_counts_what_ran_and_shows_only_for_a_standing_about_checks() {
         failed: 0,
         pending: 0,
         skipped,
+        cancelled: 0,
     };
     let cases = [
         (

@@ -109,7 +109,7 @@ pub const ARCHDUCTOR_PROFILE_TOOLS: [&str; 22] = [
 /// Public because the built-in prompts in [`crate::settings`] name these tools
 /// directly, and a test there asserts every tool a prompt cites is one an
 /// in-workspace agent can actually see.
-pub const SESSION_PROFILE_TOOLS: [&str; 7] = [
+pub const SESSION_PROFILE_TOOLS: [&str; 10] = [
     "set_workspace_context",
     "set_chat_context",
     "get_context_briefing",
@@ -117,6 +117,9 @@ pub const SESSION_PROFILE_TOOLS: [&str; 7] = [
     "list_tasks",
     "create_task",
     "update_task",
+    "list_review_comments",
+    "add_review_comment",
+    "resolve_review_comment",
 ];
 
 /// How the server was started.
@@ -576,6 +579,67 @@ pub fn tools() -> Vec<ToolSpec> {
             },
         },
         ToolSpec {
+            name: "list_review_comments",
+            description:
+                "List the open review comments on a workspace's changes: file, lines and text.",
+            schema: workspace_schema,
+            mutating: false,
+            build: |args| {
+                Ok(ArchcarRequest::ListReviewComments {
+                    workspace: string_arg(args, "workspace")?,
+                    for_agent: true,
+                })
+            },
+        },
+        ToolSpec {
+            name: "add_review_comment",
+            description:
+                "Leave a review comment on a changed file, for the person to see beside its diff. Give the line, or the first and last line, as the file is now; leave both out to comment on the whole file.",
+            schema: || {
+                object(
+                    json!({
+                        "workspace": {"type": "string"},
+                        "file_path": {"type": "string", "description": "Path from the workspace root."},
+                        "line_number": {"type": "integer"},
+                        "end_line": {"type": "integer"},
+                        "body": {"type": "string"},
+                    }),
+                    &["workspace", "file_path", "body"],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::AddReviewComment {
+                    workspace: string_arg(args, "workspace")?,
+                    file_path: string_arg(args, "file_path")?,
+                    line_number: args.get("line_number").and_then(Value::as_i64),
+                    end_line: args.get("end_line").and_then(Value::as_i64),
+                    body: string_arg(args, "body")?,
+                })
+            },
+        },
+        ToolSpec {
+            name: "resolve_review_comment",
+            description:
+                "Mark a review comment as resolved, once what it asks for is done or answered.",
+            schema: || {
+                object(
+                    json!({
+                        "workspace": {"type": "string"},
+                        "comment_id": {"type": "integer"},
+                    }),
+                    &["workspace", "comment_id"],
+                )
+            },
+            mutating: true,
+            build: |args| {
+                Ok(ArchcarRequest::ResolveReviewComment {
+                    workspace: string_arg(args, "workspace")?,
+                    comment_id: i64_arg(args, "comment_id")?,
+                })
+            },
+        },
+        ToolSpec {
             name: "list_sessions",
             description: "List the agent sessions (chat threads) in a workspace.",
             schema: workspace_schema,
@@ -1009,6 +1073,7 @@ pub fn tools() -> Vec<ToolSpec> {
                         "path": {"type": "string"},
                         "scope": {"type": "string", "enum": ["all", "uncommitted"]},
                         "commit": {"type": "string", "description": "Limit to one commit's changes."},
+                        "ignore_whitespace": {"type": "boolean", "description": "Leave out changes that are only in spaces and tabs."},
                     }),
                     &["workspace"],
                 )
@@ -1019,6 +1084,7 @@ pub fn tools() -> Vec<ToolSpec> {
                     workspace: string_arg(args, "workspace")?,
                     path: optional_string(args, "path"),
                     scope: scope_arg(args),
+                    ignore_whitespace: bool_arg(args, "ignore_whitespace", false),
                 })
             },
         },

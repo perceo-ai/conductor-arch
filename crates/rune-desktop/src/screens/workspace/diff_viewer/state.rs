@@ -32,6 +32,10 @@ pub struct Viewer {
     /// Counts the reads of `target`'s diff. Only the latest one's answer is
     /// taken: an earlier one for the same target can land after it.
     pub reads: u64,
+    /// Leave out changes that are only in spaces.
+    pub ignore_whitespace: bool,
+    /// A line of the open file to scroll to once its diff is here.
+    pub(super) reveal: Option<u32>,
 }
 
 impl Viewer {
@@ -50,6 +54,8 @@ pub struct State {
     viewers: BTreeMap<String, Viewer>,
     /// What a workspace with nothing opened shows.
     blank: Viewer,
+    /// The diffs drawn in the last frame; see `put_away`.
+    pub(super) on_screen: Vec<(String, u64)>,
 }
 
 impl State {

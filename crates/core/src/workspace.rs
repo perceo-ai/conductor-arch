@@ -1303,6 +1303,10 @@ pub struct DiffFileSummary {
     pub staged: bool,
     pub unstaged: bool,
     pub untracked: bool,
+    /// Someone marked the file as viewed and it has not changed since. Never
+    /// set in one commit's list: the mark is about the file as it is now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub viewed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1418,11 +1422,26 @@ pub struct ReviewComment {
     pub workspace_id: i64,
     pub file_path: String,
     pub line_number: Option<i64>,
+    /// The last line it is about, when it is about more than one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<i64>,
     pub body: String,
     pub status: String,
     pub github_thread_id: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+impl ReviewComment {
+    /// Where it points, to follow the path: `:12`, `:12-15`, or nothing for
+    /// the whole file.
+    pub fn lines(&self) -> String {
+        match (self.line_number, self.end_line) {
+            (Some(start), Some(end)) => format!(":{start}-{end}"),
+            (Some(line), None) => format!(":{line}"),
+            (None, _) => String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3290,6 +3309,10 @@ impl WorkspaceStore {
             .execute("DELETE FROM todos WHERE workspace_id = ?1", [workspace_id])?;
         self.conn.execute(
             "DELETE FROM review_comments WHERE workspace_id = ?1",
+            [workspace_id],
+        )?;
+        self.conn.execute(
+            "DELETE FROM viewed_files WHERE workspace_id = ?1",
             [workspace_id],
         )?;
         self.conn.execute(
@@ -5932,6 +5955,67 @@ impl WorkspaceStore {
         }
     }
 
+    /// Run a check again: one job, or what failed in a run.
+    pub fn rerun_check(&self, name: &str, job: crate::check_failure::ActionsJob) -> Result<()> {
+        let workspace = self.get_by_name(name)?;
+        command_output_owned(
+            &workspace.path,
+            "gh",
+            &crate::check_failure::rerun_args(job),
+        )?;
+        self.record_workspace_event(
+            workspace.id,
+            &workspace.name,
+            "checks.rerun",
+            &format!("Ran workflow run {} again", job.run),
+        )?;
+        Ok(())
+    }
+
+    /// Why a check did not pass. Each part is asked for on its own, so what
+    /// one of them cannot say does not hide the rest: a runner that was shut
+    /// down leaves a reason and no log. Only when nothing at all can be read
+    /// is that an error.
+    pub fn check_failure(
+        &self,
+        name: &str,
+        job: crate::check_failure::ActionsJob,
+    ) -> Result<crate::check_failure::CheckFailure> {
+        use crate::check_failure::{api_args, job_to_explain, log_args, parse_job, parse_reasons};
+        let workspace = self.get_by_name(name)?;
+        let gh = |args: Vec<String>| command_output_owned(&workspace.path, "gh", &args);
+        let id = match job.job {
+            Some(id) => id,
+            None => {
+                let jobs = gh(api_args(&format!(
+                    "actions/runs/{}/jobs?per_page=100",
+                    job.run
+                )))?;
+                job_to_explain(&jobs).context("no job in this run failed")?
+            }
+        };
+        let read = gh(api_args(&format!("actions/jobs/{id}")));
+        let mut failure = read.as_deref().map(parse_job).unwrap_or_default();
+        // A job and its check run share a number.
+        failure.reasons = gh(api_args(&format!("check-runs/{id}/annotations")))
+            .map(|output| parse_reasons(&output))
+            .unwrap_or_default();
+        // A job that was cancelled has no failed step, only its whole log.
+        let log = gh(log_args(id, true))
+            .ok()
+            .filter(|log| !log.trim().is_empty())
+            .map_or_else(|| gh(log_args(id, false)), Ok);
+        failure.log = log
+            .as_deref()
+            .map(crate::check_failure::tidy_log)
+            .unwrap_or_default();
+        if failure.reasons.is_empty() && failure.log.is_empty() {
+            read?;
+            log?;
+        }
+        Ok(failure)
+    }
+
     pub fn pull_request_checks(&self, name: &str) -> Result<String> {
         let workspace = self.get_by_name(name)?;
         let args = self.gh_pr_args_for_workspace(&workspace, "checks", &[])?;
@@ -6567,21 +6651,68 @@ mutation($threadId: ID!) {{
         line_number: Option<i64>,
         body: &str,
     ) -> Result<ReviewComment> {
+        self.add_review_comment_on(name, file_path, line_number, None, body, false)
+    }
+
+    /// Comment on `file_path`, on `line_number` alone or up to `end_line`.
+    /// `from_guest` keeps the comment from being handed to an agent.
+    pub fn add_review_comment_on(
+        &self,
+        name: &str,
+        file_path: &str,
+        line_number: Option<i64>,
+        end_line: Option<i64>,
+        body: &str,
+        from_guest: bool,
+    ) -> Result<ReviewComment> {
         let workspace = self.get_by_name(name)?;
+        if let Some(end) = end_line {
+            anyhow::ensure!(
+                line_number.is_some_and(|start| start <= end),
+                "a comment's last line comes after its first"
+            );
+        }
+        // One line has no end of its own.
+        let end_line = end_line.filter(|end| line_number != Some(*end));
         let now = timestamp();
         self.conn.execute(
             "INSERT INTO review_comments
-                (workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, 'open', NULL, ?5, ?6)",
-            params![workspace.id, file_path, line_number, body, now, now],
+                (workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at, end_line, from_guest)
+             VALUES (?1, ?2, ?3, ?4, 'open', NULL, ?5, ?6, ?7, ?8)",
+            params![workspace.id, file_path, line_number, body, now, now, end_line, from_guest],
         )?;
         self.get_review_comment(self.conn.last_insert_rowid())
+    }
+
+    /// The open comments an agent may read: not those left by someone who
+    /// may not give agents input.
+    pub fn review_comments_for_agent(&self, name: &str) -> Result<Vec<ReviewComment>> {
+        let workspace = self.get_by_name(name)?;
+        let guests = self
+            .conn
+            .prepare("SELECT id FROM review_comments WHERE workspace_id = ?1 AND from_guest != 0")?
+            .query_map([workspace.id], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        let mut comments = self.list_review_comments(name)?;
+        comments.retain(|comment| comment.status == "open" && !guests.contains(&comment.id));
+        Ok(comments)
+    }
+
+    /// Resolve a comment of the workspace called `name`, and of no other.
+    pub fn resolve_review_comment_in(&self, name: &str, id: i64) -> Result<ReviewComment> {
+        let workspace = self.get_by_name(name)?;
+        let comment = self.get_review_comment(id)?;
+        anyhow::ensure!(
+            comment.workspace_id == workspace.id,
+            "review comment {id} not found in workspace {name}"
+        );
+        self.resolve_review_comment(id)
     }
 
     pub fn list_review_comments(&self, name: &str) -> Result<Vec<ReviewComment>> {
         let workspace = self.get_by_name(name)?;
         let mut stmt = self.conn.prepare(
-            "SELECT id, workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at
+            "SELECT id, workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at, end_line
              FROM review_comments WHERE workspace_id = ?1 ORDER BY file_path, line_number",
         )?;
         let comments = stmt
@@ -6591,11 +6722,7 @@ mutation($threadId: ID!) {{
     }
 
     pub fn review_comments_agent_prompt(&self, name: &str) -> Result<String> {
-        let comments = self
-            .list_review_comments(name)?
-            .into_iter()
-            .filter(|comment| comment.status == "open")
-            .collect::<Vec<_>>();
+        let comments = self.review_comments_for_agent(name)?;
         self.append_resolved_prompt(
             name,
             PromptKind::ReviewComments,
@@ -6752,7 +6879,7 @@ mutation($threadId: ID!) {{
     fn get_review_comment(&self, id: i64) -> Result<ReviewComment> {
         self.conn
             .query_row(
-                "SELECT id, workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at
+                "SELECT id, workspace_id, file_path, line_number, body, status, github_thread_id, created_at, updated_at, end_line
                  FROM review_comments WHERE id = ?1",
                 [id],
                 row_to_review_comment,
@@ -7543,7 +7670,8 @@ mutation($threadId: ID!) {{
                 let failing = readiness
                     .checks
                     .iter()
-                    .filter(|check| check.is_failure())
+                    // A cancelled check has not said the branch is good.
+                    .filter(|check| check.is_failure() || check.is_cancelled())
                     .collect::<Vec<_>>();
                 if !failing.is_empty() {
                     let names = failing
@@ -12662,6 +12790,7 @@ fn row_to_review_comment(row: &rusqlite::Row<'_>) -> rusqlite::Result<ReviewComm
         github_thread_id: row.get(6)?,
         created_at: row.get(7)?,
         updated_at: row.get(8)?,
+        end_line: row.get(9)?,
     })
 }
 
@@ -12804,6 +12933,7 @@ fn parse_diff_numstat_line(line: &str) -> Option<DiffFileSummary> {
         staged: false,
         unstaged: false,
         untracked: false,
+        viewed: false,
     })
 }
 
@@ -12828,6 +12958,7 @@ fn provider_file_change_summaries(
                 staged: false,
                 unstaged: false,
                 untracked: false,
+                viewed: false,
             });
         }
     }
@@ -12868,6 +12999,7 @@ fn provider_raw_file_change_summaries(raw_json: &Value) -> Vec<DiffFileSummary> 
                         staged: false,
                         unstaged: false,
                         untracked: false,
+                        viewed: false,
                     })
                 })
                 .collect()
@@ -12890,6 +13022,7 @@ fn provider_normalized_file_change_summaries(normalized_payload: &Value) -> Vec<
                         staged: false,
                         unstaged: false,
                         untracked: false,
+                        viewed: false,
                     })
                 })
                 .collect()
@@ -13109,7 +13242,7 @@ fn workspace_base_ref(workspace: &Workspace) -> &str {
 /// branch's fork point from its base ref, not the base ref's live tip. Once
 /// the base moves on, diffing against its tip would list — or patch — the
 /// base's own later commits as if this branch had written them.
-fn workspace_diff_base_ref(workspace: &Workspace) -> String {
+pub(crate) fn workspace_diff_base_ref(workspace: &Workspace) -> String {
     let base_ref = workspace_base_ref(workspace);
     workspace_merge_base_ref(workspace, base_ref).unwrap_or_else(|| base_ref.to_owned())
 }
@@ -13126,6 +13259,7 @@ fn merge_diff_summaries(summaries: Vec<DiffFileSummary>) -> Vec<DiffFileSummary>
                 staged: false,
                 unstaged: false,
                 untracked: false,
+                viewed: false,
             });
         entry.additions = match (entry.additions, summary.additions) {
             (Some(left), Some(right)) => Some(left + right),
@@ -13169,6 +13303,7 @@ fn file_change_summaries_from_numstat(
             staged: false,
             unstaged: false,
             untracked: true,
+            viewed: false,
         });
     }
     summaries.sort_by(|left, right| left.path.cmp(&right.path));
@@ -13297,13 +13432,12 @@ fn format_review_comments_agent_prompt(name: &str, comments: &[ReviewComment]) -
     }
     prompt.push_str("Make the smallest safe changes, then run relevant tests.\n\n");
     for comment in comments {
-        let line = comment
-            .line_number
-            .map(|line| format!(":{line}"))
-            .unwrap_or_default();
         prompt.push_str(&format!(
             "- #{} {}{}: {}\n",
-            comment.id, comment.file_path, line, comment.body
+            comment.id,
+            comment.file_path,
+            comment.lines(),
+            comment.body
         ));
     }
     prompt
@@ -13335,7 +13469,7 @@ fn validate_workspace_relative_path(relative_path: &str) -> Result<&Path> {
 /// is not a commit in this workspace. The leading-dash check matters because
 /// git reads a `-`-prefixed revision argument as a flag, so an unchecked value
 /// could turn `git show <commit>` into `git show --some-option`.
-fn validate_commit_ref(cwd: &Path, commit: &str) -> Result<String> {
+pub(crate) fn validate_commit_ref(cwd: &Path, commit: &str) -> Result<String> {
     let commit = commit.trim();
     anyhow::ensure!(!commit.is_empty(), "commit is required");
     anyhow::ensure!(
@@ -14390,7 +14524,7 @@ fn git_dynamic(cwd: &Path, args: &[&str]) -> Result<()> {
 /// refreshes and writes the index under `index.lock`, flag or not. Those go
 /// through [`git_worktree_diff_output`] instead. Some writes (`commit`) also
 /// come through here; the flag never drops a lock an operation needs.
-fn git_output_dynamic(cwd: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git_output_dynamic(cwd: &Path, args: &[&str]) -> Result<String> {
     let mut with_flag = Vec::with_capacity(args.len() + 1);
     with_flag.push("--no-optional-locks");
     with_flag.extend_from_slice(args);
@@ -14405,7 +14539,7 @@ fn git_output_dynamic(cwd: &Path, args: &[&str]) -> Result<String> {
 /// live index it made a concurrent `git add`/`git commit` fail. Against the
 /// copy, the only lock it can take is the copy's. The output is the same: the
 /// copy holds the same entries the live index did when it was read.
-fn git_worktree_diff_output(cwd: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git_worktree_diff_output(cwd: &Path, args: &[&str]) -> Result<String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let live = cwd.join(git_output_dynamic(cwd, &["rev-parse", "--git-path", "index"])?.trim());
     if !live.exists() {
@@ -14493,7 +14627,7 @@ fn git_diff_untracked_file(cwd: &Path, relative_path: &str) -> Result<String> {
 /// path. The summaries built by `file_change_summaries_from_numstat` list
 /// untracked files, so the scope's diff has to carry them or the viewer offers
 /// a row that opens to nothing. Filtering matches those summaries exactly.
-fn untracked_patch(workspace_path: &Path, only: Option<&Path>) -> Result<String> {
+pub(crate) fn untracked_patch(workspace_path: &Path, only: Option<&Path>) -> Result<String> {
     let only = only.map(|path| path.to_string_lossy().to_string());
     let status = git_output(
         workspace_path,
@@ -26217,6 +26351,7 @@ general = "Keep changes focused."
                     staged: false,
                     unstaged: true,
                     untracked: false,
+                    viewed: false,
                 },
                 DiffFileSummary {
                     path: "notes.txt".to_owned(),
@@ -26225,6 +26360,7 @@ general = "Keep changes focused."
                     staged: false,
                     unstaged: false,
                     untracked: true,
+                    viewed: false,
                 },
             ]
         );
@@ -27294,6 +27430,11 @@ deploy\tpending\t10s\thttps://github.com/example/demo/actions/3
                     detail: None,
                 },
                 PullRequestCheckRun {
+                    name: "docs".to_owned(),
+                    status: "CANCELLED".to_owned(),
+                    detail: None,
+                },
+                PullRequestCheckRun {
                     name: "lint".to_owned(),
                     status: "SUCCESS".to_owned(),
                     detail: None,
@@ -27322,6 +27463,7 @@ deploy\tpending\t10s\thttps://github.com/example/demo/actions/3
             "- Failing check unit: FAILURE - https://github.com/example/demo/actions/runs/1"
         ));
         assert!(text.contains("- Pending check e2e: IN_PROGRESS"));
+        assert!(text.contains("- Cancelled check docs: CANCELLED"));
         assert!(
             text.contains("- Failing deployment Preview: FAILURE - https://preview.example.com")
         );
@@ -28014,6 +28156,40 @@ exit 1
     }
 
     #[test]
+    fn a_review_comment_can_cover_lines_and_belongs_to_its_workspace() {
+        let (_temp, store) = test_workspace_store();
+        let add = |from, to, guest| {
+            store.add_review_comment_on("berlin", "src/lib.rs", from, to, "why?", guest)
+        };
+        let range = add(Some(3), Some(7), false).unwrap();
+        assert_eq!((range.line_number, range.end_line), (Some(3), Some(7)));
+        assert_eq!(range.lines(), ":3-7");
+        assert_eq!(add(Some(3), Some(3), false).unwrap().lines(), ":3");
+        assert!(add(Some(7), Some(3), false).is_err());
+        assert!(add(None, Some(3), false).is_err());
+        assert_eq!(store.list_review_comments("berlin").unwrap().len(), 2);
+
+        // Someone who may not give agents input cannot do it this way.
+        let guest = add(Some(1), None, true).unwrap();
+        assert!(store
+            .list_review_comments("berlin")
+            .unwrap()
+            .contains(&guest));
+        let for_agent = store.review_comments_for_agent("berlin").unwrap();
+        assert_eq!(for_agent.len(), 2);
+        assert!(!for_agent.contains(&guest));
+        let prompt = store.review_comments_agent_prompt("berlin").unwrap();
+        assert!(prompt.contains(&format!("- #{} ", range.id)));
+        assert!(!prompt.contains(&format!("- #{} ", guest.id)));
+
+        store.duplicate("berlin", "oslo", Some("lc/oslo")).unwrap();
+        assert!(store.resolve_review_comment_in("oslo", range.id).is_err());
+        let resolved = store.resolve_review_comment_in("berlin", range.id).unwrap();
+        assert_eq!(resolved.status, "resolved");
+        assert_eq!(store.review_comments_for_agent("berlin").unwrap().len(), 1);
+    }
+
+    #[test]
     fn merge_pull_request_blocks_open_review_comments() {
         let temp = tempfile::tempdir().unwrap();
         let repo_path = init_repo(temp.path().join("demo"));
@@ -28143,6 +28319,74 @@ if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$5" = "headRefOid" ]; then
 fi
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
   printf '{"reviewDecision":"APPROVED","latestReviews":[],"comments":[],"statusCheckRollup":[{"name":"unit","conclusion":"FAILURE","detailsUrl":"https://example.test/unit"}]}\n'
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then
+  printf 'merge should not run\n' >&2
+  exit 1
+fi
+echo "unexpected gh args: $*" >&2
+exit 1
+"#,
+        );
+        let db_path = temp.path().join("state.db");
+
+        RepositoryStore::open(&db_path)
+            .unwrap()
+            .add(AddRepository {
+                name: Some("demo".to_owned()),
+                root_path: repo_path,
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join("workspaces/demo")),
+            })
+            .unwrap();
+
+        let store = WorkspaceStore::open(&db_path).unwrap();
+        let workspace = store
+            .create(CreateWorkspace {
+                repository_name: "demo".to_owned(),
+                name: "berlin".to_owned(),
+                branch: "lc/berlin".to_owned(),
+                base_ref: Some("main".to_owned()),
+            })
+            .unwrap();
+        store
+            .record_pull_request(workspace.id, "https://github.com/example/demo/pull/42")
+            .unwrap();
+
+        let err = store
+            .merge_pull_request("berlin", Some("squash"))
+            .unwrap_err();
+
+        assert!(err.to_string().contains("1 failing check(s) remain"));
+        assert!(err.to_string().contains("unit"));
+    }
+
+    #[test]
+    fn merge_pull_request_blocks_a_check_cancelled_after_it_passed() {
+        let mut env = EnvGuard::lock();
+        let temp = tempfile::tempdir().unwrap();
+        let repo_path = init_repo(temp.path().join("demo"));
+        fs::create_dir(repo_path.join(".archductor")).unwrap();
+        fs::write(
+            repo_path.join(".archductor/settings.toml"),
+            r#"
+[customization.merge_rules]
+block_on_failed_checks = true
+"#,
+        )
+        .unwrap();
+        install_fake_gh(
+            &mut env,
+            temp.path(),
+            r#"#!/bin/sh
+if [ "$1" = "pr" ] && [ "$2" = "view" ] && [ "$5" = "headRefOid" ]; then
+  printf '{"headRefOid":"%s","state":"MERGED"}\n' "$(git rev-parse HEAD)"
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  printf '{"reviewDecision":"APPROVED","latestReviews":[],"comments":[],"statusCheckRollup":[{"workflowName":"CI","name":"unit","conclusion":"SUCCESS","detailsUrl":"https://github.com/o/r/actions/runs/5/job/50"},{"workflowName":"CI","name":"unit","conclusion":"CANCELLED","detailsUrl":"https://github.com/o/r/actions/runs/6/job/60"}]}\n'
   exit 0
 fi
 if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then

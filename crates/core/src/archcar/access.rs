@@ -122,10 +122,10 @@ pub const READ_REQUESTS: &[&str] = &[
 ];
 
 /// Requests a `manage` credential may make on top of `READ_REQUESTS`: leave
-/// notes for the owner. Todos and review comments are not fed to agents
-/// automatically and have no MCP tool, so writing one cannot reach an
-/// agent's input; reading them back stays `full` because their text is
-/// free text. Everything else — including stopping sessions, which can let
+/// notes for the owner. Todos have no MCP tool, and the one that reads review
+/// comments leaves out those written below `full`, so writing one cannot
+/// reach an agent's input; reading them back stays `full` because their text
+/// is free text. Everything else — including stopping sessions, which can let
 /// the next queued prompt start — is `full`.
 pub const MANAGE_REQUESTS: &[&str] = &[
     // Leave a todo on a workspace. The reply echoes only the todo's id,
@@ -297,6 +297,8 @@ mod tests {
             "restore_checkpoint",
             "delete_checkpoint",
             "write_workspace_file",
+            "set_file_viewed",
+            "resolve_review_comment",
             "commit_workspace_changes",
             "create_branch",
             "checkout_branch",
@@ -307,6 +309,8 @@ mod tests {
             "refresh_pull_request",
             "create_pull_request",
             "merge_pull_request",
+            "rerun_check",
+            "get_check_failure",
             "resolve_review_thread",
             "add_repository",
             "import_workspace_from_remote",

@@ -141,7 +141,7 @@ fn choosing_a_file_asks_for_its_diff_against_every_change() {
     let diffs = asked(&app, |request| {
         matches!(
             request,
-            ArchcarRequest::GetWorkspaceDiff { workspace, path, scope }
+            ArchcarRequest::GetWorkspaceDiff { workspace, path, scope, .. }
                 if workspace == WORKSPACE
                     && path.as_deref() == Some(RETRY)
                     && *scope == WorkspaceChangeScope::All

@@ -22,7 +22,8 @@ pub struct Row<'a> {
     pub link: Option<(&'a str, String)>,
 }
 
-pub fn view(ui: &Ui, row_data: Row<'_>) -> El {
+/// `buttons` come before the one that opens the row in the browser.
+pub fn view(ui: &Ui, row_data: Row<'_>, buttons: Vec<El>) -> El {
     let theme = &ui.theme;
     let Row {
         key,
@@ -54,6 +55,7 @@ pub fn view(ui: &Ui, row_data: Row<'_>) -> El {
         .h(theme.density.row)
         .child(words)
         .child(ui::label(&result, typography::SMALL, color(theme, outcome)))
+        .children(buttons)
         .children(open)
         .role("listitem")
         .label(copy::row(name, &result))
