@@ -7,8 +7,24 @@ use std::time::Duration;
 
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(15);
 
+#[cfg(test)]
+thread_local! {
+    /// A shorter wait for the connections this thread opens, so a test can hold
+    /// the database locked past it without taking 15 seconds per attempt.
+    pub(crate) static TEST_BUSY_TIMEOUT: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn busy_timeout() -> Duration {
+    #[cfg(test)]
+    if let Some(timeout) = TEST_BUSY_TIMEOUT.get() {
+        return timeout;
+    }
+    SQLITE_BUSY_TIMEOUT
+}
+
 pub(crate) fn configure_workspace_db(conn: &Connection) -> Result<()> {
-    conn.busy_timeout(SQLITE_BUSY_TIMEOUT)?;
+    conn.busy_timeout(busy_timeout())?;
     conn.execute_batch("PRAGMA foreign_keys = ON")?;
     Ok(())
 }

@@ -26,6 +26,7 @@ use crate::archcar::protocol::{
     session_harness_capabilities_for_descriptor, ArchcarEvent, ArchcarInputDelivery,
     ArchcarInputKind, SessionHarnessCapabilities,
 };
+use crate::archcar::queue_retry::QueueRetries;
 use crate::codex_tui::codex_screen_ready_for_input;
 use crate::harness::{normalize_agent_harness_options, FORCED_APPROVAL_MODE};
 use crate::provider_adapters::acp::AcpAdapter;
@@ -3672,28 +3673,20 @@ fn run_codex_app_server_session_loop(
                         crate::archcar::test_hooks::pause_after_provider_handoff();
                     }
                     if let Err(err) = write_result {
-                        let _ = runtime_store
-                            .mark_provider_input_failed(&local_input_id, &err.to_string());
                         let _ = force_kill_connection(&mut connection);
-                        let requeued = requeue_failed_direct_input(
+                        let outcome = recover_undelivered_input(
                             &db_path,
                             &event_tx,
                             &started,
-                            queued_handoff.as_ref(),
+                            &local_input_id,
+                            queued_handoff,
                             &kind,
                             &input,
                             visible_input.as_deref(),
+                            format!("Codex turn input failed: {err:#}"),
                         );
-                        requeue_failed_queued_handoff(&db_path, &event_tx, queued_handoff);
                         mark_snapshot_failed_now(&snapshot);
-                        answer_input_write(
-                            &ack,
-                            if requeued {
-                                Ok(InputWriteOutcome::QueuedForNextSession)
-                            } else {
-                                Err(format!("Codex turn input failed: {err:#}"))
-                            },
-                        );
+                        answer_input_write(&ack, outcome);
                         mark_provider_session_failed(
                             &runtime_store,
                             &snapshot,
@@ -3705,7 +3698,7 @@ fn run_codex_app_server_session_loop(
                         runtime_store.mark_provider_input_written(&local_input_id)
                     {
                         let _ = force_kill_connection(&mut connection);
-                        let outcome = recover_unrecorded_input_write(
+                        let outcome = recover_undelivered_input(
                             &db_path,
                             &event_tx,
                             &started,
@@ -4058,29 +4051,21 @@ fn run_claude_stream_session_loop(
                         crate::archcar::test_hooks::pause_after_provider_handoff();
                     }
                     if let Err(err) = write_result {
-                        let _ = runtime_store
-                            .mark_provider_input_failed(&local_input_id, &err.to_string());
                         adapter.settle_failed_input_write(&local_input_id);
                         let _ = force_kill_connection(&mut connection);
-                        let requeued = requeue_failed_direct_input(
+                        let outcome = recover_undelivered_input(
                             &db_path,
                             &event_tx,
                             &started,
-                            queued_handoff.as_ref(),
+                            &local_input_id,
+                            queued_handoff,
                             &kind,
                             &input,
                             visible_input.as_deref(),
+                            format!("Claude stream input failed: {err:#}"),
                         );
-                        requeue_failed_queued_handoff(&db_path, &event_tx, queued_handoff);
                         mark_snapshot_failed_now(&snapshot);
-                        answer_input_write(
-                            &ack,
-                            if requeued {
-                                Ok(InputWriteOutcome::QueuedForNextSession)
-                            } else {
-                                Err(format!("Claude stream input failed: {err:#}"))
-                            },
-                        );
+                        answer_input_write(&ack, outcome);
                         mark_provider_session_failed(
                             &runtime_store,
                             &snapshot,
@@ -4093,7 +4078,7 @@ fn run_claude_stream_session_loop(
                     {
                         adapter.settle_failed_input_write(&local_input_id);
                         let _ = force_kill_connection(&mut connection);
-                        let outcome = recover_unrecorded_input_write(
+                        let outcome = recover_undelivered_input(
                             &db_path,
                             &event_tx,
                             &started,
@@ -4656,28 +4641,20 @@ fn run_acp_session_loop(
                         crate::archcar::test_hooks::pause_after_provider_handoff();
                     }
                     if let Err(err) = write_result {
-                        let _ = runtime_store
-                            .mark_provider_input_failed(&local_input_id, &err.to_string());
                         let _ = force_kill_connection(&mut connection);
-                        let requeued = requeue_failed_direct_input(
+                        let outcome = recover_undelivered_input(
                             &db_path,
                             &event_tx,
                             &started,
-                            queued_handoff.as_ref(),
+                            &local_input_id,
+                            queued_handoff,
                             &kind,
                             &input,
                             visible_input.as_deref(),
+                            format!("ACP prompt write failed: {err:#}"),
                         );
-                        requeue_failed_queued_handoff(&db_path, &event_tx, queued_handoff);
                         mark_snapshot_failed_now(&snapshot);
-                        answer_input_write(
-                            &ack,
-                            if requeued {
-                                Ok(InputWriteOutcome::QueuedForNextSession)
-                            } else {
-                                Err(format!("ACP prompt write failed: {err:#}"))
-                            },
-                        );
+                        answer_input_write(&ack, outcome);
                         mark_provider_session_failed(
                             &runtime_store,
                             &snapshot,
@@ -4689,7 +4666,7 @@ fn run_acp_session_loop(
                         runtime_store.mark_provider_input_written(&local_input_id)
                     {
                         let _ = force_kill_connection(&mut connection);
-                        let outcome = recover_unrecorded_input_write(
+                        let outcome = recover_undelivered_input(
                             &db_path,
                             &event_tx,
                             &started,
@@ -5877,103 +5854,105 @@ fn reclaim_unsettled_session_inputs(
     retained: &[String],
     scope: Option<&[String]>,
 ) {
-    let unsettled = match runtime_store.unsettled_provider_inputs(started.session_id) {
-        Ok(unsettled) => unsettled,
+    let thread_id = started.thread_id;
+    match try_reclaim_unsettled_session_inputs(runtime_store, started, reason, retained, scope) {
+        Ok(0) => {}
+        Ok(requeued) => {
+            info!(
+                session_id = started.session_id,
+                thread_id, requeued, reason, "archcar requeued input a dead session was holding"
+            );
+            let _ = event_tx.send(ArchcarEvent::ChatQueueUpdated { thread_id });
+            let _ = event_tx.send(ArchcarEvent::SessionMessagesUpdated { thread_id });
+        }
         Err(err) => {
             warn!(
                 session_id = started.session_id,
-                thread_id = started.thread_id,
+                thread_id,
                 error = %format!("{err:#}"),
-                "archcar could not read the inputs a session was holding"
+                "archcar could not requeue what a session was holding; it will try again"
             );
-            return;
+            let db_path = runtime_store.db_path().to_owned();
+            let (runtime_store, started) = (runtime_store.clone(), started.clone());
+            let (reason, retained) = (reason.to_owned(), retained.to_vec());
+            let scope = scope.map(<[String]>::to_vec);
+            QueueRetries::of(&db_path).hold(
+                thread_id,
+                Box::new(move |_| {
+                    try_reclaim_unsettled_session_inputs(
+                        &runtime_store,
+                        &started,
+                        &reason,
+                        &retained,
+                        scope.as_deref(),
+                    )
+                    .map(|_| ())
+                }),
+            );
         }
-    };
-    let lost = unsettled
+    }
+}
+
+/// Returns how many messages went back on the queue. Each input is settled and
+/// requeued in one transaction, so after an error this can simply run again:
+/// it finds what is left, and nothing twice.
+fn try_reclaim_unsettled_session_inputs(
+    runtime_store: &RuntimeSessionStore,
+    started: &SessionSnapshot,
+    reason: &str,
+    retained: &[String],
+    scope: Option<&[String]>,
+) -> Result<usize> {
+    let lost = runtime_store
+        .unsettled_provider_inputs(started.session_id)?
         .into_iter()
         .filter(|input| !retained.contains(&input.id))
         .filter(|input| scope.is_none_or(|scope| scope.contains(&input.id)))
         .collect::<Vec<_>>();
-    for input in &lost {
-        if let Err(err) = runtime_store.mark_provider_input_failed(&input.id, reason) {
-            warn!(
-                session_id = started.session_id,
-                local_input_id = %input.id,
-                error = %format!("{err:#}"),
-                "archcar could not settle an input a session was holding"
-            );
-        }
+    if lost.is_empty() {
+        return Ok(0);
     }
-    // Only the human's own words are replayable. A control command answers a
-    // question this session asked, and it means nothing to its replacement.
-    let replayable = lost
-        .into_iter()
-        .filter(|input| input.input_kind == input_kind_storage_label(&ArchcarInputKind::User))
-        .collect::<Vec<_>>();
-    if replayable.is_empty() {
-        return;
-    }
-    let store = match WorkspaceStore::open_app(runtime_store.db_path()) {
-        Ok(store) => store,
-        Err(err) => {
-            warn!(
-                thread_id = started.thread_id,
-                error = %format!("{err:#}"),
-                "archcar could not open the store to requeue a lost input"
-            );
-            return;
-        }
-    };
+    let store = WorkspaceStore::open_app(runtime_store.db_path())?;
     // Front-insert reverses order, so walk backwards: the first thing the user
-    // said ends up first in the queue again.
+    // said ends up first in the queue again. An error ends the walk, and the
+    // earlier inputs it leaves still belong in front when they follow.
     let mut requeued = 0usize;
-    for input in replayable.iter().rev() {
-        // `provider_input` is the exact text `enqueue_provider_input` was
-        // given for this turn -- Composer's file chips and picked context
-        // included. It is NOT the wire text a provider connection sends
-        // (that is composed separately, with any first-turn/recovery
-        // preamble layered on afterward, and never persisted here). Falling
-        // back to `visible_input`'s shortened display text -- as this once
-        // did -- hands the replacement session a message stripped of that
-        // context, the same bug `recover_unrecorded_input_write` and
-        // `requeue_failed_direct_input` fix at their own sites.
-        let text = input.provider_input.as_str();
-        match store.enqueue_chat_input_front(
-            started.thread_id,
-            text,
-            input.visible_input.as_deref(),
-            ArchcarInputKind::User,
-            started.kind,
-        ) {
-            Ok(_) => requeued += 1,
-            Err(err) => warn!(
-                thread_id = started.thread_id,
-                local_input_id = %input.id,
-                error = %format!("{err:#}"),
-                "archcar could not requeue an input a dead session was holding"
-            ),
-        }
+    for input in lost.iter().rev() {
+        // Only the human's own words are replayable. A control command answers
+        // a question this session asked, and it means nothing to its
+        // replacement.
+        let replayable = input.input_kind == input_kind_storage_label(&ArchcarInputKind::User);
+        store.in_transaction(|store| {
+            store.mark_provider_input_failed(&input.id, reason)?;
+            if replayable {
+                // `provider_input` is the exact text `enqueue_provider_input`
+                // was given for this turn -- Composer's file chips and picked
+                // context included. It is NOT the wire text a provider
+                // connection sends (that is composed separately, with any
+                // first-turn/recovery preamble layered on afterward, and never
+                // persisted here). Falling back to `visible_input`'s shortened
+                // display text -- as this once did -- hands the replacement
+                // session a message stripped of that context, the same bug
+                // `recover_undelivered_input` and `requeue_failed_direct_input`
+                // fix at their own sites.
+                store.enqueue_chat_input_front(
+                    started.thread_id,
+                    &input.provider_input,
+                    input.visible_input.as_deref(),
+                    ArchcarInputKind::User,
+                    started.kind,
+                )?;
+            }
+            Ok(())
+        })?;
+        requeued += usize::from(replayable);
     }
-    if requeued > 0 {
-        info!(
-            session_id = started.session_id,
-            thread_id = started.thread_id,
-            requeued,
-            reason,
-            "archcar requeued input a dead session was holding"
-        );
-        let _ = event_tx.send(ArchcarEvent::ChatQueueUpdated {
-            thread_id: started.thread_id,
-        });
-        let _ = event_tx.send(ArchcarEvent::SessionMessagesUpdated {
-            thread_id: started.thread_id,
-        });
-    }
+    Ok(requeued)
 }
 
-/// An input whose write reached the provider but whose `written` mark could
-/// not be saved. The session is killed for it, so the message goes back on the
-/// queue -- exactly once.
+/// An input the provider did not take: its write failed, or it was written but
+/// the `written` mark could not be saved. The session is killed for it, so the
+/// message goes back on the queue -- exactly once.
 ///
 /// The queue row that recovers it and the `failed` mark that settles its
 /// durable row are written in one transaction. Settled without the queue row,
@@ -5982,7 +5961,7 @@ fn reclaim_unsettled_session_inputs(
 /// unsettled and put it back a second time. If the transaction fails, neither
 /// landed, and the exit sweep is the one owner of putting it back.
 #[allow(clippy::too_many_arguments)]
-fn recover_unrecorded_input_write(
+fn recover_undelivered_input(
     db_path: &std::path::Path,
     event_tx: &Sender<ArchcarEvent>,
     started: &SessionSnapshot,
@@ -6117,20 +6096,35 @@ fn requeue_failed_queued_handoff(
     let Some(claimed) = claimed else {
         return;
     };
-    let requeued = WorkspaceStore::open_app(db_path)
-        .and_then(|store| store.requeue_claimed_chat_input_front(&claimed));
-    match requeued {
-        Ok(()) => {
-            let _ = event_tx.send(ArchcarEvent::ChatQueueUpdated {
-                thread_id: claimed.thread_id,
-            });
+    let thread_id = claimed.thread_id;
+    if put_claimed_input_back(db_path, claimed) {
+        let _ = event_tx.send(ArchcarEvent::ChatQueueUpdated { thread_id });
+    }
+}
+
+/// Put a claimed message back at the head of its queue. If the database
+/// refuses, the message is in no table at all, so it is held until it can be
+/// written. Returns whether it is on the queue already.
+pub(crate) fn put_claimed_input_back(
+    db_path: &std::path::Path,
+    claimed: QueuedChatInputRecord,
+) -> bool {
+    let (thread_id, queue_id) = (claimed.thread_id, claimed.id);
+    let put_back = move |store: &WorkspaceStore| {
+        store.in_transaction(|store| store.requeue_claimed_chat_input_front(&claimed))
+    };
+    match WorkspaceStore::open_app(db_path).and_then(|store| put_back(&store)) {
+        Ok(()) => true,
+        Err(err) => {
+            warn!(
+                thread_id,
+                queue_id,
+                error = %format!("{err:#}"),
+                "archcar could not requeue a queued chat input after a failed handoff; it will try again"
+            );
+            QueueRetries::of(db_path).hold(thread_id, Box::new(put_back));
+            false
         }
-        Err(err) => warn!(
-            thread_id = claimed.thread_id,
-            queue_id = claimed.id,
-            error = %format!("{err:#}"),
-            "archcar could not requeue a queued chat input after a failed handoff"
-        ),
     }
 }
 
@@ -6635,6 +6629,89 @@ mod tests {
             .map(|item| (item.body.as_str(), item.origin.as_deref()))
             .collect();
         assert_eq!(said, [("typed", None), (DIGEST, Some("archductor_watch"))]);
+    }
+
+    /// The write to the provider fails and so does the database, all the way
+    /// through the session's exit. Each message comes back once, in order.
+    #[test]
+    fn messages_lost_with_a_locked_database_come_back_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let process = record_running_thread_session_with_port(&store, &thread, 43994);
+        let db_path = temp.path().join("state.db");
+        let runtime_store = RuntimeSessionStore::new(db_path.clone());
+        let started = running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            process.pid,
+            false,
+        );
+        for text in ["first", "second"] {
+            store
+                .enqueue_chat_input(
+                    thread.id,
+                    text,
+                    None,
+                    ArchcarInputKind::User,
+                    SessionKind::CLAUDE,
+                )
+                .unwrap();
+        }
+        let mut claims = Vec::new();
+        for text in ["first", "second"] {
+            claims.push(store.claim_next_queued_chat_input(thread.id).unwrap());
+            enqueue_provider_input(
+                &runtime_store,
+                &started,
+                text,
+                text,
+                None,
+                &ArchcarInputKind::User,
+                ArchcarInputDelivery::Auto,
+                None,
+            )
+            .unwrap();
+        }
+
+        crate::storage::TEST_BUSY_TIMEOUT.set(Some(Duration::from_millis(20)));
+        let lock = rusqlite::Connection::open(&db_path).unwrap();
+        lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let (event_tx, _event_rx) = mpsc::channel();
+        let _ = recover_undelivered_input(
+            &db_path,
+            &event_tx,
+            &started,
+            "second",
+            claims.pop().unwrap(),
+            &ArchcarInputKind::User,
+            "second",
+            None,
+            "write failed".to_owned(),
+        );
+        reclaim_unsettled_session_inputs(&runtime_store, &event_tx, &started, "exited", &[], None);
+        assert!(store.list_queued_chat_inputs(thread.id).unwrap().is_empty());
+        lock.execute_batch("COMMIT").unwrap();
+
+        let mut held = QueueRetries::of(&db_path).take_held(thread.id);
+        assert_eq!(held.len(), 1, "the exit sweep is the one owner");
+        // Running it again must not send anything twice.
+        for _ in 0..2 {
+            for put_back in &mut held {
+                put_back(&store).unwrap();
+            }
+        }
+        let queued: Vec<_> = store
+            .list_queued_chat_inputs(thread.id)
+            .unwrap()
+            .into_iter()
+            .map(|input| input.input)
+            .collect();
+        assert_eq!(queued, ["first", "second"]);
     }
 
     /// An ACP agent never says how long a turn took, so the turn's record
@@ -8847,7 +8924,7 @@ mod tests {
         )
         .unwrap();
 
-        let outcome = recover_unrecorded_input_write(
+        let outcome = recover_undelivered_input(
             runtime_store.db_path(),
             &event_tx,
             &started,
@@ -8914,7 +8991,7 @@ mod tests {
         )
         .unwrap();
 
-        recover_unrecorded_input_write(
+        recover_undelivered_input(
             runtime_store.db_path(),
             &event_tx,
             &started,
@@ -8967,7 +9044,7 @@ mod tests {
             )
             .unwrap();
 
-        let outcome = recover_unrecorded_input_write(
+        let outcome = recover_undelivered_input(
             runtime_store.db_path(),
             &event_tx,
             &started,

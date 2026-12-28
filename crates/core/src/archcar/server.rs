@@ -26,6 +26,7 @@ use crate::archcar::protocol::{
     ArchcarResponse, ArchcarRunScript, ArchcarWorkspaceSummary, QueuedArchcarInput, RpcEnvelope,
     WorkspaceChangeScope, WorkspaceGitAction,
 };
+use crate::archcar::queue_retry::QueueRetries;
 use crate::archcar::remote;
 use crate::archcar::session::{
     restore_managed_session, spawn_managed_session, spawn_managed_session_for_thread,
@@ -235,6 +236,9 @@ const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const EXPIRED_TOKEN_SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 /// How often mid-turn metadata/summary maintenance may run for one thread.
 const MID_TURN_CONTEXT_INTERVAL: Duration = Duration::from_secs(2);
+
+/// How often the daemon checks whether a chat's queue is due another look.
+const QUEUE_RETRY_TICK: Duration = Duration::from_millis(500);
 
 struct QueueDrainGuard {
     state: Arc<Mutex<ServerState>>,
@@ -485,6 +489,7 @@ impl ArchcarServer {
         spawn_queued_input_startup_sweep(&self.state);
         spawn_background_task_supervisor(&self.state, Arc::clone(&shutdown));
         spawn_archductor_watcher(&self.state, Arc::clone(&shutdown));
+        spawn_queue_retrier(&self.state, Arc::clone(&shutdown));
         spawn_git_fact_refresher(&self.state, Arc::clone(&shutdown));
         prime_git_facts(&self.state);
         spawn_attention_prewarm(&self.state);
@@ -548,6 +553,7 @@ impl ArchcarServer {
             let _ = handler.join();
         }
         let shutdown_result = shutdown_managed_sessions(&self.state, "Archcar is shutting down.");
+        put_back_held_inputs_at_shutdown(&self.state);
         if serve_error.is_none()
             && RESTART_REQUESTED.load(Ordering::SeqCst)
             && !SIGNALLED.load(Ordering::SeqCst)
@@ -6051,7 +6057,7 @@ fn steer_waiting_watch_messages(
                 });
         if sent.is_err() {
             // The session loop is gone; the next session delivers it.
-            store.requeue_claimed_chat_input_front(&claim)?;
+            crate::archcar::session::put_claimed_input_back(store.db_path(), claim);
             return Ok(false);
         }
     }
@@ -6497,33 +6503,149 @@ fn queue_chat_input(
 }
 
 fn drain_queued_input_for_thread(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
+    work_queue_of_thread(state, thread_id, true);
+}
+
+/// Put back what is held for the chat, then, if `drain`, send what its session
+/// can take. If the database refuses either, the chat gets another look later.
+fn work_queue_of_thread(state: &Arc<Mutex<ServerState>>, thread_id: i64, mut drain: bool) {
     let Some(mut guard) = QueueDrainGuard::begin(state, thread_id) else {
         return;
     };
+    let retries = QueueRetries::of(&state.lock().unwrap().db_path);
     loop {
-        drain_queued_input_once(state, thread_id);
+        // Held messages first: they were at the head of the queue, and nothing
+        // behind them may overtake them.
+        let worked = put_back_held_inputs(state, thread_id, &retries).and_then(|()| {
+            if drain {
+                drain_queued_input_once(state, thread_id)
+            } else {
+                Ok(())
+            }
+        });
+        match worked {
+            Ok(()) => retries.succeeded(thread_id),
+            Err(err) => {
+                warn!(thread_id, error = %format!("{err:#}"), "archcar could not work a chat's queue; it will try again");
+                retries.failed(thread_id, drain);
+            }
+        }
         if !guard.must_run_again() {
+            return;
+        }
+        drain = true;
+    }
+}
+
+fn put_back_held_inputs(
+    state: &Arc<Mutex<ServerState>>,
+    thread_id: i64,
+    retries: &QueueRetries,
+) -> Result<()> {
+    let mut held = retries.take_held(thread_id);
+    if held.is_empty() {
+        return Ok(());
+    }
+    let db_path = state.lock().unwrap().db_path.clone();
+    let mut result = WorkspaceStore::open_app(&db_path).and_then(|store| {
+        while let Some(put_back) = held.front_mut() {
+            match put_back(&store) {
+                Ok(()) => {}
+                // The chat was deleted meanwhile, and its queue with it.
+                Err(err)
+                    if store.get_chat_thread_record(thread_id).is_err()
+                        && is_constraint_error(&err) =>
+                {
+                    warn!(
+                        thread_id,
+                        "archcar dropped a held message of a deleted chat"
+                    );
+                }
+                Err(err) => return Err(err),
+            }
+            held.pop_front();
+        }
+        Ok(())
+    });
+    if !held.is_empty() {
+        retries.return_held(thread_id, held);
+        result = result.context("put back a message that is off the queue");
+    }
+    let mut guard = state.lock().unwrap();
+    broadcast(&mut guard, ArchcarEvent::ChatQueueUpdated { thread_id });
+    result
+}
+
+fn is_constraint_error(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<rusqlite::Error>()
+            .and_then(rusqlite::Error::sqlite_error_code)
+            == Some(rusqlite::ErrorCode::ConstraintViolation)
+    })
+}
+
+/// Look again at the queues the database refused. One thread for the daemon:
+/// while the database is locked, every chat waits for the same lock.
+fn spawn_queue_retrier(
+    state: &Arc<Mutex<ServerState>>,
+    shutdown: Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    let state = Arc::clone(state);
+    std::thread::spawn(move || {
+        while !shutdown.load(Ordering::SeqCst) {
+            std::thread::sleep(QUEUE_RETRY_TICK);
+            retry_queues(&state, Instant::now());
+        }
+    })
+}
+
+fn retry_queues(state: &Arc<Mutex<ServerState>>, now: Instant) {
+    let db_path = state.lock().unwrap().db_path.clone();
+    for due in QueueRetries::of(&db_path).take_due(now) {
+        if state.lock().unwrap().shutting_down {
+            return;
+        }
+        let _in_flight = InFlight::enter();
+        // Putting a message back does not start an agent, whether it happens
+        // at once or late: the person may have stopped the session. A session
+        // that came up meanwhile has had its look, though, so it gets another.
+        let drain = due.drain || has_live_session(state, due.thread_id);
+        work_queue_of_thread(state, due.thread_id, drain);
+    }
+}
+
+fn has_live_session(state: &Arc<Mutex<ServerState>>, thread_id: i64) -> bool {
+    live_session_snapshot_for_thread(&state.lock().unwrap(), thread_id)
+        .is_some_and(|session| session.status == crate::workspace::ProcessStatus::Running.as_str())
+}
+
+/// The last chance for messages that exist only in this process. One failure
+/// ends it: the others would wait for the same lock.
+fn put_back_held_inputs_at_shutdown(state: &Arc<Mutex<ServerState>>) {
+    let retries = QueueRetries::of(&state.lock().unwrap().db_path);
+    for thread_id in retries.holding() {
+        if let Err(err) = put_back_held_inputs(state, thread_id, &retries) {
+            error!(
+                chats = ?retries.holding(),
+                error = %format!("{err:#}"),
+                "archcar is exiting with messages it could not put back on their queues"
+            );
             return;
         }
     }
 }
 
-fn drain_queued_input_once(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
+/// Send the chat's next queued message if its session can take it. An error
+/// means the database could not be asked, so the queue still needs a look.
+fn drain_queued_input_once(state: &Arc<Mutex<ServerState>>, thread_id: i64) -> Result<()> {
     let db_path = state.lock().unwrap().db_path.clone();
-    let store = match WorkspaceStore::open_app(&db_path) {
-        Ok(store) => store,
-        Err(err) => {
-            warn!(thread_id, error = %format!("{err:#}"), "archcar could not open store for queue drain");
-            return;
-        }
-    };
-    let queued = match store.peek_next_queued_chat_input(thread_id) {
-        Ok(Some(queued)) => queued,
-        Ok(None) => return,
-        Err(err) => {
-            warn!(thread_id, error = %format!("{err:#}"), "archcar could not read queued chat input");
-            return;
-        }
+    let store = WorkspaceStore::open_app(&db_path).context("open store for queue drain")?;
+    let Some(queued) = store
+        .peek_next_queued_chat_input(thread_id)
+        .context("read queued chat input")?
+    else {
+        return Ok(());
     };
     if queued.input_kind == crate::archcar::protocol::ArchcarInputKind::RawTerminal {
         warn!(
@@ -6531,7 +6653,7 @@ fn drain_queued_input_once(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
             queue_id = queued.id,
             "archcar rejected raw terminal input from managed chat queue"
         );
-        return;
+        return Ok(());
     }
     let session_kind = queued.session_kind;
 
@@ -6541,7 +6663,7 @@ fn drain_queued_input_once(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
         // No live session at all → nothing will ever drain this queue. Start the
         // thread's session; SessionReady drains the queue once it comes up.
         start_session_for_queued_thread(state, &store, thread_id, session_kind);
-        return;
+        return Ok(());
     };
     if let Err(err) = validate_send_input_delivery(
         &handle,
@@ -6549,15 +6671,13 @@ fn drain_queued_input_once(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
         crate::archcar::protocol::ArchcarInputDelivery::Auto,
     ) {
         warn!(thread_id, error = %format!("{err:#}"), "archcar queued chat input waited for session readiness");
-        return;
+        return Ok(());
     }
-    let queued = match store.claim_next_queued_chat_input(thread_id) {
-        Ok(Some(queued)) => queued,
-        Ok(None) => return,
-        Err(err) => {
-            warn!(thread_id, error = %format!("{err:#}"), "archcar could not claim queued chat input");
-            return;
-        }
+    let Some(queued) = store
+        .claim_next_queued_chat_input(thread_id)
+        .context("claim queued chat input")?
+    else {
+        return Ok(());
     };
 
     // One queued input per turn. Mark the session busy before handing the
@@ -6584,22 +6704,16 @@ fn drain_queued_input_once(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
         Err(err) => {
             // The input never reached the session; undo the busy mark.
             restore_session_readiness(&handle, readiness_before);
-            if let Err(restore_err) = store.requeue_claimed_chat_input_front(&queued) {
-                warn!(
-                    thread_id,
-                    queue_id = queued.id,
-                    error = %format!("{restore_err:#}"),
-                    "archcar could not restore claimed queued chat input after send failure"
-                );
-            }
             warn!(
                 thread_id,
                 queue_id = queued.id,
                 error = %err,
                 "archcar could not send queued chat input"
             );
+            crate::archcar::session::put_claimed_input_back(&db_path, queued);
         }
     }
+    Ok(())
 }
 
 /// After a codex planning turn, take the plan it just proposed and raise the
@@ -7219,14 +7333,26 @@ fn run_off_the_event_pump(work: impl FnOnce() + Send + 'static) {
 ///
 /// The summary runs git over the worktree and every sibling workspace. On the
 /// event pump that held back everything behind it, including the turn boundary
-/// that sends the next queued message. One run per chat at a time: a request
-/// that arrives during a run makes it go once more, so the last one counts.
+/// that sends the next queued message.
 fn maintain_context_in_background(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
-    /// Chats with a run in progress, and whether each must go once more. Keyed
-    /// by daemon state as well, because unit tests hold several in one process.
+    // Keyed by daemon state as well: unit tests hold several in one process.
+    let key = (Arc::as_ptr(state) as usize, thread_id);
+    let state = Arc::clone(state);
+    run_once_at_a_time(key, move || {
+        apply_agent_metadata_for_thread(&state, thread_id);
+        if let Some(workspace) = workspace_name_for_thread(&state, thread_id) {
+            refresh_workspace_context_after_change(&state, &workspace, Some(thread_id));
+        }
+    });
+}
+
+/// Run `work` off the event pump, one run per `key` at a time. A request that
+/// arrives during a run makes it go once more, so what the last request saw is
+/// always covered. An update waits for it like for a request.
+fn run_once_at_a_time(key: (usize, i64), work: impl Fn() + Send + 'static) {
+    /// The keys with a run in progress, and whether each must go once more.
     static RUNS: Mutex<BTreeMap<(usize, i64), bool>> = Mutex::new(BTreeMap::new());
 
-    let key = (Arc::as_ptr(state) as usize, thread_id);
     {
         let mut runs = RUNS.lock().unwrap_or_else(|err| err.into_inner());
         if let Some(run_again) = runs.get_mut(&key) {
@@ -7235,24 +7361,22 @@ fn maintain_context_in_background(state: &Arc<Mutex<ServerState>>, thread_id: i6
         }
         runs.insert(key, false);
     }
-    let state = Arc::clone(state);
-    run_off_the_event_pump(move || loop {
-        // A panic must not leave the chat marked as running for good.
-        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            apply_agent_metadata_for_thread(&state, thread_id);
-            if let Some(workspace) = workspace_name_for_thread(&state, thread_id) {
-                refresh_workspace_context_after_change(&state, &workspace, Some(thread_id));
+    // Entered here, not on the new thread: an update could look in between.
+    let in_flight = InFlight::enter();
+    run_off_the_event_pump(move || {
+        let _in_flight = in_flight;
+        loop {
+            // A panic must not leave the key marked as running for good.
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(&work)).is_err() {
+                warn!(thread_id = key.1, "context maintenance panicked");
             }
-        }));
-        if run.is_err() {
-            warn!(thread_id, "context maintenance panicked");
-        }
-        let mut runs = RUNS.lock().unwrap_or_else(|err| err.into_inner());
-        match runs.get_mut(&key) {
-            Some(run_again) if *run_again => *run_again = false,
-            _ => {
-                runs.remove(&key);
-                return;
+            let mut runs = RUNS.lock().unwrap_or_else(|err| err.into_inner());
+            match runs.get_mut(&key) {
+                Some(run_again) if *run_again => *run_again = false,
+                _ => {
+                    runs.remove(&key);
+                    return;
+                }
             }
         }
     });
@@ -14910,6 +15034,176 @@ exit 1
             workspace_needing_session_for_queue(&state, &store, thread.id, SessionKind::CODEX),
             None
         );
+    }
+
+    #[test]
+    fn summary_work_asked_for_during_a_run_goes_once_more_and_holds_an_update() {
+        use std::sync::atomic::AtomicUsize;
+
+        let runs = Arc::new(AtomicUsize::new(0));
+        fn work(runs: &Arc<AtomicUsize>) -> impl Fn() + Send + 'static {
+            let runs = Arc::clone(runs);
+            move || {
+                assert!(
+                    IN_FLIGHT.load(Ordering::SeqCst) > 0,
+                    "an update must see this work as in progress"
+                );
+                // Two requests land while the first run is still going.
+                if runs.fetch_add(1, Ordering::SeqCst) == 0 {
+                    run_once_at_a_time((0, 7), work(&runs));
+                    run_once_at_a_time((0, 7), work(&runs));
+                }
+            }
+        }
+        run_once_at_a_time((0, 7), work(&runs));
+        assert_eq!(runs.load(Ordering::SeqCst), 2, "once more, not twice more");
+
+        run_once_at_a_time((0, 7), work(&runs));
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            3,
+            "a finished run is forgotten"
+        );
+    }
+
+    /// Hold the write lock of `store`'s database, with this thread's own
+    /// connections giving up on it after 20 ms instead of 15 s.
+    fn lock_database_past_the_wait(store: &WorkspaceStore) -> rusqlite::Connection {
+        crate::storage::TEST_BUSY_TIMEOUT.set(Some(Duration::from_millis(20)));
+        let lock = rusqlite::Connection::open(store.db_path()).unwrap();
+        lock.busy_timeout(Duration::from_secs(5)).unwrap();
+        lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+        lock
+    }
+
+    fn sent_inputs(command_rx: &mpsc::Receiver<SessionCommand>) -> Vec<String> {
+        command_rx
+            .try_iter()
+            .filter_map(|command| match command {
+                SessionCommand::SendQueuedInput { claim, .. } => Some(claim.input),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_queue_locked_past_the_wait_is_sent_once_the_database_is_free() {
+        let temp = tempfile::tempdir().unwrap();
+        let busy = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        let retries = QueueRetries::of(busy.store.db_path());
+        let completed = loop_turn_completed(&busy.snapshot, FinishedTurn::Latest);
+
+        let lock = lock_database_past_the_wait(&busy.store);
+        handle_session_event(&busy.state, completed);
+        assert!(sent_inputs(&busy.command_rx).is_empty());
+        assert_eq!(queued_inputs(&busy.store, busy.thread_id), ["follow up"]);
+
+        // Nothing else happens in the chat. The retry still finds the lock,
+        // and waits holding neither the chat's drain nor its message.
+        retry_queues(&busy.state, Instant::now() + Duration::from_secs(60));
+        assert!(sent_inputs(&busy.command_rx).is_empty());
+        assert_eq!(queued_inputs(&busy.store, busy.thread_id), ["follow up"]);
+        assert!(busy.state.lock().unwrap().draining_threads.is_empty());
+
+        lock.execute_batch("COMMIT").unwrap();
+        retry_queues(&busy.state, Instant::now() + Duration::from_secs(60));
+        assert_eq!(sent_inputs(&busy.command_rx), ["follow up"]);
+        assert!(queued_inputs(&busy.store, busy.thread_id).is_empty());
+        assert!(
+            retries
+                .take_due(Instant::now() + Duration::from_secs(600))
+                .is_empty(),
+            "a delivered queue needs no further look"
+        );
+    }
+
+    #[test]
+    fn the_retry_thread_looks_again_by_itself_and_stops_at_shutdown() {
+        let temp = tempfile::tempdir().unwrap();
+        let busy = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        let completed = loop_turn_completed(&busy.snapshot, FinishedTurn::Latest);
+        let lock = lock_database_past_the_wait(&busy.store);
+        handle_session_event(&busy.state, completed);
+        lock.execute_batch("COMMIT").unwrap();
+
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let retrier = spawn_queue_retrier(&busy.state, Arc::clone(&shutdown));
+        let sent = busy.command_rx.recv_timeout(Duration::from_secs(20));
+        shutdown.store(true, Ordering::SeqCst);
+        retrier.join().unwrap();
+        assert!(matches!(
+            sent,
+            Ok(SessionCommand::SendQueuedInput { claim, .. }) if claim.input == "follow up"
+        ));
+    }
+
+    #[test]
+    fn a_message_that_cannot_be_put_back_is_kept_and_goes_out_first() {
+        let temp = tempfile::tempdir().unwrap();
+        let busy = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        busy.store
+            .enqueue_chat_input(
+                busy.thread_id,
+                "after that",
+                None,
+                ArchcarInputKind::User,
+                SessionKind::CLAUDE,
+            )
+            .unwrap();
+        let claimed = busy
+            .store
+            .claim_next_queued_chat_input(busy.thread_id)
+            .unwrap()
+            .unwrap();
+
+        // The handoff failed, and so does putting the message back.
+        let lock = lock_database_past_the_wait(&busy.store);
+        assert!(!crate::archcar::session::put_claimed_input_back(
+            busy.store.db_path(),
+            claimed
+        ));
+        put_back_held_inputs_at_shutdown(&busy.state);
+        assert_eq!(queued_inputs(&busy.store, busy.thread_id), ["after that"]);
+        lock.execute_batch("COMMIT").unwrap();
+
+        // The turn's end asks for the next message before any retry is due.
+        let completed = loop_turn_completed(&busy.snapshot, FinishedTurn::Latest);
+        handle_session_event(&busy.state, completed);
+        assert_eq!(sent_inputs(&busy.command_rx), ["follow up"]);
+        assert_eq!(queued_inputs(&busy.store, busy.thread_id), ["after that"]);
+    }
+
+    #[test]
+    fn a_late_put_back_does_not_start_an_agent_and_ends_with_its_chat() {
+        let temp = tempfile::tempdir().unwrap();
+        let busy = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        busy.state.lock().unwrap().sessions.clear();
+        let claim = || {
+            let claimed = busy
+                .store
+                .claim_next_queued_chat_input(busy.thread_id)
+                .unwrap()
+                .unwrap();
+            let lock = lock_database_past_the_wait(&busy.store);
+            crate::archcar::session::put_claimed_input_back(busy.store.db_path(), claimed);
+            lock.execute_batch("COMMIT").unwrap();
+        };
+        let later = Instant::now() + Duration::from_secs(60);
+
+        claim();
+        retry_queues(&busy.state, later);
+        assert_eq!(queued_inputs(&busy.store, busy.thread_id), ["follow up"]);
+        assert!(busy.state.lock().unwrap().queued_threads.is_empty());
+
+        claim();
+        rusqlite::Connection::open(busy.store.db_path())
+            .and_then(|conn| {
+                conn.execute_batch("PRAGMA foreign_keys = ON")?;
+                conn.execute("DELETE FROM chat_threads WHERE id = ?1", [busy.thread_id])
+            })
+            .unwrap();
+        retry_queues(&busy.state, later);
+        assert!(QueueRetries::of(busy.store.db_path()).holding().is_empty());
     }
 
     #[test]
