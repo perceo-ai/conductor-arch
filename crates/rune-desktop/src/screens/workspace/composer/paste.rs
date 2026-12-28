@@ -84,7 +84,7 @@ pub fn pasted(app: &mut AppState, thread_id: i64, content: &ClipboardContent) ->
 
 /// Save long text as a file and put its chip in. If it cannot be saved,
 /// the text goes in as text: a paste is never lost.
-fn save_text(app: &mut AppState, thread_id: i64, text: String) {
+pub(super) fn save_text(app: &mut AppState, thread_id: i64, text: String) {
     let key = model::draft_key(app, thread_id);
     let request = ArchcarRequest::SaveChatPaste {
         thread_id,

@@ -23,7 +23,7 @@ mod estimate;
 mod events;
 pub mod find;
 mod frame;
-mod keys;
+pub(super) mod keys;
 mod links;
 mod list;
 mod loader;

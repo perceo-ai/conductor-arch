@@ -4,6 +4,9 @@
 /// input, in characters.
 pub const PASTE_AS_FILE_OVER: usize = 2000;
 
+/// A quote's chip shows this many characters of it.
+pub const QUOTE_LABEL_CHARS: usize = 40;
+
 /// The largest pasted file or image that is attached, in bytes (25 MiB).
 pub const ATTACHMENT_MAX_BYTES: u64 = 25 * 1024 * 1024;
 

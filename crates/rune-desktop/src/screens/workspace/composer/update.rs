@@ -10,6 +10,7 @@ use super::controls;
 use super::mention::{self, Kind};
 use super::model;
 use super::saved;
+use super::quote;
 use super::send::{self, Delivery};
 use super::sources;
 use super::state::Problem;
@@ -339,7 +340,10 @@ pub fn run_command(app: &mut AppState, command: CommandId, tx: &mut Tx) {
         return;
     };
     match command {
-        CommandId::FocusComposer => tx.focus(keys::input(thread_id), true),
+        CommandId::FocusComposer => match quote::selected(thread_id, tx) {
+            Some(text) => quote::add(app, thread_id, &text, tx),
+            None => tx.focus(keys::input(thread_id), true),
+        },
         CommandId::TogglePlanMode => update(app, Msg::TogglePlan { thread_id }),
         CommandId::SendImmediately => {
             let delivery = Delivery::Now;

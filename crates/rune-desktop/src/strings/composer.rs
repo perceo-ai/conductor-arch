@@ -12,6 +12,16 @@ pub const PLACEHOLDER_PLANNING: &str = "Describe what to plan";
 pub const PLACEHOLDER_REVISING: &str = "What should change in the plan?";
 pub const REGION_LABEL: &str = "Write a message";
 
+/// In the menu of text selected in a chat.
+pub const QUOTE: &str = "Quote in message";
+
+/// The chip of a quote that starts with `start`; `cut` when there is more.
+#[must_use]
+pub fn quote_chip(start: &str, cut: bool) -> String {
+    let more = if cut { "…" } else { "" };
+    format!("“{start}{more}”")
+}
+
 pub const SEND: &str = "Send";
 pub const STOP: &str = "Stop";
 pub const STOP_FAILED: &str = "The agent could not be stopped";

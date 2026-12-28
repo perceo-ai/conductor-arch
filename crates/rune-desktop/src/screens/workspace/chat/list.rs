@@ -13,7 +13,7 @@ use super::super::chat_tabs::turn_footer;
 use super::state::Chat;
 use super::rows::{self, Ctx, transcript};
 use super::{estimate, find, frame, keys, loader, prompts};
-use crate::screens::workspace::composer::handoff;
+use crate::screens::workspace::composer::{handoff, quote};
 use crate::state::AppState;
 use crate::strings::chat as copy;
 use crate::theme::{size, space};
@@ -82,6 +82,12 @@ fn rows(ui: &Ui, chat: &Chat) -> El {
         .key(keys::rows(thread_id))
         .w_full()
         .selection_group(true)
+        .selection_menu(
+            |_: &AppState, context, menu| quote::offer(context.text(), menu),
+            move |app: &mut AppState, item, context, tx: &mut Tx| {
+                quote::picked(app, thread_id, item, context.text(), tx);
+            },
+        )
         .growth(GrowthSpec::default())
         .virtual_rows(
             chat.len(),
