@@ -3,10 +3,14 @@
 use archductor_core::session_state::AgentSessionState;
 use rune::{Key, Mods};
 
-use super::desk::Desk;
-use super::{control, draft, input, keys, refresh, sent, type_text};
+use super::super::edit as editor;
+use super::desk::{Desk, THREAD};
+use super::{ShellMsg, control, draft, input, keys, refresh, sent, type_text};
+use crate::daemon::DaemonId;
+use crate::state::Route;
 use crate::strings::composer as copy;
-use crate::testing::Harness;
+use crate::testing::{Harness, fixtures};
+use crate::update::update;
 
 fn edit(harness: &mut Harness, queue_id: i64) {
     harness.click(&keys::queued_action(queue_id, keys::EDIT));
@@ -118,4 +122,49 @@ fn a_message_that_shows_something_else_than_it_sends_cannot_be_edited() {
     let harness = desk.open();
     assert!(disabled(&harness, 1, keys::EDIT));
     assert!(harness.has_text(copy::QUEUE_HEADING));
+}
+
+/// Failure this guards: two quick presses held two messages, and nobody was
+/// editing the second one.
+#[test]
+fn only_one_message_is_held_when_edit_is_pressed_on_two() {
+    let desk = Desk::default();
+    desk.queue(&["First", "Second"]);
+    let mut harness = desk.open();
+    harness.change(|state| {
+        state.daemon.park();
+        for queue_id in [1, 2] {
+            editor::begin(state, THREAD, queue_id);
+        }
+    });
+    while harness.state().daemon.release_oldest() {
+        harness.settle();
+    }
+    refresh(&mut harness);
+    assert_eq!(draft(&harness), "First");
+    assert!(disabled(&harness, 1, keys::EDIT));
+    assert!(!disabled(&harness, 2, keys::EDIT), "let go of");
+}
+
+/// Failure this guards: after a look at another machine the text was out of
+/// sight, and the message went out as it had been.
+#[test]
+fn an_edit_is_still_open_after_a_switch_to_another_machine_and_back() {
+    let desk = Desk::default();
+    desk.queue(&["First"]);
+    let mut harness = desk.open();
+    edit(&mut harness, 1);
+    type_text(&mut harness, ", changed");
+    let home = harness.state().daemon.identity();
+    for (daemon, text) in [(DaemonId::Saved("devbox".into()), ""), (home, "First, changed")] {
+        harness.change(|state| {
+            let label = "A machine".to_owned();
+            update(state, ShellMsg::MachineChanged { daemon, label });
+            let name = fixtures::FIRST_WORKSPACE.to_owned();
+            update(state, ShellMsg::Navigate(Route::Workspace { name }));
+        });
+        refresh(&mut harness);
+        assert_eq!(draft(&harness), text);
+        assert_eq!(harness.has(&control(keys::EDITING)), !text.is_empty());
+    }
 }

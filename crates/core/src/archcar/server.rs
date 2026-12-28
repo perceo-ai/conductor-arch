@@ -1658,15 +1658,16 @@ fn release_queues_after_reset(
             &mut state.lock().unwrap(),
             ArchcarEvent::ChatStopChanged { thread_id },
         );
-        send_released_queue(state, thread_id);
+        send_queue_now(state, thread_id);
     }
     Ok(())
 }
 
-/// Send what a usage limit held back. A session that failed meanwhile takes
-/// nothing any more, and no event would bring another one, so the chat gets a
-/// fresh session; the queue goes out once that is ready.
-fn send_released_queue(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
+/// Send what waits, because a usage limit has reset or the person asked. A
+/// session that has failed takes nothing any more, and no event would bring
+/// another one, so the chat gets a fresh session; the queue goes out once that
+/// is ready.
+fn send_queue_now(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
     let db_path = state.lock().unwrap().db_path.clone();
     let failed = WorkspaceStore::open_app(&db_path).and_then(|store| {
         let kind = store
@@ -1684,7 +1685,32 @@ fn send_released_queue(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
         Ok(true) => {}
         Ok(false) => drain_queued_input_for_thread(state, thread_id),
         Err(err) => {
-            warn!(thread_id, error = %format!("{err:#}"), "could not send the messages a usage limit held back");
+            warn!(thread_id, error = %format!("{err:#}"), "could not send a chat's waiting messages");
+        }
+    }
+}
+
+/// The chat's agent could not be started. A request to continue would stay in
+/// the queue with nothing to send it, so it is taken back and the offer is
+/// open again.
+fn withdraw_continue(state: &Arc<Mutex<ServerState>>, thread_id: i64) {
+    let db_path = {
+        let guard = state.lock().unwrap();
+        // The next daemon sends it.
+        if guard.shutting_down {
+            return;
+        }
+        guard.db_path.clone()
+    };
+    match WorkspaceStore::open_app(&db_path).and_then(|store| store.withdraw_continue(thread_id)) {
+        Ok(true) => {
+            let mut state = state.lock().unwrap();
+            broadcast(&mut state, ArchcarEvent::ChatQueueUpdated { thread_id });
+            broadcast(&mut state, ArchcarEvent::ChatStopChanged { thread_id });
+        }
+        Ok(false) => {}
+        Err(err) => {
+            warn!(thread_id, error = %format!("{err:#}"), "could not take back a request to continue");
         }
     }
 }
@@ -1696,6 +1722,20 @@ fn continue_chat(
     stop_id: i64,
     cancel: bool,
 ) -> ArchcarResponse {
+    let (response, send_now) = answer_offer(state, thread_id, stop_id, cancel);
+    if send_now {
+        send_queue_now(state, thread_id);
+    }
+    response
+}
+
+/// Record the answer to the offer. Returns also whether to send the queue now.
+fn answer_offer(
+    state: &Arc<Mutex<ServerState>>,
+    thread_id: i64,
+    stop_id: i64,
+    cancel: bool,
+) -> (ArchcarResponse, bool) {
     let mut send_now = false;
     let response = with_store(state, |store| {
         if cancel {
@@ -1707,22 +1747,80 @@ fn continue_chat(
         stops.retain(|stop| stop.thread_id == thread_id);
         Ok(ArchcarResponse::ChatStops { stops })
     });
-    if matches!(response, ArchcarResponse::ChatStops { .. }) {
-        {
-            let mut state = state.lock().unwrap();
-            broadcast(&mut state, ArchcarEvent::ChatQueueUpdated { thread_id });
-            broadcast(&mut state, ArchcarEvent::ChatStopChanged { thread_id });
-        }
-        if send_now {
-            send_released_queue(state, thread_id);
-        }
+    let answered = matches!(response, ArchcarResponse::ChatStops { .. });
+    if answered {
+        let mut state = state.lock().unwrap();
+        broadcast(&mut state, ArchcarEvent::ChatQueueUpdated { thread_id });
+        broadcast(&mut state, ArchcarEvent::ChatStopChanged { thread_id });
     }
-    response
+    (response, answered && send_now)
+}
+
+/// Start the agents of chats that were told to continue, one per provider at a
+/// time as after a usage limit: all at once could be what ends the daemon
+/// again. The first ones start before this returns.
+fn send_resumed_chats(state: &Arc<Mutex<ServerState>>, chats: Vec<(i64, String)>) {
+    let mut rounds = resume_rounds(chats).into_iter();
+    for thread_id in rounds.next().unwrap_or_default() {
+        send_queue_now(state, thread_id);
+    }
+    if rounds.len() == 0 {
+        return;
+    }
+    let state = Arc::clone(state);
+    std::thread::spawn(move || {
+        for round in rounds {
+            std::thread::sleep(HELD_QUEUE_SPACING);
+            let db_path = {
+                let guard = state.lock().unwrap();
+                if guard.shutting_down {
+                    return;
+                }
+                guard.db_path.clone()
+            };
+            let stops = WorkspaceStore::open_app(&db_path)
+                .and_then(|store| store.list_chat_stops(false))
+                .inspect_err(|err| {
+                    warn!(error = %format!("{err:#}"), "could not look which chats still continue");
+                });
+            for thread_id in round {
+                // Not one that was taken back, or has gone on by now.
+                let wanted = stops.as_ref().map_or(true, |stops| {
+                    stops
+                        .iter()
+                        .any(|stop| stop.thread_id == thread_id && stop.continuing)
+                });
+                if wanted {
+                    send_queue_now(&state, thread_id);
+                } else {
+                    // Something else may wait there, and nothing looked at the
+                    // queue while the chat waited for its turn.
+                    drain_queued_input_for_thread(&state, thread_id);
+                }
+            }
+        }
+    });
+}
+
+/// `chats` as `(thread, provider)`, in rounds with one chat per provider.
+fn resume_rounds(chats: Vec<(i64, String)>) -> Vec<Vec<i64>> {
+    let mut taken: HashMap<String, usize> = HashMap::new();
+    let mut rounds: Vec<Vec<i64>> = Vec::new();
+    for (thread_id, provider) in chats {
+        let round = taken.entry(provider).or_default();
+        if rounds.len() == *round {
+            rounds.push(Vec::new());
+        }
+        rounds[*round].push(thread_id);
+        *round += 1;
+    }
+    rounds
 }
 
 /// Continue every chat whose turn was cut off, except those cut off again right
 /// after they were resumed: one of them may be what ends the daemon. One that
-/// cannot be continued does not keep the others from it. Answers with the stops that are left.
+/// cannot be continued does not keep the others from it. Answers with the stops
+/// that are left.
 fn resume_interrupted_chats(state: &Arc<Mutex<ServerState>>) -> ArchcarResponse {
     let listed = with_store(state, |store| {
         Ok(ArchcarResponse::ChatStops {
@@ -1736,16 +1834,21 @@ fn resume_interrupted_chats(state: &Arc<Mutex<ServerState>>) -> ArchcarResponse 
         stop.cause == crate::turn_stop::TurnStopCause::Interrupted
     };
     let mut failed = None;
+    let mut resumed = Vec::new();
     for stop in stops
         .iter()
         .filter(|stop| cut_off(stop) && stop.can_continue && !stop.cut_off_again)
     {
-        let response = continue_chat(state, stop.thread_id, stop.id, false);
+        let (response, send_now) = answer_offer(state, stop.thread_id, stop.id, false);
+        if send_now {
+            resumed.push((stop.thread_id, stop.provider.clone()));
+        }
         if let ArchcarResponse::Error { message } = response {
             warn!(thread_id = stop.thread_id, error = %message, "could not resume a chat");
             failed = Some(ArchcarResponse::Error { message });
         }
     }
+    send_resumed_chats(state, resumed);
     failed.unwrap_or_else(|| {
         with_store(state, |store| {
             let mut stops = store.list_chat_stops(false)?;
@@ -2013,15 +2116,30 @@ fn drain_every_queued_chat_thread(state: &Arc<Mutex<ServerState>>) {
         Ok(guard) => guard.db_path.clone(),
         Err(_) => return,
     };
-    let thread_ids = match WorkspaceStore::open_app(&db_path)
-        .and_then(|store| store.list_queued_chat_thread_ids())
-    {
-        Ok(thread_ids) => thread_ids,
+    let queues = WorkspaceStore::open_app(&db_path).and_then(|store| {
+        // Resumed, but the last daemon ended before their agents had started.
+        let mut resumed = store.list_chat_stops(false)?;
+        resumed.retain(|stop| {
+            stop.continuing && stop.cause == crate::turn_stop::TurnStopCause::Interrupted
+        });
+        let mut waiting = store.list_queued_chat_thread_ids()?;
+        waiting.retain(|id| resumed.iter().all(|stop| stop.thread_id != *id));
+        Ok((waiting, resumed))
+    });
+    let (thread_ids, resumed) = match queues {
+        Ok(queues) => queues,
         Err(err) => {
             warn!(error = %format!("{err:#}"), "archcar could not list queued chat threads at startup");
             return;
         }
     };
+    let resumed = resumed.into_iter();
+    send_resumed_chats(
+        state,
+        resumed
+            .map(|stop| (stop.thread_id, stop.provider))
+            .collect(),
+    );
     if thread_ids.is_empty() {
         return;
     }
@@ -6770,6 +6888,11 @@ fn queue_chat_input(
 ) -> ArchcarResponse {
     let db_path = state.lock().unwrap().db_path.clone();
     let is_user_input = kind == crate::archcar::protocol::ArchcarInputKind::User;
+    // The person sending is asking to try now: the plan may have been topped
+    // up, or they signed in again. What the daemon or another agent writes
+    // waits with the rest.
+    let by_the_person =
+        !from_agent && kind != crate::archcar::protocol::ArchcarInputKind::WatchUpdate;
     let queued = match WorkspaceStore::open_app(&db_path).and_then(|store| {
         let thread = store.get_chat_thread_record(thread_id)?;
         anyhow::ensure!(
@@ -6805,9 +6928,7 @@ fn queue_chat_input(
             }
             _ => (input.clone(), visible_input.clone()),
         };
-        // The person sending is asking to try now: the plan may have been topped
-        // up. What the daemon or another agent writes waits with the rest.
-        if !from_agent && kind != crate::archcar::protocol::ArchcarInputKind::WatchUpdate {
+        if by_the_person {
             store.resume_held_queue(thread_id)?;
         }
         store.enqueue_chat_input(
@@ -6839,7 +6960,11 @@ fn queue_chat_input(
         &mut state.lock().unwrap(),
         ArchcarEvent::ChatQueueUpdated { thread_id },
     );
-    drain_queued_input_for_thread(state, thread_id);
+    if by_the_person {
+        send_queue_now(state, thread_id);
+    } else {
+        drain_queued_input_for_thread(state, thread_id);
+    }
     ArchcarResponse::QueuedChatInput {
         input: queued_archcar_input_from_record(queued),
     }
@@ -7540,6 +7665,7 @@ fn spawn_session_for_queue(
                 error = %message,
                 "archcar could not start session for queued chat input"
             );
+            withdraw_continue(&state, thread_id);
         }
     });
 }
@@ -9624,6 +9750,8 @@ fn ensure_chat_thread_session(
                         usage_limit: false,
                     },
                 );
+                drop(guard);
+                withdraw_continue(&state_for_spawn, thread_id);
             }
         }
     });
@@ -15060,12 +15188,24 @@ exit 1
     }
 
     /// Failure this guards: the chat's session had failed while its messages
-    /// waited. After the reset they stayed in the queue until the person sent
-    /// something.
+    /// waited. They stayed in the queue after the reset, and also when the
+    /// person sent another one, for example after signing in again.
     #[test]
-    fn a_released_queue_replaces_a_session_that_failed_meanwhile() {
+    fn a_queue_sent_now_replaces_a_session_that_has_failed() {
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum Because {
+            Reset,
+            Continue,
+            Sent,
+            SentWithoutALimit,
+        }
         let reset = 4_000_000_000;
-        for by_the_person in [false, true] {
+        for because in [
+            Because::Reset,
+            Because::Continue,
+            Because::Sent,
+            Because::SentWithoutALimit,
+        ] {
             let temp = tempfile::tempdir().unwrap();
             let BusySession {
                 state,
@@ -15075,35 +15215,87 @@ exit 1
                 thread_id,
             } = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
             // With no usable reset time, "Continue" goes out at once.
-            let resets_at = if by_the_person { 1_700_000_000 } else { reset };
-            store
-                .record_turn_stop(thread_id, &refused_until(resets_at))
-                .unwrap();
+            let resets_at = if because == Because::Continue {
+                1_700_000_000
+            } else {
+                reset
+            };
+            if because != Because::SentWithoutALimit {
+                store
+                    .record_turn_stop(thread_id, &refused_until(resets_at))
+                    .unwrap();
+            }
             {
                 let mut snapshot = snapshot.lock().unwrap();
                 snapshot.ready = false;
                 snapshot.runtime_state = AgentSessionState::Failed;
             }
-            // While the limit lasts the failed session is left alone.
+            // Until then the failed session is left alone.
             drain_every_queued_chat_thread(&state);
             assert!(command_rx.try_recv().is_err());
 
-            if by_the_person {
-                let stop_id = store.list_chat_stops(false).unwrap()[0].id;
-                continue_chat(&state, thread_id, stop_id, false);
-            } else {
-                release_queues_after_reset(&state, &mut HashMap::new(), reset + 60).unwrap();
+            match because {
+                Because::Reset => {
+                    release_queues_after_reset(&state, &mut HashMap::new(), reset + 60).unwrap();
+                }
+                Because::Continue => {
+                    let stop_id = store.list_chat_stops(false).unwrap()[0].id;
+                    continue_chat(&state, thread_id, stop_id, false);
+                }
+                Because::Sent | Because::SentWithoutALimit => {
+                    queue_chat_input(
+                        &state,
+                        thread_id,
+                        "try now".to_owned(),
+                        None,
+                        ArchcarInputKind::User,
+                        SessionKind::CLAUDE,
+                        true,
+                        false,
+                    );
+                }
             }
             // Replacing it starts with stopping it. Nothing answers here, so
             // it ends there too, and no message may be lost by that.
             let command = command_rx.recv_timeout(Duration::from_secs(10));
             assert!(
                 matches!(command, Ok(SessionCommand::Kill(_))),
-                "by the person: {by_the_person}"
+                "{because:?}"
             );
-            let left = store.list_queued_chat_inputs(thread_id).unwrap();
-            assert_eq!(left.last().unwrap().input, "follow up");
+            drop(command);
+            let left = || queued_inputs(&store, thread_id);
+            assert!(left().contains(&"follow up".to_owned()), "{because:?}");
+            if because != Because::Continue {
+                continue;
+            }
+            // No new agent came, so the offer is open again. It used to say
+            // that the chat continues, with no way to try once more.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while left() != ["follow up"] && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(left(), ["follow up"]);
+            let stop = &store.list_chat_stops(false).unwrap()[0];
+            assert!(stop.can_continue && !stop.continuing, "{stop:?}");
         }
+    }
+
+    /// Failure this guards: resuming all chats started every agent at once.
+    #[test]
+    fn resumed_chats_start_one_per_provider_at_a_time() {
+        let chats = [
+            (1, "claude"),
+            (2, "claude"),
+            (3, "codex"),
+            (4, "claude"),
+            (5, "codex"),
+        ];
+        let chats = chats.map(|(id, provider)| (id, provider.to_owned()));
+        assert_eq!(
+            resume_rounds(chats.to_vec()),
+            [vec![1, 3], vec![2, 5], vec![4]]
+        );
+        assert!(resume_rounds(Vec::new()).is_empty());
     }
 
     /// Failure this guards: a turn cut off by the daemon's own end left no

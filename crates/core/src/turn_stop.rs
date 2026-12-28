@@ -1054,11 +1054,33 @@ impl WorkspaceStore {
     /// Take the acceptance back. Other waiting messages stay as they are.
     pub fn cancel_continue(&self, thread_id: i64, stop_id: i64) -> Result<()> {
         let stop = self.offered_stop(thread_id, stop_id)?;
+        let waits = stop.holds_queue || stop.cause == TurnStopCause::Interrupted;
         anyhow::ensure!(
-            stop.holds_queue && self.drop_acceptance(thread_id)?,
+            waits && self.drop_acceptance(thread_id)?,
             "chat {thread_id} is not waiting to continue"
         );
         Ok(())
+    }
+
+    /// The request to continue cannot be sent, because the chat's agent does
+    /// not start. Take it back, so that the person is asked again; a chat at a
+    /// usage limit waits for them from here on. Returns whether there was one.
+    pub fn withdraw_continue(&self, thread_id: i64) -> Result<bool> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let withdrawn = self.drop_acceptance(thread_id)?;
+        if withdrawn {
+            tx.execute(
+                "UPDATE turn_stops SET parked_at = ?1
+                  WHERE thread_id = ?2 AND cause = 'usage_limit'
+                    AND cleared_at IS NULL AND parked_at IS NULL",
+                params![epoch_now(), thread_id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(withdrawn)
     }
 
     /// Put a message the agent never read back at the front of the queue.

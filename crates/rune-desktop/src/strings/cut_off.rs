@@ -4,7 +4,7 @@ pub const LABEL: &str = "Turn cut off";
 pub const TITLE: &str = "The agent was cut off";
 pub const WHY: &str = "It ended before it had finished its turn.";
 pub const AGAIN: &str = "It was cut off again soon after it was resumed.";
-pub const CONTINUING: &str = "It continues now.";
+pub const CONTINUING: &str = "It is about to continue.";
 pub const RESUME: &str = "Resume";
 pub const FAILED: &str = "The agent could not be resumed";
 

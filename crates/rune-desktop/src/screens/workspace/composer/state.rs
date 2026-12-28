@@ -33,6 +33,18 @@ pub struct Drafts {
     by_chat: HashMap<DraftKey, Draft>,
     sending: HashMap<u64, (DraftKey, Draft)>,
     next_ticket: u64,
+    /// The queued message each chat was editing when the screens were built
+    /// anew. Its text is among the drafts.
+    edits: HashMap<(DaemonId, i64), Editing>,
+}
+
+impl Drafts {
+    /// Whatever was on its way to the daemon will not be answered.
+    pub fn forget_answers(&mut self) {
+        for editing in self.edits.values_mut() {
+            editing.saving = false;
+        }
+    }
 }
 
 /// What the banner above the input reports. The agent session failing is
@@ -168,12 +180,28 @@ impl State {
         self.chats.entry(thread_id).or_default()
     }
 
-    /// The unsent messages, to carry across a switch of machine.
-    pub fn take_drafts(&mut self) -> Drafts {
+    /// The unsent messages on machine `leaving`, to carry across a switch of
+    /// machine or a fresh start.
+    pub fn take_drafts(&mut self, leaving: &DaemonId) -> Drafts {
+        for (thread_id, chat) in &mut self.chats {
+            if let Some(editing) = chat.editing.take() {
+                self.drafts.edits.insert((leaving.clone(), *thread_id), editing);
+            }
+        }
         std::mem::take(&mut self.drafts)
     }
 
-    pub fn put_drafts(&mut self, drafts: Drafts) {
+    /// Put them back, with the queued messages that were being edited on
+    /// machine `arriving` in their inputs again.
+    pub fn put_drafts(&mut self, drafts: Drafts, arriving: &DaemonId) {
         self.drafts = drafts;
+        let edits = std::mem::take(&mut self.drafts.edits);
+        for ((daemon, thread_id), editing) in edits {
+            if daemon == *arriving {
+                self.chat_mut(thread_id).editing = Some(editing);
+            } else {
+                self.drafts.edits.insert((daemon, thread_id), editing);
+            }
+        }
     }
 }
