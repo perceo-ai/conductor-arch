@@ -1,5 +1,6 @@
 //! The Changes panel: scopes, failures and answers that arrive late.
 
+mod names;
 mod parity;
 
 use archductor_core::archcar::protocol::{ArchcarEvent, WorkspaceChangeScope};

@@ -13,7 +13,7 @@ mod view;
 use rune::{TextEdit, Tx};
 
 use crate::commands;
-use crate::screens::workspace::{file_tab, files};
+use crate::screens::workspace::file_tab;
 use crate::state::{AppState, Route};
 use crate::update::{Msg, update};
 
@@ -89,11 +89,6 @@ pub fn open(app: &mut AppState, tx: &mut Tx) {
     palette.cursor_query.clear();
     palette.open = true;
     tx.focus(INPUT, false);
-    // The files of the workspace on screen can be searched too. This reads
-    // their list the first time, and again after they changed out of sight.
-    if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
-        files::update(app, files::Msg::Show(workspace));
-    }
 }
 
 pub fn close(app: &mut AppState) {

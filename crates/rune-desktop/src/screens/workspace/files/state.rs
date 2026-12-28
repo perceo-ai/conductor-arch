@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use rune_kit::{FileNode, FileTree, TreeModel};
 
 use super::super::Fetch;
+use crate::domain::fuzzy::Memo;
 
 /// The tree's element key. Its rows are keyed by path inside it.
 pub const TREE_KEY: &str = "files-tree";
@@ -15,9 +16,20 @@ pub struct Listing {
     pub load: Fetch<()>,
     /// The files, with which folders are open and where the cursor is.
     pub tree: Tree,
-    /// The files changed while this workspace was not on screen, so the
-    /// list is read again the next time it is.
+    /// Every file path, as the daemon listed them. The palette searches
+    /// these, whether or not their folders are open.
+    pub paths: Vec<String>,
+    /// What the palette found in `paths` for the letters last typed: each
+    /// file with its rank, best first.
+    pub found: Memo<Vec<(u32, String)>>,
+    /// The workspace has more files than the daemon listed.
+    pub truncated: bool,
+    /// The files may differ from this list, so it is read again the next
+    /// time something shows it. True until the first read.
     pub stale: bool,
+    /// A read is under way. Another waits for it, however often the files
+    /// change meanwhile.
+    pub(in crate::screens::workspace) reading: bool,
 }
 
 impl Default for Listing {
@@ -25,16 +37,26 @@ impl Default for Listing {
         Self {
             load: Fetch::Loading,
             tree: build(&[]),
-            stale: false,
+            paths: Vec::new(),
+            found: Memo::default(),
+            truncated: false,
+            stale: true,
+            reading: false,
         }
     }
 }
 
 impl Listing {
     /// Take a fresh list of paths. Folders that were open stay open and the
-    /// cursor stays where it was, as long as they are still there.
-    pub(super) fn replace(&mut self, files: &[String]) {
-        let mut tree = build(files);
+    /// cursor stays where it was, as long as they are still there. Returns
+    /// whether anything was rebuilt: most changes git reports are to files
+    /// already listed, and building a long tree again would hold up a frame.
+    pub(super) fn replace(&mut self, files: Vec<String>, truncated: bool) -> bool {
+        self.truncated = truncated;
+        if self.paths == files {
+            return false;
+        }
+        let mut tree = build(&files);
         for folder in open_folders(&self.tree) {
             if tree.is_branch(&folder) {
                 tree.set_expanded(&folder, true);
@@ -47,29 +69,9 @@ impl Listing {
             }
         }
         self.tree = tree;
-    }
-
-    /// The first `limit` file paths, top to bottom, whether or not their
-    /// folders are open. The palette searches these.
-    pub fn paths(&self, limit: usize) -> Vec<String> {
-        let tree = &self.tree;
-        let mut paths = Vec::new();
-        let mut pending: Vec<String> = tree.children(None).map(str::to_owned).collect();
-        pending.reverse();
-        while let Some(id) = pending.pop() {
-            if paths.len() >= limit {
-                break;
-            }
-            if tree.is_branch(&id) {
-                let mut inside: Vec<String> =
-                    tree.children(Some(&id)).map(str::to_owned).collect();
-                inside.reverse();
-                pending.append(&mut inside);
-            } else {
-                paths.push(id);
-            }
-        }
-        paths
+        self.paths = files;
+        self.found = Memo::default();
+        true
     }
 }
 
@@ -111,12 +113,11 @@ impl State {
         self.listings.entry(workspace.to_owned()).or_default()
     }
 
-    pub(super) fn has(&self, workspace: &str) -> bool {
-        self.listings.contains_key(workspace)
-    }
-
     pub(in crate::screens::workspace) fn rename(&mut self, from: &str, to: &str) {
-        if let Some(listing) = self.listings.remove(from) {
+        if let Some(mut listing) = self.listings.remove(from) {
+            // An answer on its way comes back under the old name.
+            listing.stale |= listing.reading;
+            listing.reading = false;
             self.listings.insert(to.to_owned(), listing);
         }
     }
@@ -139,13 +140,13 @@ mod tests {
     #[test]
     fn folders_start_closed_and_sort_before_files() {
         let mut listing = Listing::default();
-        listing.replace(&paths(&[
+        listing.replace(paths(&[
             "README.md",
             "src/main.rs",
             "src/ui/view.rs",
             "Cargo.toml",
             "docs/guide.md",
-        ]));
+        ]), false);
         assert_eq!(rows(&listing), ["docs", "src", "Cargo.toml", "README.md"]);
         listing.tree.set_expanded("src", true);
         assert_eq!(
@@ -158,18 +159,29 @@ mod tests {
     #[test]
     fn a_new_list_keeps_open_folders_and_the_cursor() {
         let mut listing = Listing::default();
-        listing.replace(&paths(&["src/main.rs", "src/ui/view.rs", "old/gone.rs"]));
+        listing.replace(paths(&["src/main.rs", "src/ui/view.rs", "old/gone.rs"]), false);
         listing.tree.set_expanded("src", true);
         listing.tree.set_expanded("src/ui", true);
         listing.tree.set_expanded("old", true);
         listing.tree.select("src/ui/view.rs");
 
-        listing.replace(&paths(&["src/main.rs", "src/new.rs", "src/ui/view.rs"]));
+        listing.replace(paths(&["src/main.rs", "src/new.rs", "src/ui/view.rs"]), false);
         assert_eq!(
             rows(&listing),
             ["src", "src/ui", "src/ui/view.rs", "src/main.rs", "src/new.rs"]
         );
         assert!(listing.tree.is_selected("src/ui/view.rs"));
         assert!(!listing.tree.contains("old"));
+    }
+
+    #[test]
+    fn the_same_list_again_rebuilds_nothing() {
+        let mut listing = Listing::default();
+        assert!(listing.replace(paths(&["a.rs", "b.rs"]), false));
+        assert!(!listing.replace(paths(&["a.rs", "b.rs"]), false));
+        assert!(!listing.replace(paths(&["a.rs", "b.rs"]), true));
+        assert!(listing.truncated, "the notice needs no new tree");
+        assert!(listing.replace(paths(&["a.rs", "c.rs"]), true));
+        assert_eq!(rows(&listing), ["a.rs", "c.rs"]);
     }
 }

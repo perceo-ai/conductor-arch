@@ -3,7 +3,7 @@ use archductor_core::workspace::ReviewComment;
 
 use super::super::diff_viewer;
 use super::{disk, review};
-use super::state::{Mode, SaveState, TextLoad};
+use super::state::{Mode, Place, SaveState, TextLoad};
 use super::super::workbench::{self, model::PanelId};
 use crate::daemon::DaemonError;
 use crate::domain::workspace_file::comments_on;
@@ -34,6 +34,12 @@ pub enum Msg {
         workspace: String,
         path: String,
         scope: WorkspaceChangeScope,
+    },
+    /// Open `path` in the editor with the text at `place` marked and in view.
+    OpenAt {
+        workspace: String,
+        path: String,
+        place: Place,
     },
     Close(String),
     SetMode {
@@ -110,6 +116,19 @@ fn open(app: &mut AppState, workspace: &str, path: &str, scope: WorkspaceChangeS
     show_diff(app, workspace);
 }
 
+/// The place is in the file's text, so the file shows that and not its diff.
+fn open_at(app: &mut AppState, workspace: &str, path: &str, place: Place) {
+    open(app, workspace, path, WorkspaceChangeScope::All, false);
+    let mode = Msg::SetMode {
+        workspace: workspace.to_owned(),
+        mode: Mode::Edit,
+    };
+    update(app, mode);
+    if let Some(file) = open_file(app, workspace) {
+        file.editor.go_to(place);
+    }
+}
+
 /// Have the diff view show the open file's changes, when Diff is the view
 /// on show. A commit that was open there gives way.
 pub(in crate::screens::workspace) fn show_diff(app: &mut AppState, workspace: &str) {
@@ -138,6 +157,11 @@ pub fn update(app: &mut AppState, msg: Msg) {
             path,
             scope,
         } => open(app, &workspace, &path, scope, true),
+        Msg::OpenAt {
+            workspace,
+            path,
+            place,
+        } => open_at(app, &workspace, &path, place),
         Msg::Close(workspace) => {
             app.screens.workspace.file_tab.tab_mut(&workspace).close();
             // The diff was this file's; a commit on show is not.
@@ -189,6 +213,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::Edited(workspace) => {
             if let Some(file) = open_file(app, &workspace) {
                 file.editor.refresh_dirty();
+                file.editor.forget_found();
                 file.editor.save = SaveState::Idle;
             }
         }

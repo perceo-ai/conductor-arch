@@ -26,6 +26,7 @@ use archductor_core::settings::{
     app_shared_settings_to_toml, repository_settings_from_toml, save_app_shared_settings_from_toml,
     save_repository_settings_from_toml, SettingsLayer,
 };
+use archductor_core::text_search::{TextSearchCut, TextSearchQuery};
 use archductor_core::workspace::{
     CreateWorkspace, LinkedDirectory, LocalChatHistoryMessage, LocalChatHistorySummary,
     ProcessRecord, ProcessStatus, SessionHarnessOptions, SessionKind, SessionLaunch, Workspace,
@@ -482,6 +483,15 @@ enum ArchcarCommand {
         #[command(subcommand)]
         command: ArchcarInteractionsCommand,
     },
+    /// Chats whose provider refused to go on: usage limit, spending, sign-in.
+    Stops {
+        /// Include the stops of chats that have since gone on.
+        #[arg(long)]
+        all: bool,
+        /// Print JSON, including the redacted shape of what the provider sent.
+        #[arg(long)]
+        json: bool,
+    },
     /// Everything that needs you across every workspace, most urgent first.
     Attention {
         /// Print the queue as JSON instead of one line per item.
@@ -726,6 +736,24 @@ enum ArchcarCommand {
     /// List plan markdown saved under the workspace's .context/plans/.
     ContextPlans {
         workspace: String,
+    },
+    /// Find text in a workspace's files. Ignored files are left out.
+    SearchFiles {
+        workspace: String,
+        text: String,
+        #[arg(long)]
+        match_case: bool,
+        #[arg(long)]
+        whole_word: bool,
+        /// Read the text as a regular expression, matched within one line.
+        #[arg(long)]
+        regex: bool,
+        /// Only files whose path contains this or matches it as a glob, such
+        /// as '*.rs' or 'src/**/*.ts'.
+        #[arg(long, value_name = "FILTER")]
+        path: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
     /// List files in a workspace checkout (for the file browser).
     WorkspaceFiles {
@@ -2365,6 +2393,34 @@ fn run_cli() -> Result<()> {
                         client.send(ArchcarRequest::ListContextPlans { workspace })?,
                     );
                 }
+                ArchcarCommand::SearchFiles {
+                    workspace,
+                    text,
+                    match_case,
+                    whole_word,
+                    regex,
+                    path,
+                    json,
+                } => {
+                    let query = TextSearchQuery {
+                        text,
+                        match_case,
+                        whole_word,
+                        regex,
+                        path_filter: path,
+                    };
+                    let response = client.send(ArchcarRequest::SearchWorkspaceText {
+                        workspace,
+                        query,
+                        place: None,
+                    })?;
+                    match response {
+                        ArchcarResponse::WorkspaceTextSearch { result, .. } if json => {
+                            println!("{}", serde_json::to_string_pretty(&result)?);
+                        }
+                        response => print_archcar_response(response),
+                    }
+                }
                 ArchcarCommand::WorkspaceFiles { workspace } => {
                     print_archcar_response(
                         client.send(ArchcarRequest::ListWorkspaceFiles { workspace })?,
@@ -2660,6 +2716,16 @@ fn run_cli() -> Result<()> {
                     print_archcar_response(
                         client.send(ArchcarRequest::GetPullRequestDraft { workspace })?,
                     );
+                }
+                ArchcarCommand::Stops { all, json } => {
+                    let response =
+                        client.send(ArchcarRequest::ListChatStops { include_past: all })?;
+                    match response {
+                        ArchcarResponse::ChatStops { stops } if json => {
+                            println!("{}", serde_json::to_string_pretty(&stops)?);
+                        }
+                        other => print_archcar_response(other),
+                    }
                 }
                 ArchcarCommand::Attention { json } => {
                     let response = client.send(ArchcarRequest::ListAttention {})?;
@@ -3488,7 +3554,17 @@ fn run_cli() -> Result<()> {
                         "{}",
                         store.merge_pull_request(&workspace, method.as_deref())?
                     );
-                    println!("Merged pull request for {workspace}");
+                    let merged = store
+                        .pull_request(&workspace)?
+                        .is_some_and(|pr| pr.state == "merged");
+                    if merged {
+                        println!("Merged pull request for {workspace}");
+                    } else {
+                        println!(
+                            "GitHub accepted the merge for {workspace} but has not merged it yet; \
+                             run `archductor pr view {workspace}` to check again"
+                        );
+                    }
                 }
             }
         }
@@ -5160,10 +5236,57 @@ fn print_archcar_response(response: ArchcarResponse) {
                 println!("{} {}", plan.path, plan.title);
             }
         }
-        ArchcarResponse::WorkspaceFiles { workspace, files } => {
+        ArchcarResponse::WorkspaceFiles {
+            workspace,
+            files,
+            truncated,
+        } => {
             println!("workspace_files {} {}", workspace, files.len());
+            let listed = files.len();
             for f in files {
                 println!("{f}");
+            }
+            // Beside the list, not in it, so the paths can still be piped.
+            if truncated {
+                eprintln!("This workspace has more files. Only the first {listed} are listed.");
+            }
+        }
+        ArchcarResponse::WorkspaceTextSearch { result, .. } => {
+            for line in &result.lines {
+                println!(
+                    "{}:{}:{}: {}",
+                    observe::terminal_safe(&line.path),
+                    line.line,
+                    line.column,
+                    observe::terminal_safe(&line.text)
+                );
+            }
+            // Beside the results, not in them, so they can still be piped.
+            match result.cut {
+                Some(TextSearchCut::Lines) => {
+                    eprintln!("There are more matches. Only the first ones are listed.");
+                }
+                Some(TextSearchCut::LinesInFile) => {
+                    eprintln!("Some files have more matches than are listed.");
+                }
+                Some(TextSearchCut::LongLines) => {
+                    eprintln!("Only the start of very long lines was searched.");
+                }
+                Some(TextSearchCut::Replaced) => {
+                    eprintln!("A newer search stopped this one.");
+                }
+                Some(TextSearchCut::Time) => {
+                    eprintln!("The search took too long and stopped. There may be more matches.");
+                }
+                None if result.lines.is_empty() => eprintln!("No matches."),
+                None => {}
+            }
+            match result.skipped {
+                0 => {}
+                1 => eprintln!("1 file was not searched: it is over 2 MB or not UTF-8 text."),
+                files => {
+                    eprintln!("{files} files were not searched: over 2 MB or not UTF-8 text.");
+                }
             }
         }
         ArchcarResponse::WorkspaceFileContent {
@@ -5713,6 +5836,26 @@ fn print_archcar_response(response: ArchcarResponse) {
             }
             if let Some(error) = task.error {
                 eprintln!("error: {error}");
+            }
+        }
+        ArchcarResponse::ChatStops { stops } => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs() as i64);
+            println!("chat_stops {}", stops.len());
+            for stop in stops {
+                println!(
+                    "chat {:<5} {:<24} {:<8} {}{}",
+                    stop.thread_id,
+                    stop.workspace,
+                    stop.provider,
+                    stop.describe(now),
+                    if stop.cleared_at.is_some() {
+                        " (went on since)"
+                    } else {
+                        ""
+                    }
+                );
             }
         }
         ArchcarResponse::BackgroundTasks { tasks } => {
@@ -8528,6 +8671,28 @@ mod tests {
             command_of(&["archductor", "archcar", "attention", "--json"]),
             Command::Archcar {
                 command: ArchcarCommand::Attention { json: true }
+            }
+        ));
+    }
+
+    #[test]
+    fn stops_lists_current_stops_unless_asked_for_all() {
+        assert!(matches!(
+            command_of(&["archductor", "archcar", "stops"]),
+            Command::Archcar {
+                command: ArchcarCommand::Stops {
+                    all: false,
+                    json: false
+                }
+            }
+        ));
+        assert!(matches!(
+            command_of(&["archductor", "archcar", "stops", "--all", "--json"]),
+            Command::Archcar {
+                command: ArchcarCommand::Stops {
+                    all: true,
+                    json: true
+                }
             }
         ));
     }

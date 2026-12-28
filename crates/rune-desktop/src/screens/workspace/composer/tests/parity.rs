@@ -313,6 +313,53 @@ fn a_failed_agent_session_is_said_in_the_banner_and_can_be_dismissed() {
     assert!(!harness.has(&control(keys::BANNER)), "{:?}", harness.keys());
 }
 
+fn fail(harness: &mut Harness) {
+    harness.emit(ArchcarEvent::SessionError {
+        session_id: Some(SESSION),
+        thread_id: Some(THREAD),
+        message: "Not logged in".to_owned(),
+    });
+    // The daemon says this straight after a failed turn: the agent can take
+    // another message.
+    harness.emit(ArchcarEvent::SessionReady { session_id: SESSION, thread_id: THREAD });
+}
+
+fn started(replayed: bool) -> ArchcarEvent {
+    ArchcarEvent::SessionStarted {
+        session_id: SESSION,
+        thread_id: THREAD,
+        workspace: crate::testing::fixtures::FIRST_WORKSPACE.to_owned(),
+        kind: archductor_core::session_kind::SessionKind::CLAUDE,
+        pid: 1,
+        replayed,
+        ready: replayed,
+        runtime_state: None,
+    }
+}
+
+#[test]
+fn a_failed_turn_stays_said_until_the_agent_is_restarted() {
+    let mut harness = Desk::default().open();
+    fail(&mut harness);
+    assert!(harness.has_text("Not logged in"), "{:?}", harness.texts());
+    harness.emit(started(true));
+    assert!(harness.has(&control(keys::BANNER)), "a reconnect is not a restart");
+    harness.emit(started(false));
+    assert!(!harness.has(&control(keys::BANNER)), "{:?}", harness.texts());
+}
+
+#[test]
+fn sending_the_next_message_takes_the_failure_down() {
+    let desk = Desk::default();
+    desk.set_session(Some(AgentSessionState::WaitingForInput));
+    let mut harness = desk.open();
+    fail(&mut harness);
+    assert!(harness.has(&control(keys::BANNER)));
+    type_text(&mut harness, "Try again");
+    harness.click(&control(keys::SEND));
+    assert!(!harness.has(&control(keys::BANNER)), "{:?}", harness.texts());
+}
+
 /// Composer input: "placeholder varies with plan state", when the daemon
 /// changes the mode itself.
 #[test]

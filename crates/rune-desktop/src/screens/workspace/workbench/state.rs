@@ -150,6 +150,16 @@ pub fn active(app: &AppState) -> &Preset {
     active_for(app, workspace(app))
 }
 
+/// Whether `panel` can be seen in the workspace on show: its tab is the one
+/// chosen, in a group that is not folded.
+#[must_use]
+pub fn is_showing(app: &AppState, panel: PanelId) -> bool {
+    let layout = &active(app).layout;
+    layout
+        .leaf_of(panel)
+        .is_some_and(|leaf| !leaf.collapsed && leaf.active_panel() == Some(panel))
+}
+
 /// The preset `workspace` is drawn in, whichever pane it is in.
 #[must_use]
 pub fn active_for<'a>(app: &'a AppState, workspace: Option<&WorkspaceFacts>) -> &'a Preset {

@@ -30,7 +30,7 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> Option<El> {
     let standing = copy::standing(&strip);
 
     let tally = tally(ui, &strip);
-    let title = ui::label(&copy::title(&strip), typography::CAPTION, ink(theme, strip.standing.tone())).truncate();
+    let title = ui::line(&copy::title(&strip), typography::CAPTION, ink(theme, strip.standing.tone()));
     // Beside a tally the words keep their width and the tally is cut short
     // instead: where things stand matters more than the count behind it.
     let title = if tally.is_some() { title.shrink_by(0.0) } else { title };
@@ -110,8 +110,7 @@ fn number(app: &AppState, ui: &Ui, workspace: &str, strip: &Strip) -> Option<El>
 fn tally(ui: &Ui, strip: &Strip) -> Option<El> {
     let tally = strip.counts.map(copy::tally).filter(|tally| !tally.is_empty())?;
     Some(
-        ui::label(&tally, typography::CAPTION, ui.theme.text.label)
-            .truncate()
+        ui::line(&tally, typography::CAPTION, ui.theme.text.label)
             .min_w(0.0)
             .key("pull-request-tally"),
     )

@@ -5,6 +5,7 @@ use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest};
 
 use super::{Msg, apply_archductors, apply_workspaces, update};
 use crate::daemon::{DaemonError, DaemonId};
+use crate::screens::workspace::workbench::{self, model::PanelId};
 use crate::state::{Connection, List, Load, Route};
 use crate::testing::{Harness, fixtures};
 
@@ -307,6 +308,10 @@ fn sent_after(app: &Harness, skip: usize) -> Vec<ArchcarRequest> {
 #[test]
 fn the_stream_coming_back_after_the_workspaces_failed_reads_what_is_open_again() {
     let mut app = on_first_workspace();
+    // The file list is read only while something shows it.
+    app.change(|state| {
+        workbench::update(state, workbench::Msg::Activate(PanelId::Files));
+    });
     // Back with no gap: the lists are read, and nothing more.
     let before = app.daemon.requests().len();
     app.dispatch(Msg::Connected);

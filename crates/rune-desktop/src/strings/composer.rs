@@ -47,6 +47,9 @@ pub const SEND_FAILED_HINT: &str = "It is back in the box. Send it again, or res
 pub const SESSION_FAILED: &str = "The agent stopped";
 pub const SESSION_FAILED_HINT: &str =
     "Restart it to carry on. Queued messages are sent once it is ready.";
+/// The turn failed and the agent lives: a new message is all it takes.
+pub const TURN_FAILED: &str = "The last message failed";
+pub const TURN_FAILED_HINT: &str = "Send a message to try again.";
 pub const CHANGE_FAILED: &str = "That change was not saved";
 pub const RESTART_AGENT: &str = "Restart agent";
 pub const DISMISS: &str = "Dismiss";

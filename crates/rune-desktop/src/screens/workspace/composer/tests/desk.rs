@@ -294,6 +294,7 @@ impl Desk {
             }),
             ArchcarRequest::ListWorkspaceFiles { workspace } => Some(ArchcarResponse::WorkspaceFiles {
                 workspace: workspace.clone(),
+                truncated: false,
                 files: [
                     "README.md",
                     "crates/payments/src/retry.rs",

@@ -127,8 +127,7 @@ fn header(ui: &Ui, workspace: &str, file: &OpenFile) -> El {
         .items_center()
         .child(icon(ui::file_icon(&file.path), size::ICON))
         .child(
-            ui::label(&file.path, typography::BODY_STRONG, theme.text.heading)
-                .truncate()
+            ui::path(&file.path, typography::BODY_STRONG, theme.text.heading)
                 .shrink()
                 .min_w(0.0)
                 .key("file-path"),

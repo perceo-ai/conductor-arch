@@ -391,6 +391,15 @@ pub enum HarnessEffect {
         message: String,
         retry_after_ms: Option<u64>,
     },
+    /// The provider refused to go on with the turn. Comes before the
+    /// `TurnCompleted` it explains, so whoever reacts to the turn's end can
+    /// already look up why it ended.
+    TurnStopped(crate::turn_stop::TurnStop),
+    /// A turn ended well, so whatever stopped the chat before is over.
+    TurnStopLifted,
+    /// What the agent says it has used so far. Comes before the
+    /// `TurnCompleted` of the turn it was reported with.
+    UsageReported(crate::usage_records::UsageReport),
     Warning(String),
     Fatal(String),
     ResumeRequired,

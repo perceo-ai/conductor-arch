@@ -179,6 +179,7 @@ pub fn guest_event(event: &ArchcarEvent, access: AccessLevel) -> Option<ArchcarE
         | ArchcarEvent::SessionMessagesUpdated { .. }
         | ArchcarEvent::ChatQueueUpdated { .. }
         | ArchcarEvent::ChatPlanUpdated { .. }
+        | ArchcarEvent::ChatStopChanged { .. }
         | ArchcarEvent::SessionError { .. }
         | ArchcarEvent::ProviderInteractionRequested { .. }
         | ArchcarEvent::ProviderInteractionResolved { .. }

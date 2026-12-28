@@ -68,6 +68,7 @@ pub const fn verb(kind: RowKind) -> &'static str {
         RowKind::Command | RowKind::Process => "Ran",
         RowKind::Background => "Background",
         RowKind::Error => "Error",
+        RowKind::Retry => "Retrying",
         RowKind::File => "Read",
         RowKind::Diff => "Edited",
         RowKind::HookFeedback => "Hook",

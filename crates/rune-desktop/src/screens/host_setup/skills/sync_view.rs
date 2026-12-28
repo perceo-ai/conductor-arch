@@ -4,7 +4,7 @@
 //! so every write is listed before any is made.
 
 use archductor_core::skill_sync::SyncPlan;
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, col, row};
 use rune_kit::{Button, ButtonVariant, Checkbox};
 
 use super::sync::{self, Choice, DIALOG, Item, Kind, State, Write};
@@ -15,7 +15,8 @@ use crate::strings::dialog as dialog_copy;
 use crate::strings::host_setup::skills as copy;
 use crate::theme::{size, space, typography};
 use crate::ui::dialog::{Dialog, DialogWidth};
-use crate::ui::{AsyncAction, Ui, label, overlay};
+use crate::ui::{self, AsyncAction, Ui, label, overlay};
+use crate::ui::ScrollFaded as _;
 
 /// Draw the dialog into the overlay layer when it is open.
 pub fn dialog(app: &AppState, ui: &mut Ui) {
@@ -179,7 +180,7 @@ fn items(ui: &Ui, state: &State, names: &Names, plan: &SyncPlan) -> El {
                 .w_full()
                 .max_h(size::SWATCH)
                 .gap(space::MD)
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll_faded()
                 .children(rows)
                 .key("sync-items"),
         )
@@ -218,7 +219,7 @@ fn preview(ui: &Ui, state: &State, names: &Names) -> El {
                 .w_full()
                 .max_h(size::SWATCH)
                 .gap(space::MD)
-                .scroll(ScrollSpec { stick_bottom: false })
+                .scroll_faded()
                 .children(lines)
                 .key("sync-preview"),
         )
@@ -239,12 +240,11 @@ fn line(ui: &Ui, names: &Names, write: &Write) -> El {
         .gap(space::MD)
         .child(label(kind, typography::CAPTION_STRONG, theme.text.faint))
         .child(
-            label(
+            ui::line(
                 &copy::write_line(&write.item, &names.display(&write.agent)),
                 typography::SMALL_STRONG,
                 theme.text.body,
-            )
-            .truncate(),
+            ),
         );
     let overwrite = write
         .overwrite

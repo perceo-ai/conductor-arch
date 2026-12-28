@@ -455,5 +455,6 @@ fn a_chat_that_cannot_be_read_says_so_and_can_be_retried() {
     harness.assert_accessible();
 }
 
+mod failure;
 mod running;
 mod wiring;

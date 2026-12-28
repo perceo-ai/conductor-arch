@@ -15,7 +15,6 @@ pub(super) fn is_showing(app: &AppState, workspace: &str) -> bool {
 
 pub fn on_enter(app: &mut AppState) {
     if let Some(workspace) = app.nav.workspace().map(str::to_owned) {
-        files::update(app, files::Msg::Show(workspace.clone()));
         file_tab::update(app, file_tab::Msg::Refresh(workspace));
     }
 }
@@ -35,6 +34,7 @@ pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
             let state = &mut app.screens.workspace;
             state.files.rename(old_name, new_name);
             state.file_tab.rename(old_name, new_name);
+            state.search.rename(old_name, new_name);
         }
         _ => {}
     }

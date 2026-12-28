@@ -243,6 +243,11 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   staged concatenated under headings), whose sections overlapped. `scope`
   defaults to `"all"`, so clients that omit it keep the old default view.
   `get_commit_diff` takes an optional `path` to narrow a commit to one file.
+- Stopped chats: `list_chat_stops { include_past }` returns `chat_stops { stops }`,
+  one per chat whose provider refused to go on, with `cause` (`usage_limit`,
+  `spend_cap`, `sign_in`, `rate_limit`, `unclear`), `window` and `resets_at`.
+  `chat_stop_changed { thread_id }` says to read it again. Treat `unclear` as
+  "do nothing automatically". CLI: `archductor archcar stops`.
 - Attention: `list_attention` returns `attention { queue }`, one ranked list of
   what needs a human across every workspace on this daemon (read-only; cost
   grows with active workspaces, so the daemon serves one derivation to every

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use rune::TextEdit;
 
@@ -41,6 +42,43 @@ pub enum SaveState {
     Failed(String),
 }
 
+/// Text in a file, as a search finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    /// From 1.
+    pub line: u32,
+    /// Where it starts in the line, in characters, from 1.
+    pub column: u32,
+    /// In characters. It ends with its line at the latest.
+    pub length: u32,
+}
+
+impl Place {
+    /// Where this is in `text`, in bytes. A file that has changed since may
+    /// be shorter: the nearest place that still exists.
+    fn bytes(self, text: &str) -> Range<usize> {
+        let line = self.line.saturating_sub(1) as usize;
+        let (starts, line) = text
+            .split_inclusive('\n')
+            .scan(0, |at, line| {
+                let start = *at;
+                *at += line.len();
+                Some((start, line.trim_end_matches(['\n', '\r'])))
+            })
+            .take(line.saturating_add(1))
+            .last()
+            .unwrap_or_default();
+        let byte = |chars: usize| {
+            line.char_indices()
+                .nth(chars)
+                .map_or(line.len(), |(byte, _)| byte)
+        };
+        let from = self.column.saturating_sub(1) as usize;
+        let to = from.saturating_add(self.length as usize);
+        starts + byte(from)..starts + byte(to)
+    }
+}
+
 /// An edit set aside when its file left the tab.
 struct Draft {
     text: String,
@@ -65,9 +103,52 @@ pub struct Editor {
     /// about a file state that no longer holds, and is dropped.
     pub(super) revision: u64,
     draft: Option<Draft>,
+    /// Where to go once the text is here.
+    go_to: Option<Place>,
+    /// The text last gone to, in bytes of the buffer. Marked until the text
+    /// changes.
+    found: Option<Range<usize>>,
+    /// `found` has yet to be scrolled to.
+    reveal: bool,
 }
 
 impl Editor {
+    /// Show `place`: now, or as soon as the text has been read.
+    pub(super) fn go_to(&mut self, place: Place) {
+        self.go_to = Some(place);
+        self.arrive();
+    }
+
+    fn arrive(&mut self) {
+        if self.load != TextLoad::Ready {
+            return;
+        }
+        let Some(place) = self.go_to.take() else {
+            return;
+        };
+        let found = place.bytes(&self.buffer.text);
+        self.buffer.set_selection(found.start, found.end);
+        self.found = Some(found);
+        self.reveal = true;
+    }
+
+    /// The text to mark as found.
+    #[must_use]
+    pub fn found(&self) -> Option<Range<usize>> {
+        self.found.clone()
+    }
+
+    /// Whether there is found text to scroll to. Asked once.
+    pub(super) fn take_reveal(&mut self) -> bool {
+        std::mem::take(&mut self.reveal)
+    }
+
+    /// The text is no longer what was searched.
+    pub(super) fn forget_found(&mut self) {
+        self.found = None;
+        self.reveal = false;
+    }
+
     pub(super) fn next_revision(&mut self) -> u64 {
         self.revision += 1;
         self.revision
@@ -88,10 +169,12 @@ impl Editor {
             _ => self.show(content),
         }
         self.load = TextLoad::Ready;
+        self.arrive();
     }
 
     /// Show `content` as the file's text, with nothing unsaved.
     pub(super) fn show(&mut self, content: String) {
+        self.forget_found();
         self.buffer.replace_text(content.clone());
         self.on_disk = content;
         self.dirty = false;
@@ -279,12 +362,51 @@ impl State {
 mod tests {
     use archductor_core::archcar::protocol::WorkspaceChangeScope;
 
-    use super::{Editor, FileTab, Mode, TextLoad};
+    use super::{Editor, FileTab, Mode, Place, TextLoad};
 
     fn edit(tab: &mut FileTab, text: &str) {
         let editor = &mut tab.open.as_mut().unwrap().editor;
         editor.buffer.replace_text(text);
         editor.refresh_dirty();
+    }
+
+    #[test]
+    fn a_place_is_found_in_characters_and_kept_inside_the_text() {
+        let at = |text: &str, line, column, length| {
+            let place = Place {
+                line,
+                column,
+                length,
+            };
+            let range = place.bytes(text);
+            (range.clone(), text[range].to_owned())
+        };
+        let text = "one\r\nd\u{e9}j\u{e0} vu\nlast";
+        assert_eq!(at(text, 1, 1, 3), (0..3, "one".to_owned()));
+        assert_eq!(at(text, 2, 6, 2).1, "vu");
+        assert_eq!(at(text, 2, 1, 4).1, "d\u{e9}j\u{e0}");
+        assert_eq!(at(text, 1, 2, 90).1, "ne", "a match ends with its line");
+        assert_eq!(at(text, 3, 90, 2).0, text.len()..text.len());
+        assert_eq!(at(text, 90, 1, 4).1, "last", "a file that got shorter");
+        assert_eq!(at(text, 0, 0, 1).1, "o");
+        assert_eq!(at("", 5, 5, 5).0, 0..0);
+    }
+
+    #[test]
+    fn found_text_is_gone_to_once_and_forgotten_when_the_text_changes() {
+        let mut editor = Editor::default();
+        editor.go_to(Place {
+            line: 2,
+            column: 1,
+            length: 3,
+        });
+        assert!(!editor.take_reveal(), "the text is not here yet");
+        editor.loaded("one\ntwo\n".to_owned());
+        assert_eq!(editor.found(), Some(4..7));
+        assert!(editor.take_reveal());
+        assert!(!editor.take_reveal());
+        editor.show("other\n".to_owned());
+        assert_eq!(editor.found(), None);
     }
 
     #[test]

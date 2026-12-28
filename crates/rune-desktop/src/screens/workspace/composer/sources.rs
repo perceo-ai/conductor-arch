@@ -4,7 +4,9 @@
 use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use archductor_core::session_kind::SessionKind;
 
-use super::state::Agent;
+use super::super::files::Files;
+use super::state::{Agent, Mentionable};
+use crate::domain::fuzzy::Memo;
 use crate::expect_response;
 use crate::state::AppState;
 
@@ -61,7 +63,10 @@ pub fn load_files(app: &mut AppState, workspace: &str) {
     let workspace = workspace.to_owned();
     app.daemon.request(request, move |app, response| {
         let paths = response.and_then(|response| {
-            expect_response!(response, ArchcarResponse::WorkspaceFiles { files, .. } => files)
+            expect_response!(response, ArchcarResponse::WorkspaceFiles { files, truncated, .. } => Mentionable {
+                files: Files { paths: files, truncated },
+                offered: Memo::default(),
+            })
         });
         let files = &mut app.screens.workspace.composer.files;
         if files.entry(workspace.clone()).or_default().finish(paths) {

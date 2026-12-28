@@ -8,7 +8,7 @@ use std::ops::Range;
 use archductor_core::skills::Skill;
 
 use super::document::{Chip, file_name};
-use super::limits::{DESCRIPTION_QUERY_MIN, MENU_ROWS, PATHS_SEARCHED};
+use super::limits::{DESCRIPTION_QUERY_MIN, MENU_ROWS};
 use crate::domain::fuzzy;
 
 /// Which menu a mention opens.
@@ -70,13 +70,11 @@ pub struct Choice {
     pub detail: String,
 }
 
-/// The files to offer for `query`, best first. Only the first
-/// [`PATHS_SEARCHED`] paths are looked at, so a huge workspace stays quick.
+/// The files to offer for `query`, best first.
 #[must_use]
 pub fn files(paths: &[String], query: &str) -> Vec<Choice> {
     let mut ranked: Vec<(u32, &String)> = paths
         .iter()
-        .take(PATHS_SEARCHED)
         .filter_map(|path| Some((fuzzy::score(query, path)?, path)))
         .collect();
     ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.len().cmp(&b.1.len())));
@@ -141,7 +139,7 @@ pub fn step(cursor: usize, step: isize, rows: usize) -> usize {
 mod tests {
     use archductor_core::skills::Skill;
 
-    use super::{Kind, PATHS_SEARCHED, commands, files, step, trigger};
+    use super::{Kind, commands, files, step, trigger};
 
     fn skill(name: &str, description: &str, providers: &[&str]) -> Skill {
         Skill {
@@ -186,14 +184,12 @@ mod tests {
         assert_eq!(files(&paths, "zzz"), Vec::new());
     }
 
-    /// Mentions, "the first 1,000 paths": a path past the limit is not
-    /// looked at, however well it matches.
+    /// The daemon says how many paths there are to search; Electron looked at
+    /// the first 1,000 only, so later files could not be mentioned.
     #[test]
-    fn only_the_first_thousand_paths_are_searched() {
-        let mut paths: Vec<String> = (0..PATHS_SEARCHED).map(|n| format!("src/file_{n}.rs")).collect();
+    fn a_file_far_down_the_list_is_offered() {
+        let mut paths: Vec<String> = (0..5000).map(|n| format!("src/file_{n}.rs")).collect();
         paths.push("docs/zebra.md".to_owned());
-        assert_eq!(files(&paths, "zebra"), Vec::new());
-        paths.swap(PATHS_SEARCHED - 1, PATHS_SEARCHED);
         let offered = files(&paths, "zebra");
         assert_eq!(offered.len(), 1);
         assert_eq!(offered[0].detail, "docs/zebra.md");

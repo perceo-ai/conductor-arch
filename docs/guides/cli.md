@@ -29,6 +29,7 @@ archductor remote status             # which daemon this machine talks to
 archductor service status            # is the background service installed and running
 archductor archcar providers         # every agent this build knows, and how far it drives each
 archductor archcar usage             # plan quota left per signed-in provider; --refresh to re-probe
+archductor archcar stops             # chats stopped by a usage limit, spending or sign-in; --all for past ones
 archductor archcar inventory-snapshot  # repositories, workspaces, and active chats in one request
 ```
 
@@ -351,7 +352,7 @@ archductor pr checks fix-auth
 archductor pr summary fix-auth --agent-prompt
 archductor pr resolve-thread fix-auth <thread-id>
 archductor pr reopen-thread fix-auth <thread-id>
-archductor pr merge fix-auth --method squash
+archductor pr merge fix-auth --method squash          # refuses unless GitHub has the workspace's exact commit
 
 archductor archcar pr-draft fix-auth
 archductor archcar pr-readiness fix-auth

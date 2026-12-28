@@ -1,6 +1,6 @@
 //! The background-task strip: agents working with nobody at the keyboard.
 
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, col, row};
 use rune_kit::{Button, ButtonVariant};
 
 use super::model::visible_tasks;
@@ -11,6 +11,7 @@ use crate::state::{AppState, Load, Route};
 use crate::strings::dashboard as copy;
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, StatusTone, Ui, label};
+use crate::ui::ScrollFaded as _;
 
 /// The button that opens the new-task dialog, which gets focus back.
 const NEW_TASK_KEY: &str = "background-task-new";
@@ -78,9 +79,7 @@ pub fn strip(app: &AppState, ui: &Ui, repository: Option<&str>) -> Option<El> {
                 // Many tasks scroll inside the strip, so the board below is
                 // never pushed out of the window. The cap is a popup list's.
                 .max_h(size::POPUP_MAX_HEIGHT)
-                .scroll(ScrollSpec {
-                    stick_bottom: false,
-                })
+                .scroll_faded()
                 .role("list")
                 .label(copy::TASKS)
                 .children(tasks.into_iter().map(|task| task_row(app, ui, task))),
@@ -117,13 +116,9 @@ fn task_row(app: &AppState, ui: &Ui, task: &BackgroundTaskFacts) -> El {
         .grow(1.0)
         .shrink()
         .gap(space::HAIR)
-        .child(label(&task.title, typography::BODY_STRONG, theme.text.heading).truncate());
+        .child(ui::line(&task.title, typography::BODY_STRONG, theme.text.heading));
     let words = match &task.detail {
-        Some(detail) => words.child(
-            label(detail, typography::SMALL, theme.text.label)
-                .truncate()
-                .help(detail.clone()),
-        ),
+        Some(detail) => words.child(ui::line(detail, typography::SMALL, theme.text.label)),
         None => words,
     };
     let line = row()

@@ -37,6 +37,7 @@ pub const fn verb(verb: Verb) -> &'static str {
         Verb::Deleted => "Deleted",
         Verb::Background => "Background",
         Verb::Error => "Error",
+        Verb::Retrying => "Retrying the request",
         Verb::Hook => "Hook",
         Verb::Subagent => "Subagent",
         Verb::Todos => "To-dos",

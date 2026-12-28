@@ -1,7 +1,7 @@
 use rune::{El, PointerPress, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, FileNode, Tree, TreeItem, TreeStyle};
 
-use super::super::{Fetch, file_tab};
+use super::super::{Fetch, file_tab, search};
 use super::{Msg, TREE_KEY, update};
 use crate::os::open::{self, Opener, PathKind};
 use crate::state::AppState;
@@ -25,17 +25,34 @@ pub fn view(app: &AppState, ui: &Ui, workspace: &str) -> El {
         }
         Fetch::Ready(()) => tree(app, ui, workspace),
     };
+    let cut = (matches!(listing.load, Fetch::Ready(())) && listing.truncated).then(|| {
+        ui::label(
+            &copy::first_files(listing.paths.len()),
+            typography::SMALL,
+            ui.theme.text.label,
+        )
+        .wrap()
+        .px(space::LG)
+        .pb(space::XS)
+        .role("status")
+        .key("files-cut")
+    });
     let heading = ui::label(copy::PANEL, typography::SMALL, ui.theme.text.label)
         .px(space::LG)
         .pt(space::MD)
         .pb(space::XS)
         .a11y_hidden();
-    col()
+    let panel = col()
         .h_full()
         .min_h(0.0)
         .fill(ui.theme.surface.panel.into())
         .child(heading)
-        .child(body)
+        .child(search::form(app, ui, workspace));
+    let panel = match search::results(app, ui, workspace) {
+        Some(results) => panel.child(results),
+        None => panel.children(cut).child(body),
+    };
+    panel
         .role("region")
         .label(copy::PANEL)
         .key("files-panel")

@@ -12,6 +12,7 @@ use crate::provider_interactions::ProviderInteractionRecord;
 use crate::self_update::{AppliedUpdate, UpdateStatus};
 use crate::service::{InstallService, ServiceDoctorReport, ServiceStatus};
 use crate::session_state::AgentSessionState;
+use crate::text_search::{TextSearchQuery, TextSearchResult};
 use crate::workspace::{
     ChatEventRecord, ChatMessageRecord, Checkpoint, DiffFileSummary, ReviewComment,
     SessionHarnessOptions, SessionKind, Todo,
@@ -345,6 +346,15 @@ pub enum ArchcarRequest {
     },
     ListWorkspaceFiles {
         workspace: String,
+    },
+    /// Find text in a workspace's files.
+    SearchWorkspaceText {
+        workspace: String,
+        query: TextSearchQuery,
+        /// Names where the search was typed, such as one window's search box.
+        /// A newer search from the same place stops an older one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<String>,
     },
     ReadWorkspaceFile {
         workspace: String,
@@ -966,6 +976,12 @@ pub enum ArchcarRequest {
     },
     /// The cross-project attention queue: what needs the human, ranked.
     ListAttention {},
+    /// Chats whose provider refused to go on, and why. `include_past` adds
+    /// the stops of chats that have since gone on.
+    ListChatStops {
+        #[serde(default)]
+        include_past: bool,
+    },
     /// Every open Archductor (a manager chat that belongs to no workspace).
     ListArchductors {},
     GetArchductor {
@@ -1313,6 +1329,16 @@ pub enum ArchcarResponse {
     WorkspaceFiles {
         workspace: String,
         files: Vec<String>,
+        /// The workspace has more files than are listed here.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        truncated: bool,
+    },
+    WorkspaceTextSearch {
+        workspace: String,
+        /// The query this answers, so a late reply to an older one can be told
+        /// apart.
+        query: TextSearchQuery,
+        result: TextSearchResult,
     },
     WorkspaceFileContent {
         workspace: String,
@@ -1614,6 +1640,9 @@ pub enum ArchcarResponse {
     },
     BackgroundTasks {
         tasks: Vec<BackgroundTask>,
+    },
+    ChatStops {
+        stops: Vec<crate::turn_stop::ChatStop>,
     },
     PullRequestDraft {
         workspace: String,
@@ -2297,6 +2326,13 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ListWorkspaceFiles { workspace } => {
             format!("list_workspace_files workspace={workspace}")
         }
+        // Summaries reach the log, and people search for secrets.
+        ArchcarRequest::SearchWorkspaceText {
+            workspace, query, ..
+        } => format!(
+            "search_workspace_text workspace={workspace} chars={}",
+            query.text.chars().count()
+        ),
         ArchcarRequest::ReadWorkspaceFile { workspace, path } => {
             format!("read_workspace_file workspace={workspace} path={path}")
         }
@@ -2773,6 +2809,9 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::TickBackgroundTasks => "tick_background_tasks".to_owned(),
         ArchcarRequest::ListTasks { workspace } => format!("list_tasks workspace={workspace}"),
         ArchcarRequest::ListAttention {} => "list_attention".to_owned(),
+        ArchcarRequest::ListChatStops { include_past } => {
+            format!("list_chat_stops include_past={include_past}")
+        }
         ArchcarRequest::ListArchductors {} => "list_archductors".to_owned(),
         ArchcarRequest::GetArchductor { id } => format!("get_archductor id={id}"),
         ArchcarRequest::CreateArchductor {
@@ -3114,9 +3153,23 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         ArchcarResponse::ContextPlans { workspace, plans } => {
             format!("context_plans workspace={workspace} count={}", plans.len())
         }
-        ArchcarResponse::WorkspaceFiles { workspace, files } => {
-            format!("workspace_files workspace={workspace} count={}", files.len())
+        ArchcarResponse::WorkspaceFiles {
+            workspace,
+            files,
+            truncated,
+        } => {
+            format!(
+                "workspace_files workspace={workspace} count={} truncated={truncated}",
+                files.len()
+            )
         }
+        ArchcarResponse::WorkspaceTextSearch {
+            workspace, result, ..
+        } => format!(
+            "workspace_text_search workspace={workspace} lines={} cut={:?}",
+            result.lines.len(),
+            result.cut
+        ),
         ArchcarResponse::WorkspaceFileContent {
             workspace,
             path,
@@ -3405,6 +3458,7 @@ pub fn archcar_response_summary(response: &ArchcarResponse) -> String {
         ArchcarResponse::BackgroundTasks { tasks } => {
             format!("background_tasks count={}", tasks.len())
         }
+        ArchcarResponse::ChatStops { stops } => format!("chat_stops count={}", stops.len()),
         ArchcarResponse::Tasks { workspace, tasks } => {
             format!("tasks workspace={workspace} count={}", tasks.len())
         }
@@ -3560,6 +3614,9 @@ pub fn archcar_event_summary(event: &ArchcarEvent) -> String {
         ArchcarEvent::SessionMessagesUpdated { thread_id } => {
             format!("session_messages_updated thread_id={thread_id}")
         }
+        ArchcarEvent::ChatStopChanged { thread_id } => {
+            format!("chat_stop_changed thread_id={thread_id}")
+        }
         ArchcarEvent::ChatQueueUpdated { thread_id } => {
             format!("chat_queue_updated thread_id={thread_id}")
         }
@@ -3702,6 +3759,11 @@ pub enum ArchcarEvent {
         thread_id: i64,
     },
     ChatQueueUpdated {
+        thread_id: i64,
+    },
+    /// A chat's provider refused to go on, or the chat went on again. Read
+    /// `list_chat_stops` for the reason.
+    ChatStopChanged {
         thread_id: i64,
     },
     /// A chat entered or left plan mode, or its plan file changed.
@@ -4372,6 +4434,18 @@ mod tests {
     #[test]
     fn file_and_settings_requests_round_trip_and_summarize() {
         let cases: Vec<(ArchcarRequest, &str, &str)> = vec![
+            (
+                ArchcarRequest::SearchWorkspaceText {
+                    workspace: "ws".to_owned(),
+                    query: TextSearchQuery {
+                        text: "secret".to_owned(),
+                        ..TextSearchQuery::default()
+                    },
+                    place: None,
+                },
+                "\"type\":\"search_workspace_text\"",
+                "search_workspace_text workspace=ws chars=6",
+            ),
             (
                 ArchcarRequest::ReadWorkspaceFile {
                     workspace: "ws".to_owned(),

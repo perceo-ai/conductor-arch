@@ -277,6 +277,26 @@ impl RuntimeSessionStore {
         Ok(())
     }
 
+    pub fn record_turn_stop(
+        &self,
+        thread_id: i64,
+        stop: &crate::turn_stop::TurnStop,
+    ) -> Result<()> {
+        self.open()?.record_turn_stop(thread_id, stop)
+    }
+
+    pub fn record_usage(
+        &self,
+        thread_id: i64,
+        report: &crate::usage_records::UsageReport,
+    ) -> Result<bool> {
+        self.open()?.record_usage(thread_id, report)
+    }
+
+    pub fn clear_turn_stop(&self, thread_id: i64) -> Result<bool> {
+        self.open()?.clear_turn_stop(thread_id)
+    }
+
     fn open(&self) -> Result<WorkspaceStore> {
         WorkspaceStore::open(&self.db_path)
     }

@@ -1,6 +1,6 @@
 //! Draws History: header, the filter, and the list.
 
-use rune::{El, ScrollSpec, col, row};
+use rune::{El, col, row};
 use rune_kit::{Button, ButtonVariant};
 
 use super::model::{self, Row};
@@ -10,6 +10,7 @@ use crate::state::{AppState, Load, Route};
 use crate::strings::{self, history as copy, workspaces};
 use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, PageHeader, Segments, Ui, icons, label, workspace_menu};
+use crate::ui::ScrollFaded as _;
 
 pub fn view(app: &AppState, ui: &mut Ui) -> El {
     let filter = app.screens.history.filter;
@@ -35,9 +36,7 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
             .grow(1.0)
             .min_h(0.0)
             .gap(space::SM)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
+            .scroll_faded()
             .role("list")
             .label(copy::LIST)
             .children(rows)
@@ -84,8 +83,9 @@ fn item(app: &AppState, ui: &mut Ui, one: &Row) -> El {
         .grow(1.0)
         .shrink()
         .gap(space::HAIR)
-        .child(label(&one.title, typography::BODY_STRONG, theme.text.heading).truncate())
-        .child(label(&meta, typography::SMALL, theme.text.label).truncate());
+        .child(ui::line(&one.title, typography::BODY_STRONG, theme.text.heading)
+                .key(format!("history-title-{}", one.name)))
+        .child(ui::line(&meta, typography::SMALL, theme.text.label));
     let name = one.name.clone();
     let opens = row()
         .grow(1.0)
