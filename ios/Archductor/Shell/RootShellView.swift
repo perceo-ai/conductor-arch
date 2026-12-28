@@ -30,6 +30,9 @@ struct RootShellView: View {
             case .found(let workspace, let threadID):
                 shell.open(workspace: workspace, threadID: threadID)
                 model.clearChatOpenRequest()
+            case .archductor(let id, _):
+                shell.show(.archductor(id: id))
+                model.clearChatOpenRequest()
             case .notFound:
                 showMissingChat = true
                 model.clearChatOpenRequest()

@@ -33,6 +33,9 @@ public struct NotificationTap: Sendable, Equatable {
 public enum ChatThreadLookup {
     public enum Resolution: Sendable, Equatable {
         case found(workspace: WorkspaceSummary, threadID: Int64)
+        /// An Archductor's chat, which belongs to no workspace and opens on
+        /// the Archductor's own page.
+        case archductor(id: Int64, threadID: Int64)
         /// The snapshot has no such thread, or its workspace is gone: the chat
         /// was deleted since the notification was sent.
         case notFound(threadID: Int64)
@@ -75,10 +78,14 @@ public enum ChatThreadLookup {
         activeDaemonID: String?,
         activeDaemonSelfID: String? = nil,
         workspaces: [WorkspaceSummary],
-        chatThreads: [String: [ChatThread]]
+        chatThreads: [String: [ChatThread]],
+        archductors: [Archductor] = []
     ) -> Resolution {
         if isFromAnotherDaemon(tap, activeDaemonID: activeDaemonID, activeDaemonSelfID: activeDaemonSelfID) {
             return .notFound(threadID: tap.threadID)
+        }
+        if let archductor = archductors.first(where: { $0.threadID == tap.threadID }) {
+            return .archductor(id: archductor.id, threadID: tap.threadID)
         }
         return resolve(threadID: tap.threadID, workspaces: workspaces, chatThreads: chatThreads)
     }
@@ -162,5 +169,37 @@ extension WorkspacesStore {
             return NotificationContext()
         }
         return NotificationContext(workspace: chat.workspace, thread: chat.thread)
+    }
+}
+
+extension ArchductorsStore {
+    /// The notification context when `threadID` is an Archductor's chat, or
+    /// nil when the loaded list has no such Archductor. Worded as the daemon
+    /// words the push for it: "Archductor \u{b7} Release Captain".
+    public func notificationContext(forThread threadID: Int64) -> NotificationContext? {
+        guard let archductor = archductors.first(where: { $0.threadID == threadID }) else { return nil }
+        return NotificationContext(
+            workspace: "Archductor", chatTitle: archductor.name, provider: archductor.provider)
+    }
+}
+
+extension NotificationContext {
+    /// Names the chat an event is about, from whichever list has it.
+    ///
+    /// The workspace list never holds an Archductor's chat. A chat neither
+    /// list knows may be an Archductor made a moment ago, or one whose list is
+    /// still on its way after a connect, so that list is asked for once more
+    /// before the notification settles for a bare thread number.
+    @MainActor
+    public static func naming(
+        _ event: ArchcarEvent, workspaces: WorkspacesStore?, archductors: ArchductorsStore?
+    ) async -> NotificationContext {
+        guard let threadID = EventNotificationDescriptor.threadID(of: event) else {
+            return NotificationContext()
+        }
+        if let known = archductors?.notificationContext(forThread: threadID) { return known }
+        let chat = workspaces?.notificationContext(forThread: threadID) ?? NotificationContext()
+        guard chat == NotificationContext(), let archductors, await archductors.loadCurrent() else { return chat }
+        return archductors.notificationContext(forThread: threadID) ?? chat
     }
 }
