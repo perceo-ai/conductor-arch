@@ -133,6 +133,11 @@ impl RuntimeSessionStore {
             .mark_acknowledged(id, acknowledgement)
     }
 
+    /// See [`ProviderInputStore::settle_taken`].
+    pub fn settle_taken_provider_inputs(&self, process_id: i64) -> Result<()> {
+        self.provider_input_store.settle_taken(process_id)
+    }
+
     /// See [`ProviderInputStore::is_settled`].
     pub fn provider_input_is_settled(&self, id: &str) -> Result<bool> {
         self.provider_input_store.is_settled(id)
@@ -250,6 +255,13 @@ impl RuntimeSessionStore {
 
     pub fn update_session_process_pid(&self, process_id: i64, pid: u32) -> Result<()> {
         self.open()?.update_session_process_pid(process_id, pid)
+    }
+
+    /// See [`WorkspaceStore::record_interrupted_turn`]. Only for a message the
+    /// agent had taken in.
+    pub fn record_interrupted_turn(&self, process_id: i64) -> Result<()> {
+        self.open()?.record_interrupted_turn(process_id, false)?;
+        Ok(())
     }
 
     pub fn mark_session_process_exited(

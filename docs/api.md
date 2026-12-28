@@ -255,7 +255,12 @@ Near-parity across RPC, CLI (`archductor archcar <cmd>`), and MCP tools:
   continuing; `continue_chat { thread_id, stop_id, cancel }` accepts that or
   takes it back, with the `id` of the stop that made the offer, and fails when
   the chat has stopped anew since. `continues_at` says when it would, absent
-  for at once. `continuing` is set in between. `get_always_continue` and
+  for at once. `continuing` is set in between. A chat whose turn was cut off
+  because its agent or the daemon ended has the cause `interrupted` and
+  continues at once; `resume_interrupted_chats` does that for all of them,
+  except those with `cut_off_again`: cut off within ten minutes of being
+  resumed. They continue only one at a time, with `continue_chat`.
+  Treat a cause you do not know as `unclear`. `get_always_continue` and
   `set_always_continue { enabled }` answer `always_continue { enabled }`: whether
   later limits are accepted without asking. CLI: `archductor archcar stops`,
   `archductor archcar continue` and `archductor archcar always-continue`.

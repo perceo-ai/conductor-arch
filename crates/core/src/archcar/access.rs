@@ -252,6 +252,7 @@ mod tests {
             "set_project_default_preset",
             "queue_chat_input",
             "continue_chat",
+            "resume_interrupted_chats",
             "get_always_continue",
             "set_always_continue",
             "seed_chat_thread",

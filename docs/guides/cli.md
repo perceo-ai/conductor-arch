@@ -31,6 +31,7 @@ archductor archcar providers         # every agent this build knows, and how far
 archductor archcar usage             # plan quota left per signed-in provider; --refresh to re-probe
 archductor archcar stops             # chats stopped by a usage limit, spending or sign-in; --all for past ones
 archductor archcar continue 12       # continue chat 12 after its usage limit resets; --cancel to take it back
+archductor archcar continue --interrupted  # continue every chat whose turn a crash or restart cut off
 archductor archcar always-continue on  # do that for every limit from now on; `off` by default
 archductor archcar inventory-snapshot  # repositories, workspaces, and active chats in one request
 ```

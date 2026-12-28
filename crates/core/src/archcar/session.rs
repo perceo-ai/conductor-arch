@@ -1124,7 +1124,10 @@ fn apply_harness_effect(
                 status = harness_turn_status_label(status),
                 "managed harness turn completed"
             );
-            if let Err(err) = runtime_store.mark_provider_input_terminal(&local_input_id) {
+            if let Err(err) = runtime_store
+                .mark_provider_input_terminal(&local_input_id)
+                .and_then(|()| runtime_store.settle_taken_provider_inputs(started.session_id))
+            {
                 let _ = event_tx.send(ArchcarEvent::SessionError {
                     session_id: Some(started.session_id),
                     thread_id: Some(started.thread_id),
@@ -5831,6 +5834,15 @@ fn record_session_end(
             state.runtime_state = machine.state();
         }
     } else {
+        // Before the messages it had not read go back to the queue: those
+        // continue the chat by themselves.
+        if let Err(err) = runtime_store.record_interrupted_turn(session_id) {
+            warn!(
+                session_id,
+                error = %format!("{err:#}"),
+                "could not record that a turn was cut off"
+            );
+        }
         runtime_store
             .mark_session_process_exited(session_id, exit_code)
             .map_err(|err| {
@@ -6964,6 +6976,59 @@ mod tests {
                 event,
                 ArchcarEvent::SessionError { message, .. } if message == "limit reached"
             )));
+        }
+    }
+
+    /// Failure this guards: a message that joined a running turn was never
+    /// settled when the turn ended, so after a restart its finished chat
+    /// counted as cut off and was resumed for nothing.
+    #[test]
+    fn a_turn_that_ended_with_a_message_sent_into_it_was_not_cut_off() {
+        for ended in [true, false] {
+            let temp = tempfile::tempdir().unwrap();
+            let store = seeded_workspace_store(temp.path());
+            let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+            let started = released_and_written(&store, &runtime_store, "do it");
+            store.clear_turn_stop(started.thread_id).unwrap();
+            enqueue_provider_input(
+                &runtime_store,
+                &started,
+                "joined",
+                "and this",
+                None,
+                &ArchcarInputKind::User,
+                ArchcarInputDelivery::Immediate,
+                None,
+            )
+            .unwrap();
+            runtime_store.mark_provider_input_written("joined").unwrap();
+            let snapshot = Arc::new(Mutex::new(started.clone()));
+            let (event_tx, _event_rx) = mpsc::channel();
+            let acknowledged = |id: &str| HarnessEffect::InputAcknowledged {
+                local_input_id: id.to_owned(),
+            };
+            let mut effects = vec![acknowledged("held"), acknowledged("joined")];
+            if ended {
+                effects.push(HarnessEffect::TurnCompleted {
+                    local_input_id: "held".to_owned(),
+                    status: HarnessTurnStatus::Success,
+                });
+            }
+            for effect in effects {
+                apply_harness_effect(
+                    &runtime_store,
+                    &snapshot,
+                    &event_tx,
+                    &started,
+                    &mut None,
+                    &mut None,
+                    effect,
+                );
+            }
+            let cut_off = store
+                .record_interrupted_turn(started.session_id, true)
+                .unwrap();
+            assert_eq!(cut_off.is_some(), !ended);
         }
     }
 

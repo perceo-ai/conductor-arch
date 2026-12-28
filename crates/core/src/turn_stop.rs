@@ -45,11 +45,14 @@ const REFUSED_AGAIN_SECONDS: i64 = 60 * 60;
 /// How long a refused turn may take to end or go on before its message goes
 /// back to the queue. Claude's own end of the turn normally follows at once.
 const REFUSED_TURN_ENDS_SECONDS: i64 = 10;
+/// A chat cut off again this soon after the person resumed it may be what ends
+/// the agent or the daemon, so resuming all chats leaves it out.
+const CUT_OFF_AGAIN_SECONDS: i64 = 10 * 60;
 /// What the agent is told when the person accepts the offer to continue. The
 /// refused message is already in the provider's own history. A row in the queue
 /// with this text is how an accepted offer is recognised.
 pub const CONTINUE_INPUT: &str =
-    "A usage limit stopped your last turn before it finished. Continue where you left off.";
+    "Your last turn was stopped before it finished. Continue where you left off.";
 /// Shapes kept per stop: a provider may describe one stop in several messages.
 const MAX_SHAPES: usize = 4;
 const MAX_SHAPE_DEPTH: usize = 5;
@@ -66,7 +69,11 @@ pub enum TurnStopCause {
     SignIn,
     /// Too many requests just now. The provider CLI retries these itself.
     RateLimit,
+    /// The agent or the daemon ended in the middle of the turn. Nobody refused
+    /// anything, so it can go on whenever the person says so.
+    Interrupted,
     /// Not recognised. Never act on it automatically.
+    #[serde(other)]
     Unclear,
 }
 
@@ -77,6 +84,7 @@ impl TurnStopCause {
             Self::SpendCap => "spend_cap",
             Self::SignIn => "sign_in",
             Self::RateLimit => "rate_limit",
+            Self::Interrupted => "interrupted",
             Self::Unclear => "unclear",
         }
     }
@@ -88,6 +96,7 @@ impl TurnStopCause {
             "spend_cap" => Self::SpendCap,
             "sign_in" => Self::SignIn,
             "rate_limit" => Self::RateLimit,
+            "interrupted" => Self::Interrupted,
             _ => Self::Unclear,
         }
     }
@@ -175,6 +184,10 @@ pub struct ChatStop {
     /// now; absent when it would at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues_at: Option<i64>,
+    /// The turn was cut off within ten minutes of the person resuming the chat.
+    /// Resuming all chats leaves it out; it can still be continued by itself.
+    #[serde(default)]
+    pub cut_off_again: bool,
     #[serde(default)]
     pub shapes: Vec<Value>,
 }
@@ -236,6 +249,12 @@ impl ChatStop {
             }
             TurnStopCause::SignIn => "The agent is signed out; sign in again".to_owned(),
             TurnStopCause::RateLimit => "Too many requests in a short time".to_owned(),
+            TurnStopCause::Interrupted if self.cut_off_again => {
+                "The agent was cut off again soon after it was resumed".to_owned()
+            }
+            TurnStopCause::Interrupted => {
+                "The agent was cut off before it finished its turn".to_owned()
+            }
             TurnStopCause::Unclear => "The turn failed for a reason not recognised".to_owned(),
         }
     }
@@ -525,6 +544,8 @@ fn is_code(text: &str) -> bool {
 
 // ---- Storage -------------------------------------------------------------
 
+/// The last column is `cut_off_again`. In the stop's own row, a time of resuming
+/// that is not before the stop is about this stop, not an earlier one.
 const COLUMNS: &str = "s.id, s.thread_id, w.name, t.title, s.provider, s.cause, s.limit_window, \
      s.resets_at, s.stopped_at, s.cleared_at, s.shapes_json, \
      (SELECT COUNT(*) FROM chat_queued_inputs q WHERE q.thread_id = s.thread_id), \
@@ -533,7 +554,11 @@ const COLUMNS: &str = "s.id, s.thread_id, w.name, t.title, s.provider, s.cause, 
      s.cause = 'usage_limit' AND s.parked_at IS NOT NULL, \
      s.cleared_at IS NULL AND EXISTS (SELECT 1 FROM chat_queued_inputs q \
        WHERE q.thread_id = s.thread_id AND q.input = ?1), \
-     t.archived_at IS NULL AND w.status = 'active'";
+     s.cause IN ('usage_limit', 'interrupted') AND t.archived_at IS NULL \
+       AND w.status = 'active', \
+     s.cause = 'interrupted' AND EXISTS (SELECT 1 FROM turn_stops r \
+       WHERE r.thread_id = s.thread_id AND r.resumed_at >= s.stopped_at - ?2 \
+       AND r.resumed_at < s.stopped_at + (r.id <> s.id))";
 
 /// Whether the messages behind a row of `turn_stops` go out by themselves: they
 /// are held, and the person did not stop the chat or accepted the offer since.
@@ -621,8 +646,9 @@ fn row_to_chat_stop(row: &Row<'_>) -> rusqlite::Result<ChatStop> {
         parked: row.get(13)?,
         sends_at: None,
         continuing: row.get(14)?,
-        can_continue: row.get(12)? && row.get(15)?,
+        can_continue: row.get(15)?,
         continues_at: None,
+        cut_off_again: row.get(16)?,
     })
 }
 
@@ -880,6 +906,44 @@ impl WorkspaceStore {
             .optional()?)
     }
 
+    /// A session ended without the person asking for it. If that cut a turn
+    /// off, the chat is stopped until someone resumes it. Returns the chat then.
+    ///
+    /// `unread` also counts a message the agent may not have read. Leave it out
+    /// where such messages go back to the queue, which continues the chat.
+    pub fn record_interrupted_turn(&self, process_id: i64, unread: bool) -> Result<Option<i64>> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let cut_off = tx
+            .query_row(
+                "SELECT t.id, t.provider FROM processes p
+                   JOIN chat_threads t ON t.id = p.chat_thread_id
+                  WHERE p.id = ?1 AND t.provider IN ('claude', 'codex') AND EXISTS (
+                    SELECT 1 FROM provider_inputs i WHERE i.process_id = p.id
+                       AND (i.state = 'acknowledged' OR (?2 AND i.state = 'written')))",
+                params![process_id, unread],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let Some((thread_id, provider)) = cut_off else {
+            return Ok(None);
+        };
+        // A stop the chat has already says more than this one would. Only if it
+        // was resumed since, and ended before its turn began, is this news.
+        let recorded = tx.execute(
+            "INSERT INTO turn_stops (thread_id, provider, cause, stopped_at)
+             VALUES (?1, ?2, 'interrupted', ?3)
+             ON CONFLICT(thread_id) WHERE cleared_at IS NULL
+               DO UPDATE SET stopped_at = MAX(excluded.stopped_at, resumed_at + 1)
+                WHERE cause = 'interrupted' AND resumed_at >= stopped_at",
+            params![thread_id, provider, epoch_now()],
+        )?;
+        tx.commit()?;
+        Ok((recorded > 0).then_some(thread_id))
+    }
+
     /// The chat went on. Returns whether it had been stopped.
     pub fn clear_turn_stop(&self, thread_id: i64) -> Result<bool> {
         // Read first: this runs at the start of every turn, and a write would
@@ -961,10 +1025,18 @@ impl WorkspaceStore {
         let stop = self.offered_stop(thread_id, stop_id)?;
         anyhow::ensure!(
             stop.can_continue || stop.continuing,
-            "chat {thread_id} is not stopped at a usage limit, or its workspace is archived"
+            "chat {thread_id} has nothing to continue, or its workspace is archived"
         );
         if !stop.continuing {
             self.enqueue_continue(thread_id, &stop.provider)?;
+        }
+        if stop.cause == TurnStopCause::Interrupted {
+            tx.execute(
+                "UPDATE turn_stops SET resumed_at = ?1 WHERE id = ?2",
+                params![now, stop_id],
+            )?;
+            tx.commit()?;
+            return Ok(true);
         }
         let limits = self.limit_stops()?;
         let limit = limits.iter().find(|limit| limit.id == stop_id);
@@ -1004,7 +1076,7 @@ impl WorkspaceStore {
         let wanted = input != CONTINUE_INPUT
             || tx.query_row(
                 "SELECT EXISTS (SELECT 1 FROM turn_stops
-                  WHERE thread_id = ?1 AND cause = 'usage_limit'
+                  WHERE thread_id = ?1 AND cause IN ('usage_limit', 'interrupted')
                     AND cleared_at IS NULL AND parked_at IS NULL)",
                 [thread_id],
                 |row| row.get(0),
@@ -1142,13 +1214,20 @@ impl WorkspaceStore {
               {current} ORDER BY s.id DESC"
         ))?;
         let mut stops = stmt
-            .query_map([CONTINUE_INPUT], row_to_chat_stop)?
+            .query_map(
+                params![CONTINUE_INPUT, CUT_OFF_AGAIN_SECONDS],
+                row_to_chat_stop,
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let (limits, now) = (self.limit_stops()?, epoch_now());
         for stop in &mut stops {
             let limit = limits.iter().find(|limit| limit.id == stop.id);
             stop.sends_at = limit.and_then(|limit| sends_at(limit, &limits, now));
-            stop.can_continue &= !(stop.continuing && stop.sends_at.is_some());
+            stop.can_continue &= stop.cleared_at.is_none()
+                && match stop.cause {
+                    TurnStopCause::Interrupted => !stop.continuing,
+                    _ => stop.holds_queue && !(stop.continuing && stop.sends_at.is_some()),
+                };
             stop.continues_at = limit
                 .filter(|_| stop.can_continue)
                 .and_then(|limit| opens_at(limit, &limits, now))

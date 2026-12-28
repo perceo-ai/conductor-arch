@@ -343,6 +343,7 @@ fn a_stop_reads_as_one_sentence() {
         parked: false,
         continuing: false,
         can_continue: true,
+        cut_off_again: false,
         continues_at: None,
         shapes: Vec::new(),
     };
@@ -880,6 +881,89 @@ fn codex_tells_a_turn_that_did_nothing_from_one_that_worked() {
     assert!(!codex_stop(&worked).nothing_done);
     let next_turn = [started.clone(), item("commandExecution"), started, failed];
     assert!(codex_stop(&next_turn).nothing_done);
+}
+
+#[test]
+fn a_turn_that_was_cut_off_can_be_resumed_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    written_input(&store, thread_id, "last", "do it");
+    let cut_off = |unread| store.record_interrupted_turn(9, unread).unwrap();
+    let last_is = |state: &str| {
+        let update = "UPDATE provider_inputs SET state = ?1";
+        store.conn.execute(update, [state]).unwrap();
+    };
+    assert_eq!(cut_off(true), None, "the turn had ended");
+    last_is("written");
+    assert_eq!(cut_off(false), None, "goes back to the queue");
+    last_is("acknowledged");
+    assert_eq!(cut_off(false), Some(thread_id));
+    assert_eq!(cut_off(false), None, "known already");
+
+    let stop = stop_of(&store, thread_id);
+    assert_eq!(stop.cause, TurnStopCause::Interrupted);
+    assert!(stop.can_continue && !stop.holds_queue && stop.sends_at.is_none());
+    assert!(accept(&store, thread_id, epoch_now()).unwrap(), "at once");
+    assert_eq!(queued(&store, thread_id), [CONTINUE_INPUT]);
+    let stop = stop_of(&store, thread_id);
+    assert!(stop.continuing && !stop.can_continue);
+    assert!(
+        accept(&store, thread_id, epoch_now()).is_ok(),
+        "pressed twice"
+    );
+    assert_eq!(queued(&store, thread_id).len(), 1);
+    // The turn that starts ends it.
+    store.clear_turn_stop(thread_id).unwrap();
+    assert!(store.list_chat_stops(false).unwrap().is_empty());
+
+    // A usage limit the chat waits for says more.
+    let limit = limit_until(Some(epoch_now() + 1000));
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert_eq!(cut_off(false), None);
+    assert_eq!(stop_of(&store, thread_id).cause, TurnStopCause::UsageLimit);
+}
+
+/// Failure this guards: resuming all chats also started the one that had
+/// brought the daemon down, each time anew.
+#[test]
+fn a_chat_cut_off_soon_after_it_was_resumed_is_marked() {
+    // Whether its turn had begun when it was cut off again.
+    for begun in [true, false] {
+        for (minutes, again) in [(9, true), (11, false)] {
+            let temp = tempfile::tempdir().unwrap();
+            let (store, thread_id) = store_with_chat(&temp);
+            written_input(&store, thread_id, "last", "do it");
+            let update = "UPDATE provider_inputs SET state = 'acknowledged'";
+            store.conn.execute(update, []).unwrap();
+            let cut_off = || store.record_interrupted_turn(9, true).unwrap();
+            assert_eq!(cut_off(), Some(thread_id));
+            assert!(!stop_of(&store, thread_id).cut_off_again);
+
+            accept(&store, thread_id, epoch_now()).unwrap();
+            assert!(!stop_of(&store, thread_id).cut_off_again, "goes on");
+            if begun {
+                store.clear_turn_stop(thread_id).unwrap();
+            } else {
+                store.drop_acceptance(thread_id).unwrap();
+            }
+            let earlier = "UPDATE turn_stops SET resumed_at = resumed_at - ?1 * 60,
+                           stopped_at = stopped_at - 3600";
+            store.conn.execute(earlier, [minutes]).unwrap();
+            assert_eq!(cut_off(), Some(thread_id), "news, begun: {begun}");
+            assert_eq!(cut_off(), None, "once");
+            let stop = stop_of(&store, thread_id);
+            assert_eq!(stop.cut_off_again, again, "{minutes} min, begun: {begun}");
+            assert!(stop.can_continue, "by itself it still can");
+        }
+    }
+}
+
+/// An older client must be able to read what a newer daemon reports.
+#[test]
+fn a_cause_from_a_newer_version_reads_as_unclear() {
+    let read = |word: &str| serde_json::from_value::<TurnStopCause>(json!(word)).unwrap();
+    assert_eq!(read("interrupted"), TurnStopCause::Interrupted);
+    assert_eq!(read("something_new"), TurnStopCause::Unclear);
 }
 
 fn accept(store: &WorkspaceStore, thread_id: i64, now: i64) -> Result<bool> {

@@ -491,13 +491,17 @@ enum ArchcarCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Continue a chat that a usage limit stopped: after the reset, or now if it has passed.
+    /// Continue a chat whose turn was cut off, or that a usage limit stopped: then after the reset.
     Continue {
         /// The chat's number, as `stops` prints it.
-        thread_id: i64,
+        #[arg(required_unless_present = "interrupted")]
+        thread_id: Option<i64>,
         /// Take it back before it has happened.
         #[arg(long)]
         cancel: bool,
+        /// Every chat whose turn was cut off by a crash or a restart.
+        #[arg(long, conflicts_with_all = ["thread_id", "cancel"])]
+        interrupted: bool,
     },
     /// Show whether chats continue by themselves after a usage limit, or turn that on or off.
     AlwaysContinue {
@@ -2694,7 +2698,17 @@ fn run_cli() -> Result<()> {
                         other => print_archcar_response(other),
                     }
                 }
-                ArchcarCommand::Continue { thread_id, cancel } => {
+                ArchcarCommand::Continue {
+                    thread_id: None, ..
+                } => match client.send(ArchcarRequest::ResumeInterruptedChats)? {
+                    ArchcarResponse::Error { message } => anyhow::bail!(message),
+                    response => print_archcar_response(response),
+                },
+                ArchcarCommand::Continue {
+                    thread_id: Some(thread_id),
+                    cancel,
+                    ..
+                } => {
                     let stops = match client.send(ArchcarRequest::ListChatStops {
                         include_past: false,
                     })? {
@@ -8677,11 +8691,25 @@ mod tests {
             command_of(&["archductor", "archcar", "continue", "7", "--cancel"]),
             Command::Archcar {
                 command: ArchcarCommand::Continue {
-                    thread_id: 7,
-                    cancel: true
+                    thread_id: Some(7),
+                    cancel: true,
+                    interrupted: false
                 }
             }
         ));
+        assert!(matches!(
+            command_of(&["archductor", "archcar", "continue", "--interrupted"]),
+            Command::Archcar {
+                command: ArchcarCommand::Continue {
+                    thread_id: None,
+                    interrupted: true,
+                    ..
+                }
+            }
+        ));
+        for unclear in [&["continue"][..], &["continue", "7", "--interrupted"]] {
+            assert!(try_parse([&["archductor", "archcar"][..], unclear].concat()).is_err());
+        }
     }
 
     #[test]

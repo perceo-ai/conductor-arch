@@ -8999,7 +8999,7 @@ mutation($threadId: ID!) {{
                     ?2, ?3, ?4, ?5, ?6, ?7, ?8
               WHERE ?3 != ?9 OR EXISTS (
                 SELECT 1 FROM turn_stops
-                 WHERE thread_id = ?2 AND cause = 'usage_limit'
+                 WHERE thread_id = ?2 AND cause IN ('usage_limit', 'interrupted')
                    AND cleared_at IS NULL AND parked_at IS NULL)",
             params![
                 input.id,

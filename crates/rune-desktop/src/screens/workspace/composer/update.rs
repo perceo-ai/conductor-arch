@@ -12,7 +12,7 @@ use super::model;
 use super::send::{self, Delivery};
 use super::sources;
 use super::state::Problem;
-use super::usage_limit;
+use super::{cut_off, usage_limit};
 use crate::commands::CommandId;
 use crate::daemon::DaemonError;
 use crate::domain::chat::Effort;
@@ -64,6 +64,8 @@ pub enum Msg {
     /// Continue after the usage limit that stopped the chat, or take that
     /// back.
     Continue { thread_id: i64, stop_id: i64, cancel: bool },
+    /// Go on with the turn that was cut off, or with `all` of them.
+    Resume { thread_id: i64, stop_id: i64, all: bool },
     RestartAgent { thread_id: i64 },
     DismissProblem { thread_id: i64 },
 }
@@ -109,6 +111,7 @@ pub fn update(app: &mut AppState, msg: Msg) {
         Msg::Continue { thread_id, stop_id, cancel } => {
             usage_limit::answer(app, thread_id, stop_id, cancel);
         }
+        Msg::Resume { thread_id, stop_id, all } => cut_off::resume(app, thread_id, stop_id, all),
         Msg::RestartAgent { thread_id } => restart(app, thread_id),
         Msg::DismissProblem { thread_id } => {
             app.screens.workspace.composer.chat_mut(thread_id).problem = None;

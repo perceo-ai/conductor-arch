@@ -1,5 +1,6 @@
 //! The composer in the running app, against a fake daemon.
 
+mod cut_off;
 mod desk;
 mod limit;
 mod parity;

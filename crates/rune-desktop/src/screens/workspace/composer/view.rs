@@ -4,7 +4,7 @@
 use rune::{El, col};
 
 use super::model::{self, Target};
-use super::{banner, input, keys, menu, queue, toolbar, usage_limit};
+use super::{banner, cut_off, input, keys, menu, queue, toolbar, usage_limit};
 use crate::state::AppState;
 use crate::strings::composer as copy;
 use crate::theme::{radius, size, space};
@@ -33,6 +33,10 @@ pub fn view(app: &AppState, ui: &mut Ui, thread_id: i64) -> El {
         None => composer,
     };
     let composer = match usage_limit::view(app, ui, &target) {
+        Some(card) => composer.child(card),
+        None => composer,
+    };
+    let composer = match cut_off::view(app, ui, &target) {
         Some(card) => composer.child(card),
         None => composer,
     };

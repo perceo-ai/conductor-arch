@@ -375,6 +375,7 @@ archductor archcar stops --all --json
 | Spending | Credits or a spending limit ran out. Waiting does not help. |
 | Signed out | The provider no longer accepts this machine's sign-in. |
 | Too many requests | A short rate limit, which the agent's own CLI retries. |
+| Cut off | The agent crashed, or Archductor was closed or restarted, in the middle of the turn. |
 | Not recognised | Anything else. Archductor does not guess from the wording of a message. |
 
 At a usage limit, messages waiting in the chat's queue stay there instead of
@@ -404,6 +405,16 @@ that can continue:
 archductor archcar continue 12            # after the reset, or now if it has passed
 archductor archcar continue 12 --cancel   # before it has happened
 ```
+
+A turn that was cut off can be continued the same way, at once. This continues
+all of them, for example after a restart:
+
+```bash
+archductor archcar continue --interrupted
+```
+
+It leaves out a chat that was cut off again within ten minutes of being resumed,
+because that chat may be the reason. Continue it by its number if you want to.
 
 The agent is then told to continue where it left off, ahead of anything else in
 the queue. The offer is made for each limit anew, and never for the other

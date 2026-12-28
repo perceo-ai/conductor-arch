@@ -35,6 +35,8 @@ struct Inner {
     context_used: Option<u8>,
     refuse: bool,
     limit: Option<ChatStop>,
+    /// Other chats that stopped.
+    others: Vec<ChatStop>,
 }
 
 /// Cheap to clone; clones share one desk.
@@ -137,6 +139,7 @@ pub fn five_hour_limit(resets_at: i64) -> ChatStop {
         parked: false,
         continuing: false,
         can_continue: true,
+        cut_off_again: false,
         continues_at: Some(resets_at + 60),
         shapes: Vec::new(),
     }
@@ -173,6 +176,10 @@ impl Desk {
 
     pub fn set_limit(&self, limit: Option<ChatStop>) {
         self.lock().limit = limit;
+    }
+
+    pub fn set_other_stops(&self, others: Vec<ChatStop>) {
+        self.lock().others = others;
     }
 
     pub fn set_pending_plan(&self, pending: bool) {
@@ -238,6 +245,7 @@ impl Desk {
                 | ArchcarRequest::EnsureChatThreadSession { .. }
                 | ArchcarRequest::SaveChatPaste { .. }
                 | ArchcarRequest::ContinueChat { .. }
+                | ArchcarRequest::ResumeInterruptedChats
         );
         if changes && inner.refuse {
             return Some(Self::refused());
@@ -261,7 +269,17 @@ impl Desk {
                 })
             }
             ArchcarRequest::ListChatStops { .. } => {
-                Some(ArchcarResponse::ChatStops { stops: inner.limit.iter().cloned().collect() })
+                Some(ArchcarResponse::ChatStops {
+                    stops: inner.limit.iter().chain(&inner.others).cloned().collect(),
+                })
+            }
+            ArchcarRequest::ResumeInterruptedChats => {
+                let Inner { limit, others, .. } = &mut *inner;
+                for stop in limit.iter_mut().chain(others) {
+                    stop.continuing = true;
+                    stop.can_continue = false;
+                }
+                Some(ArchcarResponse::ChatStops { stops: limit.iter().cloned().collect() })
             }
             ArchcarRequest::ContinueChat { cancel, .. } => {
                 let limit = inner.limit.as_mut()?;

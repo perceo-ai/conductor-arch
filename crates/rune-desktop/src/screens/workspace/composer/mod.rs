@@ -17,6 +17,7 @@
 
 mod banner;
 mod controls;
+mod cut_off;
 mod document;
 mod draft;
 pub mod handoff;

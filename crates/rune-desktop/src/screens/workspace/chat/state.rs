@@ -6,7 +6,7 @@ use archductor_core::archcar::protocol::QueuedArchcarInput;
 use archductor_core::provider_interactions::ProviderInteractionRecord;
 
 use super::cards::Cards;
-use super::pull::{Limit, Pulled};
+use super::pull::{CutOff, Limit, Pulled};
 use super::rows::transcript;
 use super::scroll::Scroll;
 use super::sync::Sync;
@@ -81,6 +81,8 @@ pub struct Chat {
     pub phase: Phase,
     /// The usage limit that stops the chat, and whether its reset has passed.
     pub usage_limit: Option<Limit>,
+    /// Its last turn was cut off and can be resumed.
+    pub cut_off: Option<CutOff>,
     pub limit_over: bool,
     pub sync: Sync,
     pub scroll: Scroll,
@@ -222,6 +224,7 @@ impl Chat {
         }
         self.session = pulled.session;
         self.usage_limit = pulled.limit;
+        self.cut_off = pulled.cut_off;
         if self.session.is_some() && self.phase == Phase::Launching {
             self.phase = Phase::Ready;
         }

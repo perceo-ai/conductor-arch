@@ -977,8 +977,8 @@ pub enum ArchcarRequest {
         #[serde(default)]
         include_past: bool,
     },
-    /// Accept the offer to continue a chat that a usage limit stopped, or take
-    /// that back with `cancel`. It continues after the reset, or at once when
+    /// Accept the offer to continue a chat that a usage limit stopped or whose
+    /// turn was cut off, or take that back with `cancel`. It continues after the reset, or at once when
     /// waiting would not help. `stop_id` is the stop the offer was read from;
     /// a chat that has stopped anew since is left alone. Answers `chat_stops`
     /// with that chat's stop.
@@ -988,6 +988,10 @@ pub enum ArchcarRequest {
         #[serde(default)]
         cancel: bool,
     },
+    /// Continue every chat whose turn was cut off because its agent or the
+    /// daemon ended, except those that say `cut_off_again`. Answers `chat_stops`
+    /// with the ones cut off, of which those that go on now say `continuing`.
+    ResumeInterruptedChats,
     /// Whether chats that a usage limit stops from now on continue after the
     /// reset without being asked.
     GetAlwaysContinue,
@@ -2811,6 +2815,7 @@ pub fn archcar_request_summary(request: &ArchcarRequest) -> String {
         ArchcarRequest::ListChatStops { include_past } => {
             format!("list_chat_stops include_past={include_past}")
         }
+        ArchcarRequest::ResumeInterruptedChats => "resume_interrupted_chats".to_owned(),
         ArchcarRequest::GetAlwaysContinue => "get_always_continue".to_owned(),
         ArchcarRequest::SetAlwaysContinue { enabled } => {
             format!("set_always_continue enabled={enabled}")

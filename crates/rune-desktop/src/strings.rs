@@ -25,6 +25,7 @@ pub mod commands;
 pub mod composer;
 pub mod connection;
 pub mod context;
+pub mod cut_off;
 pub mod dashboard;
 pub mod dialog;
 pub mod dialogs;
