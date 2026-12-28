@@ -465,6 +465,47 @@ fn an_approved_plan_gives_the_keyboard_to_the_message_field() {
     assert_eq!(harness.focused(), Some(message_field()));
 }
 
+fn is_folded(harness: &Harness) -> bool {
+    let tree = harness.tree();
+    let button = tree.find(&keys::prompt_fold(THREAD)).expect("the fold button");
+    button.has_state("collapsed")
+}
+
+#[test]
+fn return_on_the_fold_button_folds_and_never_sends_the_answers() {
+    // The last question, answered: Return anywhere else would send.
+    let record = ProviderInteractionRecord {
+        questions: vec![question("scope", "How far?", &["The timer", "The queue"])],
+        ..questions("ask-2")
+    };
+    let (chat, mut harness) = asked(record);
+    arm(&mut harness);
+    key(&mut harness, "1");
+    harness.focus(&keys::prompt_fold(THREAD));
+    harness.press(Key::Enter, Mods::default());
+    assert_eq!(chat.answers(), []);
+    assert!(is_folded(&harness));
+    harness.press(Key::Enter, Mods::default());
+    assert!(!is_folded(&harness), "and Return opens it again");
+    assert_eq!(chat.answers(), []);
+}
+
+#[test]
+fn escape_in_the_readers_own_answer_folds_and_keeps_the_words() {
+    let (_, mut harness) = asked(questions("ask-2"));
+    arm(&mut harness);
+    key(&mut harness, "1");
+    harness.press(Key::Enter, Mods::default());
+    harness.type_into(&keys::prompt_other(THREAD), "In the settings table");
+    harness.press(Key::Escape, Mods::default());
+    assert!(is_folded(&harness));
+    assert_eq!(harness.focused(), Some(keys::prompt(THREAD)));
+    harness.press(Key::Escape, Mods::default());
+    assert!(!is_folded(&harness));
+    let prompt = &harness.state().screens.workspace.chat.chat(THREAD).unwrap().prompt;
+    assert_eq!(prompt.wizard.other[1].text, "In the settings table");
+}
+
 #[test]
 fn a_question_folds_to_one_line_and_keeps_what_was_picked() {
     let (chat, mut harness) = asked(questions("ask-2"));

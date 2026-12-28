@@ -57,6 +57,9 @@ pub fn view(ui: &Ui, chat: &Chat) -> Option<El> {
         .radius(radius::LG)
         .fill(theme.surface.raised.into())
         .border(size::BORDER, theme.accent.edge.into())
+        .on_key_preview(move |app: &mut AppState, event: &KeyEvent, tx: &mut Tx| {
+            on_escape(app, thread_id, event, tx)
+        })
         .on_key(move |app: &mut AppState, event: &KeyEvent, tx: &mut Tx| {
             on_key(app, thread_id, event, tx)
         })
@@ -142,24 +145,37 @@ fn is_folded(app: &AppState, thread_id: i64) -> bool {
     ask::banner(&chat.interactions).is_some_and(|record| chat.prompt.is_folded(&record.id))
 }
 
+/// Escape folds the banner from anywhere in it, and opens it again. It is
+/// seen before the reader's own answer sees it: a text field that has the
+/// keyboard keeps its keys from [`on_key`]. An input method that is composing
+/// is asked before either.
+fn on_escape(app: &mut AppState, thread_id: i64, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if event.key != Key::Escape || event.mods != Mods::default() {
+        return false;
+    }
+    if !tx.key_repeat() {
+        update(app, Msg::Fold { thread_id });
+        tx.focus(keys::prompt(thread_id), true);
+    }
+    true
+}
+
 /// The banner's own keys. They work as soon as it has focus, which it
 /// takes when it appears: numbers answer a permission or pick an option,
-/// the arrows page between questions, Return goes on, and Escape folds it.
+/// the arrows page between questions, and Return goes on.
 fn on_key(app: &mut AppState, thread_id: i64, event: &KeyEvent, tx: &mut Tx) -> bool {
     if event.mods != Mods::default() {
         return false;
     }
-    let folded = is_folded(app, thread_id);
     // Folded, only what opens it works: nothing answers an ask that cannot
-    // be read. Escape folds it from anywhere in it, the reader's own answer
-    // included, and the banner keeps the keyboard.
-    if event.key == Key::Escape || (folded && event.key == Key::Enter) {
+    // be read.
+    if is_folded(app, thread_id) {
+        if event.key != Key::Enter {
+            return false;
+        }
         update(app, Msg::Fold { thread_id });
         tx.focus(keys::prompt(thread_id), true);
         return true;
-    }
-    if folded {
-        return false;
     }
     // In the reader's own answer the same keys are text.
     let typing = keys::prompt_other(thread_id);
@@ -179,8 +195,12 @@ fn on_key(app: &mut AppState, thread_id: i64, event: &KeyEvent, tx: &mut Tx) -> 
         Key::Text(text) => text.parse::<usize>().ok().filter(|digit| *digit > 0),
         _ => None,
     };
-    let previous = keys::prompt_previous(thread_id);
-    let on_previous = tx.focused().is_some_and(|focused| focused.ends_with(&previous));
+    // These two do something other than going on, so Return on them is a
+    // press of the button.
+    let own_return = [keys::prompt_previous(thread_id), keys::prompt_fold(thread_id)];
+    let on_own_return = tx
+        .focused()
+        .is_some_and(|focused| own_return.iter().any(|key| focused.ends_with(key)));
     let msg = match (AskKind::of(record), &event.key, digit) {
         (AskKind::Permission, _, Some(digit)) => {
             let resolution = match digit {
@@ -207,8 +227,7 @@ fn on_key(app: &mut AppState, thread_id: i64, event: &KeyEvent, tx: &mut Tx) -> 
             thread_id,
             forward: true,
         },
-        // Return on the back arrow presses it instead of going on.
-        (AskKind::Questions, Key::Enter, _) if !on_previous => Msg::Advance { thread_id },
+        (AskKind::Questions, Key::Enter, _) if !on_own_return => Msg::Advance { thread_id },
         _ => return false,
     };
     update(app, msg);
