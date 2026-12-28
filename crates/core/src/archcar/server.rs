@@ -26,7 +26,7 @@ use crate::archcar::protocol::{
     ArchcarResponse, ArchcarRunScript, ArchcarWorkspaceSummary, QueuedArchcarInput, RpcEnvelope,
     WorkspaceChangeScope, WorkspaceGitAction,
 };
-use crate::archcar::queue_retry::{database_unavailable, QueueRetries};
+use crate::archcar::queue_retry::{worth_another_try, QueueRetries};
 use crate::archcar::remote;
 use crate::archcar::session::{
     restore_managed_session, spawn_managed_session, spawn_managed_session_for_thread,
@@ -6749,7 +6749,7 @@ fn work_queue_of_thread(state: &Arc<Mutex<ServerState>>, thread_id: i64, mut dra
         });
         match worked {
             Ok(()) => retries.succeeded(thread_id),
-            Err(err) if database_unavailable(&err) => {
+            Err(err) if worth_another_try(&err) => {
                 warn!(thread_id, error = %format!("{err:#}"), "archcar could not work a chat's queue; it will try again");
                 retries.failed(thread_id, drain);
             }
@@ -6779,13 +6779,13 @@ fn put_back_held_inputs(
         while let Some(put_back) = held.front_mut() {
             match put_back(&store) {
                 Ok(()) => {}
-                Err(err) if database_unavailable(&err) => return Err(err),
+                Err(err) if worth_another_try(&err) => return Err(err),
                 // It would fail the same way every time and keep everything
                 // behind it waiting. Its chat was deleted, for example.
                 Err(err) => error!(
                     thread_id,
                     error = %format!("{err:#}"),
-                    "archcar dropped a message its chat's queue does not accept"
+                    "archcar dropped a held write the database does not accept"
                 ),
             }
             held.pop_front();
@@ -15801,7 +15801,17 @@ exit 1
         let retries = QueueRetries::of(busy.store.db_path());
         retries.hold(
             busy.thread_id,
-            Box::new(|_| anyhow::bail!("queued chat input cannot be empty")),
+            Box::new(|store| {
+                store
+                    .enqueue_chat_input_front(
+                        1,
+                        " ",
+                        None,
+                        ArchcarInputKind::User,
+                        SessionKind::CLAUDE,
+                    )
+                    .map(|_| ())
+            }),
         );
         let completed = loop_turn_completed(&busy.snapshot, FinishedTurn::Latest);
         handle_session_event(&busy.state, completed);
