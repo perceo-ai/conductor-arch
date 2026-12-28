@@ -5,6 +5,7 @@
 //! - `mention`: what `@` and `/` offer.
 //! - `send`: the one path a message takes out.
 //! - `controls`: model, effort, fast, plan and ask.
+//! - `recall`: Up and Down through what was sent before.
 //! - `paste`: long text, images and files become chips.
 //! - `sources`: what is read from the daemon.
 //! - `model`: what one composer shows, worked out from state.
@@ -28,6 +29,7 @@ mod menu;
 mod model;
 mod paste;
 mod queue;
+mod recall;
 mod seams;
 mod send;
 mod sources;

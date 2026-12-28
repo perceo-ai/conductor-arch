@@ -8,6 +8,8 @@ use archductor_core::skills::Skill;
 use super::super::files::Files;
 use super::draft::Draft;
 use super::mention::Choice;
+use super::document::Document;
+use super::recall::Recall;
 use crate::daemon::DaemonId;
 use crate::domain::chat::Effort;
 use crate::domain::fuzzy::Memo;
@@ -70,6 +72,10 @@ pub struct ChatState {
     pub menu_cursor: usize,
     /// The person closed the menu for the mention being typed.
     pub menu_dismissed: bool,
+    /// What was sent from here since the app started, oldest first.
+    pub sent: Vec<Document>,
+    /// The sent message the input holds, while it is stepping through them.
+    pub recall: Option<Recall>,
     /// How much of the agent's context window is used, in percent.
     pub context_used: Resource<Option<u8>>,
 }
