@@ -1,5 +1,13 @@
 # Progress
 
+## iPhone: Archductor Notifications Named And Tappable (2026-12-27)
+
+- An Archductor's chat is in no workspace list, so the iPhone called it
+  "Thread N" and a tap said "Chat not found". The app now looks in its
+  Archductor list too, for the name and for the tap, and holds a tap until
+  that list has answered. The daemon's push for a waiting Archductor no
+  longer shows the hidden workspace's name.
+
 ## OAuth On Top Of The Named Tokens (2026-12-26)
 
 - Step 4 (last) of the remote-access track (design:

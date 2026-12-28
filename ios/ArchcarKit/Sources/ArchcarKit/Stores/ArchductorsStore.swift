@@ -55,31 +55,48 @@ public final class ArchductorsStore {
     }
 
     public func refresh() async {
+        _ = await load()
+    }
+
+    /// Asks until an answer of its own lands. False only when the daemon could
+    /// not say, so a caller can tell "not one of these" from "not known".
+    func loadCurrent() async -> Bool {
+        while !Task.isCancelled {
+            if let loaded = await load() { return loaded }
+        }
+        return false
+    }
+
+    /// Whether the list loaded, or nil when something newer overtook it.
+    private func load() async -> Bool? {
         refreshCount += 1
         generation += 1
         let mine = generation
         do {
             let response = try await session.request(ListArchductorsRequest(), keep: .archductors)
-            guard mine == generation else { return }
+            guard mine == generation else { return nil }
             guard case .archductors(let list) = response else {
                 ArchcarLog.store.error(
                     "archductor list got an unexpected response=\(String(describing: response), privacy: .private)")
                 lastError = UserFacingMessage.unexpectedResponse
-                return
+                return false
             }
             archductors = list
             isSupported = true
             hasLoaded = true
             lastError = nil
+            return true
         } catch where Self.isUnsupported(error) {
-            guard mine == generation else { return }
+            guard mine == generation else { return nil }
             archductors = []
             isSupported = false
             hasLoaded = true
             lastError = nil
+            return true
         } catch {
-            guard mine == generation else { return }
+            guard mine == generation else { return nil }
             lastError = UserFacingMessage.describing(error)
+            return false
         }
     }
 
