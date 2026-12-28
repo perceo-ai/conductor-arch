@@ -14,7 +14,7 @@
 mod body;
 mod card;
 mod nested;
-mod pictures;
+pub(super) mod pictures;
 mod prose;
 pub mod transcript;
 mod watch;
@@ -159,7 +159,7 @@ fn user(ctx: Ctx<'_>, this: &Row) -> El {
         .items_end()
         .gap(space::XS)
         .child(row().w_full().justify_end().child(bubble));
-    if let Some(strip) = pictures::strip(ctx, this, copy::speaker(this.kind.speaker())) {
+    if let Some(strip) = pictures::strip(ctx, this) {
         message = message.child(strip);
     }
     if this.origin == RowOrigin::Local {

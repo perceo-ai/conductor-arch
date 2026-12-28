@@ -54,7 +54,7 @@ pub fn view(ctx: Ctx<'_>, this: &Row) -> El {
     let open = opens && ctx.chat.cards.is_open(this, &card);
 
     let mut view = col().w_full().child(header(ctx, this, &card, standing, &title, open));
-    if let Some(strip) = pictures::strip(ctx, this, &title) {
+    if let Some(strip) = pictures::strip(ctx, this) {
         view = view.child(el().pl(size::CHAT_CARD_INDENT).pt(space::XS).child(strip));
     }
     if open {

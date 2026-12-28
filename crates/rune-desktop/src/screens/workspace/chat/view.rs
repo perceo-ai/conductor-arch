@@ -6,7 +6,7 @@ use rune_kit::Button;
 use super::super::chat_tabs::turn_footer;
 use super::state::{Chat, Load};
 use super::update::{Msg, update};
-use super::{find, keys, list, prompts, rail};
+use super::{find, keys, list, prompts, rail, viewer};
 use crate::screens::workspace::composer::handoff;
 use crate::state::AppState;
 use crate::strings::chat as copy;
@@ -38,6 +38,7 @@ pub fn view(app: &AppState, ui: &mut Ui, thread_id: i64) -> El {
 
 fn timeline(app: &AppState, ui: &mut Ui, chat: &Chat) -> El {
     turn_footer::menus(app, ui, chat);
+    viewer::view(app, ui, chat);
     let ui = &*ui;
     let approve_keys = prompts::approve_keys(app);
     // Over the rows and not beside them, so nothing moves when it comes and

@@ -5,7 +5,7 @@
 //! it is open, closes on Escape, the close button or a press outside, and
 //! hands focus back to the element that opened it.
 
-use rune::{El, col, row};
+use rune::{El, KeyEvent, KeyHandler, Tx, col, row};
 
 use super::overlay;
 use super::{Ui, icons};
@@ -22,6 +22,8 @@ pub enum DialogWidth {
     Regular,
     /// Forms with lists or two columns.
     Wide,
+    /// One picture. The dialog is tall as well, and its body fills it.
+    Picture,
 }
 
 impl DialogWidth {
@@ -29,6 +31,7 @@ impl DialogWidth {
         match self {
             Self::Regular => size::DIALOG,
             Self::Wide => size::DIALOG_WIDE,
+            Self::Picture => size::DIALOG_PICTURE.0,
         }
     }
 }
@@ -42,6 +45,7 @@ pub struct Dialog {
     width: DialogWidth,
     opener: Option<String>,
     scrollable: bool,
+    on_key: Option<KeyHandler>,
     body: Vec<El>,
     footer: Vec<El>,
 }
@@ -56,6 +60,7 @@ impl Dialog {
             width: DialogWidth::Regular,
             opener: None,
             scrollable: false,
+            on_key: None,
             body: Vec::new(),
             footer: Vec::new(),
         }
@@ -90,6 +95,16 @@ impl Dialog {
         self
     }
 
+    /// Keys the dialog answers itself while focus is anywhere inside it.
+    /// `answer` returns whether it took the key.
+    #[must_use]
+    pub fn on_key(mut self, answer: impl Fn(&mut AppState, &KeyEvent) -> bool + 'static) -> Self {
+        self.on_key = Some(KeyHandler::new(
+            move |app: &mut AppState, event: &KeyEvent, _: &mut Tx| answer(app, event),
+        ));
+        self
+    }
+
     #[must_use]
     pub fn child(mut self, child: El) -> Self {
         self.body.push(child);
@@ -113,7 +128,6 @@ impl Dialog {
             .open(true)
             .modal(true)
             .width(self.width.points())
-            .fit()
             .body_scrollable(self.scrollable)
             // Our own close button: the kit's is smaller than a comfortable
             // target.
@@ -125,6 +139,16 @@ impl Dialog {
                     .key(format!("{}-close", self.key)),
             )
             .on_close(overlay::close(&self.key));
+        let fills = self.width == DialogWidth::Picture;
+        let dialog = if fills {
+            dialog.height(size::DIALOG_PICTURE.1)
+        } else {
+            dialog.fit()
+        };
+        let dialog = match self.on_key {
+            Some(handler) => dialog.on_key_handler(handler),
+            None => dialog,
+        };
         let dialog = match self.description {
             Some(description) => dialog.description(description),
             None => dialog,
@@ -136,7 +160,12 @@ impl Dialog {
         let dialog = if self.body.is_empty() {
             dialog
         } else {
-            dialog.child(body(self.body))
+            let body = body(self.body);
+            dialog.child(if fills {
+                body.grow(1.0).min_h(0.0)
+            } else {
+                body
+            })
         };
         let dialog = if self.footer.is_empty() {
             dialog

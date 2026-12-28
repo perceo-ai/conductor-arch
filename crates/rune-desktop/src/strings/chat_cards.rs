@@ -14,8 +14,27 @@ pub const TODO_LIST_LABEL: &str = "To-do list";
 pub const NESTED_LABEL: &str = "Subagent activity";
 pub const NO_CHANGES: &str = "No changes.";
 pub const IMAGE_LOADING: &str = "Loading image…";
-pub const IMAGE_ENLARGE: &str = "Show at full size";
-pub const IMAGE_SHRINK: &str = "Show smaller";
+pub const IMAGE_ENLARGE: &str = "Show larger";
+pub const IMAGE_PREVIOUS: &str = "Previous image";
+pub const IMAGE_NEXT: &str = "Next image";
+pub const IMAGE_COPY: &str = "Copy image";
+pub const IMAGE_SAVE: &str = "Save as…";
+pub const IMAGE_COPIED: &str = "Image copied";
+pub const IMAGE_SAVED: &str = "Image saved";
+pub const IMAGE_NOT_COPIED: &str = "The image could not be copied";
+pub const IMAGE_NOT_SAVED: &str = "The image could not be saved";
+
+/// Where the picture on show is among all of the chat's.
+#[must_use]
+pub fn image_place(index: usize, total: usize) -> String {
+    format!("{} of {total} in this chat", index + 1)
+}
+
+/// The name offered for a saved picture.
+#[must_use]
+pub fn image_file(extension: &str) -> String {
+    format!("image.{extension}")
+}
 pub const OPEN_FILE: &str = "Open this file";
 
 /// `#311 · checks failed`: what a link to a pull request says of it.

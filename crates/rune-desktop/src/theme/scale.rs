@@ -177,6 +177,9 @@ pub mod size {
     pub const DIALOG: f32 = 420.0;
     /// A dialog holding a list or two columns.
     pub const DIALOG_WIDE: f32 = 640.0;
+    /// A dialog holding one picture: as big as a large window has room for,
+    /// and never bigger than the window.
+    pub const DIALOG_PICTURE: (f32, f32) = (1040.0, 760.0);
     /// The gap between a peek card and what it describes.
     pub const PEEK_GAP: f32 = 10.0;
     pub const PEEK_WIDTH: f32 = 300.0;
