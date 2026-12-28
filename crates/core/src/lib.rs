@@ -64,6 +64,7 @@ pub mod todos;
 pub mod turn_stop;
 pub mod turn_timing;
 pub mod update_check;
+pub mod usage_records;
 pub mod workflow_actions;
 pub mod workspace;
 pub mod workspace_base;

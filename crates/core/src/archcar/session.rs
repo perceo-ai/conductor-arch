@@ -50,6 +50,7 @@ use crate::runtime_session_store::RuntimeSessionStore;
 use crate::session_state::{AgentSessionState, SessionStateMachine};
 use crate::settings::PromptKind;
 use crate::turn_stop::{CodexStopSignal, CodexStopTracker};
+use crate::usage_records::{CodexUsageTracker, UsageReport};
 use crate::workspace::{
     ChatThreadRecord, ProcessStatus, QueuedChatInputRecord, SessionHarnessOptions, SessionKind,
     SessionLaunch, WorkspaceStore,
@@ -1305,6 +1306,9 @@ fn apply_harness_effect(
         }
         HarnessEffect::TurnStopLifted => {
             clear_turn_stop(runtime_store, event_tx, started.thread_id);
+        }
+        HarnessEffect::UsageReported(report) => {
+            record_usage(runtime_store, started.thread_id, &report);
         }
         HarnessEffect::InterruptSettled {
             retained_local_input_ids,
@@ -3176,6 +3180,7 @@ fn run_codex_app_server_session_loop(
     let mut active_inputs = Vec::<(Option<String>, String)>::new();
     let mut pending_input_requests = HashMap::<u64, PendingCodexInputRequest>::new();
     let mut turn_stops = CodexStopTracker::default();
+    let mut usage = CodexUsageTracker::default();
     let mut control_adapter = CodexManagedAdapter::new(HarnessAdapterContext {
         session_id: started.session_id,
         thread_id: started.thread_id,
@@ -3205,6 +3210,15 @@ fn run_codex_app_server_session_loop(
             );
             match parse_jsonl_message(&line, connection.next_read_line) {
                 Ok(message) => {
+                    // First, and for every thread: a sub-agent's tokens count
+                    // for the chat, whatever else is done with its messages.
+                    for report in usage.observe(
+                        &message.value,
+                        provider_thread_id.as_deref(),
+                        connection.model.as_deref(),
+                    ) {
+                        record_usage(&runtime_store, started.thread_id, &report);
+                    }
                     persist_codex_app_server_message(&runtime_store, &message, &started);
                     // A sub-agent's turns start and end on this connection
                     // too. They are kept for the chat to show, but they are
@@ -6360,6 +6374,18 @@ fn record_turn_stop(
             error = %format!("{err:#}"),
             "could not record why the turn stopped"
         ),
+    }
+}
+
+/// Best effort too: a figure that cannot be stored must not disturb the chat.
+/// The totals come again with the next turn, which then records both.
+fn record_usage(runtime_store: &RuntimeSessionStore, thread_id: i64, report: &UsageReport) {
+    if let Err(err) = runtime_store.record_usage(thread_id, report) {
+        warn!(
+            thread_id,
+            error = %format!("{err:#}"),
+            "could not record what the turn used"
+        );
     }
 }
 
@@ -9696,6 +9722,112 @@ mod tests {
         ] {
             assert_eq!(failure(quiet), None, "{quiet}");
         }
+    }
+
+    /// What codex and its sub-agents say they used is on record once the
+    /// session has ended.
+    #[test]
+    fn codex_turn_records_what_it_used() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "codex", "Codex", None)
+            .unwrap();
+        // `cat` itself, not under a shell: killing it must close the pipe,
+        // with no forked child left holding it open.
+        let mut child = ProcessCommand::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let stdin = child.stdin.take().unwrap();
+        let process = record_thread_session_with_port_and_pid(&store, &thread, 43986, pid);
+        let (native_tx, native_rx) = mpsc::channel();
+        let connection = ProviderProcessConnection {
+            child,
+            stdin,
+            stdout_rx: native_rx,
+            next_read_line: 0,
+            native_thread_id: None,
+            program: PathBuf::from("bash"),
+            env: Vec::new(),
+            cwd: PathBuf::from("/tmp/workspace"),
+            model: Some("gpt-fixture".to_owned()),
+            approval_policy: None,
+            reasoning_mode: None,
+            effort_mode: None,
+            personality: None,
+            fast_mode: false,
+            pending_recovery_context: None,
+        };
+        let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CODEX,
+            pid,
+            false,
+        )));
+        let snapshot_for_loop = Arc::clone(&snapshot);
+        let (command_tx, command_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
+        let db_path = temp.path().join("state.db");
+        let loop_thread = thread::spawn(move || {
+            run_codex_app_server_session_loop(
+                db_path,
+                snapshot_for_loop,
+                connection,
+                command_rx,
+                event_tx,
+            )
+        });
+
+        for line in [
+            r#"{"id":1,"result":{}}"#,
+            r#"{"id":2,"result":{"thread":{"id":"thr-fixture"}}}"#,
+            r#"{"method":"turn/started","params":{"threadId":"thr-fixture","turn":{"id":"turn-1"}}}"#,
+            r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"thr-fixture","turnId":"turn-1","tokenUsage":{"total":{"inputTokens":100,"cachedInputTokens":60,"outputTokens":9,"reasoningOutputTokens":4,"totalTokens":109},"last":{"inputTokens":100,"cachedInputTokens":60,"outputTokens":9,"reasoningOutputTokens":4,"totalTokens":109}}}}"#,
+            r#"{"method":"thread/started","params":{"thread":{"id":"child","parentThreadId":"thr-fixture","model":"gpt-small"}}}"#,
+            r#"{"method":"turn/started","params":{"threadId":"child","turn":{"id":"turn-c"}}}"#,
+            r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"child","turnId":"turn-c","tokenUsage":{"total":{"inputTokens":7,"cachedInputTokens":0,"outputTokens":2,"reasoningOutputTokens":0,"totalTokens":9},"last":{"inputTokens":7,"cachedInputTokens":0,"outputTokens":2,"reasoningOutputTokens":0,"totalTokens":9}}}}"#,
+            r#"{"method":"turn/completed","params":{"threadId":"child","turn":{"id":"turn-c","status":"completed"}}}"#,
+            r#"{"method":"turn/completed","params":{"threadId":"thr-fixture","turn":{"id":"turn-1","status":"completed"}}}"#,
+        ] {
+            native_tx.send(line.to_owned()).unwrap();
+        }
+        command_tx.send(SessionCommand::Kill(None)).unwrap();
+        drop(native_tx);
+        recv_archcar_event_until(
+            &event_rx,
+            |event| matches!(event, ArchcarEvent::SessionExited { session_id, .. } if *session_id == process.id),
+        );
+        loop_thread.join().unwrap();
+        let conn = rusqlite::Connection::open(temp.path().join("state.db")).unwrap();
+        let recorded = conn
+            .prepare(
+                "SELECT model, input_tokens, cache_read_tokens, output_tokens
+                   FROM usage_records ORDER BY model",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(
+            recorded,
+            [
+                ("gpt-fixture".to_owned(), 40, 60, 9),
+                ("gpt-small".to_owned(), 7, 0, 2),
+            ]
+        );
     }
 
     /// A stop's answer settles only what was written before the stop. A
