@@ -4704,25 +4704,37 @@ fn wait_for_session_log_contains(root: &Path, workspace: &str, needle: &str) {
 
 /// How long [`wait_for_file_lines_through_stalls`] waits for an input.
 ///
-/// An input reaches the fake provider's file at the end of a chain of SQLite
-/// write transactions: the previous turn's terminal mark, the queue claim, and
-/// the input's own enqueue. Each may wait up to the daemon's
-/// `SQLITE_BUSY_TIMEOUT` (15s, `crates/core/src/storage.rs`) for another
-/// connection's lock. The old 15s budget left room for one such wait and
-/// nothing else. A queued input also waits on the session's single event pump,
-/// which handles one event at a time: a refresh raised by an earlier event (a
-/// mid-turn SessionMessagesUpdated whose context maintenance is due) delays the
-/// TurnCompleted that claims the input. Within one TurnCompleted the claim runs
-/// ahead of that event's refresh (server.rs:7245 before :7251).
+/// After a turn's `result`, a queued input reaches the fake provider's file
+/// only after four SQLite writes, one after another: the result's provider
+/// event (`append_runtime_provider_event`, core `archcar/session.rs:1010`), the
+/// turn's terminal mark (`session.rs:1126`), the queue claim on the event pump
+/// (`archcar/server.rs:6554`), and the input's own enqueue (`session.rs:4007`).
+/// Each may wait up to the daemon's `SQLITE_BUSY_TIMEOUT` (15s,
+/// `crates/core/src/storage.rs:8`) for another connection's lock. The old 15s
+/// budget left room for one such wait and nothing else.
 ///
-/// Measured on an 8-core VM with eight copies of the queue-behind-a-turn test
-/// running at once (85 runs): `result` to next input took a median of 1.6s,
-/// worst 2.3s. The pump's turn-boundary refresh took up to 1.7s. The CI
-/// failure on 211d40b2 had nothing in 15s while the runner stayed healthy: the
-/// next test ran normally. That is a stall confined to one daemon, as a lock
-/// wait is. 60s covers three full busy waits plus the worst measured hop several
-/// times over. A passing wait returns as soon as the line lands, so only a
-/// genuinely missing input pays for the bound.
+/// One lock hold blocks every write waiting on it at once, so it costs one
+/// wait, not four. With the store's write lock held for 14.9s from a second
+/// connection across turn 2's `result`, the third input landed 15.1-15.2s
+/// after the lock was taken (3 runs, after #552). Four full waits stack only
+/// if each write meets a hold of its own. 60s is that ceiling: four writes
+/// that each wait out the full timeout and still succeed. It covers the
+/// single-hold case four times over.
+///
+/// The metadata and summary refresh no longer sits on the event pump ahead of
+/// the claim. Since #552 a TurnCompleted claims the input inline
+/// (`server.rs:7319`) and hands the refresh to a thread of its own
+/// (`maintain_context_in_background`, :7325 and :7224, through
+/// `run_off_the_event_pump`, :7209). That runs in place only in core's own unit
+/// tests, never in the daemon these tests spawn. The refresh's writes (the
+/// metadata cursor, `server.rs:5673`, and the summary,
+/// `workspace_intel.rs:1245`) now run beside the chain, so they can be among
+/// the locks it waits on. That has not been measured.
+///
+/// The CI failure on 211d40b2 had nothing in 15s while the runner stayed
+/// healthy: the next test ran normally. That is a stall confined to one
+/// daemon, as a lock wait is. A passing wait returns as soon as the line
+/// lands, so only a genuinely missing input pays for the bound.
 const PROVIDER_INPUT_WAIT: Duration = Duration::from_secs(60);
 
 /// Waits for the fake provider to have recorded `expected` inputs in `path`.
