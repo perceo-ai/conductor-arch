@@ -237,6 +237,35 @@ fn a_renamed_workspace_shows_its_new_name_everywhere() {
     assert_eq!(names, [Some("paris"), Some("paris")]);
 }
 
+#[test]
+fn a_workspace_that_opens_at_once_counts_as_created() {
+    let install = install();
+    add_workspace(&install.store, install._temp.path(), 200, "oslo", "2000");
+    let request = ArchcarRequest::StartWorkspace {
+        repository: "demo".to_owned(),
+        name: "oslo".to_owned(),
+        branch: String::new(),
+        base_ref: None,
+        first_message: None,
+        request_id: None,
+    };
+    let refused = ArchcarResponse::Error {
+        message: "no".to_owned(),
+    };
+    install.act(&request, &refused);
+    assert!(install.actions().is_empty());
+
+    let started = ArchcarResponse::WorkspaceStarted {
+        name: "oslo".to_owned(),
+        thread_id: None,
+    };
+    install.act(&request, &started);
+    let actions = install.actions();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0].kind, Kind::CreatedWorkspace);
+    assert_eq!(actions[0].workspace.as_deref(), Some("oslo"));
+}
+
 /// Ids are handed out again after a delete. A new chat that got the old
 /// one's id is not where the message went.
 #[test]

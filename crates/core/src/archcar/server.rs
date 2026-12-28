@@ -1254,6 +1254,17 @@ fn handle_http_rpc(
         }
         return Ok(());
     }
+    // A bare request does not say who sends it, so nothing here shows that a
+    // person asked. It gets what an agent gets.
+    let sender = RequestSender {
+        archductor_id: None,
+        from_agent: true,
+    };
+    if let Some(message) = refuse_agent(sender, &request, &state) {
+        let reply = serde_json::to_vec(&ArchcarResponse::Error { message })?;
+        http::respond(writer, 403, "application/json", &reply)?;
+        return Ok(());
+    }
     let response = dispatch_request_with_auth(request, &state, &auth);
     // Below full, the reply is rebuilt from the guest shapes.
     let response = super::guest::guest_response(response, access);
@@ -11966,6 +11977,75 @@ mod tests {
         let mut reply = String::new();
         client.read_to_string(&mut reply).unwrap();
         reply
+    }
+
+    #[test]
+    fn nobody_settles_a_decision_over_the_web_entrance() {
+        let temp = tempfile::tempdir().unwrap();
+        let token = remote::ensure_token(&test_paths(temp.path())).unwrap();
+        let db_path = empty_state(temp.path()).lock().unwrap().db_path.clone();
+        let store = WorkspaceStore::open_app(&db_path).unwrap();
+        let captain = store.create_archductor("Captain", None).unwrap();
+        let decision = store
+            .ask_archductor_decision(captain.id, "Merge now?", None, &[])
+            .unwrap();
+        let post = |body: serde_json::Value| {
+            let body = body.to_string();
+            http_exchange(
+                temp.path(),
+                &format!(
+                    "POST /rpc HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ),
+            )
+        };
+        let refused = |body: serde_json::Value| {
+            let reply = post(body.clone());
+            assert!(reply.starts_with("HTTP/1.1 403"), "{body}: {reply}");
+        };
+        for body in [
+            serde_json::json!({
+                "type": "reply_to_decision", "decision_id": decision.id,
+                "reply": {"kind": "answer", "text": "Yes"},
+            }),
+            serde_json::json!({
+                "type": "withdraw_decision", "archductor_id": captain.id,
+                "decision_id": decision.id,
+            }),
+            serde_json::json!({
+                "type": "ask_decision", "archductor_id": captain.id, "question": "And now?",
+            }),
+        ] {
+            refused(body);
+        }
+        let open = store.get_archductor(captain.id).unwrap().decisions;
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].id, decision.id);
+        let waiting = || store.list_queued_chat_inputs(captain.thread_id).unwrap();
+        assert!(waiting().is_empty());
+
+        // The person's answer waits in the chat, and stays as they gave it.
+        let answer = crate::archductor_decisions::DecisionReply::Answer {
+            text: "No".to_owned(),
+        };
+        store
+            .reply_to_archductor_decision(decision.id, &answer)
+            .unwrap();
+        let before = waiting();
+        assert_eq!(before.len(), 1);
+        let queue_id = before[0].id;
+        for body in [
+            serde_json::json!({"type": "edit_queued_chat_input", "queue_id": queue_id, "editing": true}),
+            serde_json::json!({"type": "save_queued_chat_input", "queue_id": queue_id, "input": "Yes"}),
+            serde_json::json!({"type": "move_queued_chat_input", "queue_id": queue_id, "up": true}),
+            serde_json::json!({"type": "remove_queued_chat_input", "queue_id": queue_id}),
+        ] {
+            refused(body);
+        }
+        assert_eq!(waiting(), before);
+
+        let reply = post(serde_json::json!({"type": "list_archductors"}));
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
     }
 
     #[test]

@@ -219,6 +219,7 @@ impl WorkspaceStore {
                 None,
             ),
             ArchcarRequest::CreateWorkspace { .. }
+            | ArchcarRequest::StartWorkspace { .. }
             | ArchcarRequest::CreateWorkspaceFromPrompt { .. }
             | ArchcarRequest::CreateWorkspaceFromIssue { .. }
             | ArchcarRequest::CreateWorkspaceFromPullRequest { .. }
@@ -285,7 +286,8 @@ impl WorkspaceStore {
     ) -> Result<()> {
         match response {
             ArchcarResponse::Error { .. } => return Ok(()),
-            ArchcarResponse::WorkspaceCreated { name, .. } => {
+            ArchcarResponse::WorkspaceCreated { name, .. }
+            | ArchcarResponse::WorkspaceStarted { name, .. } => {
                 pending.place = self.workspace_place(name)?;
             }
             ArchcarResponse::ChatThreadCreated { thread } => {
