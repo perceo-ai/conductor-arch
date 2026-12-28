@@ -341,6 +341,8 @@ fn a_stop_reads_as_one_sentence() {
         holds_queue: true,
         sends_at: Some(RESET + 60),
         parked: false,
+        continuing: false,
+        can_continue: true,
         shapes: Vec::new(),
     };
     assert_eq!(
@@ -362,6 +364,12 @@ fn a_stop_reads_as_one_sentence() {
         waiting(&stop).as_deref(),
         Some("2 messages wait and will be sent by themselves in 2h 0m")
     );
+    stop.continuing = true;
+    assert_eq!(
+        waiting(&stop).as_deref(),
+        Some("continues by itself in 2h 0m")
+    );
+    stop.continuing = false;
     stop.sends_at = None;
     stop.waiting_messages = 1;
     assert_eq!(
@@ -686,7 +694,13 @@ fn a_chat_that_was_closed_waits_for_the_person() {
     assert!(!store.chat_queue_is_held(first).unwrap());
 }
 
-fn written_input(store: &WorkspaceStore, thread_id: i64, id: &str) {
+/// The person presses stop in the chat.
+fn press_stop(store: &WorkspaceStore, thread_id: i64) {
+    session_of(store, thread_id);
+    store.park_held_queue(9).unwrap();
+}
+
+fn session_of(store: &WorkspaceStore, thread_id: i64) {
     store
         .conn
         .execute(
@@ -696,13 +710,17 @@ fn written_input(store: &WorkspaceStore, thread_id: i64, id: &str) {
             [thread_id],
         )
         .unwrap();
+}
+
+fn written_input(store: &WorkspaceStore, thread_id: i64, id: &str, text: &str) {
+    session_of(store, thread_id);
     store
         .conn
         .execute(
             "INSERT INTO provider_inputs (id, provider, thread_id, process_id, input_kind, delivery,
                provider_input, visible_input, state, created_at, updated_at)
-             VALUES (?1, 'claude', ?2, 9, 'user', 'auto', ?1 || ' in full', ?1, 'terminal', ?3, ?3)",
-            params![id, thread_id, timestamp()],
+             VALUES (?1, 'claude', ?2, 9, 'user', 'auto', ?4, ?1, 'terminal', ?3, ?3)",
+            params![id, thread_id, timestamp(), text],
         )
         .unwrap();
 }
@@ -728,7 +746,7 @@ fn a_released_message_that_is_refused_goes_back_to_the_front() {
         if released {
             store.release_held_queue(thread_id).unwrap();
         }
-        written_input(&store, thread_id, "refused");
+        written_input(&store, thread_id, "refused", "refused in full");
         // As in the daemon: the turn starts, then the provider refuses, and
         // Claude says so twice.
         store.clear_turn_stop(thread_id).unwrap();
@@ -768,4 +786,208 @@ fn codex_tells_a_turn_that_did_nothing_from_one_that_worked() {
     assert!(!codex_stop(&worked).nothing_done);
     let next_turn = [started.clone(), item("commandExecution"), started, failed];
     assert!(codex_stop(&next_turn).nothing_done);
+}
+
+fn accept(store: &WorkspaceStore, thread_id: i64, now: i64) -> Result<bool> {
+    store.accept_continue(thread_id, stop_of(store, thread_id).id, now)
+}
+
+fn cancel(store: &WorkspaceStore, thread_id: i64) -> Result<()> {
+    store.cancel_continue(thread_id, stop_of(store, thread_id).id)
+}
+
+fn queued(store: &WorkspaceStore, thread_id: i64) -> Vec<String> {
+    let rows = store.list_queued_chat_inputs(thread_id).unwrap();
+    rows.into_iter().map(|row| row.input).collect()
+}
+
+#[test]
+fn the_offer_to_continue_is_made_for_every_recognised_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    let now = epoch_now();
+    let stop = || stop_of(&store, thread_id);
+
+    // Never for a stop that was not recognised, or for other reasons.
+    for error in ["rate_limit", "billing_error", "authentication_failed"] {
+        store
+            .record_turn_stop(thread_id, &claude_failed_result(&json!({"error": error})))
+            .unwrap();
+        assert!(!stop().can_continue, "{error}");
+        assert!(accept(&store, thread_id, now).is_err(), "{error}");
+        store.clear_turn_stop(thread_id).unwrap();
+    }
+
+    store
+        .record_turn_stop(thread_id, &limit_until(Some(now + 1000)))
+        .unwrap();
+    assert!(stop().can_continue);
+    assert!(!accept(&store, thread_id, now).unwrap());
+    assert!(!accept(&store, thread_id, now).unwrap());
+    let accepted = stop();
+    assert!(accepted.continuing && !accepted.can_continue);
+    assert_eq!(accepted.waiting_messages, 1, "accepting twice is once");
+    assert_eq!(
+        accepted.describe_waiting(now).as_deref(),
+        Some("continues by itself after the reset")
+    );
+
+    cancel(&store, thread_id).unwrap();
+    assert!(stop().can_continue);
+    assert_eq!(stop().waiting_messages, 0);
+    assert!(cancel(&store, thread_id).is_err());
+}
+
+/// Failure this guards: the person accepted, then stopped the chat, and the
+/// request to continue stayed in the queue for the next message to set off.
+#[test]
+fn stopping_or_closing_the_chat_ends_an_accepted_offer() {
+    for close in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let (store, thread_id) = store_with_chat(&temp);
+        let reset = epoch_now() + 1000;
+        store
+            .record_turn_stop(thread_id, &limit_until(Some(reset)))
+            .unwrap();
+        queue_follow_up(&store, thread_id);
+        accept(&store, thread_id, epoch_now()).unwrap();
+        if close {
+            store.close_chat_thread(thread_id).unwrap();
+            store.reopen_chat_thread(thread_id).unwrap();
+        } else {
+            press_stop(&store, thread_id);
+        }
+        assert_eq!(queued(&store, thread_id), ["next"], "closed: {close}");
+        let stop = stop_of(&store, thread_id);
+        assert!(stop.parked && stop.can_continue && !stop.continuing);
+        assert!(due(&store, reset + 60).is_empty());
+    }
+}
+
+/// Failure this guards: accepting ended the person's stop for good, so taking
+/// it back left the other messages to go out by themselves.
+#[test]
+fn taking_an_acceptance_back_leaves_a_stopped_chat_stopped() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    let reset = epoch_now() + 1000;
+    store
+        .record_turn_stop(thread_id, &limit_until(Some(reset)))
+        .unwrap();
+    queue_follow_up(&store, thread_id);
+    press_stop(&store, thread_id);
+    assert!(!accept(&store, thread_id, epoch_now()).unwrap());
+    let accepted = stop_of(&store, thread_id);
+    assert!(accepted.continuing && !accepted.can_continue);
+    assert_eq!(accepted.sends_at, Some(reset + 60));
+    assert_eq!(due(&store, reset + 60), [thread_id]);
+
+    cancel(&store, thread_id).unwrap();
+    assert!(stop_of(&store, thread_id).parked);
+    assert!(due(&store, reset + 60).is_empty());
+
+    // Accepted again, it really goes: nothing holds the chat after that.
+    accept(&store, thread_id, epoch_now()).unwrap();
+    assert!(store.release_held_queue(thread_id).unwrap());
+    assert!(!store.chat_queue_is_held(thread_id).unwrap());
+}
+
+/// More than twelve hours late, only the person can say go, and it goes now.
+#[test]
+fn accepting_long_after_the_reset_continues_at_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    let reset = epoch_now() + 1000;
+    store
+        .record_turn_stop(thread_id, &limit_until(Some(reset)))
+        .unwrap();
+    press_stop(&store, thread_id);
+    assert!(accept(&store, thread_id, reset + 13 * 3600).unwrap());
+    assert!(!store.chat_queue_is_held(thread_id).unwrap());
+    assert!(cancel(&store, thread_id).is_err(), "it is on its way");
+}
+
+/// Failure this guards: a request to continue that was left over from one
+/// limit counted as the person's answer to the next.
+#[test]
+fn an_acceptance_counts_for_one_limit_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    let now = epoch_now();
+    let limit = limit_until(Some(now + 1000));
+    // Whether a turn had started before the provider refused again.
+    for turn_started in [true, false] {
+        store.record_turn_stop(thread_id, &limit).unwrap();
+        let old = stop_of(&store, thread_id).id;
+        accept(&store, thread_id, now).unwrap();
+        store.release_held_queue(thread_id).unwrap();
+        if turn_started {
+            store.clear_turn_stop(thread_id).unwrap();
+        }
+        store.record_turn_stop(thread_id, &limit).unwrap();
+
+        let stop = stop_of(&store, thread_id);
+        assert!(stop.can_continue && !stop.continuing, "{turn_started}");
+        assert!(queued(&store, thread_id).is_empty());
+        // An answer to the offer that was on the screen before.
+        assert_ne!(stop.id, old);
+        assert!(store.accept_continue(thread_id, old, now).is_err());
+        accept(&store, thread_id, now).unwrap();
+        assert!(store.cancel_continue(thread_id, old).is_err());
+        cancel(&store, thread_id).unwrap();
+        store.clear_turn_stop(thread_id).unwrap();
+    }
+}
+
+/// A refused request to continue is not put back: the offer is made again.
+#[test]
+fn a_refused_request_to_continue_is_offered_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    let limit = TurnStop {
+        nothing_done: true,
+        ..limit_until(Some(epoch_now() + 1000))
+    };
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    accept(&store, thread_id, epoch_now()).unwrap();
+    store.release_held_queue(thread_id).unwrap();
+    store.claim_next_queued_chat_input(thread_id).unwrap();
+    written_input(&store, thread_id, "continue", CONTINUE_INPUT);
+    store.clear_turn_stop(thread_id).unwrap();
+    store.record_turn_stop(thread_id, &limit).unwrap();
+    assert!(queued(&store, thread_id).is_empty());
+    assert!(stop_of(&store, thread_id).can_continue);
+}
+
+#[test]
+fn a_chat_in_an_archived_workspace_cannot_be_continued() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    store
+        .record_turn_stop(thread_id, &limit_until(Some(epoch_now() + 1000)))
+        .unwrap();
+    store.archive("helix").unwrap();
+    assert!(!stop_of(&store, thread_id).can_continue);
+    assert!(accept(&store, thread_id, epoch_now()).is_err());
+    assert!(queued(&store, thread_id).is_empty());
+}
+
+/// The first turn after the limit ends the acceptance, so an Archductor's
+/// watch update must not be that turn.
+#[test]
+fn a_watch_update_waits_behind_the_request_to_continue() {
+    let temp = tempfile::tempdir().unwrap();
+    let (store, thread_id) = store_with_chat(&temp);
+    store
+        .record_turn_stop(thread_id, &limit_until(Some(epoch_now() + 1000)))
+        .unwrap();
+    accept(&store, thread_id, epoch_now()).unwrap();
+    let update = format!("{} finished", crate::archductors::WATCH_PREFIX);
+    store
+        .enqueue_watch_message(thread_id, &update, crate::workspace::SessionKind::CLAUDE)
+        .unwrap();
+    assert_eq!(
+        queued(&store, thread_id),
+        [CONTINUE_INPUT.to_owned(), update]
+    );
 }

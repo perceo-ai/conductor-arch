@@ -2959,7 +2959,7 @@ impl WorkspaceStore {
         anyhow::ensure!(changed > 0, "workspace {name} not found");
         let archived = self.get_by_name(name)?;
         for thread in self.list_chat_threads(name)? {
-            self.park_closed_chat(thread.id)?;
+            self.park_chat(thread.id)?;
         }
         self.record_workspace_event(
             archived.id,
@@ -9023,7 +9023,8 @@ mutation($threadId: ID!) {{
     }
 
     /// Queue an Archductor watch message ahead of everything waiting except the
-    /// watch messages already at the head, so updates keep their order.
+    /// watch messages already at the head, so updates keep their order, and the
+    /// person's request to continue after a usage limit.
     pub(crate) fn enqueue_watch_message(
         &self,
         thread_id: i64,
@@ -9043,7 +9044,10 @@ mutation($threadId: ID!) {{
             let queued = store.list_queued_chat_inputs(thread_id)?;
             let earlier = queued[1..]
                 .iter()
-                .take_while(|row| row.input.starts_with(crate::archductors::WATCH_PREFIX))
+                .take_while(|row| {
+                    row.input.starts_with(crate::archductors::WATCH_PREFIX)
+                        || row.input == crate::turn_stop::CONTINUE_INPUT
+                })
                 .count();
             // Queue order is by row id, so move the texts, not the ids.
             let now = timestamp();
@@ -9093,6 +9097,8 @@ mutation($threadId: ID!) {{
         crate::provider_inputs::mark_failed_on(&self.conn, id, error)
     }
 
+    /// A request to continue after a usage limit only comes back while that
+    /// still counts: see [`WorkspaceStore::put_back_chat_input`].
     pub fn requeue_claimed_chat_input_front(&self, input: &QueuedChatInputRecord) -> Result<()> {
         let now = timestamp();
         before_front_queue_insert();
@@ -9107,7 +9113,11 @@ mutation($threadId: ID!) {{
                         WHEN NOT EXISTS (SELECT 1 FROM chat_queued_inputs WHERE id = ?1) THEN ?1
                         ELSE COALESCE((SELECT MIN(id) FROM chat_queued_inputs), ?1) - 1
                     END,
-                    ?2, ?3, ?4, ?5, ?6, ?7, ?8",
+                    ?2, ?3, ?4, ?5, ?6, ?7, ?8
+              WHERE ?3 != ?9 OR EXISTS (
+                SELECT 1 FROM turn_stops
+                 WHERE thread_id = ?2 AND cause = 'usage_limit'
+                   AND cleared_at IS NULL AND parked_at IS NULL)",
             params![
                 input.id,
                 input.thread_id,
@@ -9116,7 +9126,8 @@ mutation($threadId: ID!) {{
                 archcar_input_kind_as_str(input.input_kind.clone()),
                 session_kind_as_str(input.session_kind),
                 &input.created_at,
-                now
+                now,
+                crate::turn_stop::CONTINUE_INPUT
             ],
         )?;
         self.touch_chat_thread(input.thread_id, &now)?;
@@ -10407,7 +10418,7 @@ mutation($threadId: ID!) {{
         )?;
         anyhow::ensure!(changed > 0, "chat thread {thread_id} not found");
         if archived {
-            self.park_closed_chat(thread_id)?;
+            self.park_chat(thread_id)?;
         }
         Ok(())
     }
