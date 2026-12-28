@@ -223,9 +223,13 @@ pub fn in_front(app: &AppState) -> Vec<i64> {
         .collect()
 }
 
-/// The chats of the panes that something stands in front of.
+/// The chats of the panes that something stands in front of: a file, a diff
+/// or a subagent in the pane, or a page such as History over all of them.
 #[must_use]
 pub fn covered(app: &AppState) -> Vec<i64> {
+    if app.nav.workspace().is_none() {
+        return on_screen(app);
+    }
     let in_front = in_front(app);
     let mut covered = on_screen(app);
     covered.retain(|chat| !in_front.contains(chat));

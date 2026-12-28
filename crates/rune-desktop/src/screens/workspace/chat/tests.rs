@@ -349,6 +349,43 @@ fn a_chat_is_where_it_was_read_after_something_stood_in_front_of_it() {
 }
 
 #[test]
+fn a_chat_is_where_it_was_read_after_a_look_at_another_page() {
+    let chat = conversation(30);
+    let mut harness = open(&chat);
+    let visit = |harness: &mut Harness, page: Route| {
+        harness.change(|state| crate::update::update(state, ShellMsg::Navigate(page)));
+        harness.advance(1.0);
+        assert!(!harness.has(&keys::scroll(THREAD)), "the page is in front");
+    };
+    let back = |harness: &mut Harness| {
+        harness.change(|state| crate::update::update(state, ShellMsg::Back));
+        harness.advance(1.0);
+    };
+
+    harness.wheel(&keys::scroll(THREAD), -900.0);
+    let (row, y) = first_row_on_screen(&harness, THREAD);
+    for page in [Route::History, Route::Settings, Route::History] {
+        visit(&mut harness, page);
+        back(&mut harness);
+        assert_eq!(follow(&harness, THREAD), Follow::Reading);
+        let (row_now, y_now) = first_row_on_screen(&harness, THREAD);
+        assert_eq!(row_now, row);
+        assert!((y_now - y).abs() <= 1.5, "{row} moved from {y} to {y_now}");
+    }
+
+    // One that was at its end is at the new end.
+    harness.click(&keys::to_end(THREAD));
+    visit(&mut harness, Route::History);
+    chat.agent("Said behind the page");
+    let event = chat.updated();
+    harness.change(|state| {
+        crate::update::update(state, ShellMsg::Daemon(Box::new(event)));
+    });
+    back(&mut harness);
+    assert!(at_end(&harness, THREAD), "{:?}", position(&harness, THREAD));
+}
+
+#[test]
 fn a_chat_is_where_it_was_read_after_a_restart() {
     use crate::screens::workspace::file_tab;
     let scratch = Scratch::new("places");
