@@ -10,7 +10,7 @@ use archductor_core::session_state::AgentSessionState;
 
 use super::super::chat;
 use super::state::State;
-use super::{asks, model, notify};
+use super::{asks, duty, left_open, model, notify};
 use crate::daemon::DaemonError;
 use crate::domain::alerts::SoundGate;
 use crate::domain::chat::SessionFacts;
@@ -34,6 +34,7 @@ fn held(app: &AppState, thread_id: i64) -> bool {
 pub fn on_daemon_event(app: &mut AppState, event: &ArchcarEvent) {
     notify::on_event(app, event);
     asks::on_event(app, event);
+    left_open::on_event(app, event);
     match event {
         ArchcarEvent::SessionStarted {
             session_id,
@@ -204,6 +205,17 @@ fn finished(app: &mut AppState, thread_id: i64) {
     if !unseen.contains(&thread_id) {
         unseen.push(thread_id);
     }
+    let placed = model::place(app, thread_id).map(|name| (name.to_owned(), thread_id));
+    duty::spoken_for(app, placed.into_iter().collect(), move |app, quiet| {
+        if quiet.is_empty() {
+            ring(app, thread_id);
+        }
+    });
+}
+
+/// Play the sound for chat `thread_id`, unless the person turned it off or
+/// would rather not hear it now.
+fn ring(app: &AppState, thread_id: i64) {
     let gate = SoundGate {
         enabled: app.prefs.sounds.turn_finished,
         quiet_when_viewing: app.prefs.sounds.quiet_when_viewing,

@@ -4981,14 +4981,14 @@ fn dispatch_request_with_auth(
             cancel,
         } => continue_chat(state, thread_id, stop_id, cancel),
         ArchcarRequest::ListArchductors {} => with_store(state, |store| {
-            Ok(ArchcarResponse::Archductors {
-                archductors: store.list_archductors()?,
-            })
+            let mut archductors = store.list_archductors()?;
+            note_running_archductors(state, &mut archductors);
+            Ok(ArchcarResponse::Archductors { archductors })
         }),
         ArchcarRequest::GetArchductor { id } => with_store(state, |store| {
-            Ok(ArchcarResponse::Archductor {
-                archductor: store.get_archductor(id)?,
-            })
+            let mut archductor = store.get_archductor(id)?;
+            note_running_archductors(state, std::slice::from_mut(&mut archductor));
+            Ok(ArchcarResponse::Archductor { archductor })
         }),
         ArchcarRequest::CreateArchductor {
             name,
@@ -5952,6 +5952,23 @@ fn event_changes_archductor_targets(event: &ArchcarEvent) -> bool {
             | ArchcarEvent::ProviderInteractionResolved { .. }
             | ArchcarEvent::ArchductorsChanged {}
     )
+}
+
+/// Say which of `archductors` are running, from the live session table.
+fn note_running_archductors(
+    state: &Arc<Mutex<ServerState>>,
+    archductors: &mut [crate::archductors::Archductor],
+) {
+    let (sessions, transcripts, db_path) = {
+        let guard = state.lock().unwrap();
+        let sessions: Vec<SessionHandle> = guard.sessions.values().cloned().collect();
+        (
+            sessions,
+            Arc::clone(&guard.transcript_facts),
+            guard.db_path.clone(),
+        )
+    };
+    super::duty::note_running(archductors, &sessions, &transcripts, &db_path);
 }
 
 /// Run a change to one Archductor, answer with its new state, and tell clients.
@@ -10050,7 +10067,15 @@ fn broadcast(state: &mut ServerState, event: ArchcarEvent) {
     if crate::notifications::event_notification(&event).is_some() {
         let db_path = state.db_path.clone();
         let notification_event = event.clone();
-        std::thread::spawn(move || crate::notifications::notify_event(db_path, notification_event));
+        let sessions: Vec<SessionHandle> = state.sessions.values().cloned().collect();
+        let transcripts = Arc::clone(&state.transcript_facts);
+        // Off this thread: whoever broadcasts may hold a session's snapshot.
+        std::thread::spawn(move || {
+            let store_path = db_path.clone();
+            crate::notifications::notify_event(db_path, notification_event, |archductors| {
+                super::duty::note_running(archductors, &sessions, &transcripts, &store_path);
+            });
+        });
     }
     crate::keep_awake::poke();
     state
@@ -14413,6 +14438,38 @@ exit 1
             [(DIGEST.to_owned(), ArchcarInputDelivery::Auto)]
         );
         assert_eq!(queued_inputs(&idle.store, idle.thread_id), ["follow up"]);
+    }
+
+    /// A watched chat is silent only under an Archductor that is running, so
+    /// one that is gone, stopped or failed must not read as running.
+    #[test]
+    fn an_archductor_is_running_only_while_its_agent_is_up_and_has_not_failed() {
+        let temp = tempfile::tempdir().unwrap();
+        let busy = busy_session_with_a_queued_follow_up(temp.path(), SessionKind::CLAUDE);
+        let created = busy.store.create_archductor("Captain", None).unwrap();
+        let running = || {
+            let listed = dispatch_request(ArchcarRequest::ListArchductors {}, &busy.state);
+            let ArchcarResponse::Archductors { archductors } = listed else {
+                panic!("unexpected answer: {listed:?}");
+            };
+            archductors[0].running
+        };
+        assert_eq!(running(), Some(false), "no session of its own");
+
+        busy.snapshot.lock().unwrap().thread_id = created.thread_id;
+        assert_eq!(running(), Some(true), "in a turn");
+        busy.snapshot.lock().unwrap().runtime_state = AgentSessionState::WaitingForInput;
+        assert_eq!(running(), Some(true), "between turns");
+        for down in [
+            AgentSessionState::Failed,
+            AgentSessionState::Interrupted,
+            AgentSessionState::Exited,
+        ] {
+            busy.snapshot.lock().unwrap().runtime_state = down;
+            assert_eq!(running(), Some(false), "{down:?}");
+        }
+        busy.state.lock().unwrap().sessions.clear();
+        assert_eq!(running(), Some(false), "session gone");
     }
 
     /// An agent that takes one prompt at a time cannot be steered. Its watch

@@ -103,14 +103,27 @@ mod tests {
         let mut asked = ask(Kind::UserQuestion, "Agent question", "");
         asked.questions = vec![question("q", "Which database?\nPick one.", &["Postgres"])];
         assert_eq!(headline(&asked), "Which database?");
-        let plan = ask(Kind::PlanApproval, "Plan", "\n## Persist the timer\n\n1. Store it");
+        let plan = ask(
+            Kind::PlanApproval,
+            "Plan",
+            "\n## Persist the timer\n\n1. Store it",
+        );
         assert_eq!(headline(&plan), "Persist the timer");
         let command = ask(Kind::Permission, "Approve command?", "cargo test\n--locked");
         assert_eq!(headline(&command), "Approve command? cargo test");
         // Whatever is missing, something is said.
-        assert_eq!(headline(&ask(Kind::PlanApproval, "Plan ready", "")), "Plan ready");
-        assert_eq!(headline(&ask(Kind::Permission, "", "cargo test")), "cargo test");
-        assert_eq!(headline(&ask(Kind::Permission, "Allow it?", "")), "Allow it?");
+        assert_eq!(
+            headline(&ask(Kind::PlanApproval, "Plan ready", "")),
+            "Plan ready"
+        );
+        assert_eq!(
+            headline(&ask(Kind::Permission, "", "cargo test")),
+            "cargo test"
+        );
+        assert_eq!(
+            headline(&ask(Kind::Permission, "Allow it?", "")),
+            "Allow it?"
+        );
         let long = headline(&ask(Kind::Permission, "", &"long ".repeat(100)));
         assert!(long.chars().count() <= HEADLINE_MAX && long.ends_with('\u{2026}'));
     }

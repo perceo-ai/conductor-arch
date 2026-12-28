@@ -27,6 +27,7 @@ fn facts() -> WorkspaceFacts {
         commits_behind: 0,
         activity: None,
         awaiting_input: false,
+        waiting: None,
         open_tasks: 0,
         blocked_tasks: 0,
         open_todos: 0,

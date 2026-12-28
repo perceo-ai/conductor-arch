@@ -3,7 +3,7 @@
 //! cache that is replaced whole whenever the daemon says it changed.
 
 use archductor_core::archcar::protocol::{ArchcarRepositorySummary, ArchcarWorkspaceSummary};
-use archductor_core::archductors::{Archductor, ArchductorTarget};
+use archductor_core::archductors::{Archductor, ArchductorTarget, watched};
 
 use crate::domain::{Lifecycle, WorkspaceFacts};
 
@@ -111,6 +111,13 @@ impl Inventory {
         self.archductors
             .iter()
             .find(|archductor| archductor.id == id)
+    }
+
+    /// Whether an Archductor has chat `thread_id` of `workspace` among its
+    /// targets. This list does not say whether it is running at the moment.
+    #[must_use]
+    pub fn watched(&self, workspace: &str, thread_id: i64) -> bool {
+        watched(&self.archductors, workspace, thread_id)
     }
 
     /// Whether anything an Archductor watches is waiting on a person.

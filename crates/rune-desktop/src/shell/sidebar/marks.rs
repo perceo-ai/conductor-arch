@@ -97,8 +97,14 @@ mod tests {
     fn a_mark_says_what_the_agent_wants_when_the_service_does() {
         assert_eq!(Mark::of(false, None), None);
         assert_eq!(Mark::of(true, None), Some(Mark::Waiting));
-        assert_eq!(Mark::of(true, Some(AskKind::Questions)), Some(Mark::Question));
+        assert_eq!(
+            Mark::of(true, Some(AskKind::Questions)),
+            Some(Mark::Question)
+        );
         assert_eq!(Mark::of(true, Some(AskKind::Plan)), Some(Mark::Plan));
-        assert_eq!(Mark::of(true, Some(AskKind::Permission)), Some(Mark::Permission));
+        assert_eq!(
+            Mark::of(true, Some(AskKind::Permission)),
+            Some(Mark::Permission)
+        );
     }
 }

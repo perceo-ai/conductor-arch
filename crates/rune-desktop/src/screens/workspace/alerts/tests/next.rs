@@ -4,7 +4,7 @@ use archductor_core::archcar::protocol::{ArchcarRequest, ArchcarResponse};
 use archductor_core::attention::{AttentionItem, AttentionKind, AttentionQueue};
 use rune::{Key, Mods};
 
-use super::{ELSEWHERE, FakeChat, chat, open, session_started, turn_completed};
+use super::{ELSEWHERE, FakeChat, QUIET_WORKSPACE, chat, open, session_started, turn_completed};
 use crate::screens::workspace::alerts;
 use crate::state::Route;
 use crate::strings::alerts as copy;
@@ -66,9 +66,9 @@ fn an_agent_that_asked_comes_before_a_chat_that_finished_and_the_keys_go_round()
     let mut app = open(&chat);
     app.dispatch(ShellMsg::Navigate(Route::Settings));
     // Finished while nobody was looking at it.
-    let elsewhere = FakeChat::conversation(fixtures::SECOND_WORKSPACE, ELSEWHERE, 1);
+    let elsewhere = FakeChat::conversation(QUIET_WORKSPACE, ELSEWHERE, 1);
     elsewhere.serve(&app.daemon);
-    app.emit(session_started(ELSEWHERE, fixtures::SECOND_WORKSPACE));
+    app.emit(session_started(ELSEWHERE, QUIET_WORKSPACE));
     app.emit(turn_completed(ELSEWHERE));
     app.settle();
     let asked = item(AttentionKind::AgentAsked, fixtures::FIRST_WORKSPACE, Some(super::THREAD));
@@ -78,7 +78,7 @@ fn an_agent_that_asked_comes_before_a_chat_that_finished_and_the_keys_go_round()
     assert_eq!(route(&app), workspace(fixtures::FIRST_WORKSPACE));
     assert!(alerts::on_screen(app.state(), super::THREAD));
     press(&mut app);
-    assert_eq!(route(&app), workspace(fixtures::SECOND_WORKSPACE));
+    assert_eq!(route(&app), workspace(QUIET_WORKSPACE));
     assert!(alerts::on_screen(app.state(), ELSEWHERE));
     // That one is read now; the question still waits.
     press(&mut app);

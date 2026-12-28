@@ -3,13 +3,15 @@
 //!
 //! What a notification says is built by core, the same function the phone's
 //! pushes come from, so the two read alike. This module supplies what the
-//! app knows about the chat, and decides whether to interrupt at all.
+//! app knows about the chat, and decides whether to interrupt at all. A chat
+//! a running Archductor looks after never does: the Archductor is told, and
+//! speaks for it.
 
 use archductor_core::archcar::protocol::{ArchcarEvent, ArchcarRequest, ArchcarResponse};
 use archductor_core::notifications::{NotificationContext, event_notification_in};
 
 use super::find::{self, Home};
-use super::model;
+use super::{duty, left_open, model};
 use crate::daemon::DaemonId;
 use crate::domain::alerts::{Sight, notifies};
 use crate::expect_response;
@@ -54,10 +56,21 @@ const fn subject(event: &ArchcarEvent) -> Option<Subject> {
     }
 }
 
+/// The id of the question `event` asks, if it asks one.
+fn question(event: &ArchcarEvent) -> Option<&str> {
+    match event {
+        ArchcarEvent::ProviderInteractionRequested { interaction } => Some(&interaction.id),
+        _ => None,
+    }
+}
+
 pub fn on_event(app: &mut AppState, event: &ArchcarEvent) {
     let Some(subject) = subject(event) else {
         return;
     };
+    if let Some(question) = question(event) {
+        left_open::told(app, question);
+    }
     let sight = match subject {
         Subject::NoChat => Sight::NoChat,
         Subject::Chat(thread_id) if model::on_screen(app, thread_id) => Sight::OnScreen,
@@ -92,7 +105,7 @@ pub fn on_event(app: &mut AppState, event: &ArchcarEvent) {
 }
 
 /// Post `event`, about chat `thread_id`, once it is known whose chat it is.
-fn named(app: &AppState, machine: DaemonId, event: ArchcarEvent, thread_id: i64, home: Home) {
+fn named(app: &mut AppState, machine: DaemonId, event: ArchcarEvent, thread_id: i64, home: Home) {
     let workspace = match home {
         Home::Archductor(archductor) => {
             // An Archductor's chat lives in a hidden workspace whose name
@@ -108,6 +121,24 @@ fn named(app: &AppState, machine: DaemonId, event: ArchcarEvent, thread_id: i64,
         }
         Home::Workspace(name) => name,
     };
+    let placed = vec![(workspace.clone(), thread_id)];
+    duty::spoken_for(app, placed, move |app, quiet| {
+        if quiet.is_empty() {
+            in_workspace(app, machine, event, thread_id, workspace);
+        } else if let Some(question) = question(&event) {
+            left_open::left_to_archductor(app, question);
+        }
+    });
+}
+
+/// Post `event`, about chat `thread_id` of `workspace`.
+fn in_workspace(
+    app: &AppState,
+    machine: DaemonId,
+    event: ArchcarEvent,
+    thread_id: i64,
+    workspace: String,
+) {
     // The chat's title and agent come from its workspace's list. One small
     // read per notification, and only for one that will be shown.
     let request = ArchcarRequest::ListChatThreads {

@@ -10,7 +10,7 @@ use archductor_core::attention::{AttentionItem, AttentionKind};
 
 use super::super::{chat_tabs, chats};
 use super::find::Home;
-use super::{model, open};
+use super::{duty, model, open};
 use crate::daemon::DaemonError;
 use crate::domain::alerts::{Mark, next_after};
 use crate::expect_response;
@@ -41,12 +41,32 @@ fn go_to_one_of(app: &mut AppState, items: Vec<AttentionItem>) {
     let mut waiting: Vec<(i64, Option<Home>)> = Vec::new();
     let stuck = items.into_iter().filter(|item| is_stuck(item.kind));
     let stuck = stuck.filter_map(|item| Some((item.thread_id?, Home::workspace(&item.workspace))));
-    let finished = finished(app).map(|thread_id| (thread_id, None));
-    for (thread_id, home) in stuck.chain(finished) {
+    add(&mut waiting, stuck);
+    let finished: Vec<i64> = finished(app).collect();
+    let placed = finished
+        .iter()
+        .filter_map(|chat| Some((model::place(app, *chat)?.to_owned(), *chat)))
+        .collect();
+    // What finished under an Archductor is that Archductor's to read.
+    duty::spoken_for(app, placed, move |app, quiet| {
+        let mine = finished.into_iter().filter(|chat| !quiet.contains(chat));
+        add(&mut waiting, mine.map(|chat| (chat, None)));
+        go(app, waiting);
+    });
+}
+
+fn add(
+    waiting: &mut Vec<(i64, Option<Home>)>,
+    chats: impl Iterator<Item = (i64, Option<Home>)>,
+) {
+    for (thread_id, home) in chats {
         if waiting.iter().all(|(listed, _)| *listed != thread_id) {
             waiting.push((thread_id, home));
         }
     }
+}
+
+fn go(app: &mut AppState, waiting: Vec<(i64, Option<Home>)>) {
     let ids: Vec<i64> = waiting.iter().map(|(thread_id, _)| *thread_id).collect();
     let next = next_after(&ids, current(app)).filter(|next| !model::on_screen(app, *next));
     let Some(next) = next else {

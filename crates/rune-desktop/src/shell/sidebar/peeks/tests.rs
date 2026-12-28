@@ -38,7 +38,11 @@ fn asked() -> ProviderInteractionRecord {
     let kind = ProviderInteractionKind::UserQuestion;
     let name = fixtures::SECOND_WORKSPACE;
     ProviderInteractionRecord {
-        questions: vec![question("q", "Which timer should the queue keep?", &["The old one"])],
+        questions: vec![question(
+            "q",
+            "Which timer should the queue keep?",
+            &["The old one"],
+        )],
         ..interaction("ask-1", name, 9, kind, "Agent question", "")
     }
 }
@@ -66,10 +70,16 @@ fn the_card_quotes_a_question_from_before_the_app_started() {
     for dark in [true, false] {
         let daemon = waiting_daemon(ProviderInteractionKind::UserQuestion);
         daemon.respond(|request| {
-            matches!(request, ArchcarRequest::ListProviderInteractions { thread_id: None, .. })
-                .then(|| ArchcarResponse::ProviderInteractions {
-                    interactions: vec![asked()],
-                })
+            matches!(
+                request,
+                ArchcarRequest::ListProviderInteractions {
+                    thread_id: None,
+                    ..
+                }
+            )
+            .then(|| ArchcarResponse::ProviderInteractions {
+                interactions: vec![asked()],
+            })
         });
         let builder = Harness::builder().daemon(daemon);
         let builder = if dark { builder } else { builder.light() };

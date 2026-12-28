@@ -68,7 +68,10 @@ fn every_status() -> FakeDaemon {
         let mut asking = plain(id, name);
         asking.active_sessions = 1;
         asking.awaiting_input = true;
-        asking.waiting = Some(ArchcarWaiting { thread_id: id, kind });
+        asking.waiting = Some(ArchcarWaiting {
+            thread_id: id,
+            kind,
+        });
         asking
     };
     let mut busy = plain(13, "agents-at-work");

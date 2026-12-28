@@ -3,8 +3,8 @@
 use rune::{El, Icon, Tx, el, icon, row};
 use rune_kit::shell::{RowStatus, SidebarRow};
 
-use super::model::{ArchductorRow, Watch, WorkspaceRow};
 use super::marks::{self, Mark};
+use super::model::{ArchductorRow, Watch, WorkspaceRow};
 use super::{ask, menus, peeks};
 use crate::domain::{Activity, WorkspaceDrag};
 use crate::screens::workspace::alerts;

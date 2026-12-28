@@ -136,6 +136,7 @@ impl Screen for Registration {
         composer::on_resync(app);
         panels::on_resync(app);
         pull_request::on_resync(app);
+        alerts::on_resync(app);
         terminal::on_resync(app);
         workbench::resync(app);
         file_hooks::on_resync(app);
@@ -192,6 +193,8 @@ impl Screen for Registration {
         let chat = chat::on_tick(app, now, tx);
         let chat = chat_tabs::on_tick(app, tx) || chat;
         let alerts = alerts::on_tick(app);
+        // Draws nothing itself: it only posts notifications.
+        alerts::look_for_questions(app, now, tx);
         let pull_request = pull_request::on_tick(app, now, tx);
         let terminal = terminal::on_tick(app, now, tx);
         let panels = panels::sync(app);

@@ -6011,6 +6011,7 @@ mod tests {
                     title: Some("Fix login".into()),
                 }],
                 watch_paused: false,
+                running: None,
                 directory: "/d/1".into(),
                 created_at: "0".into(),
                 updated_at: "0".into(),
