@@ -38,11 +38,12 @@ use crate::terminal_logs::{
     terminal_log_preview,
 };
 use crate::text_search::{self, TextSearchQuery, TextSearchResult};
+use crate::timed_output::{output_until, Ended};
 use crate::todos::parse_context_todos;
 use crate::workspace_base::{
     base_fetch_timeout, resolve_create_base, ResolvedBase, BASE_FALLBACK_EVENT,
 };
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -57,8 +58,8 @@ use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tracing::warn;
 use uuid::Uuid;
 use walkdir::WalkDir;
@@ -4331,30 +4332,64 @@ impl WorkspaceStore {
         let root = self.get_by_name(name)?.path;
         let limits = text_search::Limits::default();
         let turn = text_search::enter(place, limits.time)?;
-        let mut files = Self::list_files_from_git(&root)
-            .map_err(|err| anyhow!("git could not list this workspace's files: {err}"))?;
+        let deadline = Instant::now() + limits.time;
+        // Git gets no longer than the search it is for: while it hangs, it
+        // keeps one of the few places searches have.
+        let mut files = match Self::list_files_before(&root, deadline, &turn.stop)
+            .map_err(|err| anyhow!("git could not list this workspace's files: {err}"))?
+        {
+            Some(files) => files,
+            None => return Ok(TextSearchResult::replaced()),
+        };
         files.sort_unstable();
         files.dedup();
+        let limits = text_search::Limits {
+            time: deadline.saturating_duration_since(Instant::now()),
+            ..limits
+        };
         text_search::search_files(&root, &files, query, limits, &turn.stop)
     }
 
+    /// The files git lists, or nothing when `stop` was set first.
+    fn list_files_before(
+        root: &Path,
+        deadline: Instant,
+        stop: &AtomicBool,
+    ) -> Result<Option<Vec<String>>> {
+        let mut git = Command::new("git");
+        git.arg("--no-optional-locks").args(Self::LIST_FILES);
+        match output_until(&mut git, root, deadline, stop)? {
+            Ended::Exited { status, stdout, .. } if status.success() => {
+                Ok(Some(Self::listed_files(&String::from_utf8_lossy(&stdout))))
+            }
+            Ended::Exited { stderr, .. } => {
+                bail!("{}", String::from_utf8_lossy(&stderr).trim())
+            }
+            Ended::TimedOut => bail!("it took too long"),
+            Ended::Stopped => Ok(None),
+        }
+    }
+
+    const LIST_FILES: [&'static str; 5] = [
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ];
+
     fn list_files_from_git(root: &Path) -> Result<Vec<String>> {
-        let output = git_output_dynamic(
-            root,
-            &[
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-            ],
-        )?;
-        Ok(output
+        let output = git_output_dynamic(root, &Self::LIST_FILES)?;
+        Ok(Self::listed_files(&output))
+    }
+
+    fn listed_files(output: &str) -> Vec<String> {
+        output
             .split('\0')
             .filter(|path| !path.is_empty())
             .filter(|path| !Self::skip_workspace_file_path(path))
             .map(str::to_owned)
-            .collect())
+            .collect()
     }
 
     fn skip_workspace_file_path(path: &str) -> bool {
@@ -33595,6 +33630,39 @@ spotlight_testing = true
         let refused = store.search_text("berlin", &query, None).unwrap_err();
         let said = refused.to_string();
         assert!(said.starts_with("git could not list"), "{said}");
+    }
+
+    /// Two of these would otherwise block every search in the service.
+    #[cfg(unix)]
+    #[test]
+    fn a_search_does_not_wait_for_ever_on_git() {
+        let (temp, store) = test_workspace_store();
+        let root = store.get_by_name("berlin").unwrap().path;
+        // Git waits here for somebody to write its ignore rules.
+        let pipe = temp.path().join("ignore-rules");
+        assert!(Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success());
+        let set = Command::new("git")
+            .args(["config", "core.excludesFile"])
+            .arg(&pipe)
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(set.success());
+
+        let started = Instant::now();
+        let never = AtomicBool::new(false);
+        let soon = started + Duration::from_millis(300);
+        let refused = WorkspaceStore::list_files_before(&root, soon, &never).unwrap_err();
+        assert_eq!(refused.to_string(), "it took too long");
+        let stopped = AtomicBool::new(true);
+        let late = started + Duration::from_secs(600);
+        let listed = WorkspaceStore::list_files_before(&root, late, &stopped).unwrap();
+        assert!(listed.is_none());
+        assert!(started.elapsed() < Duration::from_secs(30));
     }
 
     #[test]

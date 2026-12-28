@@ -30,11 +30,21 @@ const LEAD_CHARS: usize = 60;
 /// Matches marked in one line. A minified file can have thousands.
 const RANGES_PER_LINE: usize = 50;
 const THREADS: usize = 2;
-/// How large an expression may become once compiled, in bytes.
-const EXPRESSION_BYTES: usize = 256 * 1024;
-/// How much of a line an expression is tried on, in bytes. Plain text is
-/// looked for in the whole line, which is quick however long it is.
-const EXPRESSION_LINE_BYTES: usize = 16 * 1024;
+/// How large an expression may become once compiled, in bytes, and how much of
+/// a line one that large is tried on. One attempt takes time in step with both
+/// multiplied, so a larger expression gets less of the line and none takes
+/// longer than another. `\w` alone is 48 KB, for the letters of every
+/// language; `\w{1,50}` needs the last step, and lines of code still fit it.
+/// Plain text is looked for in the whole line, which is quick however long.
+const EXPRESSION_STEPS: [(usize, usize); 5] = [
+    (256 * 1024, 16 * 1024),
+    (512 * 1024, 8 * 1024),
+    (1024 * 1024, 4 * 1024),
+    (2 * 1024 * 1024, 2 * 1024),
+    (4 * 1024 * 1024, 1024),
+];
+/// How large plain text may become once compiled, in bytes.
+const PLAIN_BYTES: usize = 256 * 1024;
 /// How much of a file too large to search is read to see whether it is text.
 const SNIFFED_BYTES: u64 = 8 * 1024;
 /// Searches running at once in the whole service.
@@ -100,6 +110,16 @@ pub struct TextSearchResult {
     pub skipped: u32,
 }
 
+impl TextSearchResult {
+    /// A search that was stopped before it read anything.
+    pub(crate) fn replaced() -> Self {
+        Self {
+            cut: Some(TextSearchCut::Replaced),
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub lines: usize,
@@ -117,27 +137,52 @@ impl Default for Limits {
     }
 }
 
-fn pattern(query: &TextSearchQuery) -> Result<Regex> {
+/// What to look for, and how much of a line to look in, in bytes.
+fn pattern(query: &TextSearchQuery) -> Result<(Regex, usize)> {
     anyhow::ensure!(!query.text.is_empty(), "type something to search for");
-    let mut source = if query.regex {
-        // Checked by itself first, so an error names what was typed and an
-        // unclosed group cannot swallow the wrapping below.
-        regex_syntax_check(&query.text)?;
-        format!("(?:{})", query.text)
-    } else {
-        regex::escape(&query.text)
+    let whole_word = |source: String| {
+        if query.whole_word {
+            format!(r"\b{{start-half}}{source}\b{{end-half}}")
+        } else {
+            source
+        }
     };
-    if query.whole_word {
-        source = format!(r"\b{{start-half}}{source}\b{{end-half}}");
+    if !query.regex {
+        let source = whole_word(regex::escape(&query.text));
+        return match compiled(&source, query.match_case, PLAIN_BYTES)? {
+            Some(pattern) => Ok((pattern, usize::MAX)),
+            None => Err(anyhow!("this search is too long")),
+        };
     }
-    RegexBuilder::new(&source)
-        .case_insensitive(!query.match_case)
-        .size_limit(EXPRESSION_BYTES)
+    // Checked by itself first, so an error names what was typed and an
+    // unclosed group cannot swallow the wrapping below.
+    compiled(&query.text, true, EXPRESSION_STEPS[0].0)?;
+    let source = whole_word(format!("(?:{})", query.text));
+    for (bytes, line_bytes) in EXPRESSION_STEPS {
+        if let Some(pattern) = compiled(&source, query.match_case, bytes)? {
+            return Ok((pattern, line_bytes));
+        }
+    }
+    if query.text.contains(r"\w") {
+        Err(anyhow!(
+            r"this expression is too long or too complex; \w stands for the letters of every language, and [A-Za-z0-9_] is much simpler"
+        ))
+    } else {
+        Err(anyhow!("this expression is too long or too complex"))
+    }
+}
+
+/// Nothing when it would be larger than `bytes`.
+fn compiled(source: &str, match_case: bool, bytes: usize) -> Result<Option<Regex>> {
+    match RegexBuilder::new(source)
+        .case_insensitive(!match_case)
+        .size_limit(bytes)
         .build()
-        .map_err(|err| match err {
-            regex::Error::CompiledTooBig(_) => anyhow!("this search is too long or too complex"),
-            err => anyhow!("not a valid regular expression: {err}"),
-        })
+    {
+        Ok(pattern) => Ok(Some(pattern)),
+        Err(regex::Error::CompiledTooBig(_)) => Ok(None),
+        Err(err) => Err(anyhow!("not a valid regular expression: {err}")),
+    }
 }
 
 enum PathFilter {
@@ -177,17 +222,6 @@ impl PathFilter {
     }
 }
 
-/// An expression checked by itself, so an error names what was typed.
-fn regex_syntax_check(text: &str) -> Result<()> {
-    match RegexBuilder::new(text).size_limit(EXPRESSION_BYTES).build() {
-        Ok(_) => Ok(()),
-        Err(regex::Error::CompiledTooBig(_)) => {
-            Err(anyhow!("this search is too long or too complex"))
-        }
-        Err(err) => Err(anyhow!("not a valid regular expression: {err}")),
-    }
-}
-
 /// Search `files`, paths relative to `root`, in the order given.
 pub fn search_files(
     root: &Path,
@@ -196,7 +230,7 @@ pub fn search_files(
     limits: Limits,
     stop: &AtomicBool,
 ) -> Result<TextSearchResult> {
-    let pattern = pattern(query)?;
+    let (pattern, line_bytes) = pattern(query)?;
     let filter = PathFilter::new(query.path_filter.as_deref())?;
     let files: Vec<&String> = files.iter().filter(|path| filter.allows(path)).collect();
     let root = root
@@ -206,11 +240,6 @@ pub fn search_files(
     let halt = Halt {
         deadline: Instant::now() + limits.time,
         stop,
-    };
-    let line_bytes = if query.regex {
-        EXPRESSION_LINE_BYTES
-    } else {
-        usize::MAX
     };
     let next = AtomicUsize::new(0);
     let found = AtomicUsize::new(0);
@@ -843,17 +872,52 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(4), "{text}");
             assert!(result.cut.is_some(), "{text} says it was cut");
         }
-        for text in ["a[a-d]{20000}z", "(\\w{100}){100}"] {
+        for text in ["a[a-d]{200000}z", r"(\w{100}){100}"] {
             let huge = TextSearchQuery {
                 regex: true,
                 ..query(text)
             };
-            let refused = search_files(temp.path(), &names, &huge, limits).unwrap_err();
+            let refused = search_files(temp.path(), &names, &huge, limits)
+                .unwrap_err()
+                .to_string();
+            assert!(refused.contains("too complex"), "{refused}");
+            // What to type instead, when that is what makes it large.
             assert_eq!(
-                refused.to_string(),
-                "this search is too long or too complex"
+                refused.contains("[A-Za-z0-9_]"),
+                text.contains(r"\w"),
+                "{refused}"
             );
         }
+    }
+
+    /// A larger expression is tried on less of the line, so one attempt, which
+    /// nothing can interrupt, takes no longer than a small one's.
+    #[test]
+    fn a_large_expression_is_tried_on_less_of_a_long_line() {
+        let bytes = |text: &str| {
+            let expression = TextSearchQuery {
+                regex: true,
+                ..query(text)
+            };
+            pattern(&expression).unwrap().1
+        };
+        assert_eq!(bytes("needle"), 16 * 1024);
+        assert_eq!(bytes(r"\w{8}"), 8 * 1024);
+        assert_eq!(bytes(r"\w{1,50}"), 1024);
+        assert!(bytes("a[a-d]{20000}z") < 4 * 1024);
+        for (size, line) in EXPRESSION_STEPS {
+            assert_eq!(size * line, 256 * 1024 * 16 * 1024);
+        }
+
+        let line = format!("{} abcdefgh", "-".repeat(10_000));
+        let (temp, names) = folder(&[("long.txt", &line), ("short.txt", "abcdefgh\n")]);
+        let expression = TextSearchQuery {
+            regex: true,
+            ..query(r"\w{8}")
+        };
+        let result = search_files(temp.path(), &names, &expression, Limits::default()).unwrap();
+        assert_eq!(places(&result), ["short.txt:1:1"]);
+        assert_eq!(result.cut, Some(TextSearchCut::LongLines));
     }
 
     #[test]
@@ -863,6 +927,11 @@ mod tests {
             r"^\s*(pub(\(\w+\))?\s+)?(struct|enum|trait)\s+\w+",
             r"[\w.+-]+@[\w-]+\.[\w.]+",
             r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}",
+            r"\w{8}",
+            r"\w{1,10}",
+            r"\w{1,50}",
+            r"[\w-]{36}",
+            r"\w{8}-\w{4}-\w{4}-\w{4}-\w{12}",
         ] {
             let ordinary = TextSearchQuery {
                 regex: true,

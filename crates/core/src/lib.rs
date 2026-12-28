@@ -59,6 +59,7 @@ pub mod skills;
 pub mod storage;
 pub mod terminal_logs;
 pub mod text_search;
+mod timed_output;
 pub mod todos;
 pub mod turn_timing;
 pub mod update_check;
