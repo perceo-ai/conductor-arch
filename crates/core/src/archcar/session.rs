@@ -4194,6 +4194,7 @@ fn run_claude_stream_session_loop(
                     );
                 }
                 SessionCommand::ApplyControl(control) => {
+                    let answers = matches!(control, HarnessControl::ResolveInteraction { .. });
                     let plan = adapter.plan_control(control);
                     let restart_required = matches!(plan, HarnessControlPlan::RestartRequired(_));
                     apply_provider_control_plan(
@@ -4207,6 +4208,9 @@ fn run_claude_stream_session_loop(
                     );
                     if restart_required {
                         pending_restart = true;
+                    }
+                    if answers {
+                        mark_snapshot_answered(&snapshot, &event_tx, started.thread_id);
                     }
                 }
                 SessionCommand::Resize { .. } => {}
@@ -4801,6 +4805,7 @@ fn run_acp_session_loop(
                     );
                 }
                 SessionCommand::ApplyControl(control) => {
+                    let answers = matches!(control, HarnessControl::ResolveInteraction { .. });
                     let plan = adapter.plan_control(control);
                     apply_provider_control_plan(
                         &runtime_store,
@@ -4811,6 +4816,9 @@ fn run_acp_session_loop(
                         &harness_name,
                         plan,
                     );
+                    if answers {
+                        mark_snapshot_answered(&snapshot, &event_tx, started.thread_id);
+                    }
                 }
                 SessionCommand::Resize { .. } => {}
             }
@@ -5520,6 +5528,26 @@ fn mark_snapshot_awaiting_input(snapshot: &Arc<Mutex<SessionSnapshot>>) {
         state.ready = false;
         state.runtime_state = AgentSessionState::WaitingForInput;
     }
+}
+
+/// The answer has gone to the provider, which goes on with the turn it held.
+///
+/// Only a session [`mark_snapshot_awaiting_input`] left waiting is working
+/// again: one that is ready has ended that turn meanwhile, and one that failed
+/// stays failed. With another question still open the chat keeps reading as
+/// waiting, because open questions are counted before this state is looked at.
+fn mark_snapshot_answered(
+    snapshot: &Arc<Mutex<SessionSnapshot>>,
+    event_tx: &Sender<ArchcarEvent>,
+    thread_id: i64,
+) {
+    if let Ok(mut state) = snapshot.lock() {
+        if state.ready || state.runtime_state != AgentSessionState::WaitingForInput {
+            return;
+        }
+        state.runtime_state = AgentSessionState::Running;
+    }
+    let _ = event_tx.send(ArchcarEvent::SessionMessagesUpdated { thread_id });
 }
 
 /// Same guard as [`mark_snapshot_awaiting_input`], and for the same reason:
@@ -9784,6 +9812,126 @@ mod tests {
             !ready_after_init,
             "init arriving mid-turn must not restore readiness before the turn ends"
         );
+    }
+
+    /// The provider holds its turn while a question is open. Once it is
+    /// answered the turn goes on, so the agent is working and not waiting.
+    #[test]
+    fn an_answered_question_leaves_the_agent_working() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = seeded_workspace_store(temp.path());
+        let thread = store
+            .create_chat_thread("berlin", "claude", "Claude", None)
+            .unwrap();
+        let mut child = ProcessCommand::new("bash")
+            .args(["-lc", "cat >/dev/null"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let stdin = child.stdin.take().unwrap();
+        let process = record_thread_session_with_port_and_pid(&store, &thread, 43996, pid);
+        let (native_tx, native_rx) = mpsc::channel();
+        let connection = ProviderProcessConnection {
+            child,
+            stdin,
+            stdout_rx: native_rx,
+            next_read_line: 0,
+            native_thread_id: None,
+            program: PathBuf::from("bash"),
+            env: Vec::new(),
+            cwd: PathBuf::from("/tmp/workspace"),
+            model: Some("claude-sonnet-fixture".to_owned()),
+            approval_policy: None,
+            reasoning_mode: None,
+            effort_mode: None,
+            personality: None,
+            fast_mode: false,
+            pending_recovery_context: None,
+        };
+        let snapshot = Arc::new(Mutex::new(running_session_snapshot(
+            process.id,
+            thread.id,
+            "berlin".to_owned(),
+            SessionKind::CLAUDE,
+            pid,
+            false,
+        )));
+        let snapshot_for_loop = Arc::clone(&snapshot);
+        let (command_tx, command_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
+        let db_path = temp.path().join("state.db");
+        let loop_thread = thread::spawn(move || {
+            run_claude_stream_session_loop(
+                db_path,
+                snapshot_for_loop,
+                connection,
+                command_rx,
+                event_tx,
+            )
+        });
+
+        recv_archcar_event_until(
+            &event_rx,
+            |event| matches!(event, ArchcarEvent::SessionReady { session_id, .. } if *session_id == process.id),
+        );
+        command_tx
+            .send(SessionCommand::SendInput {
+                input: "do it".to_owned(),
+                visible_input: None,
+                kind: ArchcarInputKind::User,
+                delivery: ArchcarInputDelivery::Auto,
+                ack: None,
+            })
+            .unwrap();
+        wait_for_snapshot_readiness(&snapshot, false);
+        let wait_for_state = |expected: AgentSessionState| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while snapshot.lock().unwrap().runtime_state != expected {
+                assert!(Instant::now() < deadline, "never became {expected:?}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        native_tx
+            .send(
+                r#"{"type":"system","subtype":"init","session_id":"s1","model":"fixture"}"#
+                    .to_owned(),
+            )
+            .unwrap();
+        native_tx
+            .send(r#"{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which language?","header":"Language","options":[{"label":"Rust","description":"Memory safe"},{"label":"Go","description":"Simple"}],"multiSelect":false}]},"tool_use_id":"toolu_1"}}"#.to_owned())
+            .unwrap();
+        wait_for_state(AgentSessionState::WaitingForInput);
+        assert!(!snapshot.lock().unwrap().ready);
+        command_tx
+            .send(SessionCommand::ApplyControl(
+                HarnessControl::ResolveInteraction {
+                    native_id: "req-1".to_owned(),
+                    resolution:
+                        crate::archcar::harness_contract::ProviderInteractionResolution::Answer {
+                            answers: Vec::new(),
+                        },
+                },
+            ))
+            .unwrap();
+        wait_for_state(AgentSessionState::Running);
+        assert!(!snapshot.lock().unwrap().ready);
+
+        native_tx
+            .send(r#"{"type":"result","subtype":"success","uuid":"r1","session_id":"s1","result":"done","duration_ms":1}"#.to_owned())
+            .unwrap();
+        wait_for_snapshot_readiness(&snapshot, true);
+        // An answer that comes after the turn's end starts nothing.
+        let (late_tx, late_rx) = mpsc::channel();
+        mark_snapshot_answered(&snapshot, &late_tx, thread.id);
+        assert!(snapshot.lock().unwrap().ready);
+        assert!(late_rx.try_recv().is_err());
+
+        command_tx.send(SessionCommand::Kill(None)).unwrap();
+        drop(native_tx);
+        loop_thread.join().unwrap();
     }
 
     #[test]
