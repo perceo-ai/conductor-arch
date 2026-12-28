@@ -133,9 +133,9 @@ impl RuntimeSessionStore {
             .mark_acknowledged(id, acknowledgement)
     }
 
-    /// See [`ProviderInputStore::settle_taken`].
-    pub fn settle_taken_provider_inputs(&self, process_id: i64) -> Result<()> {
-        self.provider_input_store.settle_taken(process_id)
+    /// See [`ProviderInputStore::finish`].
+    pub fn finish_provider_input(&self, id: &str, process_id: i64, ended: &str) -> Result<()> {
+        self.provider_input_store.finish(id, process_id, ended)
     }
 
     /// See [`ProviderInputStore::is_settled`].

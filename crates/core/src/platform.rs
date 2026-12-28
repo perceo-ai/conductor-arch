@@ -361,10 +361,36 @@ pub fn descendant_pids(root: u32) -> Vec<u32> {
 struct TreeProcess {
     pid: u32,
     ppid: u32,
+    /// Not on Linux: `ps` works it out from the time of day there, so it moves
+    /// by a second or more when the clock is corrected, for a process that is
+    /// still the same.
+    #[cfg(not(target_os = "linux"))]
     started: String,
     state: String,
+    /// When the kernel started it, in ticks since boot. Never changes.
     #[cfg(target_os = "linux")]
     start_ticks: Option<u64>,
+    /// Ticks since boot when the table it was found in had been read.
+    #[cfg(target_os = "linux")]
+    listed_ticks: u64,
+}
+
+/// The time since boot in the ticks of `/proc/<pid>/stat`, rounded down as the
+/// kernel does. Asked of the kernel, not read from `/proc/uptime`: in an LXC
+/// container that file is commonly replaced and says how old the container is.
+#[cfg(target_os = "linux")]
+fn ticks_since_boot() -> u64 {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+    ticks_of(
+        now.tv_sec as u64,
+        now.tv_nsec as u64,
+        rustix::param::clock_ticks_per_second(),
+    )
+}
+
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn ticks_of(seconds: u64, nanoseconds: u64, ticks_per_second: u64) -> u64 {
+    seconds * ticks_per_second + nanoseconds * ticks_per_second / 1_000_000_000
 }
 
 #[cfg(unix)]
@@ -377,6 +403,8 @@ fn tree_process_table() -> Result<Vec<TreeProcess>, String> {
     if !output.status.success() {
         return Err(format!("process discovery failed: {}", output.status));
     }
+    #[cfg(target_os = "linux")]
+    let listed_ticks = ticks_since_boot();
     let text = std::str::from_utf8(&output.stdout)
         .map_err(|error| format!("invalid process table: {error}"))?;
     let mut table = Vec::new();
@@ -388,10 +416,13 @@ fn tree_process_table() -> Result<Vec<TreeProcess>, String> {
         table.push(TreeProcess {
             pid: fields[0].parse().map_err(|_| "invalid process id")?,
             ppid: fields[1].parse().map_err(|_| "invalid parent process id")?,
+            #[cfg(not(target_os = "linux"))]
             started: fields[2..7].join(" "),
             state: fields[7].to_owned(),
             #[cfg(target_os = "linux")]
             start_ticks: None,
+            #[cfg(target_os = "linux")]
+            listed_ticks,
         });
     }
     if !table
@@ -440,6 +471,10 @@ fn capture_tree_process(process: TreeProcess) -> Result<TreeProcess, String> {
             process.pid,
             std::fs::read(format!("/proc/{}/stat", process.pid)),
         )?;
+        // Started after the table was read: its number was given out again.
+        if process.start_ticks > Some(process.listed_ticks) {
+            return Err(format!("process {} identity changed", process.pid));
+        }
         Ok(process)
     }
     #[cfg(not(target_os = "linux"))]
@@ -453,6 +488,7 @@ fn tree_process_alive(process: &TreeProcess, table: &[TreeProcess]) -> Result<bo
     let Some(current) = table.iter().find(|current| current.pid == process.pid) else {
         return Ok(false);
     };
+    #[cfg(not(target_os = "linux"))]
     if current.started != process.started {
         return Err(format!("process {} identity changed", process.pid));
     }
@@ -1598,7 +1634,12 @@ mod tests {
             .find(|process| process.pid == child.id())
             .unwrap();
         let mut process = capture_tree_process(process.clone()).unwrap();
+        #[cfg(not(target_os = "linux"))]
         process.started.push_str(" different");
+        #[cfg(target_os = "linux")]
+        {
+            process.start_ticks = process.start_ticks.map(|ticks| ticks - 1);
+        }
         let result = signal_tree_process(&process, "-KILL");
         let still_running = child.try_wait().unwrap().is_none();
         let _ = child.kill();
@@ -1634,7 +1675,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn tree_kill_refuses_escalation_when_identity_changes() {
+    fn tree_kill_escalation_checks_that_the_process_is_still_the_same() {
         const FIXTURE: &str = "ARCHDUCTOR_TREE_BAD_ESCALATION_FIXTURE";
         if std::env::var_os(FIXTURE).is_some() {
             use std::io::BufRead;
@@ -1655,6 +1696,14 @@ mod tests {
             let _ = child.kill();
             let _ = child.wait();
             assert_eq!(ready.trim(), "ready");
+            // On Linux the start time from `ps` moves with the clock. Refusing
+            // over it left a session's own agent running, and its stop waiting.
+            if cfg!(target_os = "linux") {
+                assert!(!still_running, "a moved clock kept the process alive");
+                assert!(report.forced);
+                assert!(report.survivors.is_empty(), "{:?}", report.survivors);
+                return;
+            }
             assert!(still_running, "changed identity was sent SIGKILL");
             assert!(report.signalled.contains(&root));
             assert!(report.survivors.contains(&root));
@@ -1674,7 +1723,7 @@ mod tests {
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "platform::tests::tree_kill_refuses_escalation_when_identity_changes",
+                "platform::tests::tree_kill_escalation_checks_that_the_process_is_still_the_same",
             ])
             .env(FIXTURE, "1")
             .env("ARCHDUCTOR_PS_COUNT", directory.path().join("count"))
@@ -1682,6 +1731,15 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success(), "disposable test process failed: {status}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ticks_are_rounded_down() {
+        assert_eq!(ticks_of(0, 0, 100), 0);
+        assert_eq!(ticks_of(142, 59_999_999, 100), 14_205);
+        assert_eq!(ticks_of(142, 999_999_999, 100), 14_299);
+        assert_eq!(ticks_of(3, 999_999_999, 1024), 4_095);
     }
 
     #[test]
@@ -1822,6 +1880,25 @@ mod tests {
         let _ = other.wait();
         assert_eq!(gone, Ok(false));
         assert_eq!(other_signalled, Ok(true));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_capture_refuses_a_number_given_out_again_after_the_snapshot() {
+        let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let table = tree_process_table().unwrap();
+        let mut process = table
+            .iter()
+            .find(|process| process.pid == child.id())
+            .unwrap()
+            .clone();
+        let ours = capture_tree_process(process.clone());
+        // As if the table had been read before this process started.
+        process.listed_ticks = ours.as_ref().unwrap().start_ticks.unwrap() - 1;
+        let reused = capture_tree_process(process);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(reused.is_err());
     }
 
     #[cfg(target_os = "linux")]

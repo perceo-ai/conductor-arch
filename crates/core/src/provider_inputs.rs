@@ -110,13 +110,16 @@ impl ProviderInputStore {
         self.update_state(id, ProviderInputState::Acknowledged, acknowledgement, None)
     }
 
-    /// The turn of a process is over, and with it every message the agent had
-    /// taken in: also those it took in while the turn was running.
-    pub fn settle_taken(&self, process_id: i64) -> Result<()> {
+    /// The turn that answered an input is over, and with it every message the
+    /// agent of `process_id` had taken in by `ended`: also those it took in
+    /// while the turn was running. When this is saved late, a turn begun since
+    /// keeps its own.
+    pub fn finish(&self, id: &str, process_id: i64, ended: &str) -> Result<()> {
+        self.mark_terminal(id)?;
         self.open()?.execute(
             "UPDATE provider_inputs SET state = 'terminal', updated_at = ?2
-              WHERE process_id = ?1 AND state = 'acknowledged'",
-            params![process_id, timestamp()],
+              WHERE process_id = ?1 AND state = 'acknowledged' AND updated_at <= ?3",
+            params![process_id, timestamp(), ended],
         )?;
         Ok(())
     }
@@ -254,11 +257,13 @@ fn update_state_on(
         params![id, state.as_str(), acknowledgement, error, now],
     )?;
     if updated != 1 {
-        bail!(
+        // Its row does not go back to an earlier state, so neither can this.
+        return Err(crate::archcar::queue_retry::NeverAccepted(format!(
             "provider input {} missing or not in a valid prior state for {}",
             id,
             state.as_str()
-        );
+        ))
+        .into());
     }
     Ok(())
 }
