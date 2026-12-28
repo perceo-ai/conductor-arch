@@ -3,7 +3,7 @@
 use rune::{El, col};
 use rune_kit::{Button, ButtonVariant};
 
-use super::{AGENT_ROW, Msg, QUIET_ROW, TURN_SOUND_ROW, shortcuts};
+use super::{AGENT_ROW, Msg, QUIET_ROW, TURN_SOUND_ROW, keep_awake, shortcuts};
 use crate::screens::settings::row::{self, SettingRow, group};
 use crate::screens::settings::{Loaded, Msg as Settings, send, update};
 use crate::state::AppState;
@@ -27,6 +27,7 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
         .child(header)
         .child(group(ui, copy::CHATS, chats))
         .child(group(ui, copy::SOUNDS, sounds(app, ui)))
+        .child(group(ui, copy::POWER, vec![keep_awake::view(app, ui)]))
         .children(shortcuts::groups(app, ui))
 }
 
