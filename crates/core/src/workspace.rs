@@ -13521,7 +13521,7 @@ fn parse_untracked_status_paths(output: &str) -> Vec<String> {
         .collect()
 }
 
-fn is_conductor_context_path(path: &str) -> bool {
+pub(crate) fn is_conductor_context_path(path: &str) -> bool {
     path == ".context"
         || path.starts_with(".context/")
         || path == ".archductor/prompt-packs"
