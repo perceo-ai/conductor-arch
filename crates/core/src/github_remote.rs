@@ -2,22 +2,33 @@
 //!
 //! The address alone does not always say. A remote cloned through an
 //! `~/.ssh/config` nickname (`git@github-work:ada/engine.git`) names a host
-//! only `ssh` on this machine can look up, so [`resolve`] asks it. That is
-//! why the service answers this rather than each client.
+//! only `ssh` on this machine can look up. That is why the service answers
+//! this rather than each client.
+//!
+//! `ssh` can be slow to say: a `Match exec` line in the person's settings
+//! runs a command of theirs. So nothing that answers a client waits for it.
+//! [`HostNames::repository`] says what is known now, and
+//! [`HostNames::look_up`] finds out the rest on a thread of its own.
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::timed_output::{output_until, Ended};
 
-/// How long `ssh` may take to read its configuration.
-const LOOKUP_TIME: Duration = Duration::from_secs(2);
-/// How long to wait before asking again about a host `ssh` said nothing of.
-const RETRY_AFTER: Duration = Duration::from_secs(60);
+/// How long `ssh` may take to read its configuration. Nobody waits for it, so
+/// this leaves room for a busy computer.
+const LOOKUP_TIME: Duration = Duration::from_secs(10);
+/// How long an answer stands, also when it was none. `~/.ssh/config`
+/// changing ends it sooner; a change in a file that one includes does not.
+const ANSWER_STANDS: Duration = Duration::from_secs(60 * 60);
+
+/// The hosts of this machine's remotes.
+pub(crate) static HOST_NAMES: LazyLock<HostNames> =
+    LazyLock::new(|| HostNames::new(|host| host_name(host, None)));
 
 /// A remote address in parts.
 struct Remote<'a> {
@@ -31,22 +42,6 @@ struct Remote<'a> {
 pub fn parse(remote_url: &str) -> Option<String> {
     let remote = split(remote_url)?;
     is_github(remote.host).then(|| slug(remote.path))?
-}
-
-/// `owner/name` when `remote_url` is on GitHub, following an `ssh` host
-/// nickname to the host it stands for on this machine.
-pub(crate) fn resolve(remote_url: &str) -> Option<String> {
-    resolve_with(remote_url, cached_host_name)
-}
-
-fn resolve_with(
-    remote_url: &str,
-    host_name: impl FnOnce(&str) -> Option<String>,
-) -> Option<String> {
-    let remote = split(remote_url)?;
-    let github = is_github(remote.host)
-        || (remote.over_ssh && host_name(remote.host).is_some_and(|host| is_github(&host)));
-    github.then(|| slug(remote.path))?
 }
 
 /// `ssh.github.com` is GitHub's `ssh` over the port for `https`.
@@ -83,11 +78,21 @@ fn split(remote_url: &str) -> Option<Remote<'_>> {
             (host, path, true)
         }
     };
-    (!host.is_empty()).then_some(Remote {
+    is_host(host).then_some(Remote {
         host,
         path,
         over_ssh,
     })
+}
+
+/// Whether `host` can be one. It is handed to `ssh`, whose settings may pass
+/// it on to a shell, and one starting with `-` would be read as an option.
+fn is_host(host: &str) -> bool {
+    !host.is_empty()
+        && !host.starts_with('-')
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
 fn slug(path: &str) -> Option<String> {
@@ -104,51 +109,144 @@ fn slug(path: &str) -> Option<String> {
     (allowed(owner) && allowed(name)).then(|| format!("{owner}/{name}"))
 }
 
+type Lookup = dyn Fn(&str) -> Option<String> + Send + Sync;
+
+/// What hosts are really called, as far as `ssh` has said.
+pub(crate) struct HostNames {
+    known: Arc<Mutex<Known>>,
+    lookup: Arc<Lookup>,
+}
+
+#[derive(Default)]
+struct Known {
+    answers: HashMap<String, Answer>,
+    /// Hosts to ask about.
+    wanted: Vec<String>,
+    /// Whether a thread is asking.
+    asking: bool,
+}
+
 struct Answer {
-    /// When the person's `ssh` configuration last changed, as of the answer.
+    /// When the person's `ssh` settings last changed, before asking.
     config: Option<SystemTime>,
     at: Instant,
     host_name: Option<String>,
 }
 
-/// [`host_name`], remembered until `~/.ssh/config` changes: every read of
-/// the repositories asks.
-fn cached_host_name(host: &str) -> Option<String> {
-    static ANSWERS: OnceLock<Mutex<HashMap<String, Answer>>> = OnceLock::new();
-    let config = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .and_then(|home| std::fs::metadata(Path::new(&home).join(".ssh/config")).ok())
-        .and_then(|meta| meta.modified().ok());
-    // Held while asking, so repositories sharing a nickname ask once.
-    let mut answers = ANSWERS
-        .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    if let Some(answer) = answers.get(host).filter(|answer| {
-        answer.config == config && (answer.host_name.is_some() || answer.at.elapsed() < RETRY_AFTER)
-    }) {
-        return answer.host_name.clone();
+impl HostNames {
+    fn new(lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
+        Self {
+            known: Arc::default(),
+            lookup: Arc::new(lookup),
+        }
     }
-    let host_name = host_name(host, None);
-    answers.insert(
-        host.to_owned(),
-        Answer {
-            config,
-            at: Instant::now(),
-            host_name: host_name.clone(),
-        },
-    );
-    host_name
+
+    /// `owner/name` when `remote_url` is on GitHub, as far as is known.
+    /// Never waits: a host not asked about yet is noted for
+    /// [`Self::look_up`], and one whose answer is old keeps it until then.
+    pub(crate) fn repository(&self, remote_url: &str) -> Option<String> {
+        let remote = split(remote_url)?;
+        if is_github(remote.host) {
+            return slug(remote.path);
+        }
+        if !remote.over_ssh {
+            return None;
+        }
+        // Not the path of a GitHub repository: no need to ask.
+        let slug = slug(remote.path)?;
+        let config = config_changed_at();
+        let mut known = lock(&self.known);
+        let answer = known.answers.get(remote.host);
+        let on_github = answer
+            .and_then(|answer| answer.host_name.as_deref())
+            .is_some_and(is_github);
+        let stands = answer
+            .is_some_and(|answer| answer.config == config && answer.at.elapsed() < ANSWER_STANDS);
+        if !stands && !known.wanted.iter().any(|host| host == remote.host) {
+            known.wanted.push(remote.host.to_owned());
+        }
+        drop(known);
+        on_github.then_some(slug)
+    }
+
+    /// Ask about the hosts noted, on a thread of its own, unless one is at
+    /// it already. `changed` is called each time that makes a difference to
+    /// what [`Self::repository`] says.
+    pub(crate) fn look_up(&self, changed: impl Fn() + Send + 'static) {
+        {
+            let mut known = lock(&self.known);
+            if known.asking || known.wanted.is_empty() {
+                return;
+            }
+            known.asking = true;
+        }
+        let (known, lookup) = (Arc::clone(&self.known), Arc::clone(&self.lookup));
+        let asking = std::thread::Builder::new()
+            .name("ssh-host-names".to_owned())
+            .spawn(move || ask(&known, &*lookup, &changed));
+        if asking.is_err() {
+            lock(&self.known).asking = false;
+        }
+    }
+}
+
+/// Ask until no host is wanted, calling `changed` after each one that moved
+/// to or from GitHub.
+fn ask(known: &Mutex<Known>, lookup: &Lookup, changed: &dyn Fn()) {
+    loop {
+        let host = {
+            let mut known = lock(known);
+            let Some(host) = known.wanted.first().cloned() else {
+                known.asking = false;
+                return;
+            };
+            host
+        };
+        let config = config_changed_at();
+        // The lock is not held here: this is the slow part.
+        let found = lookup(&host);
+        let moved = {
+            let mut known = lock(known);
+            // Only now, so that a list read meanwhile does not ask again.
+            known.wanted.retain(|wanted| *wanted != host);
+            let before = known
+                .answers
+                .remove(&host)
+                .and_then(|answer| answer.host_name);
+            let was_github = before.as_deref().is_some_and(is_github);
+            // No answer this time is no reason to forget the last one.
+            let host_name = found.or(before);
+            let is_github = host_name.as_deref().is_some_and(is_github);
+            known.answers.insert(
+                host,
+                Answer {
+                    config,
+                    at: Instant::now(),
+                    host_name,
+                },
+            );
+            was_github != is_github
+        };
+        if moved {
+            changed();
+        }
+    }
+}
+
+fn lock(known: &Mutex<Known>) -> MutexGuard<'_, Known> {
+    known.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// When the person's `ssh` settings last changed.
+fn config_changed_at() -> Option<SystemTime> {
+    let config = crate::platform::home_dir()?.join(".ssh").join("config");
+    std::fs::metadata(config).ok()?.modified().ok()
 }
 
 /// The real name of `host`, from `ssh -G`, which prints the settings it
-/// would connect with and connects to nothing. `config` stands in for the
+/// would connect with and does not connect. `config` stands in for the
 /// person's own configuration.
 fn host_name(host: &str, config: Option<&Path>) -> Option<String> {
-    // It would be read as an option.
-    if host.starts_with('-') {
-        return None;
-    }
     let mut command = Command::new("ssh");
     if let Some(config) = config {
         command.arg("-F").arg(config);
@@ -175,6 +273,9 @@ fn host_name(host: &str, config: Option<&Path>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
     use super::*;
 
     #[test]
@@ -210,35 +311,113 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_nickname_is_followed_to_its_host() {
-        let personal = |host: &str| {
-            assert_eq!(host, "github-work");
-            Some("github.com".to_owned())
-        };
-        assert_eq!(
-            resolve_with("git@github-work:ada/engine.git", personal).as_deref(),
-            Some("ada/engine")
-        );
-        assert_eq!(
-            resolve_with("ssh://git@github-work/ada/engine", personal).as_deref(),
-            Some("ada/engine")
-        );
-        assert_eq!(
-            resolve_with("git@work:ada/engine.git", |_| Some("gitlab.com".to_owned())),
-            None
-        );
-        assert_eq!(resolve_with("git@work:ada/engine.git", |_| None), None);
+    /// Ask about what is noted and wait until that is done. Whether it made
+    /// a difference.
+    fn look_up_now(names: &HostNames) -> bool {
+        let changed = Arc::new(AtomicBool::new(false));
+        let said = Arc::clone(&changed);
+        names.look_up(move || said.store(true, Ordering::SeqCst));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        // The thread lets go of its copy after `changed` was called.
+        while Arc::strong_count(&changed) > 1 {
+            assert!(Instant::now() < deadline, "the lookup never ended");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        changed.load(Ordering::SeqCst)
     }
 
     #[test]
-    fn only_ssh_addresses_have_nicknames() {
-        let never = |host: &str| panic!("asked ssh about {host}");
-        assert_eq!(resolve_with("https://github-work/ada/engine", never), None);
+    fn a_nickname_is_followed_to_its_host() {
+        let names = HostNames::new(|host| {
+            Some(match host {
+                "github-work" => "github.com".to_owned(),
+                other => other.to_owned(),
+            })
+        });
+        let (scp, url) = (
+            "git@github-work:ada/engine.git",
+            "ssh://git@github-work/ada/engine",
+        );
+        assert_eq!(names.repository(scp), None, "not known yet");
+        assert_eq!(names.repository("git@gitlab.com:ada/engine.git"), None);
+        assert!(look_up_now(&names));
+        assert_eq!(names.repository(scp).as_deref(), Some("ada/engine"));
+        assert_eq!(names.repository(url).as_deref(), Some("ada/engine"));
+        assert_eq!(names.repository("git@gitlab.com:ada/engine.git"), None);
+        // Everything is known now, so there is nothing to ask or announce.
+        assert!(!look_up_now(&names));
+    }
+
+    #[test]
+    fn a_lookup_that_hangs_holds_nothing_up_and_is_not_repeated() {
+        let (release, held) = mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&asked);
+        let (started, starts) = mpsc::channel();
+        let names = HostNames::new(move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = started.send(());
+            // Until the test lets go, then no answer, as when `ssh` is
+            // stopped at the limit.
+            let _ = held.lock().unwrap().recv();
+            None
+        });
+        let remote = "git@github-work:ada/engine.git";
+        assert_eq!(names.repository(remote), None);
+        let (ended, ends) = mpsc::channel::<()>();
+        names.look_up(move || ended.send(()).unwrap());
+        starts.recv_timeout(Duration::from_secs(20)).unwrap();
+
+        // It hangs now. Reading would hang too if it waited for it.
+        for _ in 0..3 {
+            assert_eq!(names.repository(remote), None);
+            names.look_up(|| panic!("a second thread was started"));
+        }
         assert_eq!(
-            resolve_with("git@github.com:ada/engine.git", never).as_deref(),
+            names.repository("git@github.com:ada/engine.git").as_deref(),
             Some("ada/engine")
         );
+
+        drop(release);
+        // The thread ends without a word: no answer is no difference.
+        assert_eq!(
+            ends.recv_timeout(Duration::from_secs(20)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+        assert_eq!(names.repository(remote), None);
+        assert!(!look_up_now(&names));
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "it was asked again");
+    }
+
+    #[test]
+    fn a_lookup_that_fails_later_keeps_the_answer() {
+        let asked = AtomicUsize::new(0);
+        let names = HostNames::new(move |_| {
+            (asked.fetch_add(1, Ordering::SeqCst) == 0).then(|| "github.com".to_owned())
+        });
+        let remote = "git@github-work:ada/engine.git";
+        assert_eq!(names.repository(remote), None);
+        assert!(look_up_now(&names));
+        lock(&names.known).wanted.push("github-work".to_owned());
+        assert!(!look_up_now(&names));
+        assert_eq!(names.repository(remote).as_deref(), Some("ada/engine"));
+    }
+
+    #[test]
+    fn only_ssh_addresses_that_need_it_are_looked_up() {
+        let names = HostNames::new(|host| panic!("asked about {host}"));
+        for address in [
+            "https://github-work/ada/engine",
+            "git@github.com:ada/engine.git",
+            "git@a;b:ada/engine.git",
+            "git@box:/srv/git/tools/engine.git",
+            r"C:\code\engine",
+            "git@-oProxyCommand=true:ada/engine.git",
+        ] {
+            let _ = names.repository(address);
+        }
+        assert!(lock(&names.known).wanted.is_empty());
     }
 
     #[cfg(unix)]
@@ -251,6 +430,5 @@ mod tests {
             host_name("github-work", Some(&config)).as_deref(),
             Some("github.com")
         );
-        assert_eq!(host_name("-oProxyCommand=true", Some(&config)), None);
     }
 }

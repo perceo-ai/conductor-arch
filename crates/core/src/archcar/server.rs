@@ -2828,7 +2828,9 @@ fn dispatch_request_with_auth(
         ArchcarRequest::GetInventorySnapshot => {
             let db_path = state.lock().unwrap().db_path.clone();
             let git_facts = state.lock().unwrap().git_facts.clone();
-            match inventory_snapshot(&db_path, &git_facts) {
+            let snapshot = inventory_snapshot(&db_path, &git_facts);
+            look_up_repository_hosts(state);
+            match snapshot {
                 Ok((repositories, workspaces, chat_threads)) => {
                     ArchcarResponse::InventorySnapshot {
                         repositories,
@@ -2910,7 +2912,9 @@ fn dispatch_request_with_auth(
         }
         ArchcarRequest::ListRepositories => {
             let db_path = state.lock().unwrap().db_path.clone();
-            match repository_summaries(&db_path) {
+            let listed = repository_summaries(&db_path);
+            look_up_repository_hosts(state);
+            match listed {
                 // `.ok()`: this is also the token-validation round trip every
                 // connect makes, so a self-id failure must not break it.
                 Ok(repositories) => ArchcarResponse::Repositories {
@@ -8750,7 +8754,24 @@ fn same_git_facts(
         && a.push == b.push
 }
 
+/// Find out about the `ssh` hosts the repositories just listed left open, and
+/// have the clients read the list again if one turns out to be GitHub.
+fn look_up_repository_hosts(state: &Arc<Mutex<ServerState>>) {
+    let state = Arc::clone(state);
+    crate::github_remote::HOST_NAMES.look_up(move || {
+        broadcast(
+            &mut state.lock().unwrap(),
+            ArchcarEvent::InventoryChanged {
+                scope: "repositories".to_owned(),
+                workspace: None,
+                repository: None,
+            },
+        );
+    });
+}
+
 fn repository_summaries(db_path: &Path) -> Result<Vec<ArchcarRepositorySummary>> {
+    use crate::github_remote::HOST_NAMES;
     RepositoryStore::open(db_path)
         .and_then(|store| store.list_with_workspace_counts())
         .map(|rows| {
@@ -8767,7 +8788,7 @@ fn repository_summaries(db_path: &Path) -> Result<Vec<ArchcarRepositorySummary>>
                         name: repo.name,
                         github_repository: remote_url
                             .as_deref()
-                            .and_then(crate::github_remote::resolve),
+                            .and_then(|url| HOST_NAMES.repository(url)),
                         remote_url,
                         root_path: repo.root_path.to_string_lossy().into_owned(),
                         default_branch: repo.default_branch,

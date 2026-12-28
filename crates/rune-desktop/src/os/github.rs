@@ -260,6 +260,9 @@ pub fn fetch_avatar(host: &Host, url: &str, repository: &str) -> Option<Vec<u8>>
             "gh",
             &[
                 "api",
+                // Whatever server `gh` is set up to use otherwise.
+                "--hostname",
+                "github.com",
                 &format!("repos/{repository}"),
                 "--jq",
                 ".owner.avatar_url",

@@ -145,44 +145,34 @@ pub fn load(app: &mut AppState) {
             },
         );
     }
-    if wanted.is_empty() {
-        return;
+    // Each address once: repositories of one account share a picture. And
+    // each on its own, so a slow one does not hold up the others.
+    for (url, on_github) in wanted {
+        os::run(
+            app,
+            move |host| {
+                let bytes = github::fetch_avatar(host, &url, &on_github);
+                (url, bytes)
+            },
+            |app, (url, bytes)| show(&mut app.shell.avatars, url, bytes),
+        );
     }
-    os::run(
-        app,
-        // Each address once: repositories of one account share a picture.
-        move |host| {
-            wanted
-                .into_iter()
-                .map(|(url, on_github)| {
-                    let bytes = github::fetch_avatar(host, &url, &on_github);
-                    (url, bytes)
-                })
-                .collect::<Vec<_>>()
-        },
-        |app, fetched| {
-            let Avatars {
-                by_repository,
-                by_picture,
-                decoder,
-            } = &mut app.shell.avatars;
-            for (url, bytes) in fetched {
-                let avatar = match bytes {
-                    Some(bytes) => Avatar::Loaded(decoder.load(bytes)),
-                    None => Avatar::Missing,
-                };
-                // Every repository still waiting on it, including ones that
-                // turned up since it was asked for. One that has moved to
-                // another remote since waits on that remote's picture.
-                for entry in by_repository.values_mut().filter(|entry| {
-                    entry.picture.as_ref() == Some(&url) && matches!(entry.avatar, Avatar::Fetching)
-                }) {
-                    entry.avatar = avatar.clone();
-                }
-                by_picture.insert(url, avatar);
-            }
-        },
-    );
+}
+
+/// Give the picture at `url` to every repository still waiting on it,
+/// including ones that turned up since it was asked for. One that has moved
+/// to another account since waits on that account's picture.
+fn show(avatars: &mut Avatars, url: String, bytes: Option<Vec<u8>>) {
+    let avatar = match bytes {
+        Some(bytes) => Avatar::Loaded(avatars.decoder.load(bytes)),
+        None => Avatar::Missing,
+    };
+    for entry in avatars.by_repository.values_mut().filter(|entry| {
+        entry.picture.as_ref() == Some(&url) && matches!(entry.avatar, Avatar::Fetching)
+    }) {
+        entry.avatar = avatar.clone();
+    }
+    avatars.by_picture.insert(url, avatar);
 }
 
 /// Once per tick: true while a picture is decoding.
