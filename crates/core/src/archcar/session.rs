@@ -1278,6 +1278,9 @@ fn apply_harness_effect(
                 message,
             });
         }
+        HarnessEffect::TurnFailed(message) => {
+            report_session_error(runtime_store, event_tx, started, message);
+        }
         HarnessEffect::Fatal(message) => {
             mark_provider_session_failed(runtime_store, snapshot, event_tx, started, message);
         }
@@ -6532,7 +6535,17 @@ fn mark_provider_session_failed(
     started: &SessionSnapshot,
     err: impl std::fmt::Display,
 ) {
-    let error_body = err.to_string();
+    mark_snapshot_failed_now(snapshot);
+    report_session_error(runtime_store, event_tx, started, err.to_string());
+}
+
+/// Keep the error with the chat and tell every client.
+fn report_session_error(
+    runtime_store: &RuntimeSessionStore,
+    event_tx: &Sender<ArchcarEvent>,
+    started: &SessionSnapshot,
+    error_body: String,
+) {
     append_runtime_provider_event(
         runtime_store,
         runtime_provider_event(RuntimeProviderEventInput {
@@ -6549,10 +6562,6 @@ fn mark_provider_session_failed(
         }),
         "provider_native_session_error",
     );
-    if let Ok(mut state) = snapshot.lock() {
-        state.ready = false;
-        state.runtime_state = AgentSessionState::Failed;
-    }
     let _ = event_tx.send(ArchcarEvent::SessionError {
         session_id: Some(started.session_id),
         thread_id: Some(started.thread_id),
@@ -7416,6 +7425,72 @@ mod tests {
                     "{label}"
                 );
             }
+        }
+    }
+
+    /// Failure this guards: Claude reports a used-up limit and then a failed
+    /// result, and the result marked the running session as broken. Unless the
+    /// server happened to mark it ready after that, nothing could be sent to it
+    /// any more, and the messages that waited for the reset never went out.
+    #[test]
+    fn a_usage_limit_leaves_the_session_ready_for_what_waits() {
+        const LIMIT: &str = r#"{"type":"rate_limit_event","session_id":"s1","uuid":"l1","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":4000000000}}"#;
+        const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"error":"rate_limit","result":"limit reached","session_id":"s1","uuid":"r1"}"#;
+        // Without the limit, the same result still ends the session.
+        for (lines, usable) in [(&[LIMIT, RESULT][..], true), (&[RESULT][..], false)] {
+            let temp = tempfile::tempdir().unwrap();
+            let store = seeded_workspace_store(temp.path());
+            let runtime_store = RuntimeSessionStore::new(temp.path().join("state.db"));
+            let started = released_and_written(&store, &runtime_store, "do it");
+            store.clear_turn_stop(started.thread_id).unwrap();
+            let snapshot = Arc::new(Mutex::new(started.clone()));
+            let mut adapter = ClaudeManagedAdapter::new(HarnessAdapterContext {
+                session_id: started.session_id,
+                thread_id: started.thread_id,
+                workspace: started.workspace.clone(),
+                native_session_id: Some("s1".to_owned()),
+                controls: Default::default(),
+            });
+            adapter.note_transport_started();
+            adapter
+                .encode_input(HarnessInput {
+                    local_input_id: "held".to_owned(),
+                    content: "do it".to_owned(),
+                    visible_content: None,
+                    kind: ArchcarInputKind::User,
+                    delivery: ArchcarInputDelivery::Auto,
+                })
+                .unwrap();
+            let (event_tx, event_rx) = mpsc::channel();
+            for line in lines {
+                let effects = adapter.observe_native(NativeRecord {
+                    provider_key: "claude",
+                    payload: line.as_bytes().to_vec(),
+                });
+                for effect in effects.unwrap() {
+                    apply_harness_effect(
+                        &runtime_store,
+                        &snapshot,
+                        &event_tx,
+                        &started,
+                        &mut None,
+                        &mut None,
+                        effect,
+                    );
+                }
+            }
+            let state = snapshot.lock().unwrap().clone();
+            assert_eq!(state.ready, usable, "{lines:?}");
+            assert_eq!(
+                state.runtime_state == AgentSessionState::Failed,
+                !usable,
+                "{lines:?}"
+            );
+            // The person is told either way.
+            assert!(event_rx.try_iter().any(|event| matches!(
+                event,
+                ArchcarEvent::SessionError { message, .. } if message == "limit reached"
+            )));
         }
     }
 

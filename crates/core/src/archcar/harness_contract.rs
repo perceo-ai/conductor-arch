@@ -412,6 +412,8 @@ pub enum HarnessEffect {
     /// How full the chat's context is, or how large it can be.
     ContextMeasured(crate::chat_usage::ContextFill),
     Warning(String),
+    /// The turn failed, but the session goes on and takes the next message.
+    TurnFailed(String),
     Fatal(String),
     ResumeRequired,
     /// A stop we asked for has been accepted, and the provider has told us

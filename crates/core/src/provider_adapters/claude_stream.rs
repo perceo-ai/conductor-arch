@@ -863,11 +863,6 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                     } else {
                         status
                     };
-                    if !interrupted_on_request {
-                        if let Some(message) = claude_terminal_failure_message(&event) {
-                            effects.push(HarnessEffect::Fatal(message));
-                        }
-                    }
                     if let Some(report) = self.usage_report(&event) {
                         effects.push(HarnessEffect::UsageReported(report));
                     }
@@ -891,6 +886,20 @@ impl ManagedHarnessAdapter for ClaudeManagedAdapter {
                             None => failed,
                         }
                     });
+                    if !interrupted_on_request {
+                        if let Some(message) = claude_terminal_failure_message(&event) {
+                            // At a usage limit nothing is wrong with the
+                            // session: it takes what waits after the reset.
+                            let limited = stop
+                                .as_ref()
+                                .is_some_and(|stop| stop.cause == TurnStopCause::UsageLimit);
+                            effects.push(if limited {
+                                HarnessEffect::TurnFailed(message)
+                            } else {
+                                HarnessEffect::Fatal(message)
+                            });
+                        }
+                    }
                     let before = effects.len();
                     self.tracker.note_terminal_result(
                         terminal_result_id
