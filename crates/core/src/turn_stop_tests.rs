@@ -194,6 +194,16 @@ fn codex_retries_sub_agents_and_stopped_turns_are_not_stops() {
         panic!("the failed turn is a stop");
     };
     assert_eq!(stop.cause, TurnStopCause::UsageLimit);
+
+    // When the turn itself names another reason, that one counts.
+    tracker.observe(&error(false, "own"), Some("own"));
+    let Some(CodexStopSignal::Stopped(stop)) =
+        tracker.observe(&codex_failed(json!("serverOverloaded")), Some("own"))
+    else {
+        panic!("the failed turn is a stop");
+    };
+    assert_eq!(stop.cause, TurnStopCause::Unclear);
+    assert_eq!(stop.resets_at, None);
 }
 
 #[test]

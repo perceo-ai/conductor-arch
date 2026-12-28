@@ -85,19 +85,13 @@ impl TurnStop {
         }
     }
 
-    /// Fold in a later message about the same stop. A recognised cause is
-    /// never replaced by an unclear one.
+    /// Add what a later message about this same stop said. The caller has made
+    /// sure that it is about the same one and names no other reason.
     #[must_use]
-    pub fn followed_by(mut self, later: Self) -> Self {
-        let mut shapes = std::mem::take(&mut self.shapes);
-        shapes.extend(later.shapes.iter().cloned());
-        shapes.truncate(MAX_SHAPES);
-        let keep = if later.cause == TurnStopCause::Unclear {
-            self
-        } else {
-            later
-        };
-        Self { shapes, ..keep }
+    pub fn confirmed_by(mut self, later: Self) -> Self {
+        self.shapes.extend(later.shapes);
+        self.shapes.truncate(MAX_SHAPES);
+        self
     }
 }
 
@@ -192,14 +186,21 @@ pub fn claude_refusal(event: &Value) -> TurnStop {
     stop
 }
 
+pub fn claude_result_is_429(result: &Value) -> bool {
+    claude_http_status(result) == Some(429)
+}
+
+fn claude_http_status(result: &Value) -> Option<u64> {
+    result
+        .get("api_error_status")
+        .or_else(|| result.get("error_status"))
+        .and_then(Value::as_u64)
+}
+
 /// Sort a `result` that failed. A 429 on its own stays unclear: Claude uses it
 /// for plan limits and short rate limits alike.
 pub fn claude_failed_result(result: &Value) -> TurnStop {
-    let status = result
-        .get("api_error_status")
-        .or_else(|| result.get("error_status"))
-        .and_then(Value::as_u64);
-    let cause = match (text(result, "error"), status) {
+    let cause = match (text(result, "error"), claude_http_status(result)) {
         (Some("authentication_failed"), _) | (_, Some(401)) => TurnStopCause::SignIn,
         (Some("billing_error"), _) => TurnStopCause::SpendCap,
         _ => TurnStopCause::Unclear,
@@ -266,9 +267,14 @@ impl CodexStopTracker {
                     return None;
                 }
                 let stop = self.sort(turn.get("error"), message);
+                // The turn's own error counts; the one before it fills in when
+                // the turn names no reason.
+                let names_a_reason = turn
+                    .pointer("/error/codexErrorInfo")
+                    .is_some_and(|info| !info.is_null());
                 Some(CodexStopSignal::Stopped(match reported {
-                    Some(reported) => reported.followed_by(stop),
-                    None => stop,
+                    Some(reported) if !names_a_reason => reported.confirmed_by(stop),
+                    _ => stop,
                 }))
             }
             _ => None,
