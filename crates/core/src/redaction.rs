@@ -474,6 +474,14 @@ fn quoted_value(part: &str, value_start: usize) -> Option<(usize, usize)> {
     ) {
         return None;
     }
+    // In code and HTML other characters follow a closing quote too. It closes
+    // when an odd number of its kind comes before it in the word. An apostrophe
+    // can make the number odd as well, so only these characters count.
+    if matches!(first, '+' | '.' | '>' | '<' | '|' | '/' | '$' | '`')
+        && quotes_like(&part[..value_start], quote, escapes) % 2 == 1
+    {
+        return None;
+    }
     let end = part[inside..]
         .match_indices(quote)
         .map(|(offset, _)| inside + offset)
@@ -488,6 +496,16 @@ fn quoted_value(part: &str, value_start: usize) -> Option<(usize, usize)> {
         })
         .unwrap_or(part.len());
     Some((inside, end))
+}
+
+/// How many of this quote a text has with exactly so many backslashes before it.
+fn quotes_like(text: &str, quote: char, escapes: usize) -> usize {
+    text.match_indices(quote)
+        .filter(|(at, _)| {
+            let before = text[..*at].bytes().rev();
+            before.take_while(|byte| *byte == b'\\').count() == escapes
+        })
+        .count()
 }
 
 fn is_sensitive_key_marker(part: &str) -> bool {
@@ -886,9 +904,23 @@ mod tests {
         });
         let after_a_quote = text.match_indices("[redacted]").any(|(at, hidden)| {
             let rest = text[at + hidden.len()..].trim_start_matches('\\');
-            rest.strip_prefix(['"', '\''])
-                .and_then(|rest| rest.chars().next())
-                .is_some_and(|ch| !ch.is_whitespace() && !"\"'\\,;:&#}])".contains(ch))
+            let escapes = text.len() - at - hidden.len() - rest.len();
+            let Some(quote) = rest.chars().next().filter(|ch| "\"'".contains(*ch)) else {
+                return false;
+            };
+            let Some(ch) = rest[1..].chars().next() else {
+                return false;
+            };
+            let word = text[..at].rsplit(char::is_whitespace).next().unwrap_or("");
+            let mut open = false;
+            let mut slashes = 0;
+            for ch in word.chars() {
+                if ch == quote && slashes == escapes {
+                    open = !open;
+                }
+                slashes = if ch == '\\' { slashes + 1 } else { 0 };
+            }
+            !(ch.is_whitespace() || "\"'\\,;:&#}])".contains(ch) || open && "+.><|/$`".contains(ch))
         });
         in_a_url || a_token || after_a_quote
     }
@@ -968,6 +1000,13 @@ mod tests {
             r#"{"input":"a,TOKEN="}"#,
             r#"["x,token=",1]"#,
             r#"x,token="""#,
+            // Compact code and HTML, plain and the way JSON stores it.
+            r#"fetch("/api?token="+name+"&x=1")"#,
+            r#"fetch(\"/api?token=\"+name+\"&x=1\")"#,
+            r#"{"cmd":"fetch(\"/api?token=\"+name+\"&x=1\")"}"#,
+            r#"<a,href="/x?token=">Click</a>"#,
+            r#"$url="/x?token=".$name.'&x=1'"#,
+            r#"["/x?token="|join]"#,
         ]
         .into_iter()
         .enumerate()
