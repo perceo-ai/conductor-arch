@@ -15,7 +15,8 @@
 //! | 6 | Rows change while following | Go to the end. |
 //! | 7 | Older rows are asked for | They are reading. When the rows arrive, put the row they were on back where it was. |
 //! | 8 | The reader jumps to a message | They are reading, at that message. Until they scroll, the next step along the messages counts from it, wherever the view could stop. |
-//! | 9 | Any move while reading | Remember the row at the top, for rule 1. |
+//! | 9 | The reader asks for the end | They are following. Go there. |
+//! | 10 | Any move while reading | Remember the row at the top, for rule 1. |
 //!
 //! [`Scroll`] is plain data: it takes reports and returns [`Move`]s, and
 //! `update` carries them out with the frame's `Tx`.
@@ -87,6 +88,8 @@ pub struct Scroll {
     /// Where the reader was last known to be: what rule 1 restores.
     saved: Position,
     last_offset: Option<f64>,
+    /// The end is further off than [`NEAR_END`], as last reported.
+    away: bool,
     /// Rule 1 is owed: the next report is the viewport appearing.
     restore: bool,
     /// Rule 7 is owed: the row to hold while older rows arrive.
@@ -108,6 +111,13 @@ impl Scroll {
         &self.saved
     }
 
+    /// Whether to offer the reader a way back to the end: they are reading,
+    /// and it is out of sight.
+    #[must_use]
+    pub const fn offers_end(&self) -> bool {
+        self.away && matches!(self.follow, Follow::Reading)
+    }
+
     /// The row the reader jumped to and has not scrolled away from. The
     /// view may have stopped short of it: the last messages of a chat
     /// cannot reach the top.
@@ -123,10 +133,11 @@ impl Scroll {
     }
 
     /// The viewport reported. Returns the moves to make now, and whether to
-    /// read the row at the top (rule 9; answer with [`Scroll::anchored`]).
+    /// read the row at the top (rule 10; answer with [`Scroll::anchored`]).
     /// `has_row` says whether a row is still in the chat.
     pub fn report(&mut self, report: Report, has_row: impl Fn(&str) -> bool) -> (Vec<Move>, bool) {
         let previous = self.last_offset.replace(report.offset);
+        self.away = report.max - report.offset > NEAR_END;
         if std::mem::take(&mut self.restore) {
             return (vec![self.restore_move(has_row)], false);
         }
@@ -168,7 +179,7 @@ impl Scroll {
         }
     }
 
-    /// Rule 9: the row at the top of the view, as just read.
+    /// Rule 10: the row at the top of the view, as just read.
     pub fn anchored(&mut self, anchor: Option<Anchor>) {
         if self.follow == Follow::Reading
             && let Some(anchor) = anchor
@@ -211,6 +222,15 @@ impl Scroll {
         let top = Anchor { row, offset: 0.0 };
         self.saved = Position::At(top.clone());
         self.moves.push(Move::ToAnchor(top));
+    }
+
+    /// Rule 9.
+    pub fn return_to_end(&mut self) {
+        self.follow = Follow::End;
+        self.saved = Position::End;
+        self.held = None;
+        self.jumped = None;
+        self.moves.push(Move::ToEnd);
     }
 
     /// Take the moves waiting for this frame.

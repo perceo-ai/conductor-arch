@@ -6,11 +6,11 @@ use rune_kit::Button;
 use super::super::chat_tabs::turn_footer;
 use super::state::{Chat, Load};
 use super::update::{Msg, update};
-use super::{find, list, prompts, rail};
+use super::{find, keys, list, prompts, rail};
 use crate::screens::workspace::composer::handoff;
 use crate::state::AppState;
 use crate::strings::chat as copy;
-use crate::theme::{space, typography};
+use crate::theme::{radius, size, space, typography};
 use crate::ui::{self, Ui, icons};
 
 /// Draw chat `thread_id`. Name it to [`showing`](super::showing) the same
@@ -40,10 +40,15 @@ fn timeline(app: &AppState, ui: &mut Ui, chat: &Chat) -> El {
     turn_footer::menus(app, ui, chat);
     let ui = &*ui;
     let approve_keys = prompts::approve_keys(app);
-    let mut pane = row()
-        .w_full()
+    // Over the rows and not beside them, so nothing moves when it comes and
+    // goes. The rail keeps its own strip.
+    let rows = col()
+        .grow(1.0)
+        .min_w(0.0)
         .h_full()
-        .child(list::view(ui, chat, approve_keys.as_deref()));
+        .child(list::view(ui, chat, approve_keys.as_deref()).w_full())
+        .children(chat.scroll.offers_end().then(|| to_end(ui, chat.thread_id)));
+    let mut pane = row().w_full().h_full().child(rows);
     if let Some(rail) = rail::view(&ui.theme, chat) {
         pane = pane.child(rail);
     }
@@ -57,6 +62,23 @@ fn timeline(app: &AppState, ui: &mut Ui, chat: &Chat) -> El {
         // The rows take what the bar and the banner leave.
         .child(col().w_full().grow(1.0).min_h(0.0).child(pane))
         .children(prompts::banner(ui, chat))
+}
+
+/// The way back to the newest message, over the foot of the rows and clear
+/// of their scroll bar. Only the button is laid over them, so the wheel
+/// still scrolls everywhere else.
+fn to_end(ui: &Ui, thread_id: i64) -> El {
+    let theme = &ui.theme;
+    let button = ui::icon_button(&icons::ARROW_DOWN, copy::TO_END)
+        .on_press(move |app: &mut AppState| update(app, Msg::ToEnd { thread_id }))
+        .build(&ui.kit)
+        .radius(radius::PILL)
+        .fill(theme.surface.raised.into())
+        .border(size::BORDER, theme.border.strong.into())
+        .pin(None, None, Some(space::XL), Some(space::LG))
+        .key(keys::to_end(thread_id));
+    // It goes once the end is reached.
+    handoff::to_message_field(thread_id, button)
 }
 
 fn loading(ui: &Ui) -> El {

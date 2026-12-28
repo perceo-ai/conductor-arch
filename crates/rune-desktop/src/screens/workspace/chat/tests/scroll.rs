@@ -176,7 +176,7 @@ fn rule_8_a_jump_reads_from_that_message() {
 }
 
 #[test]
-fn rule_9_only_a_reader_has_a_row_to_remember() {
+fn rule_10_only_a_reader_has_a_row_to_remember() {
     let mut scroll = at_end();
     scroll.anchored(Some(anchor("row-9", 0.0)));
     assert_eq!(*scroll.saved(), Position::End);
@@ -185,4 +185,28 @@ fn rule_9_only_a_reader_has_a_row_to_remember() {
     assert_eq!(*scroll.saved(), Position::At(anchor("row-4", -3.0)));
     scroll.anchored(None);
     assert_eq!(*scroll.saved(), Position::At(anchor("row-4", -3.0)));
+}
+
+#[test]
+fn rule_9_asking_for_the_end_follows_again() {
+    let mut scroll = reading("row-7");
+    assert!(scroll.offers_end(), "the end is out of sight");
+    scroll.return_to_end();
+    assert_eq!(scroll.take_moves(), [Move::ToEnd]);
+    assert_eq!(scroll.follow(), Follow::End);
+    assert_eq!(*scroll.saved(), Position::End);
+    assert!(!scroll.offers_end());
+}
+
+#[test]
+fn the_end_is_offered_only_to_a_reader_who_cannot_see_it() {
+    let mut following = at_end();
+    // Rows grew and the view has not caught up yet.
+    following.report(layout(MAX, MAX + 900.0), |_| true);
+    assert!(!following.offers_end());
+
+    let mut close = at_end();
+    close.report(reader(MAX - 40.0), |_| true);
+    assert_eq!(close.follow(), Follow::Reading);
+    assert!(!close.offers_end(), "the newest message is on screen");
 }

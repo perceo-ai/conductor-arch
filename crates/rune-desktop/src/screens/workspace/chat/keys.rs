@@ -13,6 +13,12 @@ pub fn rows(thread_id: i64) -> String {
     format!("chat-rows-{thread_id}")
 }
 
+/// The button that goes back to the end of a chat.
+#[must_use]
+pub fn to_end(thread_id: i64) -> String {
+    format!("chat-to-end-{thread_id}")
+}
+
 /// One row. A `/` would read as a path separator in a key, so it is
 /// replaced.
 #[must_use]

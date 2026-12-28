@@ -103,6 +103,7 @@ pub fn scrolled(app: &mut AppState, thread_id: i64, position: ScrollPos, tx: &mu
             _ => Cause::Layout,
         },
     };
+    let offered = chat.scroll.offers_end();
     let mut scroll = std::mem::take(&mut chat.scroll);
     let (moves, read_anchor) = scroll.report(report, |key| chat.has_row_key(key));
     chat.scroll = scroll;
@@ -123,10 +124,11 @@ pub fn scrolled(app: &mut AppState, thread_id: i64, position: ScrollPos, tx: &mu
             },
         );
     }
-    // Only the rail reads anything from here, and only the height.
-    if (chat.viewport_height - height).abs() > f32::EPSILON {
-        chat.viewport_height = height;
-    } else {
+    // The rail reads the height from here, and the button that goes to the
+    // end whether to show. Nothing else drawn does.
+    let resized = (chat.viewport_height - height).abs() > f32::EPSILON;
+    chat.viewport_height = height;
+    if !resized && offered == chat.scroll.offers_end() {
         tx.live_only();
     }
 }

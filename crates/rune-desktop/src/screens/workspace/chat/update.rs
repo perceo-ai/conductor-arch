@@ -39,6 +39,8 @@ pub enum Msg {
     Retry { thread_id: i64 },
     /// Bring the reader's `mark`th message to the top.
     JumpToMark { thread_id: i64, mark: usize },
+    /// Go to the newest message and follow what comes after it.
+    ToEnd { thread_id: i64 },
     /// Move along the reader's messages from the one being read.
     StepMark { thread_id: i64, step: MarkStep },
     /// The reader sent `text`: show it before the daemon shows it back.
@@ -69,6 +71,11 @@ pub fn update(app: &mut AppState, msg: Msg) {
             if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
                 chat.load = Load::Pending;
                 chat.sync.flush();
+            }
+        }
+        Msg::ToEnd { thread_id } => {
+            if let Some(chat) = chats(app).chats.get_mut(&thread_id) {
+                chat.scroll.return_to_end();
             }
         }
         Msg::JumpToMark { thread_id, mark } => jump_to_mark(app, thread_id, mark),
