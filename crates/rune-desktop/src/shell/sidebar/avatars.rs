@@ -1,9 +1,9 @@
 //! The picture beside each repository in the sidebar: the avatar of the
 //! GitHub account that owns it, as Electron drew it.
 //!
-//! The account comes from the repository's remote, as the daemon reports
-//! it, so it is known for a repository on another machine too, and nothing
-//! is asked of `git` here. Each owner's picture is
+//! The daemon says which GitHub repository each one is, following an `ssh`
+//! nickname in its remote, so it is known for a repository on another
+//! machine too, and nothing is asked of `git` here. Each owner's picture is
 //! fetched once, off the UI thread, and decoded off it too, and every
 //! repository of that owner shows it, however late it turns up. Until it is here, and for a repository that is not
 //! on GitHub or cannot be reached, the heading shows the repository's first
@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use archductor_core::github_remote;
 use rune::{Image, ImageCache};
 
 use crate::os::{self, github};
@@ -33,9 +34,9 @@ enum Avatar {
 }
 
 struct Entry {
-    /// The remote the picture was asked for, so a repository whose remote
-    /// changes is asked again.
-    remote: Option<String>,
+    /// The GitHub repository (`owner/name`) the picture was asked for, so
+    /// one that moves is asked again.
+    github: Option<String>,
     /// Where its owner's picture is, when it is on GitHub.
     picture: Option<String>,
     avatar: Avatar,
@@ -111,30 +112,34 @@ pub fn load(app: &mut AppState) {
     known.retain(|name, _| listed.iter().any(|repository| repository.name == *name));
     let mut wanted = Vec::new();
     for repository in listed {
+        // A daemon from before it said so leaves the remote to go by.
+        let on_github = repository.github_repository.clone().or_else(|| {
+            repository
+                .remote_url
+                .as_deref()
+                .and_then(github_remote::parse)
+        });
         if known
             .get(&repository.name)
-            .is_some_and(|entry| entry.remote == repository.remote_url)
+            .is_some_and(|entry| entry.github == on_github)
         {
             continue;
         }
-        let picture = repository
-            .remote_url
-            .as_deref()
-            .and_then(github::avatar_url);
-        let avatar = match &picture {
-            Some(url) => by_picture
+        let picture = on_github.as_deref().and_then(github::avatar_url);
+        let avatar = match (&picture, &on_github) {
+            (Some(url), Some(on_github)) => by_picture
                 .entry(url.clone())
                 .or_insert_with(|| {
-                    wanted.push(url.clone());
+                    wanted.push((url.clone(), on_github.clone()));
                     Avatar::Fetching
                 })
                 .clone(),
-            None => Avatar::Missing,
+            _ => Avatar::Missing,
         };
         known.insert(
             repository.name.clone(),
             Entry {
-                remote: repository.remote_url.clone(),
+                github: on_github,
                 picture,
                 avatar,
             },
@@ -149,8 +154,8 @@ pub fn load(app: &mut AppState) {
         move |host| {
             wanted
                 .into_iter()
-                .map(|url| {
-                    let bytes = github::fetch_avatar(host, &url);
+                .map(|(url, on_github)| {
+                    let bytes = github::fetch_avatar(host, &url, &on_github);
                     (url, bytes)
                 })
                 .collect::<Vec<_>>()

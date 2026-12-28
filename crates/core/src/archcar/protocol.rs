@@ -2186,6 +2186,11 @@ pub struct ArchcarRepositorySummary {
     /// matches on. Absent when the repository has no remote configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_url: Option<String>,
+    /// `owner/name` when that remote is on GitHub, worked out on the
+    /// service's machine: `remote_url` may use an `ssh` host nickname that
+    /// means nothing elsewhere. Absent otherwise, and from older services.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_repository: Option<String>,
     pub active_workspaces: usize,
     pub total_workspaces: usize,
 }

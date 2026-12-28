@@ -8765,6 +8765,9 @@ fn repository_summaries(db_path: &Path) -> Result<Vec<ArchcarRepositorySummary>>
                     |((repo, active, total), remote_url)| ArchcarRepositorySummary {
                         id: repo.id,
                         name: repo.name,
+                        github_repository: remote_url
+                            .as_deref()
+                            .and_then(crate::github_remote::resolve),
                         remote_url,
                         root_path: repo.root_path.to_string_lossy().into_owned(),
                         default_branch: repo.default_branch,
@@ -11876,6 +11879,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_repository_says_which_one_it_is_on_github() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("engine");
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git")
+                .args(args)
+                .status()
+                .unwrap()
+                .success());
+        };
+        let folder = root.to_str().unwrap();
+        git(&["init", "-q", "--initial-branch", "main", folder]);
+        let address = "git@github.com:ada/engine.git";
+        git(&["-C", folder, "remote", "add", "origin", address]);
+        let db = temp.path().join("archductor.db");
+        crate::repository::RepositoryStore::open(&db)
+            .unwrap()
+            .add(crate::repository::AddRepository {
+                name: Some("engine".to_owned()),
+                root_path: root.clone(),
+                default_branch: Some("main".to_owned()),
+                remote_name: "origin".to_owned(),
+                workspace_parent_path: Some(temp.path().join("workspaces")),
+            })
+            .unwrap();
+
+        let listed = super::repository_summaries(&db).unwrap();
+        assert_eq!(listed[0].remote_url.as_deref(), Some(address));
+        assert_eq!(listed[0].github_repository.as_deref(), Some("ada/engine"));
+    }
+
     /// Review 4, minor 2: fields the live canary test cannot seed — a
     /// repository's remote URL (the test repository has no remote), the
     /// service unit's PATH, warnings and detail, and error text — are
@@ -11899,6 +11934,7 @@ mod tests {
                     // The case the live test cannot reach: a configured
                     // remote, whose URL can embed credentials.
                     remote_url: Some(format!("https://user:{CANARY}@example.com/repo.git")),
+                    github_repository: Some(format!("{CANARY}/repo")),
                     active_workspaces: 0,
                     total_workspaces: 0,
                 }],

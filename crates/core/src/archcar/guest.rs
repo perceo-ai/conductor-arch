@@ -263,6 +263,7 @@ fn guest_repository(
         default_branch: repository.default_branch,
         remote_name: repository.remote_name,
         remote_url: None,
+        github_repository: None,
         active_workspaces: repository.active_workspaces,
         total_workspaces: repository.total_workspaces,
     }

@@ -255,3 +255,85 @@ fn repositories_of_one_owner_found_in_one_read_share_one_download() {
         );
     }
 }
+
+/// An account's own photo: GitHub sends those as JPEG whatever the address
+/// ends in. A white disc on blue, made for this test.
+const PHOTO: &[u8] = include_bytes!("account.jpg");
+
+/// Every cause of a letter where a picture was due, side by side.
+#[test]
+fn a_nickname_a_photo_and_a_renamed_account_all_show_a_picture() {
+    let mut harness = Harness::new();
+    let host = &harness.state().os.host;
+    host.serve("https://github.com/ada.png?size=64", PHOTO);
+    // The renamed account has nothing at its old address.
+    host.answer(
+        "gh",
+        "api",
+        Ok("https://avatars.githubusercontent.com/u/1?v=4\n"),
+    );
+    host.serve(
+        "https://avatars.githubusercontent.com/u/1?v=4&size=64",
+        &png(),
+    );
+    harness.daemon.update_inventory(|inventory| {
+        let mut local = fixtures::repository(90, "no-remote");
+        local.remote_url = None;
+        inventory.repositories.push(local);
+        for repository in &mut inventory.repositories {
+            let (remote, github) = match repository.name.as_str() {
+                "conductor" => ("git@github-work:ada/conductor.git", "ada/conductor"),
+                "storefront" => (
+                    "https://github.com/old-name/storefront.git",
+                    "old-name/storefront",
+                ),
+                _ => continue,
+            };
+            repository.remote_url = Some(remote.to_owned());
+            repository.github_repository = Some(github.to_owned());
+        }
+    });
+    harness.emit(repositories_changed());
+    wait_for_pictures(&mut harness);
+
+    for heading in [
+        "repository-conductor-heading",
+        "repository-storefront-heading",
+    ] {
+        assert!(
+            harness.rect_in(heading, "avatar-picture").is_some(),
+            "{heading} has no picture"
+        );
+    }
+    // Nothing to show for this one: a letter on a tile, never a gap.
+    assert!(
+        harness
+            .rect_in("repository-no-remote-heading", "avatar-monogram")
+            .is_some()
+    );
+    harness.snapshot("sidebar-avatars-causes-dark");
+    harness.assert_accessible();
+}
+
+#[test]
+fn a_picture_is_asked_for_once_the_daemon_can_say_whose_it_is() {
+    let mut harness = Harness::new();
+    harness.state().os.host.serve(ADDRESS, &png());
+    // A daemon from before it followed nicknames.
+    give_a_remote(&mut harness, "git@github-work:perceo-ai/conductor.git");
+    wait_for_pictures(&mut harness);
+    assert!(downloads(&harness).is_empty());
+
+    harness.daemon.update_inventory(|inventory| {
+        let repository = inventory.repositories.first_mut().expect("a repository");
+        repository.github_repository = Some("perceo-ai/conductor".to_owned());
+    });
+    harness.emit(repositories_changed());
+    wait_for_pictures(&mut harness);
+    assert_eq!(downloads(&harness), [ADDRESS]);
+    assert!(
+        harness
+            .rect_in("repository-conductor-heading", "avatar-picture")
+            .is_some()
+    );
+}

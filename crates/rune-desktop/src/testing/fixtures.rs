@@ -99,6 +99,7 @@ pub fn repository(id: i64, name: &str) -> ArchcarRepositorySummary {
         default_branch: "main".to_owned(),
         remote_name: "origin".to_owned(),
         remote_url: None,
+        github_repository: None,
         active_workspaces: 0,
         total_workspaces: 0,
     }
