@@ -4766,23 +4766,7 @@ impl WorkspaceStore {
     /// what the pull-request draft and summaries describe.
     pub fn branch_changed_files(&self, name: &str) -> Result<Vec<String>> {
         let workspace = self.get_by_name(name)?;
-        let base_ref = workspace_base_ref(&workspace);
-        let base_commit =
-            workspace_merge_base_ref(&workspace, base_ref).unwrap_or_else(|| base_ref.to_owned());
-        let mut files = BTreeSet::new();
-        // A brand-new branch with no base yet still has its working tree.
-        if let Ok(committed) = git_output_dynamic(
-            &workspace.path,
-            &["diff", "--name-only", &base_commit, "HEAD"],
-        ) {
-            files.extend(
-                committed
-                    .lines()
-                    .map(str::trim)
-                    .filter(|path| !path.is_empty())
-                    .map(str::to_owned),
-            );
-        }
+        let mut files = committed_branch_files(&workspace);
         files.extend(self.changed_files(name)?);
         Ok(files.into_iter().collect())
     }
@@ -5043,9 +5027,15 @@ impl WorkspaceStore {
         Ok(())
     }
 
+    /// Stages every change but those in `.context`, where Archductor keeps
+    /// notes that may be private, whatever the repository ignores or tracks.
     pub fn stage_all_workspace_files(&self, name: &str) -> Result<()> {
         let workspace = self.get_by_name(name)?;
+        // An exclude fails when the folder is ignored as well. Going back to
+        // what was staged, not to HEAD, keeps what a merge brought.
+        let notes = staged_notes(&workspace.path)?;
         git_dynamic(&workspace.path, &["add", "-A"])?;
+        restore_staged_notes(&workspace.path, &notes)?;
         self.record_workspace_event(
             workspace.id,
             &workspace.name,
@@ -5114,6 +5104,23 @@ impl WorkspaceStore {
             "stage at least one file before generating a commit message"
         );
         Ok(commit_message_draft_for_files(&workspace.name, &files))
+    }
+
+    /// Commits everything but the notes in `.context`. That nothing else
+    /// changed is no error: the changes a client lists include notes that git
+    /// tracks, and one that moves a workspace takes an error for a failure.
+    pub fn commit_all_workspace_changes(&self, name: &str, message: &str) -> Result<String> {
+        self.stage_all_workspace_files(name)?;
+        let path = self.get_by_name(name)?.path;
+        let changed = |args: &[&str]| -> Result<bool> {
+            Ok(!git_output_dynamic(&path, args)?.trim().is_empty())
+        };
+        if !changed(&["diff", "--cached", "--name-only"])?
+            && changed(&["status", "--porcelain", "-uno", "--", ".context"])?
+        {
+            return Ok("Nothing to commit: only notes in .context changed\n".to_owned());
+        }
+        self.commit_workspace_changes(name, message)
     }
 
     pub fn commit_workspace_changes(&self, name: &str, message: &str) -> Result<String> {
@@ -5468,11 +5475,14 @@ impl WorkspaceStore {
         // tree — meant that committing your work, the thing the old error
         // message told you to do, made the branch ineligible. `branch_changed_
         // files` is the set the PR draft already describes: committed since the
-        // fork point, plus anything still uncommitted.
-        if self.branch_changed_files(name)?.is_empty() {
+        // fork point, plus anything still uncommitted. Notes that are not
+        // committed do not count, since nothing commits them.
+        if committed_branch_files(&workspace).is_empty()
+            && self.changed_files(name)?.iter().all(|file| is_note(file))
+        {
             anyhow::bail!(
                 "workspace {name} has nothing to propose: no commits since it branched and no \
-                 uncommitted changes"
+                 uncommitted changes outside .context"
             );
         }
         let mut args = vec!["pr", "create"];
@@ -13552,6 +13562,100 @@ fn parse_untracked_status_paths(output: &str) -> Vec<String> {
         .filter(|path| !path.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// Whether a file, or both sides of a rename as `git status` shows it, is in
+/// the folder of Archductor's own notes. Prompt packs are not: people commit
+/// those to share them.
+pub(crate) fn is_note(file: &str) -> bool {
+    file.split(" -> ").all(|path| {
+        path.trim_matches('"')
+            .strip_prefix(".context")
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
+/// What the commits of a branch touch since it forked.
+fn committed_branch_files(workspace: &Workspace) -> BTreeSet<String> {
+    let base_ref = workspace_base_ref(workspace);
+    let base_commit =
+        workspace_merge_base_ref(workspace, base_ref).unwrap_or_else(|| base_ref.to_owned());
+    // A brand-new branch with no base yet still has its working tree.
+    git_output_dynamic(
+        &workspace.path,
+        &["diff", "--name-only", &base_commit, "HEAD"],
+    )
+    .unwrap_or_default()
+    .lines()
+    .map(str::trim)
+    .filter(|path| !path.is_empty())
+    .map(str::to_owned)
+    .collect()
+}
+
+/// The entries of the index under `.context`, as `git update-index` reads them.
+fn staged_notes(cwd: &Path) -> Result<Vec<u8>> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["ls-files", "--stage", "-z", "--", ".context"])
+        .output()
+        .with_context(|| format!("run git in {}", cwd.display()))?;
+    anyhow::ensure!(
+        output.status.success(),
+        "git command failed in {}: {}",
+        cwd.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(output.stdout)
+}
+
+/// Makes the index under `.context` what it was, in one step.
+fn restore_staged_notes(cwd: &Path, before: &[u8]) -> Result<()> {
+    use std::io::Write;
+
+    let now = staged_notes(cwd)?;
+    if now == before {
+        return Ok(());
+    }
+    let mut entries = Vec::new();
+    // Mode 0 takes a path out; what was there before goes back in after it.
+    for entry in now.split(|byte| *byte == 0) {
+        if let Some(tab) = entry.iter().position(|byte| *byte == b'\t') {
+            // As long as the name of an object is in this repository.
+            let hash = entry
+                .split(|byte| *byte == b' ')
+                .nth(1)
+                .map_or(40, <[u8]>::len);
+            entries.extend_from_slice(b"0 ");
+            entries.extend(std::iter::repeat_n(b'0', hash));
+            entries.extend_from_slice(&entry[tab..]);
+            entries.push(0);
+        }
+    }
+    entries.extend_from_slice(before);
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["update-index", "-z", "--index-info"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("run git in {}", cwd.display()))?;
+    let written = child
+        .stdin
+        .take()
+        .context("open the input of git update-index")?
+        .write_all(&entries);
+    let output = child.wait_with_output()?;
+    anyhow::ensure!(
+        written.is_ok() && output.status.success(),
+        "could not keep .context out of the commit in {}: {}",
+        cwd.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
 }
 
 pub(crate) fn is_conductor_context_path(path: &str) -> bool {
@@ -29776,6 +29880,38 @@ exit 1
     }
 
     #[test]
+    fn create_pull_request_says_that_notes_alone_are_nothing_to_propose() {
+        let mut env = EnvGuard::lock();
+        let (temp, store) = test_workspace_store();
+        install_fake_gh(
+            &mut env,
+            temp.path(),
+            r#"#!/bin/sh
+if [ "$1" = "pr" ] && [ "$2" = "list" ]; then
+  printf '[]\n'
+  exit 0
+fi
+echo "unexpected gh args: $*" >&2
+exit 1
+"#,
+        );
+        let create = || {
+            store
+                .create_pull_request("berlin", Some("Title"), Some("Body"), true)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(!store.changed_files("berlin").unwrap().is_empty());
+        let said = create();
+        assert!(said.contains("has nothing to propose"), "{said}");
+
+        let folder = store.get_by_name("berlin").unwrap().path;
+        fs::write(folder.join("fix.txt"), "fixed\n").unwrap();
+        let said = create();
+        assert!(said.contains("unexpected gh args: pr create"), "{said}");
+    }
+
+    #[test]
     fn create_pull_request_ignores_closed_cached_pr_before_remote_lookup() {
         let mut env = EnvGuard::lock();
         let temp = tempfile::tempdir().unwrap();
@@ -34933,6 +35069,90 @@ spotlight_testing = true
             })
             .unwrap();
         (temp, store)
+    }
+
+    /// `berlin`, where git tracks two of the notes.
+    fn store_with_tracked_notes() -> (tempfile::TempDir, WorkspaceStore, PathBuf) {
+        let (temp, store) = test_workspace_store();
+        let folder = store.get_by_name("berlin").unwrap().path;
+        for (key, value) in [
+            ("user.name", "Archductor"),
+            ("user.email", "archductor@example.test"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git_dynamic(&folder, &["config", key, value]).unwrap();
+        }
+        fs::write(folder.join(".context/plan.md"), "plan\n").unwrap();
+        for args in [
+            &["add", "-f", ".context/brief.md", ".context/plan.md"][..],
+            &["commit", "-qm", "track notes"],
+        ] {
+            git_dynamic(&folder, args).unwrap();
+        }
+        (temp, store, folder)
+    }
+
+    #[test]
+    fn committing_all_with_only_notes_changed_is_no_error() {
+        let (_temp, store, folder) = store_with_tracked_notes();
+        let head = || git_output_dynamic(&folder, &["rev-parse", "HEAD"]).unwrap();
+        let before = head();
+        fs::write(folder.join(".context/brief.md"), "private\n").unwrap();
+        let said = store
+            .commit_all_workspace_changes("berlin", "Move it")
+            .unwrap();
+        assert!(said.contains("only notes"), "{said}");
+        assert_eq!(head(), before);
+
+        // Nothing at all is what the callers know as this error.
+        git_dynamic(&folder, &["checkout", "--", ".context"]).unwrap();
+        let err = store
+            .commit_all_workspace_changes("berlin", "Move it")
+            .unwrap_err();
+        assert_eq!(err.to_string(), "stage at least one file before committing");
+
+        fs::write(folder.join(".context/brief.md"), "private\n").unwrap();
+        fs::write(folder.join("fix.txt"), "fixed\n").unwrap();
+        store
+            .commit_all_workspace_changes("berlin", "Move it")
+            .unwrap();
+        let files = git_output_dynamic(&folder, &["diff", "--name-only", "HEAD~"]).unwrap();
+        assert_eq!(files.trim(), ".context/brief.md\nfix.txt");
+        let files = git_output_dynamic(&folder, &["diff", "--name-only", "HEAD~", "HEAD"]).unwrap();
+        assert_eq!(files.trim(), "fix.txt");
+    }
+
+    #[test]
+    fn committing_a_merge_keeps_the_notes_it_brought() {
+        let (_temp, store, folder) = store_with_tracked_notes();
+        let git = |args: &[&str]| git_dynamic(&folder, args).unwrap();
+        fs::write(folder.join("README.md"), "ours\n").unwrap();
+        git(&["add", "README.md"]);
+        git(&["commit", "-qm", "ours"]);
+        git(&["checkout", "-q", "-b", "theirs", "HEAD~"]);
+        fs::write(folder.join("README.md"), "theirs\n").unwrap();
+        fs::write(folder.join(".context/plan.md"), "their plan\n").unwrap();
+        fs::write(folder.join(".context/new.md"), "new\n").unwrap();
+        git(&[
+            "add",
+            "-f",
+            "README.md",
+            ".context/plan.md",
+            ".context/new.md",
+        ]);
+        git(&["commit", "-qm", "theirs"]);
+        git(&["checkout", "-q", "lc/berlin"]);
+        assert!(git_dynamic(&folder, &["merge", "theirs"]).is_err());
+
+        fs::write(folder.join("README.md"), "both\n").unwrap();
+        fs::write(folder.join(".context/brief.md"), "private\n").unwrap();
+        store
+            .commit_all_workspace_changes("berlin", "Merge theirs")
+            .unwrap();
+        let files =
+            git_output_dynamic(&folder, &["diff", "--name-only", "theirs", "HEAD"]).unwrap();
+        assert_eq!(files.trim(), "README.md");
+        assert!(git_dynamic(&folder, &["merge-base", "--is-ancestor", "theirs", "HEAD"]).is_ok());
     }
 
     #[test]

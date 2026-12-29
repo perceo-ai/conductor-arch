@@ -765,8 +765,36 @@ fn a_change_to_a_tracked_file_is_never_taken_for_a_note() {
     assert!(has_changes(), "a tracked prompt pack");
     git(&folder, &["checkout", "--", ".archductor"]);
     assert!(!has_changes());
+    std::fs::write(folder.join(".context/plan.md"), "another plan\n").unwrap();
+    assert!(!has_changes(), "a tracked note");
+    git(&folder, &["checkout", "--", ".context"]);
     git(&folder, &["mv", ".context/plan.md", "plan.md"]);
     assert!(has_changes(), "a rename out of the notes");
+}
+
+/// Archductor writes the brief anew in every workspace, so where git tracks it
+/// every workspace has a change that nobody made.
+#[test]
+fn a_run_that_changed_only_a_tracked_note_is_done_without_a_pull_request() {
+    let bench = Bench::new();
+    let root = bench.temp.path().join("demo");
+    std::fs::create_dir_all(root.join(".context")).unwrap();
+    std::fs::write(root.join(".context/brief.md"), "an old brief\n").unwrap();
+    git(&root, &["add", "-f", ".context/brief.md"]);
+    git(&root, &["commit", "-m", "tracked"]);
+    git(&root, &["push", "origin", "main"]);
+    let id = bench.schedule(daily(true));
+    let mut folders = Vec::new();
+    for day in 0..4 {
+        bench.tick(NINE + day * DAY);
+        folders.push(bench.folder(&bench.last(id).workspace.unwrap()));
+        bench.finish(id, "completed", NINE + day * DAY + 60);
+        assert_eq!(bench.last(id).state, RunState::Done, "day {day}");
+    }
+    assert!(bench.opened.borrow().is_empty());
+    // Putting old workspaces away is as careful as before.
+    assert!(bench.put_away.borrow().is_empty());
+    assert!(folders.iter().all(|folder| folder.exists()));
 }
 
 #[test]

@@ -16,7 +16,7 @@ use anyhow::{Context, Result};
 use rusqlite::{params, Row};
 use serde::{Deserialize, Serialize};
 
-use crate::workspace::{timestamp, ProcessStatus, WorkspaceStore};
+use crate::workspace::{git_output_dynamic, timestamp, ProcessStatus, WorkspaceStore};
 
 /// Lifecycle of a background task. Terminal states: `ready`, `failed`,
 /// `cancelled`.
@@ -429,11 +429,21 @@ impl WorkspaceStore {
     ) -> Result<String> {
         // Commit whatever the agent left behind so the PR has content, then
         // push. Both are no-ops when the agent already committed/pushed.
-        if !self.changed_files(workspace).unwrap_or_default().is_empty() {
+        let path = self.get_by_name(workspace)?.path;
+        // An agent may have staged the notes and not committed them. A merge
+        // stages what it brings, and that has to stay.
+        let merging = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"]
+            .iter()
+            .any(|head| git_output_dynamic(&path, &["rev-parse", "-q", "--verify", head]).is_ok());
+        if !merging {
+            git_output_dynamic(&path, &["reset", "-q", "--", ".context"])?;
+        }
+        self.stage_all_workspace_files(workspace)?;
+        let staged = git_output_dynamic(&path, &["diff", "--cached", "--name-only"])?;
+        if !staged.trim().is_empty() {
             let message = self
                 .commit_message_draft(workspace)
                 .unwrap_or_else(|_| fallback_message.to_owned());
-            self.stage_all_workspace_files(workspace)?;
             self.commit_workspace_changes(workspace, &message)?;
         }
         self.push_branch(workspace)?;
@@ -535,7 +545,7 @@ impl WorkspaceStore {
 mod tests {
     use super::*;
     use crate::repository::{AddRepository, RepositoryStore};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
 
     fn init_repo(path: PathBuf) -> PathBuf {
@@ -667,6 +677,58 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("managed agent provider"), "{err}");
         assert!(store.list_background_tasks(false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn handing_in_leaves_out_the_notes_of_archductor() {
+        for ignored in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let store = store(&temp);
+            let repo = temp.path().join("demo");
+            let github = temp.path().join("github.git");
+            let git = |cwd: &Path, args: &[&str]| git_output_dynamic(cwd, args).unwrap();
+            git(temp.path(), &["init", "-q", "--bare", "github.git"]);
+            git(&repo, &["config", "user.name", "Archductor"]);
+            git(&repo, &["config", "user.email", "archductor@example.test"]);
+            git(&repo, &["config", "commit.gpgsign", "false"]);
+            git(
+                &repo,
+                &["remote", "add", "origin", github.to_str().unwrap()],
+            );
+            // This one is in the repository on purpose.
+            std::fs::create_dir_all(repo.join(".context")).unwrap();
+            std::fs::write(repo.join(".context/shared.md"), "shared\n").unwrap();
+            git(&repo, &["add", "-f", ".context/shared.md"]);
+            // Adding a repository wrote a `.gitignore` that names the folder,
+            // which only counts in a workspace once it is committed.
+            if ignored {
+                git(&repo, &["add", ".gitignore"]);
+            }
+            git(&repo, &["commit", "-qm", "shared notes"]);
+            git(&repo, &["push", "-q", "origin", "main"]);
+            start(&store, true);
+            let folder = store.get_by_name("berlin").unwrap().path;
+            let pushed = || {
+                // There is no GitHub here, so it ends after the push.
+                let _ = store.hand_in_as_pull_request("berlin", "Fix it", true);
+                git(&github, &["diff", "--name-only", "main", "lc/berlin"])
+            };
+
+            let hidden = git(&folder, &["status", "--short"]).is_empty();
+            assert_eq!(hidden, ignored);
+
+            std::fs::write(folder.join(".context/shared.md"), "private\n").unwrap();
+            assert!(folder.join(".context/brief.md").exists());
+            assert_eq!(pushed(), "", "only notes, ignored: {ignored}");
+
+            std::fs::write(folder.join("fix.txt"), "fixed\n").unwrap();
+            // The agent may have staged them itself.
+            git(&folder, &["add", "-f", ".context/brief.md"]);
+            assert_eq!(pushed().trim(), "fix.txt", "ignored: {ignored}");
+            let shared = std::fs::read_to_string(folder.join(".context/shared.md")).unwrap();
+            assert_eq!(shared, "private\n");
+            assert!(folder.join(".context/brief.md").exists());
+        }
     }
 
     #[test]
