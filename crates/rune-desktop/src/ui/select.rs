@@ -3,7 +3,7 @@
 //! on a choice, Escape or an outside press, giving focus back to the button.
 
 use rune::{El, Tx};
-use rune_kit::{SelectAppearance, SelectOption};
+use rune_kit::{ControlSize, SelectAppearance, SelectOption};
 
 use super::Ui;
 use super::overlay::{self, Msg};
@@ -18,6 +18,8 @@ pub enum SelectLook {
     Field,
     /// Text and a chevron with no border, for toolbars and dense rows.
     Compact,
+    /// [`Compact`](Self::Compact), with its text and chevron one size down.
+    Small,
 }
 
 /// A list of choices, one of which is current.
@@ -112,7 +114,7 @@ impl Select {
             .current(self.current.as_deref())
             .appearance(match self.look {
                 SelectLook::Field => SelectAppearance::Field,
-                SelectLook::Compact => SelectAppearance::Inline,
+                SelectLook::Compact | SelectLook::Small => SelectAppearance::Inline,
             })
             .max_height(size::POPUP_MAX_HEIGHT)
             .open(app.overlays.is_open(&self.key))
@@ -122,6 +124,10 @@ impl Select {
                 overlay::update(app, Msg::Close(owner.clone()));
                 on_choose(app, id);
             });
+        let select = match self.look {
+            SelectLook::Small => select.control_size(ControlSize::Small),
+            SelectLook::Field | SelectLook::Compact => select,
+        };
         let select = match self.current_label {
             Some(label) => select.current_label(Some(label)),
             None => select,
