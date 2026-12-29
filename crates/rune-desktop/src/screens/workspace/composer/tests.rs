@@ -22,8 +22,11 @@ use super::keys;
 use super::limits::PASTE_AS_FILE_OVER;
 use super::model;
 use crate::daemon::DaemonId;
+use crate::domain::ChatId;
+use crate::screens::workspace::chats;
 use crate::strings::composer as copy;
 use crate::testing::Harness;
+use crate::theme::{size, space};
 use crate::update::Msg as ShellMsg;
 
 /// The platform's main shortcut modifier.
@@ -134,6 +137,76 @@ fn the_ring_opens_what_the_chat_has_used() {
     light.hover(&ring);
     light.advance(1.0);
     light.snapshot("composer-context-light");
+}
+
+/// The ring stands directly left of the main button, on the last line of the
+/// controls, however many lines those need.
+#[test]
+fn the_ring_stays_beside_the_main_button() {
+    const LONG_MODEL: &str = "claude-opus-experimental-with-a-very-long-model-name";
+    let mut wrapped = Vec::new();
+    for (width, height) in [(1600.0, 900.0), (1280.0, 800.0), size::WINDOW_MIN] {
+        for long_model in [false, true] {
+            for (session, main) in [
+                (AgentSessionState::WaitingForInput, keys::SEND),
+                (AgentSessionState::Running, keys::STOP),
+            ] {
+                let desk = Desk::default();
+                desk.set_context_used(84_000, Some(200_000));
+                desk.set_session(Some(session));
+                let mut harness = desk.open_in(Harness::builder().size(width, height));
+                if long_model {
+                    harness.change(|app| {
+                        chats::changed(app, ChatId(THREAD), |chat| {
+                            chat.model = Some(LONG_MODEL.to_owned());
+                        });
+                    });
+                }
+                let case = format!("{main} at {width}, long model: {long_model}");
+                let rect = |name: &str| harness.rect(&control(name)).expect(&case);
+                let ([left, top, ring_width, ring_height], main) = (rect(keys::CONTEXT), rect(main));
+                assert!((main[0] - (left + ring_width) - space::SM).abs() < 0.5, "{case}: beside");
+                assert!((top - main[1]).abs() < 0.5, "{case}: on one line");
+                assert!((ring_height - main[3]).abs() < 0.5, "{case}: as tall");
+                let ask = rect(keys::ASK);
+                assert!((ask[1] - top).abs() < 0.5, "{case}: on the last line of the controls");
+                assert!(ask[0] + ask[2] <= left, "{case}: clear of the controls");
+                let model = format!("{}-trigger", control(keys::MODEL));
+                let one_line = harness.rect(&model).expect(&case)[1] >= top;
+                assert!(one_line || long_model || width < 1280.0, "{case}: one line is enough");
+                wrapped.push(!one_line);
+
+                harness.click(&control(keys::CONTEXT));
+                assert!(harness.has_text("84,000 of 200,000 tokens used"), "{case}");
+            }
+        }
+    }
+    assert!(wrapped.contains(&true) && wrapped.contains(&false), "one line and several");
+}
+
+/// The two selects and the three modes read as one set: the main
+/// button's height, and the same gap between each two.
+#[test]
+fn the_controls_are_one_size_and_evenly_spaced() {
+    let desk = Desk::default();
+    let harness = desk.open_in(Harness::builder().size(1280.0, 800.0));
+    let select = |name: &str| format!("{}-trigger", control(name));
+    let controls = [
+        select(keys::MODEL),
+        select(keys::EFFORT),
+        control(keys::FAST),
+        control(keys::PLAN),
+        control(keys::ASK),
+    ]
+    .map(|key| harness.rect(&key).expect(&key));
+    for [_, top, _, height] in controls {
+        assert!((height - size::ICON_BUTTON).abs() < 0.5, "one height: {controls:?}");
+        assert!((top - controls[0][1]).abs() < 0.5, "one line: {controls:?}");
+    }
+    for pair in controls.windows(2) {
+        let gap = pair[1][0] - (pair[0][0] + pair[0][2]);
+        assert!((gap - space::SM).abs() < 0.5, "even gaps: {controls:?}");
+    }
 }
 
 #[test]
