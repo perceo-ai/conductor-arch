@@ -11,6 +11,17 @@ updates:
       rust-dependencies:
         patterns:
           - "*"
+    # Left out on purpose; take a line out to be offered that version again.
+    ignore:
+      # Brings in a library under BSL-1.0, which deny.toml does not allow.
+      - dependency-name: notify
+        versions: ["9.*"]
+      # A rewrite underneath the disk clean-up, without a benefit for us yet.
+      - dependency-name: walkdir
+        versions: ["3.*"]
+      # A new major line of the hash library, without a benefit for us yet.
+      - dependency-name: sha2
+        versions: ["0.11.*"]
 
   - package-ecosystem: github-actions
     directory: /
@@ -23,3 +34,9 @@ updates:
       github-actions:
         patterns:
           - "*"
+    # Left out on purpose; take a line out to be offered that version again.
+    ignore:
+      # Can fail when two jobs publish one release at once, which our Linux and
+      # Windows builds may do. Fixed in 3.2.0.
+      - dependency-name: softprops/action-gh-release
+        versions: ["3.1.0", "3.1.1"]
