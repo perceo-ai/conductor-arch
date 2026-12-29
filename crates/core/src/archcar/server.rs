@@ -4044,9 +4044,10 @@ fn dispatch_request_with_auth(
             let db_path = state.lock().unwrap().db_path.clone();
             let result = WorkspaceStore::open_app(&db_path).and_then(|s| {
                 if stage_all {
-                    s.stage_all_workspace_files(&workspace)?;
+                    s.commit_all_workspace_changes(&workspace, &message)
+                } else {
+                    s.commit_workspace_changes(&workspace, &message)
                 }
-                s.commit_workspace_changes(&workspace, &message)
             });
             match result {
                 Ok(output) => ArchcarResponse::WorkspaceCommitted { workspace, output },
