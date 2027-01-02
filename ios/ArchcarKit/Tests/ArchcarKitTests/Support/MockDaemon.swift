@@ -30,6 +30,9 @@ actor MockDaemon {
     private var heldType: String?
     /// Requests this says yes to are parked too; see `hold(where:)`.
     private var heldMatching: (@Sendable (String) -> Bool)?
+    /// A parked request that is taken only once, for races where the next
+    /// request of the same type must keep moving.
+    private var holdNextMatching: (@Sendable (String) -> Bool)?
     private var held: [(connection: NWConnection, line: String)] = []
     /// How many requests are parked by `hold(_:)`.
     var heldCount: Int { held.count }
@@ -69,6 +72,10 @@ actor MockDaemon {
     /// Parks every request line `matches` says yes to, so a test can hold one
     /// chat's reply while another chat's go through.
     func hold(where matches: @escaping @Sendable (String) -> Bool) { heldMatching = matches }
+
+    /// Parks the first request line `matches` says yes to, then lets later
+    /// matching requests through.
+    func holdNext(where matches: @escaping @Sendable (String) -> Bool) { holdNextMatching = matches }
 
     /// Stops holding, and answers every parked request with the current
     /// matcher.
@@ -167,6 +174,11 @@ actor MockDaemon {
             if Self.isSubscribe(text) {
                 subscribeCount += 1
                 subscribers.append(connection)
+            }
+            if holdNextMatching?(text) == true {
+                holdNextMatching = nil
+                held.append((connection, text))
+                continue
             }
             if (heldType != nil && Self.requestType(text) == heldType) || heldMatching?(text) == true {
                 held.append((connection, text))
