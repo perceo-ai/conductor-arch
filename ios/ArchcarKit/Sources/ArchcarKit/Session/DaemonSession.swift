@@ -72,6 +72,9 @@ public actor DaemonSession {
     /// The connect in progress, shared so a forced retry joins it rather than
     /// opening a second event socket alongside it.
     private var inFlightConnect: Task<Void, Error>?
+    /// Bumped when a connect attempt is superseded, so a late result cannot
+    /// overwrite the state learned by a newer attempt.
+    private var connectAttempt = 0
     /// Set by `connect`, cleared by `disconnect`: a deliberate disconnect must
     /// not reconnect itself.
     private var wantsConnection = false
@@ -179,18 +182,26 @@ public actor DaemonSession {
             return
         }
         let lifecycle = self.lifecycle
-        let attempt = Task { try await self.performConnect(lifecycle: lifecycle) }
+        connectAttempt += 1
+        let attemptID = connectAttempt
+        let attempt = Task { try await self.performConnect(lifecycle: lifecycle, attemptID: attemptID) }
         inFlightConnect = attempt
         defer { if inFlightConnect == attempt { inFlightConnect = nil } }
         try await attempt.value
     }
 
-    private func performConnect(lifecycle: Int) async throws {
+    private func performConnect(lifecycle: Int, attemptID: Int) async throws {
+        guard isCurrentConnect(lifecycle: lifecycle, attemptID: attemptID) else {
+            throw DaemonSessionError.disconnected
+        }
         connectionState = .connecting
         do {
             let handshake = try await request(ListRepositoriesRequest())
-            if case let .repositories(_, daemonSelfID) = handshake {
-                remoteDaemonSelfID = daemonSelfID
+            let daemonSelfID: String?
+            if case let .repositories(_, learnedSelfID) = handshake {
+                daemonSelfID = learnedSelfID
+            } else {
+                daemonSelfID = remoteDaemonSelfID
             }
 
             let events = ArchcarConnection(address: address, token: token)
@@ -206,10 +217,11 @@ public actor DaemonSession {
                 await events.close()
                 throw error
             }
-            guard lifecycle == self.lifecycle else {
+            guard isCurrentConnect(lifecycle: lifecycle, attemptID: attemptID) else {
                 await events.close()
                 throw DaemonSessionError.disconnected
             }
+            remoteDaemonSelfID = daemonSelfID
             eventConnection = events
             // The daemon replays every running session on subscribe, so what
             // the last connection learned is about to be restated; a session
@@ -223,13 +235,17 @@ public actor DaemonSession {
             ArchcarLog.session.notice(
                 "connected host=\(self.address.host, privacy: .public) port=\(self.address.port, privacy: .public)")
         } catch {
-            if lifecycle == self.lifecycle {
+            if isCurrentConnect(lifecycle: lifecycle, attemptID: attemptID) {
                 connectionState = .failed(UserFacingMessage.describing(error))
             }
             ArchcarLog.session.error(
                 "connect failed host=\(self.address.host, privacy: .public) port=\(self.address.port, privacy: .public) error=\(String(describing: error), privacy: .public)")
             throw error
         }
+    }
+
+    private func isCurrentConnect(lifecycle: Int, attemptID: Int) -> Bool {
+        lifecycle == self.lifecycle && attemptID == connectAttempt
     }
 
     public func disconnect() async {
@@ -279,6 +295,8 @@ public actor DaemonSession {
     /// backed-off loop takes over from the first step.
     public func reconnectNow() {
         guard wantsConnection, connectionState != .connected else { return }
+        connectAttempt += 1
+        inFlightConnect = nil
         backoff.reset()
         startReconnecting(immediately: true)
     }

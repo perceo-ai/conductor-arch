@@ -219,6 +219,7 @@ final class AppModel {
                 Task { await activate(daemon) }
                 return
             }
+            connectionError = nil
             isConnected = true
             isSettling = false
             await localNotifications.requestAuthorizationAndRegister()
