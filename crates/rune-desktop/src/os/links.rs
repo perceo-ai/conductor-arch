@@ -65,9 +65,14 @@ pub fn classify(href: &str, root: Option<&str>) -> LinkTarget {
         Some(scheme) if !scheme.eq_ignore_ascii_case("file") => {
             LinkTarget::Refused(Refusal::Scheme)
         }
-        _ => workspace_file(href, root).map_or(
-            LinkTarget::Refused(Refusal::OutsideWorkspace),
-            LinkTarget::File,
+        _ => schemeless_web_link(href).map_or_else(
+            || {
+                workspace_file(href, root).map_or(
+                    LinkTarget::Refused(Refusal::OutsideWorkspace),
+                    LinkTarget::File,
+                )
+            },
+            LinkTarget::External,
         ),
     }
 }
@@ -87,6 +92,40 @@ fn scheme(href: &str) -> Option<&str> {
     let rest_is_valid =
         characters.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'));
     (scheme.len() >= 2 && starts_with_letter && rest_is_valid).then_some(scheme)
+}
+
+fn schemeless_web_link(href: &str) -> Option<String> {
+    let host = href
+        .split_once(['/', '?', '#'])
+        .map_or(href, |(host, _)| host);
+    (host.strip_prefix("www.").is_some_and(valid_host)).then(|| format!("https://{href}"))
+}
+
+fn valid_host(host: &str) -> bool {
+    let labels: Vec<_> = host.split('.').collect();
+    let Some(last) = labels.last() else {
+        return false;
+    };
+    if labels.len() < 2 {
+        return false;
+    }
+    let valid_label = |label: &&str| {
+        !label.is_empty()
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-'))
+            && label
+                .bytes()
+                .next()
+                .is_some_and(|byte| byte.is_ascii_alphanumeric())
+            && label
+                .bytes()
+                .last()
+                .is_some_and(|byte| byte.is_ascii_alphanumeric())
+    };
+    last.len() >= 2
+        && last.bytes().all(|byte| byte.is_ascii_alphabetic())
+        && labels.iter().all(valid_label)
 }
 
 /// The workspace file `href` points at: a relative path, an absolute path
@@ -265,6 +304,10 @@ mod tests {
             ("HTTPS://EXAMPLE.COM", external("HTTPS://EXAMPLE.COM")),
             ("mailto:ada@example.com", external("mailto:ada@example.com")),
             ("  https://example.com  ", external("https://example.com")),
+            (
+                "www.example.com/report.pdf",
+                external("https://www.example.com/report.pdf"),
+            ),
             // Stays on the page.
             ("#usage", LinkTarget::InPage),
             // File tab.

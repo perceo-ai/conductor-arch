@@ -56,6 +56,9 @@ pub struct Os {
     /// Whether the window has keyboard focus. Starts `true`: a window opens
     /// focused, and the first event comes only when that changes.
     pub window_focused: bool,
+    /// An open/link failure that a later success may clear, if the notice on
+    /// screen is still the same failure.
+    pub open_notice: Option<(String, String)>,
     /// The app updating itself: live, scripted, or off.
     pub updater: Updater,
 }
@@ -91,6 +94,7 @@ impl Os {
             alerts,
             platform: Platform::CURRENT,
             window_focused: true,
+            open_notice: None,
             updater,
         }
     }

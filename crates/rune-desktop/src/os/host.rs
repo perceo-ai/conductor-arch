@@ -9,8 +9,18 @@
 //! [`super::Os::run`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::fs::{self, File};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
+
+#[cfg(unix)]
+use std::os::unix::fs::DirBuilderExt;
+#[cfg(all(unix, any(target_os = "macos", test)))]
+use std::os::unix::fs::MetadataExt;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 
 use super::system::SystemHost;
 
@@ -81,6 +91,13 @@ pub enum HostCall {
     Download(String),
     OpenPath(PathBuf),
     RevealPath(PathBuf),
+}
+
+/// Why a bounded open was refused before reaching the operating system.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenBoundaryError {
+    OutsideWorkspace,
+    System(String),
 }
 
 /// Why a file could not be read.
@@ -257,6 +274,17 @@ impl Host {
             .unwrap_or_else(|| path.exists())
     }
 
+    /// The exact path to hand to the OS after proving it stays inside the
+    /// workspace root. On the real host this follows symlinks first, so the
+    /// opened path is the same one that was checked.
+    #[must_use]
+    pub fn path_inside(&self, root: &Path, path: &Path) -> Option<PathBuf> {
+        match self {
+            Self::System(_) => real_path_inside(root, path),
+            Self::Scripted(_) => path.strip_prefix(root).ok().map(|_| path.to_owned()),
+        }
+    }
+
     /// Run a program to completion and return what it printed.
     ///
     /// # Errors
@@ -321,6 +349,28 @@ impl Host {
         }
     }
 
+    /// Open a path only if the resolved path stays inside `root`. The real
+    /// host opens a private copy made from a non-following file handle, not
+    /// the mutable link path that was clicked.
+    ///
+    /// # Errors
+    /// [`OpenBoundaryError::OutsideWorkspace`] if the resolved path escapes
+    /// `root`, or [`OpenBoundaryError::System`] if the OS refuses the open.
+    pub fn open_path_inside(&self, root: &Path, path: &Path) -> Result<(), OpenBoundaryError> {
+        match self {
+            Self::System(_) => {
+                let copy = copy_inside_to_temp(root, path)?;
+                open_private_copy(&copy)
+            }
+            Self::Scripted(_) => {
+                let path = self
+                    .path_inside(root, path)
+                    .ok_or(OpenBoundaryError::OutsideWorkspace)?;
+                self.open_path(&path).map_err(OpenBoundaryError::System)
+            }
+        }
+    }
+
     /// Show a file or folder, selected, in the file manager.
     ///
     /// # Errors
@@ -336,11 +386,191 @@ impl Host {
     }
 }
 
+struct PrivateOpenCopy {
+    path: PathBuf,
+    file: File,
+}
+
+fn real_path_inside(root: &Path, path: &Path) -> Option<PathBuf> {
+    let root = std::fs::canonicalize(root).ok()?;
+    let path = std::fs::canonicalize(path).ok()?;
+    path.strip_prefix(root).ok()?;
+    Some(path)
+}
+
+fn copy_inside_to_temp(root: &Path, path: &Path) -> Result<PrivateOpenCopy, OpenBoundaryError> {
+    let resolved = real_path_inside(root, path).ok_or(OpenBoundaryError::OutsideWorkspace)?;
+    let mut source = open_inside_source(&resolved)?;
+    let (copy, mut target) = create_temp_open_copy(path)?;
+    io::copy(&mut source, &mut target).map_err(|error| system_error(&error))?;
+    target.sync_all().map_err(|error| system_error(&error))?;
+    Ok(PrivateOpenCopy {
+        path: copy,
+        file: target,
+    })
+}
+
+#[cfg(unix)]
+fn open_inside_source(path: &Path) -> Result<File, OpenBoundaryError> {
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|error| match error.raw_os_error() {
+            Some(code) if code == libc::ELOOP => OpenBoundaryError::OutsideWorkspace,
+            _ => system_error(&error),
+        })
+}
+
+#[cfg(not(unix))]
+fn open_inside_source(path: &Path) -> Result<File, OpenBoundaryError> {
+    File::open(path).map_err(|error| system_error(&error))
+}
+
+fn create_temp_open_copy(original: &Path) -> Result<(PathBuf, File), OpenBoundaryError> {
+    for _ in 0..16 {
+        let directory = private_temp_directory()?;
+        let path = directory.join(temp_open_file_name(original)?);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(system_error(&error)),
+        }
+    }
+    Err(OpenBoundaryError::System(
+        "could not create a private temporary file".to_owned(),
+    ))
+}
+
+fn private_temp_directory() -> Result<PathBuf, OpenBoundaryError> {
+    for _ in 0..16 {
+        let directory = std::env::temp_dir().join(format!("archductor-open-{}", random_hex()?));
+        match create_private_directory(&directory) {
+            Ok(()) => return Ok(directory),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(system_error(&error)),
+        }
+    }
+    Err(OpenBoundaryError::System(
+        "could not create a private temporary directory".to_owned(),
+    ))
+}
+
+#[cfg(unix)]
+fn create_private_directory(path: &Path) -> io::Result<()> {
+    fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+#[cfg(not(unix))]
+fn create_private_directory(path: &Path) -> io::Result<()> {
+    fs::create_dir(path)
+}
+
+fn temp_open_file_name(original: &Path) -> Result<String, OpenBoundaryError> {
+    let mut name = format!("file-{}", random_hex()?);
+    if let Some(extension) = original
+        .extension()
+        .and_then(|extension| extension.to_str())
+    {
+        name.push('.');
+        name.push_str(extension);
+    }
+    Ok(name)
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+fn open_private_copy(copy: &PrivateOpenCopy) -> Result<(), OpenBoundaryError> {
+    open_macos_file_reference(copy)
+}
+
+#[cfg(test)]
+fn open_private_copy(copy: &PrivateOpenCopy) -> Result<(), OpenBoundaryError> {
+    rune::open_path(&copy.path).map_err(|error| OpenBoundaryError::System(error.to_string()))
+}
+
+#[cfg(all(not(target_os = "macos"), not(test)))]
+fn open_private_copy(copy: &PrivateOpenCopy) -> Result<(), OpenBoundaryError> {
+    let size = copy.file.metadata().map_or(0, |metadata| metadata.len());
+    let kind = copy
+        .path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("file");
+    Err(OpenBoundaryError::System(format!(
+        "opening a {size}-byte {kind} workspace file in the default app is only supported on macOS"
+    )))
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+fn open_macos_file_reference(copy: &PrivateOpenCopy) -> Result<(), OpenBoundaryError> {
+    use rune_objc::NSString;
+    use rune_objc::app_kit::NSWorkspace;
+    use rune_objc::foundation::NSURL;
+
+    let path = copy
+        .path
+        .to_str()
+        .ok_or_else(|| OpenBoundaryError::System("path is not valid UTF-8".to_owned()))?;
+    let path_url = NSURL::file_url_with_path(&NSString::from_str(path));
+    let reference_url = path_url.file_reference_url().ok_or_else(|| {
+        OpenBoundaryError::System("could not create a file reference URL".to_owned())
+    })?;
+    let reference_path = reference_url
+        .file_path_url()
+        .and_then(|url| url.path())
+        .map(|path| PathBuf::from(path.to_string_utf8()))
+        .ok_or_else(|| {
+            OpenBoundaryError::System("could not resolve the file reference URL".to_owned())
+        })?;
+    if !same_open_file(&copy.file, &reference_path).map_err(|error| system_error(&error))? {
+        return Err(OpenBoundaryError::System(
+            "temporary copy changed before it could be opened".to_owned(),
+        ));
+    }
+    if NSWorkspace::shared_workspace().open_url(&reference_url) {
+        Ok(())
+    } else {
+        Err(OpenBoundaryError::System(
+            "no app opened the temporary copy".to_owned(),
+        ))
+    }
+}
+
+#[cfg(all(unix, any(target_os = "macos", test)))]
+fn same_open_file(file: &File, path: &Path) -> io::Result<bool> {
+    let file = file.metadata()?;
+    let path = fs::metadata(path)?;
+    Ok(file.dev() == path.dev() && file.ino() == path.ino())
+}
+
+#[cfg(all(not(unix), test))]
+fn same_open_file(_file: &File, _path: &Path) -> io::Result<bool> {
+    Ok(true)
+}
+
+fn random_hex() -> Result<String, OpenBoundaryError> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).map_err(|error| system_error(&error))?;
+    let mut text = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(&mut text, "{byte:02x}").map_err(|error| system_error(&error))?;
+    }
+    Ok(text)
+}
+
+fn system_error(error: &impl ToString) -> OpenBoundaryError {
+    OpenBoundaryError::System(error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{Host, HostCall, Invocation, RunError};
+    use super::{Host, HostCall, Invocation, OpenBoundaryError, RunError};
 
     #[test]
     fn a_scripted_host_records_and_answers() {
@@ -388,6 +618,20 @@ mod tests {
         host.create(Path::new("/work/tokyo"));
         assert!(host.exists(Path::new("/work/tokyo")));
         assert!(!host.exists(Path::new("/work/osaka")));
+        assert_eq!(
+            host.path_inside(
+                Path::new("/work/tokyo"),
+                Path::new("/work/tokyo/docs/report.pdf")
+            ),
+            Some(PathBuf::from("/work/tokyo/docs/report.pdf"))
+        );
+        assert_eq!(
+            host.path_inside(
+                Path::new("/work/tokyo"),
+                Path::new("/work/osaka/docs/report.pdf")
+            ),
+            None
+        );
         host.open_path(Path::new("/work/tokyo")).unwrap();
         host.reveal_path(Path::new("/work/tokyo/a.rs")).unwrap();
         assert_eq!(
@@ -396,6 +640,30 @@ mod tests {
                 HostCall::OpenPath(PathBuf::from("/work/tokyo")),
                 HostCall::RevealPath(PathBuf::from("/work/tokyo/a.rs")),
             ]
+        );
+    }
+
+    #[test]
+    fn a_scripted_host_opens_only_inside_a_workspace_boundary() {
+        let host = Host::scripted();
+        host.create(Path::new("/work/tokyo/report.pdf"));
+        assert_eq!(
+            host.open_path_inside(
+                Path::new("/work/tokyo"),
+                Path::new("/work/tokyo/report.pdf")
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            host.open_path_inside(
+                Path::new("/work/tokyo"),
+                Path::new("/work/osaka/report.pdf")
+            ),
+            Err(OpenBoundaryError::OutsideWorkspace)
+        );
+        assert_eq!(
+            host.calls(),
+            [HostCall::OpenPath(PathBuf::from("/work/tokyo/report.pdf"))]
         );
     }
 
@@ -416,5 +684,89 @@ mod tests {
         let missing = host.run(&Invocation::new("archductor-no-such-program", &[]));
         assert!(matches!(missing, Err(RunError::NotFound { .. })));
         assert!(host.has_program("sh"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_real_host_resolves_symlinks_before_opening_inside_a_workspace() {
+        use std::fs;
+        use std::os::unix::fs as unix_fs;
+
+        let base =
+            std::env::temp_dir().join(format!("archductor-host-resolve-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let workspace = base.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        let target = workspace.join("inside.pdf");
+        let linked = workspace.join("linked.pdf");
+        fs::write(&target, b"pdf").unwrap();
+        unix_fs::symlink(&target, &linked).unwrap();
+
+        let host = Host::system();
+        assert_eq!(
+            host.path_inside(&workspace, &linked),
+            Some(target.canonicalize().unwrap())
+        );
+
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_real_host_copies_the_checked_file_before_opening_it() {
+        use std::fs;
+        use std::os::unix::fs as unix_fs;
+
+        let base =
+            std::env::temp_dir().join(format!("archductor-host-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let workspace = base.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        let target = workspace.join("inside.pdf");
+        let linked = workspace.join("linked.pdf");
+        fs::write(&target, b"pdf").unwrap();
+        unix_fs::symlink(&target, &linked).unwrap();
+
+        let copy = super::copy_inside_to_temp(&workspace, &linked).unwrap();
+        assert!(copy.path.starts_with(std::env::temp_dir()));
+        assert_eq!(fs::read(&copy.path).unwrap(), b"pdf");
+        assert!(super::same_open_file(&copy.file, &copy.path).unwrap());
+
+        fs::remove_file(&copy.path).unwrap();
+        fs::write(&copy.path, b"changed").unwrap();
+        assert!(!super::same_open_file(&copy.file, &copy.path).unwrap());
+
+        fs::remove_file(copy.path).unwrap();
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_real_host_follows_symlinks_before_allowing_workspace_paths() {
+        use std::fs;
+        use std::os::unix::fs as unix_fs;
+
+        let base =
+            std::env::temp_dir().join(format!("archductor-host-boundary-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let workspace = base.join("workspace");
+        let outside = base.join("outside");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(workspace.join("inside.pdf"), b"pdf").unwrap();
+        fs::write(outside.join("outside.pdf"), b"pdf").unwrap();
+        unix_fs::symlink(outside.join("outside.pdf"), workspace.join("linked.pdf")).unwrap();
+
+        let host = Host::system();
+        assert_eq!(
+            host.path_inside(&workspace, &workspace.join("inside.pdf")),
+            Some(workspace.join("inside.pdf").canonicalize().unwrap())
+        );
+        assert_eq!(
+            host.path_inside(&workspace, &workspace.join("linked.pdf")),
+            None
+        );
+
+        fs::remove_dir_all(base).unwrap();
     }
 }
