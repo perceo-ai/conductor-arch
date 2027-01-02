@@ -240,6 +240,40 @@ private let quickBackoff = Backoff(base: .milliseconds(20), cap: .milliseconds(2
     await daemon.stop()
 }
 
+@Test func obsoleteReconnectFailureCannotOverwriteAConfirmedReconnect() async throws {
+    let daemon = try await MockDaemon()
+    await daemon.respond { _ in nil }
+    await daemon.stampHandshake(daemonSelfID: "initial")
+    let session = DaemonSession(
+        address: await daemon.address, token: "t",
+        backoff: Backoff(base: .milliseconds(20), cap: .milliseconds(20)))
+    try await session.connect()
+
+    await daemon.stampHandshake(daemonSelfID: "obsolete")
+    await daemon.holdNext { line in MockDaemon.requestType(line) == "list_repositories" }
+    await daemon.endEventConnection()
+    #expect(await eventually { await daemon.heldCount == 1 })
+
+    await daemon.stampHandshake(daemonSelfID: "newer")
+    await session.reconnectNow()
+    await daemon.waitForSubscribes(2)
+    #expect(await eventually { await session.connectionState == .connected })
+    #expect(await session.remoteDaemonSelfID == "newer")
+
+    await daemon.respond { line in
+        guard let id = replyID(line), MockDaemon.requestType(line) == "list_repositories" else { return nil }
+        return #"{"id":"\#(id)","payload":{"type":"repositories","repositories":[],"daemon_self_id":"obsolete"}}"#
+    }
+    await daemon.release()
+    await daemon.waitForSubscribes(3)
+    #expect(await daemon.subscribeCount == 3)
+    #expect(await session.connectionState == .connected)
+    #expect(await session.remoteDaemonSelfID == "newer")
+
+    await session.disconnect()
+    await daemon.stop()
+}
+
 @Test func deliberateDisconnectDoesNotReconnect() async throws {
     let daemon = try await MockDaemon()
     await daemon.respond { _ in nil }
