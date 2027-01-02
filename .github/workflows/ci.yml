@@ -1033,6 +1033,31 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  rune-desktop-macos:
+    name: Rune desktop macOS
+    needs: [preflight]
+    if: needs.preflight.outputs.run_rune == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: crates/rune-desktop
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.preflight.outputs.checkout_ref }}
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Test host and file identity
+        run: cargo test --locked --lib os::host::tests
+
+      - name: Test workspace opening through NSWorkspace
+        run: cargo test --locked --test open_boundary
+
   ios-tests:
     name: "iOS: build ArchcarKit and run Swift tests"
     needs: [preflight]
@@ -1119,6 +1144,7 @@ jobs:
       - linux-distros
       - linux-distros-not-needed
       - rune-desktop
+      - rune-desktop-macos
       - ios-tests
     # `always()` would also run this gate for a run that was cancelled by the
     # concurrency group, where every lane reports `cancelled` and the gate posts
@@ -1150,6 +1176,7 @@ jobs:
             linux-distros=${{ needs.linux-distros.result }}
             linux-distros-not-needed=${{ needs.linux-distros-not-needed.result }}
             rune-desktop=${{ needs.rune-desktop.result }}
+            rune-desktop-macos=${{ needs.rune-desktop-macos.result }}
             ios-tests=${{ needs.ios-tests.result }}
         run: |
           set -euo pipefail

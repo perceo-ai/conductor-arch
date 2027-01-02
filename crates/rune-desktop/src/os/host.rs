@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
-#[cfg(all(unix, any(target_os = "macos", test)))]
+#[cfg(target_os = "macos")]
 use std::os::unix::fs::MetadataExt;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
@@ -360,7 +360,15 @@ impl Host {
         match self {
             Self::System(_) => {
                 let copy = copy_inside_to_temp(root, path)?;
-                open_private_copy(&copy)
+                let result = open_private_copy(&copy);
+                if result.is_err() {
+                    drop(copy.file);
+                    let _ = fs::remove_file(&copy.path);
+                    if let Some(parent) = copy.path.parent() {
+                        let _ = fs::remove_dir(parent);
+                    }
+                }
+                result
             }
             Self::Scripted(_) => {
                 let path = self
@@ -431,11 +439,13 @@ fn create_temp_open_copy(original: &Path) -> Result<(PathBuf, File), OpenBoundar
     for _ in 0..16 {
         let directory = private_temp_directory()?;
         let path = directory.join(temp_open_file_name(original)?);
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        let file = options.mode(0o600).open(&path);
+        #[cfg(not(unix))]
+        let file = options.open(&path);
+        match file {
             Ok(file) => return Ok((path, file)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(system_error(&error)),
@@ -482,17 +492,12 @@ fn temp_open_file_name(original: &Path) -> Result<String, OpenBoundaryError> {
     Ok(name)
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
+#[cfg(target_os = "macos")]
 fn open_private_copy(copy: &PrivateOpenCopy) -> Result<(), OpenBoundaryError> {
     open_macos_file_reference(copy)
 }
 
-#[cfg(test)]
-fn open_private_copy(copy: &PrivateOpenCopy) -> Result<(), OpenBoundaryError> {
-    rune::open_path(&copy.path).map_err(|error| OpenBoundaryError::System(error.to_string()))
-}
-
-#[cfg(all(not(target_os = "macos"), not(test)))]
+#[cfg(not(target_os = "macos"))]
 fn open_private_copy(copy: &PrivateOpenCopy) -> Result<(), OpenBoundaryError> {
     let size = copy.file.metadata().map_or(0, |metadata| metadata.len());
     let kind = copy
@@ -505,7 +510,7 @@ fn open_private_copy(copy: &PrivateOpenCopy) -> Result<(), OpenBoundaryError> {
     )))
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
+#[cfg(target_os = "macos")]
 fn open_macos_file_reference(copy: &PrivateOpenCopy) -> Result<(), OpenBoundaryError> {
     use rune_objc::NSString;
     use rune_objc::app_kit::NSWorkspace;
@@ -540,16 +545,11 @@ fn open_macos_file_reference(copy: &PrivateOpenCopy) -> Result<(), OpenBoundaryE
     }
 }
 
-#[cfg(all(unix, any(target_os = "macos", test)))]
+#[cfg(target_os = "macos")]
 fn same_open_file(file: &File, path: &Path) -> io::Result<bool> {
     let file = file.metadata()?;
     let path = fs::metadata(path)?;
     Ok(file.dev() == path.dev() && file.ino() == path.ino())
-}
-
-#[cfg(all(not(unix), test))]
-fn same_open_file(_file: &File, _path: &Path) -> io::Result<bool> {
-    Ok(true)
 }
 
 fn random_hex() -> Result<String, OpenBoundaryError> {
@@ -730,14 +730,75 @@ mod tests {
         let copy = super::copy_inside_to_temp(&workspace, &linked).unwrap();
         assert!(copy.path.starts_with(std::env::temp_dir()));
         assert_eq!(fs::read(&copy.path).unwrap(), b"pdf");
+        fs::remove_file(&copy.path).unwrap();
+        fs::remove_dir(copy.path.parent().unwrap()).unwrap();
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn private_copy() -> super::PrivateOpenCopy {
+        let workspace = super::private_temp_directory().unwrap();
+        let file = workspace.join("inside.pdf");
+        std::fs::write(&file, b"pdf").unwrap();
+        let copy = super::copy_inside_to_temp(&workspace, &file).unwrap();
+        std::fs::remove_dir_all(workspace).unwrap();
+        copy
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_temporary_copy_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let copy = private_copy();
+        let mode = std::fs::metadata(&copy.path).unwrap().permissions().mode();
+        std::fs::remove_dir_all(copy.path.parent().unwrap()).unwrap();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_macos_host_detects_when_the_temporary_copy_was_swapped() {
+        use std::fs;
+
+        let copy = private_copy();
         assert!(super::same_open_file(&copy.file, &copy.path).unwrap());
 
         fs::remove_file(&copy.path).unwrap();
         fs::write(&copy.path, b"changed").unwrap();
         assert!(!super::same_open_file(&copy.file, &copy.path).unwrap());
 
-        fs::remove_file(copy.path).unwrap();
-        fs::remove_dir_all(base).unwrap();
+        fs::remove_dir_all(copy.path.parent().unwrap()).unwrap();
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn a_refused_open_removes_the_temporary_copy_and_directory() {
+        use std::fs;
+
+        // Isolate TMPDIR without changing the environment of parallel tests.
+        if std::env::var_os("RUNE_OPEN_CLEANUP_CHILD").is_some() {
+            let workspace = std::env::temp_dir();
+            let file = workspace.join("inside.pdf");
+            fs::write(&file, b"pdf").unwrap();
+            let result = Host::system().open_path_inside(&workspace, &file);
+            assert!(matches!(result, Err(OpenBoundaryError::System(message))
+                if message.contains("3-byte pdf")));
+            fs::remove_file(file).unwrap();
+            assert!(fs::read_dir(workspace).unwrap().next().is_none());
+            return;
+        }
+
+        let directory = super::private_temp_directory().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(std::thread::current().name().unwrap())
+            .env("TMPDIR", &directory)
+            .env("RUNE_OPEN_CLEANUP_CHILD", "1")
+            .status()
+            .unwrap();
+        fs::remove_dir_all(directory).unwrap();
+        assert!(status.success());
     }
 
     #[cfg(unix)]
