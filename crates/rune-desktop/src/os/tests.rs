@@ -312,6 +312,134 @@ fn file_links_come_back_for_a_file_tab_and_open_nothing() {
 }
 
 #[test]
+fn local_pdf_links_open_in_the_default_app() {
+    let mut app = Harness::new();
+    app.state()
+        .os
+        .host
+        .create(Path::new("/work/tokyo/docs/report.pdf"));
+    app.change_with(|state, tx| {
+        let file = open::follow_link(state, tx, "docs/report.pdf", Some("/work/tokyo"));
+        assert_eq!(file, None);
+    });
+    assert_eq!(
+        app.state().os.host.calls(),
+        [HostCall::OpenPath(PathBuf::from(
+            "/work/tokyo/docs/report.pdf"
+        ))]
+    );
+    assert_eq!(app.runtime().take_url_requests(), [] as [String; 0]);
+    assert_eq!(app.state().shell.notice, None);
+}
+
+#[test]
+fn previewable_and_executable_local_links_do_not_open_in_the_default_app() {
+    let mut app = Harness::new();
+    app.state()
+        .os
+        .host
+        .create(Path::new("/work/tokyo/docs/notes.md"));
+    app.state()
+        .os
+        .host
+        .create(Path::new("/work/tokyo/scripts/install.sh"));
+    app.change_with(|state, tx| {
+        assert_eq!(
+            open::follow_link(state, tx, "docs/notes.md", Some("/work/tokyo")),
+            Some(FileLink {
+                path: "docs/notes.md".to_owned(),
+                line: None
+            })
+        );
+        assert_eq!(
+            open::follow_link(state, tx, "scripts/install.sh", Some("/work/tokyo")),
+            Some(FileLink {
+                path: "scripts/install.sh".to_owned(),
+                line: None
+            })
+        );
+    });
+    assert_eq!(app.state().os.host.calls(), []);
+}
+
+#[test]
+fn uncommon_safe_data_links_open_in_the_default_app() {
+    let mut app = Harness::new();
+    app.state()
+        .os
+        .host
+        .create(Path::new("/work/tokyo/data/table.parquet"));
+    app.change_with(|state, tx| {
+        let file = open::follow_link(state, tx, "data/table.parquet", Some("/work/tokyo"));
+        assert_eq!(file, None);
+    });
+    assert_eq!(
+        app.state().os.host.calls(),
+        [HostCall::OpenPath(PathBuf::from(
+            "/work/tokyo/data/table.parquet"
+        ))]
+    );
+}
+
+#[test]
+fn link_open_failures_clear_after_successful_retry() {
+    let mut app = Harness::new();
+    app.change_with(|state, tx| {
+        open::follow_link(state, tx, "docs/report.pdf", Some("/work/tokyo"));
+    });
+    assert_eq!(
+        notice(&app),
+        "/work/tokyo/docs/report.pdf is no longer there, so it was not opened."
+    );
+
+    app.state()
+        .os
+        .host
+        .create(Path::new("/work/tokyo/docs/report.pdf"));
+    app.change_with(|state, tx| {
+        open::follow_link(state, tx, "docs/report.pdf", Some("/work/tokyo"));
+    });
+    assert_eq!(app.state().shell.notice, None);
+}
+
+#[test]
+fn link_open_failures_can_be_dismissed_without_a_successful_retry() {
+    let mut app = Harness::new();
+    app.change_with(|state, tx| {
+        open::follow_link(state, tx, "docs/report.pdf", Some("/work/tokyo"));
+    });
+    assert!(app.has("sidebar-notice"));
+    assert_eq!(
+        notice(&app),
+        "/work/tokyo/docs/report.pdf is no longer there, so it was not opened."
+    );
+
+    app.click("sidebar-notice-dismiss");
+    assert_eq!(app.state().shell.notice, None);
+    assert!(!app.has("sidebar-notice"));
+}
+
+#[test]
+fn link_open_recovery_does_not_clear_a_new_active_failure() {
+    let mut app = Harness::new();
+    app.change_with(|state, tx| {
+        open::follow_link(state, tx, "docs/report.pdf", Some("/work/tokyo"));
+    });
+    app.change(|state| {
+        state.shell.notice = Some("Another failure is still active.".to_owned());
+    });
+
+    app.state()
+        .os
+        .host
+        .create(Path::new("/work/tokyo/docs/report.pdf"));
+    app.change_with(|state, tx| {
+        open::follow_link(state, tx, "docs/report.pdf", Some("/work/tokyo"));
+    });
+    assert_eq!(notice(&app), "Another failure is still active.");
+}
+
+#[test]
 fn other_links_are_refused_with_a_notice() {
     for href in [
         "javascript:alert(1)",

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use rune::{El, Tx};
+use rune::{El, Tx, row};
 use rune_kit::shell::{Sidebar, SidebarRow};
 
 use super::handoff::{self, Handoff};
@@ -13,7 +13,7 @@ use super::{section, selection, several};
 use crate::commands::{self, CommandId};
 use crate::state::{AppState, Connection, Route};
 use crate::strings::{self, sidebar as copy};
-use crate::theme::typography;
+use crate::theme::{space, typography};
 use crate::ui::{self, Ui, icons};
 
 /// The key of the Archductors section, as saved in `collapsed_sections`.
@@ -76,12 +76,7 @@ pub fn view(app: &AppState, ui: &mut Ui) -> El {
         None => sidebar,
     };
     let sidebar = match notice(app) {
-        Some(text) => sidebar.footer(
-            ui::label(&text, typography::CAPTION, ui.theme.status.warning)
-                .wrap()
-                .role("status")
-                .key("sidebar-notice"),
-        ),
+        Some(notice) => sidebar.footer(notice_line(ui, &notice)),
         None => sidebar,
     };
     sidebar
@@ -187,15 +182,51 @@ const fn workspaces_note(reason: Empty) -> &'static str {
     }
 }
 
+struct Notice {
+    text: String,
+    dismissible: bool,
+}
+
 /// The one line at the foot of the sidebar when something needs saying.
-fn notice(app: &AppState) -> Option<String> {
+fn notice(app: &AppState) -> Option<Notice> {
     match &app.connection {
-        Connection::Lost(_) if app.daemon.identity().is_local() => {
-            Some(strings::connection::LOST.to_owned())
+        Connection::Lost(_) if app.daemon.identity().is_local() => Some(Notice {
+            text: strings::connection::LOST.to_owned(),
+            dismissible: false,
+        }),
+        Connection::Lost(_) => Some(Notice {
+            text: strings::connection::reconnecting_to(&app.daemon.label()),
+            dismissible: false,
+        }),
+        Connection::Connecting | Connection::Connected => {
+            app.shell.notice.clone().map(|text| Notice {
+                text,
+                dismissible: true,
+            })
         }
-        Connection::Lost(_) => Some(strings::connection::reconnecting_to(&app.daemon.label())),
-        Connection::Connecting | Connection::Connected => app.shell.notice.clone(),
     }
+}
+
+fn notice_line(ui: &Ui, notice: &Notice) -> El {
+    let label = ui::label(&notice.text, typography::CAPTION, ui.theme.status.warning)
+        .wrap()
+        .grow(1.0);
+    let row = row().w_full().items_start().gap(space::SM).child(label);
+    let row = if notice.dismissible {
+        row.child(
+            ui::icon_button(&icons::X, strings::toast::DISMISS)
+                .on_press(|app: &mut AppState| {
+                    app.shell.notice = None;
+                    app.os.open_notice = None;
+                })
+                .build(&ui.kit)
+                .key("sidebar-notice-dismiss")
+                .no_focus_follows(),
+        )
+    } else {
+        row
+    };
+    row.role("status").key("sidebar-notice")
 }
 
 #[cfg(test)]
